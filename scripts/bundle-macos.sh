@@ -27,7 +27,8 @@ done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-[ "$build" = 1 ] && cargo build --release -p hyperme-app
+# custom-protocol: the app serves its embedded pages, not the Vite server of `tauri dev`.
+[ "$build" = 1 ] && cargo build --release -p hyperme-app --features custom-protocol
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # The commit the app is built from, with "-dirty" when the tree has changes, so the installed app
 # can always be traced: defaults read ~/Applications/HyperMe.app/Contents/Info HyperMeGitCommit
