@@ -65,14 +65,24 @@ EARS form. "The app" is HyperMe on macOS. "Home" is the Home window.
 - R-10. The History section shall list every dictation in the history as in Wispr Flow, newest
   first, grouped by day (Today, Yesterday, then the weekday and date), with a search field,
   loading 50 at a time as the user scrolls.
-- R-11. Each row shall show the time, the app it was dictated into, and the text on one line,
-  or for a failed dictation the reason it failed. The full text shows when the row is selected.
+- R-11. Each day's dictations shall sit in one rounded card, a row each, showing the time on the
+  left, the whole text with no truncation (or for a failed dictation the reason it failed), and
+  the app it was dictated into. A click on a row, or Space, shall open its details in a sheet:
+  the audio with a player, the text, what speech heard before cleanup, the providers and the
+  trace's stage bars (owner, 28 November 2026, replacing one line with the details inline).
+- R-11a. On hover a row shall show **Play** (while its audio is kept), **Copy**, **Correct for
+  ground truth** (a pencil, spec 267) and **⋯**. Play reads the WAV History already keeps, in
+  ranges, and frees it when it stops; no audio is kept for it beyond History's retention. The
+  flag icon is kept for **Send feedback**, a later phase (#295); until then no row shows a flag.
 - R-12. When the user types in the search field, History shall show only the dictations whose
   text contains every word typed, ignoring case and accents ("cancion" finds "canción"), with the
   matches marked.
-- R-13. For a selected row, History shall offer, each with a key: **Copy** (⌘C), **Paste again**
-  (↵), **Retry** (⌘R), **Fix a word** (⌘F, only while a dictionary exists, R-17) and **Delete**
-  (⌘⌫). ⌘K shall list the same actions with their keys.
+- R-13. For a selected row, History shall offer, each with a key: **Details** (Space), **Copy**
+  (⌘C), **Paste again** (↵), **Correct for ground truth** (⌘E), **Fix a word** (⌘F, only while a
+  dictionary exists, R-17), **Undo AI edit** (only when cleanup changed the words: the row's
+  text becomes what speech heard), **Retry transcript** (⌘R), **Save audio…** (⌘S, the macOS save
+  panel) and **Delete** (⌘⌫). ⌘K and ⋯ shall list them with their keys, all but Copy, which is
+  on the row.
 - R-14. When the user chooses Copy, the app shall put the dictation's text on the clipboard.
 - R-15. When the user chooses Paste again, the app shall return to the app that was in front
   before Home took focus and paste the text there, as a dictation is pasted (Phase 1 R-15, R-16).

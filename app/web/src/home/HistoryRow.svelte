@@ -1,11 +1,13 @@
 <script lang="ts">
-  // One dictation in History (R-8, R-11, R-13 to R-18): the time, the text with the search's
-  // marks, the app, and its tools on hover. Open (selected, or a retry in progress) it shows the
-  // bar under it: its notice or the step in progress, and, selected, the trace's stage bars
-  // (spec 200, R-10, R-11).
-  import { commands, type Item } from '../lib/ipc';
+  // One dictation in History (R-8, R-11, R-13 to R-18), a row of its day's card: the time, the
+  // whole text with the search's marks, the app, and on hover Play, Copy, Correct and ⋯, as in
+  // Wispr Flow. A click opens its details sheet. Under the text, the bar shows the step in
+  // progress (Correct, Fix a word, Delete) or a notice. The flag icon is kept for Send feedback
+  // (#295).
+  import type { Item } from '../lib/ipc';
   import { marks, timeFormat } from './format';
   import Icon from './Icon.svelte';
+  import { player, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { openSettings } from './settings.svelte';
 
@@ -18,6 +20,7 @@
     top,
     measured,
     onselect,
+    ondetails,
     onrun,
     onmenu,
     onfixtext,
@@ -33,6 +36,8 @@
     /** The open row's height, once drawn. */
     measured: (height: number) => void;
     onselect: () => void;
+    /** Opens the details sheet. */
+    ondetails: () => void;
     onrun: (action: string) => void;
     onmenu: () => void;
     /** A selection in the text, maybe the word to fix (R-17). */
@@ -43,31 +48,21 @@
   } = $props();
 
   const row = $derived(stateOf(item.id));
-  const open = $derived(selected || row.working);
   const failed = $derived(item.state === 'failed');
+  const open = $derived(Boolean(row.mode || row.working || row.say || failed));
+  const playing = $derived(player.id === item.id && player.playing);
   const has = (id: string) => item.actions.some((a) => a.id === id);
   let node = $state<HTMLDivElement>();
   let fixInput = $state<HTMLInputElement>();
   let correctInput = $state<HTMLTextAreaElement>();
 
-  // The open row is measured, so the rows under it move down.
+  // Every row is measured, so the rows under it sit right: the text is never cut.
   $effect(() => {
-    if (!open || !node) return;
+    if (!node) return;
     const el = node;
     const observer = new ResizeObserver(() => measured(el.offsetHeight));
     observer.observe(el);
     return () => observer.disconnect();
-  });
-
-  // The trace is read once per item, when it first opens; nothing shows for an item without one.
-  $effect(() => {
-    if (!selected || row.trace !== undefined) return;
-    const s = row;
-    s.trace = null;
-    commands
-      .historyTrace(item.id)
-      .then((t) => (s.trace = t ?? false))
-      .catch(() => (s.trace = false));
   });
 
   $effect(() => {
@@ -81,28 +76,6 @@
     correctInput.select();
   });
 
-  const STAGE_NAMES: Record<string, string> = {
-    mic_start: 'Microphone start',
-    speech: 'Speech',
-    dictionary: 'Dictionary',
-    cleanup: 'Cleanup',
-    insert: 'Paste',
-    history_write: 'History write',
-  };
-  const trace = $derived(row.trace || null);
-  const end = $derived(trace ? Math.max(...trace.bars.map((b) => (b.start_ms ?? 0) + (b.duration_ms ?? 0))) || 1 : 1);
-  const via = $derived(
-    trace
-      ? [
-          trace.speech && 'Speech: ' + trace.speech.join(' · '),
-          trace.cleanup && 'Cleanup: ' + trace.cleanup.join(' · '),
-          'Outcome: ' + trace.outcome.replaceAll('_', ' '),
-        ]
-          .filter(Boolean)
-          .join('  ·  ')
-      : '',
-  );
-
   /** Focuses the row, for the arrow keys. */
   export function focus() {
     node?.focus({ preventScroll: true });
@@ -114,7 +87,8 @@
 </script>
 
 <!-- The arrow keys move the selection (History's keys); a click selects. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- The keys open the details too (Space, in History's keys). -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div
   bind:this={node}
   class="row"
@@ -123,12 +97,16 @@
   class:last
   class:sel={selected}
   class:working={row.working}
-  class:open
   data-id={item.id}
   tabindex="-1"
   style:top="{top}px"
   onmousedown={(e) => {
     if (!(e.target as Element).closest('.bar, .tools')) onselect();
+  }}
+  onclick={(e) => {
+    // A click opens the details, unless it selected words (Fix a word) or a step is open.
+    if ((e.target as Element).closest('.bar, .tools') || row.mode || String(window.getSelection() || '')) return;
+    ondetails();
   }}
 >
   <time>{timeFormat.format(new Date(item.started_ms))}</time>
@@ -140,15 +118,22 @@
     </span>
     <span class="app">{item.app || ''}{#if item.sample}<span class="truth" title="Kept with its audio as ground truth for benchmarks">Ground truth</span>{/if}</span>
   </div>
-  <!-- The tools on hover, as in Wispr Flow: Copy, Paste again and the rest under More (⌘K); a
+  <!-- The tools on hover, as in Wispr Flow: Play, Copy, Correct and the rest under ⋯ (⌘K); a
        failed dictation shows Retry instead (R-13, R-16). -->
   <div class="tools">
     {#if failed}
       {#if has('retry')}<button class="retry" onclick={() => onrun('retry')}>Retry</button>{/if}
     {:else}
+      {#if item.has_audio}<button
+          class="icon"
+          class:on={playing}
+          title={playing ? 'Pause' : 'Play'}
+          aria-label={playing ? 'Pause' : 'Play'}
+          onclick={() => toggle(item.id, item.audio_ms / 1000)}><Icon name={playing ? 'pause' : 'play'} size={14} /></button
+        >{/if}
       {#if has('copy')}<button class="icon" title="Copy" aria-label="Copy" onclick={() => onrun('copy')}><Icon name="copy" size={14} /></button>{/if}
-      {#if has('paste')}<button class="icon" title="Paste again" aria-label="Paste again" onclick={() => onrun('paste')}
-          ><Icon name="paste" size={14} /></button
+      {#if has('correct')}<button class="icon" title="Correct for ground truth" aria-label="Correct for ground truth" onclick={() => onrun('correct')}
+          ><Icon name="pencil" size={14} /></button
         >{/if}
     {/if}
     <button
@@ -162,7 +147,6 @@
     >
   </div>
   {#if open}
-    {#if row.mode || row.working || failed || row.say}
     <div class="bar">
       {#if row.mode?.kind === 'confirm-delete'}
         <span class="ask"
@@ -223,53 +207,38 @@
         {#if row.say}<span class="say" class:bad={row.say.bad}>{row.say.text}</span>{/if}
       {/if}
     </div>
-    {/if}
-    {#if selected && trace && trace.bars.length}
-      <div class="stages">
-        {#each trace.bars as b, i (i)}
-          <span>{STAGE_NAMES[b.stage] || b.stage}</span>
-          <div class="track"><div class="fill" style:left="{(100 * (b.start_ms ?? 0)) / end}%" style:width="{(100 * (b.duration_ms ?? 0)) / end}%"></div></div>
-          <span class="ms">{Math.round(b.duration_ms ?? 0)} ms</span>
-        {/each}
-        <span class="via">{via}</span>
-      </div>
-    {/if}
   {/if}
 </div>
 
 <style>
-  .row { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; padding: var(--space-3); height: 56px; overflow: hidden; border-radius: var(--radius-control); cursor: default; outline: none; }
-  .row.open { height: auto; }
+  /* A row of its day's card (docs/DESIGN.md: card radius, separators, the 4-point grid). */
+  .row { position: absolute; left: 0; right: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr) 112px; column-gap: var(--space-3); align-items: start; padding: var(--space-3) var(--space-4); background: var(--color-card-bg); border: var(--border-width) solid var(--color-separator); border-top-width: 0; cursor: default; outline: none; }
+  .row.first { border-top-width: var(--border-width); border-top-left-radius: var(--radius-card); border-top-right-radius: var(--radius-card); }
+  .row.last { border-bottom-left-radius: var(--radius-card); border-bottom-right-radius: var(--radius-card); }
   .row:hover { background: var(--color-hover); }
-  time { color: var(--color-label-secondary); font-variant-numeric: tabular-nums; font-size: var(--text-callout); padding-top: 0; }
+  .row.sel { background: var(--color-accent-soft); }
+  time { color: var(--color-label-secondary); font-variant-numeric: tabular-nums; font-size: var(--text-callout); line-height: 1.45; }
   .body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-  .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.45; -webkit-user-select: text; user-select: text; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; -webkit-user-select: text; user-select: text; }
   .app { font-size: var(--text-subheadline); color: var(--color-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row.failed .text { color: var(--color-orange-text); }
-  .tools { display: flex; gap: var(--space-1); visibility: hidden; }
-  .row:hover .tools, .row.sel .tools, .row.failed .tools { visibility: visible; }
-  .icon { width: 28px; height: 28px; border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); display: flex; align-items: center; justify-content: center; padding: 0; }
-  .icon:hover { border-color: var(--color-accent); }
-  .retry { padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--color-raw); background: transparent; color: var(--color-orange-text); font-size: var(--text-callout); font-weight: 600; }
-  .row.sel { background: var(--color-accent-soft); }
-  .row.sel .text { white-space: pre-wrap; overflow: visible; }
+  .tools { grid-column: 3; grid-row: 1; justify-self: end; display: flex; gap: var(--space-1); visibility: hidden; }
+  .row:hover .tools, .row.sel .tools, .row.failed .tools, .tools:has(.on) { visibility: visible; }
+  .icon { width: var(--control-height); height: var(--control-height); border-radius: var(--radius-control); border: 0; background: transparent; color: var(--color-label-secondary); display: flex; align-items: center; justify-content: center; padding: 0; }
+  .icon:hover { background: var(--color-hover); color: var(--color-label); }
+  .icon:active, .icon.on { background: var(--color-pressed); color: var(--color-label); }
+  .retry { padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-raw); background: transparent; color: var(--color-orange-text); font-size: var(--text-callout); font-weight: 600; }
   .bar { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding-top: var(--space-2); font-size: var(--text-callout); }
-  .bar button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
+  .bar button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-separator); background: var(--color-content-bg); }
   .bar button:hover { border-color: var(--color-accent); }
   .say { color: var(--color-label-secondary); }
-  .stages { grid-column: 1 / -1; display: grid; grid-template-columns: 110px 1fr 64px; gap: var(--space-1) var(--space-2); align-items: center; padding-top: var(--space-2); font-size: var(--text-subheadline); color: var(--color-label-secondary); }
-  .track { position: relative; height: 8px; }
-  .fill { position: absolute; top: 0; height: 8px; min-width: 2px; border-radius: var(--radius-small); background: var(--color-accent); opacity: 0.7; }
-  .ms { text-align: right; font-variant-numeric: tabular-nums; }
-  .via { grid-column: 1 / -1; }
   .say.bad { color: var(--color-red); }
-  .warn { color: var(--color-orange-text); }
   .ask { color: var(--color-label); }
   .ask.warn { color: var(--color-orange-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
-  textarea { flex: 1 1 100%; font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
+  textarea { flex: 1 1 100%; font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
   .truth { margin-left: var(--space-2); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
-  input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; width: 200px; }
+  input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; width: 200px; }
   .row.working .text { color: var(--color-label-secondary); }
   mark { background: color-mix(in srgb, var(--color-accent) 28%, transparent); color: inherit; border-radius: var(--radius-small); padding: 0 0; }
 </style>

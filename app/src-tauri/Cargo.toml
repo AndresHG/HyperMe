@@ -55,6 +55,8 @@ hyperme-devtrace = { path = "../../crates/hyperme-devtrace" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # The clock for Settings → Connectors' sync ages (connectors.rs). Already in the tree.
 time = { workspace = true, features = ["std"] }
+# The macOS save panel for Save audio in History (rfd under it, MIT).
+tauri-plugin-dialog = "2.8.4"
 
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.

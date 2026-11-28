@@ -79,7 +79,9 @@ for (const [name, url] of home) {
 test('history-correct', async ({ page }) => {
   await open(page, 'home.html#history');
   const row = page.locator('.row[data-id="3"]');
-  await row.locator('time').click();
+  // A click opens the details sheet (below); the arrows select without it.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Meta+e');
   const editor = row.locator('textarea');
   await expect(editor).toBeFocused();
@@ -104,6 +106,45 @@ test('history-correct', async ({ page }) => {
   await expect(row.locator('.say')).toHaveText('Saved as ground truth. Press ↵ to paste it again');
   await expect(row.locator('.truth')).toHaveText('Ground truth');
   await expect(row.locator('.text')).toHaveText('Send the weekly update to the whole team before lunch.');
+});
+
+// History as Wispr Flow lays it out (owner, 28 November 2026): on hover a row shows Play, Copy,
+// Correct and ⋯; the menu leaves out Copy, which is on the row; never a flag (kept for Send
+// feedback, #295).
+test('history-menu', async ({ page }) => {
+  await open(page, 'home.html#history');
+  const row = page.locator('.row[data-id="4"]');
+  await row.hover();
+  expect(await row.locator('.tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')))).toEqual(['Play', 'Copy', 'Correct for ground truth', 'More actions']);
+  await row.locator('button[aria-label="More actions"]').click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Copy' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('history-menu.png');
+});
+
+// The whole text shows, never cut, and a long row pushes the next one down (no overlap).
+test('history-full-text', async ({ page }) => {
+  await open(page, 'home.html#history');
+  const text = page.locator('.row[data-id="4"] .text');
+  expect(await text.evaluate((t) => t.scrollHeight <= t.clientHeight + 1 && getComputedStyle(t).whiteSpace)).toBe('pre-wrap');
+  const a = await page.locator('.row[data-id="4"]').boundingBox();
+  const b = await page.locator('.row[data-id="3"]').boundingBox();
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
+});
+
+// A click on a row opens its details in a sheet: the player, the text, what was heard and the
+// stage bars; Esc closes it.
+test('history-details', async ({ page }) => {
+  await open(page, 'home.html#history');
+  await page.locator('.row[data-id="4"] time').click();
+  const sheet = page.locator('#details');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator('.stages')).toBeVisible();
+  await expect(page).toHaveScreenshot('history-details.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
 });
 
 test('settings', async ({ page }) => {

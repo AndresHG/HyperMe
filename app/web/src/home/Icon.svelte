@@ -20,6 +20,8 @@
     />
   {:else if name === 'paste'}<path d="M13 3.5v5.5a2 2 0 0 1-2 2H3.5M6 8 3.5 11 6 14" />
   {:else if name === 'more'}<circle cx="3.5" cy="8" r=".6" /><circle cx="8" cy="8" r=".6" /><circle cx="12.5" cy="8" r=".6" />
+  {:else if name === 'play'}<path d="M5 3.2v9.6L12.8 8z" fill="currentColor" stroke-linejoin="round" />
+  {:else if name === 'pause'}<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2" stroke-linecap="round" />
   {:else if name === 'pencil'}<path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
   {:else if name === 'trash'}<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" />
   {/if}

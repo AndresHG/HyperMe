@@ -276,6 +276,7 @@ mod tests {
             audio_bytes: 4_844,
             has_audio,
             message: None,
+            heard: None,
         }
     }
 

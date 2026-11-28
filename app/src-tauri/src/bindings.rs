@@ -29,6 +29,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::home::home_retry,
         crate::home::home_delete,
         crate::home::home_fix_word,
+        crate::home::home_undo_edit,
+        crate::home::home_save_audio,
         crate::samples::home_correct,
         crate::samples::home_delete_sample,
         crate::samples::samples_view,

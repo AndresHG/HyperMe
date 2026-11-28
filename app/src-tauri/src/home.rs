@@ -179,30 +179,83 @@ pub struct Action {
     pub key: &'static str,
 }
 
-/// The actions a row offers (R-13): Copy and Paste again need text, Retry needs the audio
-/// (R-16, AC-10), Fix a word needs a dictionary and text (R-17, R-21), Correct needs text and
-/// audio (spec 267, R-3), Delete sample needs a sample (spec 267, R-12), Delete is always there.
-pub fn actions(has_text: bool, has_audio: bool, dictionary: bool, sample: bool) -> Vec<Action> {
+/// The actions a row offers (R-13), in the order of its ⋯ menu: Details always; Copy and
+/// Paste again need text; Correct needs text and audio (spec 267, R-3); Fix a word needs a
+/// dictionary and text (R-17, R-21); Undo AI edit needs text that differs from what was heard;
+/// Retry and Save audio need the audio (R-16, AC-10); Remove from ground truth needs a sample
+/// (spec 267, R-12); Delete is always there.
+pub fn actions(
+    has_text: bool,
+    has_audio: bool,
+    dictionary: bool,
+    sample: bool,
+    edited: bool,
+) -> Vec<Action> {
     let mut list = Vec::new();
     let mut add = |id, label, key| list.push(Action { id, label, key });
+    add("details", "Details", "Space");
     if has_text {
         add("copy", "Copy", "⌘C");
         add("paste", "Paste again", "↵");
     }
-    if has_audio {
-        add("retry", "Retry", "⌘R");
+    if has_text && has_audio {
+        add("correct", "Correct for ground truth", "⌘E");
     }
     if has_text && dictionary {
         add("fix", "Fix a word", "⌘F");
     }
-    if has_text && has_audio {
-        add("correct", "Correct for ground truth", "⌘E");
+    if has_text && edited {
+        add("undo-edit", "Undo AI edit", "");
+    }
+    if has_audio {
+        add("retry", "Retry transcript", "⌘R");
+        add("save-audio", "Save audio…", "⌘S");
     }
     if sample {
         add("delete-sample", "Remove from ground truth", "");
     }
     add("delete", "Delete", "⌘⌫");
     list
+}
+
+/// Whether cleanup or the dictionary changed what speech heard, so Undo AI edit has something
+/// to undo. Case and spacing alone count as no change.
+pub fn edited(text: Option<&str>, heard: Option<&str>) -> bool {
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    match (text, heard) {
+        (Some(text), Some(heard)) if !heard.trim().is_empty() => norm(text) != norm(heard),
+        _ => false,
+    }
+}
+
+/// How long a dictation's audio plays, from its WAV size (24 kHz mono PCM16, 44-byte header).
+pub fn audio_ms(audio_bytes: u64) -> u64 {
+    audio_bytes.saturating_sub(44) * 1000 / (24_000 * 2)
+}
+
+/// The part of a file a `Range: bytes=a-b` header asks for, as `(start, end)` inclusive, or
+/// `None` for the whole file (no header, or one this does not read). WebKit asks for ranges
+/// when it plays and seeks audio.
+pub fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
+    let spec = header?.trim().strip_prefix("bytes=")?;
+    let (a, b) = spec.split_once('-')?;
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => {
+            let n: u64 = n.parse().ok()?;
+            (len.saturating_sub(n), len - 1)
+        }
+        (a, "") => (a.parse().ok()?, len - 1),
+        (a, b) => (a.parse().ok()?, b.parse::<u64>().ok()?.min(len - 1)),
+    };
+    (start <= end && start < len).then_some((start, end))
 }
 
 /// What Fix a word did (R-17, AC-11).
@@ -301,8 +354,8 @@ mod window {
     use crate::events;
 
     use super::{
-        Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions, blocks,
-        fix_word, hash, paste_again, resolve, sections,
+        Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
+        audio_ms, blocks, byte_range, edited, fix_word, hash, paste_again, resolve, sections,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -549,12 +602,23 @@ mod window {
         pub sample: bool,
         /// What the row offers when selected, with keys (R-13).
         pub actions: Vec<Action>,
+        /// What speech heard before the dictionary and cleanup, for the details sheet.
+        pub heard: Option<String>,
+        /// How long the audio plays, in milliseconds; 0 without audio.
+        pub audio_ms: u64,
     }
 
     fn view(item: Item, dictionary: bool, sample: bool) -> ItemView {
         let has_text = item.state == "done" && item.text.as_deref().is_some_and(|t| !t.is_empty());
+        let edited = edited(item.text.as_deref(), item.heard.as_deref());
         ItemView {
-            actions: actions(has_text, item.has_audio, dictionary, sample),
+            actions: actions(has_text, item.has_audio, dictionary, sample, edited),
+            audio_ms: if item.has_audio {
+                audio_ms(item.audio_bytes)
+            } else {
+                0
+            },
+            heard: item.heard,
             sample,
             id: item.id,
             started_ms: item.started_ms,
@@ -745,6 +809,98 @@ mod window {
         crate::runtime::with_history_mut(&app, |h| h.delete_item(id))
     }
 
+    /// Undo AI edit: the row's text becomes what speech heard, before the dictionary and
+    /// cleanup; Paste again then pastes that. The first text stays for benchmarks (spec 267).
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn home_undo_edit(app: AppHandle, id: DictationId) -> Result<(), String> {
+        let item = crate::runtime::with_history(&app, |h| h.item(id))?
+            .ok_or_else(|| "This dictation is gone".to_owned())?;
+        let heard = item
+            .heard
+            .filter(|h| !h.trim().is_empty())
+            .ok_or_else(|| "What was heard was not kept for this dictation".to_owned())?;
+        crate::runtime::with_history_mut(&app, |h| {
+            h.replace_text(id, &heard, item.language.as_deref())
+        })
+    }
+
+    /// Save audio: the dictation's WAV, copied where the user picks in the macOS save panel.
+    /// Returns false when the panel is cancelled.
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn home_save_audio(app: AppHandle, id: DictationId) -> Result<bool, String> {
+        use tauri_plugin_dialog::DialogExt;
+        let source = crate::runtime::with_history(&app, |h| Ok(h.audio_file(id)))?
+            .ok_or_else(|| "The audio of this dictation is gone".to_owned())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .file()
+            .set_file_name(format!("HyperMe dictation {id}.wav"))
+            .add_filter("WAV audio", &["wav"])
+            .save_file(move |path| {
+                let _ = tx.send(path);
+            });
+        let Some(target) = rx.await.ok().flatten() else {
+            return Ok(false);
+        };
+        let target = target.into_path().map_err(|e| e.to_string())?;
+        std::fs::copy(&source, &target).map_err(|e| format!("Could not save the audio: {e}"))?;
+        Ok(true)
+    }
+
+    /// The `hyperme-audio://localhost/<id>` scheme that History's player reads a dictation's
+    /// audio from, in ranges, so a long dictation is never loaded whole into the page and
+    /// nothing stays in memory once it stops. Only the Home window may read it (R-24).
+    pub const AUDIO_SCHEME: &str = "hyperme-audio";
+
+    pub fn serve_audio(
+        app: &AppHandle,
+        webview: &str,
+        request: &tauri::http::Request<Vec<u8>>,
+    ) -> tauri::http::Response<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        use tauri::http::{Response, StatusCode, header};
+        let fail = |status: StatusCode| Response::builder().status(status).body(Vec::new());
+        let id: Option<DictationId> = request.uri().path().trim_matches('/').parse().ok();
+        let path = match id {
+            Some(id) if webview == HOME => {
+                crate::runtime::with_history(app, |h| Ok(h.audio_file(id)))
+                    .ok()
+                    .flatten()
+            }
+            _ => return fail(StatusCode::FORBIDDEN).expect("a plain response"),
+        };
+        let read = || -> std::io::Result<Response<Vec<u8>>> {
+            let Some(path) = path else {
+                return Ok(fail(StatusCode::NOT_FOUND).expect("a plain response"));
+            };
+            let mut file = std::fs::File::open(path)?;
+            let len = file.metadata()?.len();
+            let range = request
+                .headers()
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok());
+            let (start, end) = byte_range(range, len).unwrap_or((0, len.saturating_sub(1)));
+            let mut body = vec![0; (end + 1 - start) as usize];
+            file.seek(SeekFrom::Start(start))?;
+            file.read_exact(&mut body)?;
+            let builder = Response::builder()
+                .header(header::CONTENT_TYPE, "audio/wav")
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, body.len());
+            let builder = if range.is_some() {
+                builder
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+            } else {
+                builder.status(StatusCode::OK)
+            };
+            Ok(builder.body(body).expect("a plain response"))
+        };
+        read().unwrap_or_else(|_| fail(StatusCode::NOT_FOUND).expect("a plain response"))
+    }
+
     /// Fix a word (R-17, AC-11): the selection and what it should be go to the dictionary; on
     /// success the row's text in the store has the correction.
     #[tauri::command(async)]
@@ -818,6 +974,7 @@ mod window {
                     audio_bytes: 4800,
                     has_audio: true,
                     message: None,
+                    heard: Some("hola".into()),
                 },
                 false,
                 false,
@@ -835,7 +992,9 @@ mod window {
                 [
                     "actions",
                     "app",
+                    "audio_ms",
                     "has_audio",
+                    "heard",
                     "id",
                     "language",
                     "message",
@@ -1074,28 +1233,74 @@ mod tests {
     fn rows_offer_only_what_they_can_do() {
         let ids = |list: Vec<Action>| -> Vec<&str> { list.iter().map(|a| a.id).collect() };
         assert_eq!(
-            ids(actions(true, true, false, false)),
-            ["copy", "paste", "retry", "correct", "delete"]
+            ids(actions(true, true, false, false, false)),
+            [
+                "details",
+                "copy",
+                "paste",
+                "correct",
+                "retry",
+                "save-audio",
+                "delete"
+            ]
         );
         assert_eq!(
-            ids(actions(true, false, false, false)),
-            ["copy", "paste", "delete"]
+            ids(actions(true, false, false, false, false)),
+            ["details", "copy", "paste", "delete"]
         );
         assert_eq!(
-            ids(actions(true, true, true, false)),
-            ["copy", "paste", "retry", "fix", "correct", "delete"]
+            ids(actions(true, true, true, false, true)),
+            [
+                "details",
+                "copy",
+                "paste",
+                "correct",
+                "fix",
+                "undo-edit",
+                "retry",
+                "save-audio",
+                "delete"
+            ]
         );
-        assert_eq!(ids(actions(false, true, true, false)), ["retry", "delete"]);
+        assert_eq!(
+            ids(actions(false, true, true, false, true)),
+            ["details", "retry", "save-audio", "delete"]
+        );
         // Spec 267, AC-2 (R-3, R-12): Correct needs text and audio; a sample can be deleted.
         assert_eq!(
-            ids(actions(true, false, false, true)),
-            ["copy", "paste", "delete-sample", "delete"]
+            ids(actions(true, false, false, true, false)),
+            ["details", "copy", "paste", "delete-sample", "delete"]
         );
-        let keys: Vec<&str> = actions(true, true, true, false)
+        let keys: Vec<&str> = actions(true, true, true, false, false)
             .iter()
             .map(|a| a.key)
             .collect();
-        assert_eq!(keys, ["⌘C", "↵", "⌘R", "⌘F", "⌘E", "⌘⌫"]);
+        assert_eq!(keys, ["Space", "⌘C", "↵", "⌘E", "⌘F", "⌘R", "⌘S", "⌘⌫"]);
+    }
+
+    /// Undo AI edit is offered only when cleanup or the dictionary changed the words.
+    #[test]
+    fn undo_ai_edit_needs_a_real_change() {
+        assert!(edited(Some("Send it, please."), Some("send it please um")));
+        assert!(!edited(Some("send  it"), Some("Send it")));
+        assert!(!edited(Some("Hi."), None));
+        assert!(!edited(Some("Hi."), Some("  ")));
+    }
+
+    /// The player reads audio in the ranges WebKit asks for; a range past the end is clamped.
+    #[test]
+    fn audio_is_served_in_ranges() {
+        assert_eq!(byte_range(None, 100), None);
+        assert_eq!(byte_range(Some("bytes=0-1"), 100), Some((0, 1)));
+        assert_eq!(byte_range(Some("bytes=10-"), 100), Some((10, 99)));
+        assert_eq!(byte_range(Some("bytes=-20"), 100), Some((80, 99)));
+        assert_eq!(byte_range(Some("bytes=90-500"), 100), Some((90, 99)));
+        assert_eq!(byte_range(Some("bytes=200-300"), 100), None);
+        assert_eq!(byte_range(Some("items=0-1"), 100), None);
+        assert_eq!(byte_range(Some("bytes=0-1"), 0), None);
+        // One second of 24 kHz mono PCM16 after the 44-byte header.
+        assert_eq!(audio_ms(44 + 48_000), 1000);
+        assert_eq!(audio_ms(10), 0);
     }
 
     /// A dictionary that records corrections and answers from a queue (`Added` when empty).

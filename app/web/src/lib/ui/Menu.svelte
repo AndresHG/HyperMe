@@ -3,6 +3,8 @@
   export interface MenuItem {
     id: string;
     label: string;
+    /** A destructive action (Delete), drawn in red with a separator above it. */
+    danger?: boolean;
     key?: string;
   }
 </script>
@@ -58,6 +60,7 @@
         role="menuitem"
         tabindex="-1"
         class:on={i === at}
+        class:danger={item.danger}
         onmouseenter={() => (at = i)}
         onmousedown={(e) => {
           e.preventDefault();
@@ -81,5 +84,7 @@
     padding: var(--space-2) var(--space-2); border-radius: var(--radius-control);
   }
   [role='menuitem'].on { background: var(--color-accent-selected); }
+  [role='menuitem'].danger { color: var(--color-red-text); position: relative; margin-top: var(--space-2); }
+  [role='menuitem'].danger::before { content: ''; position: absolute; left: var(--space-2); right: var(--space-2); top: calc(-1 * var(--space-1) - var(--border-width)); border-top: var(--border-width) solid var(--color-separator); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); }
 </style>
