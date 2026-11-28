@@ -5,7 +5,7 @@
 #      first drawn frame;
 #   3. Home with Settings open: the app relaunched with the Settings sheet open.
 # Memory is the physical footprint (`footprint`, Activity Monitor's Memory) of the app and the
-# WebKit helpers it started, plus the app's "CG image" region (`vmmap --summary`).
+# WebKit helpers it started, plus any "CG image" region among them (`vmmap --summary`).
 #
 #   scripts/measure-pill.sh [--presses N] [--build SHA] [--out FILE] [path/to/hyperme]
 #
@@ -65,17 +65,24 @@ kib() { # footprint in KiB for one pid
     printf "%d", n; exit }'
 }
 mb() { echo "scale=1; $1 / 1024" | bc; }
-# Footprint of the app, its children and the WebKit helpers new since launch, in MB.
+# Footprint of the app, its children and the WebKit helpers new since launch, in MB. `|| true`:
+# under set -e a pgrep with no match would end the group before the helpers are listed.
 memory() {
   total=0
-  for pid in $( { echo "$app_pid"; pgrep -P "$app_pid"; webkit | comm -13 "$work/before" -; } | sort -u); do
+  for pid in $( { echo "$app_pid"; pgrep -P "$app_pid" || true; webkit | comm -13 "$work/before" -; } | sort -u); do
     k=$(kib "$pid"); total=$((total + ${k:-0}))
   done
   mb "$total"
 }
-# The app process's "CG image" region (resident size), or "none".
+# The "CG image" regions (resident size) of the app and its helpers, as "process size", or
+# "none". The app showed one of about 8 MB in a manual check; this says where and when.
 cg_image() {
-  vmmap --summary "$app_pid" 2>/dev/null | awk '$1=="CG" && $2=="image" {print $4; found=1} END {if (!found) print "none"}'
+  found=""
+  for pid in $( { echo "$app_pid"; pgrep -P "$app_pid" || true; webkit | comm -13 "$work/before" -; } | sort -u); do
+    size=$(vmmap --summary "$pid" 2>/dev/null | awk '$1=="CG" && $2=="image" {print $4; exit}')
+    [ -n "$size" ] && found="$found$(ps -o comm= -p "$pid" | sed 's#.*/##') $size, "
+  done
+  [ -n "$found" ] && printf '%s' "${found%, }" || echo none
 }
 
 echo "1/3 idle…" >&2
@@ -118,7 +125,7 @@ report="# Pill first frame and memory, $(date +%Y-%m-%d)
 | Slowest | $(printf '%s\n' "$frames" | tail -1) |
 | Taps timed / missed | $count / $missed |
 
-| Memory (app and its WebKit helpers) | Footprint | App's CG image region |
+| Memory (app and its WebKit helpers) | Footprint | CG image regions |
 | --- | --- | --- |
 | Idle, pill hidden | $idle MB | $idle_cg |
 | After the pill showed | $pill MB | $pill_cg |
