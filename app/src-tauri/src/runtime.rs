@@ -332,12 +332,34 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     tauri::async_runtime::spawn(engine.run(events_rx));
     tauri::async_runtime::spawn(forward_audio(app.clone(), mic_rx, events.clone()));
     tauri::async_runtime::spawn(show_statuses(app.clone(), status_rx));
+    if let Some(taps) = std::env::var("HYPERME_PERF_TAPS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+    {
+        tauri::async_runtime::spawn(perf_taps(events.clone(), taps));
+    }
     let mut shared = lock(app);
     shared.events = Some(events);
     shared._hotkey = Some(hotkey);
     shared.providers = Some(switch);
     shared.dictionary = Some(dictionary_updates);
     Ok(())
+}
+
+/// For `scripts/measure-pill.sh` (`HYPERME_PERF_TAPS=n`): `n` taps of the hotkey, sent where
+/// the hotkey listener sends them, each stamped `press` in the `HYPERME_PERF_LOG` file. A tap is
+/// shorter than the minimum hold and no second key-down follows, so each dictation shows the
+/// recording pill and is cancelled; no audio is sent. In the app, not posted as key events, so
+/// the run needs no Accessibility permission; it leaves out only the event tap's delivery.
+async fn perf_taps(events: mpsc::Sender<Event>, taps: u32) {
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    for _ in 0..taps {
+        hyperme_platform::perf_marks::mark("press");
+        let _ = events.send(Event::KeyDown).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let _ = events.send(Event::KeyUp).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
 }
 
 /// The preferred microphones, from Settings, for the next dictation (#221, AC-2).
@@ -809,6 +831,14 @@ fn on_panel(app: &AppHandle, action: fn(&dyn tauri_nspanel::Panel)) {
 #[specta::specta]
 pub fn pill_view(app: AppHandle) -> Option<View> {
     lock(&app).view.clone()
+}
+
+/// The page drew a state's first frame (`scripts/measure-pill.sh`): a mark in the
+/// `HYPERME_PERF_LOG` file, and nothing when that is not set.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn pill_drawn(kind: String) {
+    hyperme_platform::perf_marks::mark(&format!("drawn {kind}"));
 }
 
 /// The hands-free pill's buttons (#167 AC-4): `stop` stops and pastes, otherwise ✕ cancels.

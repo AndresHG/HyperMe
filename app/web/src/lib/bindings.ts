@@ -79,6 +79,11 @@ export const commands = {
 	 *  recording bars instead).
 	 */
 	pillView: (options?: InvokeOptions) => __TAURI_INVOKE<PillView_Serialize | null>("pill_view", undefined, options),
+	/**
+	 *  The page drew a state's first frame (`scripts/measure-pill.sh`): a mark in the
+	 *  `HYPERME_PERF_LOG` file, and nothing when that is not set.
+	 */
+	pillDrawn: (kind: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("pill_drawn", { kind }, options),
 	diagnosticsView: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticsView_Serialize>("diagnostics_view", undefined, options),
 	/**  The trace of one History item, or none: traces off, or older than their retention (R-11). */
 	historyTrace: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceView_Serialize | null>("history_trace", { id }, options),

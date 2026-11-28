@@ -559,6 +559,16 @@ mod level_tests {
         assert!(page.contains(".pill.hidden, .pill.card { display: none; }"));
     }
 
+    /// scripts/measure-pill.sh times the first frame from the page's mark; without it the
+    /// harness has nothing to measure.
+    #[test]
+    fn the_page_marks_the_first_recording_frame() {
+        let page = include_str!("../../web/src/pill/Pill.svelte");
+        assert!(page.contains(
+            "requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn(kind)))"
+        ));
+    }
+
     /// The native shadow is on for the capsule, its states and the card, off for the bead
     /// (spike of 28 November 2026: the bead's shadow outline was jagged).
     #[test]

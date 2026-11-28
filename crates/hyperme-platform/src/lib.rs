@@ -15,6 +15,8 @@ pub mod microphone;
 pub mod output_mute;
 pub mod paste;
 #[cfg(target_os = "macos")]
+pub mod perf_marks;
+#[cfg(target_os = "macos")]
 pub mod permissions;
 #[cfg(target_os = "macos")]
 pub mod presence;
