@@ -142,11 +142,14 @@ pub fn config(app: &AppHandle) -> Result<Arc<Config>, ConfigError> {
     config_file(app).load()
 }
 
+/// A test copy started from a build folder uses `HyperMe Dev` instead (`install.rs`).
 pub fn data_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .data_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
-        .join("HyperMe")
+        .join(crate::install::data_folder_name(
+            crate::install::running_test_copy(),
+        ))
 }
 
 /// The timing log (R-30): `~/Library/Logs/HyperMe/timing.tsv`, the app's log folder. Written

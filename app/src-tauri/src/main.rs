@@ -23,6 +23,8 @@ mod geometry;
 mod home;
 mod icon;
 #[cfg(any(target_os = "macos", test))]
+mod install;
+#[cfg(any(target_os = "macos", test))]
 mod onboarding;
 #[cfg(any(target_os = "macos", test))]
 mod pill;

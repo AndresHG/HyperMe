@@ -76,6 +76,22 @@ pub fn should_open(at_launch: &AtLaunch) -> bool {
         && at_launch.cleanup_key_saved)
 }
 
+/// The screen the walkthrough opens on when HyperMe starts or is opened again, or `None` to keep
+/// it closed. `resume` is the screen it was on when HyperMe quit before Done: by "Relaunch
+/// HyperMe", by macOS's "Quit & Reopen" after a permission is granted, or by anything else. A
+/// test copy opens it only when asked (`HYPERME_WALKTHROUGH`).
+pub fn launch_step(
+    resume: Option<Step>,
+    needed: bool,
+    test_copy: bool,
+    asked: bool,
+) -> Option<Step> {
+    if test_copy && !asked {
+        return None;
+    }
+    resume.or(needed.then_some(Step::Welcome))
+}
+
 impl Step {
     /// The screen's name in the page and in the resume file.
     pub fn name(self) -> &'static str {
@@ -192,6 +208,32 @@ mod tests {
         assert_eq!(next(Step::Welcome), Some(Step::Microphone));
         assert_eq!(next(Step::Keys), Some(Step::Try));
         assert_eq!(next(Step::Try), None);
+    }
+
+    /// Quit before Done, for any reason, the walkthrough comes back on the screen it was on,
+    /// not on Welcome.
+    #[test]
+    fn comes_back_on_the_screen_it_was_on() {
+        assert_eq!(
+            launch_step(Some(Step::Permissions), true, false, false),
+            Some(Step::Permissions)
+        );
+        // Everything granted and saved, but Try it not done yet.
+        assert_eq!(
+            launch_step(Some(Step::Try), false, false, false),
+            Some(Step::Try)
+        );
+        assert_eq!(launch_step(None, true, false, false), Some(Step::Welcome));
+        assert_eq!(launch_step(None, false, false, false), None);
+    }
+
+    /// A test copy started from a build folder never opens the walkthrough on the user's
+    /// screen unless asked.
+    #[test]
+    fn a_test_copy_opens_it_only_when_asked() {
+        assert_eq!(launch_step(None, true, true, false), None);
+        assert_eq!(launch_step(Some(Step::Keys), true, true, false), None);
+        assert_eq!(launch_step(None, true, true, true), Some(Step::Welcome));
     }
 
     /// The walkthrough opens on a fresh install and whenever something it sets up is missing,
