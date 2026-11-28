@@ -35,6 +35,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::samples::samples_delete_all,
         crate::samples::samples_reveal,
         crate::runtime::pill_view,
+        crate::runtime::pill_drawn,
         crate::diagnostics::diagnostics_view,
         crate::diagnostics::history_trace,
         crate::report::report_build,

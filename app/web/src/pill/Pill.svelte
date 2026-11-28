@@ -27,9 +27,16 @@
       });
       return;
     }
+    const was = kind;
     kind = view.kind;
     label = view.label;
     voice.set(motionOf(kind));
+    // The first frame of a dictation, for scripts/measure-pill.sh: the second animation frame
+    // after the change is the one the compositor has shown. Rust writes a mark only while
+    // measuring.
+    if (kind === 'recording' && was !== 'recording') {
+      requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn(kind)));
+    }
   }
 
   function hide() {
