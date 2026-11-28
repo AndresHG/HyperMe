@@ -12,6 +12,11 @@ name = "hyperme"
 path = "src/main.rs"
 
 [features]
+# Serves the pages embedded from app/web/dist through Tauri's own protocol. Without it Tauri loads
+# `devUrl` (the Vite server of `npm run tauri dev`), so a build made with plain cargo shows white
+# windows when no Vite server runs. scripts/bundle-macos.sh and every cargo run of the app turn it
+# on; `tauri dev` leaves it off (Tauri's convention).
+custom-protocol = ["tauri/custom-protocol"]
 # Developer builds only, never a release (spec 182, R-15 to R-17). Each is switched on at run
 # time by its environment variable: HYPERME_TRACE_CHROME=<path>, HYPERME_OTLP_ENDPOINT=<url>.
 trace-chrome = ["hyperme-devtrace/trace-chrome"]

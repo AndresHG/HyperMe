@@ -74,7 +74,7 @@ sees unless set.
 | `HYPERME_OTLP_ENDPOINT=<url>` | With `--features otel`: spans exported over OTLP/HTTP to `<url>/v1/traces`, such as `https://api.honeycomb.io` |
 | `HYPERME_OTLP_HEADERS=<name>=<value>,…` | Headers for that export, such as `x-honeycomb-team=<your key>`. Never logged; keep the key out of shell history |
 
-The two trace features are for your own builds (`cargo run -p hyperme-app --features otel`). A
+The two trace features are for your own builds (`cargo run -p hyperme-app --features custom-protocol,otel`). A
 release never contains them, and CI checks that (spec 182, R-17). Warnings and errors always go to
 `~/Library/Logs/HyperMe/warnings.log`, with personal text removed.
 
