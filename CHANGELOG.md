@@ -24,6 +24,11 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Fixed
 
+- The keychain asked for your login password after every rebuild or update, once per key. All of
+  a service's keys now share one keychain item (one prompt per update for builds without a Team
+  ID), and `scripts/bundle-macos.sh` signs local builds with a free Apple Development
+  certificate when there is one, so rebuilds stop asking (docs/RELEASING.md).
+
 - The pill at rest showed a dark square with a row of white dots instead of the bead: the bead's
   view was sent at launch before the page had loaded and was lost, so the page kept its warm-up
   recording bars. The page now draws nothing until a view arrives and asks for the current view

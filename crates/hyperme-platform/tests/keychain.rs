@@ -54,3 +54,37 @@ fn keys_round_trip_through_the_keychain() {
     assert_eq!(store.get(&provider).unwrap(), None);
     store.delete(&provider).unwrap();
 }
+
+/// Keychain prompt fix: several keys share one keychain item, so a new build without a Team ID
+/// asks for the password once, not once per key; a key an older build saved in its own item
+/// is still read, then moved into the shared item.
+#[test]
+#[ignore = "writes to the login keychain"]
+fn keys_share_one_item_and_old_items_move_into_it() {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+    let service = format!("HyperMe tests {}", std::process::id());
+    let store = KeychainStore::with_service(&service);
+    let (old, new) = (provider("old"), provider("new"));
+
+    set_generic_password(&service, &old, b"fake-key-1111").unwrap();
+    store.set(&new, "fake-key-2222").unwrap();
+    assert_eq!(store.get(&old).unwrap().as_deref(), Some("fake-key-1111"));
+    assert_eq!(
+        get_generic_password(&service, &old).unwrap_err().code(),
+        -25300,
+        "the old per-key item is gone once moved"
+    );
+    let shared = get_generic_password(&service, hyperme_platform::keychain::KEYS_ACCOUNT).unwrap();
+    let shared = String::from_utf8(shared).unwrap();
+    assert!(shared.contains(&old) && shared.contains(&new));
+
+    store.delete(&old).unwrap();
+    store.delete(&new).unwrap();
+    assert_eq!(
+        get_generic_password(&service, hyperme_platform::keychain::KEYS_ACCOUNT)
+            .unwrap_err()
+            .code(),
+        -25300,
+        "the shared item goes with its last key"
+    );
+}
