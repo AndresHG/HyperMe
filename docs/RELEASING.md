@@ -72,6 +72,28 @@ the owner's login keychain. Unsigned releases are signed with it, and the script
 publish without it. **Back it up with the updater key** (Keychain Access > export as .p12): a new
 identity would make every installed copy lose its permission grants on the next update.
 
+### Apple Development certificate for local builds (free, optional)
+
+The keychain lets a build read HyperMe's keys without a password prompt only if the build's
+*partition* is on the key's list. A build signed by a certificate Apple issued has the partition
+`teamid:<team id>`, the same for every build. A build without a Team ID (the local signing
+identity, or ad hoc) has `cdhash:<hash of that build>`, new with every build, so after each
+rebuild macOS asks for the login password before the first read (checked 28 November 2026: the
+owner's HyperMe items listed up to 34 old build hashes). No access list or script change gets
+around this; only a Team ID does.
+
+A free Apple Development certificate gives local builds a Team ID; it needs only an Apple
+account, not the paid Developer Program:
+
+1. Xcode > Settings > Accounts > **+** > Apple Account, and sign in.
+2. Select the account's Personal Team > **Manage Certificates…** > **+** > **Apple Development**.
+3. `security find-identity -v -p codesigning` now lists `Apple Development: <name> (<id>)`.
+
+`scripts/bundle-macos.sh` then signs with it on its own (or with `HYPERME_LOCAL_IDENTITY`) and
+says which Team ID the build has. The first build signed with it asks once more for the keychain
+and for Accessibility (a new signer); later rebuilds ask for neither. Releases keep the local
+signing identity.
+
 ### Apple Developer ID (deferred by the owner, 27 November 2026)
 
 1. Enrol in the Apple Developer Program as an individual (developer.apple.com/programs).
@@ -125,6 +147,10 @@ macOS blocks the first open of an app that is not notarised. The user opens it o
 System Settings > Privacy & Security > **Open Anyway** (on recent macOS, right-click > Open no
 longer offers this), or runs `xattr -dr com.apple.quarantine /Applications/HyperMe.app`. Later
 updates from the menu install without this step.
+
+Without a Team ID, each update also asks once for the login password, so the new build may read
+HyperMe's provider keys: all of a service's keys share one keychain item (one prompt, not one per
+key; `crates/hyperme-platform/src/keychain.rs`). Developer ID removes the prompt.
 
 ## Settings
 
