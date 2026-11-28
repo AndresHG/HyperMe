@@ -196,6 +196,15 @@ research checks are dropped.
   unverified. The first analysis took its own field list as checked and its headline was
   wrong (PR 1).
 - Small commits with clear messages. Open a GitHub issue for anything deferred.
+- The owner uses the installed HyperMe.app on the same Mac where sessions build and test. Never
+  quit it by name (`osascript -e 'quit app "HyperMe"'`, `killall hyperme`, `pkill -f hyperme`):
+  that quits the owner's copy too. Stop only the process you started, by its pid. A copy run from
+  `target/` or a temporary folder is a test copy: it keeps `~/Library/Application Support/HyperMe
+  Dev` and opens no window unless asked (`HYPERME_WALKTHROUGH`, `HYPERME_OPEN_HOME`,
+  `HYPERME_OPEN_SETTINGS`). Those windows show on the owner's screen, so open them only when a
+  check needs them, and never replace or reinstall `~/Applications/HyperMe.app` unless the owner
+  asked. On 28 November 2026 about 30 test copies and several quits by name looked to the owner like
+  HyperMe opening and closing windows at random.
 - Work data from the owner's employer is out of scope until the owner says otherwise.
 - The repository is meant to be public. Never commit audio, transcripts, meeting notes, personal
   or family details, or anything naming the owner's employer, clients or other projects.

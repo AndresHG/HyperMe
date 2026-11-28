@@ -45,30 +45,32 @@ fn at_launch(app: &AppHandle) -> AtLaunch {
     }
 }
 
-/// Opens the walkthrough at launch when something it sets up is missing.
+/// Opens the walkthrough at launch when something it sets up is missing, or on the screen it
+/// was on when HyperMe quit before Done. A test copy opens it only with `HYPERME_WALKTHROUGH`.
 pub fn open_if_needed(app: &AppHandle) {
     app.manage(MicTest::default());
     // scripts/measure-idle.sh sets this so a baseline measures the idle app, not the walkthrough.
     if std::env::var_os("HYPERME_NO_WALKTHROUGH").is_some() {
         return;
     }
-    // After "Relaunch HyperMe", come back on the same screen.
-    let resume = std::fs::read_to_string(resume_file(app))
-        .ok()
-        .and_then(|name| onboarding::Step::from_name(&name));
-    let _ = std::fs::remove_file(resume_file(app));
-    if resume.is_some() || onboarding::should_open(&at_launch(app)) {
-        open(app, resume.unwrap_or(onboarding::Step::Welcome));
+    let step = onboarding::launch_step(
+        resume_step(app),
+        onboarding::should_open(&at_launch(app)),
+        crate::install::running_test_copy(),
+        std::env::var_os("HYPERME_WALKTHROUGH").is_some(),
+    );
+    if let Some(step) = step {
+        open(app, step);
     }
 }
 
-/// The app was opened again while running: the walkthrough while setup is unfinished,
-/// otherwise Settings.
+/// The app was opened again while running: the walkthrough while setup is unfinished, on the
+/// screen it was on, otherwise Home.
 pub fn reopen(app: &AppHandle) {
-    if onboarding::should_open(&at_launch(app)) {
-        open(app, onboarding::Step::Welcome);
-    } else {
-        crate::home::open(app, "home");
+    let needed = onboarding::should_open(&at_launch(app));
+    match onboarding::launch_step(resume_step(app), needed, false, true) {
+        Some(step) => open(app, step),
+        None => crate::home::open(app, "home"),
     }
 }
 
@@ -97,10 +99,12 @@ pub fn open(app: &AppHandle, step: onboarding::Step) {
     if let Ok(window) = built {
         // Its page process must end when it closes, or it stays in memory while idle.
         let handle = app.clone();
-        window.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                crate::home::free_closed_window(&handle);
-            }
+        window.on_window_event(move |event| match event {
+            // The user closed it: it starts again from Welcome next time. Quitting the app sends
+            // no close request, so a quit keeps the screen to come back to.
+            tauri::WindowEvent::CloseRequested { .. } => forget_step(&handle),
+            tauri::WindowEvent::Destroyed => crate::home::free_closed_window(&handle),
+            _ => {}
         });
         let _ = window.set_focus();
     }
@@ -217,6 +221,8 @@ pub fn input_monitoring() -> bool {
 #[tauri::command]
 #[specta::specta]
 pub fn onboarding_request(app: AppHandle, what: String, prompt: bool) -> Result<(), String> {
+    // Granting Input Monitoring makes macOS offer "Quit & Reopen": come back on this screen.
+    remember_step(&app, onboarding::Step::Permissions);
     if prompt {
         let allowed = match what.as_str() {
             "accessibility" => permissions::request_accessibility(),
@@ -230,9 +236,28 @@ pub fn onboarding_request(app: AppHandle, what: String, prompt: bool) -> Result<
     crate::settings::settings_open(app, what)
 }
 
-/// The file that tells a relaunched HyperMe which walkthrough screen to come back to.
+/// The file that tells a relaunched HyperMe which walkthrough screen to come back to. It stays
+/// until Done or until the user closes the walkthrough, so any quit on the way comes back there.
 fn resume_file(app: &AppHandle) -> std::path::PathBuf {
     crate::runtime::data_dir(app).join("walkthrough-resume")
+}
+
+fn resume_step(app: &AppHandle) -> Option<onboarding::Step> {
+    std::fs::read_to_string(resume_file(app))
+        .ok()
+        .and_then(|name| onboarding::Step::from_name(&name))
+}
+
+fn remember_step(app: &AppHandle, step: onboarding::Step) {
+    let path = resume_file(app);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, step.name());
+}
+
+fn forget_step(app: &AppHandle) {
+    let _ = std::fs::remove_file(resume_file(app));
 }
 
 /// "Relaunch HyperMe": some grants (Input Monitoring above all) only reach the app after a
@@ -246,11 +271,7 @@ pub fn onboarding_relaunch(app: AppHandle, step: String) -> Result<(), String> {
         "HyperMe is running from a terminal: quit that terminal app (⌘Q), open it again and start HyperMe again".to_owned()
     })?;
     if let Some(step) = onboarding::Step::from_name(&step) {
-        let path = resume_file(&app);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        std::fs::write(&path, step.name()).map_err(|e| e.to_string())?;
+        remember_step(&app, step);
     }
     // A detached shell waits until this process has gone, then reopens the bundle.
     std::process::Command::new("/bin/sh")
@@ -362,6 +383,7 @@ pub fn onboarding_can_continue(step: onboarding::Step, checks: onboarding::Check
 #[specta::specta]
 pub fn onboarding_done(app: AppHandle) {
     let _ = onboarding_mic(app.clone(), false);
+    forget_step(&app);
     if let Some(window) = app.get_webview_window(WALKTHROUGH) {
         let _ = window.close();
     }
