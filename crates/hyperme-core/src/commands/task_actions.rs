@@ -146,6 +146,9 @@ pub enum UndoError {
     /// A task was changed, finished, reopened or removed after the command: undoing would
     /// overwrite that, so nothing is changed (docs/ux/commands-page.md, "Edited since").
     EditedSince,
+    /// "Undo anyway" found nothing it may change: every task is gone, replaced or finished
+    /// since, so nothing was changed (review of PR 358).
+    NothingLeft,
     Store(TaskError),
 }
 
@@ -481,10 +484,12 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
             finished_at,
         }],
     };
-    store.revert(steps, force).await.map_err(|e| match e {
-        TaskError::Changed(_) => UndoError::EditedSince,
-        other => UndoError::Store(other),
-    })
+    match store.revert(steps, force).await {
+        Ok(0) => Err(UndoError::NothingLeft),
+        Ok(_) => Ok(()),
+        Err(TaskError::Changed(_)) => Err(UndoError::EditedSince),
+        Err(other) => Err(UndoError::Store(other)),
+    }
 }
 
 /// The task a command saves offline (R-22): the spoken words as its title, no date read from

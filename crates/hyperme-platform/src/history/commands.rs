@@ -104,6 +104,7 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
             steps TEXT,
             undo TEXT,
             undo_until_ms INTEGER NOT NULL DEFAULT 0,
+            undo_started_ms INTEGER,
             search TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS command_log_started ON command_log (started_ms, id);",
@@ -112,12 +113,36 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
 }
 
 const COLUMNS: &str = "id, started_ms, history_id, said, tool, label, field, class, outcome, \
-     link, undo IS NOT NULL AND undo_until_ms > ?3 AND outcome IN ('done', 'confirmed'), \
-     fields, steps";
+     link, undo IS NOT NULL, fields, steps, \
+     undo_until_ms > ?3 AND outcome IN ('done', 'confirmed')";
 
-/// A row of [`COLUMNS`] (`?3` is now, for Undo).
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CommandRow> {
-    Ok(CommandRow {
+/// How an Undo from the page ended, for [`SqliteHistory::end_command_undo`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoEnd {
+    /// The tasks were put back: the row says Undone and its count moves.
+    Undone,
+    /// "Undo anyway" found nothing it may change: the record goes, the outcome stays.
+    NothingLeft,
+    /// Edited since, or the task store failed: the record stays for another try.
+    Kept,
+}
+
+/// What [`SqliteHistory::begin_command_undo`] hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoTake {
+    pub record: String,
+    /// An earlier Undo of this row began and never ended (the app quit between the two
+    /// stores): run it with force, and count a run that changes nothing as undone.
+    pub retry: bool,
+}
+
+/// An Undo that began less than this long ago is still running: a second one waits.
+const UNDO_LEASE_MS: i64 = 60_000;
+
+/// A row of [`COLUMNS`] (`?3` is now, for Undo), and whether Undo's window is open.
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(CommandRow, bool)> {
+    let window: bool = r.get(13)?;
+    let row = CommandRow {
         id: r.get(0)?,
         started_ms: r.get(1)?,
         history_id: r.get(2)?,
@@ -128,18 +153,19 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CommandRow> {
         class: r.get(7)?,
         outcome: CommandOutcome::parse(&r.get::<_, String>(8)?),
         link: r.get(9)?,
-        can_undo: r.get(10)?,
+        can_undo: r.get::<_, bool>(10)? && window,
         fields: r.get(11)?,
         steps: r.get(12)?,
-    })
+    };
+    Ok((row, window))
 }
 
 impl SqliteHistory {
     /// Logs a command when it ends (spec 27, R-28), and adds it to today's totals by outcome
     /// (spec 235, R-1): the one call at a command's end, so the page and Insights never disagree.
-    /// With history off, the words, the field and the link are not kept (AC-8); the undo
-    /// record is, until the next local midnight, and is dropped at the first write or cleanup
-    /// after that (`cleanup_commands`).
+    /// With history off, nothing of the words reaches the disk (spec 27 AC-13, page AC-8): not
+    /// the words, the field, the fields, the steps or the link, and the undo record is held in
+    /// memory only, until midnight or until the app quits.
     pub fn log_command(&mut self, command: NewCommand) -> Result<i64, Error> {
         let now = (self.now)();
         let keep_words = self.settings.enabled;
@@ -174,7 +200,7 @@ impl SqliteHistory {
                 command.class,
                 CommandOutcome::as_str(command.outcome),
                 command.link.filter(|_| keep_words),
-                command.undo,
+                command.undo.as_ref().filter(|_| keep_words),
                 undo_until_ms,
                 command.fields.filter(|_| keep_words),
                 command.steps.filter(|_| keep_words),
@@ -182,6 +208,9 @@ impl SqliteHistory {
             ],
         ))?;
         let id = self.db.last_insert_rowid();
+        if let Some(undo) = command.undo.filter(|_| !keep_words) {
+            self.held_undo.insert(id, (undo, undo_until_ms));
+        }
         self.record_command(outcome)?;
         Ok(id)
     }
@@ -227,12 +256,19 @@ impl SqliteHistory {
         values.extend(words.into_iter().map(rusqlite::types::Value::from));
         let mut statement = Self::sql(self.db.prepare(&sql))?;
         let rows = Self::sql(statement.query_map(rusqlite::params_from_iter(values), row))?;
-        Self::sql(rows.collect())
+        let rows: Vec<(CommandRow, bool)> = Self::sql(rows.collect())?;
+        Ok(rows.into_iter().map(|r| self.with_held(r)).collect())
+    }
+
+    /// A row's Undo, counting a record held in memory with history off.
+    fn with_held(&self, (mut row, window): (CommandRow, bool)) -> CommandRow {
+        row.can_undo |= window && self.held_undo.contains_key(&row.id);
+        row
     }
 
     /// One command, for the details sheet.
     pub fn command(&self, id: i64, now_ms: i64) -> Result<Option<CommandRow>, Error> {
-        Self::sql(
+        let found = Self::sql(
             self.db
                 .query_row(
                     &format!("SELECT {COLUMNS} FROM command_log WHERE id = ?1"),
@@ -240,51 +276,78 @@ impl SqliteHistory {
                     row,
                 )
                 .optional(),
-        )
+        )?;
+        Ok(found.map(|r| self.with_held(r)))
     }
 
-    /// Takes a command's undo record while Undo is offered (before midnight, done or
-    /// confirmed, not undone), clearing it in the database so it is used once: a second Undo,
-    /// on this page or after a restart, finds nothing. Give it back with
-    /// [`command_undo_back`](Self::command_undo_back) when the undo did not happen.
-    pub fn take_command_undo(&mut self, id: i64, now_ms: i64) -> Result<Option<String>, Error> {
+    /// Begins an Undo from the page (mark, then apply, then end): while Undo is offered
+    /// (before midnight, done or confirmed, a record kept), marks the row as undoing and hands
+    /// out its record. The record stays until [`end_command_undo`](Self::end_command_undo), so
+    /// a quit between this database and the task store loses nothing, and the next Undo sees
+    /// the mark and retries (`retry`). A second Undo while one runs finds nothing.
+    pub fn begin_command_undo(&mut self, id: i64, now_ms: i64) -> Result<Option<UndoTake>, Error> {
         let tx = Self::sql(
             self.db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate),
         )?;
-        let undo: Option<String> = Self::sql(
+        let found: Option<(Option<String>, Option<i64>)> = Self::sql(
             tx.query_row(
-                "SELECT undo FROM command_log WHERE id = ?1 AND undo IS NOT NULL
+                "SELECT undo, undo_started_ms FROM command_log WHERE id = ?1
                  AND undo_until_ms > ?2 AND outcome IN ('done', 'confirmed')",
                 params![id, now_ms],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional(),
         )?;
-        if undo.is_some() {
-            Self::sql(tx.execute(
-                "UPDATE command_log SET undo = NULL WHERE id = ?1",
-                params![id],
-            ))?;
+        let Some((stored, started)) = found else {
+            return Ok(None);
+        };
+        let Some(record) = stored.or_else(|| self.held_undo.get(&id).map(|(r, _)| r.clone()))
+        else {
+            return Ok(None);
+        };
+        if started.is_some_and(|ms| now_ms - ms < UNDO_LEASE_MS) {
+            return Ok(None);
         }
+        Self::sql(tx.execute(
+            "UPDATE command_log SET undo_started_ms = ?2 WHERE id = ?1",
+            params![id, now_ms],
+        ))?;
         Self::sql(tx.commit())?;
-        Ok(undo)
+        Ok(Some(UndoTake {
+            record,
+            retry: started.is_some(),
+        }))
     }
 
-    /// Puts back an undo record taken for an undo that did not happen ("Edited since", or the
-    /// task store failed), so the row offers Undo again until midnight.
-    pub fn command_undo_back(&mut self, id: i64, undo: &str) -> Result<(), Error> {
-        Self::sql(self.db.execute(
-            "UPDATE command_log SET undo = ?2 WHERE id = ?1 AND undo IS NULL
-             AND outcome IN ('done', 'confirmed')",
-            params![id, undo],
-        ))?;
+    /// Ends an Undo begun with [`begin_command_undo`](Self::begin_command_undo). Undone marks
+    /// the row, drops its record and moves its count to Undone on the day it was given (spec
+    /// 235, R-1); Nothing left drops the record and keeps the outcome; Kept only clears the
+    /// mark.
+    pub fn end_command_undo(&mut self, id: i64, end: UndoEnd) -> Result<(), Error> {
+        match end {
+            UndoEnd::Kept => {
+                Self::sql(self.db.execute(
+                    "UPDATE command_log SET undo_started_ms = NULL WHERE id = ?1",
+                    params![id],
+                ))?;
+            }
+            UndoEnd::NothingLeft => {
+                self.held_undo.remove(&id);
+                Self::sql(self.db.execute(
+                    "UPDATE command_log SET undo = NULL, undo_started_ms = NULL WHERE id = ?1",
+                    params![id],
+                ))?;
+            }
+            UndoEnd::Undone => self.command_undone(id)?,
+        }
         Ok(())
     }
 
-    /// The command was undone: its row says so and offers Undo no more, and its count moves to
-    /// Undone on the day it was given (spec 235, R-1).
+    /// The command was undone (from the page, or ⌘Z on its card): its row says so and offers
+    /// Undo no more, and its count moves to Undone on the day it was given (spec 235, R-1).
     pub fn command_undone(&mut self, id: i64) -> Result<(), Error> {
+        self.held_undo.remove(&id);
         let found: Option<(i64, String)> = Self::sql(
             self.db
                 .query_row(
@@ -297,21 +360,20 @@ impl SqliteHistory {
         let Some((started_ms, outcome)) = found else {
             return Ok(());
         };
-        let Some(outcome) = CommandOutcome::parse(&outcome) else {
-            return Ok(());
-        };
-        if outcome == CommandOutcome::Undone {
-            return Ok(());
-        }
         Self::sql(self.db.execute(
-            "UPDATE command_log SET outcome = 'undone', undo = NULL WHERE id = ?1",
+            "UPDATE command_log SET outcome = 'undone', undo = NULL, undo_started_ms = NULL
+             WHERE id = ?1",
             params![id],
         ))?;
-        self.move_command_count(started_ms, outcome, CommandOutcome::Undone)
+        match CommandOutcome::parse(&outcome) {
+            Some(CommandOutcome::Undone) | None => Ok(()),
+            Some(outcome) => self.move_command_count(started_ms, outcome, CommandOutcome::Undone),
+        }
     }
 
     /// Deletes one command's row.
     pub fn delete_command(&mut self, id: i64) -> Result<(), Error> {
+        self.held_undo.remove(&id);
         Self::sql(
             self.db
                 .execute("DELETE FROM command_log WHERE id = ?1", params![id]),
@@ -321,6 +383,7 @@ impl SqliteHistory {
 
     /// **Clear history**'s part: every command's row.
     pub(super) fn clear_commands(&mut self) -> Result<(), Error> {
+        self.held_undo.clear();
         Self::sql(self.db.execute("DELETE FROM command_log", []))?;
         Ok(())
     }
@@ -328,11 +391,25 @@ impl SqliteHistory {
     /// Drops every undo record past its midnight, in every mode: with history off it holds task
     /// titles, so it is kept no longer than Undo is offered (AC-8).
     fn expire_undo(&mut self, now: i64) -> Result<(), Error> {
+        self.held_undo.retain(|_, (_, until)| *until > now);
         Self::sql(self.db.execute(
             "UPDATE command_log SET undo = NULL WHERE undo IS NOT NULL AND undo_until_ms <= ?1",
             params![now],
         ))?;
         Ok(())
+    }
+
+    /// Drops the undo records past their midnight now; the app calls it at each local midnight
+    /// (see [`next_undo_expiry_ms`](Self::next_undo_expiry_ms)), besides every open, write and
+    /// cleanup.
+    pub fn expire_command_undo(&mut self) -> Result<(), Error> {
+        let now = (self.now)();
+        self.expire_undo(now)
+    }
+
+    /// The next local midnight from now, in the history's zone: when undo records expire.
+    pub fn next_undo_expiry_ms(&self) -> i64 {
+        self.next_local_midnight_ms((self.now)())
     }
 
     /// The command log's part of the cleanup: expired undo records go, and rows past the

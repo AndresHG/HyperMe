@@ -188,7 +188,7 @@ impl TaskStore for MemoryTaskStore {
         })
     }
 
-    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<(), TaskError> {
+    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
         self.with(|tasks| {
             let mut run = Vec::new();
             for step in steps {
@@ -198,6 +198,7 @@ impl TaskStore for MemoryTaskStore {
                 }
             }
             // On a copy, so a failing step leaves the tasks as they were.
+            let ran = run.len();
             let mut copy = tasks.clone();
             for step in run {
                 match step {
@@ -238,7 +239,7 @@ impl TaskStore for MemoryTaskStore {
                 }
             }
             *tasks = copy;
-            Ok(())
+            Ok(ran)
         })
     }
 

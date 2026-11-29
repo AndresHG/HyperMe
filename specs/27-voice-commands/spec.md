@@ -198,19 +198,20 @@ EARS form. "The app" is HyperMe on macOS.
   One call at a command's end writes the row and adds the outcome to Insights' daily totals
   (spec 235, R-1), so the two never disagree; an Undo from the page moves that day's count to
   Undone. The undo record carries the state the action wrote, so "Edited since" compares against
-  what is stored, after a restart too; it is taken from the row in one database step when used,
-  so it works once, and put back if the undo did not happen; it runs in one task-store
+  what is stored, after a restart too. An Undo marks the row, runs, then clears the record, so
+  a quit between the two databases loses nothing and the next Undo retries it; a second Undo
+  while one runs finds nothing; "Undo anyway" that finds nothing it may change says "Nothing
+  left to undo" and moves no count. The undo runs in one task-store
   transaction, so a failure part way changes nothing, and it never touches a task that reused the
   id (each record keeps the task's creation time) or one finished since. Rows follow history's
   retention days (30 days with history off). They are exempt from the size limit: that limit
   counts the audio on disk (dictations and spoken questions), a row holds a few hundred bytes of
   text and no audio, and retention bounds them; the limit trims the dictations they point at.
-  **Clear history** deletes every row. An undo record is dropped at the first write or cleanup
-  after its midnight, in every mode. With history off a row keeps only the numbers, the tool's
-  label and, until that midnight, the undo record (it holds task titles); never the words,
-  fields or result link
-  ([`docs/ux/commands-page.md`](../../docs/ux/commands-page.md), AC-8, which amends AC-13's
-  "nothing is written"), so Undo still works that day.
+  **Clear history** deletes every row, and the history database overwrites what it deletes
+  (`secure_delete`). An undo record is dropped at local midnight, in every mode. With history
+  off, AC-13 holds: nothing of the words is written. A row keeps only the numbers and the tool's
+  label, and the undo record (it holds task titles) stays in memory only, so the page's Undo
+  works until midnight or until HyperMe quits, whichever comes first, and the page says so.
 - R-29. The trace (spec 182) shall record for each command: router time, pre-filter result, tools
   offered, time to first token, time to the tool call, release to card, and the outcome.
 - R-30. A command shall send to the Commands model only the transcript, the narrowed tool list, the

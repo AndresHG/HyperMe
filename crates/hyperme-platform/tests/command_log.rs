@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use hyperme_core::config::Retention;
 use hyperme_core::schedule::Zone;
 use hyperme_platform::history::{
-    CommandGroup, CommandOutcome, HistorySettings, NewCommand, SqliteHistory,
+    CommandGroup, CommandOutcome, HistorySettings, NewCommand, SqliteHistory, UndoEnd,
 };
 use time::{UtcDateTime, UtcOffset};
 
@@ -131,8 +131,9 @@ fn groups_and_search() {
 }
 
 /// AC-3 (spec 27, R-15a, C-5): Undo is there for a local action done today until local
-/// midnight, then gone; the record is taken once in the database (a second Undo finds
-/// nothing), given back when the undo did not happen, and once undone the row says so.
+/// midnight, then gone. An Undo marks the row and keeps the record until it ends: a second
+/// Undo while one runs finds nothing; Kept (edited since) offers it again, after a reopen too;
+/// a begun Undo the app never ended is handed out again as a retry; once undone the row says so.
 #[test]
 fn undo_lasts_until_midnight_and_once() {
     let dir = temp_dir("undo");
@@ -148,27 +149,51 @@ fn undo_lasts_until_midnight_and_once() {
     };
     assert!(row(&store, 101 * DAY_MS - 60_000).can_undo, "at 23:59");
     assert!(!row(&store, 101 * DAY_MS).can_undo, "after midnight");
-    assert_eq!(store.take_command_undo(id, 101 * DAY_MS).unwrap(), None);
-    let taken = store.take_command_undo(id, NOON).unwrap();
-    assert_eq!(taken.as_deref(), Some("{\"Remove\":[]}"));
+    assert_eq!(store.begin_command_undo(id, 101 * DAY_MS).unwrap(), None);
+    let take = store.begin_command_undo(id, NOON).unwrap().unwrap();
+    assert_eq!(take.record, "{\"Remove\":[]}");
+    assert!(!take.retry);
     assert_eq!(
-        store.take_command_undo(id, NOON).unwrap(),
+        store.begin_command_undo(id, NOON).unwrap(),
         None,
-        "used once"
+        "one at a time"
     );
-    // "Edited since": the record goes back and survives a reopen of the database.
-    store
-        .command_undo_back(id, taken.as_deref().unwrap())
-        .unwrap();
+    // Edited since: the record stays, and survives a reopen of the database.
+    store.end_command_undo(id, UndoEnd::Kept).unwrap();
     drop(store);
     let (mut store, _) = open(&dir, true);
     assert!(row(&store, NOON).can_undo);
-    assert!(store.take_command_undo(id, NOON).unwrap().is_some());
-    store.command_undone(id).unwrap();
+    // Begun, then the app quit before it ended: the next Undo is a retry.
+    store.begin_command_undo(id, NOON).unwrap().unwrap();
+    drop(store);
+    let (mut store, _) = open(&dir, true);
+    let retry = store
+        .begin_command_undo(id, NOON + 61_000)
+        .unwrap()
+        .unwrap();
+    assert!(retry.retry);
+    store.end_command_undo(id, UndoEnd::Undone).unwrap();
     let after = row(&store, NOON);
     assert_eq!(after.outcome, Some(CommandOutcome::Undone));
     assert!(!after.can_undo);
-    assert_eq!(store.take_command_undo(id, NOON).unwrap(), None);
+    assert_eq!(store.begin_command_undo(id, NOON).unwrap(), None);
+}
+
+/// Review of PR 358: "Undo anyway" that finds nothing to change drops the record, keeps the
+/// outcome and does not move the count.
+#[test]
+fn nothing_left_drops_the_record_and_keeps_the_outcome() {
+    let dir = temp_dir("nothing-left");
+    let (mut store, _) = open(&dir, true);
+    let id = store
+        .log_command(command("remind me", CommandOutcome::Done))
+        .unwrap();
+    store.begin_command_undo(id, NOON).unwrap().unwrap();
+    store.end_command_undo(id, UndoEnd::NothingLeft).unwrap();
+    let row = store.command(id, NOON).unwrap().unwrap();
+    assert_eq!(row.outcome, Some(CommandOutcome::Done));
+    assert!(!row.can_undo);
+    assert_eq!(store.usage_days().unwrap()[0].commands, [1, 0, 0, 0, 0, 0]);
 }
 
 /// AC-3: Undo lasts until the next local midnight in the history's zone, across a daylight-saving
@@ -194,8 +219,13 @@ fn undo_ends_at_local_midnight_across_daylight_saving() {
         .unwrap();
     // Local midnight starting day 101 at +1 is 23:00 UTC on day 100.
     let midnight = 101 * DAY_MS - 3_600_000;
-    assert!(store.take_command_undo(id, midnight).unwrap().is_none());
-    assert!(store.take_command_undo(id, midnight - 1).unwrap().is_some());
+    assert!(store.begin_command_undo(id, midnight).unwrap().is_none());
+    assert!(
+        store
+            .begin_command_undo(id, midnight - 1)
+            .unwrap()
+            .is_some()
+    );
 }
 
 /// AC-1, AC-3: one call at a command's end feeds the page and Insights' totals by outcome (spec 235,
@@ -213,8 +243,8 @@ fn the_log_and_the_totals_agree_and_clear_history_clears() {
         .unwrap();
     let counts = |store: &SqliteHistory| store.usage_days().unwrap()[0].commands;
     assert_eq!(counts(&store), [1, 0, 0, 0, 1, 0]);
-    store.take_command_undo(id, NOON).unwrap();
-    store.command_undone(id).unwrap();
+    store.begin_command_undo(id, NOON).unwrap().unwrap();
+    store.end_command_undo(id, UndoEnd::Undone).unwrap();
     store.command_undone(id).unwrap();
     assert_eq!(counts(&store), [0, 0, 0, 1, 1, 0]);
     store.clear_history().unwrap();
@@ -246,7 +276,7 @@ fn history_off_keeps_no_words() {
     assert_eq!((row.fields.as_deref(), row.steps.as_deref()), (None, None));
     assert_eq!(row.label, "Task");
     assert!(row.can_undo);
-    assert!(store.take_command_undo(id, NOON).unwrap().is_some());
+    assert!(store.begin_command_undo(id, NOON).unwrap().is_some());
 }
 
 /// AC-8, spec 27 R-28 as amended: rows follow the history's days; deleting a row deletes it.
@@ -294,30 +324,78 @@ fn every_value(dir: &Path) -> Vec<String> {
     out
 }
 
-/// AC-8 (review of PR 358): with history off, no column holds the task's title or the link
-/// but the undo record, and that goes at the first cleanup after its midnight.
+/// AC-8, spec 27 AC-13 (review of PR 358): with history off, nothing of the words is written:
+/// no column holds the task's title (the undo record is in memory) or the link. Undo works
+/// until midnight, and not after the app quits (a new store has no record).
 #[test]
-fn history_off_keeps_the_title_only_in_the_undo_until_midnight() {
+fn history_off_writes_nothing_of_the_words() {
     let dir = temp_dir("history-off-scan");
     let (mut store, clock) = open(&dir, false);
-    store
+    let new = || NewCommand {
+        undo: Some("{\"Remove\":[{\"title\":\"Call the dentist\"}]}".to_owned()),
+        link: Some("https://github.com/x/hyperme/issues/312".to_owned()),
+        ..command("remind me to call the dentist", CommandOutcome::Done)
+    };
+    let id = store.log_command(new()).unwrap();
+    let holding = |word: &str| {
+        every_value(&dir)
+            .into_iter()
+            .filter(|v| v.contains(word))
+            .count()
+    };
+    assert_eq!(holding("dentist"), 0);
+    assert_eq!(holding("issues/312"), 0);
+    let take = store.begin_command_undo(id, NOON).unwrap().unwrap();
+    assert!(take.record.contains("dentist"), "held in memory");
+    store.end_command_undo(id, UndoEnd::Kept).unwrap();
+    assert!(store.command(id, NOON).unwrap().unwrap().can_undo);
+    // At midnight the held record goes.
+    clock.store(101 * DAY_MS, Ordering::SeqCst);
+    store.expire_command_undo().unwrap();
+    assert_eq!(
+        store.begin_command_undo(id, 101 * DAY_MS - 1).unwrap(),
+        None
+    );
+    // After a quit: nothing to undo.
+    clock.store(NOON, Ordering::SeqCst);
+    let id = store.log_command(new()).unwrap();
+    drop(store);
+    let (mut store, _) = open(&dir, false);
+    assert!(!store.command(id, NOON).unwrap().unwrap().can_undo);
+    assert_eq!(store.begin_command_undo(id, NOON).unwrap(), None);
+}
+
+/// With history on, an expired undo record is dropped at midnight (the app's timer), and the
+/// history file overwrites what it deletes (`secure_delete`): a deleted row's words are not
+/// left in free pages.
+#[test]
+fn an_expired_undo_record_is_dropped_and_overwritten() {
+    let dir = temp_dir("expired");
+    let (mut store, clock) = open(&dir, true);
+    let id = store
         .log_command(NewCommand {
-            undo: Some("{\"Remove\":[{\"title\":\"Call the dentist\"}]}".to_owned()),
-            link: Some("https://github.com/x/hyperme/issues/312".to_owned()),
-            ..command("remind me to call the dentist", CommandOutcome::Done)
+            undo: Some("{\"Remove\":[{\"title\":\"Water the plants\"}]}".to_owned()),
+            ..command(&"Feed the cat ".repeat(400), CommandOutcome::Done)
         })
         .unwrap();
-    let holding =
-        |values: Vec<String>, word: &str| values.into_iter().filter(|v| v.contains(word)).count();
-    assert_eq!(
-        holding(every_value(&dir), "dentist"),
-        1,
-        "the undo record only"
-    );
-    assert_eq!(holding(every_value(&dir), "issues/312"), 0);
+    assert_eq!(store.next_undo_expiry_ms(), 101 * DAY_MS);
     clock.store(101 * DAY_MS, Ordering::SeqCst);
-    store.cleanup().unwrap();
-    assert_eq!(holding(every_value(&dir), "dentist"), 0);
+    store.expire_command_undo().unwrap();
+    assert_eq!(
+        store.begin_command_undo(id, 101 * DAY_MS - 1).unwrap(),
+        None
+    );
+    store.delete_command(id).unwrap();
+    drop(store);
+    let bytes = std::fs::read(dir.join("history.sqlite3")).unwrap();
+    let wal = std::fs::read(dir.join("history.sqlite3-wal")).unwrap_or_default();
+    let found = |b: &[u8], w: &[u8]| b.windows(w.len()).any(|x| x == w);
+    for word in [&b"Water the plants"[..], b"Feed the cat"] {
+        assert!(
+            !found(&bytes, word) && !found(&wal, word),
+            "nothing left in free pages"
+        );
+    }
 }
 
 /// AC-2: an outcome a newer build wrote shows as unknown under Needs a look, never as Done.

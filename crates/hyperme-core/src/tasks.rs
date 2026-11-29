@@ -642,12 +642,13 @@ pub trait TaskStore {
 
     /// Runs an undo in one transaction (specs/27-voice-commands, R-15; #231): every step is
     /// checked with [`RevertStep::check`] against the tasks as the transaction found them, then
-    /// the steps that pass run in order. A failed check or write changes nothing.
+    /// the steps that pass run in order. A failed check or write changes nothing. Returns how
+    /// many steps ran: under `force` it may be none.
     fn revert(
         &self,
         steps: Vec<RevertStep>,
         force: bool,
-    ) -> impl Future<Output = Result<(), TaskError>> + Send;
+    ) -> impl Future<Output = Result<usize, TaskError>> + Send;
 
     /// Applies [`roll_over`] for the day start of `today` and returns the ids rolled.
     fn roll_over(&self, today: Date)

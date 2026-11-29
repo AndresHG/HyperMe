@@ -181,6 +181,9 @@ fn main() {
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // The Commands page's Undo ends at local midnight (spec 27, R-15a).
+            #[cfg(target_os = "macos")]
+            command_page::start_undo_expiry(app.handle());
             #[cfg(target_os = "macos")]
             walkthrough::open_if_needed(app.handle());
             // For measuring and checking Home by eye during development (spec 98, AC-2):

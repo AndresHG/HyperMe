@@ -2149,7 +2149,12 @@ export type TraceView_Serialize = {
 /**  What Undo did. */
 export type UndoOutcome = "undone" | 
 /**  A task was changed since: the page asks "Edited since. Undo anyway?" (AC-5). */
-"edited_since";
+"edited_since" | 
+/**
+ *  "Undo anyway" found nothing it may change (every task gone, replaced or finished since):
+ *  nothing was changed and the row offers Undo no more.
+ */
+"nothing_left";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

@@ -716,7 +716,7 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         store.revert(steps.clone(), false).await,
         Err(TaskError::Changed(first))
     );
-    store.revert(steps, true).await.unwrap();
+    assert_eq!(store.revert(steps, true).await, Ok(0), "nothing ran");
     assert_eq!(store.open().await.unwrap().len(), 1, "the later task stays");
 
     let steps = guards(&store, &[later]).await;

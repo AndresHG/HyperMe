@@ -26,6 +26,7 @@
   let more = $state(false);
   let error = $state('');
   let editedSince = $state<number | null>(null);
+  let nothingLeft = $state<number | null>(null);
   let details = $state<CommandRow | null>(null);
   let trace = $state<TraceView | null>(null);
   let raw = $state(false);
@@ -59,7 +60,8 @@
     try {
       const outcome = await commands.commandUndo(row.id, anyway);
       editedSince = outcome === 'edited_since' ? row.id : null;
-      if (outcome === 'undone') await load();
+      nothingLeft = outcome === 'nothing_left' ? row.id : null;
+      if (outcome !== 'edited_since') await load();
     } catch (e) {
       error = String(e);
     }
@@ -133,7 +135,7 @@
     />
   </div>
   {#if info && !info.history}
-    <p class="note" id="commands-history-off">History is off, so what you said is not kept. Undo still works today.</p>
+    <p class="note" id="commands-history-off">History is off, so nothing you said is kept. Undo works until midnight or until HyperMe quits, whichever comes first.</p>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#each days as day (day.label)}
@@ -148,7 +150,9 @@
           </span>
           <span class="tag" class:warn={['failed', 'took_too_long', 'dropped', 'unknown'].includes(r.outcome)}>{OUTCOME[r.outcome] ?? r.outcome}</span>
           <span class="act">
-            {#if editedSince === r.id}
+            {#if nothingLeft === r.id}
+              <span class="ask">Nothing left to undo</span>
+            {:else if editedSince === r.id}
               <span class="ask">Edited since. Undo anyway?</span>
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); undo(r, true); }}>Undo anyway</Button>
               <Button size="small" variant="borderless" onclick={(e: MouseEvent) => { e.stopPropagation(); editedSince = null; }}>Cancel</Button>

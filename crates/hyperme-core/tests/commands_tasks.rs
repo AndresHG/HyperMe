@@ -622,7 +622,8 @@ async fn a_kept_undo_reverses_a_chain_and_undo_anyway_overrides_an_edit() {
 
 /// Commands page (#231) AC-5, review of PR 358: "Undo anyway" never touches a task that reused
 /// the id of the one the command added, nor a task finished since; a reopen is skipped when
-/// the task was reopened and finished again since.
+/// the task was reopened and finished again since. Each changes nothing and says so
+/// (NothingLeft), never Undone.
 #[tokio::test]
 async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
     let store = MemoryTaskStore::default();
@@ -646,7 +647,11 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         Err(UndoError::EditedSince)
     );
     let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
-    task_actions::undo_anyway(back, &store).await.unwrap();
+    assert_eq!(
+        task_actions::undo_anyway(back, &store).await,
+        Err(UndoError::NothingLeft),
+        "nothing changed is not reported as undone"
+    );
     assert_eq!(titles(&store).await, ["Pay the rent"]);
 
     // Finished since: undo anyway leaves the finished task alone.
@@ -662,9 +667,10 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
     let applied = apply(&store, two).await;
     let id = applied.ids[0];
     store.finish(id, Finish::Done, NOW_MS + 1).await.unwrap();
-    task_actions::undo_anyway(applied.undo, &store)
-        .await
-        .unwrap();
+    assert_eq!(
+        task_actions::undo_anyway(applied.undo, &store).await,
+        Err(UndoError::NothingLeft)
+    );
     assert_eq!(task(&store, id).await.status, Status::Done);
 
     // Reopened and finished again since: the old reopen is skipped.
@@ -685,8 +691,9 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
     .unwrap();
     store.reopen(id).await.unwrap();
     store.finish(id, Finish::Done, NOW_MS + 3).await.unwrap();
-    task_actions::undo_anyway(finish.undo, &store)
-        .await
-        .unwrap();
+    assert_eq!(
+        task_actions::undo_anyway(finish.undo, &store).await,
+        Err(UndoError::NothingLeft)
+    );
     assert_eq!(task(&store, id).await.status, Status::Done, "not reopened");
 }

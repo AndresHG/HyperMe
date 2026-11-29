@@ -521,6 +521,9 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Err(UndoError::EditedSince) => {
                     stays_done(app, &said, "Edited since: nothing was changed")
                 }
+                Err(UndoError::NothingLeft) => {
+                    stays_done(app, &said, "Nothing left to undo: nothing was changed")
+                }
                 Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string()),
             })
         }

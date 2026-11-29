@@ -630,7 +630,7 @@ impl SqliteTaskStore {
 
     /// [`TaskStore::revert`]: checks every step against the tasks as this transaction finds
     /// them, then runs the steps that pass; any failure rolls all of it back.
-    fn revert_now(&self, steps: Vec<RevertStep>, force: bool) -> Result<(), TaskError> {
+    fn revert_now(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
         let mut run = Vec::new();
@@ -640,6 +640,7 @@ impl SqliteTaskStore {
                 run.push(step);
             }
         }
+        let ran = run.len();
         for step in run {
             match step {
                 RevertStep::Remove(g) => remove_in(&tx, g.id)?,
@@ -667,7 +668,8 @@ impl SqliteTaskStore {
                 }
             }
         }
-        sql(tx.commit())
+        sql(tx.commit())?;
+        Ok(ran)
     }
 
     fn finish_now(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<(), TaskError> {
@@ -934,7 +936,7 @@ impl TaskStore for SqliteTaskStore {
         self.unblock_now(blocked, blocker)
     }
 
-    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<(), TaskError> {
+    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
         self.revert_now(steps, force)
     }
 

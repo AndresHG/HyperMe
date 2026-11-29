@@ -459,7 +459,7 @@ test('home-commands', async ({ page }) => {
       ],
       commands_page: ({ filter }) => rows.filter((r) => filter === 'done' ? ['done', 'confirmed'].includes(r.outcome)
         : filter === 'needs_look' ? ['failed', 'took_too_long', 'dropped'].includes(r.outcome) : true),
-      command_undo: () => (undos++ === 0 ? 'edited_since' : 'undone'),
+      command_undo: () => ['edited_since', 'undone', 'nothing_left'][undos++] ?? 'undone',
       command_delete: null,
       history_trace: { bars: [{ stage: 'router', start_ms: 0, duration_ms: 1 }, { stage: 'fields', start_ms: 1, duration_ms: 420 }], speech: '', cleanup: '', outcome: 'acted' },
     };
@@ -485,6 +485,9 @@ test('home-commands', async ({ page }) => {
   await expect(rows.nth(0)).toContainText('Edited since. Undo anyway?');
   await rows.nth(0).getByRole('button', { name: 'Undo anyway' }).click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_undo').map((c) => c.args.anyway))).toEqual([false, true]);
+  // Undo anyway that finds nothing to change says so (review of PR 358).
+  await rows.nth(0).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(rows.nth(0)).toContainText('Nothing left to undo');
   // AC-2: Needs a look.
   await page.getByRole('radio', { name: 'Needs a look' }).check({ force: true });
   await expect(rows).toHaveCount(1);
