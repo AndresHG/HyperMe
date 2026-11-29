@@ -64,6 +64,22 @@ pub struct Term {
     pub heard: Vec<String>,
 }
 
+/// The assistant's name, as the voice-command router looks for it (spec 27, R-2).
+pub const NAME: &str = "Hyper";
+
+/// The default entry for the name with the ways speech engines mishear it (spec 27, R-4), so
+/// the dictionary turns them into [`NAME`] before the router runs and the Dictionary page can
+/// edit them. One matcher for the name and every other entry. The forms are the spec's;
+/// "Háiper" also covers "Haiper" and "HAIPER", since the matcher ignores case and accents, so
+/// removing it removes both. "Piper", also heard in the research, is left out: it is a real
+/// name, and the entry would rewrite it in every dictation.
+pub fn name_term() -> Term {
+    Term {
+        written: NAME.to_owned(),
+        heard: ["Háiper", "Hiper"].map(str::to_owned).to_vec(),
+    }
+}
+
 /// What a fix from History made of the dictionary (R-12, R-17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Corrected {

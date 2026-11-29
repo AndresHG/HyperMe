@@ -8,6 +8,9 @@
 # Hold this key to dictate: "fn" (the Globe key), "right_option", or a chord such as
 # "ctrl+option+space" (modifiers: cmd, ctrl, option, shift, fn; then one key).
 hotkey = "fn"
+# Optional: hold this key to make a dictation a command without saying "Hyper" first. The same
+# values as hotkey, and not the same key. Unset by default.
+# command_hotkey = "right_option"
 # A shorter hold is a tap: nothing is pasted. 50 to 2000.
 min_hold_ms = 250
 # Hands-free: tap, then press again within this many ms to keep recording without holding the

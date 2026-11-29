@@ -5,6 +5,7 @@ pub mod actions;
 pub mod approval;
 pub mod audio;
 pub mod brief;
+pub mod commands;
 pub mod config;
 pub mod config_file;
 pub mod connector_settings;
