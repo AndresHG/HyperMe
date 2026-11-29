@@ -467,11 +467,12 @@ impl<S> Default for CommandSlot<S> {
 
 #[cfg(target_os = "macos")]
 impl<S> CommandSlot<S> {
-    /// Holds `step` for a new card; its serial.
-    pub fn arm(&mut self, step: S) -> u64 {
+    /// Holds `step` for a new card: its serial, and the step it replaced, if any, whose command
+    /// the caller ends (review of PR 355).
+    pub fn arm(&mut self, step: S) -> (u64, Option<S>) {
         self.serial += 1;
-        self.held = Some((self.serial, step));
-        self.serial
+        let replaced = self.held.replace((self.serial, step)).map(|(_, step)| step);
+        (self.serial, replaced)
     }
 
     /// The step, once, if `serial` is the card on screen.
@@ -676,6 +677,10 @@ impl Card {
                         .collect(),
                     CommandStep::Notice => vec![],
                 };
+                // Paste as text on a card whose words no History entry keeps (R-20, R-21).
+                if view.second.is_some() && view.step != CommandStep::Confirm {
+                    keys.push(CardKey::CmdReturn);
+                }
                 keys.push(CardKey::Escape);
                 keys
             }
@@ -709,9 +714,7 @@ impl Card {
                 | (CommandStep::Undone | CommandStep::Confirm, CardKey::Return) => {
                     Some(CardAnswer::CommandMain)
                 }
-                (CommandStep::Confirm, CardKey::CmdReturn) if view.second.is_some() => {
-                    Some(CardAnswer::CommandSecond)
-                }
+                (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
                 (CommandStep::Choose, CardKey::Digit(n))
                     if (1..=view.options.len()).contains(&usize::from(n)) =>
                 {
@@ -1545,6 +1548,23 @@ mod level_tests {
 
         let notice = card(CommandStep::Notice, &[], None);
         assert_eq!(notice.keys(), [CardKey::Escape]);
+        // With no History entry keeping the words, a choice card and a notice take ⌘↵ for Paste
+        // as text (review of PR 355).
+        let unkept = card(
+            CommandStep::Choose,
+            &["Write the report"],
+            Some("Paste as text"),
+        );
+        assert_eq!(
+            unkept.keys(),
+            [CardKey::Digit(1), CardKey::CmdReturn, CardKey::Escape]
+        );
+        assert_eq!(
+            unkept.answer(CardKey::CmdReturn),
+            Some(CardAnswer::CommandSecond)
+        );
+        let unkept = card(CommandStep::Notice, &[], Some("Paste as text"));
+        assert_eq!(unkept.keys(), [CardKey::CmdReturn, CardKey::Escape]);
         // A choice card is taller by a row per choice.
         assert!(choose.size().1 > done.size().1);
     }
@@ -1595,7 +1615,7 @@ mod command_slot_tests {
     #[test]
     fn esc_drops_a_ticket() {
         let mut slot = CommandSlot::default();
-        let serial = slot.arm("ticket");
+        let (serial, _) = slot.arm("ticket");
         assert!(slot.take().is_some());
         assert_eq!(slot.take_for(serial), None);
     }
@@ -1603,7 +1623,7 @@ mod command_slot_tests {
     #[test]
     fn enter_takes_a_ticket_once() {
         let mut slot = CommandSlot::default();
-        let serial = slot.arm("ticket");
+        let (serial, _) = slot.arm("ticket");
         assert_eq!(slot.take_for(serial), Some("ticket"));
         assert_eq!(slot.take_for(serial), None);
     }
@@ -1611,8 +1631,13 @@ mod command_slot_tests {
     #[test]
     fn a_stale_card_cannot_make_a_ticket() {
         let mut slot = CommandSlot::default();
-        let old = slot.arm("old ticket");
-        let new = slot.arm("done card");
+        let (old, _) = slot.arm("old ticket");
+        let (new, replaced) = slot.arm("done card");
+        assert_eq!(
+            replaced,
+            Some("old ticket"),
+            "the replaced step comes back to be ended"
+        );
         assert_ne!(old, new);
         assert_eq!(slot.take_for(old), None);
         assert_eq!(slot.current(), Some(new));
@@ -1624,7 +1649,7 @@ mod command_slot_tests {
         // The runtime clears the slot on key-down (`Status::Recording`) and whenever the card
         // goes (`show`, `hide`); after that no serial takes anything.
         let mut slot = CommandSlot::default();
-        let serial = slot.arm("ticket");
+        let (serial, _) = slot.arm("ticket");
         assert!(slot.take().is_some());
         assert_eq!(slot.current(), None);
         assert_eq!(slot.take_for(serial), None);

@@ -135,6 +135,10 @@ EARS form. "The app" is HyperMe on macOS.
 - R-17. "This" in a command means the selection when there is one, and otherwise the frontmost
   app's name only. The card shows what "this" was taken to be. Window text stays behind the
   off-by-default switch (PRD section 9).
+  *As built, 29 November 2026 (slice 6, PR 355):* a command gets the selection only when the app
+  reports it through Accessibility. In apps that do not (Slack, VS Code, many browsers, or a probe
+  that times out), "this" is not read, and the command uses the spoken words alone. Reading it
+  there with the copy fallback, as voice edits do, is [#359](https://github.com/AndresHG/hyperme/issues/359).
 
 ### Cards, states and failure
 

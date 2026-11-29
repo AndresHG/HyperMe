@@ -55,13 +55,15 @@ pub struct Said {
     pub tool: String,
 }
 
-/// How a command ended (spec 27, slice 6).
+/// How a command ended (spec 27, slice 6; R-28's outcomes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     /// Saved at once, and the done card went without ⌘Z.
     Done,
     /// Saved after ↵ or a pick (a best guess, a choice, a ticket).
     Confirmed,
+    /// Saved, then ⌘Z, and the words were not pasted.
+    Undone,
     Failed,
     TooLong,
     /// Esc, or the card went unanswered: nothing written by this step.
@@ -81,10 +83,23 @@ pub fn ended(
 ) {
 }
 
+/// Whether letting go of `step` ends what its words were for, so its History row goes: only a
+/// done command's. After ⌘Z (`Undone`) or on any card still asking, the row keeps the words
+/// (review of PR 355).
+pub fn discards_words(step: &Step) -> bool {
+    matches!(step, Step::Done { .. })
+}
+
 /// A step the runtime let go of (Esc, the card went, a new dictation, the done card's five
-/// seconds ran out): a done step ends as done or confirmed, with its Undo value; any other ends
-/// dropped.
+/// seconds ran out): a done step ends as done or confirmed, with its Undo value, and its words'
+/// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
+/// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
+    if discards_words(&step)
+        && let Some(said) = step.said()
+    {
+        finished(app, said);
+    }
     match step {
         Step::Done {
             undo,
@@ -94,13 +109,13 @@ pub fn dropped(app: &AppHandle, step: Step) {
             let end = if confirmed { End::Confirmed } else { End::Done };
             ended(app, end, &said.tool, said.dictation, undo);
         }
+        Step::Undone { said } => ended(app, End::Undone, &said.tool, said.dictation, None),
         Step::Apply { said, .. }
         | Step::Offline { said, .. }
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
-        | Step::Ticket { said, .. }
-        | Step::Undone { said } => ended(app, End::Dropped, &said.tool, said.dictation, None),
-        Step::Notice => {}
+        | Step::Ticket { said, .. } => ended(app, End::Dropped, &said.tool, said.dictation, None),
+        Step::Notice(_) => {}
     }
 }
 
@@ -133,8 +148,8 @@ pub enum Step {
     },
     /// Undone: ↵ pastes the words as text (R-15).
     Undone { said: Said },
-    /// A line to read, nothing to do.
-    Notice,
+    /// A line to read; with no History entry to keep them, the words for Paste as text (R-20).
+    Notice(Option<Said>),
 }
 
 impl Step {
@@ -142,6 +157,25 @@ impl Step {
     pub fn runs_first(&self) -> bool {
         matches!(self, Step::Apply { .. } | Step::Offline { .. })
     }
+
+    /// What was said, when the step still carries it.
+    pub fn said(&self) -> Option<&Said> {
+        match self {
+            Step::Apply { said, .. }
+            | Step::Offline { said, .. }
+            | Step::Choose { said, .. }
+            | Step::Confirm { said, .. }
+            | Step::Ticket { said, .. }
+            | Step::Done { said, .. }
+            | Step::Undone { said } => Some(said),
+            Step::Notice(said) => said.as_ref(),
+        }
+    }
+}
+
+/// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
+fn unkept(said: Option<&Said>) -> Option<Said> {
+    said.filter(|s| s.dictation.is_none()).cloned()
 }
 
 /// How long the done card offers ⌘Z (spec 92, T-3).
@@ -151,7 +185,7 @@ async fn run(app: AppHandle, command: Command) -> Ran {
     match work_out(&app, &command).await {
         Ok(Some((step, card))) => {
             // A notice ("no task matches") is the end of the command.
-            if matches!(step, Step::Notice) {
+            if matches!(step, Step::Notice(_)) {
                 ended(&app, End::Failed, "", command.dictation, None);
             }
             crate::runtime::set_command(&app, step, card);
@@ -270,38 +304,38 @@ async fn work_out(
                 CREATE_TICKET => {
                     match ticket::plan(&call.arguments, &connectors, &config.connectors) {
                         Ok(plan) => {
-                            let card = ticket_card(&plan);
+                            let card = ticket_card(&plan, &said);
                             Ok(Some((Step::Ticket { plan, said }, Some(card))))
                         }
-                        Err(why) => Ok(Some((
-                            Step::Notice,
-                            Some(notice("Ticket", &why.to_string())),
-                        ))),
+                        Err(why) => {
+                            let (step, card) = notice_for(Some(&said), "Ticket", &why.to_string());
+                            Ok(Some((step, Some(card))))
+                        }
                     }
                 }
                 "add_tasks" | "update_task" | "finish_task" => {
                     let store = crate::tasks::task_store(app)?;
-                    let open = store.open().await.map_err(|e| e.to_string())?;
+                    // Synchronous SQLite: off the engine's task (review of PR 355).
+                    let open = tokio::task::spawn_blocking(move || store.open_now())
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())?;
                     match task_actions::plan(&call, &dates, &open) {
-                        Err(PlanError::NoTask(said)) => Ok(Some((
-                            Step::Notice,
-                            Some(notice(
-                                "No task",
-                                &format!("No open task matches \u{201c}{said}\u{201d}"),
-                            )),
-                        ))),
-                        Err(PlanError::TooMany { said, count }) => Ok(Some((
-                            Step::Notice,
-                            Some(notice(
-                                "Which task?",
-                                &format!(
-                                    "{count} open tasks match \u{201c}{said}\u{201d}: say a little more"
-                                ),
-                            )),
-                        ))),
+                        Err(PlanError::NoTask(name)) => {
+                            let line = format!("No open task matches \u{201c}{name}\u{201d}");
+                            let (step, card) = notice_for(Some(&said), "No task", &line);
+                            Ok(Some((step, Some(card))))
+                        }
+                        Err(PlanError::TooMany { said: name, count }) => {
+                            let line = format!(
+                                "{count} open tasks match \u{201c}{name}\u{201d}: say a little more"
+                            );
+                            let (step, card) = notice_for(Some(&said), "Which task?", &line);
+                            Ok(Some((step, Some(card))))
+                        }
                         Err(PlanError::NotATaskTool(_)) => Ok(None),
                         Ok(plan) if !plan.questions.is_empty() => {
-                            let card = choose_card(&plan);
+                            let card = choose_card(&plan, &said);
                             Ok(Some((Step::Choose { plan, said }, Some(card))))
                         }
                         Ok(plan) if !sure => {
@@ -341,7 +375,7 @@ async fn apply(
         .map_err(|e| e.to_string())
 }
 
-/// The command is done or pasted: its words no longer need keeping in History.
+/// What the command's words were for is done: its History row goes.
 fn finished(app: &AppHandle, said: &Said) {
     if let Some(id) = said.dictation {
         let _ = crate::runtime::with_history_mut(app, |h| {
@@ -350,7 +384,15 @@ fn finished(app: &AppHandle, said: &Said) {
     }
 }
 
-/// Applies `plan` and gives the done card, or says it could not.
+/// A command that could not go on: it ends failed, and its card says why (with Paste as text
+/// when no History entry keeps the words).
+fn failed(app: &AppHandle, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
+    ended(app, End::Failed, &said.tool, said.dictation, None);
+    notice_for(Some(said), title, line)
+}
+
+/// Applies `plan` and gives the done card, or says it could not. The words' History row stays
+/// until the done card ends (`dropped`), so ⌘Z then Esc never loses them.
 async fn save(
     app: &AppHandle,
     plan: Plan,
@@ -360,26 +402,19 @@ async fn save(
     confirmed: bool,
 ) -> (Step, CommandView) {
     let Ok(store) = crate::tasks::task_store(app) else {
-        ended(app, End::Failed, &said.tool, said.dictation, None);
-        return (Step::Notice, notice("Not saved", "Daily tasks are off"));
+        return failed(app, &said, "Not saved", "Daily tasks are off");
     };
     let (now_ms, today) = now();
     match apply(&store, plan, now_ms, today).await {
-        Ok(applied) => {
-            finished(app, &said);
-            (
-                Step::Done {
-                    undo: Some(applied.undo),
-                    said,
-                    confirmed,
-                },
-                done_card(title, lines),
-            )
-        }
-        Err(why) => {
-            ended(app, End::Failed, &said.tool, said.dictation, None);
-            (Step::Notice, notice("Not saved", &why))
-        }
+        Ok(applied) => (
+            Step::Done {
+                undo: Some(applied.undo),
+                said,
+                confirmed,
+            },
+            done_card(title, lines),
+        ),
+        Err(why) => failed(app, &said, "Not saved", &why),
     }
 }
 
@@ -393,16 +428,14 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             lines,
         } => Some(save(app, plan, said, title, lines, false).await),
         Step::Offline { task, said } => {
-            let store = crate::tasks::task_store(app).ok()?;
+            let Ok(store) = crate::tasks::task_store(app) else {
+                return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+            };
             let title = task.title.clone();
             let id = match store.add(task).await {
                 Ok(id) => id,
-                Err(why) => {
-                    ended(app, End::Failed, &said.tool, said.dictation, None);
-                    return Some((Step::Notice, notice("Not saved", &why.to_string())));
-                }
+                Err(why) => return Some(failed(app, &said, "Not saved", &why.to_string())),
             };
-            finished(app, &said);
             let written = store
                 .open()
                 .await
@@ -420,18 +453,23 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 done_card("Saved offline", vec![title, "Check the date".to_owned()]),
             ))
         }
-        _ => None,
+        other => {
+            dropped(app, other);
+            None
+        }
     }
 }
 
 // --- Card answers ------------------------------------------------------------------------------
 
 /// The card's main action: ↵ on a best guess or a ticket, ⌘Z on a done card, ↵ to paste after an
-/// undo. Returns the next card, if any.
+/// undo. Returns the next card, if any. Every way out ends the command through `ended`.
 pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
     match step {
         Step::Confirm { plan, said } => {
-            let store = crate::tasks::task_store(app).ok()?;
+            let Ok(store) = crate::tasks::task_store(app) else {
+                return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+            };
             let open = store.open().await.unwrap_or_default();
             let lines = describe(&plan.change, &open);
             let title = done_title(&plan.change);
@@ -440,17 +478,33 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         Step::Ticket { plan, said } => {
             // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
             crate::runtime::show_command_notice(app, notice("Creating…", ""));
-            let (next, created) = make_ticket(app, &plan).await;
+            let (next, created) = make_ticket(app, &plan, &said).await;
             if created {
                 finished(app, &said);
+                ended(app, End::Confirmed, &said.tool, said.dictation, None);
+            } else {
+                ended(app, End::Failed, &said.tool, said.dictation, None);
             }
-            let end = if created { End::Confirmed } else { End::Failed };
-            ended(app, end, &said.tool, said.dictation, None);
             Some(next)
         }
-        Step::Done { undo, said, .. } => {
-            let store = crate::tasks::task_store(app).ok()?;
-            let undo = undo?;
+        Step::Done {
+            undo,
+            said,
+            confirmed,
+        } => {
+            let end = if confirmed { End::Confirmed } else { End::Done };
+            // A command that stays done, whatever stopped the undo: its words' row goes.
+            let stays_done = |app: &AppHandle, said: &Said, line: &str| {
+                finished(app, said);
+                ended(app, end, &said.tool, said.dictation, None);
+                notice_for(None, "Not undone", line)
+            };
+            let Ok(store) = crate::tasks::task_store(app) else {
+                return Some(stays_done(app, &said, "Daily tasks are off"));
+            };
+            let Some(undo) = undo else {
+                return Some(stays_done(app, &said, "Nothing to undo"));
+            };
             Some(match task_actions::undo(undo, &*store).await {
                 Ok(()) => (
                     Step::Undone { said: said.clone() },
@@ -464,36 +518,52 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                         second: None,
                     },
                 ),
-                Err(UndoError::EditedSince) => (
-                    Step::Notice,
-                    notice("Not undone", "Edited since: nothing was changed"),
-                ),
-                Err(UndoError::Store(why)) => {
-                    (Step::Notice, notice("Not undone", &why.to_string()))
+                Err(UndoError::EditedSince) => {
+                    stays_done(app, &said, "Edited since: nothing was changed")
                 }
+                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string()),
             })
         }
         Step::Undone { said } => paste_or_copy(app, said).await,
-        Step::Apply { .. } | Step::Offline { .. } | Step::Choose { .. } | Step::Notice => None,
+        // These have no main action: the step stays as it was.
+        other @ (Step::Apply { .. }
+        | Step::Offline { .. }
+        | Step::Choose { .. }
+        | Step::Notice(_)) => {
+            dropped(app, other);
+            None
+        }
     }
 }
 
-/// The second action: Paste as text on a best guess (R-23).
+/// The second action, Paste as text: on a best guess (R-23), and on any card whose words no
+/// History entry keeps (R-20, R-21).
 pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
     match step {
-        Step::Confirm { said, .. } => paste_or_copy(app, said).await,
-        _ => None,
+        Step::Confirm { said, .. }
+        | Step::Choose { said, .. }
+        | Step::Ticket { said, .. }
+        | Step::Undone { said }
+        | Step::Notice(Some(said)) => paste_or_copy(app, said).await,
+        other => {
+            dropped(app, other);
+            None
+        }
     }
 }
 
 /// A pick, 1 to 3, on a choice card. Returns the next card: another choice, or the done card.
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
     let Step::Choose { mut plan, said } = step else {
+        dropped(app, step);
         return None;
     };
-    plan.answer(usize::from(n).checked_sub(1)?).ok()?;
-    if !plan.questions.is_empty() {
-        let card = choose_card(&plan);
+    let answered = usize::from(n)
+        .checked_sub(1)
+        .is_some_and(|choice| plan.answer(choice).is_ok());
+    if !answered || !plan.questions.is_empty() {
+        // A pick out of range changes nothing: the same card again.
+        let card = choose_card(&plan, &said);
         return Some((Step::Choose { plan, said }, card));
     }
     main(app, Step::Confirm { plan, said }).await
@@ -513,7 +583,9 @@ fn now() -> (i64, time::Date) {
 
 /// Pastes the words where they were said (R-15, R-23), once the card has gone: only into the
 /// app in front when the command started and never with secure input on, by the answer card's
-/// rule (`chats::paste_allowed`); otherwise copies them and the card says so.
+/// rule (`chats::paste_allowed`); otherwise copies them and the card says so. Pasted or copied,
+/// the command ends pasted as text and its row goes; if neither worked it ends failed and the
+/// row keeps the words.
 async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView)> {
     use hyperme_core::traits::Inserter;
     use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
@@ -529,22 +601,31 @@ async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView
         ended(app, End::PastedAsText, &said.tool, said.dictation, None);
         return None;
     }
-    let copied = inserter.copy(&said.words).await.is_ok();
-    if copied {
-        finished(app, &said);
+    if inserter.copy(&said.words).await.is_err() {
+        return Some(failed(
+            app,
+            &said,
+            "Paste as text",
+            "The words could not be copied",
+        ));
     }
+    finished(app, &said);
     ended(app, End::PastedAsText, &said.tool, said.dictation, None);
-    let line = match (copied, secure) {
-        (true, true) => "Copied, not pasted: a password field has focus",
-        (true, false) => "Copied, not pasted: another app is in front",
-        (false, _) => "The words could not be copied",
+    let line = if secure {
+        "Copied, not pasted: a password field has focus"
+    } else {
+        "Copied, not pasted: another app is in front"
     };
-    Some((Step::Notice, notice("Paste as text", line)))
+    Some(notice_for(None, "Paste as text", line))
 }
 
 /// ↵ on a ticket's preview: the one write, never repeated (R-16). The card to show, and whether
 /// the ticket was made.
-async fn make_ticket(app: &AppHandle, plan: &TicketPlan) -> ((Step, CommandView), bool) {
+async fn make_ticket(
+    app: &AppHandle,
+    plan: &TicketPlan,
+    said: &Said,
+) -> ((Step, CommandView), bool) {
     use hyperme_providers::actions::{Confirmer, Decision, TicketEnd, run_ticket};
     /// The card was the confirmation: ↵ was already pressed.
     struct Pressed;
@@ -553,15 +634,15 @@ async fn make_ticket(app: &AppHandle, plan: &TicketPlan) -> ((Step, CommandView)
             Decision::Enter
         }
     }
+    let not_created = |line: &str| (notice_for(Some(said), "Ticket not created", line), false);
     // Nothing may have changed since the preview: the account still connected and on, and the
     // tool still asking before it runs (review of PR 355).
     if let Err(why) = still_allowed(app, plan) {
-        let line = format!("Nothing was created: {why}");
-        return ((Step::Notice, notice("Ticket not created", &line)), false);
+        return not_created(&format!("Nothing was created: {why}"));
     }
     let server = match crate::tasks::ticket_server(app, plan) {
         Ok(server) => server,
-        Err(why) => return ((Step::Notice, notice("Ticket not created", &why)), false),
+        Err(why) => return not_created(&why),
     };
     match run_ticket(&server, plan, &Pressed).await {
         Ok(TicketEnd::Created(created)) => {
@@ -569,17 +650,11 @@ async fn make_ticket(app: &AppHandle, plan: &TicketPlan) -> ((Step, CommandView)
                 Some(n) => format!("Ticket #{n} created"),
                 None => "Ticket created".to_owned(),
             };
-            ((Step::Notice, notice(&title, &created.url)), true)
+            (notice_for(None, &title, &created.url), true)
         }
-        Ok(TicketEnd::Made) => ((Step::Notice, notice("Ticket created", "")), true),
-        Ok(TicketEnd::Dropped) => (
-            (Step::Notice, notice("Ticket", "Nothing was created")),
-            false,
-        ),
-        Err(why) => (
-            (Step::Notice, notice("Ticket not created", &why.to_string())),
-            false,
-        ),
+        Ok(TicketEnd::Made) => (notice_for(None, "Ticket created", ""), true),
+        Ok(TicketEnd::Dropped) => not_created("Nothing was created"),
+        Err(why) => not_created(&why.to_string()),
     }
 }
 
@@ -621,6 +696,30 @@ fn notice(title: &str, line: &str) -> CommandView {
     }
 }
 
+/// A notice and its step: with no History entry to keep the words, Paste as text (⌘↵).
+fn notice_for(said: Option<&Said>, title: &str, line: &str) -> (Step, CommandView) {
+    let words = unkept(said);
+    let view = CommandView {
+        second: words.as_ref().map(|_| "Paste as text".to_owned()),
+        ..notice(title, line)
+    };
+    (Step::Notice(words), view)
+}
+
+/// A card a new dictation got in the way of (review of PR 355): its step has ended, so it shows
+/// afterwards only as information, with Paste as text when no History entry keeps the words.
+pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
+    let words = unkept(said);
+    let view = CommandView {
+        step: CommandStep::Notice,
+        options: vec![],
+        main: None,
+        second: words.as_ref().map(|_| "Paste as text".to_owned()),
+        ..view
+    };
+    (Step::Notice(words), view)
+}
+
 fn done_card(title: &str, lines: Vec<String>) -> CommandView {
     CommandView {
         serial: 0,
@@ -645,7 +744,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
     }
 }
 
-fn ticket_card(plan: &TicketPlan) -> CommandView {
+fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
     CommandView {
         serial: 0,
         step: CommandStep::Confirm,
@@ -658,11 +757,11 @@ fn ticket_card(plan: &TicketPlan) -> CommandView {
             .collect(),
         options: vec![],
         main: Some(plan.preview.enter.clone()),
-        second: None,
+        second: unkept(Some(said)).map(|_| "Paste as text".to_owned()),
     }
 }
 
-fn choose_card(plan: &Plan) -> CommandView {
+fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
     let (title, said, options) = match plan.questions.first() {
         Some(Question::WhichTask {
             said, candidates, ..
@@ -688,7 +787,7 @@ fn choose_card(plan: &Plan) -> CommandView {
         lines: vec![format!("\u{201c}{said}\u{201d}")],
         options,
         main: None,
-        second: None,
+        second: unkept(Some(said_by)).map(|_| "Paste as text".to_owned()),
     }
 }
 
@@ -776,7 +875,92 @@ fn when(day: Option<time::Date>, due: Option<Due>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
+
+    fn said(dictation: Option<i64>) -> Said {
+        Said {
+            words: "Hyper, done with the report".to_owned(),
+            pid: Some(42),
+            dictation,
+            tool: "finish_task".to_owned(),
+        }
+    }
+
+    fn which_report() -> Plan {
+        Plan {
+            change: Change::Finish {
+                task: Pick::Asked,
+                how: hyperme_core::tasks::Finish::Done,
+            },
+            questions: vec![Question::WhichTask {
+                slot: Slot::Target,
+                said: "the report".to_owned(),
+                candidates: vec![
+                    (1, "Write the report".to_owned()),
+                    (2, "Send the report".to_owned()),
+                ],
+            }],
+        }
+    }
+
+    /// Review of PR 355, item 1: only a done command's end discards the words' History row.
+    /// After ⌘Z the undone card keeps them, so Esc, the linger or a new dictation loses nothing;
+    /// a card still asking keeps them too.
+    #[test]
+    fn only_a_done_command_lets_its_words_go() {
+        let done = Step::Done {
+            undo: None,
+            said: said(Some(7)),
+            confirmed: false,
+        };
+        assert!(discards_words(&done));
+        assert!(!discards_words(&Step::Undone {
+            said: said(Some(7))
+        }));
+        assert!(!discards_words(&Step::Choose {
+            plan: which_report(),
+            said: said(Some(7)),
+        }));
+        assert!(!discards_words(&Step::Notice(None)));
+    }
+
+    /// Review of PR 355, item 2 (R-20, R-21): with no History entry to keep the words, the choice
+    /// card and every notice offer Paste as text; with one, they do not need to.
+    #[test]
+    fn cards_offer_paste_as_text_when_history_keeps_nothing() {
+        let plan = which_report();
+        assert_eq!(
+            choose_card(&plan, &said(None)).second.as_deref(),
+            Some("Paste as text")
+        );
+        assert_eq!(choose_card(&plan, &said(Some(7))).second, None);
+
+        let (step, view) = notice_for(Some(&said(None)), "No task", "No open task matches");
+        assert_eq!(view.second.as_deref(), Some("Paste as text"));
+        assert!(matches!(step, Step::Notice(Some(_))));
+        let (step, view) = notice_for(Some(&said(Some(7))), "No task", "No open task matches");
+        assert_eq!(view.second, None);
+        assert!(matches!(step, Step::Notice(None)));
+    }
+
+    /// Review of PR 355, item 3: a card a new dictation got in the way of has ended its step, so
+    /// it shows afterwards only as information: no main action, no choices, and Paste as text
+    /// only when no History entry keeps the words.
+    #[test]
+    fn a_parked_card_is_only_information() {
+        let done = done_card("Added", vec!["Call the dentist".to_owned()]);
+        let (step, view) = passive(done, Some(&said(Some(7))));
+        assert_eq!(view.step, CommandStep::Notice);
+        assert_eq!((view.main, view.second), (None, None));
+        assert!(matches!(step, Step::Notice(None)));
+
+        let choose = choose_card(&which_report(), &said(None));
+        let (step, view) = passive(choose, Some(&said(None)));
+        assert!(view.options.is_empty());
+        assert_eq!(view.second.as_deref(), Some("Paste as text"));
+        assert!(matches!(step, Step::Notice(Some(_))));
+    }
 
     /// AC-7b: the done card names what was understood, with the day and the time.
     #[test]

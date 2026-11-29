@@ -866,8 +866,19 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             retry: false,
         });
         shared.card.show(card.clone(), update);
-        shared.generation
+        // Another kind of card in a command card's place: the command's step goes with its card
+        // (review of PR 355), so its timer can never hide the new one.
+        let dropped = if matches!(card, pill::Card::Command(_)) {
+            None
+        } else {
+            shared.command.take()
+        };
+        (shared.generation, dropped)
     };
+    let (generation, dropped) = generation;
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(app, step);
+    }
     let (width, height) = card.size();
     if let Some(window) = app.get_webview_window(PILL) {
         let (x, y) = card_origin(app, (width, height));
@@ -1140,25 +1151,38 @@ fn arm_command_card(
     step: crate::voice_commands::Step,
     mut view: pill::CommandView,
 ) {
-    {
+    let replaced = {
         let mut shared = lock(app);
-        // A dictation already under way: the card would not show, so its step is not armed.
         if shared.busy {
+            // A dictation got in the way (review of PR 355): the step ends now, and its card shows
+            // afterwards only as information.
+            drop(shared);
+            let said = step.said().cloned();
+            crate::voice_commands::dropped(app, step);
+            let parked = crate::voice_commands::passive(view, said.as_ref());
+            lock(app).command_pending = Some((parked.0, Some(parked.1)));
             return;
         }
-        view.serial = shared.command.arm(step);
+        let (serial, replaced) = shared.command.arm(step);
+        view.serial = serial;
+        replaced
+    };
+    if let Some(step) = replaced {
+        crate::voice_commands::dropped(app, step);
     }
     let done = view.step == pill::CommandStep::Done;
     let serial = view.serial;
     show_card(app, pill::Card::Command(view), false);
     if done {
-        // A done card offers ⌘Z for five seconds, then goes (R-13).
+        // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has
+        // taken its place since.
+        let shown = lock(app).generation;
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(crate::voice_commands::UNDO_FOR).await;
             let expired = {
                 let mut shared = lock(&app);
-                if shared.command.current() == Some(serial) {
+                if shared.command.current() == Some(serial) && shared.generation == shown {
                     shared.command.take()
                 } else {
                     None
