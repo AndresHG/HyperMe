@@ -20,7 +20,7 @@ use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
-use hyperme_platform::history::{HistorySettings, SqliteHistory};
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::keychain::KeychainStore;
 use hyperme_platform::log_file::{self, RotatingFile};
@@ -257,6 +257,10 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
             HistorySettings::from_config(&config.history),
         )
         .ok();
+        if let Some(store) = inner.store.as_mut() {
+            // Chat's own retention (spec 271, R-19); a failure here only delays its cleanup.
+            let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
+        }
     }
 }
 
@@ -412,6 +416,14 @@ pub fn refresh_traces(app: &AppHandle) {
     let Some(store) = traces else { return };
     let config = config(app).unwrap_or_default();
     store.set_settings(TraceSettings::from_config(&config.history));
+}
+
+/// Applies Keep chats and Chat's days now (spec 271, R-19, R-20).
+pub fn refresh_chats(app: &AppHandle) {
+    let config = config(app).unwrap_or_default();
+    let _ = with_history_mut(app, |h| {
+        h.set_chat_settings(ChatSettings::from_config(&config.history))
+    });
 }
 
 /// The providers, models and cleanup level each trace is labelled with (spec 182, R-3).

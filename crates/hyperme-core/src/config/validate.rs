@@ -145,6 +145,9 @@ impl Config {
             range("history.retention_days", days.into(), 1, 3650)?;
         }
         range("history.size_limit_mb", h.size_limit_mb, 10, 1_000_000)?;
+        if let Retention::Days(days) = h.chats_retention_days {
+            range("history.chats_retention_days", days.into(), 1, 3650)?;
+        }
 
         let t = &self.tasks;
         let time_of = |key, value: &str| match clock_time(value) {

@@ -93,6 +93,13 @@ pub const FIRST_TOKEN: &str = "first_token";
 /// Saving the finished dictation to the history, after the paste or copy (#195).
 pub const HISTORY_WRITE: &str = "history_write";
 
+/// The root span of one question to Chat (spec 271, R-23); its kind in the trace store.
+pub const QUESTION: &str = "question";
+/// Key release to the question routed: speech, the dictionary and the router.
+pub const ROUTE: &str = "route";
+/// The answers request, with a [`FIRST_TOKEN`] event; it ends with the last token.
+pub const ANSWER: &str = "answer";
+
 /// What a declared field may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -142,7 +149,27 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
     ),
     (INSERT, &[]),
     (HISTORY_WRITE, &[]),
+    (
+        QUESTION,
+        &[
+            ("turn_id", Kind::U64),
+            ("outcome", Kind::Name),
+            ("error_kind", Kind::Name),
+            ("day_context_offered", Kind::Bool),
+            ("day_context_called", Kind::Bool),
+            ("answers_provider", Kind::Name),
+            ("answers_model", Kind::Name),
+        ],
+    ),
+    (ROUTE, &[]),
+    (
+        ANSWER,
+        &[("tokens_in", Kind::U64), ("tokens_out", Kind::U64)],
+    ),
 ];
+
+/// The spans that start a trace: a dictation, or a question (spec 271, R-23).
+const ROOTS: &[&str] = &[DICTATION, QUESTION];
 
 /// Events the layer keeps, by name, on the span they belong to.
 const EVENTS: &[&str] = &[FIRST_TOKEN];
@@ -346,7 +373,7 @@ where
             fields: &mut open.fields,
         });
         let mut extensions = span.extensions_mut();
-        if name == DICTATION {
+        if ROOTS.contains(&name) {
             extensions.insert(Closed::default());
         }
         extensions.insert(open);

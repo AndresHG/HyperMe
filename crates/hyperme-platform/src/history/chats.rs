@@ -1,0 +1,440 @@
+//! Chat's threads (spec 271, R-9, R-19 to R-22), kept in the history database beside the
+//! dictations so they share its size limit (R-19a), under Chat's own retention (CH-5).
+//!
+//! A spoken question is recorded as every dictation is; when the router sends it to Chat, its
+//! audio moves to the turn and its history item goes (spec 27, R-28 as amended 29 November
+//! 2026), so the thread is the only place the question's text and audio are kept. The audio
+//! stays until the answer arrives, and afterwards only while dictation history is on (R-20).
+
+use std::path::PathBuf;
+
+use hyperme_core::config::{self, Retention};
+use hyperme_core::traits::{DictationId, Error};
+use rusqlite::{Connection, params};
+
+use super::{DAY_MS, FAILED_KEPT_MS, HEADER_BYTES, SqliteHistory, error, fold};
+
+pub type ThreadId = i64;
+pub type TurnId = i64;
+
+/// Chat's own retention (spec 271, R-19, CH-5): defaults match dictation history's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatSettings {
+    /// **Keep chats**: threads stay after the answer card closes.
+    pub keep: bool,
+    pub retention: Retention,
+}
+
+impl Default for ChatSettings {
+    fn default() -> Self {
+        ChatSettings {
+            keep: true,
+            retention: Retention::Days(30),
+        }
+    }
+}
+
+impl ChatSettings {
+    pub fn from_config(history: &config::History) -> Self {
+        ChatSettings {
+            keep: history.keep_chats,
+            retention: history.chats_retention_days,
+        }
+    }
+}
+
+/// Where a turn stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnState {
+    /// Asked, no answer yet.
+    Asking,
+    Answered,
+    /// The answer failed or passed its deadline (R-24); the question stays.
+    Failed,
+}
+
+impl TurnState {
+    fn as_str(self) -> &'static str {
+        match self {
+            TurnState::Asking => "asking",
+            TurnState::Answered => "answered",
+            TurnState::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        match s {
+            "answered" => TurnState::Answered,
+            "failed" => TurnState::Failed,
+            _ => TurnState::Asking,
+        }
+    }
+}
+
+/// One row of Chat's list (R-8): a thread with its first question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub id: ThreadId,
+    pub started_ms: i64,
+    /// When its last turn was asked: the list's order and the retention clock.
+    pub updated_ms: i64,
+    pub question: String,
+    pub turns: usize,
+}
+
+/// One question and its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub id: TurnId,
+    pub asked_ms: i64,
+    pub question: String,
+    pub answer: Option<String>,
+    pub state: TurnState,
+    pub message: Option<String>,
+    /// The model that answered, for Switch model (R-12).
+    pub model: Option<String>,
+    pub has_audio: bool,
+}
+
+pub(super) fn create(db: &Connection) -> Result<(), Error> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chat_threads (
+            id INTEGER PRIMARY KEY,
+            started_ms INTEGER NOT NULL,
+            updated_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS chat_threads_updated ON chat_threads (updated_ms, id);
+        CREATE TABLE IF NOT EXISTS chat_turns (
+            id INTEGER PRIMARY KEY,
+            thread_id INTEGER NOT NULL,
+            asked_ms INTEGER NOT NULL,
+            finished_ms INTEGER,
+            question TEXT NOT NULL,
+            answer TEXT,
+            state TEXT NOT NULL CHECK (state IN ('asking', 'answered', 'failed')),
+            message TEXT,
+            model TEXT,
+            audio_bytes INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS chat_turns_thread ON chat_turns (thread_id, id);",
+    )
+    .map_err(|e| error(format!("creating the chat tables: {e}")))
+}
+
+const TURN_COLUMNS: &str = "id, asked_ms, question, answer, state, message, model, audio_bytes";
+
+const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
+        (SELECT question FROM chat_turns WHERE thread_id = t.id ORDER BY id LIMIT 1),
+        (SELECT COUNT(*) FROM chat_turns WHERE thread_id = t.id)
+     FROM chat_threads t";
+
+impl SqliteHistory {
+    fn turn_audio_path(&self, turn: TurnId) -> PathBuf {
+        self.dir.join("audio").join(format!("q-{turn}.wav"))
+    }
+
+    /// Sets Chat's retention (R-19) and applies it at once.
+    pub fn set_chat_settings(&mut self, chat: ChatSettings) -> Result<(), Error> {
+        self.chat = chat;
+        self.cleanup()
+    }
+
+    /// Adds a question to `thread`, or to a new thread. `from` is the dictation the question was
+    /// spoken in: its audio moves to the turn and its history item goes (R-9).
+    pub fn ask(
+        &mut self,
+        thread: Option<ThreadId>,
+        question: &str,
+        from: Option<DictationId>,
+    ) -> Result<(ThreadId, TurnId), Error> {
+        let now = (self.now)();
+        let thread = match thread {
+            Some(id) => {
+                let changed = Self::sql(self.db.execute(
+                    "UPDATE chat_threads SET updated_ms = ?2 WHERE id = ?1",
+                    params![id, now],
+                ))?;
+                if changed == 0 {
+                    return Err(error(format!("no thread {id}")));
+                }
+                id
+            }
+            None => {
+                Self::sql(self.db.execute(
+                    "INSERT INTO chat_threads (started_ms, updated_ms) VALUES (?1, ?1)",
+                    params![now],
+                ))?;
+                self.db.last_insert_rowid()
+            }
+        };
+        Self::sql(self.db.execute(
+            "INSERT INTO chat_turns (thread_id, asked_ms, question, state) VALUES (?1, ?2, ?3, 'asking')",
+            params![thread, now, question],
+        ))?;
+        let turn = self.db.last_insert_rowid();
+        self.open_thread = Some(thread);
+        if let Some(dictation) = from {
+            self.finalize(dictation)?;
+            let bytes = std::fs::metadata(self.audio_path(dictation)).map_or(0, |m| m.len());
+            if bytes > 0 {
+                std::fs::rename(self.audio_path(dictation), self.turn_audio_path(turn))
+                    .map_err(|e| error(format!("moving the question's audio: {e}")))?;
+                Self::sql(self.db.execute(
+                    "UPDATE chat_turns SET audio_bytes = ?2 WHERE id = ?1",
+                    params![turn, bytes as i64],
+                ))?;
+            }
+            self.delete(dictation)?;
+        }
+        Ok((thread, turn))
+    }
+
+    /// The answer arrived (R-1). With history off, the question's audio goes now (R-20).
+    pub fn answered(
+        &mut self,
+        turn: TurnId,
+        answer: &str,
+        model: Option<&str>,
+    ) -> Result<(), Error> {
+        let now = (self.now)();
+        self.finish_turn(turn, TurnState::Answered, Some(answer), None, model, now)?;
+        if !self.settings.enabled {
+            self.drop_turn_audio(turn)?;
+        }
+        self.cleanup()
+    }
+
+    /// The answer failed or passed its deadline (R-24): the question and the failure stay, and
+    /// the audio stays for Retry.
+    pub fn turn_failed(&mut self, turn: TurnId, message: &str) -> Result<(), Error> {
+        let now = (self.now)();
+        self.finish_turn(turn, TurnState::Failed, None, Some(message), None, now)?;
+        self.cleanup()
+    }
+
+    fn finish_turn(
+        &mut self,
+        turn: TurnId,
+        state: TurnState,
+        answer: Option<&str>,
+        message: Option<&str>,
+        model: Option<&str>,
+        now: i64,
+    ) -> Result<(), Error> {
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_turns SET state = ?2, answer = ?3, message = ?4, model = ?5, finished_ms = ?6
+             WHERE id = ?1",
+            params![turn, state.as_str(), answer, message, model, now],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("no turn {turn}")));
+        }
+        Ok(())
+    }
+
+    /// The answer card closed (R-4). With Keep chats off, its thread goes (R-20).
+    pub fn card_closed(&mut self, thread: ThreadId) -> Result<(), Error> {
+        if self.open_thread == Some(thread) {
+            self.open_thread = None;
+        }
+        if self.chat.keep {
+            return Ok(());
+        }
+        self.delete_thread(thread)
+    }
+
+    /// A spoken question's audio, while it is kept, for Retry.
+    pub fn question_audio(&self, turn: TurnId) -> Result<Vec<i16>, Error> {
+        let bytes = std::fs::read(self.turn_audio_path(turn))
+            .map_err(|e| error(format!("no audio for question {turn}: {e}")))?;
+        let data = bytes.get(HEADER_BYTES as usize..).unwrap_or_default();
+        Ok(data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect())
+    }
+
+    /// The turns of a thread, oldest first; empty for an unknown thread.
+    pub fn turns(&self, thread: ThreadId) -> Result<Vec<Turn>, Error> {
+        let mut query = Self::sql(self.db.prepare(&format!(
+            "SELECT {TURN_COLUMNS} FROM chat_turns WHERE thread_id = ?1 ORDER BY id"
+        )))?;
+        let rows = Self::sql(query.query_map(params![thread], |r| {
+            Ok(Turn {
+                id: r.get(0)?,
+                asked_ms: r.get(1)?,
+                question: r.get(2)?,
+                answer: r.get(3)?,
+                state: TurnState::parse(&r.get::<_, String>(4)?),
+                message: r.get(5)?,
+                model: r.get(6)?,
+                has_audio: r.get::<_, i64>(7)? as u64 > HEADER_BYTES,
+            })
+        }))?;
+        let turns: Vec<Turn> = Self::sql(rows.collect())?;
+        Ok(turns
+            .into_iter()
+            .map(|mut t| {
+                t.has_audio = t.has_audio && self.turn_audio_path(t.id).exists();
+                t
+            })
+            .collect())
+    }
+
+    /// Threads newest first, older than `before` (its `updated_ms` and id), up to `limit` (R-8).
+    pub fn threads(
+        &self,
+        before: Option<(i64, ThreadId)>,
+        limit: usize,
+    ) -> Result<Vec<Thread>, Error> {
+        self.scan_threads(before, limit, |_| Ok(true))
+    }
+
+    /// As [`threads`](Self::threads), only those whose questions or answers hold every word of
+    /// `query`, ignoring case and accents (R-13).
+    pub fn search_threads(
+        &self,
+        query: &str,
+        before: Option<(i64, ThreadId)>,
+        limit: usize,
+    ) -> Result<Vec<Thread>, Error> {
+        let folded = fold(query);
+        let words: Vec<&str> = folded.split_whitespace().collect();
+        self.scan_threads(before, limit, |thread| {
+            let text: String = self
+                .turns(thread.id)?
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{} {} ",
+                        t.question,
+                        t.answer.as_deref().unwrap_or_default()
+                    )
+                })
+                .collect();
+            let text = fold(&text);
+            Ok(words.iter().all(|w| text.contains(w)))
+        })
+    }
+
+    fn scan_threads(
+        &self,
+        before: Option<(i64, ThreadId)>,
+        limit: usize,
+        mut keep: impl FnMut(&Thread) -> Result<bool, Error>,
+    ) -> Result<Vec<Thread>, Error> {
+        let (ms, id) = before.unwrap_or((i64::MAX, ThreadId::MAX));
+        let mut query = Self::sql(self.db.prepare(&format!(
+            "{THREAD_SELECT} WHERE t.updated_ms < ?1 OR (t.updated_ms = ?1 AND t.id < ?2)
+             ORDER BY t.updated_ms DESC, t.id DESC"
+        )))?;
+        let mut rows = Self::sql(query.query(params![ms, id]))?;
+        let mut threads = Vec::new();
+        while threads.len() < limit {
+            let Some(r) = Self::sql(rows.next())? else {
+                break;
+            };
+            let thread = Self::sql((|| {
+                Ok(Thread {
+                    id: r.get(0)?,
+                    started_ms: r.get(1)?,
+                    updated_ms: r.get(2)?,
+                    question: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    turns: r.get::<_, i64>(4)? as usize,
+                })
+            })())?;
+            if keep(&thread)? {
+                threads.push(thread);
+            }
+        }
+        Ok(threads)
+    }
+
+    /// Deletes a thread, its turns and their audio (R-21).
+    pub fn delete_thread(&mut self, thread: ThreadId) -> Result<(), Error> {
+        let turns = self.ids("SELECT id FROM chat_turns WHERE thread_id = ?1", thread)?;
+        for turn in turns {
+            self.remove_audio_file(self.turn_audio_path(turn))?;
+        }
+        Self::sql(self.db.execute(
+            "DELETE FROM chat_turns WHERE thread_id = ?1",
+            params![thread],
+        ))?;
+        Self::sql(
+            self.db
+                .execute("DELETE FROM chat_threads WHERE id = ?1", params![thread]),
+        )?;
+        Ok(())
+    }
+
+    /// **Clear chats**: every thread and its audio; dictations stay (R-19a).
+    pub fn clear_chats(&mut self) -> Result<(), Error> {
+        for thread in self.ids("SELECT id FROM chat_threads WHERE ?1 = ?1", 0)? {
+            self.delete_thread(thread)?;
+        }
+        Ok(())
+    }
+
+    fn drop_turn_audio(&mut self, turn: TurnId) -> Result<(), Error> {
+        self.remove_audio_file(self.turn_audio_path(turn))?;
+        Self::sql(self.db.execute(
+            "UPDATE chat_turns SET audio_bytes = 0 WHERE id = ?1",
+            params![turn],
+        ))?;
+        Ok(())
+    }
+
+    /// The bytes of the questions' audio, counted toward the history's size limit (R-19a).
+    pub(super) fn chat_audio_bytes(&self) -> Result<u64, Error> {
+        let total: i64 = Self::sql(self.db.query_row(
+            "SELECT COALESCE(SUM(audio_bytes), 0) FROM chat_turns",
+            [],
+            |r| r.get(0),
+        ))?;
+        Ok(total as u64)
+    }
+
+    /// Threads by when they were last used, oldest first, for the size limit.
+    pub(super) fn threads_by_age(&self) -> Result<Vec<(i64, ThreadId)>, Error> {
+        let mut query = Self::sql(
+            self.db
+                .prepare("SELECT updated_ms, id FROM chat_threads ORDER BY updated_ms, id"),
+        )?;
+        let rows = Self::sql(query.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?;
+        Self::sql(rows.collect())
+    }
+
+    /// Chat's part of the cleanup: Keep chats off leaves no thread but the one whose card is
+    /// open, Chat's days apply, and with history off answered
+    /// questions keep no audio and failed ones keep it 24 hours, as dictations do.
+    pub(super) fn cleanup_chats(&mut self, now: i64) -> Result<(), Error> {
+        if !self.chat.keep {
+            for thread in self.ids(
+                "SELECT id FROM chat_threads WHERE id != ?1",
+                self.open_thread.unwrap_or(-1),
+            )? {
+                self.delete_thread(thread)?;
+            }
+            return Ok(());
+        }
+        if let Retention::Days(days) = self.chat.retention {
+            let cutoff = now - i64::from(days) * DAY_MS;
+            for thread in self.ids("SELECT id FROM chat_threads WHERE updated_ms < ?1", cutoff)? {
+                self.delete_thread(thread)?;
+            }
+        }
+        if !self.settings.enabled {
+            let expired = self.ids(
+                "SELECT id FROM chat_turns WHERE audio_bytes > 0 AND (state = 'answered'
+                 OR (state = 'failed' AND finished_ms < ?1))",
+                now - FAILED_KEPT_MS,
+            )?;
+            for turn in expired {
+                self.drop_turn_audio(turn)?;
+            }
+        }
+        Ok(())
+    }
+}
