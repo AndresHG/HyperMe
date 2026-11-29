@@ -924,6 +924,11 @@ export type HomeInfo = {
 	/**  History is on; while it is off, History lists only failed items with audio. */
 	history: boolean,
 	dictionary: boolean,
+	/**
+	 *  How many settings in config.toml this version does not know and ignores (#327),
+	 *  for the note at the top of Home; the Setup check lists them.
+	 */
+	unknown_settings: number,
 };
 
 /**  Home reloads a block or a section (R-22). */

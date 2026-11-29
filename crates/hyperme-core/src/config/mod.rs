@@ -33,6 +33,7 @@ macro_rules! or_default {
 }
 
 mod edit;
+pub mod known;
 mod providers;
 mod sections;
 mod validate;
@@ -105,6 +106,25 @@ impl fmt::Display for UnknownKey {
     }
 }
 
+/// The keys the default config and the provider catalogue document, table by table (#327).
+fn documented_keys() -> &'static known::Known {
+    static KNOWN: std::sync::OnceLock<known::Known> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let mut known = known::Known::new();
+        known::add_documented(&mut known, DEFAULT_CONFIG);
+        known::add_documented(&mut known, DEFAULT_PROVIDERS);
+        // Written by Settings (`set_fallback`), which edits a commented-out line in place and
+        // removes it again, so the default file cannot show it.
+        for section in ["speech", "cleanup"] {
+            known
+                .entry(section.to_owned())
+                .or_default()
+                .insert("fallback".to_owned());
+        }
+        known
+    })
+}
+
 /// Deserializes TOML, noting the dotted path of every key no struct takes (#327).
 fn from_toml_noting<T: serde::de::DeserializeOwned>(
     text: &str,
@@ -127,27 +147,43 @@ pub(crate) fn from_toml_strict<T: serde::de::DeserializeOwned>(text: &str) -> Re
 }
 
 /// The line an unknown key is on: the header for a whole section, else the first `key =` line
-/// inside the table its parent names. `None` when it cannot be placed (an inline table).
+/// inside the table its parent names. A numeric part of the path is the index of an array of
+/// tables (`commands.keywords.1.emoji`): the key is looked for in that block. `None` when it
+/// cannot be placed (an inline table).
 fn unknown_line(text: &str, path: &str) -> Option<usize> {
-    let (table, key) = match path.rsplit_once('.') {
-        Some((table, key)) => (table, key),
-        None => ("", path),
-    };
+    let parts: Vec<&str> = path.split('.').collect();
+    let (key, parent) = parts.split_last()?;
+    // The table's name without indices, and which block of an array of tables it is in.
+    let index = parent.iter().rev().find_map(|p| p.parse::<usize>().ok());
+    let table = parent
+        .iter()
+        .filter(|p| p.parse::<usize>().is_err())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(".");
     let mut current = String::new();
+    let mut seen = 0usize;
+    let mut block: Option<usize> = None;
     for (at, line) in text.lines().enumerate() {
         let trimmed = line.trim();
         if let Some(header) = trimmed.strip_prefix('[') {
+            let array = header.starts_with('[');
             let name = header.trim_start_matches('[').split(']').next()?.trim();
-            if table.is_empty() && name == key {
+            if parent.is_empty() && name == *key {
                 return Some(at + 1);
             }
             current = name.to_owned();
+            block = None;
+            if array && name == table {
+                block = Some(seen);
+                seen += 1;
+            }
             continue;
         }
         let assigns = trimmed
             .split_once('=')
-            .is_some_and(|(k, _)| k.trim().trim_matches('"') == key);
-        if assigns && current == table {
+            .is_some_and(|(k, _)| k.trim().trim_matches('"') == *key);
+        if assigns && current == table && (index.is_none() || block == index) {
             return Some(at + 1);
         }
     }
@@ -158,6 +194,9 @@ fn unknown_line(text: &str, path: &str) -> Option<usize> {
 /// Presets are data files, not config. Settings writes this part of the file whole
 /// (`connector_settings::write_connectors`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
+#[serde(deny_unknown_fields)]
 pub struct Connectors {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<CustomServer>,
@@ -284,6 +323,27 @@ impl Config {
         reject_secrets(&table, "", text, path)?;
         // #327: unknown keys load, noted for a warning, so a newer build's file still opens.
         let (mut config, ignored): (Config, _) = from_toml_noting(text).map_err(parse_error)?;
+        // Review of PR 333: a key one or two letters from a known one is a probable typo, which
+        // would quietly fall back to its default (Keep chats on, the cloud endpoint instead of
+        // this Mac's): it still refuses the file. Only a file with unknown keys pays for this.
+        if !ignored.is_empty() {
+            let mut known = documented_keys().clone();
+            known::add_present(&mut known, &table, &ignored);
+            for key in &ignored {
+                if let Some(like) = known::near_miss(key, &known) {
+                    let line = unknown_line(text, key)
+                        .map_or_else(String::new, |line| format!(" (line {line})"));
+                    return Err(ConfigError::Invalid {
+                        path: path.to_owned(),
+                        key: key.clone(),
+                        message: format!(
+                            "is not a setting{line}: did you mean `{like}`? A misspelt setting \
+                             would quietly fall back to its default, so the file is not read"
+                        ),
+                    });
+                }
+            }
+        }
         config.unknown = ignored
             .into_iter()
             .map(|key| UnknownKey {

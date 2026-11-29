@@ -15,4 +15,6 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 
 Your dictation, speech, cleanup, history, timing, task, provider and connector settings stay as they are: the older build reads them.
 
+One exception from 327 on: the `[connectors]` block stays strict, because saving a connector rewrites that whole block and would drop a line it does not know. A connector setting from a newer build stops an older one with "unknown field". Remove that line.
+
 To check, open the older build. If it still stops, its message names the line it does not know: remove that line too.

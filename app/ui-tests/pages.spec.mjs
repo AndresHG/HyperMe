@@ -419,3 +419,22 @@ test('setup-no-config-warnings', async ({ page }) => {
   await page.evaluate(() => window.openSettings('setup'));
   await expect(page.locator('#setup .row[data-words^="config settings file"]')).toHaveCount(0);
 });
+
+// #327 (review of PR 333): Home says when config.toml holds settings this version ignores, and
+// Show opens the Setup check that lists them; with none, nothing shows.
+test('home-config-note', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_info: { history: true, dictionary: true, unknown_settings: 2 } };
+  });
+  await open(page, 'home.html#home');
+  const note = page.locator('#config-note');
+  await expect(note).toContainText("config.toml has 2 settings this version doesn't know");
+  expect(await layoutProblems(page)).toEqual([]);
+  await note.getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('#setup')).toBeVisible();
+});
+
+test('home-no-config-note', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await expect(page.locator('#config-note')).toHaveCount(0);
+});

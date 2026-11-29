@@ -46,6 +46,9 @@ pub enum ToolAccess {
 
 /// Tool names or `*` patterns for each access level.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
+#[serde(deny_unknown_fields)]
 pub struct ToolLists {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -358,6 +361,9 @@ pub enum CustomAuth {
 /// A custom MCP server from the config's `[[connectors.custom]]` (R-4). A bearer token or
 /// client secret is entered in Settings and kept in the keychain; the file never holds one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
+#[serde(deny_unknown_fields)]
 pub struct CustomServer {
     pub id: String,
     pub name: String,

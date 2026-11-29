@@ -18,6 +18,9 @@ toml.workspace = true
 # The config's unknown keys (#327): which keys a struct ignored, so a file written by a newer
 # build loads with a warning instead of failing. Small, by serde's author, MIT OR Apache-2.0.
 serde_ignored = "0.1.14"
+# Edit distance for a probable typo among the config's unknown keys (#327). Already in the tree
+# through clap; MIT.
+strsim = "0.11.1"
 # The state machine is one async task: channels, timers and select!; it never starts a runtime.
 # rt: only for spawn_blocking, the selection probe off the recording path (spec 151, R-1).
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

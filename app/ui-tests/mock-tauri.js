@@ -20,7 +20,7 @@
   // Spec 267: the first Correct asks to keep samples; once agreed, it saves.
   let agreed = false;
   const fixtures = {
-    home_info: { history: true, dictionary: true },
+    home_info: { history: true, dictionary: true, unknown_settings: 0 },
     // The 0.2 preview switch, on as in the owner's copy; a check sets it off with
     // `window.__mockOverrides` (an init script) to see the page as 0.1 shows it.
     preview_v0_2: true,
