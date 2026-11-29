@@ -399,5 +399,11 @@ impl Config {
                 c.key_url.clone_from(&entry.key_url);
             }
         }
+        if let Some(entry) = self.providers.get(&self.commands.provider) {
+            let m = &mut self.commands;
+            if m.endpoint.is_empty() {
+                m.endpoint.clone_from(&entry.endpoint);
+            }
+        }
     }
 }

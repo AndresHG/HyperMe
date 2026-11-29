@@ -446,7 +446,7 @@ impl ChatCleanup {
     }
 }
 
-fn provider_error(provider: &str, kind: ErrorKind, what: impl fmt::Display) -> Error {
+pub(crate) fn provider_error(provider: &str, kind: ErrorKind, what: impl fmt::Display) -> Error {
     Error {
         kind,
         message: format!("{provider}: {what}"),
@@ -541,7 +541,7 @@ pub(crate) async fn list_models_within(
 
 /// Whether an error answer means the model does not exist. Providers say it in different
 /// shapes: OpenAI and Groq a `model_not_found` code, Google a 404 naming `models/…`.
-fn model_not_found(status: StatusCode, body: &str) -> bool {
+pub(crate) fn model_not_found(status: StatusCode, body: &str) -> bool {
     let lower = body.to_lowercase();
     lower.contains("model_not_found")
         || (status == StatusCode::NOT_FOUND && lower.contains("model"))

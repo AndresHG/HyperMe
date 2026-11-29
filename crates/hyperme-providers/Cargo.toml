@@ -28,6 +28,7 @@ rmcp = { version = "3.12.0", default-features = false, features = ["client", "re
 time.workspace = true
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
 # The fake MCP server in tests/fake_mcp: rmcp's own streamable HTTP server behind a small hyper
 # server that checks the bearer token. hyper, hyper-util and http-body-util are already in the

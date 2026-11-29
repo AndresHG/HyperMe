@@ -1,0 +1,304 @@
+//! Slice 4 of specs/27-voice-commands: stages 2 and 3 over the OpenAI-compatible client,
+//! against a local chat server. Tests cite the slice's criteria on issue #279 (AC-4d to AC-4f,
+//! AC-9). No test calls a paid API or needs a key.
+
+use std::time::Duration;
+
+use hyperme_core::commands::keywords::KeywordTable;
+use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::tools::{Refusal, ToolRegistry};
+use hyperme_core::config::Config;
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+use hyperme_core::traits::ErrorKind;
+use hyperme_providers::any;
+use hyperme_providers::commands::ChatModel;
+use serde_json::{Value, json};
+
+mod chat_server;
+use chat_server::*;
+
+const KEY: &str = "not-a-real-key-for-tests";
+
+fn model(endpoint: &str) -> ChatModel {
+    ChatModel::new("groq", endpoint, "openai/gpt-oss-20b", "low", KEY).unwrap()
+}
+
+/// A chat answer with one tool call whose arguments are `arguments`, a JSON string.
+fn tool_call(name: &str, arguments: &str) -> Answer {
+    let body = json!({"choices": [{"index": 0, "message": {
+        "role": "assistant",
+        "tool_calls": [{"id": "c1", "type": "function",
+            "function": {"name": name, "arguments": arguments}}],
+    }}]});
+    answer("200 OK", "application/json", &body.to_string())
+}
+
+fn text(content: &str) -> Answer {
+    let body =
+        json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": content}}]});
+    answer("200 OK", "application/json", &body.to_string())
+}
+
+/// The JSON body of a raw request the server saw.
+fn body(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    serde_json::from_str(body).unwrap()
+}
+
+fn context() -> Context {
+    Context {
+        now: time::macros::datetime!(2026-11-26 09:00),
+        time_zone: "Europe/Madrid".to_owned(),
+        app: Some("Notes".to_owned()),
+        dictionary: String::new(),
+        selection: None,
+    }
+}
+
+struct World {
+    registry: ToolRegistry,
+    table: KeywordTable,
+}
+
+fn world() -> World {
+    World {
+        registry: ToolRegistry::built_in(),
+        table: KeywordTable::new(&Config::default().commands.keywords),
+    }
+}
+
+fn stages<'a>(
+    w: &'a World,
+    classifier: &'a ChatModel,
+    fields: &'a ChatModel,
+) -> Stages<'a, ChatModel, ChatModel> {
+    Stages {
+        registry: &w.registry,
+        table: &w.table,
+        classifier,
+        fields,
+        fallback: None,
+        deadline: Duration::from_secs(4),
+    }
+}
+
+/// AC-4e (R-9, R-30): the stage 3 request carries the model, the two messages, the narrowed
+/// tools with their schemas, `tool_choice: required` and the reasoning effort, and nothing
+/// else; the answer's call comes back parsed.
+#[tokio::test]
+async fn the_fields_request_carries_only_what_r30_allows() {
+    let (base, requests) = serve(
+        models(),
+        tool_call("add_tasks", r#"{"tasks":[{"title":"Call the dentist"}]}"#),
+    )
+    .await;
+    let fields = model(&base);
+    let w = world();
+    let understood = stages(&w, &fields, &fields)
+        .understand("remind me to call the dentist", &context())
+        .await;
+    let Understood::Call { call, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(call.arguments["tasks"][0]["title"], "Call the dentist");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0].starts_with("POST /v1/chat/completions"),
+        "{}",
+        requests[0]
+    );
+    let sent = body(&requests[0]);
+    let mut keys: Vec<&str> = sent
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "messages",
+            "model",
+            "reasoning_effort",
+            "tool_choice",
+            "tools"
+        ]
+    );
+    assert_eq!(sent["model"], "openai/gpt-oss-20b");
+    assert_eq!(sent["tool_choice"], "required");
+    let tools: Vec<&str> = sent["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tools,
+        ["add_tasks", "update_task", "finish_task", "just_dictation"]
+    );
+    assert_eq!(sent["tools"][0]["type"], "function");
+    assert_eq!(sent["tools"][0]["function"]["parameters"]["type"], "object");
+    assert_eq!(sent["messages"][0]["role"], "system");
+    assert_eq!(
+        sent["messages"][1],
+        json!({"role": "user", "content": "<command>remind me to call the dentist</command>"})
+    );
+}
+
+/// AC-4d (R-8a, C-8): the classifier is a plain completion on the cleanup model, with no tools.
+#[tokio::test]
+async fn the_classifier_is_a_plain_completion() {
+    let (base, requests) = serve(models(), text("tasks")).await;
+    let classifier = model(&base);
+    let answer = classifier
+        .classify(
+            "Pick one.",
+            "<command>pasa lo del seguro al lunes</command>",
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer, "tasks");
+    let sent = body(&requests.lock().unwrap()[0]);
+    assert!(sent.get("tools").is_none(), "{sent}");
+    assert_eq!(sent["messages"][0]["content"], "Pick one.");
+}
+
+/// AC-4f: the host's schema refusal (HTTP 400 `tool_use_failed`, as Groq sends it) and
+/// arguments that are not JSON are invalid answers, not failures.
+#[tokio::test]
+async fn refused_and_broken_calls_are_invalid() {
+    let refused = answer(
+        "400 Bad Request",
+        "application/json",
+        r#"{"error":{"message":"Failed to call a function.","type":"invalid_request_error","code":"tool_use_failed"}}"#,
+    );
+    let broken = tool_call("add_tasks", r#"{"tasks": [{"title": "Call"#);
+    for reply in [refused, broken] {
+        let (base, requests) = serve(models(), reply).await;
+        let w = world();
+        let tools: Vec<_> = ["add_tasks"]
+            .iter()
+            .filter_map(|n| w.registry.get(n))
+            .collect();
+        let answer = model(&base).call_tool("s", "u", &tools).await.unwrap();
+        assert_eq!(answer, ModelAnswer::Invalid);
+        drop(requests);
+    }
+}
+
+/// AC-4f: an invalid answer is asked again once, then refused; two requests in all.
+#[tokio::test]
+async fn an_invalid_call_is_asked_once_more() {
+    let (base, requests) = serve(models(), tool_call("add_tasks", "not json")).await;
+    let fields = model(&base);
+    let w = world();
+    let understood = stages(&w, &fields, &fields)
+        .understand("remind me to call the dentist", &context())
+        .await;
+    assert!(
+        matches!(understood, Understood::Refused(Refusal::Malformed)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+/// AC-9 (R-21): a 401 names the provider and never shows the key.
+#[tokio::test]
+async fn a_rejected_key_names_the_provider() {
+    let (base, _) = serve(
+        models(),
+        answer(
+            "401 Unauthorized",
+            "application/json",
+            &format!(r#"{{"error":"bad key {KEY}"}}"#),
+        ),
+    )
+    .await;
+    let fields = model(&base);
+    let w = world();
+    let understood = stages(&w, &fields, &fields)
+        .understand("remind me to call the dentist", &context())
+        .await;
+    let Understood::Failed(error) = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(error.kind, ErrorKind::Auth);
+    assert!(error.message.starts_with("groq:"), "{}", error.message);
+    assert!(!error.message.contains(KEY));
+}
+
+/// AC-9 (R-21): with a fallback set and the Commands provider answering 500, the fallback
+/// answers inside the deadline.
+#[tokio::test]
+async fn the_fallback_answers_a_500() {
+    let (main, _) = serve(
+        models(),
+        answer("500 Internal Server Error", "application/json", "{}"),
+    )
+    .await;
+    let (other, _) = serve(
+        models(),
+        tool_call("add_tasks", r#"{"tasks":[{"title":"Call the dentist"}]}"#),
+    )
+    .await;
+    let fields = model(&main);
+    let fallback = ChatModel::new("openai", &other, "gpt-6-luna", "off", KEY).unwrap();
+    let w = world();
+    let stages = Stages {
+        fallback: Some(&fallback),
+        ..stages(&w, &fields, &fields)
+    };
+    let started = std::time::Instant::now();
+    let understood = stages
+        .understand("remind me to call the dentist", &context())
+        .await;
+    assert!(
+        matches!(
+            understood,
+            Understood::Call {
+                by_fallback: true,
+                ..
+            }
+        ),
+        "{understood:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+/// AC-9 (R-20): a server slower than the deadline gives "took too long".
+#[tokio::test]
+async fn a_slow_server_takes_too_long() {
+    let mut slow = tool_call("just_dictation", "{}");
+    slow.delay = Duration::from_secs(3);
+    let (base, _) = serve(models(), slow).await;
+    let fields = model(&base);
+    let w = world();
+    let stages = Stages {
+        deadline: Duration::from_millis(300),
+        ..stages(&w, &fields, &fields)
+    };
+    let understood = stages
+        .understand("remind me to call the dentist", &context())
+        .await;
+    assert!(matches!(understood, Understood::TooLong), "{understood:?}");
+}
+
+/// Config (R-25, owner 29 November 2026): the default Commands model is Groq's gpt-oss-20b,
+/// built from config with its key; the cleanup model is the classifier, and no fallback is
+/// built when none is set.
+#[test]
+fn the_default_models_come_from_config() {
+    let config = Config::default();
+    assert_eq!(config.commands.provider, "groq");
+    assert_eq!(config.commands.model, "openai/gpt-oss-20b");
+    assert_eq!(config.commands.deadline_ms, 4000);
+    let keys = MemorySecretStore::default();
+    keys.set("groq", KEY).unwrap();
+    let models = any::command_models(&config, &keys).unwrap();
+    assert_eq!(models.fields.model(), "openai/gpt-oss-20b");
+    assert_eq!(models.classifier.model(), config.cleanup.model);
+    assert!(models.fallback.is_none());
+}

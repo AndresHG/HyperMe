@@ -114,9 +114,22 @@ v0_2 = false
 # written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
 # with * for connector tools, which are named <connector>__<tool>.
 [commands]
+# The Commands model fills a command's fields with one tool call (stage 3): a provider from the
+# catalogue that can clean, and one of its models. Groq's gpt-oss-20b is the default because it
+# brings the card within a second (docs/results/2026-11-29-command-stages.md; owner, 29 November
+# 2026); an invalid tool call is asked again once. Luna- and Haiku-class models work too.
+provider = "groq"
+model = "openai/gpt-oss-20b"
+# Optional: another endpoint for this provider.
+# endpoint = "https://api.groq.com/openai/v1"
+# Sent as reasoning_effort; "off" leaves the field out of the request.
+reasoning_effort = "low"
+# From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
+deadline_ms = 4000
 
 [[commands.keywords]]
 command = "tasks"
+description = "add a task or reminder, or change one: done, dropped, moved, renamed, what it waits for"
 words = [
   "remind", "add", "task", "todo", "done with", "finished", "mark", "move", "rename",
   "drop", "recuérdame", "recuerdame", "apunta", "añade", "anota", "tarea", "pendiente",
@@ -126,11 +139,13 @@ tools = ["add_tasks", "update_task", "finish_task"]
 
 [[commands.keywords]]
 command = "ticket"
+description = "create a ticket or issue in a tracker"
 words = ["ticket", "issue", "bug", "incidencia"]
 tools = ["*__create_issue", "*__issue_write"]
 
 [[commands.keywords]]
 command = "question"
+description = "any question, including what is on the list today"
 words = [
   "what", "when", "where", "who", "why", "how", "which",
   "qué", "cuándo", "dónde", "quién", "por qué", "cómo", "cuál", "cuánto", "cuántos",

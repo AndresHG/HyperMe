@@ -14,6 +14,8 @@ use crate::dictionary;
 pub struct KeywordRow {
     /// The command this row stands for, as the classifier names it (stage 2).
     pub command: String,
+    /// What the row is for, in a few words: the classifier's list (stage 2, R-8a).
+    pub description: String,
     /// Words or short phrases. Case and punctuation never matter. A keyword written without
     /// accents matches with or without them; one written with accents needs them, so
     /// "cuándo" (a question) is not "cuando" (a conjunction).
@@ -76,6 +78,27 @@ fn find(keyword: &Keyword, said: &[String], folded: &[String]) -> Option<usize> 
     (0..=haystack.len() - n).find(|&at| haystack[at..at + n] == keyword.words[..])
 }
 
+/// The tools of `row` that the registry has, each once.
+fn row_tools(registry: &ToolRegistry, row: &KeywordRow) -> Vec<String> {
+    let mut tools: Vec<String> = Vec::new();
+    for pattern in &row.tools {
+        for tool in registry.matching(pattern) {
+            if !tools.contains(&tool.name) {
+                tools.push(tool.name.clone());
+            }
+        }
+    }
+    tools
+}
+
+/// `tools` with `just_dictation` last, always offered (R-8a).
+pub(super) fn with_dictation(mut tools: Vec<String>) -> Vec<String> {
+    if !tools.iter().any(|t| t == "just_dictation") {
+        tools.push("just_dictation".to_owned());
+    }
+    tools
+}
+
 impl KeywordTable {
     pub fn new(rows: &[KeywordRow]) -> KeywordTable {
         let rows = rows
@@ -100,6 +123,18 @@ impl KeywordTable {
         KeywordTable { rows }
     }
 
+    /// The rows a command can go to now: those whose tools the registry has, each with its
+    /// tools plus `just_dictation`. The classifier picks among them (stage 2, R-8a).
+    pub fn offered(&self, registry: &ToolRegistry) -> Vec<(&KeywordRow, Vec<String>)> {
+        self.rows
+            .iter()
+            .filter_map(|(row, _)| {
+                let tools = row_tools(registry, row);
+                (!tools.is_empty()).then(|| (row, with_dictation(tools)))
+            })
+            .collect()
+    }
+
     /// Stage 1 for `command`, the transcript with the name stripped (R-8). A row matches when
     /// one of its keywords is in the command and the registry has at least one of its tools.
     pub fn stage1(&self, registry: &ToolRegistry, command: &str) -> Stage1 {
@@ -114,34 +149,21 @@ impl KeywordTable {
             else {
                 continue;
             };
-            let mut tools: Vec<String> = Vec::new();
-            for pattern in &row.tools {
-                for tool in registry.matching(pattern) {
-                    if !tools.contains(&tool.name) {
-                        tools.push(tool.name.clone());
-                    }
-                }
-            }
+            let tools = row_tools(registry, row);
             if !tools.is_empty() {
                 matched.push((row, at, tools));
             }
         }
         match matched.as_slice() {
-            [(row, at, tools)] => {
-                let mut tools = tools.clone();
-                if !tools.iter().any(|t| t == "just_dictation") {
-                    tools.push("just_dictation".to_owned());
-                }
-                Stage1::Hit {
-                    command: row.command.clone(),
-                    tools,
-                    confidence: if *at == 0 {
-                        Confidence::High
-                    } else {
-                        Confidence::Low
-                    },
-                }
-            }
+            [(row, at, tools)] => Stage1::Hit {
+                command: row.command.clone(),
+                tools: with_dictation(tools.clone()),
+                confidence: if *at == 0 {
+                    Confidence::High
+                } else {
+                    Confidence::Low
+                },
+            },
             _ => Stage1::Miss {
                 rows: matched
                     .iter()

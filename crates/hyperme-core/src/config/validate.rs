@@ -189,6 +189,14 @@ impl Config {
         if let Err(message) = self.commands.day.check() {
             invalid("commands.day", message)?;
         }
+        let m = &self.commands;
+        let fields = self.role_provider(Role::Cleanup, "commands.provider", &m.provider, path)?;
+        named("commands.model", &m.model)?;
+        if !m.endpoint.is_empty() {
+            scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;
+        }
+        named("commands.reasoning_effort", &m.reasoning_effort)?;
+        range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
             let name = row.command.trim();
@@ -209,6 +217,9 @@ impl Config {
             }
             if row.tools.iter().all(|t| t.trim().is_empty()) {
                 invalid("commands.keywords", format!("{name:?} has no tools"))?;
+            }
+            if row.description.trim().is_empty() {
+                invalid("commands.keywords", format!("{name:?} has no description"))?;
             }
         }
         let e = &self.edit;
