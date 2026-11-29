@@ -24,7 +24,8 @@ patterns are borrowed from the best Mac apps, not from any single app.
    without taking focus; the moment you type anything else in your app it lets go of them, and
    then it is confirmed by click ("Click to confirm"), so a stray ↵ mid-typing never fires a
    card. A card that appears within half a second of a key-down starts released; a key already
-   held when it appears does not count; nothing is taken while secure input is on; and when
+   held when it appears does not count; nothing is taken while secure input is on, and a card lets
+   go when you click into a password field or switch to another app; and when
    keys cannot be held (no Accessibility permission, or macOS stops the tap) the card says so and
    takes clicks. While no card holds keys there is no key tap at all
    (`crates/hyperme-platform/src/card_keys`).

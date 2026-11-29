@@ -410,6 +410,13 @@ pub enum Card {
     Alert(AlertView),
 }
 
+/// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
+/// the card is as in 0.1 (review of PR 334). macOS only, like the platform crate it names.
+#[cfg(target_os = "macos")]
+pub fn card_keys_for(card: &Card, preview: bool) -> Vec<hyperme_platform::card_keys::CardKey> {
+    if preview { card.keys() } else { Vec::new() }
+}
+
 impl Card {
     /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
     /// main action and Esc to close. macOS only, like the platform crate it names.
@@ -773,6 +780,20 @@ mod level_tests {
             yesterday: None,
             stale: Vec::new(),
         }
+    }
+
+    /// Review of PR 334: with the 0.2 preview switch off no card takes keys, so no tap is made;
+    /// with it on, the morning card and alerts take ↵ and Esc.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_card_takes_keys_with_the_preview_off() {
+        use hyperme_platform::card_keys::CardKey;
+        let morning = super::Card::Morning(morning_view(&card()));
+        assert!(super::card_keys_for(&morning, false).is_empty());
+        assert_eq!(
+            super::card_keys_for(&morning, true),
+            [CardKey::Return, CardKey::Escape]
+        );
     }
 
     /// AC-9, R-18: before the syncs, the card says "Updating…" for meetings and mail, and

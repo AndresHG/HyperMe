@@ -167,7 +167,29 @@ impl KeyGate {
         self.released
     }
 
+    /// Lets go of the keys: the card closed, the user switched apps, or secure input came on.
+    /// The releases of keys already taken are still swallowed (see [`pending_ups`]).
+    ///
+    /// [`pending_ups`]: KeyGate::pending_ups
+    pub fn release(&mut self) {
+        self.released = true;
+    }
+
+    /// Keys the card took whose release has not come yet: the tap stays (briefly) to swallow
+    /// them, so the app in front never sees a key-up without its key-down.
+    pub fn pending_ups(&self) -> bool {
+        !self.down.is_empty()
+    }
+
     pub fn on(&mut self, event: KeyIn) -> Verdict {
+        // The release of a key the card took is swallowed whenever it comes.
+        if let KeyIn::Up { code } = event {
+            return if self.down.remove(&code) {
+                Verdict::Swallow
+            } else {
+                Verdict::Pass
+            };
+        }
         if self.released {
             return Verdict::Pass;
         }
@@ -194,14 +216,27 @@ impl KeyGate {
                     }
                 }
             }
-            KeyIn::Up { code } => {
-                if self.down.remove(&code) {
-                    Verdict::Swallow
-                } else {
-                    Verdict::Pass
-                }
-            }
+            KeyIn::Up { .. } => Verdict::Pass,
         }
+    }
+}
+
+/// Watches what the keys were held for, while a card holds them: the app in front when the card
+/// appeared, and secure input off (review of PR 334). Either changing lets go of the keys.
+#[derive(Debug, Clone, Copy)]
+pub struct Watch {
+    front: Option<i32>,
+}
+
+impl Watch {
+    /// `front` is the frontmost app's process id when the card appeared.
+    pub fn new(front: Option<i32>) -> Watch {
+        Watch { front }
+    }
+
+    /// The card should let go: secure input came on, or another app came to the front.
+    pub fn lost(&self, secure: bool, front: Option<i32>) -> bool {
+        secure || front != self.front
     }
 }
 
@@ -245,6 +280,8 @@ pub enum KeysState {
 pub struct CardKeys<T> {
     tap: T,
     held: Option<Box<dyn Held>>,
+    /// Counts the cards shown: an event from an earlier card's tap is ignored.
+    serial: u64,
 }
 
 impl<T> std::fmt::Debug for CardKeys<T> {
@@ -257,7 +294,21 @@ impl<T> std::fmt::Debug for CardKeys<T> {
 
 impl<T: CardKeyTap> CardKeys<T> {
     pub fn new(tap: T) -> Self {
-        CardKeys { tap, held: None }
+        CardKeys {
+            tap,
+            held: None,
+            serial: 0,
+        }
+    }
+
+    /// The serial the next card shown will have: the app's sink carries it with each event.
+    pub fn next_serial(&self) -> u64 {
+        self.serial + 1
+    }
+
+    /// An event with `serial` is from the card on screen, not from one it replaced.
+    pub fn is_current(&self, serial: u64) -> bool {
+        serial == self.serial
     }
 
     /// A card appeared that declares `keys`. `typing`: a key-down within [`TYPING_GRACE`];
@@ -270,6 +321,7 @@ impl<T: CardKeyTap> CardKeys<T> {
         sink: Sink,
     ) -> KeysState {
         self.held = None;
+        self.serial += 1;
         if keys.is_empty() {
             return KeysState::Click;
         }
@@ -401,6 +453,52 @@ mod tests {
             gate.on(down(code::RETURN, NONE)),
             Verdict::Take(CardKey::Return)
         );
+    }
+
+    /// Review of PR 334: the release of a key the card took is swallowed even after the card let
+    /// go, so the app never sees a key-up without its key-down; other key-ups pass.
+    #[test]
+    fn key_ups_of_taken_keys_are_swallowed_after_release() {
+        let mut gate = KeyGate::new(&ANSWER, false);
+        assert_eq!(
+            gate.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
+        assert!(gate.pending_ups());
+        gate.release();
+        assert_eq!(gate.on(down(code::RETURN, NONE)), Verdict::Pass);
+        assert_eq!(gate.on(KeyIn::Up { code: code::RETURN }), Verdict::Swallow);
+        assert!(!gate.pending_ups());
+        assert_eq!(gate.on(KeyIn::Up { code: code::RETURN }), Verdict::Pass);
+        // After a release by typing, too.
+        let mut gate = KeyGate::new(&ANSWER, false);
+        gate.on(down(code::ESCAPE, NONE));
+        assert_eq!(gate.on(down(0, NONE)), Verdict::Release);
+        assert_eq!(gate.on(KeyIn::Up { code: 0 }), Verdict::Pass);
+        assert_eq!(gate.on(KeyIn::Up { code: code::ESCAPE }), Verdict::Swallow);
+    }
+
+    /// Review of PR 334: secure input coming on, or another app coming to the front, lets go.
+    #[test]
+    fn secure_input_or_an_app_switch_lets_go() {
+        let watch = Watch::new(Some(42));
+        assert!(!watch.lost(false, Some(42)));
+        assert!(watch.lost(true, Some(42)));
+        assert!(watch.lost(false, Some(7)));
+        assert!(watch.lost(false, None));
+    }
+
+    /// Review of PR 334: an event from a card that another replaced is not the new card's.
+    #[test]
+    fn events_from_a_replaced_card_are_stale() {
+        let mut keys = CardKeys::new(FakeTap::default());
+        let first = keys.next_serial();
+        keys.card_shown(&ANSWER, false, false, sink());
+        assert!(keys.is_current(first));
+        let second = keys.next_serial();
+        keys.card_shown(&ANSWER, false, false, sink());
+        assert!(!keys.is_current(first));
+        assert!(keys.is_current(second));
     }
 
     /// A card that appears while the user is typing starts released; a card with no keys too.

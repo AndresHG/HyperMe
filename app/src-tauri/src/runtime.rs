@@ -777,18 +777,28 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
 fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
     use hyperme_platform::card_keys::{self, KeysState, macos::secure_input_on};
+    // A 0.2 surface: with the preview switch off no tap is ever made and the page is as in 0.1
+    // (review of PR 334).
+    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
+    let keys = pill::card_keys_for(card, preview);
+    let mut shared = lock(app);
+    if keys.is_empty() {
+        shared.card_keys.card_gone();
+        return;
+    }
+    // Each event carries its card's serial: one from a card that was replaced is ignored.
+    let serial = shared.card_keys.next_serial();
     let handle = app.clone();
     let sink: card_keys::Sink = Arc::new(move |event| {
         // On the tap's thread: hand it over and return at once.
         let app = handle.clone();
-        tauri::async_runtime::spawn(async move { card_key_event(&app, event) });
+        tauri::async_runtime::spawn(async move { card_key_event(&app, serial, event) });
     });
-    let state = lock(app).card_keys.card_shown(
-        &card.keys(),
-        card_keys::typing_now(),
-        secure_input_on(),
-        sink,
-    );
+    let state =
+        shared
+            .card_keys
+            .card_shown(&keys, card_keys::typing_now(), secure_input_on(), sink);
+    drop(shared);
     let name = match state {
         KeysState::Held => "held",
         KeysState::Click => "click",
@@ -798,8 +808,11 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
 }
 
 /// A key the card took, or the keys let go or lost.
-fn card_key_event(app: &AppHandle, event: hyperme_platform::card_keys::CardEvent) {
+fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
     use hyperme_platform::card_keys::{CardEvent, CardKey};
+    if !lock(app).card_keys.is_current(serial) {
+        return;
+    }
     let state = match event {
         CardEvent::Key(key) => {
             let card = lock(app).card.clone();
