@@ -18,6 +18,7 @@ pub mod paste;
 pub mod perf_marks;
 #[cfg(target_os = "macos")]
 pub mod permissions;
+pub mod power;
 #[cfg(target_os = "macos")]
 pub mod presence;
 pub mod sample_store;

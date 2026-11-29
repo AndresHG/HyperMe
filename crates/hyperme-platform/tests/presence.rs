@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Presence, PresenceEvent};
+use hyperme_platform::power::{MacPower, PowerSource};
 use hyperme_platform::presence::{MacClock, MacPresence, seconds_since_input};
 
 /// R-15: "HyperMe starts" counts as presence, so the first event is always `Launched`.
@@ -15,11 +16,42 @@ use hyperme_platform::presence::{MacClock, MacPresence, seconds_since_input};
 fn the_first_event_is_launched() {
     let (mut presence, _observers) = MacPresence::start();
     assert_eq!(presence.try_event(), Some(PresenceEvent::Launched));
+    // AC-19 (#117): a launch at low power says so at once; at normal power nothing follows.
+    let next = presence.try_event();
     assert_eq!(
-        presence.try_event(),
+        next.filter(|e| *e != PresenceEvent::PowerChanged { low: true }),
         None,
         "nothing else without the run loop"
     );
+    assert_eq!(presence.try_event(), None);
+}
+
+/// AC-19, R-33a: the battery IOKit reports is the one `pmset -g batt` shows: same charge (give or
+/// take a percent while it moves) and same charger state. A Mac with no battery reads `None`.
+#[test]
+fn the_battery_matches_pmset() {
+    let out = std::process::Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+        .expect("pmset");
+    let out = String::from_utf8_lossy(&out.stdout);
+    let battery = MacPower.battery();
+    let Some(line) = out.lines().find(|l| l.contains("InternalBattery")) else {
+        assert_eq!(battery, None, "{out}");
+        return;
+    };
+    let battery = battery.unwrap_or_else(|| panic!("IOKit saw no battery: {out}"));
+    let percent: i32 = line
+        .split('\t')
+        .nth(1)
+        .and_then(|rest| rest.split('%').next())
+        .and_then(|p| p.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no percent in {line:?}"));
+    assert!(
+        (i32::from(battery.percent) - percent).abs() <= 1,
+        "{battery:?} vs {line}"
+    );
+    assert_eq!(battery.on_battery, out.contains("'Battery Power'"), "{out}");
 }
 
 /// design.md, "Presence on macOS": seconds since the last input, read on demand. On a Mac in
