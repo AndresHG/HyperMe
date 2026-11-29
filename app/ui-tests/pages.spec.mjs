@@ -364,6 +364,58 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
   });
 }
 
+// Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
+// the preview. Threads by day, newest first; search ignores case and accents; an answer is
+// plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
+test('home-chat', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const threads = [
+      { id: 2, started_ms: now - 60000, updated_ms: now - 60000, question: '¿Cuándo es el dentista?', turns: 1 },
+      { id: 1, started_ms: now - 26 * 3600000, updated_ms: now - 26 * 3600000, question: 'What is the capital of Peru?', turns: 20 },
+    ];
+    const turn = (id, question, answer) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false });
+    const fold = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+      chat_info: { keep_chats: false, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      chat_search: ({ query }) => threads.filter((t) => fold(query).split(/\s+/).every((w) => fold(t.question + ' mañana a las 10').includes(w)) && t.id === 2),
+      chat_turns: ({ thread }) => thread === 2
+        ? [turn(21, '¿Cuándo es el dentista?', 'Mañana a las 10. <img src=x onerror="window.__xss=1"> https://example.com/cita')]
+        : Array.from({ length: 20 }, (_, i) => turn(i + 1, `Question ${i + 1}`, `Answer ${i + 1}`)),
+      chat_ask: 2,
+      chat_delete: null,
+    };
+  });
+  await open(page, 'home.html#chat');
+  await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
+  const list = page.locator('#chat nav.threads');
+  await expect(list.locator('h2').first()).toHaveText(/Today/);
+  await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
+  // Plain text, never HTML: the tag shows as text and nothing runs; the link is a link.
+  const answer = page.locator('#chat .answer').first();
+  await expect(answer).toContainText('<img src=x onerror=');
+  await expect(answer.locator('img')).toHaveCount(0);
+  await expect(answer.locator('a')).toHaveText('https://example.com/cita');
+  expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  await expect(page.locator('#chat-not-kept')).toContainText('Chats are not kept');
+  // Search folds case and accents.
+  await page.locator('#chat-search input').fill('DENTISTA manana');
+  await expect(list.locator('.thread')).toHaveCount(1);
+  await page.locator('#chat-search input').fill('');
+  // A thread of 20 turns takes no more.
+  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
+  await expect(page.locator('#chat textarea')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-chat.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its
 // buttons show them; once the user types, or when keys cannot be held, it says to click.
 test('pill-card-keys', async ({ page }) => {

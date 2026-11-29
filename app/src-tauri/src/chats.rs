@@ -165,12 +165,19 @@ pub(crate) struct Setup<M> {
 
 /// The app's setup: the config, the answers model on the warm cleanup host when they share a
 /// provider, the dictionary line and the Mac's date and time zone.
-fn setup(app: &AppHandle) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
+fn setup(
+    app: &AppHandle,
+    model: Option<&str>,
+) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
 
-    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let mut config = (*crate::runtime::config(app).map_err(|e| e.to_string())?).clone();
+    // Switch model (R-12): the same provider with another of its models, for this answer only.
+    if let Some(model) = model {
+        model.clone_into(&mut config.answers.model);
+    }
     let live = crate::runtime::live_providers(app)
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
     let model = hyperme_providers::any::answers_model(
@@ -211,11 +218,25 @@ pub async fn answer(
     on_thread: impl FnOnce(i64),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
+    answer_with(app, thread, question, from, None, on_thread, on_text).await
+}
+
+/// As [`answer`], with another model of the answers provider (Switch model, R-12).
+#[allow(clippy::too_many_arguments)]
+pub async fn answer_with(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    model: Option<&str>,
+    on_thread: impl FnOnce(i64),
+    on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
     preview_on(app)?;
     let tools = AppTools(app.clone());
     run_question(
         app,
-        || setup(app),
+        || setup(app, model),
         thread,
         question,
         from,
@@ -590,6 +611,106 @@ async fn stream_into_card(
     Ok(spoken)
 }
 
+/// The most turns a thread holds (R-11): Chat is for short exchanges, not a chat client.
+pub const MAX_TURNS: usize = 20;
+
+/// What the Chat page needs to know once (R-12, R-20).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "ChatInfo")]
+pub struct InfoView {
+    /// Keep chats is on; off, the page says chats are not kept (R-20).
+    pub keep_chats: bool,
+    /// The answers provider and model, for Switch model.
+    pub provider: String,
+    pub model: String,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
+    preview_on(&app)?;
+    let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+    Ok(InfoView {
+        keep_chats: config.history.keep_chats,
+        provider: config.answers.provider.clone(),
+        model: config.answers.model.clone(),
+    })
+}
+
+/// The refusal of a turn past [`MAX_TURNS`] (R-11), or none.
+fn turn_limit(turns: usize) -> Result<(), String> {
+    if turns >= MAX_TURNS {
+        Err("Start a new question to keep going".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// Streams an answer into the Chat page: each piece as `chat://progress`, the turn kept as
+/// usual. Returns the thread.
+async fn ask_in_page(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+    model: Option<&str>,
+) -> Result<i64, String> {
+    use tauri_specta::Event as _;
+    let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
+    let mut text = String::new();
+    let (thread, _) = answer_with(
+        app,
+        thread,
+        question,
+        None,
+        model,
+        |t| shown.store(t, std::sync::atomic::Ordering::Relaxed),
+        |piece| {
+            text.push_str(piece);
+            let _ = crate::events::ChatProgress(
+                shown.load(std::sync::atomic::Ordering::Relaxed),
+                text.clone(),
+            )
+            .emit_to(app, crate::home::HOME);
+        },
+    )
+    .await?;
+    Ok(thread)
+}
+
+/// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
+/// thread (R-10, R-11). The answer streams as `chat://progress`.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Result<i64, String> {
+    preview_on(&app)?;
+    let question = text.trim();
+    if question.is_empty() {
+        return Err("Type a question".to_owned());
+    }
+    if let Some(id) = thread {
+        let turns = crate::runtime::with_history(&app, |h| h.turns(id))?;
+        turn_limit(turns.len())?;
+    }
+    ask_in_page(&app, thread, question, None).await
+}
+
+/// Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
+/// earlier answer taken back.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn chat_regenerate(
+    app: AppHandle,
+    thread: i64,
+    model: Option<String>,
+) -> Result<i64, String> {
+    preview_on(&app)?;
+    let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+    let last = turns.last().ok_or("This chat has no question")?.clone();
+    crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
+    let keep = if turns.len() > 1 { Some(thread) } else { None };
+    ask_in_page(&app, keep, &last.question, model.as_deref()).await
+}
+
 /// The answer card on screen.
 fn answer_on_screen(app: &AppHandle) -> Result<crate::pill::AnswerView, String> {
     match crate::runtime::pill_card(app.clone()) {
@@ -938,6 +1059,16 @@ mod tests {
         assert!(!paste_allowed(Some(42), Some(7), false));
         assert!(!paste_allowed(Some(42), Some(42), true));
         assert!(!paste_allowed(None, Some(42), false));
+    }
+
+    /// Spec 271, AC-6 (R-11): a thread takes up to 20 turns; the 21st is refused with the line.
+    #[test]
+    fn the_twenty_first_turn_is_refused() {
+        assert!(super::turn_limit(19).is_ok());
+        assert_eq!(
+            super::turn_limit(20).unwrap_err(),
+            "Start a new question to keep going"
+        );
     }
 
     /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a

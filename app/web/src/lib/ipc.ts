@@ -40,6 +40,7 @@ const channels = {
   'pill-hidden': events.pillHidden,
   card: events.card,
   'card-keys': events.cardKeys,
+  'chat://progress': events.chatProgress,
   level: events.level,
   'onboarding-level': events.onboardingLevel,
   'dictation-pasted': events.dictationPasted,

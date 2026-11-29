@@ -27,6 +27,11 @@ pub struct Card(pub crate::pill::Card);
 #[tauri_specta(event_name = "card-keys")]
 pub struct CardKeys(pub String);
 
+/// An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "chat://progress")]
+pub struct ChatProgress(pub i64, pub String);
+
 /// The microphone level while recording, 0 to 1.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "level")]
