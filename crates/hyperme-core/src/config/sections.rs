@@ -10,7 +10,6 @@ fn show_while_idle() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Dictation {
     /// R-8.
     pub hotkey: Hotkey,
@@ -53,7 +52,6 @@ pub struct Dictation {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Speech {
     /// A provider in the catalogue whose protocol can fill the speech role.
     pub provider: String,
@@ -78,7 +76,6 @@ pub struct Speech {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Cleanup {
     /// A provider in the catalogue whose protocol can fill the cleanup role. Labels the keychain
     /// entry and error messages (R-21).
@@ -139,7 +136,6 @@ pub struct Destination {
 
 /// A role's fallback: `fallback = { provider = "openai", model = "gpt-6-luna" }` (R-3).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FallbackChoice {
     pub provider: String,
     pub model: String,
@@ -173,7 +169,6 @@ impl Cleanup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct History {
     /// R-18.
     pub enabled: bool,
@@ -201,7 +196,6 @@ fn chats_retention_default() -> Retention {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Timing {
     /// R-30: one line of stage timings per dictation, numbers only.
     pub log: bool,
@@ -210,7 +204,6 @@ pub struct Timing {
 /// `[preview]`: early features of the next version, off until it ships (docs/RELEASES.md).
 /// Read it through [`crate::preview`], never directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Preview {
     /// Voice commands and the to-do list (0.2).
     #[serde(default)]
@@ -220,7 +213,6 @@ pub struct Preview {
 /// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that
 /// starts an edit is the router's (spec 27, R-4), so there is no prefix list here.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Edit {
     /// The edit prompt version (`edit-v1`).
     pub prompt: String,
@@ -251,7 +243,6 @@ pub(super) fn default_edit() -> Edit {
 /// The task list's day, workdays and stale mark, and the morning card's times
 /// (specs/92-daily-tasks). Times are "HH:MM"; weekdays are `mon` to `sun`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Tasks {
     pub day_start: String,
     pub workdays: Vec<String>,
@@ -262,7 +253,6 @@ pub struct Tasks {
 
 /// `[answers]`: the answers model of Chat (specs/271-chat, R-14, R-24; PRD 7.2, Q-11).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Answers {
     /// A provider in the catalogue with an OpenAI-compatible chat endpoint.
     pub provider: String,
@@ -282,7 +272,6 @@ pub(super) fn default_answers() -> Answers {
 
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Commands {
     /// The Commands model (R-25, C-3): a provider in the catalogue that can clean (an
     /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3.

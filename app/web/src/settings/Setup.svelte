@@ -48,6 +48,15 @@
       {/if}
     {/each}
   </div>
+  {#if v?.config_warnings?.length}
+    <!-- #327: keys a newer HyperMe (or a typo) wrote, which this version keeps and ignores. -->
+    <div class="row" data-words="config settings file unknown keys newer version">
+      <div class="what">
+        Settings this version doesn't know{#each v.config_warnings as w (w)}<small>{w}</small>{/each}
+      </div>
+      <StateMark mark={{ text: 'Kept, ignored', tone: 'warn' }} />
+    </div>
+  {/if}
   <div>
     <ConnectorRows rows={s.connectors?.setup ?? []} words="connector account setup" onpick={(r) => commands.connectorsOpenLink(r.link).catch(s.fail)} />
   </div>
