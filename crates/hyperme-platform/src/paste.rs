@@ -78,6 +78,9 @@ pub struct ClipboardInserter<P, K> {
     pending: Arc<Mutex<Option<Pending>>>,
     generation: u64,
     last_restore: Option<JoinHandle<()>>,
+    /// A copy fallback that timed out, still watched for a late Cmd+C (spec 151, R-8): the
+    /// generation it belongs to. Any write of ours cancels it, so ours is never undone.
+    late: Arc<Mutex<Option<u64>>>,
 }
 
 impl<P, K> std::fmt::Debug for ClipboardInserter<P, K> {
@@ -97,6 +100,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
             pending: Arc::default(),
             generation: 0,
             last_restore: None,
+            late: Arc::default(),
         }
     }
 
@@ -119,13 +123,16 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
 
     /// Spec 151, R-7, R-8: the copy fallback. See [`Inserter::copy_selection`].
     async fn copy_now(&mut self, wait: Duration) -> Option<String> {
+        self.cancel_late();
         let saved = self.users_clipboard();
         let before = self.board.change_count();
         self.keys.copy_shortcut().ok()?;
         let until = Instant::now() + wait;
         while self.board.change_count() == before {
             if Instant::now() >= until {
-                // R-8: nothing was written, so there is nothing to put back.
+                // R-8: nothing was written yet, so nothing is put back now. A slow app may
+                // still copy late: for a grace period that copy is undone.
+                self.watch_late(saved, before, wait * 2);
                 return None;
             }
             tokio::time::sleep(COPY_POLL).await;
@@ -147,6 +154,45 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
         text
     }
 
+    /// Stops watching for a late copy, because we write to the clipboard now.
+    fn cancel_late(&self) {
+        self.late
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+
+    /// Spec 151, R-8, R-20: after a copy fallback timed out, a Cmd+C the app answers within
+    /// `grace` would leave the selection on the user's clipboard with nothing to restore it.
+    /// A short thread watches for that change and puts `saved` back; it ends at the first
+    /// change or after `grace`, and does nothing once any write of ours has cancelled it.
+    fn watch_late(&mut self, saved: Vec<Item>, before: i64, grace: Duration) {
+        self.generation += 1;
+        let token = self.generation;
+        *self.late.lock().unwrap_or_else(PoisonError::into_inner) = Some(token);
+        let (board, late) = (self.board.clone(), self.late.clone());
+        let mine = move |late: &Mutex<Option<u64>>| {
+            let mut late = late.lock().unwrap_or_else(PoisonError::into_inner);
+            (*late == Some(token)).then(|| late.take()).is_some()
+        };
+        let _ = std::thread::Builder::new()
+            .name("late-copy".to_owned())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let until = Instant::now() + grace;
+                while Instant::now() < until {
+                    std::thread::sleep(COPY_POLL);
+                    if board.change_count() != before {
+                        if mine(&late) {
+                            let _ = board.restore(&saved);
+                        }
+                        return;
+                    }
+                }
+                mine(&late);
+            });
+    }
+
     /// Puts back a kept clipboard now, unless something else wrote to it since (R-20).
     fn restore_now(&mut self) {
         let taken = self
@@ -162,6 +208,7 @@ impl<P: Pasteboard, K: Keystrokes> ClipboardInserter<P, K> {
     }
 
     fn paste_now(&mut self, text: &str) -> Result<(), Error> {
+        self.cancel_late();
         // A restore still pending holds the user's own clipboard: keep that, not our last
         // dictation, unless the user has copied something since (R-16).
         let saved = {
@@ -214,6 +261,7 @@ impl<P: Pasteboard, K: Keystrokes + Send + Sync> Inserter for ClipboardInserter<
 
     /// R-31: the text stays on the clipboard; there is nothing to restore.
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
+        self.cancel_late();
         // A restore still pending would overwrite this copy.
         self.pending
             .lock()

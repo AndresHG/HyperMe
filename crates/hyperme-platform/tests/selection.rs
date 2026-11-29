@@ -69,6 +69,8 @@ struct App {
     board: Arc<Board>,
     selection: Option<Vec<Item>>,
     log: Arc<Mutex<Vec<String>>>,
+    /// A slow app copies this long after Cmd+C.
+    late: Option<Duration>,
 }
 
 impl Keystrokes for App {
@@ -83,7 +85,16 @@ impl Keystrokes for App {
     fn copy_shortcut(&self) -> Result<(), Error> {
         self.log.lock().unwrap().push("copy".to_owned());
         if let Some(items) = &self.selection {
-            self.board.put(items.clone());
+            match self.late {
+                None => self.board.put(items.clone()),
+                Some(after) => {
+                    let (board, items) = (self.board.clone(), items.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(after);
+                        board.put(items);
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -98,6 +109,7 @@ fn inserter(selection: Option<&str>) -> (ClipboardInserter<Board, App>, Arc<Boar
         board: board.clone(),
         selection: selection.map(|s| vec![text_item(s)]),
         log: log.clone(),
+        late: None,
     };
     (
         ClipboardInserter::new(board.clone(), app, Duration::from_millis(20)),
@@ -167,8 +179,45 @@ async fn a_copy_without_text_is_no_selection() {
         board: board.clone(),
         selection: Some(vec![vec![("public.png".to_owned(), vec![1, 2, 3])]]),
         log: Log::default(),
+        late: None,
     };
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_millis(20));
     assert_eq!(inserter.copy_selection(WAIT).await, None);
     assert_eq!(board.items(), users_items());
+}
+
+/// R-8, R-20 (review of PR 321): a slow app that answers Cmd+C after the wait must not leave
+/// the selection on the user's clipboard: within the grace period the copy is undone.
+#[tokio::test]
+async fn a_late_copy_after_the_wait_is_put_back() {
+    let board = Board::holding(users_items());
+    let app = App {
+        board: board.clone(),
+        selection: Some(vec![text_item("late selection")]),
+        log: Log::default(),
+        late: Some(Duration::from_millis(200)),
+    };
+    let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_millis(20));
+    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(board.items(), users_items());
+}
+
+/// R-8: a write of ours after the timeout (the next dictation's paste) is never undone by the
+/// late-copy watch.
+#[tokio::test]
+async fn a_paste_after_the_timeout_is_not_undone() {
+    let board = Board::holding(users_items());
+    let app = App {
+        board: board.clone(),
+        selection: None,
+        log: Log::default(),
+        late: None,
+    };
+    // The paste's own restore waits a second, past the check below.
+    let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(1));
+    assert_eq!(inserter.copy_selection(WAIT).await, None);
+    inserter.paste("Next dictation.").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(board.items(), vec![text_item("Next dictation.")]);
 }
