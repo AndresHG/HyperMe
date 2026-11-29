@@ -562,6 +562,8 @@ pub enum Outcome {
     NothingHeard,
     /// A question handed to the question handler, which answered it (spec 27, spec 271).
     Answered,
+    /// A command the command handler took (spec 27, slice 6).
+    Acted,
 }
 
 impl Outcome {
@@ -573,6 +575,7 @@ impl Outcome {
             Outcome::Cancelled => "cancelled",
             Outcome::NothingHeard => "nothing_heard",
             Outcome::Answered => "answered",
+            Outcome::Acted => "acted",
         }
     }
 }

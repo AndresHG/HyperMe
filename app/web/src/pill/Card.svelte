@@ -11,6 +11,8 @@
   let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
+  // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
+  const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
 </script>
 
 <div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
@@ -38,6 +40,25 @@
         {#if hint}<span class="hint">{hint}</span>{/if}
       </div>
     {/if}
+  {:else if card?.kind === 'command'}
+    <!-- Spec 27, slice 6: what a voice command understood, and what its keys do. -->
+    <h1>{card.title}</h1>
+    {#each card.lines as line, i (i)}<div class="line strong">{line}</div>{/each}
+    {#each card.options as option, i (i)}
+      <button class="task pick" onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
+        <kbd>{i + 1}</kbd><span>{option}</span>
+      </button>
+    {/each}
+    <div class="keys">
+      {#if card.main}
+        <button class="main" onclick={() => commands.cardCommandMain(card.serial)}>{card.main}{#if held}<kbd>{mainKey(card.step)}</kbd>{/if}</button>
+      {/if}
+      {#if card.second}
+        <button onclick={() => commands.cardCommandSecond(card.serial)}>{card.second}{#if held}<kbd>⌘↵</kbd>{/if}</button>
+      {/if}
+      <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
+      {#if hint}<span class="hint">{hint}</span>{/if}
+    </div>
   {:else if card?.kind === 'alert'}
     {#if card.copy}
       <!-- Spec 151, R-18, R-19: an edit that could not be pasted, whole, up to six lines then
@@ -89,6 +110,8 @@
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }
   .task.due i { background: var(--color-raw); box-shadow: none; }
   .task.unblocked i { background: var(--color-accent); box-shadow: none; }
+  .task.pick { width: 100%; border: 0; text-align: left; font: var(--text-callout) var(--font-system); color: var(--color-pill-label); }
+  .task.pick kbd { margin: 0; opacity: 0.6; }
   .task span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .task em { font-style: normal; font-size: var(--text-subheadline); color: var(--color-pill-label-tertiary); }
   .task.due em { color: var(--color-raw); }

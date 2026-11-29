@@ -129,6 +129,26 @@ pub(super) fn remote_server(
     ))
 }
 
+/// The client a ticket's one write goes through (spec 27, slice 7): the plan's account on the
+/// plan's server of its connector.
+pub fn ticket_server(
+    app: &tauri::AppHandle,
+    plan: &hyperme_core::commands::ticket::TicketPlan,
+) -> Result<hyperme_providers::mcp::RemoteServer, String> {
+    let store = shared_store(app)
+        .ok_or("the task store could not open, so the request cannot be counted")?;
+    let config = config(app)?;
+    let registry = registry(app, &config)?;
+    let connector = registry
+        .get(&plan.connector)
+        .ok_or_else(|| format!("no connector {}", plan.connector))?;
+    let server = connector
+        .server(&plan.server)
+        .ok_or_else(|| format!("no server {}", plan.server))?;
+    remote_server(connector, server, &plan.account, &store)?
+        .ok_or_else(|| format!("{} is not a remote server", plan.server))
+}
+
 /// What one server's pulls did for one account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerPull {

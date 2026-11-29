@@ -109,6 +109,10 @@ pub fn change_for(status: &Status) -> Change {
         Status::Question => show("working", "Question", None),
         // Spec 271: the handler's card holds the answer; the pill only closes.
         Status::Answered => show("done", "Answered", Some(600)),
+        // Spec 27, R-18: the route first, while the command handler works it out.
+        Status::Action => show("working", "Action", None),
+        // Spec 27: the handler's card follows once the dictation is idle.
+        Status::Acted => Change::Keep,
         // R-10.
         Status::SelectionTooLong { limit } => show(
             "quiet",
@@ -401,6 +405,96 @@ fn thousands(n: u64) -> String {
     out
 }
 
+/// Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandStep {
+    /// Saved: Undo (⌘Z) for 5 seconds (R-13, R-15).
+    Done,
+    /// Undone: Paste as text (↵) (R-15).
+    Undone,
+    /// A best guess or a ticket's preview: the main action (↵), and Paste as text when offered
+    /// (⌘↵) (R-13, R-23).
+    Confirm,
+    /// A pick, 1 to 3 (R-24).
+    Choose,
+    /// A line to read.
+    Notice,
+}
+
+/// A voice command's card (spec 27, slice 6): what was understood, and what the keys do.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "CommandCard")]
+pub struct CommandView {
+    /// Which card this is: the page sends it back with a click, and only the card on screen is
+    /// answered ([`CommandSlot`]).
+    pub serial: u64,
+    pub step: CommandStep,
+    pub title: String,
+    /// What was understood, a line each.
+    pub lines: Vec<String>,
+    /// The choices of a choice card, keyed 1, 2, 3.
+    pub options: Vec<String>,
+    /// The main button's word: Undo, Paste as text, Save, Create issue.
+    pub main: Option<String>,
+    /// The second button's word: Paste as text on a best guess.
+    pub second: Option<String>,
+}
+
+/// A voice command's step, held for the one card that shows it (spec 27, slice 6; review of
+/// PR 355). Arming gives the card its serial; a click or a key acts only with the serial of the
+/// card on screen, and a step is taken once. Clearing it (Esc, key-down, the card going) makes
+/// every later answer a no-op, so a stale card can never write: a ticket is never created from a
+/// preview the user moved on from, and ⌘Z never undoes from a card that has gone.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub struct CommandSlot<S> {
+    serial: u64,
+    held: Option<(u64, S)>,
+}
+
+#[cfg(target_os = "macos")]
+impl<S> Default for CommandSlot<S> {
+    fn default() -> Self {
+        CommandSlot {
+            serial: 0,
+            held: None,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl<S> CommandSlot<S> {
+    /// Holds `step` for a new card: its serial, and the step it replaced, if any, whose command
+    /// the caller ends (review of PR 355).
+    pub fn arm(&mut self, step: S) -> (u64, Option<S>) {
+        self.serial += 1;
+        let replaced = self.held.replace((self.serial, step)).map(|(_, step)| step);
+        (self.serial, replaced)
+    }
+
+    /// The step, once, if `serial` is the card on screen.
+    pub fn take_for(&mut self, serial: u64) -> Option<S> {
+        match &self.held {
+            Some((held, _)) if *held == serial => self.held.take().map(|(_, step)| step),
+            _ => None,
+        }
+    }
+
+    /// The serial of the card that holds a step, if one does.
+    pub fn current(&self) -> Option<u64> {
+        self.held.as_ref().map(|(serial, _)| *serial)
+    }
+
+    /// The step held, whatever its card: for the end of a command whose card went (Esc, a new
+    /// dictation, the card replaced or gone). Afterwards no serial takes anything.
+    pub fn take(&mut self) -> Option<S> {
+        self.held.take().map(|(_, step)| step)
+    }
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,6 +515,12 @@ pub enum CardAnswer {
     OpenChat,
     /// ⌘R on the answer card: ask again (spec 271, R-3).
     Regenerate,
+    /// A command card's main action (spec 27, slice 6).
+    CommandMain,
+    /// A command card's second action: Paste as text.
+    CommandSecond,
+    /// A pick on a command's choice card, 1 to 3.
+    Pick(u8),
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -517,6 +617,8 @@ pub enum Card {
     Morning(CardView),
     Alert(AlertView),
     Answer(AnswerView),
+    #[cfg(target_os = "macos")]
+    Command(CommandView),
 }
 
 /// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
@@ -562,6 +664,26 @@ impl Card {
                 CardKey::CmdR,
                 CardKey::Escape,
             ],
+            Card::Command(view) => {
+                let mut keys = match view.step {
+                    CommandStep::Done => vec![CardKey::CmdZ],
+                    CommandStep::Undone => vec![CardKey::Return],
+                    CommandStep::Confirm if view.second.is_some() => {
+                        vec![CardKey::Return, CardKey::CmdReturn]
+                    }
+                    CommandStep::Confirm => vec![CardKey::Return],
+                    CommandStep::Choose => (1..=view.options.len().min(9) as u8)
+                        .map(CardKey::Digit)
+                        .collect(),
+                    CommandStep::Notice => vec![],
+                };
+                // Paste as text on a card whose words no History entry keeps (R-20, R-21).
+                if view.second.is_some() && view.step != CommandStep::Confirm {
+                    keys.push(CardKey::CmdReturn);
+                }
+                keys.push(CardKey::Escape);
+                keys
+            }
         }
     }
 
@@ -587,6 +709,19 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(view), key) if key != CardKey::Escape => match (view.step, key) {
+                (CommandStep::Done, CardKey::CmdZ)
+                | (CommandStep::Undone | CommandStep::Confirm, CardKey::Return) => {
+                    Some(CardAnswer::CommandMain)
+                }
+                (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
+                (CommandStep::Choose, CardKey::Digit(n))
+                    if (1..=view.options.len()).contains(&usize::from(n)) =>
+                {
+                    Some(CardAnswer::Pick(n))
+                }
+                _ => None,
+            },
             (_, CardKey::Escape) => Some(CardAnswer::Dismiss),
             _ => None,
         }
@@ -612,6 +747,16 @@ impl Card {
             Card::Answer(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
+            ),
+            // Spec 27: a line per thing understood, a row per choice (`.task` in the page).
+            #[cfg(target_os = "macos")]
+            Card::Command(view) => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + view.lines.len() as f64 * CARD_LINE
+                    + view.options.len() as f64 * CARD_ROW
+                    + CARD_KEYS,
             ),
         }
     }
@@ -1282,6 +1427,7 @@ mod level_tests {
         assert_eq!(view(Status::NotAnEdit).label, "Not an edit");
         assert_eq!(view(Status::Question).label, "Question");
         assert_eq!(view(Status::Answered).label, "Answered");
+        assert_eq!(view(Status::Action).label, "Action");
         assert_eq!(
             view(Status::SelectionTooLong { limit: 2000 }).label,
             "Selection too long to edit (limit 2,000 words)"
@@ -1344,6 +1490,85 @@ mod level_tests {
         assert_eq!(height(&"x\n".repeat(20)), height(&"y\n".repeat(6)));
     }
 
+    /// Spec 27 slice 6, AC-7b, AC-11, AC-8b: each command step takes its keys, and each key
+    /// leads to its action: ⌘Z undoes, ↵ saves, creates or pastes, ⌘↵ pastes a best guess, 1 to
+    /// 3 pick, Esc closes. A digit past the choices does nothing.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_cards_take_their_keys() {
+        use super::{Card, CardAnswer, CommandStep, CommandView};
+        use hyperme_platform::card_keys::CardKey;
+        let card = |step, options: &[&str], second: Option<&str>| {
+            Card::Command(CommandView {
+                serial: 1,
+                step,
+                title: "Added".into(),
+                lines: vec!["Call the dentist".into()],
+                options: options.iter().map(|o| (*o).to_owned()).collect(),
+                main: Some("Undo".into()),
+                second: second.map(str::to_owned),
+            })
+        };
+        let done = card(CommandStep::Done, &[], None);
+        assert_eq!(done.keys(), [CardKey::CmdZ, CardKey::Escape]);
+        assert_eq!(done.answer(CardKey::CmdZ), Some(CardAnswer::CommandMain));
+        assert_eq!(done.answer(CardKey::Return), None);
+        assert_eq!(done.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+
+        let undone = card(CommandStep::Undone, &[], None);
+        assert_eq!(
+            undone.answer(CardKey::Return),
+            Some(CardAnswer::CommandMain)
+        );
+
+        let guess = card(CommandStep::Confirm, &[], Some("Paste as text"));
+        assert_eq!(
+            guess.keys(),
+            [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
+        );
+        assert_eq!(
+            guess.answer(CardKey::CmdReturn),
+            Some(CardAnswer::CommandSecond)
+        );
+        let ticket = card(CommandStep::Confirm, &[], None);
+        assert_eq!(ticket.keys(), [CardKey::Return, CardKey::Escape]);
+        assert_eq!(ticket.answer(CardKey::CmdReturn), None);
+
+        let choose = card(
+            CommandStep::Choose,
+            &["Write the report", "Send the report"],
+            None,
+        );
+        assert_eq!(
+            choose.keys(),
+            [CardKey::Digit(1), CardKey::Digit(2), CardKey::Escape]
+        );
+        assert_eq!(choose.answer(CardKey::Digit(2)), Some(CardAnswer::Pick(2)));
+        assert_eq!(choose.answer(CardKey::Digit(3)), None);
+
+        let notice = card(CommandStep::Notice, &[], None);
+        assert_eq!(notice.keys(), [CardKey::Escape]);
+        // With no History entry keeping the words, a choice card and a notice take ⌘↵ for Paste
+        // as text (review of PR 355).
+        let unkept = card(
+            CommandStep::Choose,
+            &["Write the report"],
+            Some("Paste as text"),
+        );
+        assert_eq!(
+            unkept.keys(),
+            [CardKey::Digit(1), CardKey::CmdReturn, CardKey::Escape]
+        );
+        assert_eq!(
+            unkept.answer(CardKey::CmdReturn),
+            Some(CardAnswer::CommandSecond)
+        );
+        let unkept = card(CommandStep::Notice, &[], Some("Paste as text"));
+        assert_eq!(unkept.keys(), [CardKey::CmdReturn, CardKey::Escape]);
+        // A choice card is taller by a row per choice.
+        assert!(choose.size().1 > done.size().1);
+    }
+
     #[test]
     fn the_edited_card_copies_the_text() {
         let super::Card::Alert(card) = super::edited_card("  Short.\n") else {
@@ -1378,5 +1603,56 @@ mod level_tests {
         let morning = Card::Morning(morning_view(&card()));
         assert_eq!(serde_json::to_value(&morning).unwrap()["kind"], "morning");
         assert_eq!(morning.size(), card_size(&morning_view(&card())));
+    }
+}
+
+/// AC-8 (spec 27, R-13, R-16, R-19; review of PR 355): the step a command's card acts on is
+/// taken once, only by the card on screen, and never after the card has gone.
+#[cfg(all(test, target_os = "macos"))]
+mod command_slot_tests {
+    use super::CommandSlot;
+
+    #[test]
+    fn esc_drops_a_ticket() {
+        let mut slot = CommandSlot::default();
+        let (serial, _) = slot.arm("ticket");
+        assert!(slot.take().is_some());
+        assert_eq!(slot.take_for(serial), None);
+    }
+
+    #[test]
+    fn enter_takes_a_ticket_once() {
+        let mut slot = CommandSlot::default();
+        let (serial, _) = slot.arm("ticket");
+        assert_eq!(slot.take_for(serial), Some("ticket"));
+        assert_eq!(slot.take_for(serial), None);
+    }
+
+    #[test]
+    fn a_stale_card_cannot_make_a_ticket() {
+        let mut slot = CommandSlot::default();
+        let (old, _) = slot.arm("old ticket");
+        let (new, replaced) = slot.arm("done card");
+        assert_eq!(
+            replaced,
+            Some("old ticket"),
+            "the replaced step comes back to be ended"
+        );
+        assert_ne!(old, new);
+        assert_eq!(slot.take_for(old), None);
+        assert_eq!(slot.current(), Some(new));
+        assert_eq!(slot.take_for(new), Some("done card"));
+    }
+
+    #[test]
+    fn a_new_dictation_disarms_the_ticket() {
+        // The runtime clears the slot on key-down (`Status::Recording`) and whenever the card
+        // goes (`show`, `hide`); after that no serial takes anything.
+        let mut slot = CommandSlot::default();
+        let (serial, _) = slot.arm("ticket");
+        assert!(slot.take().is_some());
+        assert_eq!(slot.current(), None);
+        assert_eq!(slot.take_for(serial), None);
+        assert_eq!(slot.take_for(serial + 1), None);
     }
 }

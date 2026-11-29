@@ -612,6 +612,8 @@ pub struct FakeEdits {
     pub paste_fails: bool,
     /// A question handler (spec 27, spec 271), answering every question with this.
     pub questions: Option<FakeQuestions>,
+    /// A command handler (spec 27, slice 6), answering every command with this.
+    pub commands: Option<FakeCommands>,
 }
 
 impl FakeEdits {
@@ -622,7 +624,42 @@ impl FakeEdits {
             preview: true,
             paste_fails: false,
             questions: None,
+            commands: None,
         }
+    }
+}
+
+/// A command handler that logs what it is given and answers `ran`; `None` never answers.
+pub struct FakeCommands {
+    pub log: Log,
+    pub ran: Option<hyperme_core::commands::handler::Ran>,
+}
+
+impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
+    fn run(
+        &self,
+        command: hyperme_core::commands::handler::Command,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
+    > {
+        self.log.push(format!(
+            "command: {} | words {} | id {:?} | app {:?}{}",
+            command.text,
+            command.words,
+            command.dictation,
+            command.app,
+            command
+                .selection
+                .map(|s| format!(" | selection {s:?}"))
+                .unwrap_or_default()
+        ));
+        let ran = self.ran.clone();
+        Box::pin(async move {
+            match ran {
+                Some(ran) => ran,
+                None => std::future::pending().await,
+            }
+        })
     }
 }
 
@@ -804,6 +841,27 @@ impl Harness {
         )
     }
 
+    /// An engine with voice edits and the given history, such as a broken one (spec 27, R-21).
+    pub fn with_edits_history(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        edits: FakeEdits,
+        history: FakeHistory,
+    ) -> Self {
+        Self::start_edits(
+            log,
+            speech,
+            cleanup,
+            settings(),
+            FakeFocus::textedit(),
+            history,
+            (FakeTiming::default(), false),
+            true,
+            Some(edits),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_edits(
         log: &Log,
@@ -839,6 +897,12 @@ impl Harness {
                 &config,
                 Arc::new(edits.selection),
             ));
+            if let Some(commands) = edits.commands {
+                engine.commands(hyperme_core::commands::handler::Commands::from_config(
+                    &config,
+                    Arc::new(commands),
+                ));
+            }
             if let Some(questions) = edits.questions {
                 engine.questions(hyperme_core::commands::questions::Questions::from_config(
                     &config,

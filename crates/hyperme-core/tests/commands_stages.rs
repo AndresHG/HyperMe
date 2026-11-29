@@ -202,6 +202,9 @@ async fn stage_three_carries_only_the_context_it_needs() {
     assert!(classifier.asked().is_empty(), "a keyword hit skips stage 2");
     let asked = &fields.asked()[0];
     for part in [
+        // A task's title stays in the user's own words, names included (entities research,
+        // 29 November 2026): later people and company work reads names from titles.
+        "never rewrite, translate or drop a name",
         "Thursday 2026-11-26",
         "Europe/Madrid",
         "Notes",

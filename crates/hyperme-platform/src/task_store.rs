@@ -630,7 +630,8 @@ impl SqliteTaskStore {
         raw.map(RawTask::into_task).transpose()
     }
 
-    fn open_now(&self) -> Result<Vec<Task>, TaskError> {
+    /// Every open task with its blockers, at once: for a caller already on a blocking thread.
+    pub fn open_now(&self) -> Result<Vec<Task>, TaskError> {
         let db = self.db();
         let mut query = sql(db.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"

@@ -7,6 +7,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
+use hyperme_core::commands::handler::Ran;
 use hyperme_core::commands::questions::Asked;
 use hyperme_core::dictation::{Event, Status};
 use hyperme_core::traits::{ErrorKind, Focus, Probe};
@@ -1065,4 +1066,321 @@ async fn questions_need_the_preview_and_a_handler() {
         assert_eq!(log.pasted(), ["Cleaned dictation."], "{said}");
         assert!(position(&log, "question: ").is_none(), "{said}");
     }
+}
+
+fn with_commands(log: &Log, ran: Option<Ran>, answer: Option<Asked>) -> FakeEdits {
+    FakeEdits {
+        commands: Some(FakeCommands {
+            log: log.clone(),
+            ran,
+        }),
+        ..nothing_selected(log, answer)
+    }
+}
+
+/// AC-B1 (spec 27 AC-1, R-18): a named command goes to the command handler with its words, the
+/// whole transcript, the history entry and the app; the pill says "Action", then the engine ends
+/// with nothing pasted and the entry discarded once the handler took it.
+#[tokio::test(start_paused = true)]
+async fn a_command_goes_to_the_command_handler() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, remind me to call the dentist tomorrow",
+        with_commands(&log, Some(Ran::Taken), Some(Asked::Answered)),
+    );
+    dictate(&h).await;
+    let seen = h.until(&Status::Acted).await;
+    assert!(seen.contains(&Status::Action), "{seen:?}");
+    h.settle().await;
+    assert!(
+        log.has("command: remind me to call the dentist tomorrow | words Hyper, remind me to call the dentist tomorrow | id Some(1) | app Some(\"TextEdit\")"),
+        "{:?}",
+        log.entries()
+    );
+    assert!(log.pasted().is_empty());
+    assert!(position(&log, "clean: ").is_none());
+    // The words wait with the card: kept, marked not finished, until the app finishes it.
+    assert!(log.has("history failed 1"));
+    assert!(position(&log, "history discard 1").is_none());
+    assert!(position(&log, "question: ").is_none());
+}
+
+/// AC-B2 (R-23): a command the handler hands back is pasted as a dictation; one it reads as a
+/// question goes to the question handler.
+#[tokio::test(start_paused = true)]
+async fn a_command_handed_back_is_pasted_or_asked() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, add milk to the shopping list",
+        with_commands(&log, Some(Ran::Paste), Some(Asked::Answered)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, is the dentist open on Monday",
+        with_commands(&log, Some(Ran::Question), Some(Asked::Answered)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    h.settle().await;
+    assert!(log.has("question: is the dentist open on Monday | id Some(1) | selection None | app Some(\"TextEdit\")"), "{:?}", log.entries());
+    assert!(log.pasted().is_empty());
+}
+
+/// AC-B3 (R-21): a failure keeps the dictation for Retry, which pastes the words; Esc while the
+/// handler works cancels and keeps the entry.
+#[tokio::test(start_paused = true)]
+async fn a_failed_or_cancelled_command_keeps_the_words() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, remind me to call the dentist",
+        with_commands(&log, Some(Ran::Failed("groq: HTTP 500".to_owned())), None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "groq: HTTP 500".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(log.has("history failed 1"));
+    h.send(Event::Retry(None)).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, remind me to call the dentist",
+        with_commands(&log, None, None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Action).await;
+    h.send(Event::Esc).await;
+    h.until(&Status::Cancelled).await;
+    h.settle().await;
+    assert!(log.has("history failed 1"));
+    assert!(position(&log, "history discard 1").is_none());
+}
+
+/// AC-B1: a stage 1 question and an edit with nothing selected never reach the command handler;
+/// with the preview off, a handler given changes nothing.
+#[tokio::test(start_paused = true)]
+async fn questions_edits_and_the_preview_stay_apart_from_commands() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        with_commands(&log, Some(Ran::Taken), Some(Asked::Answered)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(position(&log, "command: ").is_none());
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, make this shorter",
+        with_commands(&log, Some(Ran::Taken), None),
+    );
+    dictate(&h).await;
+    h.until(&Status::SelectTextFirst).await;
+    assert!(position(&log, "command: ").is_none());
+
+    let log = Log::new();
+    let edits = FakeEdits {
+        preview: false,
+        ..with_commands(&log, Some(Ran::Taken), None)
+    };
+    let mut h = engine(&log, "Hyper, remind me to call the dentist", edits);
+    dictate(&h).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert!(position(&log, "command: ").is_none());
+    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+}
+
+/// AC-2b (spec 27 R-4, slice 6): the name's entry joins the live dictionary only with the
+/// preview on; with it off, what cleanup gets is byte-identical to a dictionary without it.
+#[tokio::test(start_paused = true)]
+async fn the_name_entry_is_live_only_with_the_preview() {
+    use hyperme_core::dictionary::{Dictionary, Term, live, name_term};
+    let mine = Term {
+        written: "LangChain".to_owned(),
+        heard: vec!["lang chain".to_owned()],
+    };
+    let stored = Dictionary::new(vec![mine.clone()]);
+    let with_name = Dictionary::new(vec![mine.clone(), name_term()]);
+    // Off: the stored dictionary, unchanged, even with an entry for the name the user wrote.
+    assert_eq!(live(&stored, false), stored);
+    assert_eq!(live(&with_name, false), with_name);
+    // On: the default entry joins, unless the user has their own.
+    assert_eq!(live(&stored, true), with_name);
+    assert_eq!(live(&with_name, true), with_name);
+
+    let said = "el hiper mercado de lang chain abre a las diez y cierra tarde hoy";
+    let cleaned = |dictionary: Dictionary| async move {
+        let log = Log::new();
+        let mut settings = settings();
+        settings.dictionary = dictionary;
+        let mut h = Harness::with_edits_settings(
+            &log,
+            FakeSpeech::new(&log, said),
+            FakeCleanup::new(&log, "Cleaned dictation."),
+            settings,
+            FakeEdits {
+                preview: false,
+                ..FakeEdits::on(FakeSelection::with(&log, Probe::Empty))
+            },
+        );
+        dictate(&h).await;
+        h.until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+        log.entries()
+            .into_iter()
+            .find(|e| e.starts_with("clean: "))
+            .unwrap()
+    };
+    let without = cleaned(Dictionary::new(vec![mine.clone()])).await;
+    let preview_off = cleaned(live(&stored, false)).await;
+    assert_eq!(preview_off, without);
+    assert!(preview_off.contains("el hiper mercado"), "{preview_off}");
+    let preview_on = cleaned(live(&stored, true)).await;
+    assert!(preview_on.contains("Hyper mercado"), "{preview_on}");
+}
+
+/// AC-3 (spec 27 R-5, R-17; review of PR 355): over a selection, "create a ticket for this" is
+/// a command with the selection as "this", not an edit; "make this shorter" over a selection is
+/// still an edit with a command handler set.
+#[tokio::test(start_paused = true)]
+async fn a_command_over_a_selection_takes_it_as_this() {
+    let log = Log::new();
+    let edits = FakeEdits {
+        commands: Some(FakeCommands {
+            log: log.clone(),
+            ran: Some(Ran::Taken),
+        }),
+        ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+    };
+    let mut h = engine(&log, "Hyper, create a ticket for this", edits);
+    dictate(&h).await;
+    h.until(&Status::Acted).await;
+    assert!(
+        log.has(&format!(
+            "command: create a ticket for this | words Hyper, create a ticket for this | id Some(1) | app Some(\"TextEdit\") | selection {SELECTED:?}"
+        )),
+        "{:?}",
+        log.entries()
+    );
+    assert!(edits_requested(&log).is_empty());
+
+    let log = Log::new();
+    let edits = FakeEdits {
+        commands: Some(FakeCommands {
+            log: log.clone(),
+            ran: Some(Ran::Taken),
+        }),
+        ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+    };
+    let mut h = engine(&log, "Hyper, make this shorter", edits);
+    dictate(&h).await;
+    h.until(&replaced()).await;
+    assert!(position(&log, "command: ").is_none());
+}
+
+/// AC-B1 (review of PR 355): when the app cannot say what is selected, a command with a keyword
+/// goes to the handler with no ⌘C; one without a keyword goes once the copy finds nothing.
+#[tokio::test(start_paused = true)]
+async fn a_command_reaches_the_handler_when_the_app_cannot_say_what_is_selected() {
+    let unknown = |log: &Log| FakeEdits {
+        commands: Some(FakeCommands {
+            log: log.clone(),
+            ran: Some(Ran::Taken),
+        }),
+        ..FakeEdits::on(FakeSelection::with(log, Probe::Unknown { pid: None }))
+    };
+    let log = Log::new();
+    let mut h = engine(&log, "Hyper, remind me to call the dentist", unknown(&log));
+    dictate(&h).await;
+    h.until(&Status::Acted).await;
+    assert!(position(&log, "command: remind me to call the dentist").is_some());
+    assert!(!log.has("copy selection"), "{:?}", log.entries());
+
+    let log = Log::new();
+    let mut h = engine(&log, "Hyper, the dentist on Friday at ten", unknown(&log));
+    dictate(&h).await;
+    h.until(&Status::Acted).await;
+    let entries = log.entries();
+    let copied = entries.iter().position(|e| e == "copy selection");
+    let handed = entries
+        .iter()
+        .position(|e| e.starts_with("command: the dentist"));
+    assert!(copied.is_some() && copied < handed, "{entries:?}");
+}
+
+/// AC-B3 (R-20): a handler that never answers ends at the backstop with "Took too long" and
+/// Retry, the words kept.
+#[tokio::test(start_paused = true)]
+async fn a_hung_command_handler_ends_at_the_backstop() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, remind me to call the dentist",
+        with_commands(&log, None, None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Action).await;
+    let started = tokio::time::Instant::now();
+    h.until(&Status::Failed {
+        message: "Took too long".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(started.elapsed() >= hyperme_core::commands::questions::BACKSTOP);
+    assert!(log.has("history failed 1"));
+}
+
+/// AC-B3 (R-20, R-21): with no history entry to keep them, a failed command's words go to the
+/// clipboard and the pill says so.
+#[tokio::test(start_paused = true)]
+async fn a_failure_without_history_copies_the_words() {
+    let log = Log::new();
+    let mut h = Harness::with_edits_history(
+        &log,
+        FakeSpeech::new(&log, "Hyper, remind me to call the dentist"),
+        FakeCleanup::new(&log, "Cleaned dictation."),
+        with_commands(&log, Some(Ran::Failed("groq: HTTP 500".to_owned())), None),
+        FakeHistory::broken(&log),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "groq: HTTP 500 · words copied".to_owned(),
+        retry: false,
+    })
+    .await;
+    assert!(
+        log.has("copy: Hyper, remind me to call the dentist"),
+        "{:?}",
+        log.entries()
+    );
 }

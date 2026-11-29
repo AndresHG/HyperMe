@@ -136,6 +136,18 @@ impl KeywordTable {
 
     /// Stage 1 for `command`, the transcript with the name stripped (R-8). A row matches when
     /// one of its keywords is in the command and the registry has at least one of its tools.
+    /// The rows whose keywords are in `command`, whatever tools the registry has: what the
+    /// words say, before any connector is asked (spec 27, R-5).
+    pub fn rows_said(&self, command: &str) -> Vec<&str> {
+        let said = words(command);
+        let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
+        self.rows
+            .iter()
+            .filter(|(_, keywords)| keywords.iter().any(|k| find(k, &said, &folded).is_some()))
+            .map(|(row, _)| row.command.as_str())
+            .collect()
+    }
+
     pub fn stage1(&self, registry: &ToolRegistry, command: &str) -> Stage1 {
         let said = words(command);
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();

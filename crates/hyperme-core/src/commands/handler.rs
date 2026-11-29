@@ -1,0 +1,90 @@
+//! Commands said to Hyper (specs/27-voice-commands, slice 6): the engine hands a named command
+//! that is neither a question nor an edit to a [`CommandHandler`]. The handler, in the app, works
+//! out what was meant (stages 1 to 3, within the deadline, R-20) and either takes it, leaving a
+//! card the app shows once the dictation has ended (the done, choice, best-guess or ticket
+//! card), or hands it back: to be pasted as a dictation (R-23) or asked as a question.
+//!
+//! Interactive cards never run inside the engine: the dictation ends as soon as the handler has
+//! decided, so the next dictation is never held up by a card waiting for a key.
+//!
+//! Given to the engine only while the 0.2 preview switch is on, like voice edits.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use super::keywords::KeywordTable;
+use crate::config::Config;
+use crate::traits::DictationId;
+
+/// What the handler is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// The command with the name stripped ("remind me to call the dentist tomorrow").
+    pub text: String,
+    /// The whole transcript after the dictionary, name included: what Paste as text pastes
+    /// (R-15, R-23).
+    pub words: String,
+    /// The dictation's history entry. The engine discards it once the handler has taken the
+    /// command (the command's own history is slice 9) and keeps it on a failure.
+    pub dictation: Option<DictationId>,
+    /// The frontmost app's name (R-9, R-17).
+    pub app: Option<String>,
+    /// The selected text, when the app said what is selected: what "this" means (R-17). It goes
+    /// only to the user's own Commands provider, like a voice edit's selection, and never with
+    /// ⌘C.
+    pub selection: Option<String>,
+}
+
+/// What the handler made of the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ran {
+    /// The handler took it; its card follows once the dictation has ended.
+    Taken,
+    /// Not a command after all: paste the words as a dictation (R-23).
+    Paste,
+    /// A question: the engine hands it to the question handler.
+    Question,
+    /// The message names what failed (the provider, the deadline) and never holds a key. The
+    /// engine keeps the dictation for Retry (R-21).
+    Failed(String),
+}
+
+/// Works out a command. Implemented in the app; tests use fakes. It bounds itself with the
+/// commands deadline (R-20); the engine also stops waiting at [`super::questions::BACKSTOP`].
+/// Esc on the pill drops the future.
+pub trait CommandHandler: Send + Sync {
+    fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>>;
+}
+
+/// Commands, while the 0.2 preview is on.
+pub struct Commands {
+    pub handler: Arc<dyn CommandHandler>,
+    table: KeywordTable,
+}
+
+impl std::fmt::Debug for Commands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Commands").finish_non_exhaustive()
+    }
+}
+
+impl Commands {
+    /// Commands for `config`, or `None` while the 0.2 preview switch is off.
+    pub fn from_config(config: &Config, handler: Arc<dyn CommandHandler>) -> Option<Commands> {
+        crate::preview::v0_2(config).then(|| Commands {
+            handler,
+            table: KeywordTable::new(&config.commands.keywords),
+        })
+    }
+
+    /// Whether words said over a selection are a command rather than an edit (R-5): a keyword
+    /// row other than questions matches ("create a ticket for this", "remind me about this").
+    /// The engine asks only when the words do not read as an edit.
+    pub fn is_command(&self, text: &str) -> bool {
+        self.table
+            .rows_said(text)
+            .iter()
+            .any(|row| *row != "question")
+    }
+}

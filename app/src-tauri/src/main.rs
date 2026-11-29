@@ -50,6 +50,8 @@ mod update;
 #[cfg(target_os = "macos")]
 mod updater;
 #[cfg(target_os = "macos")]
+mod voice_commands;
+#[cfg(target_os = "macos")]
 mod walkthrough;
 
 use tauri::AppHandle;

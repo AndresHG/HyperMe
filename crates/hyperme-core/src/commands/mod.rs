@@ -3,6 +3,7 @@
 
 pub mod dates;
 pub mod day;
+pub mod handler;
 pub mod keywords;
 pub mod questions;
 pub mod route;
