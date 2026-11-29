@@ -1,0 +1,172 @@
+//! The date check of a command (specs/27-voice-commands, R-11 as amended 29 November 2026): a
+//! date is kept only when its words were said, and the reader's own value wins only when it
+//! understood the whole phrase. Tests cite AC-6 on spec 27 and AC-6c on issue #281.
+
+use hyperme_core::commands::dates::{self, DateCheck, check_dates};
+use serde_json::json;
+use time::PrimitiveDateTime;
+use time::macros::datetime;
+
+/// Thursday 26 November 2026, 09:00, the Mac's local time.
+const NOW: PrimitiveDateTime = datetime!(2026-11-26 09:00);
+
+fn read(words: &str, now: PrimitiveDateTime) -> Option<String> {
+    dates::resolve(words, now).map(|s| s.to_string())
+}
+
+/// AC-6 (R-11): whole phrases in English and Spanish resolve on the Mac's calendar.
+#[test]
+fn whole_phrases_resolve() {
+    let cases = [
+        ("tomorrow at 10", "2026-11-27T10:00"),
+        ("mañana a las 10", "2026-11-27T10:00"),
+        ("mañana a las 5 de la tarde", "2026-11-27T17:00"),
+        ("mañana por la mañana", "2026-11-27"),
+        ("Friday at 3pm", "2026-11-27T15:00"),
+        ("el lunes", "2026-11-30"),
+        ("on Thursday", "2026-12-03"),
+        ("pasado mañana", "2026-11-28"),
+        ("the day after tomorrow at 9:30", "2026-11-28T09:30"),
+        ("today", "2026-11-26"),
+        ("hoy a las 10 y media", "2026-11-26T10:30"),
+        ("in 3 days", "2026-11-29"),
+        ("en dos días", "2026-11-28"),
+        ("in a week", "2026-12-03"),
+        ("at noon", "2026-11-26T12:00"),
+    ];
+    for (words, expected) in cases {
+        assert_eq!(read(words, NOW).as_deref(), Some(expected), "{words}");
+    }
+}
+
+/// AC-6c: "this <weekday>" is the coming one, today when today is that day; "next <weekday>",
+/// "el próximo viernes" and "el viernes que viene" are the next one after today, like the bare
+/// weekday.
+#[test]
+fn this_and_next_weekday() {
+    let cases = [
+        ("this Friday", "2026-11-27"),
+        ("este viernes", "2026-11-27"),
+        ("this Thursday", "2026-11-26"),
+        ("este jueves", "2026-11-26"),
+        ("next Friday", "2026-11-27"),
+        ("el próximo viernes", "2026-11-27"),
+        ("el viernes que viene", "2026-11-27"),
+        ("next Thursday", "2026-12-03"),
+        ("Thursday", "2026-12-03"),
+    ];
+    for (words, expected) in cases {
+        assert_eq!(read(words, NOW).as_deref(), Some(expected), "{words}");
+    }
+}
+
+/// AC-6c: 12am is midnight and 12:30am half past it; 12pm is noon.
+#[test]
+fn twelve_am_is_midnight() {
+    assert_eq!(
+        read("tomorrow at 12am", NOW).as_deref(),
+        Some("2026-11-27T00:00")
+    );
+    assert_eq!(
+        read("tomorrow at 12:30am", NOW).as_deref(),
+        Some("2026-11-27T00:30")
+    );
+    assert_eq!(
+        read("tomorrow at 12pm", NOW).as_deref(),
+        Some("2026-11-27T12:00")
+    );
+}
+
+/// AC-6c: a phrase the reader understood only in part, or with two days or two times, is not
+/// read; the model's value is used instead.
+#[test]
+fn part_of_a_phrase_is_not_read() {
+    for words in [
+        "Friday the 4th",
+        "in two weeks on Friday",
+        "next week",
+        "the week after next",
+        "when the report is ready",
+        "por la mañana",
+        "tomorrow or Friday",
+        "at 10 or at 11",
+        "soon",
+        "",
+    ] {
+        assert_eq!(read(words, NOW), None, "{words}");
+    }
+}
+
+/// AC-6c: everything is on the Mac's local calendar and wall clock, through `now`: around
+/// midnight, across a daylight-saving change, and in another time zone the words give the same
+/// local answer.
+#[test]
+fn midnight_daylight_saving_and_zone() {
+    // A minute before midnight: tomorrow is the next date; a time already past is tomorrow.
+    let late = datetime!(2026-11-26 23:59);
+    assert_eq!(read("tomorrow", late).as_deref(), Some("2026-11-27"));
+    assert_eq!(read("at 10", late).as_deref(), Some("2026-11-27T10:00"));
+    // Just after midnight: today is the new date, and 10:00 is still to come.
+    let early = datetime!(2026-11-27 00:01);
+    assert_eq!(
+        read("today at 10", early).as_deref(),
+        Some("2026-11-27T10:00")
+    );
+    assert_eq!(read("at 10", early).as_deref(), Some("2026-11-27T10:00"));
+    // Europe/Madrid springs forward on Sunday 29 March 2026 at 02:00; the local time said is
+    // kept as said, and the date does not slip.
+    let saturday = datetime!(2026-03-28 22:00);
+    assert_eq!(
+        read("tomorrow at 2:30", saturday).as_deref(),
+        Some("2026-03-29T02:30")
+    );
+    assert_eq!(read("el domingo", saturday).as_deref(), Some("2026-03-29"));
+    // In Tokyo it is already Friday morning when Madrid is Thursday evening: "tomorrow" follows
+    // the Mac's own local date.
+    let tokyo = datetime!(2026-11-27 07:00);
+    assert_eq!(read("tomorrow", tokyo).as_deref(), Some("2026-11-28"));
+}
+
+/// AC-6c (R-11, R-30): a date is kept only when its words were said. No words with a model date,
+/// or words that are not in the transcript, keep no date at all.
+#[test]
+fn an_unsaid_date_is_dropped() {
+    let arguments = json!({"tasks": [
+        {"title": "Call the dentist", "day_iso": "2026-11-27"},
+        {"title": "Send the form", "day": "on Friday", "day_iso": "2026-11-27"},
+        {"title": "Buy milk", "due": "tomorrow at 10", "due_iso": "2026-11-27T10:00"},
+    ]});
+    let checked = check_dates(
+        &arguments,
+        "add call the dentist, send the form and buy milk tomorrow at 10",
+        NOW,
+    );
+    let fields: Vec<(&str, &DateCheck)> = checked
+        .iter()
+        .map(|d| (d.field.as_str(), &d.check))
+        .collect();
+    assert_eq!(
+        fields,
+        [(
+            "/tasks/2/due",
+            &DateCheck::Agree("2026-11-27T10:00".to_owned())
+        )]
+    );
+}
+
+/// AC-6c: words said but read only in part keep the model's value; case and accents do not stop
+/// the transcript match.
+#[test]
+fn a_partly_read_phrase_keeps_the_model_value() {
+    let arguments = json!({"day": "viernes 4", "day_iso": "2026-12-04"});
+    let checked = check_dates(&arguments, "Mueve el informe al Viernes 4", NOW);
+    assert_eq!(checked.len(), 1);
+    assert_eq!(
+        checked[0].check,
+        DateCheck::ModelOnly("2026-12-04".to_owned())
+    );
+
+    let arguments = json!({"day": "mañana", "day_iso": "2026-11-27"});
+    let checked = check_dates(&arguments, "Recuérdame MAÑANA llamar", NOW);
+    assert_eq!(checked[0].check, DateCheck::Agree("2026-11-27".to_owned()));
+}

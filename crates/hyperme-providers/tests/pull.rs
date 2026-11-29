@@ -54,6 +54,12 @@ impl TaskStore for NoTasks {
     async fn finish(&self, _: TaskId, _: Finish, _: i64) -> Result<(), TaskError> {
         unreachable!()
     }
+    async fn reopen(&self, _: TaskId) -> Result<(), TaskError> {
+        unreachable!()
+    }
+    async fn open(&self) -> Result<Vec<Task>, TaskError> {
+        unreachable!()
+    }
     async fn remove(&self, _: TaskId) -> Result<(), TaskError> {
         unreachable!()
     }

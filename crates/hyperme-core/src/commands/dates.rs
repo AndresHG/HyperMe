@@ -3,9 +3,20 @@
 //! app reads the words itself in the Mac's time zone and, when the two disagree, keeps both for
 //! the card instead of picking one.
 //!
-//! The reader covers the common forms in English and Spanish: today, tomorrow, the day after,
-//! a weekday, "in N days", and a time ("at 10", "a las 5 de la tarde", "3pm", "9:30"). Anything
-//! else is left to the model's value. No crate reads Spanish date words, so this is local.
+//! Two rules keep a model's date from being saved unsaid (R-11 as amended, 29 November 2026):
+//! - A date is kept only when its words occur in what was said (the transcript), compared
+//!   without case or accents. A model value with no words, or with words nobody said, is
+//!   dropped, so the task gets no date.
+//! - The reader's value wins over the model's (the owner's rule) only when it understood every
+//!   word of the phrase. When it understood only part ("Friday the 4th", "next week", "in two
+//!   weeks on Friday"), the model's value is used. Neither case asks a question.
+//!
+//! The reader covers the common forms in English and Spanish: today, tomorrow, the day after, a
+//! weekday ("this Friday", "next Friday", "el viernes que viene"), "in N days or weeks", a part of
+//! the day, and a time ("at 10", "a las 5 de la tarde", "3pm", "12:30am", "9:30", "noon"). All
+//! of it works on the Mac's local calendar date and wall-clock time, so midnight, daylight saving
+//! and the time zone only enter through `now`. No crate reads Spanish date words, so this is
+//! local.
 
 use std::fmt;
 
@@ -64,20 +75,36 @@ pub struct CheckedDate {
 /// The word fields and the ISO field the model fills next to each (the task tools, R-11).
 const PAIRS: [(&str, &str); 2] = [("day", "day_iso"), ("due", "due_iso")];
 
-/// Checks every date in `arguments` against the words said, read at `now` (local time).
-pub fn check_dates(arguments: &Value, now: PrimitiveDateTime) -> Vec<CheckedDate> {
+/// Checks every date in `arguments` against `said`, the transcript with the name stripped, read
+/// at `now` (local time). A date whose words were not said is left out.
+pub fn check_dates(arguments: &Value, said: &str, now: PrimitiveDateTime) -> Vec<CheckedDate> {
+    let said = tokens(said);
     let mut found = Vec::new();
-    walk(arguments, String::new(), now, &mut found);
+    walk(arguments, String::new(), &said, now, &mut found);
     found
 }
 
-fn walk(value: &Value, at: String, now: PrimitiveDateTime, found: &mut Vec<CheckedDate>) {
+fn walk(
+    value: &Value,
+    at: String,
+    said: &[String],
+    now: PrimitiveDateTime,
+    found: &mut Vec<CheckedDate>,
+) {
     match value {
         Value::Object(map) => {
             for (words_key, iso_key) in PAIRS {
-                let words = map.get(words_key).and_then(Value::as_str);
+                let words = map
+                    .get(words_key)
+                    .and_then(Value::as_str)
+                    .filter(|w| was_said(w, said));
+                let Some(words) = words else {
+                    // No words, or words nobody said: whatever the model put in the ISO field
+                    // was not said, so no date is kept.
+                    continue;
+                };
                 let model = map.get(iso_key).and_then(Value::as_str);
-                let check = match (words.and_then(|w| resolve(w, now)), model) {
+                let check = match (resolve(words, now), model) {
                     (Some(ours), Some(model)) if agrees(ours, model) => {
                         DateCheck::Agree(ours.to_string())
                     }
@@ -91,21 +118,29 @@ fn walk(value: &Value, at: String, now: PrimitiveDateTime, found: &mut Vec<Check
                 };
                 found.push(CheckedDate {
                     field: format!("{at}/{words_key}"),
-                    words: words.unwrap_or_default().to_owned(),
+                    words: words.to_owned(),
                     check,
                 });
             }
             for (key, inner) in map {
-                walk(inner, format!("{at}/{key}"), now, found);
+                walk(inner, format!("{at}/{key}"), said, now, found);
             }
         }
         Value::Array(items) => {
             for (i, inner) in items.iter().enumerate() {
-                walk(inner, format!("{at}/{i}"), now, found);
+                walk(inner, format!("{at}/{i}"), said, now, found);
             }
         }
         _ => {}
     }
+}
+
+/// `words` occur, word for word, in `said`.
+fn was_said(words: &str, said: &[String]) -> bool {
+    let words = tokens(words);
+    !words.is_empty()
+        && words.len() <= said.len()
+        && said.windows(words.len()).any(|w| w == &words[..])
 }
 
 /// The model's ISO value names the same day, and the same hour and minute when both have one.
@@ -119,16 +154,36 @@ fn agrees(ours: Said, model: &str) -> bool {
     }
 }
 
-/// The day and time `words` name, read at `now`, or `None` when they name neither.
-pub fn resolve(words: &str, now: PrimitiveDateTime) -> Option<Said> {
-    let tokens: Vec<String> = words
-        .split(|c: char| !(c.is_alphanumeric() || c == ':'))
+/// Lower case, accents folded (ñ kept), split at anything but letters, digits and `:`.
+fn tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == ':'))
         .filter(|w| !w.is_empty())
         .map(dictionary::key)
-        .collect();
+        .collect()
+}
+
+/// Words that may stand around a date without changing it.
+const FILLER: [&str; 9] = ["on", "at", "the", "el", "la", "las", "a", "de", "by"];
+
+/// The day and time `words` name, read at `now`, or `None` unless the reader understood every
+/// word: one day at most, one time at most, and nothing left over but [`FILLER`].
+///
+/// "this Friday", "este viernes": the coming Friday, today when today is Friday. "Friday", "on
+/// Friday", "next Friday", "el próximo viernes", "el viernes que viene": the next Friday after
+/// today.
+pub fn resolve(words: &str, now: PrimitiveDateTime) -> Option<Said> {
+    let tokens = tokens(words);
+    let mut used = vec![false; tokens.len()];
     let today = now.date();
-    let day = day(&tokens, today);
-    let time = time_of(&tokens);
+    let day = day(&tokens, &mut used, today)?;
+    let time = time_of(&tokens, &mut used)?;
+    let whole = tokens
+        .iter()
+        .zip(&used)
+        .all(|(t, used)| *used || FILLER.contains(&t.as_str()));
+    if !whole {
+        return None;
+    }
     match (day, time) {
         (Some(date), time) => Some(Said { date, time }),
         // A time alone is today, or tomorrow once it has passed.
@@ -144,42 +199,105 @@ pub fn resolve(words: &str, now: PrimitiveDateTime) -> Option<Said> {
     }
 }
 
-fn day(tokens: &[String], today: Date) -> Option<Date> {
-    let has = |w: &str| tokens.iter().any(|t| t == w);
-    let phrase = |p: &[&str]| tokens.windows(p.len()).any(|w| w == p);
-    // "mañana" after "la" is the morning ("por la mañana"), not tomorrow.
-    let tomorrow_es = tokens
-        .iter()
-        .enumerate()
-        .any(|(i, t)| t == "mañana" && (i == 0 || tokens[i - 1] != "la"));
+/// Marks `at..at + len` used.
+fn mark(used: &mut [bool], at: usize, len: usize) {
+    for u in &mut used[at..at + len] {
+        *u = true;
+    }
+}
+
+fn find(tokens: &[String], phrase: &[&str]) -> Option<usize> {
+    (phrase.len() <= tokens.len())
+        .then(|| tokens.windows(phrase.len()).position(|w| w == phrase))
+        .flatten()
+}
+
+/// The day said, if any: `Some(None)` for none, `None` when two days are said (not understood).
+fn day(tokens: &[String], used: &mut [bool], today: Date) -> Option<Option<Date>> {
     let plus = |days: i64| today.checked_add(Duration::days(days));
-    if phrase(&["pasado", "mañana"]) || phrase(&["day", "after", "tomorrow"]) {
-        return plus(2);
-    }
-    if has("tomorrow") || tomorrow_es {
-        return plus(1);
-    }
-    if has("today") || has("hoy") {
-        return Some(today);
-    }
-    if let Some(weekday) = tokens.iter().find_map(|t| weekday(t)) {
-        let mut date = today.next_day()?;
-        while date.weekday() != weekday {
-            date = date.next_day()?;
+    let mut found: Vec<Date> = Vec::new();
+    let mut take = |date: Option<Date>| {
+        if let Some(date) = date {
+            found.push(date);
         }
-        return Some(date);
+    };
+    for phrase in [&["pasado", "mañana"][..], &["day", "after", "tomorrow"]] {
+        if let Some(at) = find(tokens, phrase) {
+            mark(used, at, phrase.len());
+            take(plus(2));
+        }
     }
-    // "in 3 days", "en dos días", "in a week".
-    for pair in tokens.windows(2) {
-        if let Some(n) = number(&pair[0]) {
-            match pair[1].as_str() {
-                "day" | "days" | "dia" | "dias" => return plus(n),
-                "week" | "weeks" | "semana" | "semanas" => return plus(n * 7),
-                _ => {}
+    for (i, t) in tokens.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        let after_la = i > 0 && tokens[i - 1] == "la";
+        match t.as_str() {
+            "tomorrow" => {
+                used[i] = true;
+                take(plus(1));
+            }
+            // "mañana" after "la" is the morning ("por la mañana"), read with the time.
+            "mañana" if !after_la => {
+                used[i] = true;
+                take(plus(1));
+            }
+            "today" | "hoy" => {
+                used[i] = true;
+                take(Some(today));
+            }
+            _ => {
+                if let Some(weekday) = weekday(t) {
+                    used[i] = true;
+                    let this = i > 0 && matches!(tokens[i - 1].as_str(), "this" | "este");
+                    if i > 0
+                        && matches!(tokens[i - 1].as_str(), "this" | "este" | "next" | "proximo")
+                    {
+                        used[i - 1] = true;
+                    }
+                    if tokens
+                        .get(i + 1..i + 3)
+                        .is_some_and(|w| w == ["que", "viene"])
+                    {
+                        mark(used, i + 1, 2);
+                    }
+                    let mut date = if this && today.weekday() == weekday {
+                        Some(today)
+                    } else {
+                        today.next_day()
+                    };
+                    while let Some(d) = date.filter(|d| d.weekday() != weekday) {
+                        date = d.next_day();
+                    }
+                    take(date);
+                }
             }
         }
     }
-    None
+    // "in 3 days", "en dos días", "in a week".
+    for i in 0..tokens.len().saturating_sub(1) {
+        if used[i] || used[i + 1] {
+            continue;
+        }
+        let Some(n) = number(&tokens[i]) else {
+            continue;
+        };
+        let days = match tokens[i + 1].as_str() {
+            "day" | "days" | "dia" | "dias" => n,
+            "week" | "weeks" | "semana" | "semanas" => n * 7,
+            _ => continue,
+        };
+        mark(used, i, 2);
+        if i > 0 && matches!(tokens[i - 1].as_str(), "in" | "en") {
+            used[i - 1] = true;
+        }
+        take(plus(days));
+    }
+    match found.as_slice() {
+        [] => Some(None),
+        [one] => Some(Some(*one)),
+        _ => None,
+    }
 }
 
 fn weekday(token: &str) -> Option<Weekday> {
@@ -199,68 +317,128 @@ fn number(token: &str) -> Option<i64> {
     if let Ok(n) = token.parse::<i64>() {
         return (1..=365).contains(&n).then_some(n);
     }
-    let words = [
-        ["a", "un"],
-        ["two", "dos"],
-        ["three", "tres"],
-        ["four", "cuatro"],
-        ["five", "cinco"],
-        ["six", "seis"],
-        ["seven", "siete"],
-    ];
-    if token == "one" || token == "una" || token == "uno" {
-        return Some(1);
-    }
-    words
-        .iter()
-        .position(|forms| forms.contains(&token))
-        .map(|i| i as i64 + 1)
+    Some(match token {
+        "a" | "an" | "one" | "un" | "una" | "uno" => 1,
+        "two" | "dos" => 2,
+        "three" | "tres" => 3,
+        "four" | "cuatro" => 4,
+        "five" | "cinco" => 5,
+        "six" | "seis" => 6,
+        "seven" | "siete" => 7,
+        _ => return None,
+    })
 }
 
-/// The time said: "at 10", "a las 10 y media", "a las 5 de la tarde", "3pm", "9:30", "noon".
-fn time_of(tokens: &[String]) -> Option<Time> {
-    if tokens.iter().any(|t| t == "noon" || t == "mediodia") {
-        return Time::from_hms(12, 0, 0).ok();
+/// Before or after noon, when said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Half {
+    Am,
+    Pm,
+}
+
+/// The time said, if any: `Some(None)` for none, `None` when it is not understood (two times,
+/// an hour out of range).
+fn time_of(tokens: &[String], used: &mut [bool]) -> Option<Option<Time>> {
+    let mut half = None;
+    // A part of the day: "por la tarde", "de la mañana", "in the evening".
+    for (phrase, h) in [
+        (&["por", "la", "mañana"][..], Half::Am),
+        (&["de", "la", "mañana"], Half::Am),
+        (&["in", "the", "morning"], Half::Am),
+        (&["por", "la", "tarde"], Half::Pm),
+        (&["de", "la", "tarde"], Half::Pm),
+        (&["por", "la", "noche"], Half::Pm),
+        (&["de", "la", "noche"], Half::Pm),
+        (&["in", "the", "afternoon"], Half::Pm),
+        (&["in", "the", "evening"], Half::Pm),
+    ] {
+        if let Some(at) =
+            find(tokens, phrase).filter(|at| !used[*at..*at + phrase.len()].contains(&true))
+        {
+            mark(used, at, phrase.len());
+            half = Some(h);
+        }
     }
-    let (at, mut hour, mut minute, mut pm) = tokens.iter().enumerate().find_map(|(i, t)| {
+    let mut found: Vec<Time> = Vec::new();
+    for i in 0..tokens.len() {
+        if used[i] {
+            continue;
+        }
+        let t = tokens[i].as_str();
+        if t == "noon" || t == "mediodia" {
+            used[i] = true;
+            found.push(Time::from_hms(12, 0, 0).ok()?);
+            continue;
+        }
         let after_marker = i > 0 && matches!(tokens[i - 1].as_str(), "at" | "las" | "la");
-        clock(t, after_marker).map(|(h, m, pm)| (i, h, m, pm))
-    })?;
-    let rest: Vec<&str> = tokens[at + 1..]
-        .iter()
-        .map(String::as_str)
-        .take(3)
-        .collect();
-    match rest.as_slice() {
-        ["y", "media", ..] => minute = 30,
-        ["y", "cuarto", ..] => minute = 15,
-        ["pm", ..] | ["p", "m", ..] => pm = true,
-        ["de", "la", "tarde" | "noche"] | ["in", "the", "evening" | "afternoon"] => pm = true,
-        _ => {}
+        let Some((mut hour, mut minute, mut said_half)) = clock(t, after_marker) else {
+            continue;
+        };
+        used[i] = true;
+        match tokens.get(i + 1..(i + 3).min(tokens.len())) {
+            Some([y, m]) if y == "y" && m == "media" => {
+                minute = 30;
+                mark(used, i + 1, 2);
+            }
+            Some([y, m]) if y == "y" && m == "cuarto" => {
+                minute = 15;
+                mark(used, i + 1, 2);
+            }
+            _ => {}
+        }
+        if let Some(next) = tokens
+            .get(i + 1)
+            .filter(|_| !used.get(i + 1).copied().unwrap_or(true))
+        {
+            match next.as_str() {
+                "pm" => {
+                    said_half = Some(Half::Pm);
+                    used[i + 1] = true;
+                }
+                "am" => {
+                    said_half = Some(Half::Am);
+                    used[i + 1] = true;
+                }
+                _ => {}
+            }
+        }
+        match said_half.or(half) {
+            Some(Half::Pm) if hour < 12 => hour += 12,
+            // 12am is midnight, 12:30am half past it.
+            Some(Half::Am) if hour == 12 => hour = 0,
+            _ => {}
+        }
+        if minute > 59 || hour > 23 {
+            return None;
+        }
+        found.push(Time::from_hms(hour, minute, 0).ok()?);
     }
-    if pm && hour < 12 {
-        hour += 12;
+    match found.as_slice() {
+        [] => Some(None),
+        [one] => Some(Some(*one)),
+        _ => None,
     }
-    if minute > 59 {
+}
+
+/// A clock time: "9:30" or "3pm" or "12:30am" anywhere, or a bare hour after a marker ("at 10",
+/// "a las 10").
+fn clock(token: &str, after_marker: bool) -> Option<(u8, u8, Option<Half>)> {
+    let (body, half) = if let Some(b) = token.strip_suffix("pm") {
+        (b, Some(Half::Pm))
+    } else if let Some(b) = token.strip_suffix("am") {
+        (b, Some(Half::Am))
+    } else {
+        (token, None)
+    };
+    if body.is_empty() {
         return None;
     }
-    Time::from_hms(hour, minute, 0).ok()
-}
-
-/// A token that is a clock time: "9:30" anywhere, "3pm" anywhere, or a bare hour after a marker.
-fn clock(token: &str, after_marker: bool) -> Option<(u8, u8, bool)> {
-    if let Some((h, m)) = token.split_once(':') {
-        return Some((h.parse().ok()?, m.parse().ok()?, false));
+    if let Some((h, m)) = body.split_once(':') {
+        return Some((h.parse().ok()?, m.parse().ok()?, half));
     }
-    if let Some(h) = token.strip_suffix("pm") {
-        return Some((h.parse().ok()?, 0, true));
-    }
-    if let Some(h) = token.strip_suffix("am") {
-        return Some((h.parse().ok()?, 0, false));
-    }
-    if after_marker {
-        let h: u8 = token.parse().ok()?;
-        return (h <= 23).then_some((h, 0, false));
+    if half.is_some() || after_marker {
+        let h: u8 = body.parse().ok()?;
+        return (h <= 23).then_some((h, 0, half));
     }
     None
 }

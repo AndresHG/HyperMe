@@ -1,0 +1,655 @@
+//! Task commands (specs/27-voice-commands, R-11, R-13, R-15, R-22, R-24; specs/92-daily-tasks,
+//! R-2 to R-4, R-8, R-9): a valid call to `add_tasks`, `update_task` or `finish_task` becomes a
+//! [`Plan`], the change it makes and the questions still open. Nothing is written while a
+//! question is open (R-24); then [`apply`] writes the change at once (T-3) and returns what
+//! [`undo`] needs for ⌘Z.
+
+use serde_json::Value;
+use time::{Date, Time};
+
+use super::dates::{CheckedDate, DateCheck};
+use super::tools::ValidCall;
+use crate::dictionary;
+use crate::tasks::{Due, Finish, NewTask, Source, Task, TaskError, TaskId, TaskStore, TaskUpdate};
+
+/// The most candidates a card lists, keyed 1, 2, 3 (R-24).
+const MOST_CANDIDATES: usize = 3;
+
+/// A task named in a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    Task(TaskId),
+    /// An earlier task of the same add: the one before, in a chain (R-8).
+    Earlier(usize),
+    /// A blocker named but not on the list, added as a new task first (spec 92, R-9).
+    New(String),
+    /// Waiting for the answer to a question.
+    Asked,
+    /// No link: the user declined to add the blocker.
+    Nothing,
+}
+
+/// One task to add.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddTask {
+    pub title: String,
+    pub notes: Option<String>,
+    pub day: Option<Date>,
+    pub due: Option<Due>,
+    pub after: Option<Pick>,
+}
+
+/// What a task command changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Add(Vec<AddTask>),
+    Update {
+        task: Pick,
+        update: TaskUpdate,
+        after: Option<Pick>,
+    },
+    Finish {
+        task: Pick,
+        how: Finish,
+    },
+}
+
+/// Where a question's answer goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// The task an update or finish acts on.
+    Target,
+    /// The blocker of the added task at this index, or of the update (`None`).
+    After(Option<usize>),
+}
+
+/// What the card asks before anything is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    /// Several open tasks match the words (R-24): 1, 2, 3 picks one.
+    WhichTask {
+        slot: Slot,
+        said: String,
+        candidates: Vec<(TaskId, String)>,
+    },
+    /// No open task matches a named blocker (spec 92, R-9): 1 adds it as a new task, 2 adds no
+    /// link.
+    AddBlocker { slot: Slot, said: String },
+}
+
+/// A change and the questions still open, answered in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub change: Change,
+    pub questions: Vec<Question>,
+}
+
+/// Why a call cannot become a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    /// No open task matches the words; nothing changes.
+    NoTask(String),
+    /// More open tasks match than a card can list (R-24): the card asks for a more specific
+    /// name instead of offering only some of them.
+    TooMany { said: String, count: usize },
+    /// Not a task tool.
+    NotATaskTool(String),
+}
+
+/// Why an answer was not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerError {
+    NoQuestion,
+    OutOfRange,
+}
+
+/// What was written, for the card and for ⌘Z.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// The tasks added, in order, or the one task changed.
+    pub ids: Vec<TaskId>,
+    pub undo: Undo,
+}
+
+/// A task as [`apply`] left it, to tell whether it was edited since (R-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub id: TaskId,
+    title: String,
+    notes: Option<String>,
+    day: Option<Date>,
+    due: Option<Due>,
+    blocked_by: Vec<TaskId>,
+}
+
+impl Written {
+    fn of(task: &Task) -> Written {
+        let mut blocked_by = task.blocked_by.clone();
+        blocked_by.sort_unstable();
+        Written {
+            id: task.id,
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            day: task.day,
+            due: task.due,
+            blocked_by,
+        }
+    }
+
+    /// The task is still open and as it was written.
+    fn unchanged_in(&self, open: &[Task]) -> bool {
+        open.iter().any(|t| Written::of(t) == *self)
+    }
+}
+
+/// How to reverse what [`apply`] wrote (R-15). It is not `Clone` and [`undo`] takes it by
+/// value, so one apply is undone at most once.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// Remove these added tasks, with their links, in this order.
+    Remove(Vec<Written>),
+    /// Put a task's fields back, and remove the link and the blocker the update added.
+    Restore {
+        written: Box<Written>,
+        before: TaskUpdate,
+        unblock: Option<TaskId>,
+        /// A blocker the update added as a new task.
+        remove: Option<Written>,
+    },
+    /// Open a finished task again.
+    Reopen(TaskId),
+}
+
+/// Why ⌘Z did nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndoError {
+    /// A task was changed, finished, reopened or removed after the command: undoing would
+    /// overwrite that, so nothing is changed (docs/ux/commands-page.md, "Edited since").
+    EditedSince,
+    Store(TaskError),
+}
+
+impl From<TaskError> for UndoError {
+    fn from(e: TaskError) -> Self {
+        UndoError::Store(e)
+    }
+}
+
+/// The plan for `call`, with its dates checked against the words (`dates`) and its named tasks
+/// matched against `open`.
+pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Plan, PlanError> {
+    let args = &call.arguments;
+    let mut questions = Vec::new();
+    let change = match call.tool.name.as_str() {
+        "add_tasks" => {
+            let chain = args["chain"].as_bool().unwrap_or(false);
+            let items = args["tasks"].as_array().cloned().unwrap_or_default();
+            let mut tasks = Vec::new();
+            for (i, item) in items.iter().enumerate() {
+                let at = Some(i);
+                let pointer = format!("/tasks/{i}");
+                let after = match text(item, "after") {
+                    Some(said) => Some(blocker(Slot::After(at), &said, open, &mut questions)?),
+                    None if chain && i > 0 => Some(Pick::Earlier(i - 1)),
+                    None => None,
+                };
+                tasks.push(AddTask {
+                    title: text(item, "title").unwrap_or_default(),
+                    notes: text(item, "notes"),
+                    day: date(dates, &pointer, "day").map(|(d, _)| d),
+                    due: date(dates, &pointer, "due").map(|(date, time)| Due { date, time }),
+                    after,
+                });
+            }
+            Change::Add(tasks)
+        }
+        "update_task" => {
+            let task = target(args, open, false, &mut questions)?;
+            let update = TaskUpdate {
+                title: text(args, "title"),
+                notes: text(args, "notes").map(Some),
+                day: date(dates, "", "day").map(|(d, _)| Some(d)),
+                due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
+            };
+            let after = text(args, "after")
+                .map(|said| blocker(Slot::After(None), &said, open, &mut questions))
+                .transpose()?;
+            Change::Update {
+                task,
+                update,
+                after,
+            }
+        }
+        "finish_task" => Change::Finish {
+            task: target(args, open, true, &mut questions)?,
+            how: match args["how"].as_str() {
+                Some("dropped") => Finish::Dropped,
+                _ => Finish::Done,
+            },
+        },
+        other => return Err(PlanError::NotATaskTool(other.to_owned())),
+    };
+    Ok(Plan { change, questions })
+}
+
+impl Plan {
+    /// Answers the first open question with the 0-based choice the card's key gave.
+    pub fn answer(&mut self, choice: usize) -> Result<(), AnswerError> {
+        let question = self
+            .questions
+            .first()
+            .ok_or(AnswerError::NoQuestion)?
+            .clone();
+        match question {
+            Question::WhichTask {
+                slot, candidates, ..
+            } => {
+                let (id, _) = candidates.get(choice).ok_or(AnswerError::OutOfRange)?;
+                self.set_pick(slot, Pick::Task(*id));
+            }
+            Question::AddBlocker { slot, said } => match choice {
+                0 => self.set_pick(slot, Pick::New(said)),
+                1 => self.set_pick(slot, Pick::Nothing),
+                _ => return Err(AnswerError::OutOfRange),
+            },
+        }
+        self.questions.remove(0);
+        Ok(())
+    }
+
+    fn set_pick(&mut self, slot: Slot, pick: Pick) {
+        match (&mut self.change, slot) {
+            (Change::Update { task, .. } | Change::Finish { task, .. }, Slot::Target) => {
+                *task = pick;
+            }
+            (Change::Add(tasks), Slot::After(Some(i))) => {
+                if let Some(t) = tasks.get_mut(i) {
+                    t.after = Some(pick);
+                }
+            }
+            (Change::Update { after, .. }, Slot::After(None)) => *after = Some(pick),
+            _ => {}
+        }
+    }
+}
+
+/// Writes `plan` (R-13: a local change runs at once). Refused while a question is open. A due
+/// date with no day said plans the task for the due date (spec 92, AC-1).
+///
+/// All or nothing: what can be checked is checked before the first write (a blocker that is the
+/// task itself or would close a loop, R-7), and a write that fails later puts back what this
+/// call already wrote, so a retry never duplicates a task.
+pub async fn apply<S: TaskStore + Sync>(
+    plan: Plan,
+    store: &S,
+    now_ms: i64,
+    today: Date,
+) -> Result<Applied, TaskError> {
+    if !plan.questions.is_empty() {
+        return Err(TaskError::Store(crate::traits::Error {
+            kind: crate::traits::ErrorKind::Other,
+            message: "a question is still open".to_owned(),
+        }));
+    }
+    let new = |title: String| NewTask {
+        title,
+        notes: None,
+        day: None,
+        due: None,
+        source: Source::HyperMe,
+        blocked_by: vec![],
+        created_at: now_ms,
+        arrived_day: today,
+        check_date: false,
+    };
+    match plan.change {
+        Change::Add(tasks) => {
+            let mut ids: Vec<TaskId> = Vec::new();
+            let mut added: Vec<TaskId> = Vec::new();
+            let mut failed = None;
+            for task in tasks {
+                let mut blocked_by = Vec::new();
+                match task.after {
+                    Some(Pick::Task(id)) => blocked_by.push(id),
+                    Some(Pick::Earlier(i)) => blocked_by.extend(ids.get(i).copied()),
+                    Some(Pick::New(said)) => match store.add(new(said)).await {
+                        Ok(id) => {
+                            added.push(id);
+                            blocked_by.push(id);
+                        }
+                        Err(e) => {
+                            failed = Some(e);
+                            break;
+                        }
+                    },
+                    Some(Pick::Asked | Pick::Nothing) | None => {}
+                }
+                let task = NewTask {
+                    notes: task.notes,
+                    day: task.day.or(task.due.map(|d| d.date)),
+                    due: task.due,
+                    blocked_by,
+                    ..new(task.title)
+                };
+                match store.add(task).await {
+                    Ok(id) => {
+                        ids.push(id);
+                        added.push(id);
+                    }
+                    Err(e) => {
+                        failed = Some(e);
+                        break;
+                    }
+                }
+            }
+            added.reverse();
+            if let Some(error) = failed {
+                for id in &added {
+                    let _ = store.remove(*id).await;
+                }
+                return Err(error);
+            }
+            let open = store.open().await?;
+            let written = added
+                .iter()
+                .filter_map(|id| open.iter().find(|t| t.id == *id).map(Written::of))
+                .collect();
+            Ok(Applied {
+                ids,
+                undo: Undo::Remove(written),
+            })
+        }
+        Change::Update {
+            task,
+            update,
+            after,
+        } => {
+            let Pick::Task(id) = task else {
+                return Err(TaskError::NotFound(0));
+            };
+            let open = store.open().await?;
+            let before = open
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or(TaskError::NotFound(id))?;
+            // R-7: a blocker that is the task itself, or that waits on it, is refused before
+            // anything is written.
+            if let Some(Pick::Task(b)) = after {
+                if b == id {
+                    return Err(TaskError::Cycle(vec![id]));
+                }
+                if let Some(path) = crate::tasks::cycle(&open, id, b) {
+                    return Err(TaskError::Cycle(path));
+                }
+            }
+            let restore = TaskUpdate {
+                title: update.title.as_ref().map(|_| before.title.clone()),
+                notes: update.notes.as_ref().map(|_| before.notes.clone()),
+                day: update.day.map(|_| before.day),
+                due: update.due.map(|_| before.due),
+            };
+            let had = before.blocked_by.clone();
+            let mut new_blocker = None;
+            let mut updated = false;
+            let mut unblock = None;
+            let result: Result<(), TaskError> = async {
+                let blocker = match after {
+                    Some(Pick::Task(b)) => Some(b),
+                    Some(Pick::New(said)) => {
+                        let b = store.add(new(said)).await?;
+                        new_blocker = Some(b);
+                        Some(b)
+                    }
+                    _ => None,
+                };
+                store.update(id, update).await?;
+                updated = true;
+                if let Some(b) = blocker
+                    && !had.contains(&b)
+                {
+                    store.block(id, b).await?;
+                    unblock = Some(b);
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                if updated {
+                    let _ = store.update(id, restore).await;
+                }
+                if let Some(b) = new_blocker {
+                    let _ = store.remove(b).await;
+                }
+                return Err(error);
+            }
+            let open = store.open().await?;
+            let written = open
+                .iter()
+                .find(|t| t.id == id)
+                .map(Written::of)
+                .ok_or(TaskError::NotFound(id))?;
+            let remove = new_blocker.and_then(|b| open.iter().find(|t| t.id == b).map(Written::of));
+            Ok(Applied {
+                ids: vec![id],
+                undo: Undo::Restore {
+                    written: Box::new(written),
+                    before: restore,
+                    unblock,
+                    remove,
+                },
+            })
+        }
+        Change::Finish { task, how } => {
+            let Pick::Task(id) = task else {
+                return Err(TaskError::NotFound(0));
+            };
+            store.finish(id, how, now_ms).await?;
+            Ok(Applied {
+                ids: vec![id],
+                undo: Undo::Reopen(id),
+            })
+        }
+    }
+}
+
+/// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
+/// since the command, nothing is changed and the answer is [`UndoError::EditedSince`].
+pub async fn undo<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
+    let open = store.open().await?;
+    match undo {
+        Undo::Remove(written) => {
+            if !written.iter().all(|w| w.unchanged_in(&open)) {
+                return Err(UndoError::EditedSince);
+            }
+            for w in &written {
+                store.remove(w.id).await?;
+            }
+        }
+        Undo::Restore {
+            written,
+            before,
+            unblock,
+            remove,
+        } => {
+            let blocker_unchanged = remove.as_ref().is_none_or(|w| w.unchanged_in(&open));
+            if !written.unchanged_in(&open) || !blocker_unchanged {
+                return Err(UndoError::EditedSince);
+            }
+            store.update(written.id, before).await?;
+            if let Some(b) = unblock {
+                store.unblock(written.id, b).await?;
+            }
+            if let Some(w) = remove {
+                store.remove(w.id).await?;
+            }
+        }
+        Undo::Reopen(id) => {
+            // Reopened since (it is open again), or removed (the store does not find it).
+            if open.iter().any(|t| t.id == id) {
+                return Err(UndoError::EditedSince);
+            }
+            store.reopen(id).await.map_err(|e| match e {
+                TaskError::NotFound(_) => UndoError::EditedSince,
+                other => UndoError::Store(other),
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// The task a command saves offline (R-22): the spoken words as its title, no date read from
+/// them, marked to check the date.
+pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
+    NewTask {
+        title: words.trim().to_owned(),
+        notes: None,
+        day: None,
+        due: None,
+        source: Source::HyperMe,
+        blocked_by: vec![],
+        created_at: now_ms,
+        arrived_day: today,
+        check_date: true,
+    }
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The task an update or finish acts on. A finish named by a single word ("done with the
+/// report") is never taken as certain: even one match is asked, with 1 to confirm.
+fn target(
+    args: &Value,
+    open: &[Task],
+    finishing: bool,
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
+    let said = text(args, "task").unwrap_or_default();
+    let found = matching(&said, open);
+    let vague = finishing && significant(&said).len() <= 1;
+    match found.as_slice() {
+        [] => Err(PlanError::NoTask(said)),
+        [one] if !vague => Ok(Pick::Task(one.id)),
+        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
+            said,
+            count: many.len(),
+        }),
+        many => {
+            questions.push(Question::WhichTask {
+                slot: Slot::Target,
+                said,
+                candidates: candidates(many),
+            });
+            Ok(Pick::Asked)
+        }
+    }
+}
+
+/// A blocker named by description (spec 92, R-9).
+fn blocker(
+    slot: Slot,
+    said: &str,
+    open: &[Task],
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
+    let found = matching(said, open);
+    match found.as_slice() {
+        [one] => Ok(Pick::Task(one.id)),
+        [] => {
+            questions.push(Question::AddBlocker {
+                slot,
+                said: said.to_owned(),
+            });
+            Ok(Pick::Asked)
+        }
+        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
+            said: said.to_owned(),
+            count: many.len(),
+        }),
+        many => {
+            questions.push(Question::WhichTask {
+                slot,
+                said: said.to_owned(),
+                candidates: candidates(many),
+            });
+            Ok(Pick::Asked)
+        }
+    }
+}
+
+fn candidates(tasks: &[&Task]) -> Vec<(TaskId, String)> {
+    tasks.iter().map(|t| (t.id, t.title.clone())).collect()
+}
+
+/// Words that say nothing about which task: articles, possessives and the like.
+const FILLER: [&str; 28] = [
+    "the", "a", "an", "to", "my", "of", "for", "with", "and", "on", "task", "after", "el", "la",
+    "los", "las", "lo", "de", "del", "un", "una", "mi", "para", "con", "al", "y", "tarea",
+    "despues",
+];
+
+fn significant(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(dictionary::key)
+        .filter(|w| !FILLER.contains(&w.as_str()))
+        .collect()
+}
+
+/// The open tasks whose title holds every significant word said, in list order. A word matches
+/// a title word that starts with it or that it starts with ("insurance" and "insurer" do not).
+fn matching<'t>(said: &str, open: &'t [Task]) -> Vec<&'t Task> {
+    let words = significant(said);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    open.iter()
+        .filter(|task| {
+            let title = significant(&task.title);
+            words.iter().all(|w| {
+                title.iter().any(|t| {
+                    t == w
+                        || (w.len() >= 4
+                            && t.len() >= 4
+                            && (t.starts_with(w.as_str()) || w.starts_with(t.as_str())))
+                })
+            })
+        })
+        .collect()
+}
+
+/// The date a field ends with (R-11, owner 29 November 2026): the words' own reading when there
+/// is one, so a model's date slip never wins over what was said, and the model's value only for
+/// words the reader cannot read. The card shows the date saved, and ⌘Z undoes it.
+fn date(dates: &[CheckedDate], pointer: &str, key: &str) -> Option<(Date, Option<Time>)> {
+    let field = format!("{pointer}/{key}");
+    let checked = dates.iter().find(|d| d.field == field)?;
+    match &checked.check {
+        DateCheck::Agree(value)
+        | DateCheck::WordsOnly(value)
+        | DateCheck::Disagree { ours: value, .. }
+        | DateCheck::ModelOnly(value) => parse_iso(value),
+    }
+}
+
+/// `2026-11-27`, or `2026-11-27T10:00` with seconds and an offset that are ignored.
+fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
+    let year: i32 = value.get(..4)?.parse().ok()?;
+    let month: u8 = value.get(5..7)?.parse().ok()?;
+    let day: u8 = value.get(8..10)?.parse().ok()?;
+    let date = Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day).ok()?;
+    let time = match value.get(10..11) {
+        Some("T") => {
+            let h: u8 = value.get(11..13)?.parse().ok()?;
+            let m: u8 = value.get(14..16)?.parse().ok()?;
+            Some(Time::from_hms(h, m, 0).ok()?)
+        }
+        _ => None,
+    };
+    Some((date, time))
+}

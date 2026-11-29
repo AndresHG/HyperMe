@@ -127,12 +127,13 @@ async fn a_version_1_file_gains_the_job_table_and_keeps_its_tasks() {
             blocked_by: vec![],
             created_at: 0,
             arrived_day: day(),
+            check_date: false,
         })
         .await
         .unwrap();
     drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE job; DROP TABLE connector_requests; DROP TABLE events; DROP TABLE mail_meta; DROP TABLE connector_sign_in; DROP TABLE connector_server_status; ALTER TABLE day_log DROP COLUMN seen_at; PRAGMA user_version = 1;")
+    db.execute_batch("DROP TABLE job; DROP TABLE connector_requests; DROP TABLE events; DROP TABLE mail_meta; DROP TABLE connector_sign_in; DROP TABLE connector_server_status; ALTER TABLE day_log DROP COLUMN seen_at; ALTER TABLE task DROP COLUMN check_date; PRAGMA user_version = 1;")
         .unwrap();
     drop(db);
 
