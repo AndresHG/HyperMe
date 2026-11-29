@@ -412,7 +412,8 @@ pub enum Card {
 
 impl Card {
     /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
-    /// main action and Esc to close.
+    /// main action and Esc to close. macOS only, like the platform crate it names.
+    #[cfg(target_os = "macos")]
     pub fn keys(&self) -> Vec<hyperme_platform::card_keys::CardKey> {
         use hyperme_platform::card_keys::CardKey;
         match self {
