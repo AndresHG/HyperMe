@@ -25,10 +25,11 @@ fn main() {
     let clock = MacClock;
     let now = clock.now();
     println!(
-        "now {now} UTC, offset {}, idle {} s, low power {}",
+        "now {now} UTC, offset {}, idle {} s, low power mode {}, battery {:?}",
         clock.offset_at(now),
         seconds_since_input(),
-        low_power_mode()
+        low_power_mode(),
+        hyperme_platform::power::PowerSource::battery(&hyperme_platform::power::MacPower)
     );
     let (mut presence, _observers) = MacPresence::start();
     let start = Instant::now();

@@ -32,6 +32,11 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # Core Audio's mute switch on the default output (output_mute.rs, #221). Already in the tree
 # through cpal, with the same features, MIT.
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2", "objc2-foundation"] }
+# The battery level for R-33a (power.rs, #117): IOKit's power sources and their change
+# notification, so no polling. objc2's own bindings, MIT OR Apache-2.0 OR Zlib, like the
+# objc2 crates above; objc2-core-foundation is already in the tree through them.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFRunLoop", "CFString"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSWorkspace"] }
 
 [dev-dependencies]

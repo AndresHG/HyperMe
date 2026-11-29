@@ -10,10 +10,15 @@
 //! `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked` are distributed notifications
 //! that Apple has posted for many years but never documented.
 //!
-//! The battery-under-20% half of R-33a needs IOKit's power sources and is not here yet; Low
-//! Power Mode is.
+//! `PowerChanged` covers both halves of R-33a (#117): Low Power Mode, and the battery under 20%
+//! from IOKit's power sources (`IOPSNotificationCreateRunLoopSource`, IOPowerSources.h). Power is
+//! read when either notifies, on wake and at start, and an event goes out only when the answer
+//! changes ([`PowerWatch`]); nothing polls.
 
+use std::cell::RefCell;
+use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -24,14 +29,18 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
+use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
     NSDate, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
     NSNotificationName, NSOperationQueue, NSProcessInfo,
     NSProcessInfoPowerStateDidChangeNotification, NSString, NSSystemClockDidChangeNotification,
     NSSystemTimeZoneDidChangeNotification, NSTimeZone,
 };
+use objc2_io_kit::IOPSNotificationCreateRunLoopSource;
 use time::{UtcDateTime, UtcOffset};
 use tokio::sync::mpsc;
+
+use crate::power::{MacPower, PowerWatch};
 
 #[allow(unsafe_code)]
 mod ffi {
@@ -65,6 +74,31 @@ pub fn low_power_mode() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
+/// Shared by the observers and IOKit's callback, all on the main thread.
+type Watch = Rc<RefCell<PowerWatch<MacPower>>>;
+
+/// Sends `PowerChanged` if the answer changed.
+fn check_power(watch: &Watch, tx: &mpsc::UnboundedSender<PresenceEvent>) {
+    if let Some(event) = watch.borrow_mut().check() {
+        let _ = tx.send(event);
+    }
+}
+
+/// What IOKit's callback gets as its context.
+struct PowerContext {
+    watch: Watch,
+    tx: mpsc::UnboundedSender<PresenceEvent>,
+}
+
+/// IOKit calls this on the main run loop when a power source changes (IOPowerSources.h).
+extern "C-unwind" fn power_sources_changed(context: *mut c_void) {
+    // SAFETY: `context` is the `PowerContext` that `Observers` keeps boxed until it removes the
+    // source from the run loop.
+    #[allow(unsafe_code)]
+    let context = unsafe { &*(context as *const PowerContext) };
+    check_power(&context.watch, &context.tx);
+}
+
 /// The scheduler's presence events from macOS.
 #[derive(Debug)]
 pub struct MacPresence {
@@ -76,6 +110,9 @@ pub struct MacPresence {
 /// removes the observers.
 pub struct Observers {
     tokens: Vec<(Retained<NSNotificationCenter>, Token)>,
+    /// IOKit's power source notification on the main run loop, and the context its callback
+    /// reads. `None` if IOKit gave no source.
+    power: Option<(CFRetained<CFRunLoopSource>, Box<PowerContext>)>,
 }
 
 /// What `addObserverForName:...` returns, needed to remove the observer.
@@ -85,12 +122,17 @@ impl std::fmt::Debug for Observers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Observers")
             .field("count", &self.tokens.len())
+            .field("power_sources", &self.power.is_some())
             .finish()
     }
 }
 
 impl Drop for Observers {
     fn drop(&mut self) {
+        if let Some((source, _context)) = &self.power {
+            // Removed before the context is freed, so the callback never sees a freed context.
+            source.invalidate();
+        }
         for (center, token) in &self.tokens {
             // SAFETY: `token` is the object `addObserverForName:...` returned for this center.
             #[allow(unsafe_code)]
@@ -106,7 +148,13 @@ impl MacPresence {
     pub fn start() -> (MacPresence, Observers) {
         let (tx, events) = mpsc::unbounded_channel();
         let _ = tx.send(PresenceEvent::Launched);
-        let mut observers = Observers { tokens: Vec::new() };
+        let mut observers = Observers {
+            tokens: Vec::new(),
+            power: None,
+        };
+        let watch: Watch = Rc::new(RefCell::new(PowerWatch::new(MacPower)));
+        // Launched at low power: the scheduler starts thinking power is fine.
+        check_power(&watch, &tx);
 
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
         let local = NSNotificationCenter::defaultCenter();
@@ -127,14 +175,19 @@ impl MacPresence {
             )
         };
 
-        let fixed = |event: PresenceEvent| move || event;
-        observe(
-            &mut observers,
-            &workspace,
-            wake,
-            &tx,
-            fixed(PresenceEvent::Woke),
-        );
+        let fixed = |event: PresenceEvent| {
+            move |tx: &mpsc::UnboundedSender<PresenceEvent>| {
+                let _ = tx.send(event);
+            }
+        };
+        {
+            let watch = watch.clone();
+            // The battery may have drained or charged while the Mac slept (design.md).
+            observe(&mut observers, &workspace, wake, &tx, move |tx| {
+                let _ = tx.send(PresenceEvent::Woke);
+                check_power(&watch, tx);
+            });
+        }
         observe(
             &mut observers,
             &workspace,
@@ -163,15 +216,20 @@ impl MacPresence {
             &tx,
             fixed(PresenceEvent::ClockChanged),
         );
-        observe(&mut observers, &local, zone, &tx, || {
+        observe(&mut observers, &local, zone, &tx, |tx| {
             // The cached system zone is stale until reset (NSTimeZone.h).
             NSTimeZone::resetSystemTimeZone();
-            PresenceEvent::ZoneChanged
+            let _ = tx.send(PresenceEvent::ZoneChanged);
         });
-        observe(&mut observers, &local, power, &tx, || {
-            PresenceEvent::PowerChanged {
-                low: low_power_mode(),
-            }
+        {
+            let watch = watch.clone();
+            observe(&mut observers, &local, power, &tx, move |tx| {
+                check_power(&watch, tx);
+            });
+        }
+        observers.power = watch_power_sources(PowerContext {
+            watch,
+            tx: tx.clone(),
         });
         (MacPresence { events }, observers)
     }
@@ -182,18 +240,36 @@ impl MacPresence {
     }
 }
 
+/// Adds IOKit's power source notification to the main run loop, in the common modes so it also
+/// fires while a menu is open.
+fn watch_power_sources(
+    context: PowerContext,
+) -> Option<(CFRetained<CFRunLoopSource>, Box<PowerContext>)> {
+    let context = Box::new(context);
+    let pointer = &*context as *const PowerContext as *mut c_void;
+    // SAFETY: the callback only reads the context, which lives in `Observers` until the source
+    // is invalidated.
+    #[allow(unsafe_code)]
+    let source =
+        unsafe { IOPSNotificationCreateRunLoopSource(Some(power_sources_changed), pointer) }?;
+    // SAFETY: a constant CFString exported by CoreFoundation.
+    #[allow(unsafe_code)]
+    let common = unsafe { kCFRunLoopCommonModes };
+    CFRunLoop::main()?.add_source(Some(&source), common);
+    Some((source, context))
+}
+
+/// Observes `name` on `center`; `send` sends what the notification means. The scheduler may have
+/// stopped; then a send has nowhere to go and is ignored.
 fn observe(
     observers: &mut Observers,
     center: &Retained<NSNotificationCenter>,
     name: &NSNotificationName,
     tx: &mpsc::UnboundedSender<PresenceEvent>,
-    event: impl Fn() -> PresenceEvent + 'static,
+    send: impl Fn(&mpsc::UnboundedSender<PresenceEvent>) + 'static,
 ) {
     let tx = tx.clone();
-    let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
-        // The scheduler may have stopped; then the event has nowhere to go.
-        let _ = tx.send(event());
-    });
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| send(&tx));
     let queue = NSOperationQueue::mainQueue();
     // SAFETY: no object filter; the main queue runs blocks on the main thread; the block only
     // sends on a channel, which is thread-safe.
