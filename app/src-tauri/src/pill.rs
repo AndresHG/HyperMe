@@ -487,8 +487,10 @@ impl<S> CommandSlot<S> {
         self.held.as_ref().map(|(serial, _)| *serial)
     }
 
-    pub fn clear(&mut self) {
-        self.held = None;
+    /// The step held, whatever its card: for the end of a command whose card went (Esc, a new
+    /// dictation, the card replaced or gone). Afterwards no serial takes anything.
+    pub fn take(&mut self) -> Option<S> {
+        self.held.take().map(|(_, step)| step)
     }
 }
 
@@ -1594,7 +1596,7 @@ mod command_slot_tests {
     fn esc_drops_a_ticket() {
         let mut slot = CommandSlot::default();
         let serial = slot.arm("ticket");
-        slot.clear();
+        assert!(slot.take().is_some());
         assert_eq!(slot.take_for(serial), None);
     }
 
@@ -1623,7 +1625,7 @@ mod command_slot_tests {
         // goes (`show`, `hide`); after that no serial takes anything.
         let mut slot = CommandSlot::default();
         let serial = slot.arm("ticket");
-        slot.clear();
+        assert!(slot.take().is_some());
         assert_eq!(slot.current(), None);
         assert_eq!(slot.take_for(serial), None);
         assert_eq!(slot.take_for(serial + 1), None);

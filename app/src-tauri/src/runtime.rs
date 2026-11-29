@@ -678,10 +678,13 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
             // Spec 27 (review of PR 355): a new dictation disarms any command card.
-            let mut shared = lock(&app);
-            shared.command.clear();
-            shared.command_pending = None;
-            drop(shared);
+            let (held, pending) = {
+                let mut shared = lock(&app);
+                (shared.command.take(), shared.command_pending.take())
+            };
+            for step in held.into_iter().chain(pending.map(|(step, _)| step)) {
+                crate::voice_commands::dropped(&app, step);
+            }
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
         }
         match status {
@@ -770,7 +773,7 @@ fn set_status(app: &AppHandle, text: &str) {
 }
 
 fn show(app: &AppHandle, view: View) {
-    let (generation, was_pill, unfinished) = {
+    let (generation, was_pill, unfinished, dropped) = {
         let mut shared = lock(app);
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
@@ -783,9 +786,13 @@ fn show(app: &AppHandle, view: View) {
             shared.follow_up = Some(answer.thread);
             unfinished = pill::answer_unfinished(&answer);
         }
-        shared.command.clear();
-        (shared.generation, was_pill, unfinished)
+        let dropped = shared.command.take();
+        (shared.generation, was_pill, unfinished, dropped)
     };
+    // A command card's step goes with its card: the command ended (spec 27).
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(app, step);
+    }
     // An answer still streaming stops with its card: it would spend tokens for nothing and could
     // write into the thread a new question continues (review of PR 338).
     if unfinished {
@@ -1089,7 +1096,10 @@ pub fn card_action(app: AppHandle) {
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {
     // Esc on a command's card drops it: nothing more is written (R-19).
-    lock(&app).command.clear();
+    let dropped = lock(&app).command.take();
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(&app, step);
+    }
     settle(&app);
 }
 
@@ -1146,8 +1156,16 @@ fn arm_command_card(
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(crate::voice_commands::UNDO_FOR).await;
-            if lock(&app).command.current() == Some(serial) {
-                lock(&app).command.clear();
+            let expired = {
+                let mut shared = lock(&app);
+                if shared.command.current() == Some(serial) {
+                    shared.command.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(step) = expired {
+                crate::voice_commands::dropped(&app, step);
                 settle(&app);
             }
         });
@@ -1270,14 +1288,17 @@ fn settle(app: &AppHandle) {
 }
 
 fn hide(app: &AppHandle) {
-    let closed = {
+    let (closed, dropped) = {
         let mut shared = lock(app);
         shared.generation += 1;
         shared.view = None;
         shared.question_card = false;
-        shared.command.clear();
-        shared.card.clear()
+        let dropped = shared.command.take();
+        (shared.card.clear(), dropped)
     };
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(app, step);
+    }
     // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer
     // still streaming is cancelled (R-23).
     if let Some(pill::Card::Answer(view)) = closed {

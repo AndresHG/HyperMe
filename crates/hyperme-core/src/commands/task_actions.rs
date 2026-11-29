@@ -143,9 +143,10 @@ impl Written {
     }
 }
 
-/// How to reverse what [`apply`] wrote (R-15). It is not `Clone` and [`undo`] takes it by
-/// value, so one apply is undone at most once.
-#[derive(Debug, PartialEq, Eq)]
+/// How to reverse what [`apply`] wrote (R-15). [`undo`] takes it by value; the app's card slot
+/// hands a step out once, so ⌘Z runs once, and [`undo`] refuses when anything changed since.
+/// `Clone`, so the command log can keep it for Undo on the Commands page (#231, #284).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Undo {
     /// Remove these added tasks, with their links, in this order.
     Remove(Vec<Written>),

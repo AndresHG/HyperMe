@@ -51,6 +51,57 @@ pub struct Said {
     /// (`chats::paste_allowed`, the answer card's rule).
     pub pid: Option<i32>,
     pub dictation: Option<hyperme_core::traits::DictationId>,
+    /// The tool the command called, for the command log (#284).
+    pub tool: String,
+}
+
+/// How a command ended (spec 27, slice 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Saved at once, and the done card went without ⌘Z.
+    Done,
+    /// Saved after ↵ or a pick (a best guess, a choice, a ticket).
+    Confirmed,
+    Failed,
+    TooLong,
+    /// Esc, or the card went unanswered: nothing written by this step.
+    Dropped,
+    PastedAsText,
+}
+
+/// The one point where a command ends, whatever ended it: its outcome, the tool it called, its
+/// dictation and, for a saved task change, the value ⌘Z would use. The command log and the
+/// usage totals record it here (#231, #284); nothing else is kept for commands.
+pub fn ended(
+    _app: &AppHandle,
+    _end: End,
+    _tool: &str,
+    _dictation: Option<hyperme_core::traits::DictationId>,
+    _undo: Option<Undo>,
+) {
+}
+
+/// A step the runtime let go of (Esc, the card went, a new dictation, the done card's five
+/// seconds ran out): a done step ends as done or confirmed, with its Undo value; any other ends
+/// dropped.
+pub fn dropped(app: &AppHandle, step: Step) {
+    match step {
+        Step::Done {
+            undo,
+            said,
+            confirmed,
+        } => {
+            let end = if confirmed { End::Confirmed } else { End::Done };
+            ended(app, end, &said.tool, said.dictation, undo);
+        }
+        Step::Apply { said, .. }
+        | Step::Offline { said, .. }
+        | Step::Choose { said, .. }
+        | Step::Confirm { said, .. }
+        | Step::Ticket { said, .. }
+        | Step::Undone { said } => ended(app, End::Dropped, &said.tool, said.dictation, None),
+        Step::Notice => {}
+    }
 }
 
 /// Where a command's card is: what its keys and buttons act on.
@@ -74,8 +125,12 @@ pub enum Step {
     Confirm { plan: Plan, said: Said },
     /// A ticket's preview: ↵ makes it, Esc drops it (R-13, R-16).
     Ticket { plan: TicketPlan, said: Said },
-    /// Saved: ⌘Z undoes it for 5 seconds (R-13, R-15).
-    Done { undo: Option<Undo>, said: Said },
+    /// Saved: ⌘Z undoes it for 5 seconds (R-13, R-15). `confirmed`: after ↵ or a pick.
+    Done {
+        undo: Option<Undo>,
+        said: Said,
+        confirmed: bool,
+    },
     /// Undone: ↵ pastes the words as text (R-15).
     Undone { said: Said },
     /// A line to read, nothing to do.
@@ -95,14 +150,28 @@ pub const UNDO_FOR: Duration = Duration::from_secs(5);
 async fn run(app: AppHandle, command: Command) -> Ran {
     match work_out(&app, &command).await {
         Ok(Some((step, card))) => {
+            // A notice ("no task matches") is the end of the command.
+            if matches!(step, Step::Notice) {
+                ended(&app, End::Failed, "", command.dictation, None);
+            }
             crate::runtime::set_command(&app, step, card);
             Ran::Taken
         }
         Ok(None) => Ran::Paste,
         Err(Handed::Question) => Ran::Question,
-        Err(Handed::Failed(message)) => Ran::Failed(message),
+        Err(Handed::Failed(message)) => {
+            let end = if message == TOO_LONG {
+                End::TooLong
+            } else {
+                End::Failed
+            };
+            ended(&app, end, "", command.dictation, None);
+            Ran::Failed(message)
+        }
     }
 }
+
+const TOO_LONG: &str = "Took too long";
 
 enum Handed {
     Question,
@@ -173,78 +242,91 @@ async fn work_out(
         words: command.words.clone(),
         pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
         dictation: command.dictation,
+        tool: String::new(),
     };
     match stages.understand(&command.text, &context).await {
         Understood::Paste | Understood::Refused(_) => Ok(None),
-        Understood::TooLong => Err(Handed::Failed("Took too long".to_owned())),
+        Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
         Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
             crate::tasks::task_store(app)?;
             let task = task_actions::offline(&command.text, now_ms, today);
+            let said = Said {
+                tool: "add_tasks".to_owned(),
+                ..said
+            };
             Ok(Some((Step::Offline { task, said }, None)))
         }
         Understood::Failed(error) => Err(Handed::Failed(error.message)),
         Understood::Call {
             call, dates, sure, ..
-        } => match call.tool.name.as_str() {
-            "answer" | "today" => Err(Handed::Question),
-            CREATE_TICKET => match ticket::plan(&call.arguments, &connectors, &config.connectors) {
-                Ok(plan) => {
-                    let card = ticket_card(&plan);
-                    Ok(Some((Step::Ticket { plan, said }, Some(card))))
-                }
-                Err(why) => Ok(Some((
-                    Step::Notice,
-                    Some(notice("Ticket", &why.to_string())),
-                ))),
-            },
-            "add_tasks" | "update_task" | "finish_task" => {
-                let store = crate::tasks::task_store(app)?;
-                let open = store.open().await.map_err(|e| e.to_string())?;
-                match task_actions::plan(&call, &dates, &open) {
-                    Err(PlanError::NoTask(said)) => Ok(Some((
-                        Step::Notice,
-                        Some(notice(
-                            "No task",
-                            &format!("No open task matches \u{201c}{said}\u{201d}"),
-                        )),
-                    ))),
-                    Err(PlanError::TooMany { said, count }) => Ok(Some((
-                        Step::Notice,
-                        Some(notice(
-                            "Which task?",
-                            &format!(
-                                "{count} open tasks match \u{201c}{said}\u{201d}: say a little more"
-                            ),
-                        )),
-                    ))),
-                    Err(PlanError::NotATaskTool(_)) => Ok(None),
-                    Ok(plan) if !plan.questions.is_empty() => {
-                        let card = choose_card(&plan);
-                        Ok(Some((Step::Choose { plan, said }, Some(card))))
-                    }
-                    Ok(plan) if !sure => {
-                        let card = confirm_card(&plan, &open);
-                        Ok(Some((Step::Confirm { plan, said }, Some(card))))
-                    }
-                    Ok(plan) => {
-                        let lines = describe(&plan.change, &open);
-                        let title = done_title(&plan.change);
-                        Ok(Some((
-                            Step::Apply {
-                                plan,
-                                said,
-                                title,
-                                lines,
-                            },
-                            None,
-                        )))
+        } => {
+            let said = Said {
+                tool: call.tool.name.clone(),
+                ..said
+            };
+            match call.tool.name.as_str() {
+                "answer" | "today" => Err(Handed::Question),
+                CREATE_TICKET => {
+                    match ticket::plan(&call.arguments, &connectors, &config.connectors) {
+                        Ok(plan) => {
+                            let card = ticket_card(&plan);
+                            Ok(Some((Step::Ticket { plan, said }, Some(card))))
+                        }
+                        Err(why) => Ok(Some((
+                            Step::Notice,
+                            Some(notice("Ticket", &why.to_string())),
+                        ))),
                     }
                 }
+                "add_tasks" | "update_task" | "finish_task" => {
+                    let store = crate::tasks::task_store(app)?;
+                    let open = store.open().await.map_err(|e| e.to_string())?;
+                    match task_actions::plan(&call, &dates, &open) {
+                        Err(PlanError::NoTask(said)) => Ok(Some((
+                            Step::Notice,
+                            Some(notice(
+                                "No task",
+                                &format!("No open task matches \u{201c}{said}\u{201d}"),
+                            )),
+                        ))),
+                        Err(PlanError::TooMany { said, count }) => Ok(Some((
+                            Step::Notice,
+                            Some(notice(
+                                "Which task?",
+                                &format!(
+                                    "{count} open tasks match \u{201c}{said}\u{201d}: say a little more"
+                                ),
+                            )),
+                        ))),
+                        Err(PlanError::NotATaskTool(_)) => Ok(None),
+                        Ok(plan) if !plan.questions.is_empty() => {
+                            let card = choose_card(&plan);
+                            Ok(Some((Step::Choose { plan, said }, Some(card))))
+                        }
+                        Ok(plan) if !sure => {
+                            let card = confirm_card(&plan, &open);
+                            Ok(Some((Step::Confirm { plan, said }, Some(card))))
+                        }
+                        Ok(plan) => {
+                            let lines = describe(&plan.change, &open);
+                            let title = done_title(&plan.change);
+                            Ok(Some((
+                                Step::Apply {
+                                    plan,
+                                    said,
+                                    title,
+                                    lines,
+                                },
+                                None,
+                            )))
+                        }
+                    }
+                }
+                // Connector tools other than tickets wait for later slices.
+                _ => Ok(None),
             }
-            // Connector tools other than tickets wait for later slices.
-            _ => Ok(None),
-        },
+        }
     }
 }
 
@@ -275,8 +357,10 @@ async fn save(
     said: Said,
     title: &'static str,
     lines: Vec<String>,
+    confirmed: bool,
 ) -> (Step, CommandView) {
     let Ok(store) = crate::tasks::task_store(app) else {
+        ended(app, End::Failed, &said.tool, said.dictation, None);
         return (Step::Notice, notice("Not saved", "Daily tasks are off"));
     };
     let (now_ms, today) = now();
@@ -287,11 +371,15 @@ async fn save(
                 Step::Done {
                     undo: Some(applied.undo),
                     said,
+                    confirmed,
                 },
                 done_card(title, lines),
             )
         }
-        Err(why) => (Step::Notice, notice("Not saved", &why)),
+        Err(why) => {
+            ended(app, End::Failed, &said.tool, said.dictation, None);
+            (Step::Notice, notice("Not saved", &why))
+        }
     }
 }
 
@@ -303,13 +391,16 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             said,
             title,
             lines,
-        } => Some(save(app, plan, said, title, lines).await),
+        } => Some(save(app, plan, said, title, lines, false).await),
         Step::Offline { task, said } => {
             let store = crate::tasks::task_store(app).ok()?;
             let title = task.title.clone();
             let id = match store.add(task).await {
                 Ok(id) => id,
-                Err(why) => return Some((Step::Notice, notice("Not saved", &why.to_string()))),
+                Err(why) => {
+                    ended(app, End::Failed, &said.tool, said.dictation, None);
+                    return Some((Step::Notice, notice("Not saved", &why.to_string())));
+                }
             };
             finished(app, &said);
             let written = store
@@ -324,6 +415,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Step::Done {
                     undo: Some(Undo::Remove(written)),
                     said,
+                    confirmed: false,
                 },
                 done_card("Saved offline", vec![title, "Check the date".to_owned()]),
             ))
@@ -343,7 +435,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             let open = store.open().await.unwrap_or_default();
             let lines = describe(&plan.change, &open);
             let title = done_title(&plan.change);
-            Some(save(app, plan, said, title, lines).await)
+            Some(save(app, plan, said, title, lines, true).await)
         }
         Step::Ticket { plan, said } => {
             // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
@@ -352,9 +444,11 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             if created {
                 finished(app, &said);
             }
+            let end = if created { End::Confirmed } else { End::Failed };
+            ended(app, end, &said.tool, said.dictation, None);
             Some(next)
         }
-        Step::Done { undo, said } => {
+        Step::Done { undo, said, .. } => {
             let store = crate::tasks::task_store(app).ok()?;
             let undo = undo?;
             Some(match task_actions::undo(undo, &*store).await {
@@ -432,12 +526,14 @@ async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView
         && inserter.paste(&said.words).await.is_ok()
     {
         finished(app, &said);
+        ended(app, End::PastedAsText, &said.tool, said.dictation, None);
         return None;
     }
     let copied = inserter.copy(&said.words).await.is_ok();
     if copied {
         finished(app, &said);
     }
+    ended(app, End::PastedAsText, &said.tool, said.dictation, None);
     let line = match (copied, secure) {
         (true, true) => "Copied, not pasted: a password field has focus",
         (true, false) => "Copied, not pasted: another app is in front",
