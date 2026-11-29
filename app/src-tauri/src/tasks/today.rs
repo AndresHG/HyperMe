@@ -182,6 +182,7 @@ pub async fn add_today(
             blocked_by: Vec::new(),
             created_at: now_ms,
             arrived_day: today,
+            check_date: false,
         })
         .await
         .map_err(|e| e.to_string())?;

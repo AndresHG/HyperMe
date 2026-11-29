@@ -70,6 +70,9 @@ pub struct Task {
     /// The tasks this one waits for. The first open one is shown under "Waiting on"; the
     /// SQLite store lists them oldest first.
     pub blocked_by: Vec<TaskId>,
+    /// Saved by voice while offline, with the spoken words as its title and no date read from
+    /// them: Today marks it "check the date" (specs/27-voice-commands, R-22).
+    pub check_date: bool,
 }
 
 impl Task {
@@ -88,6 +91,7 @@ impl Task {
             rolled: 0,
             finished_at: None,
             blocked_by: Vec::new(),
+            check_date: false,
         }
     }
 }
@@ -419,6 +423,8 @@ pub struct NewTask {
     /// Unix ms.
     pub created_at: i64,
     pub arrived_day: Date,
+    /// Saved offline by voice: Today marks it "check the date" (specs/27-voice-commands, R-22).
+    pub check_date: bool,
 }
 
 /// The fields to change; `None` leaves a field as it is, `Some(None)` clears it.
@@ -488,6 +494,14 @@ pub trait TaskStore {
         how: Finish,
         at_ms: i64,
     ) -> impl Future<Output = Result<(), TaskError>> + Send;
+
+    /// Opens a done or dropped task again, for ⌘Z right after finishing it by voice
+    /// (specs/27-voice-commands, R-15).
+    fn reopen(&self, id: TaskId) -> impl Future<Output = Result<(), TaskError>> + Send;
+
+    /// Every open task with its blockers, for matching a task named by voice ("the report",
+    /// specs/92-daily-tasks, R-9; specs/27-voice-commands, R-24).
+    fn open(&self) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;
 
     /// Deletes a task and its links, for ⌘Z right after adding it (R-3).
     fn remove(&self, id: TaskId) -> impl Future<Output = Result<(), TaskError>> + Send;

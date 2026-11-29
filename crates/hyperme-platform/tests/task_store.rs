@@ -44,6 +44,7 @@ fn new(title: &str) -> NewTask {
         blocked_by: vec![],
         created_at: 0,
         arrived_day: day(WED),
+        check_date: false,
     }
 }
 
@@ -101,8 +102,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
-    // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166).
-    assert_eq!(version, 8);
+    // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
+    // 9 the check-the-date mark (specs/27).
+    assert_eq!(version, 9);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -581,4 +583,41 @@ async fn tasks_between_reads_a_range_of_days() {
         store.tasks_between(day(THU), day(THU)).unwrap()[0].status,
         Status::Done
     );
+}
+
+/// specs/27-voice-commands R-15, R-22, R-24 (slice 6): `reopen` undoes a finish, `open` lists
+/// every open task with its blockers whatever its day, and the check-the-date mark round-trips.
+#[tokio::test]
+async fn voice_commands_reopen_list_open_tasks_and_keep_the_mark() {
+    let store = open("voice_commands");
+    let report = store.add(planned("Write the report", FRI)).await.unwrap();
+    let insurer = store.add(new("Call the insurer")).await.unwrap();
+    let form = store
+        .add(NewTask {
+            blocked_by: vec![insurer],
+            check_date: true,
+            ..new("send the form next week")
+        })
+        .await
+        .unwrap();
+
+    store.finish(report, Finish::Done, 5).await.unwrap();
+    let open_ids: Vec<TaskId> = store.open().await.unwrap().iter().map(|t| t.id).collect();
+    assert_eq!(open_ids, [insurer, form]);
+
+    store.reopen(report).await.unwrap();
+    let open = store.open().await.unwrap();
+    let reopened = open.iter().find(|t| t.id == report).unwrap();
+    assert_eq!(reopened.status, Status::Open);
+    assert_eq!(reopened.finished_at, None);
+    assert_eq!(reopened.day, Some(day(FRI)));
+    let form = open.iter().find(|t| t.id == form).unwrap();
+    assert!(form.check_date);
+    assert_eq!(form.blocked_by, [insurer]);
+    assert!(!open.iter().find(|t| t.id == insurer).unwrap().check_date);
+
+    assert!(matches!(
+        store.reopen(999).await,
+        Err(TaskError::NotFound(999))
+    ));
 }

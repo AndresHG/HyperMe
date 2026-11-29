@@ -607,6 +607,12 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
     ) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }
+    async fn reopen(&self, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
+        Ok(())
+    }
+    async fn open(&self) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
+        Ok(Vec::new())
+    }
     async fn remove(&self, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }
