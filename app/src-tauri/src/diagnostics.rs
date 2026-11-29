@@ -92,22 +92,25 @@ pub fn history_trace(app: AppHandle, id: i64) -> Result<Option<TraceView>, Strin
         return Ok(None);
     };
     let trace = store.trace_for(id).map_err(|e| e.to_string())?;
-    Ok(trace.map(|trace| {
-        let row = trace.row();
-        let ms = |us: u64| us as f64 / 1000.0;
-        TraceView {
-            bars: trace
-                .bars()
-                .into_iter()
-                .map(|b| BarView {
-                    stage: b.stage,
-                    start_ms: ms(b.start_us),
-                    duration_ms: ms(b.duration_us),
-                })
-                .collect(),
-            speech: row.speech,
-            cleanup: row.cleanup,
-            outcome: row.outcome,
-        }
-    }))
+    Ok(trace.map(trace_view))
+}
+
+/// A stored trace as its stage bars (R-10), for History and the Commands page.
+pub fn trace_view(trace: hyperme_platform::trace_store::StoredTrace) -> TraceView {
+    let row = trace.row();
+    let ms = |us: u64| us as f64 / 1000.0;
+    TraceView {
+        bars: trace
+            .bars()
+            .into_iter()
+            .map(|b| BarView {
+                stage: b.stage,
+                start_ms: ms(b.start_us),
+                duration_ms: ms(b.duration_us),
+            })
+            .collect(),
+        speech: row.speech,
+        cleanup: row.cleanup,
+        outcome: row.outcome,
+    }
 }

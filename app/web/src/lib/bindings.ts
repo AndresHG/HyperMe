@@ -117,6 +117,11 @@ export const commands = {
 	 */
 	commandRetry: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("command_retry", { id }, options),
 	/**
+	 *  A command's own stage bars (spec 27 R-29): its trace by the key the row keeps, never the
+	 *  trace its history id points at now (review of PR 365).
+	 */
+	commandTrace: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceView_Serialize | null>("command_trace", { id }, options),
+	/**
 	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
 	 *  thread (R-10, R-11). The answer streams as `chat://progress`.
 	 */
@@ -799,6 +804,8 @@ export type CommandRow_Deserialize = {
 	fields?: string | null,
 	/**  The steps in plain words. */
 	steps: string[],
+	/**  The row this command retried, if it is a retry. */
+	retry_of?: number | null,
 };
 
 /**  One row of the page. */
@@ -826,6 +833,8 @@ export type CommandRow_Serialize = {
 	fields: string | null,
 	/**  The steps in plain words. */
 	steps: string[],
+	/**  The row this command retried, if it is a retry. */
+	retry_of: number | null,
 };
 
 /**  Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler. */

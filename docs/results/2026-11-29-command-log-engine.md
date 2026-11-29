@@ -64,6 +64,31 @@ results](2026-11-29-command-path-engine.md). The "Before" table is the tree with
 - **The log write:** it adds nothing to release to card. The row is written when the command
   ends, after its card has shown, on a blocking thread.
 
+## The log write against the next key-down (review of PR 365)
+
+The row is written on a blocking thread, but it holds the history lock. The engine's
+`history.begin()` takes that same lock, and the done card's step is often let go exactly when
+the next dictation starts. The write now holds the lock for the insert alone, with no trace
+cleanup (`runtime::with_history_store`, the pattern the usage totals use).
+
+`cargo test --release -p hyperme-platform --test command_log -- --ignored --nocapture`: 1000
+writes on a real file that already holds 1500 rows, same machine, load average about 5.
+
+| log_command, µs | p50 | p90 | p99 | max |
+| --- | --- | --- | --- | --- |
+| 1000 writes | 713 | 839 | 4369 | 125243 |
+
+- **Key-down to recording does not wait for it.** The engine shows Recording (and plays the
+  sound) before `history.begin()` takes the lock (`dictation.rs`, `emit(Status::Recording)`
+  comes before `history.begin`).
+- **The worst case only delays `begin()`.** A slow write, 0.7 ms at the median and one 125 ms
+  outlier in 1000 (most likely an fsync on this busy disk), makes `begin()` wait. Meanwhile the
+  microphone's frames queue in the 1024-frame channel, about 20 s of audio, so nothing is lost
+  or late in the recording.
+- **Not done: a write queue of its own.** Rows don't go to a dedicated history writer queue,
+  because the history has no such queue today: the usage totals also lock the store directly on
+  a blocking thread. If one is added, the command log should use it too.
+
 ## Not measured
 
 - **The stage spans with real stages:** the fake handler doesn't run the stages. Their spans

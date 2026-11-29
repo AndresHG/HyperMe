@@ -1539,6 +1539,21 @@ pub fn with_history_mut<T>(
     result
 }
 
+/// Writes to the history store holding its lock only for `write`: no trace cleanup, for writes
+/// that delete nothing (the command log, as the usage totals do since PR 343).
+pub fn with_history_store<T>(
+    app: &AppHandle,
+    write: impl FnOnce(&mut SqliteHistory) -> Result<T, Error>,
+) -> Result<T, String> {
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    let store = inner
+        .store
+        .as_mut()
+        .ok_or_else(|| "History is not available yet".to_owned())?;
+    write(store).map_err(|e| e.message)
+}
+
 /// Runs `read` on the history store, for Home's commands. An error when the history is not
 /// open (no keys yet, or it could not open).
 pub fn with_history<T>(

@@ -63,6 +63,10 @@ pub struct Said {
     pub field: Option<String>,
     pub steps: Vec<String>,
     pub link: Option<String>,
+    /// The dictation's trace key, for the row's own stage bars (review of PR 365).
+    pub trace_key: Option<u64>,
+    /// The row a Retry from the page retried.
+    pub retry_of: Option<i64>,
 }
 
 impl Said {
@@ -80,6 +84,8 @@ impl Said {
             field: None,
             steps: Vec::new(),
             link: None,
+            trace_key: command.trace_key,
+            retry_of: None,
         }
     }
 
@@ -164,6 +170,8 @@ fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::histo
         outcome: end.outcome(),
         link: said.link.clone(),
         undo,
+        trace_key: said.trace_key.map(|k| k as i64),
+        retry_of: said.retry_of,
     }
 }
 
@@ -175,7 +183,9 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        match crate::runtime::with_history_mut(&app, |h| h.log_command(row)) {
+        // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
+        // usage totals do (PR 343), so the next key-down waits at most for this one insert.
+        match crate::runtime::with_history_store(&app, |h| h.log_command(row)) {
             Ok(_) => crate::home::refresh(&app, "commands"),
             // The message only: it never holds the words.
             Err(why) => tracing::warn!("command log: {why}"),
@@ -195,10 +205,30 @@ pub fn discards_words(step: &Step) -> bool {
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
+    let_go(app, step);
+}
+
+/// How a command ends and lets go of its words: the app's history, or a test's fake.
+trait Ends {
+    fn end(&self, end: End, said: &Said, undo: Option<Undo>);
+    fn finish(&self, said: &Said);
+}
+
+impl Ends for AppHandle {
+    fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+        ended(self, end, said, undo);
+    }
+    fn finish(&self, said: &Said) {
+        finished(self, said);
+    }
+}
+
+/// [`dropped`], over any [`Ends`].
+fn let_go(ends: &impl Ends, step: Step) {
     if discards_words(&step)
         && let Some(said) = step.said()
     {
-        finished(app, said);
+        ends.finish(said);
     }
     match step {
         Step::Done {
@@ -207,14 +237,14 @@ pub fn dropped(app: &AppHandle, step: Step) {
             confirmed,
         } => {
             let end = if confirmed { End::Confirmed } else { End::Done };
-            ended(app, end, &said, undo);
+            ends.end(end, &said, undo);
         }
-        Step::Undone { said } => ended(app, End::Undone, &said, None),
+        Step::Undone { said } => ends.end(End::Undone, &said, None),
         Step::Apply { said, .. }
         | Step::Offline { said, .. }
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
-        | Step::Ticket { said, .. } => ended(app, End::Dropped, &said, None),
+        | Step::Ticket { said, .. } => ends.end(End::Dropped, &said, None),
         Step::Notice(_) => {}
     }
 }
@@ -286,17 +316,30 @@ pub const UNDO_FOR: Duration = Duration::from_secs(5);
 /// 365). Disarmed once the command has ended or gone on another way.
 struct Pending {
     said: Said,
+    started: std::time::Instant,
     on_drop: Option<OnDrop>,
 }
 
-/// What a dropped command does with what was said: ends it, dropped.
-type OnDrop = Box<dyn FnOnce(&Said) + Send>;
+/// What a dropped command does with what was said: ends it, as dropped (Esc) or took too long
+/// (the engine's backstop).
+type OnDrop = Box<dyn FnOnce(&Said, End) + Send>;
 
 impl Pending {
-    fn new(said: Said, on_drop: impl FnOnce(&Said) + Send + 'static) -> Pending {
+    fn new(said: Said, on_drop: impl FnOnce(&Said, End) + Send + 'static) -> Pending {
         Pending {
             said,
+            started: std::time::Instant::now(),
             on_drop: Some(Box::new(on_drop)),
+        }
+    }
+
+    /// How a drop now ends the command: the engine drops it at its backstop with "Took too
+    /// long" on the pill, so a drop that late says took too long; earlier, it was Esc.
+    fn end_if_dropped(&self) -> End {
+        if self.started.elapsed() >= hyperme_core::commands::questions::BACKSTOP {
+            End::TooLong
+        } else {
+            End::Dropped
         }
     }
 
@@ -307,16 +350,17 @@ impl Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
+        let end = self.end_if_dropped();
         if let Some(on_drop) = self.on_drop.take() {
-            on_drop(&self.said);
+            on_drop(&self.said, end);
         }
     }
 }
 
 async fn run(app: AppHandle, command: Command) -> Ran {
     let dropped_app = app.clone();
-    let mut pending = Pending::new(Said::of(&command), move |said| {
-        ended(&dropped_app, End::Dropped, said, None);
+    let mut pending = Pending::new(Said::of(&command), move |said, end| {
+        ended(&dropped_app, end, said, None);
     });
     let result = work_out(&app, &command, &mut pending.said).await;
     pending.disarm();
@@ -347,17 +391,20 @@ async fn run(app: AppHandle, command: Command) -> Ran {
 /// Retry on a Commands page row (#231, AC-6): the words said, worked out again, and always
 /// behind the card's ↵: a change that would save at once shows the best-guess card instead,
 /// and offline nothing is saved. The new attempt is a command of its own, with its own row.
-pub async fn retry(app: &AppHandle, words: String) -> Result<(), String> {
+/// `of` is the row retried; `ticket` says it was a ticket, which may exist already.
+pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Result<(), String> {
     let command = Command {
         text: words.clone(),
         words,
         dictation: None,
         app: None,
         selection: None,
+        trace_key: None,
     };
     let mut said = Said::of(&command);
     // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
     said.pid = None;
+    said.retry_of = Some(of);
     said.steps.push("Retried from the Commands page".to_owned());
     let found = match work_out(app, &command, &mut said).await {
         Ok(found) => found,
@@ -372,28 +419,66 @@ pub async fn retry(app: &AppHandle, words: String) -> Result<(), String> {
             return Err(message);
         }
     };
-    let (step, card) = match found {
-        None => return Err("That does not read as a command".into()),
-        Some((Step::Apply { plan, said, .. }, _)) => {
+    let open = match &found {
+        Some((Step::Apply { .. }, _)) => {
             let store = crate::tasks::task_store(app)?;
-            let open = store.open().await.unwrap_or_default();
-            let card = confirm_card(&plan, &open);
-            (Step::Confirm { plan, said }, card)
+            store.open().await.unwrap_or_default()
         }
-        Some((Step::Offline { said, .. }, _)) => {
-            ended(app, End::Failed, &said, None);
-            return Err("Offline: nothing was saved; try again when you are online".into());
-        }
-        Some((step, card)) => {
-            if matches!(step, Step::Notice(_)) {
-                ended(app, End::Failed, &said, None);
-            }
-            let card = card.ok_or("Nothing to show")?;
-            (step, card)
-        }
+        _ => Vec::new(),
     };
-    crate::runtime::show_command_card(app, step, card);
-    Ok(())
+    match for_retry(found, &open, ticket) {
+        Retried::Card(card) => {
+            let (step, card) = *card;
+            crate::runtime::show_command_card(app, step, card);
+            Ok(())
+        }
+        Retried::Ended(end, why) => {
+            ended(app, end, &said, None);
+            Err(why)
+        }
+        Retried::Nothing(why) => Err(why),
+    }
+}
+
+/// What a Retry shows.
+enum Retried {
+    /// A card that waits for ↵ (or a pick) before anything is written.
+    Card(Box<(Step, CommandView)>),
+    /// The retry ended at once, with its row.
+    Ended(End, String),
+    /// Nothing to retry as a command (a question, plain words): no row.
+    Nothing(String),
+}
+
+/// A retry's card, always behind ↵ (#231, AC-6): a change that would save at once shows the
+/// best-guess card; offline nothing is saved; a ticket says it may exist already, since the
+/// first attempt may have made it before it failed (review of PR 365).
+fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: bool) -> Retried {
+    match found {
+        None => Retried::Nothing("That does not read as a command".into()),
+        Some((Step::Apply { plan, said, .. }, _)) => {
+            let card = confirm_card(&plan, open);
+            Retried::Card(Box::new((Step::Confirm { plan, said }, card)))
+        }
+        Some((Step::Offline { .. }, _)) => Retried::Ended(
+            End::Failed,
+            "Offline: nothing was saved; try again when you are online".into(),
+        ),
+        Some((Step::Notice(_), card)) => Retried::Ended(
+            End::Failed,
+            card.and_then(|c| c.lines.first().cloned())
+                .unwrap_or_else(|| "Nothing was done".into()),
+        ),
+        Some((step @ Step::Ticket { .. }, Some(mut card))) if ticket => {
+            card.lines.insert(
+                0,
+                "This ticket may already exist: check the repository first".into(),
+            );
+            Retried::Card(Box::new((step, card)))
+        }
+        Some((step, Some(card))) => Retried::Card(Box::new((step, card))),
+        Some((_, None)) => Retried::Nothing("Nothing to show".into()),
+    }
 }
 
 const TOO_LONG: &str = "Took too long";
@@ -697,18 +782,16 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             let (next, made) = make_ticket(app, &plan, &said).await;
             let mut said = said;
             said.field = Some(plan.preview.title.clone());
+            let end = made.end();
             match made {
                 Made::Created(link) => {
                     said.steps.push("Created after ↵".to_owned());
                     said.link = link;
                     finished(app, &said);
-                    ended(app, End::Confirmed, &said, None);
                 }
-                Made::Not(why) => {
-                    said.steps.push(format!("Not created: {why}"));
-                    ended(app, End::Failed, &said, None);
-                }
+                Made::Not(why) => said.steps.push(format!("Not created: {why}")),
             }
+            ended(app, end, &said, None);
             Some(next)
         }
         Step::Done {
@@ -757,7 +840,13 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string(), Some(kept)),
             })
         }
-        Step::Undone { said } => paste_or_copy(app, said, Some(End::Undone)).await,
+        step @ Step::Undone { .. } => match pasting(step) {
+            Ok((said, end)) => paste_or_copy(app, said, end).await,
+            Err(other) => {
+                dropped(app, *other);
+                None
+            }
+        },
         // These have no main action: the step stays as it was.
         other @ (Step::Apply { .. }
         | Step::Offline { .. }
@@ -772,18 +861,26 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
 /// The second action, Paste as text: on a best guess (R-23), and on any card whose words no
 /// History entry keeps (R-20, R-21).
 pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
-    match step {
-        // A best guess, choice or preview pasted as text is dropped; after ⌘Z it stays undone;
-        // a notice's command has already ended.
-        Step::Confirm { said, .. } | Step::Choose { said, .. } | Step::Ticket { said, .. } => {
-            paste_or_copy(app, said, Some(End::Dropped)).await
-        }
-        Step::Undone { said } => paste_or_copy(app, said, Some(End::Undone)).await,
-        Step::Notice(Some(said)) => paste_or_copy(app, said, None).await,
-        other => {
-            dropped(app, other);
+    match pasting(step) {
+        Ok((said, end)) => paste_or_copy(app, said, end).await,
+        Err(other) => {
+            dropped(app, *other);
             None
         }
+    }
+}
+
+/// Paste as text on `step`: the words, and how the command ends once they are pasted or
+/// copied. A best guess, choice or preview is dropped; after ⌘Z it stays undone; a notice's
+/// command has already ended (`None`). A step with no Paste as text comes back.
+fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
+    match step {
+        Step::Confirm { said, .. } | Step::Choose { said, .. } | Step::Ticket { said, .. } => {
+            Ok((said, Some(End::Dropped)))
+        }
+        Step::Undone { said } => Ok((said, Some(End::Undone))),
+        Step::Notice(Some(said)) => Ok((said, None)),
+        other => Err(Box::new(other)),
     }
 }
 
@@ -881,6 +978,16 @@ async fn paste_or_copy(
 enum Made {
     Created(Option<String>),
     Not(String),
+}
+
+impl Made {
+    /// A ticket made ends confirmed; one not made (or not known to be made) ends failed.
+    fn end(&self) -> End {
+        match self {
+            Made::Created(_) => End::Confirmed,
+            Made::Not(_) => End::Failed,
+        }
+    }
 }
 
 /// ↵ on a ticket's preview: the one write, never repeated (R-16). The card to show, and whether
@@ -1161,7 +1268,244 @@ mod tests {
             field: None,
             steps: vec![],
             link: None,
+            trace_key: Some(1_795_000_000_000_001),
+            retry_of: None,
         }
+    }
+
+    /// The rows a command writes, as `ended` would hand them to the history, and the words
+    /// let go of.
+    #[derive(Default)]
+    struct Rows {
+        rows: std::sync::Mutex<Vec<hyperme_platform::history::NewCommand>>,
+        finished: std::sync::Mutex<usize>,
+    }
+
+    impl Ends for Rows {
+        fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+            self.rows.lock().unwrap().push(log_row(end, said, undo));
+        }
+        fn finish(&self, _: &Said) {
+            *self.finished.lock().unwrap() += 1;
+        }
+    }
+
+    fn rows(app: &Rows) -> Vec<hyperme_platform::history::NewCommand> {
+        app.rows.lock().unwrap().clone()
+    }
+
+    fn ticket_plan() -> TicketPlan {
+        TicketPlan {
+            account: "github:work".to_owned(),
+            connector: "github".to_owned(),
+            server: "github".to_owned(),
+            tool: "create_issue".to_owned(),
+            arguments: serde_json::json!({"title": "Login bug"}),
+            preview: hyperme_core::actions::Preview {
+                title: "Create issue".to_owned(),
+                lines: vec![("Title".to_owned(), "Login bug".to_owned())],
+                enter: "Create".to_owned(),
+            },
+        }
+    }
+
+    /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
+    /// taking its place, the busy card parked, the done card's five seconds) goes through
+    /// `dropped`, and each step ends in exactly one row with its outcome; a notice's command
+    /// had already ended, so it adds none, nor does a parked card dropped later.
+    #[test]
+    fn every_card_that_goes_ends_in_exactly_one_row() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let app = Rows::default();
+        let task = task_actions::offline("call the dentist", 0, date!(2026 - 11 - 27));
+        let cases: Vec<(Step, Option<O>)> = vec![
+            (
+                Step::Apply {
+                    plan: which_report(),
+                    said: said(None),
+                    title: "Done",
+                    lines: vec![],
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Offline {
+                    task,
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Choose {
+                    plan: which_report(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Confirm {
+                    plan: which_report(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Ticket {
+                    plan: ticket_plan(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Done {
+                    undo: None,
+                    said: said(None),
+                    confirmed: false,
+                },
+                Some(O::Done),
+            ),
+            (
+                Step::Done {
+                    undo: None,
+                    said: said(None),
+                    confirmed: true,
+                },
+                Some(O::Confirmed),
+            ),
+            (Step::Undone { said: said(None) }, Some(O::Undone)),
+            (Step::Notice(Some(said(None))), None),
+            (Step::Notice(None), None),
+        ];
+        for (step, outcome) in cases {
+            let before = rows(&app).len();
+            let name = format!("{:?}", outcome);
+            let_go(&app, step);
+            let after = rows(&app);
+            match outcome {
+                Some(o) => {
+                    assert_eq!(after.len(), before + 1, "{name}");
+                    assert_eq!(after.last().unwrap().outcome, o);
+                    assert_eq!(after.last().unwrap().trace_key, Some(1_795_000_000_000_001));
+                }
+                None => assert_eq!(after.len(), before, "{name}"),
+            }
+        }
+        // A card a dictation got in the way of: its step ends now, and the parked card it
+        // leaves adds no second row when it goes.
+        let before = rows(&app).len();
+        let view = choose_card(&which_report(), &said(None));
+        let_go(
+            &app,
+            Step::Confirm {
+                plan: which_report(),
+                said: said(None),
+            },
+        );
+        let (parked, _) = passive(view, Some(&said(None)));
+        let_go(&app, parked);
+        assert_eq!(rows(&app).len(), before + 1);
+        // Only a done command lets its words' History row go.
+        assert_eq!(*app.finished.lock().unwrap(), 2);
+    }
+
+    /// Review of PR 365 (AC-13): Paste as text ends a best guess, choice or preview dropped,
+    /// an undone command undone, and adds nothing for a notice; a ticket made ends confirmed,
+    /// one not made failed.
+    #[test]
+    fn paste_as_text_and_tickets_end_as_they_should() {
+        let ends = |step| pasting(step).map(|(_, end)| end).ok();
+        assert_eq!(
+            ends(Step::Confirm {
+                plan: which_report(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Choose {
+                plan: which_report(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Ticket {
+                plan: ticket_plan(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Undone { said: said(None) }),
+            Some(Some(End::Undone))
+        );
+        assert_eq!(ends(Step::Notice(Some(said(None)))), Some(None));
+        assert_eq!(ends(Step::Notice(None)), None);
+        assert_eq!(Made::Created(None).end(), End::Confirmed);
+        assert_eq!(Made::Not("timed out".to_owned()).end(), End::Failed);
+    }
+
+    /// Review of PR 365 (AC-6): a retry is always behind ↵; offline or a notice ends it at once
+    /// in a row; plain words make no row; a retried ticket says it may exist already.
+    #[test]
+    fn a_retry_waits_for_enter_and_warns_of_a_second_ticket() {
+        let open = vec![];
+        let apply = Some((
+            Step::Apply {
+                plan: which_report(),
+                said: said(None),
+                title: "Done",
+                lines: vec![],
+            },
+            None,
+        ));
+        assert!(matches!(
+            for_retry(apply, &open, false),
+            Retried::Card(card) if matches!(card.0, Step::Confirm { .. })
+        ));
+        let task = task_actions::offline("call the dentist", 0, date!(2026 - 11 - 27));
+        assert!(matches!(
+            for_retry(
+                Some((
+                    Step::Offline {
+                        task,
+                        said: said(None)
+                    },
+                    None
+                )),
+                &open,
+                false
+            ),
+            Retried::Ended(End::Failed, _)
+        ));
+        let (notice, card) = notice_for(None, "No task", "No open task matches");
+        assert!(matches!(
+            for_retry(Some((notice, Some(card))), &open, false),
+            Retried::Ended(End::Failed, _)
+        ));
+        assert!(matches!(for_retry(None, &open, false), Retried::Nothing(_)));
+        let ticket = || {
+            let plan = ticket_plan();
+            let card = ticket_card(&plan, &said(None));
+            Some((
+                Step::Ticket {
+                    plan,
+                    said: said(None),
+                },
+                Some(card),
+            ))
+        };
+        let Retried::Card(found) = for_retry(ticket(), &open, true) else {
+            panic!("a ticket retry shows its preview");
+        };
+        assert_eq!(
+            found.1.lines[0],
+            "This ticket may already exist: check the repository first"
+        );
+        let Retried::Card(found) = for_retry(ticket(), &open, false) else {
+            panic!("a ticket shows its preview");
+        };
+        assert!(!found.1.lines[0].contains("may already exist"));
     }
 
     fn which_report() -> Plan {
@@ -1187,19 +1531,25 @@ mod tests {
     fn a_dropped_command_ends_once() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let ends = Arc::new(AtomicUsize::new(0));
-        let counter = |ends: &Arc<AtomicUsize>| {
+        let counter = |ends: &Arc<AtomicUsize>, expected: End| {
             let ends = ends.clone();
-            move |said: &Said| {
+            move |said: &Said, end: End| {
                 assert_eq!(said.tool, "finish_task");
+                assert_eq!(end, expected);
                 ends.fetch_add(1, Ordering::SeqCst);
             }
         };
-        drop(Pending::new(said(None), counter(&ends)));
+        drop(Pending::new(said(None), counter(&ends, End::Dropped)));
         assert_eq!(ends.load(Ordering::SeqCst), 1, "dropped while worked out");
-        let mut decided = Pending::new(said(None), counter(&ends));
+        // Dropped at the engine's backstop: the pill says "Took too long", and so does the row.
+        let mut late = Pending::new(said(None), counter(&ends, End::TooLong));
+        late.started -= hyperme_core::commands::questions::BACKSTOP;
+        drop(late);
+        assert_eq!(ends.load(Ordering::SeqCst), 2, "at the backstop");
+        let mut decided = Pending::new(said(None), counter(&ends, End::Dropped));
         decided.disarm();
         drop(decided);
-        assert_eq!(ends.load(Ordering::SeqCst), 1, "decided: no second end");
+        assert_eq!(ends.load(Ordering::SeqCst), 2, "decided: no end");
     }
 
     /// #284 (spec 27 R-28, AC-13): the command log row carries the six outcomes, what was said

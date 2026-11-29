@@ -814,6 +814,7 @@ where
                     dictation: id,
                     app: app.clone(),
                     selection,
+                    trace_key: Some(trace.key()),
                 };
                 match hand_over(
                     c,
@@ -940,6 +941,7 @@ where
                             dictation: id,
                             app: app.clone(),
                             selection: None,
+                            trace_key: Some(trace.key()),
                         };
                         match hand_over(
                             c,

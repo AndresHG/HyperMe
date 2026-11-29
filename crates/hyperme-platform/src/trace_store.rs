@@ -35,7 +35,8 @@ const SCHEMA: &str = "
         speech_model TEXT,
         cleanup_provider TEXT,
         cleanup_model TEXT,
-        cleanup_level TEXT
+        cleanup_level TEXT,
+        trace_key INTEGER
     );
     CREATE TABLE IF NOT EXISTS span (
         trace_id INTEGER NOT NULL REFERENCES trace(id) ON DELETE CASCADE,
@@ -166,6 +167,21 @@ fn connect(path: &Path) -> Result<Connection, Error> {
         .map_err(|e| error(format!("opening: {e}")))?;
     db.execute_batch(SCHEMA)
         .map_err(|e| error(format!("creating tables: {e}")))?;
+    // Additive: a store from before the trace key gets the column (review of PR 365).
+    let has_key: bool = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('trace') WHERE name = 'trace_key'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_err(|e| error(format!("creating tables: {e}")))?
+        > 0;
+    if !has_key {
+        db.execute_batch("ALTER TABLE trace ADD COLUMN trace_key INTEGER")
+            .map_err(|e| error(format!("creating tables: {e}")))?;
+    }
+    db.execute_batch("CREATE INDEX IF NOT EXISTS trace_by_key ON trace (trace_key)")
+        .map_err(|e| error(format!("creating tables: {e}")))?;
     Ok(db)
 }
 
@@ -282,6 +298,39 @@ impl TraceStore {
             outcome,
             labels,
             spans,
+        }))
+    }
+
+    /// The trace with this key (`trace_key` on its root), if it was kept: a command log row's
+    /// own trace, whatever its history id points at now (review of PR 365).
+    pub fn trace_by_key(&self, key: i64) -> Result<Option<StoredTrace>, Error> {
+        let db = self.reader()?;
+        let row = db.query_row(
+            "SELECT id, history_id, started_ms, outcome, speech_provider, speech_model,
+                    cleanup_provider, cleanup_model, cleanup_level
+             FROM trace WHERE trace_key = ?1 ORDER BY id DESC LIMIT 1",
+            params![key],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    labels_from(r, 4)?,
+                ))
+            },
+        );
+        let (id, history_id, started_ms, outcome, labels) = match row {
+            Ok(found) => found,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(e) => return Err(error(e)),
+        };
+        Ok(Some(StoredTrace {
+            history_id,
+            started_ms,
+            outcome,
+            labels,
+            spans: spans_of(&db, id)?,
         }))
     }
 
@@ -591,13 +640,14 @@ fn write(
 ) -> Result<(), Error> {
     let root = trace.root();
     let history_id = root.u64("history_id").map(|v| v as i64);
+    let trace_key = root.u64("trace_key").map(|v| v as i64);
     let outcome = root.name("outcome").unwrap_or("cancelled").to_owned();
     let started_ms = now - (root.duration_us / 1000) as i64;
     let tx = db.transaction().map_err(error)?;
     tx.execute(
         "INSERT INTO trace (history_id, kind, started_ms, duration_us, outcome, speech_provider,
-             speech_model, cleanup_provider, cleanup_model, cleanup_level)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             speech_model, cleanup_provider, cleanup_model, cleanup_level, trace_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             history_id,
             root.name,
@@ -609,6 +659,7 @@ fn write(
             labels.cleanup_provider,
             labels.cleanup_model,
             labels.cleanup_level,
+            trace_key,
         ],
     )
     .map_err(error)?;

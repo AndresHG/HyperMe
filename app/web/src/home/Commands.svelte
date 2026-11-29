@@ -87,7 +87,8 @@
   async function open(row: CommandRow) {
     details = row;
     raw = false;
-    trace = row.history_id == null ? null : await commands.historyTrace(row.history_id).catch(() => null);
+    // The command's own trace, by the key its row keeps (review of PR 365).
+    trace = await commands.commandTrace(row.id).catch(() => null);
   }
 
   async function remove(row: CommandRow) {
@@ -170,7 +171,7 @@
           <span class="time">{timeFormat.format(r.started_ms)}</span>
           <span class="what">
             {#if r.said}<span class="said">{r.said}</span>{/if}
-            <span class="did">{r.label}{r.field ? ` · ${r.field}` : ''}</span>
+            <span class="did">{r.label}{r.field ? ` · ${r.field}` : ''}{r.retry_of != null ? ' · retry' : ''}</span>
           </span>
           <span class="tag" class:warn={['failed', 'took_too_long', 'dropped', 'unknown'].includes(r.outcome)}>{OUTCOME[r.outcome] ?? r.outcome}</span>
           <span class="act">
@@ -205,6 +206,7 @@
       <h2>Hyper understood</h2>
       <p>{details.label}</p>
       {#each understood(details.fields ?? null) as line, i (i)}<p class="field">{line}</p>{/each}
+      {#if details.retry_of != null}<p class="field" id="command-retry-of">A retry of an earlier command</p>{/if}
       <h2>Steps</h2>
       <ol>
         {#each details.steps as step, i (i)}<li>{step}</li>{:else}<li>{OUTCOME[details.outcome]}</li>{/each}

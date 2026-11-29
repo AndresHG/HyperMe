@@ -106,4 +106,29 @@ async fn the_stages_are_spans_in_the_trace() {
         !format!("{trace:?}").contains("seguro"),
         "no words in the trace"
     );
+
+    // Retry from the page runs the stages with no dictation around them: their spans have no
+    // root, so they start no trace of their own (review of PR 365). In the same test, so no
+    // other test in this binary races the callsites.
+    let fields = Fake(Mutex::new(vec![ModelAnswer::Calls(vec![ToolCall {
+        name: "update_task".to_owned(),
+        arguments: json!({"task": "the car insurance", "day": "Monday"}),
+    }])]));
+    let stages = Stages {
+        fields: &fields,
+        ..stages
+    };
+    let before = sink.0.lock().unwrap().len();
+    let again: Vec<Arc<dyn TraceSink>> = vec![sink.clone()];
+    let dispatch =
+        tracing::Dispatch::new(tracing_subscriber::registry().with(TraceLayer::new(again)));
+    async {
+        let understood = stages
+            .understand("pasa lo del seguro del coche al lunes", &context)
+            .await;
+        assert!(matches!(understood, Understood::Call { .. }));
+    }
+    .with_subscriber(dispatch)
+    .await;
+    assert_eq!(sink.0.lock().unwrap().len(), before, "no orphan trace");
 }

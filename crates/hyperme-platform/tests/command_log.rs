@@ -50,6 +50,8 @@ fn command(said: &str, outcome: CommandOutcome) -> NewCommand {
         outcome,
         link: None,
         undo: Some("{\"Remove\":[]}".to_owned()),
+        trace_key: None,
+        retry_of: None,
     }
 }
 
@@ -424,4 +426,92 @@ fn an_unknown_outcome_needs_a_look() {
             .is_empty()
     );
     assert_eq!(store.command(id, NOON).unwrap().unwrap().outcome, None);
+}
+
+/// Review of PR 365 (spec 235, R-1): the row and the day's count are one transaction; when the
+/// count cannot be written, the row is not either.
+#[test]
+fn the_row_and_the_count_are_written_together_or_not_at_all() {
+    let dir = temp_dir("together");
+    let (mut store, _) = open(&dir, true);
+    store
+        .log_command(command("first", CommandOutcome::Done))
+        .unwrap();
+    let raw = rusqlite::Connection::open(dir.join("history.sqlite3")).unwrap();
+    raw.execute_batch("ALTER TABLE usage_day RENAME TO usage_day_gone")
+        .unwrap();
+    assert!(
+        store
+            .log_command(command("second", CommandOutcome::Failed))
+            .is_err()
+    );
+    raw.execute_batch("ALTER TABLE usage_day_gone RENAME TO usage_day")
+        .unwrap();
+    let said: Vec<String> = store
+        .commands(None, 50, CommandGroup::All, "", NOON)
+        .unwrap()
+        .into_iter()
+        .filter_map(|c| c.said)
+        .collect();
+    assert_eq!(said, ["first"], "no row without its count");
+    assert_eq!(store.usage_days().unwrap()[0].commands, [1, 0, 0, 0, 0, 0]);
+}
+
+/// Review of PR 365: a row keeps its trace key and the row it retried.
+#[test]
+fn a_row_keeps_its_trace_key_and_what_it_retried() {
+    let dir = temp_dir("keys");
+    let (mut store, _) = open(&dir, true);
+    let first = store
+        .log_command(NewCommand {
+            trace_key: Some(1_795_000_000_123_456),
+            ..command("a", CommandOutcome::Failed)
+        })
+        .unwrap();
+    let again = store
+        .log_command(NewCommand {
+            retry_of: Some(first),
+            ..command("a", CommandOutcome::Confirmed)
+        })
+        .unwrap();
+    let first_row = store.command(first, NOON).unwrap().unwrap();
+    assert_eq!(first_row.trace_key, Some(1_795_000_000_123_456));
+    assert_eq!(
+        store.command(again, NOON).unwrap().unwrap().retry_of,
+        Some(first)
+    );
+}
+
+/// Review of PR 365: how long `log_command` holds the history lock, on a real file with a
+/// month of rows: the most the next dictation's key-down can wait behind a command's row.
+/// A measurement, run in release mode:
+///   cargo test --release -p hyperme-platform --test command_log -- --ignored --nocapture
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+fn the_log_write_is_short() {
+    let dir = temp_dir("cost");
+    let (mut store, _) = open(&dir, true);
+    for n in 0..1500 {
+        store
+            .log_command(command(&format!("warm {n}"), CommandOutcome::Done))
+            .unwrap();
+    }
+    let mut us: Vec<u64> = (0..1000)
+        .map(|n| {
+            let start = std::time::Instant::now();
+            store
+                .log_command(command(&format!("remind me {n}"), CommandOutcome::Done))
+                .unwrap();
+            start.elapsed().as_micros() as u64
+        })
+        .collect();
+    us.sort_unstable();
+    let at = |p: usize| us[(us.len() * p / 100).min(us.len() - 1)];
+    println!(
+        "\n| log_command, µs | p50 | p90 | p99 | max |\n| --- | --- | --- | --- | --- |\n| 1000 writes | {} | {} | {} | {} |",
+        at(50),
+        at(90),
+        at(99),
+        us[us.len() - 1]
+    );
 }

@@ -125,6 +125,9 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
         DICTATION,
         &[
             ("history_id", Kind::U64),
+            // A key no other trace has, for a command log row to find its own trace even after
+            // its history id is reused (review of PR 365).
+            ("trace_key", Kind::U64),
             ("retry_of", Kind::U64),
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
@@ -612,6 +615,7 @@ pub struct DictationTrace {
     cleanup: Option<Span>,
     insert: Option<Span>,
     outcome: Option<Outcome>,
+    key: u64,
     // Last, so every child closes before it.
     root: Span,
 }
@@ -620,6 +624,8 @@ impl DictationTrace {
     /// A dictation from key-down: the root, `mic_start` and `capture` start now.
     pub fn dictation() -> Self {
         let root = new_root();
+        let key = new_key();
+        root.record("trace_key", key);
         DictationTrace {
             mic_start: Some(
                 tracing::info_span!(parent: &root, "mic_start", no_audio = tracing::field::Empty),
@@ -629,6 +635,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            key,
             root,
         }
     }
@@ -639,6 +646,8 @@ impl DictationTrace {
         if let Some(of) = of {
             root.record("retry_of", of);
         }
+        let key = new_key();
+        root.record("trace_key", key);
         let mut trace = DictationTrace {
             mic_start: None,
             capture: None,
@@ -646,6 +655,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            key,
             root,
         };
         trace.speech = Some(trace.speech_span());
@@ -659,6 +669,11 @@ impl DictationTrace {
             audio_bytes = tracing::field::Empty,
             attempts = tracing::field::Empty
         )
+    }
+
+    /// The key no other trace has (`trace_key`).
+    pub fn key(&self) -> u64 {
+        self.key
     }
 
     pub fn history_id(&self, id: i64) {
@@ -768,10 +783,19 @@ impl DictationTrace {
     }
 }
 
+/// A trace's key: its start in microseconds since the Unix epoch, which no two dictations
+/// share.
+fn new_key() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64)
+}
+
 fn new_root() -> Span {
     tracing::info_span!(
         "dictation",
         history_id = tracing::field::Empty,
+        trace_key = tracing::field::Empty,
         retry_of = tracing::field::Empty,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,
