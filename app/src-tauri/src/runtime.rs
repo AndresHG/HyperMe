@@ -832,7 +832,7 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
 
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
-    use hyperme_platform::card_keys::{CardEvent, CardKey};
+    use hyperme_platform::card_keys::CardEvent;
     {
         let mut shared = lock(app);
         if !shared.card.is_current(serial) {
@@ -846,12 +846,13 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     }
     let state = match event {
         CardEvent::Key(key) => {
-            let card = lock(app).card.card().cloned();
-            match (card, key) {
-                (Some(pill::Card::Morning(_)), CardKey::Return) => card_open_today(app.clone()),
-                (Some(pill::Card::Alert(_)), CardKey::Return) => card_action(app.clone()),
-                (Some(_), CardKey::Escape) => card_dismiss(app.clone()),
-                _ => {}
+            let answer = lock(app).card.card().and_then(|card| card.answer(key));
+            match answer {
+                Some(pill::CardAnswer::OpenToday) => card_open_today(app.clone()),
+                // Spec 151, R-19a: Copy puts the edited text on the clipboard, as the click does.
+                Some(pill::CardAnswer::Copy | pill::CardAnswer::Action) => card_action(app.clone()),
+                Some(pill::CardAnswer::Dismiss) => card_dismiss(app.clone()),
+                None => {}
             }
             return;
         }

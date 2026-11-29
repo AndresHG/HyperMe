@@ -422,6 +422,21 @@ test('pill-edited-card', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 151, R-19a (amended with card keys): while the edited-text card holds its keys, Copy shows
+// ↵ and Close shows esc; once the user types, they are clicks again.
+test('pill-edited-card-keys', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail: 'Shorter text.', action: 'Copy', link: null, copy: 'Shorter text.' }));
+  const buttons = page.locator('#card .keys button');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(buttons.nth(0)).toHaveText('Copy↵');
+  await expect(buttons.nth(1)).toHaveText('Closeesc');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(buttons.nth(0)).toHaveText('Copy');
+  await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
+});
+
 // #327: keys a newer HyperMe wrote show in the Setup check, one line each, as kept and ignored;
 // with none, the row is absent.
 test('setup-config-warnings', async ({ page }) => {

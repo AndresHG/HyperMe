@@ -32,7 +32,7 @@ Before you start, copy a word of your own (⌘C), so you can check that your cli
 | 8 | Google Docs, in Chrome | | | | |
 | 9 | Terminal (select text at the prompt) | | | | |
 
-Also try once: select text on a web page that you can't edit. You should get a card with the edited text and a **Copy** button, not a replacement.
+Also try once: select text on a web page that you can't edit. You should get a card with the edited text and a **Copy** button, not a replacement. Press ↵ without typing anything first: the card closes and the edited text is on your clipboard (paste it with ⌘V to check). Do it again and press Esc: the card closes and nothing is copied. If you type before pressing a key, the card says **Click to confirm**, and the keys go to your app.
 
 When you are done, run this and paste its output under the table:
 

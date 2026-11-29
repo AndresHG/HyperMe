@@ -110,8 +110,8 @@ EARS form. "The app" is HyperMe on macOS.
   minute as other cards do. Copy is a click, not ↵: the card never takes focus, so the user's app
   keeps it and ↵ would go there. *Amended 29 November 2026 (owner, card keys):* with card keys
   (docs/UX.md, rule 2) the card can take ↵ for Copy and Esc for Close while it holds its keys, until
-  the user types in their app; after that, Copy is a click as above. The voice-edits code adopts
-  it in its own change. The same card shows when the paste itself fails (R-17), so the
+  the user types in their app; after that, Copy is a click as above (adopted 29 November 2026,
+  `pill::Card::answer`). The same card shows when the paste itself fails (R-17), so the
   edit is never lost. With history on, the edit is also kept in History (R-28).
 - R-20. After the replace, the clipboard shall hold what it held before the edit, whichever way
   the selection was read, unless something else wrote to it in the meantime (Phase 1 R-16).
