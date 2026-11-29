@@ -42,12 +42,15 @@ fn is_separator(c: char) -> bool {
 /// whether the command key was held; `selection` is whether text was selected (R-6).
 pub fn route(transcript: &str, command_key: bool, selection: bool) -> Route {
     let text = match after_name(transcript) {
-        // The name alone ("Hyper.") asks for nothing: paste it.
-        Some(rest) if rest.is_empty() && !command_key => return Route::Dictation,
         Some(rest) => rest,
         None if command_key => transcript.trim(),
         None => return Route::Dictation,
     };
+    // Nothing asked for (the name alone, or the key over silence): paste what was said, so
+    // nothing is lost and no empty command or edit goes on.
+    if text.is_empty() {
+        return Route::Dictation;
+    }
     let text = text.to_owned();
     if selection {
         Route::Edit { instruction: text }

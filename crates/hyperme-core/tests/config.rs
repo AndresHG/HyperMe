@@ -351,6 +351,19 @@ fn the_command_key_is_optional_and_unset_by_default() {
     assert!(msg.contains("dictation.command_hotkey"), "{msg}");
 }
 
+/// Spec 27, R-26: the same chord written with its modifiers in another order is the same key,
+/// so it clashes with the hotkey.
+#[test]
+fn the_command_key_clashes_with_the_hotkey_in_any_modifier_order() {
+    let text = default_with(
+        "hotkey = \"fn\"",
+        "hotkey = \"ctrl+option+space\"\ncommand_hotkey = \"option+ctrl+space\"",
+    );
+    let msg = parse(&text).unwrap_err().to_string();
+    assert!(msg.contains("dictation.command_hotkey"), "{msg}");
+    assert!(msg.contains("same key"), "{msg}");
+}
+
 /// R-18: history keeps 30 days or unlimited.
 #[test]
 fn retention_can_be_unlimited() {
