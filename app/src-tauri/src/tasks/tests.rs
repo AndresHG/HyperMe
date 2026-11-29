@@ -151,6 +151,7 @@ fn task(title: &str, planned: Date, arrived: Date) -> NewTask {
         blocked_by: Vec::new(),
         created_at: 0,
         arrived_day: arrived,
+        check_date: false,
     }
 }
 

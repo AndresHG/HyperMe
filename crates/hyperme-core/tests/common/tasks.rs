@@ -57,6 +57,7 @@ impl TaskStore for MemoryTaskStore {
             task.due = new.due;
             task.source = new.source;
             task.blocked_by = new.blocked_by;
+            task.check_date = new.check_date;
             tasks.push(task);
             Ok(id)
         })
@@ -91,6 +92,25 @@ impl TaskStore for MemoryTaskStore {
             task.finished_at = Some(at_ms);
             Ok(())
         })
+    }
+
+    async fn reopen(&self, id: TaskId) -> Result<(), TaskError> {
+        self.with(|tasks| {
+            let task = find(tasks, id)?;
+            task.status = Status::Open;
+            task.finished_at = None;
+            Ok(())
+        })
+    }
+
+    async fn open(&self) -> Result<Vec<Task>, TaskError> {
+        Ok(self.with(|tasks| {
+            tasks
+                .iter()
+                .filter(|t| t.status == Status::Open)
+                .cloned()
+                .collect()
+        }))
     }
 
     async fn remove(&self, id: TaskId) -> Result<(), TaskError> {

@@ -129,10 +129,13 @@ const MIGRATIONS: &[&str] = &[
         held_back  INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account, server)
     ) WITHOUT ROWID;",
+    // 9: a task saved by voice while offline, to check its date (specs/27-voice-commands, R-22).
+    "ALTER TABLE task ADD COLUMN check_date INTEGER NOT NULL DEFAULT 0;",
 ];
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
-     source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at";
+     source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
+     check_date";
 
 /// The ids a snapshot needs: open tasks that belong to the day (?1), tasks finished since day
 /// start (?2), and the blockers of those.
@@ -270,6 +273,7 @@ struct RawTask {
     arrived_day: String,
     rolled: u32,
     finished_at: Option<i64>,
+    check_date: bool,
 }
 
 impl RawTask {
@@ -290,6 +294,7 @@ impl RawTask {
             arrived_day: row.get(12)?,
             rolled: row.get(13)?,
             finished_at: row.get(14)?,
+            check_date: row.get(15)?,
         })
     }
 
@@ -330,6 +335,7 @@ impl RawTask {
             rolled: self.rolled,
             finished_at: self.finished_at,
             blocked_by: Vec::new(),
+            check_date: self.check_date,
         })
     }
 }
@@ -349,8 +355,8 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     let (source, account, reference, url) = source_columns(&task.source);
     sql(tx.execute(
         "INSERT INTO task (title, notes, day, due_date, due_time, source, source_account,
-                           source_ref, source_url, created_at, arrived_day)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                           source_ref, source_url, created_at, arrived_day, check_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             task.title,
             task.notes,
@@ -363,6 +369,7 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
             url,
             task.created_at,
             date_text(task.arrived_day),
+            task.check_date,
         ],
     ))?;
     let id = tx.last_insert_rowid();
@@ -588,6 +595,44 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    fn reopen_now(&self, id: TaskId) -> Result<(), TaskError> {
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = 'open', finished_at = NULL WHERE id = ?1",
+            [id],
+        ))?;
+        if changed == 0 {
+            return Err(TaskError::NotFound(id));
+        }
+        Ok(())
+    }
+
+    fn open_now(&self) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"
+        )))?;
+        let raw: Vec<RawTask> = sql(sql(query.query_map([], RawTask::from_row))?.collect())?;
+        let mut tasks = raw
+            .into_iter()
+            .map(RawTask::into_task)
+            .collect::<Result<Vec<Task>, TaskError>>()?;
+        let mut links = sql(db.prepare(
+            "SELECT blocked, blocker FROM task_block
+             WHERE blocked IN (SELECT id FROM task WHERE status = 'open')
+             ORDER BY blocked, blocker",
+        ))?;
+        let pairs: Vec<(TaskId, TaskId)> =
+            sql(sql(links.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
+        let mut blocked_by: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+        for (blocked, blocker) in pairs {
+            blocked_by.entry(blocked).or_default().push(blocker);
+        }
+        for task in &mut tasks {
+            task.blocked_by = blocked_by.remove(&task.id).unwrap_or_default();
+        }
+        Ok(tasks)
+    }
+
     fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
@@ -752,6 +797,14 @@ impl TaskStore for SqliteTaskStore {
 
     async fn finish(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<(), TaskError> {
         self.finish_now(id, how, at_ms)
+    }
+
+    async fn reopen(&self, id: TaskId) -> Result<(), TaskError> {
+        self.reopen_now(id)
+    }
+
+    async fn open(&self) -> Result<Vec<Task>, TaskError> {
+        self.open_now()
     }
 
     async fn remove(&self, id: TaskId) -> Result<(), TaskError> {

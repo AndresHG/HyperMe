@@ -399,6 +399,7 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
                 blocked_by: Vec::new(),
                 created_at: closed_at,
                 arrived_day: local_day(now, zone),
+                check_date: false,
             };
             tasks
                 .upsert_mirror(task, closed.then_some(closed_at))
@@ -666,6 +667,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
                 blocked_by: Vec::new(),
                 created_at: at_ms,
                 arrived_day: local_day(now, zone),
+                check_date: false,
             };
             tasks
                 .upsert_mirror(task, (!thread.to_answer).then_some(at_ms))

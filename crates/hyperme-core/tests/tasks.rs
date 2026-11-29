@@ -442,6 +442,7 @@ async fn the_store_trait_carries_the_daily_flow() {
         blocked_by,
         created_at: 0,
         arrived_day: day(WED),
+        check_date: false,
     };
 
     let call = store

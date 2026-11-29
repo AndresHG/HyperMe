@@ -291,6 +291,7 @@ fn day_context_holds_titles_times_and_states_only() {
         rolled: 0,
         finished_at: None,
         blocked_by: Vec::new(),
+        check_date: false,
     };
     let tasks = vec![
         task(1, "Send the report", Status::Open, date!(2026 - 11 - 27)),
