@@ -116,11 +116,21 @@ impl From<OAuthError> for ConnectorError {
     }
 }
 
-/// One signed-in account: its refresh token in the keychain and its access token in memory.
+/// Where an account's access token comes from.
+enum Source {
+    /// A refresh token in the keychain, exchanged at the provider (Google).
+    Refresh(Arc<OAuthClient>),
+    /// The access token itself in the keychain: a device-flow or pasted token that does not
+    /// expire (#339). When the provider also gave a refresh token it is kept at
+    /// `<account>#refresh` and renewed with this client.
+    Stored(Option<Arc<OAuthClient>>),
+}
+
+/// One signed-in account: its token in the keychain and its access token in memory.
 /// Share one per account (an `Arc`) between that account's servers, so they share the token
 /// and its refresh lock.
 pub struct AccountAuth {
-    oauth: Arc<OAuthClient>,
+    source: Source,
     store: Arc<dyn SecretStore + Send + Sync>,
     account: String,
     /// The current access token. The lock is held across a refresh, which makes it the
@@ -144,11 +154,32 @@ impl AccountAuth {
         account: &str,
     ) -> Self {
         AccountAuth {
-            oauth,
+            source: Source::Refresh(oauth),
             store,
             account: account.to_owned(),
             token: Mutex::new(None),
         }
+    }
+
+    /// An account whose keychain item is the access token itself (#339). `refresh` renews it
+    /// from `<account>#refresh` when the provider gave a refresh token; without one, a token
+    /// the server refuses means a new sign-in.
+    pub fn stored(
+        store: Arc<dyn SecretStore + Send + Sync>,
+        account: &str,
+        refresh: Option<Arc<OAuthClient>>,
+    ) -> Self {
+        AccountAuth {
+            source: Source::Stored(refresh),
+            store,
+            account: account.to_owned(),
+            token: Mutex::new(None),
+        }
+    }
+
+    /// The keychain item of a stored account's refresh token.
+    pub fn refresh_item(account: &str) -> String {
+        format!("{account}#refresh")
     }
 
     /// Starts with the access token a sign-in just returned, saving a refresh.
@@ -166,10 +197,21 @@ impl AccountAuth {
     /// A token good for now, refreshed first if it has expired.
     pub async fn token(&self) -> Result<AccessToken, OAuthError> {
         let mut current = self.token.lock().await;
-        let token = self
-            .oauth
-            .fresh_token(&*self.store, &self.account, current.as_ref())
-            .await?;
+        let token = match &self.source {
+            Source::Refresh(oauth) => {
+                oauth
+                    .fresh_token(&*self.store, &self.account, current.as_ref())
+                    .await?
+            }
+            Source::Stored(_) => match current.as_ref() {
+                Some(token) if token.is_fresh() => token.clone(),
+                _ => AccessToken::lasting(
+                    self.store
+                        .get(&self.account)?
+                        .ok_or(OAuthError::NotSignedIn)?,
+                ),
+            },
+        };
         *current = Some(token.clone());
         Ok(token)
     }
@@ -184,7 +226,24 @@ impl AccountAuth {
         {
             return Ok(token.clone());
         }
-        let token = self.oauth.refresh(&*self.store, &self.account).await?;
+        let token = match &self.source {
+            Source::Refresh(oauth) => oauth.refresh(&*self.store, &self.account).await?,
+            Source::Stored(Some(oauth)) => {
+                let item = Self::refresh_item(&self.account);
+                let renewed = match oauth.refresh(&*self.store, &item).await {
+                    Ok(token) => token,
+                    // A provider that wants a secret for the refresh refuses the client alone:
+                    // only a new sign-in helps.
+                    Err(OAuthError::Provider { .. } | OAuthError::NotSignedIn) => {
+                        return Err(OAuthError::SignInAgain);
+                    }
+                    Err(other) => return Err(other),
+                };
+                self.store.set(&self.account, renewed.secret())?;
+                renewed
+            }
+            Source::Stored(None) => return Err(OAuthError::SignInAgain),
+        };
         *current = Some(token.clone());
         Ok(token)
     }

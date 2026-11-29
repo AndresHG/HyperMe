@@ -27,7 +27,8 @@ pub struct Feature {
 }
 
 /// The switches a connector offers: one per server with a label, then one per optional scope
-/// with a label. All start on; G-2 has drafts on in the wizard.
+/// with a label. All start on unless the preset says otherwise; G-2 has drafts on in the
+/// wizard, GitHub's private repositories start off (#339).
 pub fn features(connector: &Connector) -> Vec<Feature> {
     let mut features = Vec::new();
     for server in &connector.servers {
@@ -42,7 +43,7 @@ pub fn features(connector: &Connector) -> Vec<Feature> {
             features.push(Feature {
                 id: format!("{}.{feature}", server.id),
                 label: label.clone(),
-                on_by_default: true,
+                on_by_default: !server.off_by_default.contains(feature),
             });
         }
     }
@@ -108,6 +109,14 @@ pub fn consent_scopes(connector: &Connector, on: &[String]) -> Result<Vec<String
             }
         }
     }
+    // A wider scope asked for makes the narrower ones it covers redundant (#339).
+    let covered: Vec<String> = scopes
+        .iter()
+        .filter_map(|s| connector.scope_covers.get(s))
+        .flatten()
+        .cloned()
+        .collect();
+    scopes.retain(|s| !covered.contains(s));
     if let Some(bad) = scopes
         .iter()
         .find(|s| connector.forbidden_scopes.contains(s))

@@ -38,6 +38,9 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// a 401 refreshes then (slice 3).
 const DEFAULT_ACCESS_LIFE: Duration = Duration::from_secs(3600);
 
+/// How long a token that does not expire is used before it is read from the keychain again.
+const LASTING: Duration = Duration::from_secs(24 * 3600);
+
 /// How long one connection to the listener may take to send its request line.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -98,6 +101,8 @@ impl fmt::Debug for OAuthConfig {
 pub enum OAuthError {
     /// The browser did not come back before the timeout; the listener is closed.
     Timeout,
+    /// A device-flow code expired before the user approved it (#339).
+    CodeExpired,
     /// The provider sent an error to the redirect instead of a code, such as `access_denied`.
     Denied(String),
     /// The refresh token was refused (`invalid_grant`): the account needs a new sign-in, and
@@ -131,6 +136,9 @@ impl fmt::Display for OAuthError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OAuthError::Timeout => write!(f, "sign-in timed out waiting for the browser"),
+            OAuthError::CodeExpired => {
+                write!(f, "the code expired before it was approved; sign in again")
+            }
             OAuthError::Denied(error) => write!(f, "sign-in was not allowed: {error}"),
             OAuthError::SignInAgain => write!(f, "the account needs a new sign-in"),
             OAuthError::NotSignedIn => write!(f, "the account is not signed in"),
@@ -211,6 +219,12 @@ impl AccessToken {
     /// The bearer token, for the `Authorization` header.
     pub fn secret(&self) -> &str {
         &self.secret
+    }
+
+    /// A token that does not expire, such as a GitHub token with "Expire user access tokens"
+    /// off or a pasted one: used until a server refuses it (#339).
+    pub(crate) fn lasting(secret: String) -> Self {
+        AccessToken::new(secret, LASTING)
     }
 
     fn new(secret: String, life: Duration) -> Self {
@@ -418,7 +432,7 @@ async fn read_target(stream: &mut TcpStream) -> Option<String> {
 
 /// An OAuth error code as the provider sent it, kept to the characters such codes use, so a
 /// crafted redirect cannot put arbitrary text in a message.
-fn oauth_code(raw: &str) -> String {
+pub(crate) fn oauth_code(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .take(64)
@@ -426,7 +440,7 @@ fn oauth_code(raw: &str) -> String {
 }
 
 /// `application/x-www-form-urlencoded` for a token or revoke request body.
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     let mut url = Url::parse("http://localhost/").expect("a constant URL");
     url.query_pairs_mut().extend_pairs(pairs);
     url.query().unwrap_or_default().to_owned()
@@ -663,6 +677,13 @@ impl OAuthClient {
         }
         let json: Value = serde_json::from_str(&body)
             .map_err(|_| OAuthError::Network("the token response is not JSON".to_owned()))?;
+        // GitHub answers token errors with 200 and an `error` field.
+        if let Some(error) = json["error"].as_str() {
+            return Err(OAuthError::Provider {
+                status: status.as_u16(),
+                error: oauth_code(error),
+            });
+        }
         let secret = json["access_token"]
             .as_str()
             .filter(|token| !token.is_empty())

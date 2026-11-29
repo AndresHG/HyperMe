@@ -127,7 +127,7 @@ fn a_preset_file_in_the_folder_adds_a_connector() {
         .iter()
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(ids, ["google", "test"]);
+    assert_eq!(ids, ["google", "github", "test"]);
     let test = registry.get("test").unwrap();
     assert!(!test.builtin);
     assert_eq!(
@@ -261,7 +261,7 @@ fn custom_servers_come_from_the_config() {
         .iter()
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(ids, ["google", "wiki", "files", "tracker"]);
+    assert_eq!(ids, ["google", "github", "wiki", "files", "tracker"]);
 
     let wiki = registry.get("wiki").unwrap();
     assert_eq!(wiki.auth, Auth::Bearer);
