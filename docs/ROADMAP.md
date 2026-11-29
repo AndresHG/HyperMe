@@ -35,7 +35,7 @@ daily use of the app itself, the personal dictionary in the app, and a release o
 | **3. Smart routing and actions** | One key for everything you say | The same key routes to dictation, a question or an action; command mode sends the transcript to a tool-calling model (how others do it: [voice commands research](research/2026-11-27-voice-commands.md)); one MCP client (`rmcp`); the first tracker connector; "speak, preview card, Enter" in under a second; short spoken questions answered in a card; voice edits of selected text; "Continue with ChatGPT" as an answers provider; HyperMe as an MCP server (phase 3 or 4) ([research](research/2026-11-26-competitors-and-plan-sign-in.md)); the to-do list from phase 4 ships with this phase in 0.2 ([RELEASES.md](RELEASES.md)) | Owner uses commands every day for two weeks. Covers items 1 and 2 of "what nobody ships" ([RESEARCH.md](RESEARCH.md) section 1.2) |
 | **4. Daily tasks and email** | The copilot for the workday | Ships as email only in 0.3; the task list, calendar, morning card and nudges ship in 0.2 with phase 3 ([RELEASES.md](RELEASES.md)). Calendar connector, Google first; HyperMe's own task list with voice capture ("Hyper, remind me to …") and tasks blocked by other tasks; a morning card and "meeting now" nudges ([draft spec](../specs/92-daily-tasks/spec.md)); new items pulled into the task list from calendar, mail and tracker; scheduled jobs, each with a tool allowlist; email triage and replies, draft-only | Owner relies on it for a week of daily planning and mail drafts |
 | **5. Meetings** | Meetings become tasks | Note-taker with live gray transcript and batch cleanup to white ([#20](https://github.com/AndresHG/hyperme/issues/20)), local-first: see [meetings on device](#meetings-on-device) below; proposed tickets with owner and quote; a "Transcribe?" card when a call is detected; one Meetings page for transcripts with or without a calendar event | Tickets from a real meeting accepted with few edits |
-| **Later** | | After 1.0 (owner, 27 November 2026): memory, "Hyper, remember …", approved facts in a Markdown folder ([PRD](PRD.md) 7.5), and contexts (tags) in two levels, such as Customers > Amazon, each a file in that folder, on tasks and meetings too ([notes, memory and contexts](#notes-memory-and-contexts)); memory grows: proposed facts, a graph view; people and names, so Hyper knows who a spoken name or "my brother" means and links tasks to them ([people and names](#people-and-names-later), owner, 29 November 2026); evaluate again, with an interview of the owner first, an embeddings index and an AI knowledge graph (owner, 27 November 2026; see [notes, memory and contexts](#notes-memory-and-contexts)); a direct link from a fact or to-do to a meeting, only if contexts prove not enough; handing a task to Claude Code or Codex by voice, nothing more (owner, 26 November 2026), not urgent and after the first-wave commands (tasks, reminders, email drafts), with no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)); spoken answers; local speech models for dictation; Linux and Windows, including a local meeting option there in place of Apple's recognizer (for example Whisper through whisper.cpp or sherpa-onnx, both behind the speech trait); opt-in telemetry, off by default, revisited after the first release with real issues in hand: crash reports (Sentry's free plan or a self-hosted equivalent) and an anonymous weekly summary of versions, latencies and error counts, each shown in full before it is sent and kept in a log the user can read ([research](research/2026-11-27-telemetry-and-tracing.md) section 5.2) | |
+| **Later** | | After 1.0 (owner, 27 November 2026): memory, "Hyper, remember …", approved facts in a Markdown folder ([PRD](PRD.md) 7.5), and contexts (tags) in two levels, such as Customers > Amazon, each a file in that folder, on tasks and meetings too ([notes, memory and contexts](#notes-memory-and-contexts)); memory grows: proposed facts, a graph view; people and names, so Hyper knows who a spoken name or "my sister" means and links tasks to them ([people and names](#people-and-names-later), owner, 29 November 2026); evaluate again, with an interview of the owner first, an embeddings index and an AI knowledge graph (owner, 27 November 2026; see [notes, memory and contexts](#notes-memory-and-contexts)); a direct link from a fact or to-do to a meeting, only if contexts prove not enough; handing a task to Claude Code or Codex by voice, nothing more (owner, 26 November 2026), not urgent and after the first-wave commands (tasks, reminders, email drafts), with no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)); spoken answers; local speech models for dictation; Linux and Windows, including a local meeting option there in place of Apple's recognizer (for example Whisper through whisper.cpp or sherpa-onnx, both behind the speech trait); opt-in telemetry, off by default, revisited after the first release with real issues in hand: crash reports (Sentry's free plan or a self-hosted equivalent) and an anonymous weekly summary of versions, latencies and error counts, each shown in full before it is sent and kept in a log the user can read ([research](research/2026-11-27-telemetry-and-tracing.md) section 5.2) | |
 
 ## Meetings on device
 
@@ -89,21 +89,37 @@ the best approach. Not chosen: free-depth tags, which Tana itself calls experime
 Asked by the owner on 29 November 2026, during the 0.2 task commands; not for 0.2 to 0.4.
 Hyper should know who a spoken name means, as part of the memory work above:
 
-- **One person, several names and roles.** "My brother", his first name and "my business partner"
-  can be the same person; "my father" and a nickname too. A person is a context with aliases and
+- **One person, several names and roles.** "My sister", her first name and "my landlord"
+  can be the same person; "my manager" and a nickname too. A person is a context with aliases and
   with relations to the user (family, work), so any of them resolves to the same entry.
 - **The right one of two.** When two people share a first name, Hyper picks by what is being said
   (the project, the meeting, the app in front) and asks when it cannot tell.
-- **Tasks know their people.** "Remind me to call my brother" links the task to that person, so
-  "what do I owe him?" and a person's page can list tasks, facts and meetings together.
+- **Tasks know their people.** "Remind me to call my sister" links the task to that person, so
+  "what do I owe her?" and a person's page can list tasks, facts and meetings together.
 - **Learned with approval.** A new person or relation is proposed and approved like any other
   fact; nothing about people is stored outside the memory folder on the user's Mac.
 
-Open, for the interview before the memory spec ([PRD](PRD.md) Q-16): how relations are written
-in the Markdown files, how Hyper learns them without asking too often, and whether dictation
-itself uses them (spelling a name right) or only commands do. Tracked in issue
-[#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task commands in 0.2 match a
-name to tasks by their text only.
+Researched on 29 November 2026: [people, companies and the graph](research/2026-11-29-entities-and-graph.md).
+Its recommendations, none decided yet:
+
+- The graph is the memory folder: one file per person, company or context, with a stable id and a
+  type, links between files and the SQLite index. No graph database and no model that extracts
+  entities from everything said.
+- Three kinds of thing: person, organisation, and context for everything else.
+- Contexts stay, with one change proposed to N-3: folders by kind and groups as a label, so one
+  person can be in two groups (question E-2).
+- A spoken name resolves on the Mac with no model call: a clear match links and shows a chip, a
+  tie asks, no match stays text. Two people are never merged without a yes.
+- On screen: first a chip on the task that filters the list, then the card, then the graph.
+
+Where this differs from the bullets above (a person is a kind of its own beside contexts; links
+from tasks to people live with the task list in SQLite, as tasks do), the research proposes a
+change and the owner has not decided it.
+
+The research lists the few things 0.2 to 0.4 should do or avoid so this is not blocked (its
+section 8), and the questions for the interview before the memory spec (E-1 to E-9; [PRD](PRD.md)
+Q-16). Tracked in issue [#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task
+commands in 0.2 match a name to tasks by their text only.
 
 ## How this differs from the earlier plan
 
