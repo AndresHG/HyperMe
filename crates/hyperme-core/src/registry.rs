@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use crate::config::looks_like_secret;
 
 /// The presets that ship with HyperMe, as (file name, text).
-const BUILT_IN: &[(&str, &str)] = &[("google.toml", include_str!("../presets/google.toml"))];
+const BUILT_IN: &[(&str, &str)] = &[
+    ("google.toml", include_str!("../presets/google.toml")),
+    ("github.toml", include_str!("../presets/github.toml")),
+];
 
 /// Why a preset or a custom server was refused. Names the file or entry and the reason; never
 /// carries a secret's value.
@@ -160,6 +163,8 @@ pub struct Server {
     pub label: Option<String>,
     /// The switch for each optional scope, by feature.
     pub optional_labels: BTreeMap<String, String>,
+    /// Optional features whose switch starts off, such as GitHub's private repositories.
+    pub off_by_default: Vec<String>,
     /// The provider's daily quota for this server, in units (R-20).
     pub daily_units: Option<u32>,
     /// What each tool costs in units; a tool not named costs 1.
@@ -190,10 +195,32 @@ pub struct OAuthEndpoints {
     pub client_id: Option<String>,
 }
 
+/// A connector that signs in with the OAuth device flow (RFC 8628) of an app HyperMe
+/// registered: a public client ID and no client secret (#339).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceEndpoints {
+    /// Where HyperMe asks for a device code.
+    pub device_url: String,
+    /// Where HyperMe polls for the token.
+    pub token_url: String,
+    /// The app's public client ID.
+    pub client_id: String,
+    /// The only page HyperMe opens for the user's code: an answer naming another is refused,
+    /// since `open` would take any scheme or app (coordinator's review of PR 342).
+    pub verification_page: String,
+    /// Where the user makes a token to paste instead.
+    pub token_page: String,
+    /// Where the user takes access back; HyperMe cannot revoke without a client secret.
+    pub applications_page: String,
+}
+
 /// How a connector signs in. Tokens and client secrets live in the keychain, never here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Auth {
     OAuth(OAuthEndpoints),
+    /// The device flow, or a token the user pasted instead (#339).
+    Device(DeviceEndpoints),
     /// A bearer token the user pasted, kept in the keychain.
     Bearer,
     None,
@@ -206,6 +233,8 @@ pub struct Connector {
     pub name: String,
     /// Shipped with HyperMe rather than added by the user.
     pub builtin: bool,
+    /// Offered only with the 0.2 preview switch on (docs/plans/2026-11-29-v0-2.md).
+    pub preview: bool,
     /// False until the tool names were checked against the live servers.
     pub tools_verified: bool,
     pub auth: Auth,
@@ -216,6 +245,8 @@ pub struct Connector {
     pub pulls: Vec<Pull>,
     /// Scopes this connector never asks for, whatever is switched on (R-14).
     pub forbidden_scopes: Vec<String>,
+    /// Scopes that include others: when both are asked for, only the wider one is sent.
+    pub scope_covers: BTreeMap<String, Vec<String>>,
     pub setup: Option<Setup>,
     /// Tool patterns that never run, whatever the user switches (Google: anything that sends
     /// mail, since email is draft-only).
@@ -238,6 +269,15 @@ pub struct Action {
     /// The arguments shown, in order, each with its label: `[["to", "To"], ...]`.
     #[serde(default)]
     pub fields: Vec<[String; 2]>,
+    /// This tool creates a ticket: the built-in `create_ticket` command calls it (spec 27
+    /// slice 7).
+    #[serde(default)]
+    pub ticket: bool,
+    /// The server the tool is on, when the connector has more than one.
+    pub server: Option<String>,
+    /// Arguments always sent, whatever the user said, such as `method = "create"`.
+    #[serde(default)]
+    pub fixed: BTreeMap<String, String>,
 }
 
 impl Connector {
@@ -304,6 +344,11 @@ struct PresetFile {
     kind: Kind,
     #[serde(default)]
     tools_verified: bool,
+    #[serde(default)]
+    preview: bool,
+    #[serde(default)]
+    scope_covers: BTreeMap<String, Vec<String>>,
+    device: Option<DeviceEndpoints>,
     auth_url: Option<String>,
     token_url: Option<String>,
     revoke_url: Option<String>,
@@ -330,6 +375,8 @@ enum Kind {
     OauthMcp,
     /// Remote MCP servers with no sign-in.
     Mcp,
+    /// Remote MCP servers signed in with the device flow, or a pasted token (#339).
+    DeviceMcp,
 }
 
 #[derive(Deserialize)]
@@ -344,6 +391,8 @@ struct ServerFile {
     label: Option<String>,
     #[serde(default)]
     optional_labels: BTreeMap<String, String>,
+    #[serde(default)]
+    off_by_default: Vec<String>,
     daily_units: Option<u32>,
     #[serde(default)]
     units: BTreeMap<String, u32>,
@@ -445,6 +494,7 @@ impl CustomServer {
             id: self.id.clone(),
             name: self.name.clone(),
             builtin: false,
+            preview: false,
             tools_verified: false,
             auth,
             servers: vec![Server {
@@ -454,6 +504,7 @@ impl CustomServer {
                 optional_scopes: BTreeMap::new(),
                 label: None,
                 optional_labels: BTreeMap::new(),
+                off_by_default: Vec::new(),
                 daily_units: None,
                 units: BTreeMap::new(),
             }],
@@ -461,6 +512,7 @@ impl CustomServer {
             user_tools: ToolLists::default(),
             pulls: Vec::new(),
             forbidden_scopes: Vec::new(),
+            scope_covers: BTreeMap::new(),
             setup: None,
             forbidden_tools: Vec::new(),
             actions: Vec::new(),
@@ -570,7 +622,29 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             })
         }
         Kind::Mcp => Auth::None,
+        Kind::DeviceMcp => {
+            let device = file
+                .device
+                .clone()
+                .ok_or_else(|| fail("a device-mcp preset needs a [device] table".to_owned()))?;
+            for (name, url) in [
+                ("device_url", &device.device_url),
+                ("token_url", &device.token_url),
+                ("verification_page", &device.verification_page),
+                ("token_page", &device.token_page),
+                ("applications_page", &device.applications_page),
+            ] {
+                check_url(url).map_err(|e| fail(format!("device.{name} {e}")))?;
+            }
+            if device.client_id.trim().is_empty() {
+                return Err(fail("device.client_id is empty".to_owned()));
+            }
+            Auth::Device(device)
+        }
     };
+    if file.device.is_some() && !matches!(file.kind, Kind::DeviceMcp) {
+        return Err(fail("[device] is only for a device-mcp preset".to_owned()));
+    }
     if file.servers.is_empty() {
         return Err(fail("a preset needs at least one server".to_owned()));
     }
@@ -601,6 +675,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             optional_scopes: server.optional_scopes,
             label: server.label,
             optional_labels: server.optional_labels,
+            off_by_default: server.off_by_default,
             daily_units: server.daily_units,
             units: server.units,
         });
@@ -642,6 +717,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         id: file.id,
         name: file.name,
         builtin,
+        preview: file.preview,
         tools_verified: file.tools_verified,
         auth,
         servers,
@@ -649,6 +725,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         user_tools: ToolLists::default(),
         pulls: file.pull,
         forbidden_scopes: file.forbidden_scopes,
+        scope_covers: file.scope_covers,
         setup: file.setup,
         forbidden_tools: file.forbidden_tools,
         actions: file.actions,

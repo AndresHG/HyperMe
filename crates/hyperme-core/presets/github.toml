@@ -1,0 +1,56 @@
+# The GitHub connector: GitHub's official remote MCP server, signed in with "Sign in with GitHub"
+# through the device flow of the HyperMe OAuth app, or with a token the user pastes (#339;
+# docs/research/2026-11-29-trackers.md, D-1). A preset is data: changing a tool or a scope here
+# needs no Rust change.
+#
+# Checked live on 29 November 2026: the device flow with this client ID gives a token with only
+# the scope asked for, no refresh token and no expiry ("Expire user access tokens" is off), and
+# the server below accepts it. Tool names come from that server's tools/list on /x/issues.
+
+id = "github"
+name = "GitHub"
+kind = "device-mcp"
+tools_verified = true
+# Behind the 0.2 preview switch (docs/plans/2026-11-29-v0-2.md).
+preview = true
+# `repo` includes `public_repo`: when both are switched on, only `repo` is asked for.
+scope_covers = { repo = ["public_repo"] }
+
+# The HyperMe OAuth app, registered by the owner on 29 November 2026. Its client ID is public;
+# it has no client secret, and none may be used.
+[device]
+device_url = "https://github.com/login/device/code"
+token_url = "https://github.com/login/oauth/access_token"
+client_id = "Ov23liCnJwlgheltlfKs"
+verification_page = "https://github.com/login/device"
+# Where a pasted fine-grained token is made, and where the user takes access back: without a
+# client secret HyperMe cannot revoke a token itself.
+token_page = "https://github.com/settings/personal-access-tokens/new"
+applications_page = "https://github.com/settings/applications"
+
+[[servers]]
+id = "issues"
+label = "Issues in your public repositories"
+url = "https://api.githubcopilot.com/mcp/x/issues"
+scopes = ["public_repo"]
+optional_scopes = { private = ["repo"] }
+optional_labels = { private = "Private repositories too: GitHub then lets HyperMe reach every private repository your account can see, not only chosen ones" }
+off_by_default = ["private"]
+
+# "Hyper, create a ticket for this in GitHub" (spec 27 slice 7): the built-in create_ticket
+# command calls issue_write with method "create", the repository from Settings (or said aloud)
+# as owner and repo, and nobody assigned (D-4). The card shows these before ↵.
+[[actions]]
+tool = "issue_write"
+server = "issues"
+ticket = true
+title = "New issue"
+enter = "Create issue"
+fixed = { method = "create" }
+fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
+
+# Defaults; the user changes them per tool in Settings. A tool no list names is "ask".
+[tools]
+read = ["issue_read", "list_issues", "search_issues", "get_label", "list_issue_types",
+        "list_issue_fields"]
+ask = ["issue_write", "add_issue_comment", "sub_issue_write", "update_issue_comment"]

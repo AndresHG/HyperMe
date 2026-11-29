@@ -10,6 +10,7 @@
   import ConnectDialog from './ConnectDialog.svelte';
   import ConnectorPage from './ConnectorPage.svelte';
   import ConnectorRows from './ConnectorRows.svelte';
+  import DeviceDialog from './DeviceDialog.svelte';
 
   let { on }: { on: boolean } = $props();
   const s = useSettings();
@@ -105,7 +106,11 @@
     <p><button onclick={() => (mode = 'list')}>Cancel</button></p>
   </div>
   {#if view === 'oauth' && connecting}
-    <ConnectDialog {...connecting} onclose={() => s.go('connectors')} />
+    {#if data?.sheets.find((x) => x.connector === connecting?.connector)?.device}
+      <DeviceDialog {...connecting} onclose={() => s.go('connectors')} />
+    {:else}
+      <ConnectDialog {...connecting} onclose={() => s.go('connectors')} />
+    {/if}
   {/if}
   {#if view === 'page' && page}
     <ConnectorPage {page} onsignin={() => connect(page.id.split(':')[0] ?? page.id, page.label, page.features)} />

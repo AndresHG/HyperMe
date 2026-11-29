@@ -105,17 +105,18 @@ fn remote_server(
     store: &Arc<SqliteTaskStore>,
 ) -> Result<Option<hyperme_providers::mcp::RemoteServer>, String> {
     use hyperme_platform::keychain::KeychainStore;
-    use hyperme_providers::mcp::{AccountAuth, RemoteServer};
+    use hyperme_providers::mcp::RemoteServer;
     let hyperme_core::registry::Transport::Http(url) = &server.transport else {
         return Ok(None);
     };
     let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> = Arc::new(
         KeychainStore::with_service(crate::connectors::KEYCHAIN_SERVICE),
     );
-    let oauth = Arc::new(
-        hyperme_providers::setup::oauth_client(connector, &*keychain).map_err(|e| e.to_string())?,
+    // OAuth (Google) refreshes; a device-flow or pasted token (GitHub) is used as it is (#339).
+    let auth = Arc::new(
+        hyperme_providers::setup::account_auth(connector, keychain, account)
+            .map_err(|e| e.to_string())?,
     );
-    let auth = Arc::new(AccountAuth::new(oauth, keychain, account));
     Ok(Some(
         RemoteServer::new(
             &server.id,
