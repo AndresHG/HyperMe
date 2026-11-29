@@ -670,13 +670,77 @@ pub fn connectors_open_url(app: AppHandle, connector: String, which: String) -> 
         .map_err(|e| e.to_string())
 }
 
-/// Opens a `hyperme://settings/...` link, such as an expired account's alert or a Setup check
-/// row (UX rule 5, R-6). Anything else is refused.
+/// Where a `hyperme://` link goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A Home target such as `today` (`hyperme://home/today`, the nudge cards' link).
+    Home(String),
+    /// A Settings section and row, as a hash (`hyperme://settings/connectors/google:work`).
+    Settings(String),
+}
+
+/// Reads a `hyperme://settings/...` or `hyperme://home/<target>` link; anything else is `None`.
+pub fn link_target(url: &str) -> Option<LinkTarget> {
+    let url = url.strip_suffix('/').unwrap_or(url);
+    if let Some(target) = url.strip_prefix("hyperme://home/") {
+        let ok = !target.is_empty()
+            && target
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        return ok.then(|| LinkTarget::Home(target.to_owned()));
+    }
+    cs::parse_link(url).map(|link| LinkTarget::Settings(link.hash()))
+}
+
+/// The Home targets 0.1 has: its sections. Any other Home target belongs to 0.2.
+const V0_1_HOME_TARGETS: [&str; 3] = ["home", "history", "dictionary"];
+
+/// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): with the switch off, a link to a
+/// 0.2-only Home target such as Today opens plain Home, as 0.1 would.
+pub fn gate_v0_2(target: Option<LinkTarget>, v0_2: bool) -> Option<LinkTarget> {
+    match target {
+        Some(LinkTarget::Home(t)) if !v0_2 && !V0_1_HOME_TARGETS.contains(&t.as_str()) => {
+            Some(LinkTarget::Home("home".into()))
+        }
+        other => other,
+    }
+}
+
+/// Opens a `hyperme://` link: an expired account's alert, a Setup check row (UX rule 5, R-6),
+/// or a link from outside the app through the URL scheme (#140). Anything else is refused.
 pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
-    let link =
-        cs::parse_link(url).ok_or_else(|| format!("{url} is not a HyperMe settings link"))?;
-    crate::settings::open(app, &link.hash());
+    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
+    match gate_v0_2(link_target(url), v0_2).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
+        LinkTarget::Home(target) => crate::home::open(app, &target),
+        LinkTarget::Settings(hash) => crate::settings::open(app, &hash),
+    }
     Ok(())
+}
+
+/// `hyperme://` links from outside the app that arrived before setup ran (#140). macOS may hand
+/// over a launch link before `applicationDidFinishLaunching`, and Tauri runs setup only then
+/// (`RunEvent::Ready`), so those links wait and open once setup is done.
+#[derive(Debug, Default)]
+pub struct PendingLinks {
+    ready: bool,
+    waiting: Vec<String>,
+}
+
+impl PendingLinks {
+    /// Links macOS handed over: the ones to open now, none before setup.
+    pub fn opened(&mut self, urls: Vec<String>) -> Vec<String> {
+        if self.ready {
+            return urls;
+        }
+        self.waiting.extend(urls);
+        Vec::new()
+    }
+
+    /// Setup is done: the links that waited, in order.
+    pub fn ready(&mut self) -> Vec<String> {
+        self.ready = true;
+        std::mem::take(&mut self.waiting)
+    }
 }
 
 #[tauri::command]
@@ -688,6 +752,87 @@ pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #140: a link from outside the app (a notification, a browser, `open hyperme://...`)
+    /// goes to the same place as inside it: settings links to their Settings row, home links to
+    /// their Home target.
+    #[test]
+    fn outside_links_go_to_settings_or_home() {
+        assert_eq!(
+            link_target("hyperme://settings/connectors/google:work"),
+            Some(LinkTarget::Settings("connectors/google:work".into()))
+        );
+        assert_eq!(
+            link_target(crate::tasks::TODAY_LINK),
+            Some(LinkTarget::Home("today".into()))
+        );
+        // A trailing slash, as some apps add to a URL, changes nothing.
+        assert_eq!(
+            link_target("hyperme://home/today/"),
+            Some(LinkTarget::Home("today".into()))
+        );
+    }
+
+    /// #140: macOS may hand over a launch link before Tauri has run setup (tao sends
+    /// `application:openURLs:` as it comes, and setup runs on `Ready`). Links wait until then,
+    /// in order, and open at once afterwards.
+    #[test]
+    fn links_before_setup_wait_for_it() {
+        let mut links = PendingLinks::default();
+        assert!(links.opened(vec!["hyperme://home/today".into()]).is_empty());
+        assert!(
+            links
+                .opened(vec!["hyperme://settings/general".into()])
+                .is_empty()
+        );
+        assert_eq!(
+            links.ready(),
+            ["hyperme://home/today", "hyperme://settings/general"]
+        );
+        assert!(links.ready().is_empty(), "each link opens once");
+        assert_eq!(
+            links.opened(vec!["hyperme://home/history".into()]),
+            ["hyperme://home/history"]
+        );
+    }
+
+    /// #140 and the 0.2 plan: with the 0.2 preview off, a link to a 0.2-only Home target such as
+    /// Today opens plain Home; 0.1 sections and settings links are unchanged. With it on, the
+    /// target stands.
+    #[test]
+    fn links_to_v0_2_targets_open_plain_home_with_the_preview_off() {
+        let today = link_target(crate::tasks::TODAY_LINK);
+        assert_eq!(
+            gate_v0_2(today.clone(), false),
+            Some(LinkTarget::Home("home".into()))
+        );
+        assert_eq!(gate_v0_2(today.clone(), true), today);
+        for kept in [
+            "hyperme://home/history",
+            "hyperme://home/dictionary",
+            "hyperme://home/home",
+            "hyperme://settings/connectors/google:work",
+        ] {
+            let target = link_target(kept);
+            assert_eq!(gate_v0_2(target.clone(), false), target, "{kept}");
+        }
+        assert_eq!(gate_v0_2(None, false), None);
+    }
+
+    /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.
+    #[test]
+    fn other_links_are_refused() {
+        for url in [
+            "https://example.com",
+            "hyperme://",
+            "hyperme://home/",
+            "hyperme://home/to day",
+            "hyperme://elsewhere/today",
+            "hyperme://settings/",
+        ] {
+            assert_eq!(link_target(url), None, "{url}");
+        }
+    }
     use hyperme_core::config::DEFAULT_CONFIG;
     use hyperme_core::secrets::MemorySecretStore;
 

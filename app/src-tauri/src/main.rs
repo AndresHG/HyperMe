@@ -137,7 +137,7 @@ fn main() {
             });
         })
         .invoke_handler(specta.invoke_handler());
-    builder
+    let app = builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             specta.mount_events(app);
@@ -200,21 +200,42 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("HyperMe could not start")
-        .run(|_app, _event| {
-            // Opening HyperMe while it runs (`open`, a double-click in Finder) brings up the
-            // walkthrough until it is done, then Home (spec 98, R-1), so a menu-bar app with no
-            // window is never invisible.
-            #[cfg(target_os = "macos")]
-            match _event {
-                tauri::RunEvent::Reopen { .. } => walkthrough::reopen(_app),
-                // The walkthrough opens during setup, before launch has finished; once it has,
-                // bring it to the front explicitly, as the app no longer activates itself (#130).
-                tauri::RunEvent::Ready => walkthrough::bring_to_front(_app),
-                tauri::RunEvent::Exit => runtime::flush_exports(),
-                _ => {}
+        .expect("HyperMe could not start");
+    // `hyperme://` links from outside the app that come before setup has run (#140).
+    #[cfg(target_os = "macos")]
+    let mut links = connectors::PendingLinks::default();
+    #[cfg(target_os = "macos")]
+    let open_links = |app: &AppHandle, urls: Vec<String>| {
+        for url in urls {
+            if let Err(e) = connectors::open_link(app, &url) {
+                tracing::warn!("{e}");
             }
-        });
+        }
+    };
+    app.run(move |_app, _event| {
+        // Opening HyperMe while it runs (`open`, a double-click in Finder) brings up the
+        // walkthrough until it is done, then Home (spec 98, R-1), so a menu-bar app with no
+        // window is never invisible.
+        #[cfg(target_os = "macos")]
+        match _event {
+            tauri::RunEvent::Reopen { .. } => walkthrough::reopen(_app),
+            // The walkthrough opens during setup, before launch has finished; once it has,
+            // bring it to the front explicitly, as the app no longer activates itself (#130).
+            tauri::RunEvent::Ready => {
+                walkthrough::bring_to_front(_app);
+                open_links(_app, links.ready());
+            }
+            tauri::RunEvent::Exit => runtime::flush_exports(),
+            // `hyperme://` links from outside the app: a notification, a browser, `open`
+            // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);
+            // macOS hands the links over at launch, maybe before setup, and while running.
+            tauri::RunEvent::Opened { urls } => {
+                let urls = urls.into_iter().map(String::from).collect();
+                open_links(_app, links.opened(urls));
+            }
+            _ => {}
+        }
+    });
 }
 
 /// The menu items whose text or state changes while the app runs.

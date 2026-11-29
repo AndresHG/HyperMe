@@ -105,9 +105,9 @@ mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 if [ -n "$identity" ]; then
-  scripts/bundle-macos.sh --dest "$stage" --identity "$identity"
+  scripts/bundle-macos.sh --dest "$stage" --identity "$identity" --register-scheme
 else
-  scripts/bundle-macos.sh --dest "$stage"
+  scripts/bundle-macos.sh --dest "$stage" --register-scheme
 fi
 app="$stage/HyperMe.app"
 
