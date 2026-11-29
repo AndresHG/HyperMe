@@ -4,13 +4,20 @@
   // until midnight for a local action, Open for an outside one; a details sheet with what Hyper
   // understood, the steps in plain words (the raw call behind Show details) and the timing.
   import { onMount } from 'svelte';
-  import { commands, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
+  import { commands, on, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
   import { Button, Segmented, Sheet } from '../lib/ui';
   import { dayLabel, timeFormat } from './format';
   import Icon from './Icon.svelte';
 
   let { info }: { info: HomeInfo | null } = $props();
   const PAGE = 50;
+  const STAGE_NAMES: Record<string, string> = {
+    speech: 'Speech',
+    dictionary: 'Dictionary',
+    router: 'Keywords',
+    classifier: 'Classifier',
+    fields: 'Tool call',
+  };
   const OUTCOME: Record<string, string> = {
     done: 'Done',
     confirmed: 'Confirmed',
@@ -116,7 +123,14 @@
 
   onMount(() => {
     load();
-    return () => clearTimeout(searchTimer);
+    // A command ended (#284): its row arrives without resetting the page.
+    const stop = on('home://refresh', (target) => {
+      if (target === 'commands') load();
+    });
+    return () => {
+      clearTimeout(searchTimer);
+      stop.then((unlisten) => unlisten());
+    };
   });
 </script>
 
@@ -200,7 +214,7 @@
       {#if trace}
         <h2>Timing</h2>
         {#each trace.bars as b (b.stage)}
-          <div class="bar"><span>{b.stage}</span><i style="width: {Math.min(100, (b.duration_ms ?? 0) / 20)}%"></i><em>{Math.round(b.duration_ms ?? 0)} ms</em></div>
+          <div class="bar"><span>{STAGE_NAMES[b.stage] ?? b.stage}</span><i style="width: {Math.min(100, (b.duration_ms ?? 0) / 20)}%"></i><em>{Math.round(b.duration_ms ?? 0)} ms</em></div>
         {/each}
       {/if}
       <div class="buttons">

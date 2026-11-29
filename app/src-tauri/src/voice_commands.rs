@@ -175,8 +175,10 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if crate::runtime::with_history_mut(&app, |h| h.log_command(row)).is_ok() {
-            crate::home::refresh(&app, "commands");
+        match crate::runtime::with_history_mut(&app, |h| h.log_command(row)) {
+            Ok(_) => crate::home::refresh(&app, "commands"),
+            // The message only: it never holds the words.
+            Err(why) => tracing::warn!("command log: {why}"),
         }
     });
 }
@@ -279,13 +281,51 @@ fn unkept(said: Option<&Said>) -> Option<Said> {
 /// How long the done card offers ⌘Z (spec 92, T-3).
 pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
+/// A command being worked out: if the engine drops it before it is decided (Esc on the pill,
+/// or the engine's backstop), it still ends, dropped, in one command log row (review of PR
+/// 365). Disarmed once the command has ended or gone on another way.
+struct Pending {
+    said: Said,
+    on_drop: Option<OnDrop>,
+}
+
+/// What a dropped command does with what was said: ends it, dropped.
+type OnDrop = Box<dyn FnOnce(&Said) + Send>;
+
+impl Pending {
+    fn new(said: Said, on_drop: impl FnOnce(&Said) + Send + 'static) -> Pending {
+        Pending {
+            said,
+            on_drop: Some(Box::new(on_drop)),
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.on_drop = None;
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(on_drop) = self.on_drop.take() {
+            on_drop(&self.said);
+        }
+    }
+}
+
 async fn run(app: AppHandle, command: Command) -> Ran {
-    let mut said = Said::of(&command);
-    match work_out(&app, &command, &mut said).await {
+    let dropped_app = app.clone();
+    let mut pending = Pending::new(Said::of(&command), move |said| {
+        ended(&dropped_app, End::Dropped, said, None);
+    });
+    let result = work_out(&app, &command, &mut pending.said).await;
+    pending.disarm();
+    let said = &pending.said;
+    match result {
         Ok(Some((step, card))) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
-                ended(&app, End::Failed, &said, None);
+                ended(&app, End::Failed, said, None);
             }
             crate::runtime::set_command(&app, step, card);
             Ran::Taken
@@ -298,7 +338,7 @@ async fn run(app: AppHandle, command: Command) -> Ran {
             } else {
                 End::Failed
             };
-            ended(&app, end, &said, None);
+            ended(&app, end, said, None);
             Ran::Failed(message)
         }
     }
@@ -316,6 +356,8 @@ pub async fn retry(app: &AppHandle, words: String) -> Result<(), String> {
         selection: None,
     };
     let mut said = Said::of(&command);
+    // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
+    said.pid = None;
     said.steps.push("Retried from the Commands page".to_owned());
     let found = match work_out(app, &command, &mut said).await {
         Ok(found) => found,
@@ -676,17 +718,20 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => {
             let end = if confirmed { End::Confirmed } else { End::Done };
             // A command that stays done, whatever stopped the undo: its words' row goes.
-            let stays_done = |app: &AppHandle, said: &Said, line: &str| {
+            // A ⌘Z that did not undo keeps the record, so the Commands page can still offer
+            // Undo, or Undo anyway (review of PR 365).
+            let stays_done = |app: &AppHandle, said: &Said, line: &str, kept: Option<Undo>| {
                 finished(app, said);
-                ended(app, end, said, None);
+                ended(app, end, said, kept);
                 notice_for(None, "Not undone", line)
             };
             let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(stays_done(app, &said, "Daily tasks are off"));
+                return Some(stays_done(app, &said, "Daily tasks are off", undo));
             };
             let Some(undo) = undo else {
-                return Some(stays_done(app, &said, "Nothing to undo"));
+                return Some(stays_done(app, &said, "Nothing to undo", None));
             };
+            let kept = undo.clone();
             Some(match task_actions::undo(undo, &*store).await {
                 Ok(()) => (
                     Step::Undone { said: said.clone() },
@@ -701,12 +746,15 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                     },
                 ),
                 Err(UndoError::EditedSince) => {
-                    stays_done(app, &said, "Edited since: nothing was changed")
+                    stays_done(app, &said, "Edited since: nothing was changed", Some(kept))
                 }
-                Err(UndoError::NothingLeft) => {
-                    stays_done(app, &said, "Nothing left to undo: nothing was changed")
-                }
-                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string()),
+                Err(UndoError::NothingLeft) => stays_done(
+                    app,
+                    &said,
+                    "Nothing left to undo: nothing was changed",
+                    None,
+                ),
+                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string(), Some(kept)),
             })
         }
         Step::Undone { said } => paste_or_copy(app, said, Some(End::Undone)).await,
@@ -807,16 +855,12 @@ async fn paste_or_copy(
         return None;
     }
     if inserter.copy(&said.words).await.is_err() {
-        if end.is_none() {
-            return Some(notice_for(
-                Some(&said),
-                "Paste as text",
-                "The words could not be copied",
-            ));
+        // The command ends as it would have (dropped, or undone); the words stay in History.
+        if let Some(end) = end {
+            ended(app, end, &said, None);
         }
-        return Some(failed(
-            app,
-            &said,
+        return Some(notice_for(
+            Some(&said),
             "Paste as text",
             "The words could not be copied",
         ));
@@ -1135,6 +1179,27 @@ mod tests {
                 ],
             }],
         }
+    }
+
+    /// Review of PR 365: a command the engine drops while it is being worked out (Esc, the
+    /// backstop) still ends once, dropped; one that ended its own way does not end twice.
+    #[test]
+    fn a_dropped_command_ends_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ends = Arc::new(AtomicUsize::new(0));
+        let counter = |ends: &Arc<AtomicUsize>| {
+            let ends = ends.clone();
+            move |said: &Said| {
+                assert_eq!(said.tool, "finish_task");
+                ends.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        drop(Pending::new(said(None), counter(&ends)));
+        assert_eq!(ends.load(Ordering::SeqCst), 1, "dropped while worked out");
+        let mut decided = Pending::new(said(None), counter(&ends));
+        decided.disarm();
+        drop(decided);
+        assert_eq!(ends.load(Ordering::SeqCst), 1, "decided: no second end");
     }
 
     /// #284 (spec 27 R-28, AC-13): the command log row carries the six outcomes, what was said

@@ -56,8 +56,9 @@
   on('home://attention', (on) => (attention = on));
   // Only the section it names redraws: a command ending refreshes Commands, not the page you
   // are reading (#284).
+  // Commands reloads its own rows in place, keeping its filter, search and open sheet.
   on('home://refresh', (target) => {
-    if (target === route.id) generation++;
+    if (target === route.id && target !== 'commands') generation++;
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {

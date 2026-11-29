@@ -200,6 +200,9 @@ pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
     if !retryable {
         return Err("Only a command that did not go through can be retried".into());
     }
+    if !crate::runtime::history_enabled(&app) {
+        return Err("History is off, so Retry does not send the words again".into());
+    }
     let words = row
         .said
         .ok_or("History is off, so the words were not kept")?;
