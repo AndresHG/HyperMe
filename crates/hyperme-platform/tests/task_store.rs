@@ -543,3 +543,42 @@ async fn keep_plans_a_stale_task_for_today_and_resets_its_count() {
     assert_eq!(task.day, Some(day(FRI)));
     assert_eq!(store.keep(9_999, day(FRI)), Err(TaskError::NotFound(9_999)));
 }
+
+/// Spec 271, R-15: Chat's day context reads the tasks planned or due in a range of days,
+/// whatever their state; tasks outside it, or with no day, are left out.
+#[tokio::test]
+async fn tasks_between_reads_a_range_of_days() {
+    let store = open("between");
+    let thu = store.add(planned("Thursday task", THU)).await.unwrap();
+    let fri = store.add(planned("Friday task", FRI)).await.unwrap();
+    let due = store
+        .add(NewTask {
+            due: Some(Due {
+                date: day(FRI),
+                time: Some(Time::from_hms(10, 0, 0).unwrap()),
+            }),
+            ..new("Due Friday")
+        })
+        .await
+        .unwrap();
+    store.add(planned("Wednesday task", WED)).await.unwrap();
+    store.add(new("No day")).await.unwrap();
+    store
+        .finish(thu, Finish::Done, THU_BEGAN + 1)
+        .await
+        .unwrap();
+
+    let ids: Vec<TaskId> = store
+        .tasks_between(day(THU), day(FRI))
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, vec![thu, fri, due]);
+    let only_fri = store.tasks_between(day(FRI), day(FRI)).unwrap();
+    assert_eq!(only_fri.len(), 2);
+    assert_eq!(
+        store.tasks_between(day(THU), day(THU)).unwrap()[0].status,
+        Status::Done
+    );
+}

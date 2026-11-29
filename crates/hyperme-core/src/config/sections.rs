@@ -260,6 +260,26 @@ pub struct Tasks {
     pub morning_latest: String,
 }
 
+/// `[answers]`: the answers model of Chat (specs/271-chat, R-14, R-24; PRD 7.2, Q-11).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answers {
+    /// A provider in the catalogue with an OpenAI-compatible chat endpoint.
+    pub provider: String,
+    pub model: String,
+    /// Base URL, from the catalogue unless the file sets one.
+    #[serde(default)]
+    pub endpoint: String,
+    /// Sent as `reasoning_effort`; `off` leaves the field out.
+    pub reasoning_effort: String,
+    /// From key release to the first word (R-24). 1000 to 30000.
+    pub deadline_ms: u64,
+}
+
+pub(super) fn default_answers() -> Answers {
+    defaults().answers.clone()
+}
+
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

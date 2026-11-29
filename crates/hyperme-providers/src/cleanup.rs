@@ -547,13 +547,13 @@ impl TextEditor for ChatCleanup {
 
 /// Splits a server-sent event stream into the payloads of its `data:` lines.
 #[derive(Default)]
-struct SseLines {
+pub(crate) struct SseLines {
     buf: Vec<u8>,
 }
 
 impl SseLines {
     /// Adds received bytes and returns the payload of every line they complete.
-    fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(bytes);
         let mut payloads = Vec::new();
         while let Some(end) = self.buf.iter().position(|&b| b == b'\n') {

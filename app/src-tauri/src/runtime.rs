@@ -430,6 +430,14 @@ pub fn refresh_traces(app: &AppHandle) {
     store.set_settings(TraceSettings::from_config(&config.history));
 }
 
+/// The providers dictation uses now, warmed on key-down; `None` before dictation has started.
+pub fn live_providers(app: &AppHandle) -> Option<Arc<Providers<any::Speech, any::Cleanup>>> {
+    lock(app)
+        .providers
+        .as_ref()
+        .map(|switch| switch.borrow().clone())
+}
+
 /// Applies Keep chats and Chat's days now (spec 271, R-19, R-20).
 pub fn refresh_chats(app: &AppHandle) {
     let config = config(app).unwrap_or_default();

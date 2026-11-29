@@ -26,7 +26,7 @@ pub struct ChatModel {
     host: ChatHost,
     model: String,
     /// `None` leaves `reasoning_effort` out of the request.
-    reasoning_effort: Option<String>,
+    pub(crate) reasoning_effort: Option<String>,
 }
 
 impl fmt::Debug for ChatModel {

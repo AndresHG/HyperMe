@@ -320,6 +320,12 @@ pub fn run_loop_for(duration: Duration) {
     core_foundation::runloop::CFRunLoop::run_in_mode(mode, duration, false);
 }
 
+/// The Mac's time zone as an IANA name, such as `Europe/Madrid`, for the prompts that state it
+/// (spec 27, R-9; spec 271, R-14).
+pub fn zone_name() -> String {
+    NSTimeZone::systemTimeZone().name().to_string()
+}
+
 /// Wall time, the Mac's current zone and a Tokio timer. After a sleep the timer is late, which
 /// the scheduler fixes by recomputing on `Woke` (design.md, "Why recompute on wake").
 #[derive(Debug, Clone, Copy, Default)]

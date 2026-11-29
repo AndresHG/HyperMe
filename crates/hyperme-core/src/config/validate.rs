@@ -197,6 +197,14 @@ impl Config {
         }
         named("commands.reasoning_effort", &m.reasoning_effort)?;
         range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
+        let a = &self.answers;
+        let fields = self.role_provider(Role::Cleanup, "answers.provider", &a.provider, path)?;
+        named("answers.model", &a.model)?;
+        if !a.endpoint.is_empty() {
+            scheme("answers.endpoint", &a.endpoint, fields.protocol.schemes())?;
+        }
+        named("answers.reasoning_effort", &a.reasoning_effort)?;
+        range("answers.deadline_ms", a.deadline_ms, 1000, 30_000)?;
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
             let name = row.command.trim();

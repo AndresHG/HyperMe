@@ -307,6 +307,30 @@ pub fn command_models(
     })
 }
 
+/// Chat's answers model (specs/271-chat, R-14; PRD 7.2), from `[answers]`. On the cleanup
+/// provider and endpoint it shares the live cleanup host, so it finds the connection the
+/// key-down warm-up opened; elsewhere it gets its own.
+pub fn answers_model(
+    config: &Config,
+    keys: &dyn SecretStore,
+    cleanup: &Cleanup,
+) -> Result<ChatModel, Error> {
+    let AnyCleanup::Chat(cleanup) = cleanup.main();
+    let a = &config.answers;
+    let host = cleanup.host();
+    if a.provider == host.provider() && a.endpoint.trim_end_matches('/') == host.endpoint() {
+        return Ok(ChatModel::on(host.clone(), &a.model, &a.reasoning_effort));
+    }
+    chat_model(
+        config,
+        &a.provider,
+        &a.endpoint,
+        &a.model,
+        &a.reasoning_effort,
+        keys,
+    )
+}
+
 fn chat_model(
     config: &Config,
     provider: &str,

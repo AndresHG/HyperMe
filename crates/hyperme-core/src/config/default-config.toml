@@ -188,6 +188,19 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
   "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
   "mejora", "mejoralo"]
 
+# Questions to Hyper (0.2 preview): the answers model, a provider from the catalogue with an
+# OpenAI-compatible chat endpoint, and one of its models. A cheap, fast hosted model by default
+# (PRD Q-11); change it in Settings or here.
+[answers]
+provider = "groq"
+model = "openai/gpt-oss-20b"
+# Optional: another endpoint for this provider.
+# endpoint = "https://api.groq.com/openai/v1"
+# Sent as reasoning_effort; "off" leaves the field out of the request.
+reasoning_effort = "low"
+# From key release to the answer's first word, in ms. After it, the card says what failed.
+deadline_ms = 6000
+
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.
 # Tools ask before running unless you list them under read; list destructive ones under off.

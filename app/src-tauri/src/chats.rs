@@ -94,6 +94,167 @@ pub async fn answer_day(
     Ok(thread)
 }
 
+/// Runs Chat's read tools for the answers model: `day_context` from the task store and the
+/// calendar cache. Search connectors join when the app can call a connector's tool (spec 27
+/// slice 7); until then none is offered, so none is asked for.
+struct AppTools(AppHandle);
+
+impl hyperme_core::chat::ToolRunner for AppTools {
+    async fn run(&self, tool: &str, arguments: &serde_json::Value) -> Result<String, String> {
+        if tool != hyperme_core::chat::DAY_CONTEXT {
+            return Err(format!("{tool} is not available"));
+        }
+        let range = arguments["range"].as_str().unwrap_or("today");
+        crate::tasks::day_context(&self.0, range).await
+    }
+}
+
+/// Answers `question` in `thread`, or in a new thread (R-14 to R-17, R-23, R-24): keeps the
+/// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
+/// `on_text`, and keeps the answer or the failure in the thread. Returns the thread and the
+/// outcome for the card. The router hands questions here once they reach Chat (Chat slice 4,
+/// spec 27 slice 8), so nothing calls it yet.
+#[allow(dead_code)]
+pub async fn answer(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    mut on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
+    use hyperme_core::chat::{AnswerOutcome, Answers, Earlier, Question};
+    use hyperme_core::schedule::Zone;
+    use hyperme_core::scheduler::Clock;
+    use hyperme_core::trace::{ANSWER, FIRST_TOKEN, QUESTION};
+    use hyperme_platform::presence::MacClock;
+
+    preview_on(app)?;
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    // On the cleanup host when they share a provider, so the key-down warm-up serves the answer.
+    let live = crate::runtime::live_providers(app)
+        .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
+    let model = hyperme_providers::any::answers_model(
+        &config,
+        &hyperme_platform::keychain::KeychainStore::new(),
+        &live.cleanup,
+    )
+    .map_err(|e| e.message)?;
+    let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
+
+    let earlier: Vec<Earlier> = match thread {
+        Some(id) => crate::runtime::with_history(app, |h| h.turns(id))?
+            .into_iter()
+            .filter_map(|t| {
+                t.answer.map(|answer| Earlier {
+                    question: t.question,
+                    answer,
+                })
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    // "The thread already used it" (R-15): an earlier question about the day.
+    let day_used = earlier
+        .iter()
+        .any(|t| rows.has_day_word(&t.question) || rows.is_day_question(&t.question));
+    let (thread, turn) = crate::runtime::with_history_mut(app, |h| h.ask(thread, question, from))?;
+
+    let now = MacClock.now();
+    let local = now.to_offset(MacClock.offset_at(now));
+    let dictionary = crate::dictionary::current(app)
+        .prompt_line(config.dictation.dictionary_prompt_cap as usize);
+    let context = hyperme_core::commands::stages::Context {
+        now: time::PrimitiveDateTime::new(local.date(), local.time()),
+        time_zone: hyperme_platform::presence::zone_name(),
+        app: None,
+        dictionary,
+        selection: None,
+    };
+    let answers = Answers {
+        model: &model,
+        day_rows: &rows,
+        search: Vec::new(),
+        deadline: std::time::Duration::from_millis(config.answers.deadline_ms),
+    };
+    let root = tracing::info_span!(
+        QUESTION,
+        turn_id = turn as u64,
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+        day_context_offered = tracing::field::Empty,
+        day_context_called = tracing::field::Empty,
+        answers_provider = config.answers.provider.as_str(),
+        answers_model = config.answers.model.as_str(),
+    );
+    let span = tracing::info_span!(
+        parent: &root,
+        ANSWER,
+        tokens_in = tracing::field::Empty,
+        tokens_out = tracing::field::Empty,
+    );
+    let mut first = true;
+    let outcome = {
+        use tracing::Instrument;
+        let question = Question {
+            text: question,
+            earlier: &earlier,
+            day_used,
+            context: &context,
+        };
+        answers
+            .answer(&question, &AppTools(app.clone()), |piece| {
+                if first {
+                    first = false;
+                    tracing::info!(name: FIRST_TOKEN, "first");
+                }
+                on_text(piece);
+            })
+            .instrument(span.clone())
+            .await
+    };
+    let saved = match &outcome {
+        AnswerOutcome::Answered {
+            text,
+            day_offered,
+            day_called,
+            tokens_in,
+            tokens_out,
+        } => {
+            span.record("tokens_in", tokens_in);
+            span.record("tokens_out", tokens_out);
+            root.record("day_context_offered", day_offered);
+            root.record("day_context_called", day_called);
+            root.record("outcome", "answered");
+            crate::runtime::with_history_mut(app, |h| {
+                // A turn is never left waiting: if the answer cannot be kept, say so in the
+                // thread.
+                h.answered(turn, text, Some(model.model())).or_else(|e| {
+                    h.turn_failed(turn, "The answer could not be saved")?;
+                    Err(e)
+                })
+            })
+        }
+        AnswerOutcome::Failed(error) => {
+            root.record("outcome", "failed");
+            root.record(
+                "error_kind",
+                format!("{:?}", error.kind).to_lowercase().as_str(),
+            );
+            let message = error.message.clone();
+            crate::runtime::with_history_mut(app, |h| h.turn_failed(turn, &message))
+        }
+        AnswerOutcome::TooLong => {
+            root.record("outcome", "failed");
+            root.record("error_kind", "deadline");
+            crate::runtime::with_history_mut(app, |h| h.turn_failed(turn, "Took too long"))
+        }
+    };
+    drop(span);
+    drop(root);
+    saved?;
+    Ok((thread, outcome))
+}
+
 fn preview_on(app: &AppHandle) -> Result<(), String> {
     gate(crate::runtime::config(app).ok().as_deref())
 }

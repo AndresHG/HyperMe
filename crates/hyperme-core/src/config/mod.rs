@@ -67,6 +67,9 @@ pub struct Config {
     /// Voice edits (specs/151-voice-edits). Optional: an older file takes the defaults.
     #[serde(default = "default_edit")]
     pub edit: Edit,
+    /// Chat's answers model (specs/271-chat). Optional: an older file takes the defaults.
+    #[serde(default = "default_answers")]
+    pub answers: Answers,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,
@@ -403,6 +406,12 @@ impl Config {
             let m = &mut self.commands;
             if m.endpoint.is_empty() {
                 m.endpoint.clone_from(&entry.endpoint);
+            }
+        }
+        if let Some(entry) = self.providers.get(&self.answers.provider) {
+            let a = &mut self.answers;
+            if a.endpoint.is_empty() {
+                a.endpoint.clone_from(&entry.endpoint);
             }
         }
     }
