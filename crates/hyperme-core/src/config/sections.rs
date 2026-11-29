@@ -253,7 +253,6 @@ pub struct Tasks {
 
 /// `[answers]`: the answers model of Chat (specs/271-chat, R-14, R-24; PRD 7.2, Q-11).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Answers {
     /// A provider in the catalogue with an OpenAI-compatible chat endpoint.
     pub provider: String,

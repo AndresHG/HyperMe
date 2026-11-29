@@ -11,6 +11,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | `[preview]` | the whole section: the `[preview]` line and `v0_2 = …` | turned on the 0.2 preview (Settings → Advanced) |
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it | added command settings by hand (no Settings row yet) |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |
+| `[answers]` | the whole section | added Chat answer settings by hand (no Settings row yet) |
 
 Your dictation, speech, cleanup, history, timing, task, provider and connector settings stay as they are: the older build reads them.
 

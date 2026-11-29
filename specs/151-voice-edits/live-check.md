@@ -70,6 +70,10 @@ cargo run --release -p hyperme-quality -- edit --set crates/hyperme-quality/sets
 
 It runs 32 invented edits. It writes each selection and result into `crates/hyperme-quality/sets/edits/edit-texts-<date>.md`, which is never committed. Read them, and fill in the "Right?" column of the summary.
 
+## Going back to the installed 0.1 build
+
+The installed 0.1 build stops at launch if `config.toml` holds a setting it doesn't know. Before you open it again, remove the lines listed in [config-rollback.md](../../docs/config-rollback.md). Builds from issue 327 on keep and ignore such settings.
+
 ## What to send back
 
 The filled table, the outputs of `--each` and of the last command in Part B, the idle numbers, and anything that surprised you. The session turns them into `docs/results/`, with the date, this Mac and the network.

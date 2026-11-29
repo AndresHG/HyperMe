@@ -403,13 +403,13 @@ test('pill-edited-card', async ({ page }) => {
 // with none, the row is absent.
 test('setup-config-warnings', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockSettingsPatch = { config_warnings: ['config.toml, line 120: answers is not a setting this version knows; it is kept in the file and ignored'] };
+    window.__mockSettingsPatch = { config_warnings: ['config.toml, line 120: meetings is not a setting this version knows; it is kept in the file and ignored'] };
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('setup'));
   const row = page.locator('#setup .row[data-words^="config settings file"]');
   await expect(row).toContainText("Settings this version doesn't know");
-  await expect(row).toContainText('line 120: answers');
+  await expect(row).toContainText('line 120: meetings');
   await expect(row).toContainText('Kept, ignored');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });

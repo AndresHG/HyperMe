@@ -516,7 +516,7 @@ mod cost {
     #[ignore = "a measurement: run with --release -- --ignored --nocapture"]
     fn noting_cost() {
         const RUNS: u32 = 2000;
-        let text = format!("{DEFAULT_CONFIG}\n[answers]\nmodel = \"x\"\n");
+        let text = format!("{DEFAULT_CONFIG}\n[meetings]\nmodel = \"x\"\n");
         let time = |f: &dyn Fn()| {
             for _ in 0..100 {
                 f();
