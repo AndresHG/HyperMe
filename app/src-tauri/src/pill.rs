@@ -401,6 +401,20 @@ fn thousands(n: u64) -> String {
     out
 }
 
+/// What a key on a card does.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAnswer {
+    /// "Open Today" on the morning card.
+    OpenToday,
+    /// Copy on the edited-text card (spec 151, R-19a).
+    Copy,
+    /// An alert's main button.
+    Action,
+    /// Later or Close.
+    Dismiss,
+}
+
 /// A card the pill grows into: the morning card or an alert.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -425,6 +439,20 @@ impl Card {
         use hyperme_platform::card_keys::CardKey;
         match self {
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
+        }
+    }
+
+    /// What a key the card holds does (card keys, docs/UX.md rule 2): ↵ is the main action
+    /// (Copy on the edited-text card, spec 151 R-19a), Esc closes.
+    #[cfg(target_os = "macos")]
+    pub fn answer(&self, key: hyperme_platform::card_keys::CardKey) -> Option<CardAnswer> {
+        use hyperme_platform::card_keys::CardKey;
+        match (self, key) {
+            (Card::Morning(_), CardKey::Return) => Some(CardAnswer::OpenToday),
+            (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
+            (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (_, CardKey::Escape) => Some(CardAnswer::Dismiss),
+            _ => None,
         }
     }
 
@@ -794,6 +822,24 @@ mod level_tests {
             super::card_keys_for(&morning, true),
             [CardKey::Return, CardKey::Escape]
         );
+    }
+
+    /// Spec 151, R-19a (amended with card keys): the edited-text card takes ↵ for Copy and Esc
+    /// for Close, like any card that holds its keys.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_edited_text_card_takes_return_for_copy_and_escape_for_close() {
+        use super::CardAnswer;
+        use hyperme_platform::card_keys::CardKey;
+        let edited = super::edited_card("Shorter text.");
+        assert_eq!(
+            super::card_keys_for(&edited, true),
+            [CardKey::Return, CardKey::Escape]
+        );
+        assert_eq!(edited.answer(CardKey::Return), Some(CardAnswer::Copy));
+        assert_eq!(edited.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+        let morning = super::Card::Morning(morning_view(&card()));
+        assert_eq!(morning.answer(CardKey::Return), Some(CardAnswer::OpenToday));
     }
 
     /// AC-9, R-18: before the syncs, the card says "Updating…" for meetings and mail, and
