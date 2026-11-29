@@ -204,7 +204,7 @@ export const commands = {
 	 *  The tools voice commands can use, with each one's class and switch (R-27): the built-in ones,
 	 *  and a ticket tool while a tracker is connected. `just_dictation` is always on and not listed.
 	 */
-	commandsTools: (options?: InvokeOptions) => __TAURI_INVOKE<CommandToolView[]>("commands_tools", undefined, options),
+	commandsTools: (options?: InvokeOptions) => __TAURI_INVOKE<CommandToolView_Serialize[]>("commands_tools", undefined, options),
 	/**  Turns a tool voice commands can use on or off (R-27), in `commands.off`. */
 	commandsToolSet: (name: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("commands_tool_set", { name, on }, options),
 	/**
@@ -773,12 +773,29 @@ export type CommandStep =
 "notice";
 
 /**  One tool voice commands can use, for Settings (spec 27, R-27). */
-export type CommandToolView = {
+export type CommandToolView = CommandToolView_Serialize | CommandToolView_Deserialize;
+
+/**  One tool voice commands can use, for Settings (spec 27, R-27). */
+export type CommandToolView_Deserialize = {
 	name: string,
 	/**  One line on what it does. */
 	description: string,
 	/**  `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`. */
 	class: string,
+	/**  The connector a tool works through, such as "GitHub" for the ticket tool. */
+	connector?: string | null,
+	on: boolean,
+};
+
+/**  One tool voice commands can use, for Settings (spec 27, R-27). */
+export type CommandToolView_Serialize = {
+	name: string,
+	/**  One line on what it does. */
+	description: string,
+	/**  `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`. */
+	class: string,
+	/**  The connector a tool works through, such as "GitHub" for the ticket tool. */
+	connector: string | null,
 	on: boolean,
 };
 

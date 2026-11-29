@@ -37,7 +37,7 @@
   <h2 class="tools-title">Tools</h2>
   {#each tools as tool (tool.name)}
     <div class="row" data-words="tools commands {tool.name} {tool.description}">
-      <div class="what">{tool.description}<small>{CLASS[tool.class] ?? tool.class}</small></div>
+      <div class="what">{tool.description}<small>{tool.connector ? `${tool.connector} connector · ` : ''}{CLASS[tool.class] ?? tool.class}</small></div>
       <input type="checkbox" aria-label="Use {tool.description}" checked={tool.on} onchange={(e) => set(tool, e.currentTarget.checked)} />
     </div>
   {/each}

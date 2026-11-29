@@ -194,6 +194,8 @@ prices_checked = "2026-11-29"
     );
     let by_hand = choose_provider(&text, Role::Commands, "openai", "gpt-unlisted-1").unwrap();
     assert_eq!(parse(&by_hand).commands.model, "gpt-unlisted-1");
+}
+
 /// R-26 (5b): the optional command key is set and turned off again; turning it off comments the
 /// line out, and a file without it stays as it is.
 #[test]
@@ -244,5 +246,45 @@ fn tools_are_switched_off_but_never_just_dictation() {
             .unwrap_err()
             .to_string();
         assert!(error.contains("commands.off"), "{bad}: {error}");
+    }
+}
+
+/// Review of PR 361 (R-26): a command key that overlaps the dictation key, so both would start,
+/// or that is a macOS or app shortcut, is refused; one that shares nothing loads.
+#[test]
+fn a_command_key_that_clashes_is_refused() {
+    use hyperme_core::config::set_value;
+    let with_keys = |hotkey: &str, command: &str| {
+        let text = DEFAULT_CONFIG.replace("hotkey = \"fn\"", &format!("hotkey = \"{hotkey}\""));
+        set_value(
+            &text,
+            "dictation",
+            "command_hotkey",
+            &format!("\"{command}\""),
+        )
+    };
+    for (hotkey, command) in [
+        ("fn", "fn"),
+        ("fn", "fn+space"),
+        ("right_option", "option+h"),
+        ("ctrl+option+space", "ctrl+space"),
+        ("ctrl+space", "ctrl+option+space"),
+        ("fn", "cmd+space"),
+        ("fn", "cmd+c"),
+        ("fn", "ctrl+space"),
+        ("fn", "cmd+shift+4"),
+    ] {
+        let error = with_keys(hotkey, command).unwrap_err().to_string();
+        assert!(
+            error.contains("dictation.command_hotkey"),
+            "{hotkey} / {command}: {error}"
+        );
+    }
+    for (hotkey, command) in [
+        ("fn", "right_option"),
+        ("fn", "ctrl+option+h"),
+        ("right_option", "fn"),
+    ] {
+        assert!(with_keys(hotkey, command).is_ok(), "{hotkey} / {command}");
     }
 }

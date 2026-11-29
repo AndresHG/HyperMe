@@ -469,6 +469,16 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
 /// undo. Returns the next card, if any. Every way out ends the command through `ended`.
 pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
     match step {
+        // A card can outlive a switch: a tool turned off since it showed does nothing (review of
+        // PR 361).
+        Step::Confirm { said, .. } | Step::Ticket { said, .. } if switched_off(app, &said.tool) => {
+            Some(failed(
+                app,
+                &said,
+                "Not done",
+                "This tool is off in Settings → AI models → Voice commands",
+            ))
+        }
         Step::Confirm { plan, said } => {
             let Ok(store) = crate::tasks::task_store(app) else {
                 return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
@@ -570,6 +580,16 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
         return Some((Step::Choose { plan, said }, card));
     }
     main(app, Step::Confirm { plan, said }).await
+}
+
+/// Whether `tool` is switched off now, in the config as it is (R-27).
+fn switched_off(app: &AppHandle, tool: &str) -> bool {
+    crate::runtime::config(app).is_ok_and(|config| is_off(&config, tool))
+}
+
+/// Whether `config` switches `tool` off (R-27).
+fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
+    config.commands.off.iter().any(|name| name == tool)
 }
 
 fn now() -> (i64, time::Date) {
@@ -905,6 +925,19 @@ mod tests {
                 ],
             }],
         }
+    }
+
+    /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when
+    /// the card is answered.
+    #[test]
+    fn a_tool_switched_off_since_is_off() {
+        let text = hyperme_core::config::DEFAULT_CONFIG
+            .replace("[commands]\n", "[commands]\noff = [\"create_ticket\"]\n");
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        assert!(is_off(&config, "create_ticket"));
+        assert!(!is_off(&config, "add_tasks"));
     }
 
     /// Review of PR 355, item 1: only a done command's end discards the words' History row.

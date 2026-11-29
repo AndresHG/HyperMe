@@ -928,6 +928,8 @@ pub struct CommandToolView {
     description: String,
     /// `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`.
     class: &'static str,
+    /// The connector a tool works through, such as "GitHub" for the ticket tool.
+    connector: Option<String>,
     on: bool,
 }
 
@@ -940,6 +942,15 @@ pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
     let config = load(&app)?;
     let connectors = crate::tasks::connector_registry(&app)?;
     let registry = ToolRegistry::built_in().with_tickets(&connectors, &config.connectors);
+    // The ticket tool works through the tracker connected: its name (review of PR 361).
+    let tracker = config
+        .connectors
+        .accounts
+        .iter()
+        .filter(|account| account.enabled)
+        .filter_map(|account| connectors.get(&account.connector))
+        .find(|connector| connector.actions.iter().any(|a| a.ticket))
+        .map(|connector| connector.name.clone());
     Ok(registry
         .tools()
         .iter()
@@ -952,6 +963,9 @@ pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
                 ToolClass::Outside => "outside",
                 ToolClass::Read => "read",
             },
+            connector: (tool.name == hyperme_core::commands::ticket::CREATE_TICKET)
+                .then(|| tracker.clone())
+                .flatten(),
             on: !config.commands.off.contains(&tool.name),
         })
         .collect())

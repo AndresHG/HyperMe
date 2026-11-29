@@ -44,12 +44,22 @@ impl Config {
         };
 
         let d = &self.dictation;
-        if d.command_hotkey.as_ref() == Some(&d.hotkey) {
-            invalid(
-                "dictation.command_hotkey",
-                "is the same key as dictation.hotkey: choose another key or leave it out"
-                    .to_owned(),
-            )?;
+        if let Some(command) = &d.command_hotkey {
+            if hotkeys_overlap(command, &d.hotkey) {
+                invalid(
+                    "dictation.command_hotkey",
+                    "overlaps dictation.hotkey, so both would start: choose a key that shares no \
+                     key with it, or leave it out"
+                        .to_owned(),
+                )?;
+            }
+            if is_system_shortcut(command) {
+                invalid(
+                    "dictation.command_hotkey",
+                    "is a macOS or app shortcut (such as ⌘Space, ⌘Tab or ⌘C): choose another"
+                        .to_owned(),
+                )?;
+            }
         }
         range("dictation.min_hold_ms", d.min_hold_ms, 50, 2000)?;
         range("dictation.max_length_s", d.max_length_s, 5, 600)?;
@@ -499,4 +509,69 @@ fn line_of_key(text: &str, name: &str) -> Option<usize> {
                 .is_some_and(|rest| rest.trim_start().starts_with('='))
         })
         .map(|index| index + 1)
+}
+
+/// Whether two hotkeys would both fire on one press (spec 27, R-26; review of PR 361): the same
+/// key, a modifier key that a chord of the other holds (Fn in `fn+space`, Right Option in a chord
+/// with Option), or two chords on one key where one's modifiers are all in the other's.
+pub fn hotkeys_overlap(a: &super::Hotkey, b: &super::Hotkey) -> bool {
+    use super::{Hotkey, Modifier};
+    let holds = |chord: &Hotkey, modifier: Modifier| matches!(chord, Hotkey::Chord { modifiers, .. } if modifiers.contains(&modifier));
+    match (a, b) {
+        _ if a == b => true,
+        (Hotkey::Fn, chord) | (chord, Hotkey::Fn) => holds(chord, Modifier::Fn),
+        (Hotkey::RightOption, chord) | (chord, Hotkey::RightOption) => {
+            holds(chord, Modifier::Option)
+        }
+        (
+            Hotkey::Chord {
+                modifiers: ma,
+                key: ka,
+            },
+            Hotkey::Chord {
+                modifiers: mb,
+                key: kb,
+            },
+        ) => ka == kb && (ma.iter().all(|m| mb.contains(m)) || mb.iter().all(|m| ma.contains(m))),
+    }
+}
+
+/// Shortcuts macOS or every app already use, which a command key must not take (review of
+/// PR 361): ⌘ with Space, Tab, the edit keys and the window keys, ⌃Space (the input source),
+/// ⌘⇧ with the screenshot keys, ⌥⌘Esc (Force Quit) and ⌃⌘Q (lock).
+pub fn is_system_shortcut(hotkey: &super::Hotkey) -> bool {
+    use super::{Hotkey, Modifier};
+    let Hotkey::Chord { modifiers, key } = hotkey else {
+        return false;
+    };
+    let only = |want: &[Modifier]| {
+        modifiers.len() == want.len() && want.iter().all(|m| modifiers.contains(m))
+    };
+    let key = key.as_str();
+    (only(&[Modifier::Cmd])
+        && matches!(
+            key,
+            "space"
+                | "tab"
+                | "c"
+                | "v"
+                | "x"
+                | "z"
+                | "a"
+                | "s"
+                | "q"
+                | "w"
+                | "h"
+                | "m"
+                | "n"
+                | "t"
+                | "o"
+                | "p"
+                | "f"
+                | "comma"
+        ))
+        || (only(&[Modifier::Ctrl]) && key == "space")
+        || (only(&[Modifier::Cmd, Modifier::Shift]) && matches!(key, "z" | "3" | "4" | "5"))
+        || (only(&[Modifier::Cmd, Modifier::Option]) && matches!(key, "escape" | "esc"))
+        || (only(&[Modifier::Cmd, Modifier::Ctrl]) && key == "q")
 }
