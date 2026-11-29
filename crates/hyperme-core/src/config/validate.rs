@@ -186,6 +186,29 @@ impl Config {
         }
         range("tasks.stale_after", t.stale_after.into(), 1, 30)?;
 
+        let mut commands = HashSet::new();
+        for row in &self.commands.keywords {
+            let name = row.command.trim();
+            if name.is_empty() {
+                invalid(
+                    "commands.keywords",
+                    "has a row without a command".to_owned(),
+                )?;
+            }
+            if !commands.insert(name) {
+                invalid(
+                    "commands.keywords",
+                    format!("has the command {name:?} twice"),
+                )?;
+            }
+            if row.words.iter().all(|w| w.trim().is_empty()) {
+                invalid("commands.keywords", format!("{name:?} has no words"))?;
+            }
+            if row.tools.iter().all(|t| t.trim().is_empty()) {
+                invalid("commands.keywords", format!("{name:?} has no tools"))?;
+            }
+        }
+
         for server in &self.connectors.custom {
             if let Err(message) = server.check() {
                 invalid("connectors.custom", message)?;
