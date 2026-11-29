@@ -95,6 +95,17 @@ fn local_date(zone: &dyn Zone, ms: i64) -> Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
+/// Milliseconds since the epoch at 00:00 on `day` in `zone`, with the offset that held then.
+fn local_midnight_ms(zone: &dyn Zone, day: Date) -> i64 {
+    let midnight = UtcDateTime::new(day, time::Time::MIDNIGHT);
+    // The offset at a first guess, then at the instant it gives: right on either side of a
+    // change, which never falls at midnight in the zones that have one.
+    let guess =
+        midnight - time::Duration::seconds(i64::from(zone.offset_at(midnight).whole_seconds()));
+    let offset = zone.offset_at(guess);
+    (midnight.unix_timestamp() - i64::from(offset.whole_seconds())) * 1000
+}
+
 /// The `usage_meta` key set once the history has been counted in (R-5).
 const FILLED: &str = "filled";
 
@@ -252,20 +263,17 @@ impl SqliteHistory {
     /// Every number on the Insights page in one read (R-15): the daily totals, the grid page's
     /// apps, and this week's words and time saved from the history exactly as the Home page
     /// counts them (R-10). `tasks` is done this week and all time, from the task store (R-6).
-    /// The week starts in the local time `utc_offset_minutes` east of UTC, as on the Home page.
-    pub fn insights(
-        &self,
-        page: u32,
-        now_ms: i64,
-        utc_offset_minutes: i32,
-        tasks: (u64, u64),
-    ) -> Result<Insights, Error> {
+    /// Every boundary (the week, the grid, the streaks) is a local date in the store's zone, so
+    /// the history's words this week and the daily totals' commands this week always start on
+    /// the same Monday midnight, also when a daylight-saving change falls inside the week.
+    pub fn insights(&self, page: u32, now_ms: i64, tasks: (u64, u64)) -> Result<Insights, Error> {
         let today = local_date(self.zone.as_ref(), now_ms);
         let days = self.usage_days()?;
         let (from, to) = usage::grid_range(today, page);
         let day_apps = self.usage_app_days(from, to)?;
         let apps = self.usage_apps(usage::window_start(today), today)?;
-        let stats = self.stats(now_ms, utc_offset_minutes)?;
+        let monday = local_midnight_ms(self.zone.as_ref(), usage::week_start(today));
+        let stats = self.stats_since(monday, now_ms)?;
         let week = HistoryWeek {
             words: stats.words_this_week,
             seconds_saved: stats.seconds_saved,

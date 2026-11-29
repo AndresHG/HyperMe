@@ -239,11 +239,18 @@ pub fn week_start(day: Date) -> Date {
 }
 
 /// The first and last day of grid page `page`: 0 ends with this week, 1 the 26 weeks before.
+/// A page past the earliest date `time` holds (the page sends any `u32`) gives that earliest
+/// page instead of a panic.
 pub fn grid_range(today: Date, page: u32) -> (Date, Date) {
     let weeks = GRID_WEEKS as i64;
-    let end = week_start(today) + time::Duration::days(6)
-        - time::Duration::weeks(weeks * i64::from(page));
-    (end - time::Duration::days(weeks * 7 - 1), end)
+    let span = time::Duration::days(weeks * 7 - 1);
+    let range = (week_start(today) + time::Duration::days(6))
+        .checked_sub(time::Duration::weeks(weeks * i64::from(page)))
+        .and_then(|end| Some((end.checked_sub(span)?, end)));
+    range.unwrap_or_else(|| {
+        let start = week_start(Date::MIN + time::Duration::weeks(1));
+        (start, start + span)
+    })
 }
 
 /// The first day of the speaking speed and top apps window.

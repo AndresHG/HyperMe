@@ -529,7 +529,13 @@ impl SqliteHistory {
         // Day 4 since the epoch, 5 January 1970, was a Monday.
         let since_monday = (local_day - 4).rem_euclid(7);
         let week_start = (local_day - since_monday) * DAY_MS - offset_ms;
+        self.stats_since(week_start, now_ms)
+    }
 
+    /// Words and time saved of the dictations done from `start_ms` to `now_ms`, both in
+    /// milliseconds since the epoch: the Home page's count over a window the caller sets
+    /// (spec 235, R-10: Insights passes its week's start from the Mac's zone).
+    pub fn stats_since(&self, week_start: i64, now_ms: i64) -> Result<Stats, Error> {
         let mut query = Self::sql(self.db.prepare(
             // Spec 151: a voice edit's words were not dictated, so they save no typing.
             "SELECT text, audio_bytes FROM dictations

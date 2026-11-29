@@ -133,14 +133,14 @@ fn now_ms() -> i64 {
 }
 
 /// Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
-/// before, and so on; the week starts in the page's local time, as the Home page's does (R-10).
+/// before, and so on. Every boundary is a local date in the Mac's zone, read here.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn insights(
-    app: AppHandle,
-    page: u32,
-    utc_offset_minutes: i32,
-) -> Result<InsightsView, String> {
+pub fn insights(app: AppHandle, page: u32) -> Result<InsightsView, String> {
+    // Spec 182: a span per read, with its time, beside the dictations' traces.
+    let span = tracing::info_span!("insights", page, elapsed_ms = tracing::field::Empty);
+    let _entered = span.enter();
+    let started = std::time::Instant::now();
     gate(crate::runtime::config(&app).ok().as_deref())?;
     let now = now_ms();
     let today = {
@@ -153,8 +153,10 @@ pub fn insights(
     // Daily tasks may be off or their store unreadable: then no tasks are counted (R-12).
     let tasks =
         crate::tasks::done_totals(&app, hyperme_core::usage::week_start(today)).unwrap_or((0, 0));
-    crate::runtime::with_history(&app, |h| h.insights(page, now, utc_offset_minutes, tasks))
-        .map(InsightsView::from)
+    let read = crate::runtime::with_history(&app, |h| h.insights(page, now, tasks))
+        .map(InsightsView::from);
+    span.record("elapsed_ms", started.elapsed().as_millis() as u64);
+    read
 }
 
 #[cfg(test)]
