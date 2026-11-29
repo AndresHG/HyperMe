@@ -7,6 +7,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
+use hyperme_core::commands::questions::Asked;
 use hyperme_core::dictation::{Event, Status};
 use hyperme_core::traits::{ErrorKind, Focus, Probe};
 
@@ -756,6 +757,65 @@ async fn ac15_an_edit_is_kept_in_the_history_and_a_non_edit_is_not() {
     assert!(
         log.has(&format!(
             "history edit 1: make this shorter | {SELECTED} -> Edited."
+
+fn with_questions(log: &Log, selection: FakeSelection, answer: Asked) -> FakeEdits {
+    FakeEdits {
+        questions: Some(FakeQuestions {
+            log: log.clone(),
+            answer,
+        }),
+        ..FakeEdits::on(selection)
+    }
+}
+
+/// Spec 27 R-13 "Read", R-18, R-28 (slice 6): "Hyper, what's on today?" goes to the question
+/// handler with the words, the history entry and the app; the pill names the route, then says
+/// "Answered"; nothing is pasted, and the history entry is discarded after the handler returns.
+#[tokio::test(start_paused = true)]
+async fn a_question_goes_to_the_question_handler() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        with_questions(
+            &log,
+            FakeSelection::with(&log, Probe::Empty),
+            Asked::Answered,
+        ),
+    );
+    dictate(&h).await;
+    let seen = h.until(&Status::Answered).await;
+    assert!(seen.contains(&Status::Question), "{seen:?}");
+    h.settle().await;
+    assert!(
+        log.has(
+            "question: what's on today? | id Some(1) | selection None | app Some(\"TextEdit\")"
+        ),
+        "{:?}",
+        log.entries()
+    );
+    assert!(log.pasted().is_empty());
+    assert!(!log.entries().iter().any(|e| e.starts_with("clean: ")));
+    let entries = log.entries();
+    let asked = entries.iter().position(|e| e.starts_with("question: "));
+    let discarded = entries.iter().position(|e| e == "history discard 1");
+    assert!(asked < discarded && discarded.is_some(), "{entries:?}");
+}
+
+/// Spec 27 R-17: the selection, when the app says what it is, goes with the question as "this".
+#[tokio::test(start_paused = true)]
+async fn a_question_takes_the_selection_along() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what does this mean?",
+        with_questions(&log, FakeSelection::text(&log, SELECTED), Asked::Answered),
+    );
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(
+        log.has(&format!(
+            "question: what does this mean? | id Some(1) | selection Some({SELECTED:?}) | app Some(\"TextEdit\")"
         )),
         "{:?}",
         log.entries()
@@ -833,4 +893,57 @@ async fn ac15_the_timing_line_has_the_edit_fields() {
     assert_eq!((edit.read.as_str(), edit.words), ("ax", 8));
     assert!(line.first_ms.is_some());
     assert!(line.paste_ms >= line.total_ms);
+
+}
+
+/// Spec 27 R-21: a handler that fails ends in the failure state with its message; nothing pasted.
+#[tokio::test(start_paused = true)]
+async fn a_failed_question_shows_why() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        with_questions(
+            &log,
+            FakeSelection::with(&log, Probe::Empty),
+            Asked::Failed("groq: the key was rejected. Check it in Settings".to_owned()),
+        ),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "groq: the key was rejected. Check it in Settings".to_owned(),
+        retry: false,
+    })
+    .await;
+    assert!(log.pasted().is_empty());
+}
+
+/// Spec 27 R-23: with no question handler, a question is pasted as a dictation, so nothing said
+/// is lost; a command that is not a question is pasted too until the command path takes it.
+#[tokio::test(start_paused = true)]
+async fn without_a_handler_a_question_is_pasted() {
+    for (said, edits) in [
+        (
+            "Hyper, what's on today?",
+            FakeEdits::on(FakeSelection::with(&Log::new(), Probe::Empty)),
+        ),
+        (
+            "Hyper, remind me to call the dentist",
+            with_questions(
+                &Log::new(),
+                FakeSelection::with(&Log::new(), Probe::Empty),
+                Asked::Answered,
+            ),
+        ),
+    ] {
+        let log = Log::new();
+        let mut h = engine(&log, said, edits);
+        dictate(&h).await;
+        h.until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+        assert_eq!(log.pasted(), ["Cleaned dictation."], "{said}");
+    }
 }

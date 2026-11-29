@@ -560,6 +560,8 @@ pub enum Outcome {
     Failed,
     Cancelled,
     NothingHeard,
+    /// A question handed to the question handler, which answered it (spec 27, spec 271).
+    Answered,
 }
 
 impl Outcome {
@@ -570,6 +572,7 @@ impl Outcome {
             Outcome::Failed => "failed",
             Outcome::Cancelled => "cancelled",
             Outcome::NothingHeard => "nothing_heard",
+            Outcome::Answered => "answered",
         }
     }
 }

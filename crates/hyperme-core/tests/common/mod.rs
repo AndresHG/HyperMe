@@ -595,6 +595,8 @@ pub struct FakeEdits {
     pub preview: bool,
     /// Every paste fails.
     pub paste_fails: bool,
+    /// A question handler (spec 27, spec 271), answering every question with this.
+    pub questions: Option<FakeQuestions>,
 }
 
 impl FakeEdits {
@@ -604,7 +606,30 @@ impl FakeEdits {
             copies: None,
             preview: true,
             paste_fails: false,
+            questions: None,
         }
+    }
+}
+
+/// A question handler that logs what it is asked and answers `answer`.
+pub struct FakeQuestions {
+    pub log: Log,
+    pub answer: hyperme_core::commands::questions::Asked,
+}
+
+impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
+    fn ask(
+        &self,
+        question: hyperme_core::commands::questions::Question,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = hyperme_core::commands::questions::Asked> + Send + '_>,
+    > {
+        self.log.push(format!(
+            "question: {} | id {:?} | selection {:?} | app {:?}",
+            question.text, question.dictation, question.selection, question.app
+        ));
+        let answer = self.answer.clone();
+        Box::pin(async move { answer })
     }
 }
 
@@ -794,6 +819,12 @@ impl Harness {
                 &config,
                 Arc::new(edits.selection),
             ));
+            if let Some(questions) = edits.questions {
+                engine.questions(hyperme_core::commands::questions::Questions::from_config(
+                    &config,
+                    Arc::new(questions),
+                ));
+            }
         }
         let dictionary = engine.dictionary_updates();
         let (pasted_tx, pasted) = mpsc::unbounded_channel();
