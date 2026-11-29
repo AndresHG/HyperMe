@@ -94,7 +94,9 @@ passes, update this section and record the evidence in `docs/results/`.
   FluidVoice): read it for ideas only.
 - MPL-2.0 is allowed only for the Tauri dependencies named in `deny.toml` (`option-ext`,
   `cssparser`, `cssparser-macros`, `selectors`, `dtoa-short`), unmodified; Zlib (`foldhash`) and
-  ISC (`libloading`) likewise for those crates only (owner, 26 November 2026).
+  ISC (`libloading`) likewise for those crates only (owner, 26 November 2026). MIT-0 likewise for
+  `borrow-or-share` only, which the JSON-schema validator `jsonschema` brings in (owner,
+  29 November 2026).
 - Anything that creates, sends or posts outside the app shows a preview and waits for
   confirmation. Email is draft-only.
 - Success means an open-source project other people install and use. What sets it apart
