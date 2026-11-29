@@ -1357,8 +1357,43 @@ async fn a_pasted_dictation_is_told_for_learning() {
             transcript: "send the Zentrix report today".to_owned(),
             app: Some("TextEdit".to_owned()),
             used: vec!["Zentrix".to_owned()],
+            replacements: 1,
+            audio_samples: 0,
         }
     );
+}
+
+/// Spec 235, AC-2 (R-1, R-2): with the history failing every write, the dictation still pastes,
+/// and the app is still told of it after the paste, with the numbers the daily totals need:
+/// the audio's length and the dictionary's replacements.
+#[tokio::test(start_paused = true)]
+async fn a_broken_history_still_pastes_and_tells_the_usage_numbers() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "send the sun trix report today");
+    let cleanup = FakeCleanup::new(&log, "Send the Zentrix report today.");
+    let mut h = Harness::start_full(
+        &log,
+        speech,
+        cleanup,
+        with_dictionary(),
+        FakeFocus::textedit(),
+        FakeHistory::broken(&log),
+    );
+
+    h.send(Event::KeyDown).await;
+    h.frames(0, 50).await;
+    tokio::time::sleep(ms(1000)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert!(log.has("history begin failed"));
+    assert_eq!(log.pasted(), ["Send the Zentrix report today."]);
+    let told = h.pasted.try_recv().expect("nothing told");
+    assert_eq!(told.audio_samples, 50 * 480);
+    assert_eq!(told.replacements, 1);
 }
 
 /// Spec 267, AC-1 (R-1): the history gets the speech provider's transcript as it came, before

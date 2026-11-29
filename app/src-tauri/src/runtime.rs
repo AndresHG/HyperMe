@@ -268,7 +268,29 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
         {
             let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
         }
+        // Insights' daily totals (spec 235, R-1, R-4, R-5): the Mac's days, Keep usage stats,
+        // and the one-time count of what the history holds. A failure only leaves the page
+        // emptier.
+        if let Some(store) = inner.store.as_mut() {
+            store.set_usage_zone(Box::new(hyperme_platform::presence::MacClock));
+            store.set_keep_usage(keep_usage(config));
+            let _ = store.fill_usage();
+        }
     }
+}
+
+/// Keep usage stats, with the 0.2 preview only: with it off nothing is counted, as in 0.1.
+fn keep_usage(config: &Config) -> bool {
+    hyperme_core::preview::v0_2(config) && config.history.keep_usage
+}
+
+/// Applies Keep usage stats now (spec 235, R-4).
+pub fn refresh_usage(app: &AppHandle) {
+    let config = config(app).unwrap_or_default();
+    let _ = with_history_mut(app, |h| {
+        h.set_keep_usage(keep_usage(&config));
+        h.fill_usage().map(|_| ())
+    });
 }
 
 fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String> {
@@ -535,6 +557,7 @@ async fn after_paste(
     mut pasted: mpsc::UnboundedReceiver<hyperme_core::dictation::Pasted>,
 ) {
     while let Some(dictation) = pasted.recv().await {
+        count_usage(&app, &dictation);
         if !crate::dictionary::on_pasted(&app, &dictation) {
             continue;
         }
@@ -544,6 +567,25 @@ async fn after_paste(
             text,
             Box::new(move |_, edited: String| crate::dictionary::learn(&app, &dictation, &edited)),
         );
+    }
+}
+
+/// Adds a pasted dictation to today's totals (spec 235, R-1, R-2): after the paste, off the
+/// dictation's path; a failure is dropped and never reaches the user.
+fn count_usage(app: &AppHandle, dictation: &hyperme_core::dictation::Pasted) {
+    use hyperme_core::usage::{speaking_ms, words_changed};
+    let usage = hyperme_platform::history::DictationUsage {
+        words: dictation.text.split_whitespace().count() as u64,
+        speaking_ms: speaking_ms(dictation.audio_samples, SAMPLE_RATE),
+        replacements: dictation.replacements as u64,
+        cleanup_words: words_changed(&dictation.transcript, &dictation.text),
+        app: dictation.app.as_deref(),
+    };
+    // Not `with_history_mut`: nothing is deleted here, so the traces need no cleanup.
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(store) = inner.store.as_mut() {
+        let _ = store.record_dictation(&usage);
     }
 }
 

@@ -190,6 +190,10 @@ pub struct History {
     /// Spec 271, R-19: the days a thread is kept, or "unlimited"; 30 for an older file.
     #[serde(default = "chats_retention_default")]
     pub chats_retention_days: Retention,
+    /// Spec 235, R-4 (IN-2): **Keep usage stats**, Insights' daily totals, numbers and app names
+    /// only, even with history off. A file written before Insights has no such key: on.
+    #[serde(default = "keep_traces_default")]
+    pub keep_usage: bool,
 }
 
 fn keep_traces_default() -> bool {

@@ -65,6 +65,7 @@ const ALLOWED: &[(&str, Show)] = &[
     ("history.keep_traces", Show::OnOff),
     ("history.keep_chats", Show::OnOff),
     ("history.chats_retention_days", Show::AsIs),
+    ("history.keep_usage", Show::OnOff),
     ("timing.log", Show::OnOff),
 ];
 

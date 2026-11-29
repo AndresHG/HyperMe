@@ -235,6 +235,11 @@ pub struct Pasted {
     pub app: Option<String>,
     /// The dictionary entries this dictation used, written as in the dictionary.
     pub used: Vec<String>,
+    /// Substitutions the dictionary made (spec 235, R-1: Insights' fixes).
+    pub replacements: usize,
+    /// Samples of audio the dictation was made from, at the microphone's rate (spec 235,
+    /// R-1: speaking time).
+    pub audio_samples: u64,
 }
 
 /// The speech and cleanup providers one dictation uses.
@@ -317,13 +322,20 @@ struct FailedDictation {
 }
 
 /// Tells the app of a pasted dictation, if it listens (spec 93, D6).
-fn tell(to: Option<&mpsc::UnboundedSender<Pasted>>, text: &Text, app: Option<String>) {
+fn tell(
+    to: Option<&mpsc::UnboundedSender<Pasted>>,
+    text: &Text,
+    app: Option<String>,
+    audio_samples: u64,
+) {
     if let Some(to) = to {
         let _ = to.send(Pasted {
             text: text.text.clone(),
             transcript: text.transcript.clone(),
             app,
             used: text.used.clone(),
+            replacements: text.replacements,
+            audio_samples,
         });
     }
 }
@@ -360,6 +372,8 @@ struct Text {
     /// The transcript after the dictionary, and the entries it used (spec 93, D6).
     transcript: String,
     used: Vec<String>,
+    /// Substitutions the dictionary made (spec 235, R-1).
+    replacements: usize,
     /// The raw transcript, after a cleanup failure or the deadline.
     raw: bool,
     language: Option<String>,
@@ -558,6 +572,8 @@ where
         let mut buffer: Vec<i16> = Vec::new();
         let mut max_length = pin!(sleep_until(start + settings.max_length));
         let mut first_audio = false;
+        // Spec 235, R-1: the audio's length, counted here so it is known without a history.
+        let mut samples: u64 = 0;
         let mut hold = Hold::Held;
 
         loop {
@@ -577,6 +593,7 @@ where
                             first_audio = true;
                             trace.first_audio();
                         }
+                        samples += pcm.len() as u64;
                         if let Some(id) = id {
                             let _ = history.append(id, &pcm);
                         }
@@ -817,7 +834,7 @@ where
         }
         trace.inserted();
         trace.end(Outcome::Pasted);
-        tell(pasted.as_ref(), &text, app);
+        tell(pasted.as_ref(), &text, app, samples);
         if let Some(id) = id {
             let _ = trace.history_write(|| {
                 history.done(id, &text.text, &text.heard, text.language.as_deref())
@@ -991,7 +1008,7 @@ where
             Outcome::Copied
         });
         if same_app {
-            tell(pasted.as_ref(), &text, failed.app);
+            tell(pasted.as_ref(), &text, failed.app, audio.len() as u64);
         }
         let _ = trace.history_write(|| {
             history.done(failed.id, &text.text, &text.heard, text.language.as_deref())
@@ -1262,6 +1279,7 @@ async fn clean<C: CleanupProvider>(
             transcript: raw.to_owned(),
             heard: heard.clone(),
             used: used.clone(),
+            replacements: substituted.made,
             via: speech_via,
         });
     }
@@ -1305,6 +1323,7 @@ async fn clean<C: CleanupProvider>(
                 transcript: raw.to_owned(),
                 heard: heard.clone(),
                 used: used.clone(),
+                replacements: substituted.made,
                 via: joined_via(speech_via, via.map(|v| v.name)),
             })
         }
@@ -1318,6 +1337,7 @@ async fn clean<C: CleanupProvider>(
                 transcript: raw.to_owned(),
                 heard: heard.clone(),
                 used: used.clone(),
+                replacements: substituted.made,
                 via: speech_via,
             })
         }
