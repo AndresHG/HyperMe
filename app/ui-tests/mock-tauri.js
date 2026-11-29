@@ -3,7 +3,20 @@
 // missing here answers null.
 (() => {
   const now = Date.UTC(2026, 10, 27, 9, 30);
-  const item = (id, minutes, text, app) => ({ id, started_ms: now - minutes * 60000, app, language: 'en', text, state: 'done', message: null, has_audio: true, actions: [{ id: 'copy', label: 'Copy', key: 'C' }, { id: 'correct', label: 'Correct for ground truth', key: '⌘E' }, { id: 'delete', label: 'Delete', key: '⌫' }] });
+  // The actions as home.rs `actions` lists them for a dictation with text, audio and a dictionary.
+  const actions = [
+    { id: 'details', label: 'Details', key: 'Space' },
+    { id: 'copy', label: 'Copy', key: '⌘C' },
+    { id: 'paste', label: 'Paste again', key: '↵' },
+    { id: 'correct', label: 'Correct for ground truth', key: '⌘E' },
+    { id: 'fix', label: 'Fix a word', key: '⌘F' },
+    { id: 'undo-edit', label: 'Undo AI edit', key: '' },
+    { id: 'retry', label: 'Retry transcript', key: '⌘R' },
+    { id: 'save-audio', label: 'Save audio…', key: '⌘S' },
+    { id: 'delete', label: 'Delete', key: '⌘⌫' },
+  ];
+  const item = (id, minutes, text, app) => ({ id, started_ms: now - minutes * 60000, app, language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 12000, heard: text.toLowerCase().replace(/[.,]/g, '') + ' um', actions });
+  const long = 'Send the weekly update to the team before lunch. Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week.';
   // Spec 267: the first Correct asks to keep samples; once agreed, it saves.
   let agreed = false;
   const fixtures = {
@@ -16,7 +29,7 @@
     home_blocks: [],
     home_attention: false,
     home_stats: { words_this_week: 1840, seconds_saved: 2460 },
-    home_page: [item(3, 12, 'Send the weekly update to the team before lunch.', 'Mail'), item(2, 95, 'Remind me to review the design tokens pull request.', 'Slack'), item(1, 1500, 'The quick brown fox jumps over the lazy dog.', 'Notes')],
+    home_page: [item(4, 5, long, 'Mail'), item(3, 12, 'Send the weekly update to the team before lunch.', 'Mail'), item(2, 95, 'Remind me to review the design tokens pull request.', 'Slack'), item(1, 1500, 'The quick brown fox jumps over the lazy dog.', 'Notes')],
     home_search: [],
     home_correct: ({ text, agreed: yes }) => {
       if (!agreed && !yes) return { outcome: 'needs_agreement' };
@@ -25,6 +38,15 @@
     },
     home_item: ({ id }) => ({ ...item(id, 12, 'Send the weekly update to the whole team before lunch.', 'Mail'), sample: true }),
     home_failed: [],
+    history_trace: {
+      bars: [
+        { stage: 'speech', start_ms: 10, duration_ms: 352 },
+        { stage: 'dictionary', start_ms: 362, duration_ms: 4 },
+        { stage: 'cleanup', start_ms: 366, duration_ms: 211 },
+        { stage: 'insert', start_ms: 577, duration_ms: 48 },
+      ],
+      speech: ['Speechmatics'], cleanup: ['Groq', 'Llama 3.3'], outcome: 'pasted',
+    },
     home_today: {
       lines: [
         { id: 1, title: 'Review the design tokens pull request', marks: ['new'], rolled: 0 },

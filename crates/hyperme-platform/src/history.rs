@@ -60,6 +60,9 @@ pub struct Item {
     pub has_audio: bool,
     /// Why a failed dictation failed (#98 R-11).
     pub message: Option<String>,
+    /// What speech heard, before the dictionary and cleanup (spec 267, R-1); `None` for
+    /// dictations made before it was kept.
+    pub heard: Option<String>,
 }
 
 /// The texts a benchmark sample needs (spec 267, R-1).
@@ -83,7 +86,8 @@ pub struct Stats {
 pub const TYPING_WPM: u64 = 40;
 
 /// The columns [`item_from_row`] reads, in order.
-const ITEM_COLUMNS: &str = "id, started_ms, app, language, text, state, audio_bytes, message";
+const ITEM_COLUMNS: &str =
+    "id, started_ms, app, language, text, state, audio_bytes, message, transcript";
 
 /// An item from a row of [`ITEM_COLUMNS`], before its audio is checked.
 fn item_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
@@ -97,6 +101,7 @@ fn item_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         audio_bytes: r.get::<_, i64>(6)? as u64,
         has_audio: false,
         message: r.get(7)?,
+        heard: r.get(8)?,
     })
 }
 
@@ -502,6 +507,14 @@ impl SqliteHistory {
                 )
                 .optional(),
         )
+    }
+
+    /// Where a dictation's audio is, while it holds more than a header: for Play and Save
+    /// audio in History. Never shown to the page (#98 R-24).
+    pub fn audio_file(&self, id: DictationId) -> Option<PathBuf> {
+        let path = self.audio_path(id);
+        let bytes = std::fs::metadata(&path).ok()?.len();
+        (bytes > HEADER_BYTES).then_some(path)
     }
 
     /// A dictation's audio file as it is on disk, for a sample (spec 267, R-9).

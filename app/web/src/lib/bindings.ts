@@ -62,6 +62,16 @@ export const commands = {
 	 */
 	homeFixWord: (id: number, heard: string, wanted: string, confirmedCommon: boolean, options?: InvokeOptions) => __TAURI_INVOKE<FixOutcome>("home_fix_word", { id, heard, wanted, confirmedCommon }, options),
 	/**
+	 *  Undo AI edit: the row's text becomes what speech heard, before the dictionary and
+	 *  cleanup; Paste again then pastes that. The first text stays for benchmarks (spec 267).
+	 */
+	homeUndoEdit: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("home_undo_edit", { id }, options),
+	/**
+	 *  Save audio: the dictation's WAV, copied where the user picks in the macOS save panel.
+	 *  Returns false when the panel is cancelled.
+	 */
+	homeSaveAudio: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_save_audio", { id }, options),
+	/**
 	 *  Correct (R-3 to R-7): saves the sample, then shows the corrected text in the row.
 	 *  Async so the copy runs off the main thread (R-17).
 	 */
@@ -874,6 +884,10 @@ export type ItemView_Deserialize = {
 	sample: boolean,
 	/**  What the row offers when selected, with keys (R-13). */
 	actions: Action[],
+	/**  What speech heard before the dictionary and cleanup, for the details sheet. */
+	heard?: string | null,
+	/**  How long the audio plays, in milliseconds; 0 without audio. */
+	audio_ms: number,
 };
 
 /**
@@ -894,6 +908,10 @@ export type ItemView_Serialize = {
 	sample: boolean,
 	/**  What the row offers when selected, with keys (R-13). */
 	actions: Action[],
+	/**  What speech heard before the dictionary and cleanup, for the details sheet. */
+	heard: string | null,
+	/**  How long the audio plays, in milliseconds; 0 without audio. */
+	audio_ms: number,
 };
 
 /**

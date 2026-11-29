@@ -124,6 +124,16 @@ fn main() {
         .plugin(tauri_nspanel::init())
         // Checks and installs signed updates when the user asks (docs/RELEASING.md).
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // The save panel for Save audio in History.
+        .plugin(tauri_plugin_dialog::init())
+        // History's player reads a dictation's audio here (home::serve_audio).
+        .register_asynchronous_uri_scheme_protocol(home::AUDIO_SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let webview = ctx.webview_label().to_owned();
+            std::thread::spawn(move || {
+                responder.respond(home::serve_audio(&app, &webview, &request))
+            });
+        })
         .invoke_handler(specta.invoke_handler());
     builder
         .setup(move |app| {

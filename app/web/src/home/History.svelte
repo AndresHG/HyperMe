@@ -6,8 +6,10 @@
   import { commands, on, type HomeInfo, type Item } from '../lib/ipc';
   import { Button, Menu, Sheet, type MenuItem } from '../lib/ui';
   import { queryWords } from './format';
+  import HistoryDetails from './HistoryDetails.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
+  import { stop as stopAudio } from './player.svelte';
   import { forget, say, stateOf } from './rows.svelte';
   import { openSettings } from './settings.svelte';
 
@@ -23,6 +25,8 @@
   let list = $state<HistoryList>();
   let search = $state<HTMLInputElement>();
   let menu = $state({ open: false, x: 0, y: 0 });
+  // The dictation whose details sheet is open.
+  let details = $state<number | null>(null);
   // Spec 267, R-6: the dictation waiting for the one-time agreement to keep ground truth.
   let agreeFor = $state<number | null>(null);
   let keepButton = $state<HTMLButtonElement>();
@@ -37,7 +41,11 @@
   const itemOf = (id: number) => items.find((i) => i.id === id);
   const has = (id: number, action: string) => (itemOf(id)?.actions ?? []).some((a) => a.id === action);
   const selectedItem = $derived(selected === null ? undefined : itemOf(selected));
-  const menuItems = $derived<MenuItem[]>((selectedItem?.actions ?? []).map((a) => ({ id: a.id, label: a.label, key: a.key })));
+  const detailsItem = $derived(details === null ? undefined : itemOf(details));
+  // Copy is on the row itself, so the ⋯ menu leaves it out (⌘C still copies).
+  const menuItems = $derived<MenuItem[]>(
+    (selectedItem?.actions ?? []).filter((a) => a.id !== 'copy').map((a) => ({ id: a.id, label: a.label, key: a.key, danger: a.id === 'delete' })),
+  );
 
   function reset() {
     before = null;
@@ -114,7 +122,22 @@
   async function run(id: number, action: string) {
     if (!has(id, action)) return;
     const state = stateOf(id);
+    // A step that happens on the row closes the details sheet first.
+    if (details !== null && ['correct', 'fix', 'delete'].includes(action)) {
+      details = null;
+      await select(id);
+    }
     try {
+      if (action === 'details') details = id;
+      if (action === 'undo-edit') {
+        await commands.homeUndoEdit(id);
+        const item = await commands.homeItem(id);
+        if (item) replace(item);
+        say(id, 'Back to what was heard. Press ↵ to paste it again');
+      }
+      if (action === 'save-audio') {
+        if (await commands.homeSaveAudio(id)) say(id, 'Audio saved');
+      }
       if (action === 'copy') {
         await commands.homeCopy(id);
         say(id, 'Copied');
@@ -151,6 +174,7 @@
       const next = items[at + 1] ?? items[at - 1] ?? null;
       selected = null;
       forget(id);
+      stopAudio();
       items = items.filter((i) => i.id !== id);
       if (next) select(next.id);
     } catch (error) {
@@ -218,8 +242,8 @@
 
   // ---- Keys (R-13) ----
   function onkeydown(e: KeyboardEvent) {
-    // The modal has its own keys: Esc closes it, ↵ presses its focused button.
-    if (agreeFor !== null) return;
+    // A modal has its own keys: Esc closes it, ↵ presses its focused button.
+    if (agreeFor !== null || details !== null) return;
     keys(e);
     typeToSearch(e);
   }
@@ -243,6 +267,11 @@
       else select(null);
       return;
     }
+    if (e.key === ' ' && !typing && !mode) {
+      e.preventDefault();
+      run(id, 'details');
+      return;
+    }
     if (e.key === 'Enter' && !typing) {
       e.preventDefault();
       if (mode?.kind === 'confirm-delete') confirmDelete(id);
@@ -263,6 +292,9 @@
     } else if (e.key === 'e') {
       e.preventDefault();
       run(id, 'correct');
+    } else if (e.key === 's') {
+      e.preventDefault();
+      run(id, 'save-audio');
     } else if (e.key === 'Backspace') {
       e.preventDefault();
       run(id, 'delete');
@@ -314,6 +346,7 @@
   ];
   onDestroy(() => {
     clearTimeout(searchTimer);
+    stopAudio();
     stops.forEach((s) => s.then((off) => off()));
   });
 
@@ -357,6 +390,7 @@
     {selected}
     {scroller}
     onselect={(id) => select(id, false)}
+    ondetails={(id) => run(id, 'details')}
     onrun={run}
     onmenu={openMenu}
     onfixtext={offerFix}
@@ -365,6 +399,12 @@
   />
   <div class="more" id="more">{more}</div>
 </section>
+
+<Sheet bind:open={() => detailsItem !== undefined, (open) => !open && (details = null)} label="Dictation details" size="medium">
+  {#if detailsItem}
+    <HistoryDetails item={detailsItem} onrun={(action) => details !== null && run(details, action)} onclose={() => (details = null)} />
+  {/if}
+</Sheet>
 
 <Sheet bind:open={() => agreeFor !== null, (open) => !open && (agreeFor = null)} label="Keep ground truth" size="alert">
   <div class="agree" id="agree">

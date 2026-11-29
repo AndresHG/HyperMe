@@ -1,0 +1,61 @@
+// History's one audio player (Play on a row and in the details sheet). The audio comes from the
+// app's `hyperme-audio` scheme in ranges (home.rs, `serve_audio`), so the page never holds a
+// dictation's file; when playing stops the element lets it go, and idle memory is unchanged.
+
+export const player = $state<{ id: number | null; playing: boolean; at: number; length: number }>({
+  id: null,
+  playing: false,
+  at: 0,
+  length: 0,
+});
+
+let audio: HTMLAudioElement | null = null;
+
+/** Where a dictation's audio is served (macOS WebKit's form of a custom scheme). */
+export const audioUrl = (id: number) => `hyperme-audio://localhost/${id}`;
+
+function element(): HTMLAudioElement {
+  if (audio) return audio;
+  const a = new Audio();
+  a.preload = 'none';
+  a.ontimeupdate = () => (player.at = a.currentTime);
+  a.onloadedmetadata = () => (player.length = Number.isFinite(a.duration) ? a.duration : player.length);
+  a.onpause = () => (player.playing = false);
+  a.onplay = () => (player.playing = true);
+  a.onended = () => stop();
+  a.onerror = () => stop();
+  audio = a;
+  return a;
+}
+
+/** Plays a dictation, or pauses it when it is the one playing. */
+export function toggle(id: number, seconds = 0) {
+  const a = element();
+  if (player.id === id) {
+    if (a.paused) void a.play();
+    else a.pause();
+    return;
+  }
+  player.id = id;
+  player.at = 0;
+  player.length = seconds;
+  a.src = audioUrl(id);
+  void a.play().catch(() => stop());
+}
+
+/** Jumps to a point of the dictation playing or paused. */
+export function seek(seconds: number) {
+  if (audio && player.id !== null) audio.currentTime = seconds;
+}
+
+/** Stops and frees the audio. */
+export function stop() {
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  }
+  player.id = null;
+  player.playing = false;
+  player.at = 0;
+}
