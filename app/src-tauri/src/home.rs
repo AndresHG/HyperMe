@@ -27,17 +27,19 @@ pub struct Section {
 /// Commands join later.
 /// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
 /// with their own changes.
-pub fn sections(dictionary_present: bool, insights: bool) -> Vec<Section> {
+pub fn sections(dictionary_present: bool, preview: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
-    let mut list = vec![
-        ("home", "Home", "home.html"),
-        ("history", "History", "home.html"),
-    ];
+    let mut list = vec![("home", "Home", "home.html")];
+    // Spec 271, R-7 (CH-4): Chat second, with the 0.2 preview.
+    if preview {
+        list.push(("chat", "Chat", "home.html"));
+    }
+    list.push(("history", "History", "home.html"));
     if dictionary_present {
         list.push(("dictionary", "Dictionary", "home-dictionary.html"));
     }
     // Spec 235, R-7: Insights after the Dictionary, with the 0.2 preview only.
-    if insights {
+    if preview {
         list.push(("insights", "Insights", "home.html"));
     }
     list.into_iter()
@@ -418,8 +420,8 @@ mod window {
         state(app).dictionary.is_some()
     }
 
-    /// Insights is listed with the 0.2 preview only (spec 235, R-7).
-    fn insights_on(app: &AppHandle) -> bool {
+    /// The 0.2 preview switch: Chat and Insights show only with it (spec 271, spec 235, R-7).
+    fn preview_on(app: &AppHandle) -> bool {
         hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref())
     }
 
@@ -470,7 +472,7 @@ mod window {
     pub fn open(app: &AppHandle, target: &str) {
         let resolved = hash(resolve(
             target,
-            &sections(has_dictionary(app), insights_on(app)),
+            &sections(has_dictionary(app), preview_on(app)),
             &blocks(),
         ));
         if let Some(window) = app.get_webview_window(HOME) {
@@ -585,7 +587,7 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub fn home_sections(app: AppHandle) -> Vec<Section> {
-        sections(has_dictionary(&app), insights_on(&app))
+        sections(has_dictionary(&app), preview_on(&app))
     }
 
     /// The Home page's blocks (R-9).
@@ -1122,17 +1124,19 @@ mod tests {
             ids(sections(true, false)),
             [("home", "⌘1"), ("history", "⌘2"), ("dictionary", "⌘3")]
         );
-        // Spec 235, R-7: Insights last, with the 0.2 preview, keyed by its place.
+        // Spec 271, R-7 (CH-4) and spec 235, R-7: with the 0.2 preview, Chat is second and
+        // Insights last; the keys follow the order of the sections shown.
         assert_eq!(
             ids(sections(true, true)),
             [
                 ("home", "⌘1"),
-                ("history", "⌘2"),
-                ("dictionary", "⌘3"),
-                ("insights", "⌘4")
+                ("chat", "⌘2"),
+                ("history", "⌘3"),
+                ("dictionary", "⌘4"),
+                ("insights", "⌘5")
             ]
         );
-        assert_eq!(ids(sections(false, true))[2], ("insights", "⌘3"));
+        assert_eq!(ids(sections(false, true))[3], ("insights", "⌘4"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }

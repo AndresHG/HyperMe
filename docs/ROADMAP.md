@@ -72,7 +72,7 @@ This does not change the dictation core, which stays on cloud speech for speed.
 | --- | --- | --- |
 | Meeting prompt | When a call app holds the microphone, or a calendar meeting with other attendees starts, the dot shows "In a meeting. Transcribe?". Enter starts; Esc or 20 seconds dismisses; mute per app. Nothing records without a yes, as in Wispr Flow and Granola. Noticed through a macOS "microphone in use" event, so no polling and no idle CPU | 5 |
 | Meetings page | One list for every transcript. A calendar event is attached when the times overlap (within 15 minutes, as Granola) and can be changed by hand; without one, the title is generated after the meeting | 5 |
-| Contexts (tags) | Two levels: a group (Customers, Family) holds contexts (Amazon, Mother). Each context is a Markdown file in the memory folder (`customers/amazon.md`) with its facts and aliases ("AWS", "mamá"); groups are folders. Tasks, facts and meetings carry context ids in the SQLite index | 3 (memory), 4 (tasks), 5 (meetings) |
+| Contexts (tags) | Two levels: a group (Customers, Family) holds contexts (Amazon, Mother). Each context is a Markdown file in the memory folder (`customers/amazon.md`) with its facts and aliases ("AWS", "mamá"); groups are folders. Tasks, facts and meetings carry context ids in the SQLite index. *Amended 29 November 2026 (E-2, [people and names](#people-and-names-later)): groups are labels and files are kept by kind, so one person can be in two groups* | 3 (memory), 4 (tasks), 5 (meetings) |
 | Linking | Local and deterministic: names and aliases matched in Rust, no extra model call. The command call that already parses "remember …" may pick the context. A new context or a fact that replaces an old one goes to the approval list | 3 |
 | Fact format | One fact per line with its date, `[[links]]` to other files, aliases in the file's properties, readable in Obsidian. A fact can be marked as replaced by a newer one | 3 |
 | Meetings and to-dos | No direct link. "For Amazon" puts a to-do or fact under Amazon, and the Amazon meeting shows beside it through the shared context | 5 |
@@ -100,29 +100,34 @@ Hyper should know who a spoken name means, as part of the memory work above:
   fact; nothing about people is stored outside the memory folder on the user's Mac.
 
 Researched on 29 November 2026: [people, companies and the graph](research/2026-11-29-entities-and-graph.md).
-Its recommendations, none decided yet:
+**Decided by the owner the same day** (E-1 to E-12, section 9.1 of the research):
 
 - The graph is the memory folder: one file per person, company or context, with a stable id and a
   type, links between files and the SQLite index. No graph database and no model that extracts
   entities from everything said.
-- Three kinds of thing: person, organisation, and context for everything else.
-- Contexts stay, with one change proposed to N-3: folders by kind and groups as a label, so one
-  person can be in two groups (question E-2).
+- Three kinds of thing: person, organisation, and context for everything else. A calendar event
+  or meeting is its own record linked to its people, not a fourth kind.
+- Contexts stay, with one change to N-3: folders by kind and groups as a label, so one person
+  can be in two groups (E-2).
 - A spoken name resolves on the Mac with no model call: a clear match links and shows a chip, a
-  tie asks, no match stays text. Two people are never merged without a yes.
-- On screen: first a chip on the task that filters the list, then the card, then the graph.
+  tie asks, no match stays text. Two people are never merged without a yes, and a new person is
+  never created without one.
+- On screen: first a chip on the task that filters the list, then the card. The graph view is
+  Obsidian's first; an in-app one is decided after the cards have been used.
+- No Contacts access at first; names of approved people go to the dictionary so dictation spells
+  them right; facts about other people are not exposed through the MCP server by default.
 - A model helps where rules cannot (owner, 29 November 2026): when several people fit a name,
   the Commands model ranks them inside the call a command already makes and the user decides;
-  and a regular tidy-up pass by a strong model proposes links, merges and clean-ups for
-  approval, so the graph improves over time.
+  and a tidy-up pass by a strong model, run from a button, proposes links, merges and clean-ups
+  for approval (format-only fixes apply by themselves), so the graph improves over time.
 
-Where this differs from the bullets above (a person is a kind of its own beside contexts; links
-from tasks to people live with the task list in SQLite, as tasks do), the research proposes a
-change and the owner has not decided it.
+Where this differs from the bullets above (a person is a kind of its own beside contexts; when
+several people fit, Hyper shows the options instead of picking by itself; links from tasks to
+people live with the task list in SQLite, as tasks do), the decisions of 29 November stand.
 
 The research lists the few things 0.2 to 0.4 should do or avoid so this is not blocked (its
-section 8), and the questions for the interview before the memory spec (E-1 to E-12; [PRD](PRD.md)
-Q-16). Tracked in issue [#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task
+section 8). How Hyper notices facts by itself is still open for the memory spec
+([PRD](PRD.md) Q-16). Tracked in issue [#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task
 commands in 0.2 match a name to tasks by their text only.
 
 ## How this differs from the earlier plan

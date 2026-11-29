@@ -59,6 +59,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/FIELD.md`: existing projects and what to borrow from each
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
   send, and backends (research; PRD Q-18 decided: no telemetry, a report bundle)
+- `docs/research/2026-11-29-entities-and-graph.md`: people, companies and the graph for the memory
+  work after 1.0: what exists, the plan, the hooks 0.2 to 0.4 keep (section 8) and the owner's
+  decisions E-1 to E-12 (section 9.1, 29 November 2026)
 - `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
   task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
 - `docs/UX.md`: UX and UI by phase (one shape at the bottom centre: dot, pill, card and quick sheet; the Home window; settings and menus), with mockups in `docs/ux/` (draft)
@@ -141,6 +144,11 @@ passes, update this section and record the evidence in `docs/results/`.
   every time and never records without a yes; tags are two-level contexts (Customers > Amazon),
   each a file in the memory folder; facts and to-dos link to meetings only through contexts. See
   `docs/ROADMAP.md`, "Notes, memory and contexts".
+- People, companies and the graph (owner, 29 November 2026; after 1.0, with memory): three kinds
+  of thing (person, organisation, context), each a file in the memory folder with a stable id;
+  groups are labels, not folders (amends the line above); a spoken name links on a clear match
+  and asks on a tie; nothing about people is created or merged without a yes; no Contacts access
+  at first. See `docs/research/2026-11-29-entities-and-graph.md`, section 9.1.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with ChatGPT"
   is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
   by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude Code or Codex task by
