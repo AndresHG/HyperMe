@@ -98,9 +98,11 @@ impl fmt::Debug for DeviceClient {
 
 impl DeviceClient {
     pub fn new(endpoints: &DeviceEndpoints) -> Self {
+        // No redirects: a 307 on the token POST would resend the device code elsewhere.
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default();
         DeviceClient {
@@ -134,10 +136,17 @@ impl DeviceClient {
                 .map(str::to_owned)
                 .ok_or_else(|| OAuthError::Network(format!("the device code answer has no {name}")))
         };
+        let verification_uri = field("verification_uri")?;
+        if verification_uri != self.endpoints.verification_page {
+            // HyperMe opens only the preset's page, never one the answer names.
+            return Err(OAuthError::Config(
+                "the sign-in answer named an unexpected page".to_owned(),
+            ));
+        }
         Ok(DeviceCode {
             device_code: field("device_code")?,
             user_code: field("user_code")?,
-            verification_uri: field("verification_uri")?,
+            verification_uri,
             expires_in: Duration::from_secs(json["expires_in"].as_u64().unwrap_or(900)),
             interval: json["interval"]
                 .as_u64()

@@ -321,3 +321,26 @@ pub fn forget_device(
         connector.name
     ))
 }
+
+/// The scopes asked for that GitHub did not grant (the user can narrow a grant on its page);
+/// `granted` is space- or comma-separated, as GitHub sends it. A scope another asked one covers
+/// counts as granted (`repo` covers `public_repo`).
+pub fn not_granted(connector: &Connector, asked: &[String], granted: &str) -> Vec<String> {
+    let granted: Vec<&str> = granted
+        .split([' ', ','])
+        .filter(|s| !s.is_empty())
+        .collect();
+    asked
+        .iter()
+        .filter(|scope| {
+            !granted.contains(&scope.as_str())
+                && !granted.iter().any(|g| {
+                    connector
+                        .scope_covers
+                        .get(*g)
+                        .is_some_and(|covered| covered.contains(scope))
+                })
+        })
+        .cloned()
+        .collect()
+}

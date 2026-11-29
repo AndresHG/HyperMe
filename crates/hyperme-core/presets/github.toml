@@ -22,6 +22,7 @@ scope_covers = { repo = ["public_repo"] }
 device_url = "https://github.com/login/device/code"
 token_url = "https://github.com/login/oauth/access_token"
 client_id = "Ov23liCnJwlgheltlfKs"
+verification_page = "https://github.com/login/device"
 # Where a pasted fine-grained token is made, and where the user takes access back: without a
 # client secret HyperMe cannot revoke a token itself.
 token_page = "https://github.com/settings/personal-access-tokens/new"

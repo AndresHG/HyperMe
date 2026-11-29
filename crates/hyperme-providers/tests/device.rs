@@ -72,7 +72,7 @@ async fn the_code_request_asks_only_for_the_chosen_scope() {
     let device = FakeDevice::start(vec![]).await;
     let code = client(&device).start(&["repo"]).await.unwrap();
     assert_eq!(code.user_code, "WDJB-MJHT");
-    assert_eq!(code.verification_uri, "https://example.test/login/device");
+    assert_eq!(code.verification_uri, "https://github.com/login/device");
     assert_eq!(code.interval, Duration::from_secs(5));
     assert!(!format!("{code:?}").contains("fake-device-code"));
     let (path, form) = &device.requests()[0];
@@ -313,4 +313,52 @@ async fn renew_takes_a_newer_token_from_the_keychain() {
     assert_eq!(auth.renew(&old).await.unwrap().secret(), "fake-new");
     let again = auth.renew(&auth.token().await.unwrap()).await.unwrap_err();
     assert!(matches!(again, OAuthError::SignInAgain), "{again:?}");
+}
+
+/// Coordinator's review of PR 342: an answer naming another page than the preset's is refused,
+/// so HyperMe never opens a page, app or scheme the server picked.
+#[tokio::test]
+async fn an_answer_naming_another_page_is_refused() {
+    let device = FakeDevice::start(vec![]).await;
+    for page in [
+        "file:///Applications/Calculator.app",
+        "https://github.com.example.test/login/device",
+        "http://github.com/login/device",
+    ] {
+        device.set_verification(page);
+        let error = client(&device).start(&["public_repo"]).await.unwrap_err();
+        assert!(matches!(error, OAuthError::Config(_)), "{page}: {error:?}");
+        assert!(!error.to_string().contains(page), "{error}");
+    }
+}
+
+/// Coordinator's review of PR 342: a redirect on the token poll is not followed, so the device
+/// code is never sent anywhere else; the poll counts as a blip and the next one goes on.
+#[tokio::test]
+async fn a_redirect_on_the_token_poll_is_not_followed() {
+    let device = FakeDevice::start(vec![Poll::Redirect, Poll::Token]).await;
+    let client = client(&device);
+    let code = client.start(&["public_repo"]).await.unwrap();
+    client.wait(&code, &Recorded::default()).await.unwrap();
+    assert!(
+        !device
+            .requests()
+            .iter()
+            .any(|(path, _)| path == "/elsewhere"),
+        "the redirect was followed"
+    );
+}
+
+/// Coordinator's review of PR 342: a grant narrower than what was asked is named, so the sheet
+/// can say private repositories are out of reach.
+#[tokio::test]
+async fn a_narrower_grant_is_named() {
+    let device = FakeDevice::start(vec![]).await;
+    let github = github(&device, None);
+    let repo = vec!["repo".to_owned()];
+    assert_eq!(setup::not_granted(&github, &repo, "public_repo"), ["repo"]);
+    assert!(setup::not_granted(&github, &repo, "repo").is_empty());
+    let public = vec!["public_repo".to_owned()];
+    assert!(setup::not_granted(&github, &public, "repo,gist").is_empty());
+    assert!(setup::not_granted(&github, &public, "public_repo").is_empty());
 }

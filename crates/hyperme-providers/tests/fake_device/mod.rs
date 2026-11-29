@@ -15,6 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 #[derive(Clone, Debug)]
 pub enum Poll {
     Pending,
+    /// A 307 to `/elsewhere` on the same server, which a client must not follow.
+    Redirect,
     /// A server error page, not JSON: a blip on the way.
     Garbage,
     /// `slow_down`, with the new interval when `Some`.
@@ -36,6 +38,8 @@ struct State {
     refresh_tokens: Vec<String>,
     /// Refresh works only with a client secret, as GitHub documents.
     refresh_needs_secret: bool,
+    /// The page the code answer names.
+    verification: String,
     next: u32,
 }
 
@@ -53,6 +57,7 @@ impl FakeDevice {
             script: script.into(),
             interval: 5,
             expires_in: 900,
+            verification: "https://github.com/login/device".to_owned(),
             ..State::default()
         }));
         let shared = state.clone();
@@ -78,6 +83,11 @@ impl FakeDevice {
 
     pub fn set_expires_in(&self, seconds: u64) {
         self.state.lock().unwrap().expires_in = seconds;
+    }
+
+    /// Names another page in the code answer, as a tampered answer would.
+    pub fn set_verification(&self, url: &str) {
+        self.state.lock().unwrap().verification = url.to_owned();
     }
 
     pub fn refresh_needs_secret(&self) {
@@ -132,7 +142,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                 &serde_json::json!({
                     "device_code": "fake-device-code",
                     "user_code": "WDJB-MJHT",
-                    "verification_uri": "https://example.test/login/device",
+                    "verification_uri": s.verification,
                     "expires_in": s.expires_in,
                     "interval": s.interval,
                 })
@@ -142,6 +152,8 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                 Some("urn:ietf:params:oauth:grant-type:device_code") => {
                     match s.script.pop_front().unwrap_or(Poll::Pending) {
                         Poll::Pending => error("authorization_pending"),
+                        Poll::Redirect => "HTTP/1.1 307 Temporary Redirect\r\nlocation: /elsewhere\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned(),
                         Poll::Garbage => "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/html\r\ncontent-length: 5\r\nconnection: close\r\n\r\n<html"
                             .to_owned(),
                         Poll::SlowDown(None) => error("slow_down"),

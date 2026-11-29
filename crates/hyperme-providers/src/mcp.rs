@@ -317,6 +317,23 @@ impl fmt::Debug for RemoteServer {
     }
 }
 
+/// Follows a redirect only within the server's own origin (scheme, host and port), so a
+/// redirect can never carry the bearer token or a tool call to another host (coordinator's
+/// review of PR 342). Up to 10, as before.
+fn same_origin(url: &str) -> reqwest::redirect::Policy {
+    let origin = reqwest::Url::parse(url).ok().map(|u| u.origin());
+    reqwest::redirect::Policy::custom(move |attempt| {
+        let same = origin
+            .as_ref()
+            .is_some_and(|origin| attempt.url().origin() == *origin);
+        if !same || attempt.previous().len() >= 10 {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 impl RemoteServer {
     pub fn new(
         id: &str,
@@ -327,6 +344,7 @@ impl RemoteServer {
     ) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(same_origin(url))
             .build()
             .unwrap_or_default();
         RemoteServer {

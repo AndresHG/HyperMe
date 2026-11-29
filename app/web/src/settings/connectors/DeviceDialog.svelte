@@ -47,7 +47,7 @@
       start = await commands.connectorsDeviceStart(preset.connector, chosen);
       mode = 'code';
       wait = { text: 'Waiting for you to approve on GitHub…', tone: 'warn' };
-      done = await commands.connectorsDeviceWait(preset.connector, word, chosen);
+      done = await commands.connectorsDeviceWait(preset.connector, word);
       await s.refreshConnectors();
       wait = noMark;
     } catch (e) {

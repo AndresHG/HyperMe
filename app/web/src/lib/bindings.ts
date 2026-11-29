@@ -267,7 +267,7 @@ export const commands = {
 	 *  Step 2: waits for the approval at GitHub's pace (AC-4), keeps the token in the keychain
 	 *  (AC-5) and adds the account. Stop waiting cancels it.
 	 */
-	connectorsDeviceWait: (connector: string, label: string, features: string[], options?: InvokeOptions) => __TAURI_INVOKE<SignInResult>("connectors_device_wait", { connector, label, features }, options),
+	connectorsDeviceWait: (connector: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<SignInResult>("connectors_device_wait", { connector, label }, options),
 	/**
 	 *  "Paste a token instead" (AC-7): keeps the token only if the server takes it, then adds
 	 *  the account with the default switches.

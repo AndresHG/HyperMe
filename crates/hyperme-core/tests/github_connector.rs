@@ -29,6 +29,7 @@ fn the_github_preset_is_built_in_data() {
         "https://github.com/login/oauth/access_token"
     );
     assert_eq!(device.client_id, "Ov23liCnJwlgheltlfKs");
+    assert_eq!(device.verification_page, "https://github.com/login/device");
     assert!(
         device
             .applications_page

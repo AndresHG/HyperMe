@@ -657,9 +657,16 @@ pub struct DeviceStart {
     expires_in: u32,
 }
 
-/// The device-flow code waiting for the user, by connector.
-static DEVICE: std::sync::Mutex<Option<(String, hyperme_providers::device::DeviceCode)>> =
-    std::sync::Mutex::new(None);
+/// A device-flow sign-in waiting for the user: the connector, the code, and the switches and
+/// scopes asked for at start, which the wait uses as they were (coordinator's review of PR 342).
+struct Pending {
+    connector: String,
+    code: hyperme_providers::device::DeviceCode,
+    features: Vec<String>,
+    scopes: Vec<String>,
+}
+
+static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 
 /// A device-flow connector, refused with the 0.2 preview off (AC-2).
 fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
@@ -686,19 +693,28 @@ pub async fn connectors_device_start(
     use hyperme_providers::oauth::Browser;
     let preset = device_preset(&app, &connector)?;
     let scopes = setup_core::consent_scopes(&preset, &features)?;
-    let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    let asked: Vec<&str> = scopes.iter().map(String::as_str).collect();
     let code = setup::device_client(&preset)
         .map_err(|e| e.to_string())?
-        .start(&scopes)
+        .start(&asked)
         .await
         .map_err(|e| e.to_string())?;
-    hyperme_providers::oauth::SystemBrowser.open(&code.verification_uri)?;
+    // The page is the preset's; `start` refused an answer naming another.
+    let Auth::Device(device) = &preset.auth else {
+        return Err("not a device-flow connector".to_owned());
+    };
+    hyperme_providers::oauth::SystemBrowser.open(&device.verification_page)?;
     let start = DeviceStart {
         user_code: code.user_code.clone(),
         verification_uri: code.verification_uri.clone(),
         expires_in: u32::try_from(code.expires_in.as_secs()).unwrap_or(u32::MAX),
     };
-    *DEVICE.lock().unwrap_or_else(|p| p.into_inner()) = Some((connector, code));
+    *DEVICE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Pending {
+        connector,
+        code,
+        features,
+        scopes,
+    });
     Ok(start)
 }
 
@@ -710,7 +726,6 @@ pub async fn connectors_device_wait(
     app: AppHandle,
     connector: String,
     label: String,
-    features: Vec<String>,
 ) -> Result<SignInResult, SignInError> {
     let fail = |message: String| SignInError {
         message,
@@ -720,8 +735,10 @@ pub async fn connectors_device_wait(
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = device_preset(&app, &connector).map_err(fail)?;
     // Kept until the next start, so "Open GitHub again" still finds the code page.
-    let code = match DEVICE.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-        Some((id, code)) if *id == connector => code.clone(),
+    let (code, features, scopes) = match DEVICE.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        Some(p) if p.connector == connector => {
+            (p.code.clone(), p.features.clone(), p.scopes.clone())
+        }
         _ => return Err(fail("Start the sign-in again".to_owned())),
     };
     let client = setup::device_client(&preset).map_err(sign_in_error)?;
@@ -739,7 +756,20 @@ pub async fn connectors_device_wait(
     let account = format!("{connector}:{label}");
     setup::save_device_token(&*store, &account, &token).map_err(sign_in_error)?;
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
-    finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await
+    let mut done =
+        finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await?;
+    let missing = setup::not_granted(&preset, &scopes, &token.scope);
+    if !missing.is_empty() {
+        done.checks.insert(
+            0,
+            format!(
+                "{} did not grant {}: private repositories stay out of reach",
+                preset.name,
+                missing.join(", ")
+            ),
+        );
+    }
+    Ok(done)
 }
 
 /// "Paste a token instead" (AC-7): keeps the token only if the server takes it, then adds
@@ -872,11 +902,7 @@ pub fn connectors_open_url(app: AppHandle, connector: String, which: String) -> 
         // taken back, and the code page again.
         (Auth::Device(device), "token") => Some(device.token_page.clone()),
         (Auth::Device(device), "applications") => Some(device.applications_page.clone()),
-        (Auth::Device(_), "device") => DEVICE
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-            .map(|(_, code)| code.verification_uri.clone()),
+        (Auth::Device(device), "device") => Some(device.verification_page.clone()),
         _ => {
             let help = preset.setup.ok_or("no setup help for this connector")?;
             match which.as_str() {

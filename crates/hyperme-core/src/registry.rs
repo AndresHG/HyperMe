@@ -206,6 +206,9 @@ pub struct DeviceEndpoints {
     pub token_url: String,
     /// The app's public client ID.
     pub client_id: String,
+    /// The only page HyperMe opens for the user's code: an answer naming another is refused,
+    /// since `open` would take any scheme or app (coordinator's review of PR 342).
+    pub verification_page: String,
     /// Where the user makes a token to paste instead.
     pub token_page: String,
     /// Where the user takes access back; HyperMe cannot revoke without a client secret.
@@ -618,6 +621,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             for (name, url) in [
                 ("device_url", &device.device_url),
                 ("token_url", &device.token_url),
+                ("verification_page", &device.verification_page),
                 ("token_page", &device.token_page),
                 ("applications_page", &device.applications_page),
             ] {
