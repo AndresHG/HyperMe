@@ -152,6 +152,44 @@ fn add_tasks_takes_a_chain_with_words_and_iso_dates() {
     ));
 }
 
+/// AC-4a (R-11): a due time is taken with or without its offset, since models often leave it
+/// out, and words in the ISO field are still refused.
+#[test]
+fn a_due_time_without_an_offset_is_taken() {
+    let registry = ToolRegistry::built_in();
+    let offered = ["add_tasks", "update_task"];
+    for due in [
+        "2026-11-28T10:00:00",
+        "2026-11-28T10:00",
+        "2026-11-28T10:00:00Z",
+        "2026-11-28T10:00:00.5+01:00",
+    ] {
+        let add = call(
+            "add_tasks",
+            json!({"tasks": [{"title": "Send the form", "due_iso": due}]}),
+        );
+        let update = call("update_task", json!({"task": "the form", "due_iso": due}));
+        assert!(validate_call(&registry, &offered, &[add]).is_ok(), "{due}");
+        assert!(
+            validate_call(&registry, &offered, &[update]).is_ok(),
+            "{due}"
+        );
+    }
+    for due in ["Friday at 10", "2026-11-28", "10:00"] {
+        let add = call(
+            "add_tasks",
+            json!({"tasks": [{"title": "Send the form", "due_iso": due}]}),
+        );
+        assert!(
+            matches!(
+                validate_call(&registry, &offered, &[add]),
+                Err(Refusal::InvalidFields { .. })
+            ),
+            "{due}"
+        );
+    }
+}
+
 /// AC-4a (R-14): a connector tool keeps the class its connector gives it: read stays read,
 /// "ask before" is outside, off is left out; so is a tool whose schema does not compile.
 #[test]

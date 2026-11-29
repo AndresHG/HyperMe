@@ -91,19 +91,26 @@ pub struct ToolRegistry {
     tools: Vec<Tool>,
 }
 
-/// A date said as words comes back twice (R-11): the words, and the model's ISO value.
-fn when(words: &str, iso: &str, format: &str) -> [(String, Value); 2] {
+/// A date said as words comes back twice (R-11): the words, and the model's ISO value, which
+/// `check` (a schema fragment) holds to its form.
+fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
+    let mut value = json!({"type": "string", "description": "The same as an ISO 8601 value in the user's time zone."});
+    if let (Some(value), Value::Object(check)) = (value.as_object_mut(), check) {
+        value.extend(check);
+    }
     [
         (
             words.to_owned(),
             json!({"type": "string", "description": "The day or time as said, such as \"tomorrow at 10\" or \"el lunes\"."}),
         ),
-        (
-            iso.to_owned(),
-            json!({"type": "string", "format": format, "description": "The same as an ISO 8601 value in the user's time zone."}),
-        ),
+        (iso.to_owned(), value),
     ]
 }
+
+/// An ISO 8601 date and time, with or without its offset: models often leave the offset out,
+/// and the app reads a value without one in the user's time zone (R-11). The `date-time` format
+/// would refuse those, so the whole call would fail.
+const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
 
 fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
     json!({
@@ -125,8 +132,8 @@ fn text(name: &str, description: &str) -> (String, Value) {
 /// The fields a task can be given or changed by voice (specs/92-daily-tasks, R-2, R-4, R-9).
 fn task_fields() -> Vec<(String, Value)> {
     let mut fields = vec![text("notes", "Anything else said about the task.")];
-    fields.extend(when("day", "day_iso", "date"));
-    fields.extend(when("due", "due_iso", "date-time"));
+    fields.extend(when("day", "day_iso", json!({"format": "date"})));
+    fields.extend(when("due", "due_iso", json!({"pattern": DATE_TIME})));
     fields.push(text(
         "after",
         "The task this one waits for, as said (\"after the insurance call\").",

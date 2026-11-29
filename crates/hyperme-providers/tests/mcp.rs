@@ -391,3 +391,26 @@ async fn connects_to_a_server_that_refuses_initialize() {
         .await
         .unwrap();
 }
+
+/// specs/27-voice-commands AC-4a (R-7, R-14): the tools a server lists reach the command
+/// registry with their schema, and take their class from the connector, not from the server.
+#[tokio::test]
+async fn listed_tools_reach_the_command_registry() {
+    use hyperme_core::commands::tools::{ToolClass, ToolRegistry};
+    use hyperme_core::config::Connectors;
+    use hyperme_core::connector_settings as cs;
+
+    let world = World::new(3600).await;
+    let listed = world.server.list_command_tools().await.unwrap();
+    let names: Vec<&str> = listed.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, vec![READ_TOOL, WRITE_TOOL]);
+    assert_eq!(listed[0].description, "synthetic test tool");
+    assert_eq!(listed[0].input_schema["type"], "object");
+
+    let connectors = cs::registry(None, &Connectors::default()).unwrap();
+    let google = connectors.get("google").unwrap();
+    let registry = ToolRegistry::built_in().with_connector(google, &listed);
+    let class = |name: &str| registry.get(&format!("google__{name}")).unwrap().class;
+    assert_eq!(class(READ_TOOL), ToolClass::Read);
+    assert_eq!(class(WRITE_TOOL), ToolClass::Outside);
+}
