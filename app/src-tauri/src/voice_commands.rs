@@ -53,34 +53,144 @@ pub struct Said {
     pub dictation: Option<hyperme_core::traits::DictationId>,
     /// The tool the command called, for the command log (#284).
     pub tool: String,
+    /// What the command log keeps of it (#284): the words with the name stripped, the tool's
+    /// plain label and class, the call's fields as JSON, its main field, the steps in plain
+    /// words and the result's link. With history off the log keeps only the label.
+    pub text: String,
+    pub label: &'static str,
+    pub class: &'static str,
+    pub fields: Option<String>,
+    pub field: Option<String>,
+    pub steps: Vec<String>,
+    pub link: Option<String>,
+    /// The dictation's trace key, for the row's own stage bars (review of PR 365).
+    pub trace_key: Option<u64>,
+    /// The row a Retry from the page retried.
+    pub retry_of: Option<i64>,
 }
 
-/// How a command ended (spec 27, slice 6; R-28's outcomes).
+impl Said {
+    /// What was said in `command`, before anything is understood of it.
+    fn of(command: &Command) -> Said {
+        Said {
+            words: command.words.clone(),
+            pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
+            dictation: command.dictation,
+            tool: String::new(),
+            text: command.text.clone(),
+            label: "Command",
+            class: "local",
+            fields: None,
+            field: None,
+            steps: Vec::new(),
+            link: None,
+            trace_key: command.trace_key,
+            retry_of: None,
+        }
+    }
+
+    /// The tool understood, with its label, class and fields.
+    fn called(self, call: &hyperme_core::commands::tools::ValidCall<'_>, how: &str) -> Said {
+        use hyperme_core::commands::tools::ToolClass;
+        let mut steps = self.steps;
+        steps.push(how.to_owned());
+        Said {
+            tool: call.tool.name.clone(),
+            label: label_of(&call.tool.name),
+            class: match call.tool.class {
+                ToolClass::Local => "local",
+                ToolClass::Outside => "outside",
+                ToolClass::Read => "read",
+            },
+            fields: Some(call.arguments.to_string()),
+            steps,
+            ..self
+        }
+    }
+}
+
+/// A tool's plain label on the Commands page.
+fn label_of(tool: &str) -> &'static str {
+    match tool {
+        "add_tasks" => "Task",
+        "update_task" => "Task change",
+        "finish_task" => "Task done",
+        CREATE_TICKET => "Ticket",
+        _ => "Command",
+    }
+}
+
+/// How a command ended: spec 27 R-28's six outcomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     /// Saved at once, and the done card went without ⌘Z.
     Done,
     /// Saved after ↵ or a pick (a best guess, a choice, a ticket).
     Confirmed,
-    /// Saved, then ⌘Z, and the words were not pasted.
+    /// Saved, then ⌘Z (the words pasted as text or not).
     Undone,
     Failed,
     TooLong,
-    /// Esc, or the card went unanswered: nothing written by this step.
+    /// Esc, the card went unanswered, or Paste as text on a best guess: nothing written.
     Dropped,
-    PastedAsText,
 }
 
-/// The one point where a command ends, whatever ended it: its outcome, the tool it called, its
-/// dictation and, for a saved task change, the value ⌘Z would use. The command log and the
-/// usage totals record it here (#231, #284); nothing else is kept for commands.
-pub fn ended(
-    _app: &AppHandle,
-    _end: End,
-    _tool: &str,
-    _dictation: Option<hyperme_core::traits::DictationId>,
-    _undo: Option<Undo>,
-) {
+impl End {
+    fn outcome(self) -> hyperme_platform::history::CommandOutcome {
+        use hyperme_platform::history::CommandOutcome;
+        match self {
+            End::Done => CommandOutcome::Done,
+            End::Confirmed => CommandOutcome::Confirmed,
+            End::Undone => CommandOutcome::Undone,
+            End::Failed => CommandOutcome::Failed,
+            End::TooLong => CommandOutcome::TookTooLong,
+            End::Dropped => CommandOutcome::Dropped,
+        }
+    }
+}
+
+/// The command log's row for a command that ended `end` (#284). `undo` is kept only for a
+/// command still done: a ⌘Z on its card ends it Undone, with no record, so the Commands page
+/// can never undo it again.
+fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::history::NewCommand {
+    let undo = undo
+        .filter(|_| matches!(end, End::Done | End::Confirmed))
+        .and_then(|u| serde_json::to_string(&u).ok());
+    hyperme_platform::history::NewCommand {
+        history_id: said.dictation,
+        said: Some(said.text.clone()).filter(|t| !t.is_empty()),
+        tool: said.tool.clone(),
+        label: said.label.to_owned(),
+        field: said.field.clone(),
+        fields: said.fields.clone(),
+        steps: (!said.steps.is_empty())
+            .then(|| serde_json::to_string(&said.steps).ok())
+            .flatten(),
+        class: said.class.to_owned(),
+        outcome: end.outcome(),
+        link: said.link.clone(),
+        undo,
+        trace_key: said.trace_key.map(|k| k as i64),
+        retry_of: said.retry_of,
+    }
+}
+
+/// The one point where a command ends, whatever ended it (#231, #284): one call writes its
+/// command log row and adds it to the usage totals (`SqliteHistory::log_command`), on a
+/// blocking thread, never on the engine's task. With history off the store keeps only the
+/// numbers and the label, and the undo record in memory.
+pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
+    let row = log_row(end, said, undo);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
+        // usage totals do (PR 343), so the next key-down waits at most for this one insert.
+        match crate::runtime::with_history_store(&app, |h| h.log_command(row)) {
+            Ok(_) => crate::home::refresh(&app, "commands"),
+            // The message only: it never holds the words.
+            Err(why) => tracing::warn!("command log: {why}"),
+        }
+    });
 }
 
 /// Whether letting go of `step` ends what its words were for, so its History row goes: only a
@@ -95,10 +205,30 @@ pub fn discards_words(step: &Step) -> bool {
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
+    let_go(app, step);
+}
+
+/// How a command ends and lets go of its words: the app's history, or a test's fake.
+trait Ends {
+    fn end(&self, end: End, said: &Said, undo: Option<Undo>);
+    fn finish(&self, said: &Said);
+}
+
+impl Ends for AppHandle {
+    fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+        ended(self, end, said, undo);
+    }
+    fn finish(&self, said: &Said) {
+        finished(self, said);
+    }
+}
+
+/// [`dropped`], over any [`Ends`].
+fn let_go(ends: &impl Ends, step: Step) {
     if discards_words(&step)
         && let Some(said) = step.said()
     {
-        finished(app, said);
+        ends.finish(said);
     }
     match step {
         Step::Done {
@@ -107,14 +237,14 @@ pub fn dropped(app: &AppHandle, step: Step) {
             confirmed,
         } => {
             let end = if confirmed { End::Confirmed } else { End::Done };
-            ended(app, end, &said.tool, said.dictation, undo);
+            ends.end(end, &said, undo);
         }
-        Step::Undone { said } => ended(app, End::Undone, &said.tool, said.dictation, None),
+        Step::Undone { said } => ends.end(End::Undone, &said, None),
         Step::Apply { said, .. }
         | Step::Offline { said, .. }
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
-        | Step::Ticket { said, .. } => ended(app, End::Dropped, &said.tool, said.dictation, None),
+        | Step::Ticket { said, .. } => ends.end(End::Dropped, &said, None),
         Step::Notice(_) => {}
     }
 }
@@ -181,12 +311,65 @@ fn unkept(said: Option<&Said>) -> Option<Said> {
 /// How long the done card offers ⌘Z (spec 92, T-3).
 pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
+/// A command being worked out: if the engine drops it before it is decided (Esc on the pill,
+/// or the engine's backstop), it still ends, dropped, in one command log row (review of PR
+/// 365). Disarmed once the command has ended or gone on another way.
+struct Pending {
+    said: Said,
+    started: std::time::Instant,
+    on_drop: Option<OnDrop>,
+}
+
+/// What a dropped command does with what was said: ends it, as dropped (Esc) or took too long
+/// (the engine's backstop).
+type OnDrop = Box<dyn FnOnce(&Said, End) + Send>;
+
+impl Pending {
+    fn new(said: Said, on_drop: impl FnOnce(&Said, End) + Send + 'static) -> Pending {
+        Pending {
+            said,
+            started: std::time::Instant::now(),
+            on_drop: Some(Box::new(on_drop)),
+        }
+    }
+
+    /// How a drop now ends the command: the engine drops it at its backstop with "Took too
+    /// long" on the pill, so a drop that late says took too long; earlier, it was Esc.
+    fn end_if_dropped(&self) -> End {
+        if self.started.elapsed() >= hyperme_core::commands::questions::BACKSTOP {
+            End::TooLong
+        } else {
+            End::Dropped
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.on_drop = None;
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let end = self.end_if_dropped();
+        if let Some(on_drop) = self.on_drop.take() {
+            on_drop(&self.said, end);
+        }
+    }
+}
+
 async fn run(app: AppHandle, command: Command) -> Ran {
-    match work_out(&app, &command).await {
+    let dropped_app = app.clone();
+    let mut pending = Pending::new(Said::of(&command), move |said, end| {
+        ended(&dropped_app, end, said, None);
+    });
+    let result = work_out(&app, &command, &mut pending.said).await;
+    pending.disarm();
+    let said = &pending.said;
+    match result {
         Ok(Some((step, card))) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
-                ended(&app, End::Failed, "", command.dictation, None);
+                ended(&app, End::Failed, said, None);
             }
             crate::runtime::set_command(&app, step, card);
             Ran::Taken
@@ -199,9 +382,102 @@ async fn run(app: AppHandle, command: Command) -> Ran {
             } else {
                 End::Failed
             };
-            ended(&app, end, "", command.dictation, None);
+            ended(&app, end, said, None);
             Ran::Failed(message)
         }
+    }
+}
+
+/// Retry on a Commands page row (#231, AC-6): the words said, worked out again, and always
+/// behind the card's ↵: a change that would save at once shows the best-guess card instead,
+/// and offline nothing is saved. The new attempt is a command of its own, with its own row.
+/// `of` is the row retried; `ticket` says it was a ticket, which may exist already.
+pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Result<(), String> {
+    let command = Command {
+        text: words.clone(),
+        words,
+        dictation: None,
+        app: None,
+        selection: None,
+        trace_key: None,
+    };
+    let mut said = Said::of(&command);
+    // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
+    said.pid = None;
+    said.retry_of = Some(of);
+    said.steps.push("Retried from the Commands page".to_owned());
+    let found = match work_out(app, &command, &mut said).await {
+        Ok(found) => found,
+        Err(Handed::Question) => return Err("That reads as a question: ask it in Chat".into()),
+        Err(Handed::Failed(message)) => {
+            let end = if message == TOO_LONG {
+                End::TooLong
+            } else {
+                End::Failed
+            };
+            ended(app, end, &said, None);
+            return Err(message);
+        }
+    };
+    let open = match &found {
+        Some((Step::Apply { .. }, _)) => {
+            let store = crate::tasks::task_store(app)?;
+            store.open().await.unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    match for_retry(found, &open, ticket) {
+        Retried::Card(card) => {
+            let (step, card) = *card;
+            crate::runtime::show_command_card(app, step, card);
+            Ok(())
+        }
+        Retried::Ended(end, why) => {
+            ended(app, end, &said, None);
+            Err(why)
+        }
+        Retried::Nothing(why) => Err(why),
+    }
+}
+
+/// What a Retry shows.
+enum Retried {
+    /// A card that waits for ↵ (or a pick) before anything is written.
+    Card(Box<(Step, CommandView)>),
+    /// The retry ended at once, with its row.
+    Ended(End, String),
+    /// Nothing to retry as a command (a question, plain words): no row.
+    Nothing(String),
+}
+
+/// A retry's card, always behind ↵ (#231, AC-6): a change that would save at once shows the
+/// best-guess card; offline nothing is saved; a ticket says it may exist already, since the
+/// first attempt may have made it before it failed (review of PR 365).
+fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: bool) -> Retried {
+    match found {
+        None => Retried::Nothing("That does not read as a command".into()),
+        Some((Step::Apply { plan, said, .. }, _)) => {
+            let card = confirm_card(&plan, open);
+            Retried::Card(Box::new((Step::Confirm { plan, said }, card)))
+        }
+        Some((Step::Offline { .. }, _)) => Retried::Ended(
+            End::Failed,
+            "Offline: nothing was saved; try again when you are online".into(),
+        ),
+        Some((Step::Notice(_), card)) => Retried::Ended(
+            End::Failed,
+            card.and_then(|c| c.lines.first().cloned())
+                .unwrap_or_else(|| "Nothing was done".into()),
+        ),
+        Some((step @ Step::Ticket { .. }, Some(mut card))) if ticket => {
+            card.lines.insert(
+                0,
+                "This ticket may already exist: check the repository first".into(),
+            );
+            Retried::Card(Box::new((step, card)))
+        }
+        Some((step, Some(card))) => Retried::Card(Box::new((step, card))),
+        Some((_, None)) => Retried::Nothing("Nothing to show".into()),
     }
 }
 
@@ -220,9 +496,11 @@ impl From<String> for Handed {
 
 /// What `command` is: the step and its first card, `None` to paste it as a dictation. It only
 /// decides; nothing is written here (review of PR 355).
+/// `said` gathers what the command log keeps of it as it is understood.
 async fn work_out(
     app: &AppHandle,
     command: &Command,
+    said: &mut Said,
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
@@ -275,12 +553,6 @@ async fn work_out(
     );
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.now.date();
-    let said = Said {
-        words: command.words.clone(),
-        pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
-        dictation: command.dictation,
-        tool: String::new(),
-    };
     match stages.understand(&command.text, &context).await {
         Understood::Paste | Understood::Refused(_) => Ok(None),
         Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
@@ -288,20 +560,28 @@ async fn work_out(
         Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
             crate::tasks::task_store(app)?;
             let task = task_actions::offline(&command.text, now_ms, today);
-            let said = Said {
-                tool: "add_tasks".to_owned(),
-                ..said
-            };
+            said.tool = "add_tasks".to_owned();
+            said.label = label_of("add_tasks");
+            said.steps
+                .push("Offline: saved the words as a task to check the date".to_owned());
+            said.field = Some(task.title.clone());
+            let said = said.clone();
             Ok(Some((Step::Offline { task, said }, None)))
         }
         Understood::Failed(error) => Err(Handed::Failed(error.message)),
         Understood::Call {
-            call, dates, sure, ..
+            call,
+            dates,
+            sure,
+            by_fallback,
         } => {
-            let said = Said {
-                tool: call.tool.name.clone(),
-                ..said
+            let how = match (tasks_row || sure, by_fallback) {
+                (_, true) => "Read by the fallback model",
+                (true, false) => "Read by its keywords and the Commands model",
+                (false, false) => "Read by the Commands model",
             };
+            *said = said.clone().called(&call, how);
+            let said = said.clone();
             match call.tool.name.as_str() {
                 "answer" | "today" => Err(Handed::Question),
                 CREATE_TICKET => {
@@ -390,8 +670,10 @@ fn finished(app: &AppHandle, said: &Said) {
 /// A command that could not go on: it ends failed, and its card says why (with Paste as text
 /// when no History entry keeps the words).
 fn failed(app: &AppHandle, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
-    ended(app, End::Failed, &said.tool, said.dictation, None);
-    notice_for(Some(said), title, line)
+    let mut said = said.clone();
+    said.steps.push(format!("{title}: {line}"));
+    ended(app, End::Failed, &said, None);
+    notice_for(Some(&said), title, line)
 }
 
 /// Applies `plan` and gives the done card, or says it could not. The words' History row stays
@@ -409,14 +691,20 @@ async fn save(
     };
     let (now_ms, today) = now();
     match apply(&store, plan, now_ms, today).await {
-        Ok(applied) => (
-            Step::Done {
-                undo: Some(applied.undo),
-                said,
-                confirmed,
-            },
-            done_card(title, lines),
-        ),
+        Ok(applied) => {
+            let mut said = said;
+            said.field = lines.first().cloned();
+            said.steps
+                .extend(lines.iter().map(|line| format!("{title}: {line}")));
+            (
+                Step::Done {
+                    undo: Some(applied.undo),
+                    said,
+                    confirmed,
+                },
+                done_card(title, lines),
+            )
+        }
         Err(why) => failed(app, &said, "Not saved", &why),
     }
 }
@@ -491,13 +779,19 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         Step::Ticket { plan, said } => {
             // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
             crate::runtime::show_command_notice(app, notice("Creating…", ""));
-            let (next, created) = make_ticket(app, &plan, &said).await;
-            if created {
-                finished(app, &said);
-                ended(app, End::Confirmed, &said.tool, said.dictation, None);
-            } else {
-                ended(app, End::Failed, &said.tool, said.dictation, None);
+            let (next, made) = make_ticket(app, &plan, &said).await;
+            let mut said = said;
+            said.field = Some(plan.preview.title.clone());
+            let end = made.end();
+            match made {
+                Made::Created(link) => {
+                    said.steps.push("Created after ↵".to_owned());
+                    said.link = link;
+                    finished(app, &said);
+                }
+                Made::Not(why) => said.steps.push(format!("Not created: {why}")),
             }
+            ended(app, end, &said, None);
             Some(next)
         }
         Step::Done {
@@ -507,17 +801,20 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => {
             let end = if confirmed { End::Confirmed } else { End::Done };
             // A command that stays done, whatever stopped the undo: its words' row goes.
-            let stays_done = |app: &AppHandle, said: &Said, line: &str| {
+            // A ⌘Z that did not undo keeps the record, so the Commands page can still offer
+            // Undo, or Undo anyway (review of PR 365).
+            let stays_done = |app: &AppHandle, said: &Said, line: &str, kept: Option<Undo>| {
                 finished(app, said);
-                ended(app, end, &said.tool, said.dictation, None);
+                ended(app, end, said, kept);
                 notice_for(None, "Not undone", line)
             };
             let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(stays_done(app, &said, "Daily tasks are off"));
+                return Some(stays_done(app, &said, "Daily tasks are off", undo));
             };
             let Some(undo) = undo else {
-                return Some(stays_done(app, &said, "Nothing to undo"));
+                return Some(stays_done(app, &said, "Nothing to undo", None));
             };
+            let kept = undo.clone();
             Some(match task_actions::undo(undo, &*store).await {
                 Ok(()) => (
                     Step::Undone { said: said.clone() },
@@ -532,15 +829,24 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                     },
                 ),
                 Err(UndoError::EditedSince) => {
-                    stays_done(app, &said, "Edited since: nothing was changed")
+                    stays_done(app, &said, "Edited since: nothing was changed", Some(kept))
                 }
-                Err(UndoError::NothingLeft) => {
-                    stays_done(app, &said, "Nothing left to undo: nothing was changed")
-                }
-                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string()),
+                Err(UndoError::NothingLeft) => stays_done(
+                    app,
+                    &said,
+                    "Nothing left to undo: nothing was changed",
+                    None,
+                ),
+                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string(), Some(kept)),
             })
         }
-        Step::Undone { said } => paste_or_copy(app, said).await,
+        step @ Step::Undone { .. } => match pasting(step) {
+            Ok((said, end)) => paste_or_copy(app, said, end).await,
+            Err(other) => {
+                dropped(app, *other);
+                None
+            }
+        },
         // These have no main action: the step stays as it was.
         other @ (Step::Apply { .. }
         | Step::Offline { .. }
@@ -555,16 +861,26 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
 /// The second action, Paste as text: on a best guess (R-23), and on any card whose words no
 /// History entry keeps (R-20, R-21).
 pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
-    match step {
-        Step::Confirm { said, .. }
-        | Step::Choose { said, .. }
-        | Step::Ticket { said, .. }
-        | Step::Undone { said }
-        | Step::Notice(Some(said)) => paste_or_copy(app, said).await,
-        other => {
-            dropped(app, other);
+    match pasting(step) {
+        Ok((said, end)) => paste_or_copy(app, said, end).await,
+        Err(other) => {
+            dropped(app, *other);
             None
         }
+    }
+}
+
+/// Paste as text on `step`: the words, and how the command ends once they are pasted or
+/// copied. A best guess, choice or preview is dropped; after ⌘Z it stays undone; a notice's
+/// command has already ended (`None`). A step with no Paste as text comes back.
+fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
+    match step {
+        Step::Confirm { said, .. } | Step::Choose { said, .. } | Step::Ticket { said, .. } => {
+            Ok((said, Some(End::Dropped)))
+        }
+        Step::Undone { said } => Ok((said, Some(End::Undone))),
+        Step::Notice(Some(said)) => Ok((said, None)),
+        other => Err(Box::new(other)),
     }
 }
 
@@ -612,7 +928,13 @@ fn now() -> (i64, time::Date) {
 /// rule (`chats::paste_allowed`); otherwise copies them and the card says so. Pasted or copied,
 /// the command ends pasted as text and its row goes; if neither worked it ends failed and the
 /// row keeps the words.
-async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView)> {
+/// `end` is how the command ends once its words are pasted or copied; `None` when it has
+/// already ended (a notice).
+async fn paste_or_copy(
+    app: &AppHandle,
+    said: Said,
+    end: Option<End>,
+) -> Option<(Step, CommandView)> {
     use hyperme_core::traits::Inserter;
     use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
     use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
@@ -624,19 +946,26 @@ async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView
         && inserter.paste(&said.words).await.is_ok()
     {
         finished(app, &said);
-        ended(app, End::PastedAsText, &said.tool, said.dictation, None);
+        if let Some(end) = end {
+            ended(app, end, &said, None);
+        }
         return None;
     }
     if inserter.copy(&said.words).await.is_err() {
-        return Some(failed(
-            app,
-            &said,
+        // The command ends as it would have (dropped, or undone); the words stay in History.
+        if let Some(end) = end {
+            ended(app, end, &said, None);
+        }
+        return Some(notice_for(
+            Some(&said),
             "Paste as text",
             "The words could not be copied",
         ));
     }
     finished(app, &said);
-    ended(app, End::PastedAsText, &said.tool, said.dictation, None);
+    if let Some(end) = end {
+        ended(app, end, &said, None);
+    }
     let line = if secure {
         "Copied, not pasted: a password field has focus"
     } else {
@@ -645,13 +974,29 @@ async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView
     Some(notice_for(None, "Paste as text", line))
 }
 
+/// Whether ↵ on a ticket made it, with its link, or why not.
+enum Made {
+    Created(Option<String>),
+    Not(String),
+}
+
+impl Made {
+    /// A ticket made ends confirmed; one not made (or not known to be made) ends failed.
+    fn end(&self) -> End {
+        match self {
+            Made::Created(_) => End::Confirmed,
+            Made::Not(_) => End::Failed,
+        }
+    }
+}
+
 /// ↵ on a ticket's preview: the one write, never repeated (R-16). The card to show, and whether
 /// the ticket was made.
 async fn make_ticket(
     app: &AppHandle,
     plan: &TicketPlan,
     said: &Said,
-) -> ((Step, CommandView), bool) {
+) -> ((Step, CommandView), Made) {
     use hyperme_providers::actions::{Confirmer, Decision, TicketEnd, run_ticket};
     /// The card was the confirmation: ↵ was already pressed.
     struct Pressed;
@@ -660,7 +1005,12 @@ async fn make_ticket(
             Decision::Enter
         }
     }
-    let not_created = |line: &str| (notice_for(Some(said), "Ticket not created", line), false);
+    let not_created = |line: &str| {
+        (
+            notice_for(Some(said), "Ticket not created", line),
+            Made::Not(line.to_owned()),
+        )
+    };
     // Nothing may have changed since the preview: the account still connected and on, and the
     // tool still asking before it runs (review of PR 355).
     if let Err(why) = still_allowed(app, plan) {
@@ -676,9 +1026,10 @@ async fn make_ticket(
                 Some(n) => format!("Ticket #{n} created"),
                 None => "Ticket created".to_owned(),
             };
-            (notice_for(None, &title, &created.url), true)
+            let link = Some(created.url.clone()).filter(|u| !u.is_empty());
+            (notice_for(None, &title, &created.url), Made::Created(link))
         }
-        Ok(TicketEnd::Made) => (notice_for(None, "Ticket created", ""), true),
+        Ok(TicketEnd::Made) => (notice_for(None, "Ticket created", ""), Made::Created(None)),
         Ok(TicketEnd::Dropped) => not_created("Nothing was created"),
         Err(why) => not_created(&why.to_string()),
     }
@@ -910,7 +1261,251 @@ mod tests {
             pid: Some(42),
             dictation,
             tool: "finish_task".to_owned(),
+            text: "done with the report".to_owned(),
+            label: "Task done",
+            class: "local",
+            fields: None,
+            field: None,
+            steps: vec![],
+            link: None,
+            trace_key: Some(1_795_000_000_000_001),
+            retry_of: None,
         }
+    }
+
+    /// The rows a command writes, as `ended` would hand them to the history, and the words
+    /// let go of.
+    #[derive(Default)]
+    struct Rows {
+        rows: std::sync::Mutex<Vec<hyperme_platform::history::NewCommand>>,
+        finished: std::sync::Mutex<usize>,
+    }
+
+    impl Ends for Rows {
+        fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+            self.rows.lock().unwrap().push(log_row(end, said, undo));
+        }
+        fn finish(&self, _: &Said) {
+            *self.finished.lock().unwrap() += 1;
+        }
+    }
+
+    fn rows(app: &Rows) -> Vec<hyperme_platform::history::NewCommand> {
+        app.rows.lock().unwrap().clone()
+    }
+
+    fn ticket_plan() -> TicketPlan {
+        TicketPlan {
+            account: "github:work".to_owned(),
+            connector: "github".to_owned(),
+            server: "github".to_owned(),
+            tool: "create_issue".to_owned(),
+            arguments: serde_json::json!({"title": "Login bug"}),
+            preview: hyperme_core::actions::Preview {
+                title: "Create issue".to_owned(),
+                lines: vec![("Title".to_owned(), "Login bug".to_owned())],
+                enter: "Create".to_owned(),
+            },
+        }
+    }
+
+    /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation
+    /// taking its place, the busy card parked, the done card's five seconds) goes through
+    /// `dropped`, and each step ends in exactly one row with its outcome; a notice's command
+    /// had already ended, so it adds none, nor does a parked card dropped later.
+    #[test]
+    fn every_card_that_goes_ends_in_exactly_one_row() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let app = Rows::default();
+        let task = task_actions::offline("call the dentist", 0, date!(2026 - 11 - 27));
+        let cases: Vec<(Step, Option<O>)> = vec![
+            (
+                Step::Apply {
+                    plan: which_report(),
+                    said: said(None),
+                    title: "Done",
+                    lines: vec![],
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Offline {
+                    task,
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Choose {
+                    plan: which_report(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Confirm {
+                    plan: which_report(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Ticket {
+                    plan: ticket_plan(),
+                    said: said(None),
+                },
+                Some(O::Dropped),
+            ),
+            (
+                Step::Done {
+                    undo: None,
+                    said: said(None),
+                    confirmed: false,
+                },
+                Some(O::Done),
+            ),
+            (
+                Step::Done {
+                    undo: None,
+                    said: said(None),
+                    confirmed: true,
+                },
+                Some(O::Confirmed),
+            ),
+            (Step::Undone { said: said(None) }, Some(O::Undone)),
+            (Step::Notice(Some(said(None))), None),
+            (Step::Notice(None), None),
+        ];
+        for (step, outcome) in cases {
+            let before = rows(&app).len();
+            let name = format!("{:?}", outcome);
+            let_go(&app, step);
+            let after = rows(&app);
+            match outcome {
+                Some(o) => {
+                    assert_eq!(after.len(), before + 1, "{name}");
+                    assert_eq!(after.last().unwrap().outcome, o);
+                    assert_eq!(after.last().unwrap().trace_key, Some(1_795_000_000_000_001));
+                }
+                None => assert_eq!(after.len(), before, "{name}"),
+            }
+        }
+        // A card a dictation got in the way of: its step ends now, and the parked card it
+        // leaves adds no second row when it goes.
+        let before = rows(&app).len();
+        let view = choose_card(&which_report(), &said(None));
+        let_go(
+            &app,
+            Step::Confirm {
+                plan: which_report(),
+                said: said(None),
+            },
+        );
+        let (parked, _) = passive(view, Some(&said(None)));
+        let_go(&app, parked);
+        assert_eq!(rows(&app).len(), before + 1);
+        // Only a done command lets its words' History row go.
+        assert_eq!(*app.finished.lock().unwrap(), 2);
+    }
+
+    /// Review of PR 365 (AC-13): Paste as text ends a best guess, choice or preview dropped,
+    /// an undone command undone, and adds nothing for a notice; a ticket made ends confirmed,
+    /// one not made failed.
+    #[test]
+    fn paste_as_text_and_tickets_end_as_they_should() {
+        let ends = |step| pasting(step).map(|(_, end)| end).ok();
+        assert_eq!(
+            ends(Step::Confirm {
+                plan: which_report(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Choose {
+                plan: which_report(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Ticket {
+                plan: ticket_plan(),
+                said: said(None)
+            }),
+            Some(Some(End::Dropped))
+        );
+        assert_eq!(
+            ends(Step::Undone { said: said(None) }),
+            Some(Some(End::Undone))
+        );
+        assert_eq!(ends(Step::Notice(Some(said(None)))), Some(None));
+        assert_eq!(ends(Step::Notice(None)), None);
+        assert_eq!(Made::Created(None).end(), End::Confirmed);
+        assert_eq!(Made::Not("timed out".to_owned()).end(), End::Failed);
+    }
+
+    /// Review of PR 365 (AC-6): a retry is always behind ↵; offline or a notice ends it at once
+    /// in a row; plain words make no row; a retried ticket says it may exist already.
+    #[test]
+    fn a_retry_waits_for_enter_and_warns_of_a_second_ticket() {
+        let open = vec![];
+        let apply = Some((
+            Step::Apply {
+                plan: which_report(),
+                said: said(None),
+                title: "Done",
+                lines: vec![],
+            },
+            None,
+        ));
+        assert!(matches!(
+            for_retry(apply, &open, false),
+            Retried::Card(card) if matches!(card.0, Step::Confirm { .. })
+        ));
+        let task = task_actions::offline("call the dentist", 0, date!(2026 - 11 - 27));
+        assert!(matches!(
+            for_retry(
+                Some((
+                    Step::Offline {
+                        task,
+                        said: said(None)
+                    },
+                    None
+                )),
+                &open,
+                false
+            ),
+            Retried::Ended(End::Failed, _)
+        ));
+        let (notice, card) = notice_for(None, "No task", "No open task matches");
+        assert!(matches!(
+            for_retry(Some((notice, Some(card))), &open, false),
+            Retried::Ended(End::Failed, _)
+        ));
+        assert!(matches!(for_retry(None, &open, false), Retried::Nothing(_)));
+        let ticket = || {
+            let plan = ticket_plan();
+            let card = ticket_card(&plan, &said(None));
+            Some((
+                Step::Ticket {
+                    plan,
+                    said: said(None),
+                },
+                Some(card),
+            ))
+        };
+        let Retried::Card(found) = for_retry(ticket(), &open, true) else {
+            panic!("a ticket retry shows its preview");
+        };
+        assert_eq!(
+            found.1.lines[0],
+            "This ticket may already exist: check the repository first"
+        );
+        let Retried::Card(found) = for_retry(ticket(), &open, false) else {
+            panic!("a ticket shows its preview");
+        };
+        assert!(!found.1.lines[0].contains("may already exist"));
     }
 
     fn which_report() -> Plan {
@@ -928,6 +1523,87 @@ mod tests {
                 ],
             }],
         }
+    }
+
+    /// Review of PR 365: a command the engine drops while it is being worked out (Esc, the
+    /// backstop) still ends once, dropped; one that ended its own way does not end twice.
+    #[test]
+    fn a_dropped_command_ends_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ends = Arc::new(AtomicUsize::new(0));
+        let counter = |ends: &Arc<AtomicUsize>, expected: End| {
+            let ends = ends.clone();
+            move |said: &Said, end: End| {
+                assert_eq!(said.tool, "finish_task");
+                assert_eq!(end, expected);
+                ends.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        drop(Pending::new(said(None), counter(&ends, End::Dropped)));
+        assert_eq!(ends.load(Ordering::SeqCst), 1, "dropped while worked out");
+        // Dropped at the engine's backstop: the pill says "Took too long", and so does the row.
+        let mut late = Pending::new(said(None), counter(&ends, End::TooLong));
+        late.started -= hyperme_core::commands::questions::BACKSTOP;
+        drop(late);
+        assert_eq!(ends.load(Ordering::SeqCst), 2, "at the backstop");
+        let mut decided = Pending::new(said(None), counter(&ends, End::Dropped));
+        decided.disarm();
+        drop(decided);
+        assert_eq!(ends.load(Ordering::SeqCst), 2, "decided: no end");
+    }
+
+    /// #284 (spec 27 R-28, AC-13): the command log row carries the six outcomes, what was said
+    /// with the name stripped, the tool's label, class, fields, steps and link; the undo record
+    /// only for a command still done, so one undone on its card can never be undone again from
+    /// the Commands page.
+    #[test]
+    fn the_log_row_keeps_the_record_only_while_done() {
+        let mut said = said(Some(7));
+        said.fields = Some("{\"task\":\"the report\"}".to_owned());
+        said.field = Some("Write the report".to_owned());
+        said.steps = vec![
+            "Read by the Commands model".to_owned(),
+            "Done: Write the report".to_owned(),
+        ];
+        let undo = || {
+            Some(Undo::Reopen {
+                id: 1,
+                created_at: 5,
+                finished_at: Some(9),
+            })
+        };
+        let done = log_row(End::Done, &said, undo());
+        assert_eq!(done.history_id, Some(7));
+        assert_eq!(done.said.as_deref(), Some("done with the report"));
+        assert_eq!(
+            (done.tool.as_str(), done.label.as_str(), done.class.as_str()),
+            ("finish_task", "Task done", "local")
+        );
+        assert_eq!(done.field.as_deref(), Some("Write the report"));
+        assert!(
+            done.steps
+                .as_deref()
+                .unwrap()
+                .contains("Done: Write the report")
+        );
+        assert!(done.undo.as_deref().unwrap().contains("Reopen"));
+        assert!(log_row(End::Confirmed, &said, undo()).undo.is_some());
+        for end in [End::Undone, End::Failed, End::TooLong, End::Dropped] {
+            assert!(log_row(end, &said, undo()).undo.is_none(), "{end:?}");
+        }
+        use hyperme_platform::history::CommandOutcome as O;
+        let outcomes: Vec<O> = [
+            End::Done,
+            End::Confirmed,
+            End::Dropped,
+            End::Undone,
+            End::Failed,
+            End::TooLong,
+        ]
+        .into_iter()
+        .map(|e| log_row(e, &said, None).outcome)
+        .collect();
+        assert_eq!(outcomes, O::ALL);
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when

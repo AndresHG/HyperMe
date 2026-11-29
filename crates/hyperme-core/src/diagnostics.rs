@@ -26,6 +26,9 @@ pub const STAGES: &[&str] = &[
     "history_write",
 ];
 
+/// A command's stages (spec 27, R-29), shown as bars on the Commands page's details sheet.
+pub const COMMAND_STAGES: &[&str] = &["router", "classifier", "fields"];
+
 /// The stages after key release, the ones that make up key release to text; the slowest of
 /// them is named when the budget is missed (R-8).
 const AFTER_RELEASE: &[&str] = &["speech", "dictionary", "cleanup", "insert"];

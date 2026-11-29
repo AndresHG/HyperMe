@@ -128,44 +128,105 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     }
 
     async fn run(&self, command: &str, context: &Context) -> Understood<'a> {
-        let (tools, sure) = match self.table.stage1(self.registry, command) {
+        use tracing::Instrument;
+        // Each stage is a span in the dictation's trace when the engine runs this inside its
+        // `command` span (spec 27, R-29); numbers and names only, never the words.
+        let stage1 = {
+            let router = tracing::info_span!("router", stage1 = tracing::field::Empty);
+            let _in = router.enter();
+            let stage1 = self.table.stage1(self.registry, command);
+            router.record(
+                "stage1",
+                if matches!(stage1, Stage1::Hit { .. }) {
+                    "hit"
+                } else {
+                    "miss"
+                },
+            );
+            stage1
+        };
+        let (tools, sure) = match stage1 {
             Stage1::Hit {
                 tools, confidence, ..
             } => (tools, confidence == Confidence::High),
-            Stage1::Miss { .. } => match self.classify(command).await {
+            Stage1::Miss { .. } => match self
+                .classify(command)
+                .instrument(tracing::info_span!("classifier"))
+                .await
+            {
                 Ok(Some(tools)) => (tools, true),
                 Ok(None) => return Understood::Paste,
                 Err(error) => return Understood::Failed(error),
             },
         };
+        let fields = tracing::info_span!(
+            "fields",
+            tools_offered = tools.len() as u64,
+            attempts = tracing::field::Empty,
+            fallback = tracing::field::Empty
+        );
+        let understood = self
+            .call(command, context, tools, sure)
+            .instrument(fields.clone())
+            .await;
+        if let Understood::Call { call, .. } = &understood {
+            tracing::Span::current().record("tool", call.tool.name.as_str());
+        }
+        understood
+    }
+
+    /// Stage 3 (R-9): one tool call over `tools`, the fallback if the model fails, and one more
+    /// ask when the answer is invalid. Records its attempts on the `fields` span it runs in.
+    async fn call(
+        &self,
+        command: &str,
+        context: &Context,
+        tools: Vec<String>,
+        sure: bool,
+    ) -> Understood<'a> {
+        let span = tracing::Span::current();
         let tools: Vec<&Tool> = tools.iter().filter_map(|n| self.registry.get(n)).collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         let system = fields_prompt(context);
         let user = data(command, context.selection.as_deref());
 
+        let mut attempts = 1_u64;
         let mut by_fallback = false;
         let mut model_answer = self.fields.call_tool(&system, &user, &tools).await;
-        if let (Err(_), Some(fallback)) = (&model_answer, self.fallback)
-            && let Ok(answer) = fallback.call_tool(&system, &user, &tools).await
-        {
-            by_fallback = true;
-            model_answer = Ok(answer);
+        if let (Err(_), Some(fallback)) = (&model_answer, self.fallback) {
+            attempts += 1;
+            if let Ok(answer) = fallback.call_tool(&system, &user, &tools).await {
+                by_fallback = true;
+                model_answer = Ok(answer);
+            }
         }
+        let record = |attempts: u64| {
+            span.record("attempts", attempts);
+            span.record("fallback", by_fallback);
+        };
         let mut checked = match model_answer {
             Ok(answer) => self.check(&offered, answer),
-            Err(error) => return Understood::Failed(error),
+            Err(error) => {
+                record(attempts);
+                return Understood::Failed(error);
+            }
         };
         if checked.is_err() {
             // One more ask of the model that answered; never a repeated write (R-16).
+            attempts += 1;
             let model: &F = match (by_fallback, self.fallback) {
                 (true, Some(fallback)) => fallback,
                 _ => self.fields,
             };
             checked = match model.call_tool(&system, &user, &tools).await {
                 Ok(answer) => self.check(&offered, answer),
-                Err(error) => return Understood::Failed(error),
+                Err(error) => {
+                    record(attempts);
+                    return Understood::Failed(error);
+                }
             };
         }
+        record(attempts);
         match checked {
             Ok(call) if call.tool.name == "just_dictation" => Understood::Paste,
             Ok(call) => Understood::Call {

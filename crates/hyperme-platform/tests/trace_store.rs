@@ -352,3 +352,31 @@ fn a_history_items_trace_gives_one_bar_per_stage() {
     assert!(bars.windows(2).all(|w| w[0].start_us <= w[1].start_us));
     assert!(store.trace_for(id + 1).unwrap().is_none());
 }
+
+/// Review of PR 365 (spec 27 R-29): a command's trace is found by its own key, even after its
+/// history id is reused by the next dictation, whose trace then answers to that id.
+#[test]
+fn a_trace_is_found_by_its_key_after_its_history_id_is_reused() {
+    let dir = temp_dir("by-key");
+    let (store, _) = open(&dir, settings(true));
+    let sink: Arc<dyn TraceSink> = store.clone();
+    let mut key = 0;
+    tracing::dispatcher::with_default(&subscriber(vec![sink]), || {
+        let mut trace = DictationTrace::dictation();
+        trace.history_id(5);
+        key = trace.key();
+        trace.released();
+        trace.transcript(Some("en"));
+        drop(trace.command());
+        trace.end(Outcome::Acted);
+    });
+    // The command's row went; the next, plain dictation reused id 5.
+    dictation(&store, Some(5), Outcome::Pasted);
+    store.flush();
+    let latest = store.trace_for(5).unwrap().unwrap();
+    assert_eq!(latest.outcome, "pasted");
+    let own = store.trace_by_key(key as i64).unwrap().unwrap();
+    assert_eq!(own.outcome, "acted");
+    assert!(own.spans.iter().any(|s| s.name == "command"));
+    assert!(store.trace_by_key(key as i64 + 1).unwrap().is_none());
+}

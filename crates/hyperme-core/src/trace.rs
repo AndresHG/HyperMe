@@ -99,6 +99,16 @@ pub const QUESTION: &str = "question";
 pub const ROUTE: &str = "route";
 /// The answers request, with a [`FIRST_TOKEN`] event; it ends with the last token.
 pub const ANSWER: &str = "answer";
+/// A command handed to the command handler (spec 27, R-29): from the hand-over to the
+/// handler's decision, with the tool it called.
+pub const COMMAND: &str = "command";
+/// Stage 1, the keyword table (R-8), with whether it matched.
+pub const ROUTER: &str = "router";
+/// Stage 2, the classifier (R-8a).
+pub const CLASSIFIER: &str = "classifier";
+/// Stage 3, the tool call (R-9): the tools offered, the attempts and whether the fallback
+/// answered.
+pub const FIELDS: &str = "fields";
 
 /// What a declared field may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +125,9 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
         DICTATION,
         &[
             ("history_id", Kind::U64),
+            // A key no other trace has, for a command log row to find its own trace even after
+            // its history id is reused (review of PR 365).
+            ("trace_key", Kind::U64),
             ("retry_of", Kind::U64),
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
@@ -169,6 +182,17 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
     (
         ANSWER,
         &[("tokens_in", Kind::U64), ("tokens_out", Kind::U64)],
+    ),
+    (COMMAND, &[("tool", Kind::Name)]),
+    (ROUTER, &[("stage1", Kind::Name)]),
+    (CLASSIFIER, &[]),
+    (
+        FIELDS,
+        &[
+            ("tools_offered", Kind::U64),
+            ("attempts", Kind::U64),
+            ("fallback", Kind::Bool),
+        ],
     ),
 ];
 
@@ -591,6 +615,7 @@ pub struct DictationTrace {
     cleanup: Option<Span>,
     insert: Option<Span>,
     outcome: Option<Outcome>,
+    key: u64,
     // Last, so every child closes before it.
     root: Span,
 }
@@ -599,6 +624,8 @@ impl DictationTrace {
     /// A dictation from key-down: the root, `mic_start` and `capture` start now.
     pub fn dictation() -> Self {
         let root = new_root();
+        let key = new_key();
+        root.record("trace_key", key);
         DictationTrace {
             mic_start: Some(
                 tracing::info_span!(parent: &root, "mic_start", no_audio = tracing::field::Empty),
@@ -608,6 +635,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            key,
             root,
         }
     }
@@ -618,6 +646,8 @@ impl DictationTrace {
         if let Some(of) = of {
             root.record("retry_of", of);
         }
+        let key = new_key();
+        root.record("trace_key", key);
         let mut trace = DictationTrace {
             mic_start: None,
             capture: None,
@@ -625,6 +655,7 @@ impl DictationTrace {
             cleanup: None,
             insert: None,
             outcome: None,
+            key,
             root,
         };
         trace.speech = Some(trace.speech_span());
@@ -640,8 +671,19 @@ impl DictationTrace {
         )
     }
 
+    /// The key no other trace has (`trace_key`).
+    pub fn key(&self) -> u64 {
+        self.key
+    }
+
     pub fn history_id(&self, id: i64) {
         self.root.record("history_id", id);
+    }
+
+    /// The span a command's handler runs in (spec 27, R-29): the stages it runs open their own
+    /// spans inside it, and it records the tool called.
+    pub fn command(&self) -> Span {
+        tracing::info_span!(parent: &self.root, "command", tool = tracing::field::Empty)
     }
 
     /// The first captured sample.
@@ -741,10 +783,19 @@ impl DictationTrace {
     }
 }
 
+/// A trace's key: its start in microseconds since the Unix epoch, which no two dictations
+/// share.
+fn new_key() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as u64)
+}
+
 fn new_root() -> Span {
     tracing::info_span!(
         "dictation",
         history_id = tracing::field::Empty,
+        trace_key = tracing::field::Empty,
         retry_of = tracing::field::Empty,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,

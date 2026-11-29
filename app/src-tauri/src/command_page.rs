@@ -33,6 +33,8 @@ pub struct RowView {
     pub fields: Option<String>,
     /// The steps in plain words.
     pub steps: Vec<String>,
+    /// The row this command retried, if it is a retry.
+    pub retry_of: Option<i64>,
 }
 
 impl From<CommandRow> for RowView {
@@ -57,6 +59,7 @@ impl From<CommandRow> for RowView {
                 .steps
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default(),
+            retry_of: c.retry_of,
         }
     }
 }
@@ -182,6 +185,53 @@ pub fn start_undo_expiry(app: &AppHandle) {
             let _ = crate::runtime::with_history_mut(&app, |h| h.expire_command_undo());
         }
     });
+}
+
+/// Retry on a row that failed, took too long or was dropped (#231, AC-6): what was said is
+/// worked out again and shown behind the card's ↵; it never saves at once. Needs the words, so
+/// not with history off.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
+    preview_on(&app)?;
+    let row = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
+        .ok_or("This command is no longer in the list")?;
+    let retryable = matches!(
+        row.outcome,
+        Some(CommandOutcome::Failed | CommandOutcome::TookTooLong | CommandOutcome::Dropped)
+    );
+    if !retryable {
+        return Err("Only a command that did not go through can be retried".into());
+    }
+    if !crate::runtime::history_enabled(&app) {
+        return Err("History is off, so Retry does not send the words again".into());
+    }
+    let words = row
+        .said
+        .ok_or("History is off, so the words were not kept")?;
+    let ticket = row.tool == hyperme_core::commands::ticket::CREATE_TICKET;
+    crate::voice_commands::retry(&app, words, id, ticket).await
+}
+
+/// A command's own stage bars (spec 27 R-29): its trace by the key the row keeps, never the
+/// trace its history id points at now (review of PR 365).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn command_trace(
+    app: AppHandle,
+    id: i64,
+) -> Result<Option<crate::diagnostics::TraceView>, String> {
+    preview_on(&app)?;
+    let Some(key) = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
+        .and_then(|row| row.trace_key)
+    else {
+        return Ok(None);
+    };
+    let Some(store) = crate::runtime::trace_store(&app) else {
+        return Ok(None);
+    };
+    let trace = store.trace_by_key(key).map_err(|e| e.to_string())?;
+    Ok(trace.map(crate::diagnostics::trace_view))
 }
 
 /// Deletes a command's row.

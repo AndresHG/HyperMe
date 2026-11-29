@@ -437,13 +437,14 @@ test('home-commands', async ({ page }) => {
     const now = Date.UTC(2026, 10, 27, 9, 30);
     const row = (id, minutes, said, label, field, cls, outcome, extra = {}) => ({
       id, started_ms: now - minutes * 60000, history_id: null, said, tool: 'add_tasks', label, field,
-      class: cls, outcome, link: null, can_undo: cls === 'local' && outcome === 'done', fields: null, steps: [], ...extra,
+      class: cls, outcome, link: null, can_undo: cls === 'local' && outcome === 'done', fields: null, steps: [], retry_of: null, ...extra,
     });
     const rows = [
       row(4, 5, 'remind me to call the dentist tomorrow at 10', 'Task', 'Call the dentist · Fri 10:00', 'local', 'done', {
         fields: '{"tasks":[{"title":"Call the dentist","due":"tomorrow at 10"}]}',
         steps: ['Read as a task (keywords)', 'Added "Call the dentist", due Friday 27 at 10:00'],
         history_id: 7,
+        retry_of: 1,
       }),
       row(3, 30, 'open an issue for the login bug', 'GitHub issue', 'hyperme#312', 'outside', 'confirmed', { link: 'https://github.com/x/hyperme/issues/312' }),
       row(2, 60, 'make this shorter', 'Edit', 'Make this shorter', 'edit', 'done'),
@@ -461,7 +462,8 @@ test('home-commands', async ({ page }) => {
         : filter === 'needs_look' ? ['failed', 'took_too_long', 'dropped'].includes(r.outcome) : true),
       command_undo: () => ['edited_since', 'undone', 'nothing_left'][undos++] ?? 'undone',
       command_delete: null,
-      history_trace: { bars: [{ stage: 'router', start_ms: 0, duration_ms: 1 }, { stage: 'fields', start_ms: 1, duration_ms: 420 }], speech: '', cleanup: '', outcome: 'acted' },
+      command_retry: null,
+      command_trace: { bars: [{ stage: 'router', start_ms: 0, duration_ms: 1 }, { stage: 'fields', start_ms: 1, duration_ms: 420 }], speech: '', cleanup: '', outcome: 'acted' },
     };
   });
   await open(page, 'home.html#commands');
@@ -477,6 +479,16 @@ test('home-commands', async ({ page }) => {
   await expect(page.locator('#commands-history-off')).toBeVisible();
   await expect(page).toHaveScreenshot('home-commands.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // AC-6: Retry on a command that did not go through (#284).
+  await rows.nth(3).getByRole('button', { name: 'Retry' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_retry').map((c) => c.args.id))).toEqual([1]);
+  // A refresh for another section leaves this page as it is; one for Commands reloads it (#284).
+  const loads = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'commands_page').length);
+  const before = await loads();
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'history'));
+  expect(await loads()).toBe(before);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'commands'));
+  await expect.poll(loads).toBeGreaterThan(before);
   // AC-6: an outside action opens its link.
   await rows.nth(1).getByRole('button', { name: 'Open' }).click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://github.com/x/hyperme/issues/312']);
@@ -502,6 +514,10 @@ test('home-commands', async ({ page }) => {
   await sheet.getByRole('button', { name: 'Show details' }).click();
   await expect(sheet.locator('.raw')).toContainText('add_tasks');
   await expect(sheet.locator('.bar')).toHaveCount(2);
+  await expect(sheet.locator('.bar').first()).toContainText('Keywords');
+  await expect(sheet.locator('#command-retry-of')).toBeVisible();
+  // The command's own trace, by its row (review of PR 365), not the history id's.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_trace').map((c) => c.args.id))).toEqual([4]);
 });
 
 // Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its

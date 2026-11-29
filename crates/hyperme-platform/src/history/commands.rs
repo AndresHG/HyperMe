@@ -63,6 +63,11 @@ pub struct NewCommand {
     /// the action wrote, so "Edited since" compares against what is stored, after a restart too.
     /// Undo is offered until the next local midnight in the history's zone.
     pub undo: Option<String>,
+    /// The dictation's trace key: the stage bars come from that trace, never from whatever
+    /// trace the history id points at later (review of PR 365).
+    pub trace_key: Option<i64>,
+    /// The row this command retried, for Retry from the page.
+    pub retry_of: Option<i64>,
 }
 
 /// One row of the Commands page.
@@ -85,6 +90,8 @@ pub struct CommandRow {
     pub fields: Option<String>,
     /// The steps in plain words, as a JSON array (history on only).
     pub steps: Option<String>,
+    pub trace_key: Option<i64>,
+    pub retry_of: Option<i64>,
 }
 
 pub(super) fn create(db: &Connection) -> Result<(), Error> {
@@ -105,16 +112,36 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
             undo TEXT,
             undo_until_ms INTEGER NOT NULL DEFAULT 0,
             undo_started_ms INTEGER,
-            search TEXT NOT NULL DEFAULT ''
+            search TEXT NOT NULL DEFAULT '',
+            trace_key INTEGER,
+            retry_of INTEGER
         );
         CREATE INDEX IF NOT EXISTS command_log_started ON command_log (started_ms, id);",
     )
-    .map_err(|e| error(format!("creating the command log: {e}")))
+    .map_err(|e| error(format!("creating the command log: {e}")))?;
+    // Additive: a log from before these columns gets them (review of PR 365).
+    for (column, kind) in [("trace_key", "INTEGER"), ("retry_of", "INTEGER")] {
+        let has: bool = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('command_log') WHERE name = ?1",
+                [column],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| error(format!("creating the command log: {e}")))?
+            > 0;
+        if !has {
+            db.execute_batch(&format!(
+                "ALTER TABLE command_log ADD COLUMN {column} {kind}"
+            ))
+            .map_err(|e| error(format!("creating the command log: {e}")))?;
+        }
+    }
+    Ok(())
 }
 
 const COLUMNS: &str = "id, started_ms, history_id, said, tool, label, field, class, outcome, \
      link, undo IS NOT NULL, fields, steps, \
-     undo_until_ms > ?3 AND outcome IN ('done', 'confirmed')";
+     undo_until_ms > ?3 AND outcome IN ('done', 'confirmed'), trace_key, retry_of";
 
 /// How an Undo from the page ended, for [`SqliteHistory::end_command_undo`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +183,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(CommandRow, bool)> {
         can_undo: r.get::<_, bool>(10)? && window,
         fields: r.get(11)?,
         steps: r.get(12)?,
+        trace_key: r.get(14)?,
+        retry_of: r.get(15)?,
     };
     Ok((row, window))
 }
@@ -185,11 +214,41 @@ impl SqliteHistory {
                 .filter(|_| keep_words)
                 .unwrap_or_default()
         ));
+        // One transaction: the expiry, the row and the day's count go in together or not at
+        // all, so the page and Insights never disagree (review of PR 365).
+        Self::sql(self.db.execute_batch("BEGIN IMMEDIATE"))?;
+        let written = self.write_command(command, now, undo_until_ms, keep_words, search, outcome);
+        match written {
+            Ok((id, held)) => {
+                Self::sql(self.db.execute_batch("COMMIT"))?;
+                if let Some(undo) = held {
+                    self.held_undo.insert(id, (undo, undo_until_ms));
+                }
+                Ok(id)
+            }
+            Err(e) => {
+                let _ = self.db.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    /// The writes of [`log_command`](Self::log_command), inside its transaction. Returns the row
+    /// and, with history off, the undo record to hold in memory once it commits.
+    fn write_command(
+        &mut self,
+        command: NewCommand,
+        now: i64,
+        undo_until_ms: i64,
+        keep_words: bool,
+        search: String,
+        outcome: CommandOutcome,
+    ) -> Result<(i64, Option<String>), Error> {
         self.expire_undo(now)?;
         Self::sql(self.db.execute(
             "INSERT INTO command_log (started_ms, history_id, said, tool, label, field, class,
-                 outcome, link, undo, undo_until_ms, fields, steps, search)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 outcome, link, undo, undo_until_ms, fields, steps, search, trace_key, retry_of)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 now,
                 command.history_id,
@@ -205,14 +264,13 @@ impl SqliteHistory {
                 command.fields.filter(|_| keep_words),
                 command.steps.filter(|_| keep_words),
                 search,
+                command.trace_key,
+                command.retry_of,
             ],
         ))?;
         let id = self.db.last_insert_rowid();
-        if let Some(undo) = command.undo.filter(|_| !keep_words) {
-            self.held_undo.insert(id, (undo, undo_until_ms));
-        }
         self.record_command(outcome)?;
-        Ok(id)
+        Ok((id, command.undo.filter(|_| !keep_words)))
     }
 
     /// Commands newest first, older than `before`, in `group`, holding every word of `query`

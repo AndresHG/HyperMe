@@ -76,6 +76,8 @@
     commands_page: [],
     command_undo: 'undone',
     command_delete: null,
+    command_retry: null,
+    command_trace: null,
     chat_cancel: null,
     chat_close: null,
     answer_paste: null,

@@ -38,6 +38,9 @@
     cleanup: 'Cleanup',
     insert: 'Paste',
     history_write: 'History write',
+    router: 'Keywords',
+    classifier: 'Classifier',
+    fields: 'Tool call',
   };
   const trace = $derived(row.trace || null);
   const end = $derived(trace ? Math.max(...trace.bars.map((b) => (b.start_ms ?? 0) + (b.duration_ms ?? 0))) || 1 : 1);

@@ -34,6 +34,9 @@ pub struct Command {
     /// only to the user's own Commands provider, like a voice edit's selection, and never with
     /// ⌘C.
     pub selection: Option<String>,
+    /// The dictation's trace key, so the command log row finds its own trace (spec 27 R-29;
+    /// review of PR 365). `None` outside a dictation (Retry).
+    pub trace_key: Option<u64>,
 }
 
 /// What the handler made of the command.

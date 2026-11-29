@@ -47,6 +47,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::command_page::commands_page,
         crate::command_page::command_undo,
         crate::command_page::command_delete,
+        crate::command_page::command_retry,
+        crate::command_page::command_trace,
         crate::chats::chat_ask,
         crate::chats::chat_regenerate,
         crate::chats::chat_open_link,

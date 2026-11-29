@@ -1243,6 +1243,15 @@ fn next_command_card(
     }
 }
 
+/// Shows a command's card now, outside a dictation: Retry on the Commands page (#231, AC-6).
+pub fn show_command_card(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    view: pill::CommandView,
+) {
+    arm_command_card(app, step, view);
+}
+
 /// Shows a card that waits on nothing, while a step runs ("Creating…").
 pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) {
     show_card(app, pill::Card::Command(view), false);
@@ -1528,6 +1537,21 @@ pub fn with_history_mut<T>(
         traces.cleanup();
     }
     result
+}
+
+/// Writes to the history store holding its lock only for `write`: no trace cleanup, for writes
+/// that delete nothing (the command log, as the usage totals do since PR 343).
+pub fn with_history_store<T>(
+    app: &AppHandle,
+    write: impl FnOnce(&mut SqliteHistory) -> Result<T, Error>,
+) -> Result<T, String> {
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    let store = inner
+        .store
+        .as_mut()
+        .ok_or_else(|| "History is not available yet".to_owned())?;
+    write(store).map_err(|e| e.message)
 }
 
 /// Runs `read` on the history store, for Home's commands. An error when the history is not

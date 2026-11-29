@@ -4,13 +4,20 @@
   // until midnight for a local action, Open for an outside one; a details sheet with what Hyper
   // understood, the steps in plain words (the raw call behind Show details) and the timing.
   import { onMount } from 'svelte';
-  import { commands, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
+  import { commands, on, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
   import { Button, Segmented, Sheet } from '../lib/ui';
   import { dayLabel, timeFormat } from './format';
   import Icon from './Icon.svelte';
 
   let { info }: { info: HomeInfo | null } = $props();
   const PAGE = 50;
+  const STAGE_NAMES: Record<string, string> = {
+    speech: 'Speech',
+    dictionary: 'Dictionary',
+    router: 'Keywords',
+    classifier: 'Classifier',
+    fields: 'Tool call',
+  };
   const OUTCOME: Record<string, string> = {
     done: 'Done',
     confirmed: 'Confirmed',
@@ -67,10 +74,21 @@
     }
   }
 
+  /** Retry (AC-6): the words worked out again; the card asks for ↵ before anything is saved. */
+  async function retry(row: CommandRow) {
+    try {
+      await commands.commandRetry(row.id);
+      error = '';
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function open(row: CommandRow) {
     details = row;
     raw = false;
-    trace = row.history_id == null ? null : await commands.historyTrace(row.history_id).catch(() => null);
+    // The command's own trace, by the key its row keeps (review of PR 365).
+    trace = await commands.commandTrace(row.id).catch(() => null);
   }
 
   async function remove(row: CommandRow) {
@@ -106,7 +124,14 @@
 
   onMount(() => {
     load();
-    return () => clearTimeout(searchTimer);
+    // A command ended (#284): its row arrives without resetting the page.
+    const stop = on('home://refresh', (target) => {
+      if (target === 'commands') load();
+    });
+    return () => {
+      clearTimeout(searchTimer);
+      stop.then((unlisten) => unlisten());
+    };
   });
 </script>
 
@@ -146,7 +171,7 @@
           <span class="time">{timeFormat.format(r.started_ms)}</span>
           <span class="what">
             {#if r.said}<span class="said">{r.said}</span>{/if}
-            <span class="did">{r.label}{r.field ? ` · ${r.field}` : ''}</span>
+            <span class="did">{r.label}{r.field ? ` · ${r.field}` : ''}{r.retry_of != null ? ' · retry' : ''}</span>
           </span>
           <span class="tag" class:warn={['failed', 'took_too_long', 'dropped', 'unknown'].includes(r.outcome)}>{OUTCOME[r.outcome] ?? r.outcome}</span>
           <span class="act">
@@ -158,6 +183,8 @@
               <Button size="small" variant="borderless" onclick={(e: MouseEvent) => { e.stopPropagation(); editedSince = null; }}>Cancel</Button>
             {:else if r.can_undo && r.class === 'local'}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); undo(r); }}>Undo</Button>
+            {:else if ['failed', 'took_too_long', 'dropped'].includes(r.outcome) && r.said}
+              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); retry(r); }}>Retry</Button>
             {:else if r.link && /^https?:\/\/[^\s/]/.test(r.link)}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '').catch((why: unknown) => (error = String(why))); }}>Open</Button>
             {/if}
@@ -179,6 +206,7 @@
       <h2>Hyper understood</h2>
       <p>{details.label}</p>
       {#each understood(details.fields ?? null) as line, i (i)}<p class="field">{line}</p>{/each}
+      {#if details.retry_of != null}<p class="field" id="command-retry-of">A retry of an earlier command</p>{/if}
       <h2>Steps</h2>
       <ol>
         {#each details.steps as step, i (i)}<li>{step}</li>{:else}<li>{OUTCOME[details.outcome]}</li>{/each}
@@ -188,7 +216,7 @@
       {#if trace}
         <h2>Timing</h2>
         {#each trace.bars as b (b.stage)}
-          <div class="bar"><span>{b.stage}</span><i style="width: {Math.min(100, (b.duration_ms ?? 0) / 20)}%"></i><em>{Math.round(b.duration_ms ?? 0)} ms</em></div>
+          <div class="bar"><span>{STAGE_NAMES[b.stage] ?? b.stage}</span><i style="width: {Math.min(100, (b.duration_ms ?? 0) / 20)}%"></i><em>{Math.round(b.duration_ms ?? 0)} ms</em></div>
         {/each}
       {/if}
       <div class="buttons">
