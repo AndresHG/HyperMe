@@ -116,6 +116,9 @@ EARS form. "The app" is HyperMe on macOS.
   shows more actions; unanswered, it shrinks into the dot and stays as the Today block.
 - R-20. When the user asks "Hyper, what's on today?" or "Hyper, ¿qué tengo hoy?", the app shall
   show the same card again, built from the data at that moment.
+  *Amended 29 November 2026 (owner, spec 271 CH-2):* the card shows as the answer card from the
+  pill, built locally with no model call, and is kept as a thread in Home → Chat, so this and spec
+  27 C-6 both hold.
 
 ### The day grows
 

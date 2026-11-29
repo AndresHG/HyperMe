@@ -290,10 +290,22 @@ actions.
 
 ### Home sections
 
-- A section or block appears only once its feature exists: Home, History, Dictionary and Style
-  in Phase 2, the Waiting and Today blocks in Phase 4, Meetings in Phase 5. Nothing empty waits
-  for a later phase.
-- Five sections at most. A sixth only if the roadmap adds a job that none of them fits.
+- A section or block appears only once its feature exists: Home, History and Dictionary in Phase
+  2 (Style in Settings), the Waiting and Today blocks in Phase 4, Meetings in Phase 5.
+  Nothing empty waits for a later phase.
+- The sidebar holds these sections, in this order, and no others (owner, 29 November 2026,
+  replacing "five at most"). ⌘1 to ⌘7 open them by position among the sections shown (spec 98,
+  R-5); the numbers below are with every section present:
+  1. **Home** ⌘1
+  2. **Chat** ⌘2 (0.2)
+  3. **History** ⌘3
+  4. **Commands** ⌘4 (0.2)
+  5. **Dictionary** ⌘5
+  6. **Insights** ⌘6 (0.2)
+  7. **Calendar** ⌘7 (0.3, #232)
+
+  Without the 0.2 preview switch the sidebar is Home, History, Dictionary, ⌘1 to ⌘3. Another
+  section only if the roadmap adds a job none of these fits, with the owner's word.
 - One mark of attention: a violet dot on Home in the sidebar when something waits for a yes. No
   counts.
 - ⌘, opens Settings at the section closest to where you are.
@@ -413,20 +425,24 @@ date and your statistics ([docs](https://docs.wisprflow.ai/articles/5096240724-n
 The colours and type here are our own (Hyper violet, rounded titles), and the sections come from
 our roadmap. It follows the system's light or dark mode.
 
-Open it with **Open HyperMe ⌘↑** in the quick sheet, from the menu, or with ⌥⌘Space (proposed). While the window is open HyperMe shows a Dock icon, which goes away when it closes, as OpenWhispr does with its control panel ([docs](https://docs.openwhispr.com/platform/running-in-the-background.md)). ⌘1 to ⌘5 jump between
+Open it with **Open HyperMe ⌘↑** in the quick sheet, from the menu, or with ⌥⌘Space (proposed). While the window is open HyperMe shows a Dock icon, which goes away when it closes, as OpenWhispr does with its control panel ([docs](https://docs.openwhispr.com/platform/running-in-the-background.md)). ⌘1 to ⌘7 jump between
 sections. Sections are added by phase:
 
 | Section | Phase | Holds |
 | --- | --- | --- |
 | **Home** | 2 | The page you land on. A greeting and three numbers: words this week, time saved against typing, median time from key release to text. Then **Recent**: your dictations grouped by day, each one copied, pasted again or retried on hover. From Phase 4 two blocks go on top: **Waiting for you**, every proposal that needs a yes (mail drafts, proposed tickets, agent results), one queue; and **Today**, the day's calendar with a Day and Week toggle and what is running |
-| **History** | 2 | Everything you said, searchable and filtered by kind: dictations, questions, actions. Fix a word into the dictionary from here |
+| **History** | 2 | Everything you said, searchable and filtered by kind: dictations and commands. Questions live in Chat only (spec 27 R-28, amended 29 November 2026). Fix a word into the dictionary from here |
 | **Dictionary** | 2 | Your words and sound-alike replacements, suggestions learned from your edits, with import and export ([spec](../specs/93-personal-dictionary/spec.md), [mockup](ux/dictionary.svg)) |
-| **Style** | 2 | Cleanup level and a style per kind of app (personal chat, work chat, email, other) |
-| **Meetings** | 5 | Past and upcoming meetings, each with notes, action points and proposed tickets |
+| Style (not a section) | 2 | Cleanup level and a style per kind of app (personal chat, work chat, email, other). Not a sidebar section: a **Style** page in Settings (owner, 29 November 2026; a tab inside Dictionary would break spec 98 R-5, "not a tab inside a page") |
+| **Chat** | 0.2 | Spoken questions and their answers as short threads, continued by typing or voice ([spec](../specs/271-chat/spec.md), [mockup](ux/chat.svg)) |
+| **Commands** | 0.2 | Every command Hyper ran, what it understood and did, with Undo until midnight ([design note](ux/commands-page.md), [mockup](ux/commands-page.svg); #231) |
+| **Insights** | 0.2 | Usage stats counted on the Mac: words, time saved, speaking speed, streaks, commands, tasks ([spec](../specs/235-insights/spec.md), [mockup](ux/insights.svg)) |
+| Meetings (0.4) | 5 | Past and upcoming meetings, each with notes, action points and proposed tickets. Not yet placed: the 0.4 spec decides whether it is an eighth section or lives in Calendar, and asks the owner, since the rule below stops at seven |
 | Settings, Help | 1 | At the bottom of the sidebar. Settings opens the Settings window (⌘,) |
 
-Dictionary and Style move out of Settings into Home, as in Wispr Flow: you tune them while you use
-the app, so they are not setup. The Dictionary also keeps a section in Settings, at the owner's
+The Dictionary moves out of Settings into Home, as in Wispr Flow: you tune it while you use the
+app, so it is not setup. Style was planned there too; with the sidebar held to the list in "Home
+sections", it is a page in Settings instead (owner, 29 November 2026). The Dictionary also keeps a section in Settings, at the owner's
 request (26 November 2026), and ships there first, before Home exists
 ([spec](../specs/93-personal-dictionary/spec.md)). Settings keeps only setup and rarely changed preferences.
 

@@ -50,6 +50,10 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `specs/27-voice-commands/`: 0.2 spec for voice commands: the router, three stages (keywords, a
   classifier, a small model for the fields), local actions with undo, outside actions behind a
   preview, and the commands that ship in 0.2 (approved 28 November 2026)
+- `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
+  slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
+  page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
+  not a Home section (owner, same day)
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
