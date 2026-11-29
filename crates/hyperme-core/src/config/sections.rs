@@ -216,6 +216,28 @@ pub struct Preview {
     pub v0_2: bool,
 }
 
+/// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that
+/// starts an edit is the router's (spec 27, R-4), so there is no prefix list here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    /// The edit prompt version (`edit-v1`).
+    pub prompt: String,
+    /// R-10: a longer selection is never sent.
+    pub max_words: u64,
+    /// R-24: the deadline is `deadline_ms` plus `deadline_ms_per_100_words` for each 100 words
+    /// of selection, at most `deadline_max_ms`.
+    pub deadline_ms: u64,
+    pub deadline_ms_per_100_words: u64,
+    pub deadline_max_ms: u64,
+    /// R-7: how long the copy fallback waits for the clipboard to change.
+    pub copy_wait_ms: u64,
+}
+
+pub(super) fn default_edit() -> Edit {
+    defaults().edit.clone()
+}
+
 /// The task list's day, workdays and stale mark, and the morning card's times
 /// (specs/92-daily-tasks). Times are "HH:MM"; weekdays are `mon` to `sun`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

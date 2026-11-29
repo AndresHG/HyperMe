@@ -137,6 +137,19 @@ words = [
 ]
 tools = ["answer", "today"]
 
+[edit]
+# Voice edits of selected text ("Hyper, make this shorter"), while the 0.2 preview is on.
+# The prompt version that rewrites the selection, on the cleanup provider and model.
+prompt = "edit-v1"
+# A longer selection is not sent. 1 to 20000.
+max_words = 2000
+# The edit's deadline: this, plus the next value per 100 words of selection, at most the third.
+deadline_ms = 3000
+deadline_ms_per_100_words = 1000
+deadline_max_ms = 20000
+# When an app does not say what is selected, how long to wait for the copy shortcut. 20 to 1000.
+copy_wait_ms = 150
+
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.
 # Tools ask before running unless you list them under read; list destructive ones under off.

@@ -1,6 +1,9 @@
 # Voice edits of selected text: design
 
 How [spec.md](spec.md) fits the code that exists. Approved with the spec, 27 November 2026.
+Amended 29 November 2026: the spec 27 router (`hyperme_core::commands::route`) replaces the prefix
+match below, and the feature sits behind the 0.2 preview switch (spec R-5, R-33). Where this file
+still says "prefix", read "the router's `Edit` route".
 
 ## The flow
 
@@ -141,8 +144,6 @@ dictation samples; only scores go to `docs/results/`.
 
 ```toml
 [edit]
-# "Hyper" spellings the speech provider gives (R-5). Lower case, accents allowed.
-prefix = ["hyper", "háiper", "haiper", "hiper", "jáiper"]
 prompt = "edit-v1"
 max_words = 2000
 deadline_ms = 3000
@@ -151,10 +152,9 @@ deadline_max_ms = 20000
 copy_wait_ms = 150
 ```
 
-All optional, defaults as shown, in `default-config.toml`. When the phase 3 router lands, the
-prefix list moves to it and `[edit]` keeps the rest; one list, read in one place. Matching:
-the first word, lower-cased, trailing punctuation removed, must be in the list as a whole word,
-so "hyperlink" and "hypertension" do not match (AC-3).
+All optional, defaults as shown, in `default-config.toml`. The name's spellings are the
+dictionary's default entry and the router matches them (spec 27, R-4); `[edit]` has no prefix
+list (amended 29 November 2026).
 
 ## Engine changes
 

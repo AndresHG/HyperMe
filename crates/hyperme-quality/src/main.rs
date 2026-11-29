@@ -27,6 +27,8 @@ usage:
                       [--level light] [--prompt v4] [--deadline-ms N] [--config FILE] [--network TEXT]
                       [--reuse-raw FILE [--pace-ms N]] [--out FILE | --no-results]
   hyperme-quality import --set DIR [--history DIR] [--days N]
+  hyperme-quality edit --set DIR [--only ID,ID] [--config FILE] [--app NAME] [--network TEXT]
+                       [--out FILE]
 
 Keys come from SPEECHMATICS_API_KEY / GROQ_API_KEY (the provider name in capitals, then
 _API_KEY), or else from the keychain entries the app uses.
@@ -38,6 +40,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("run") => Options::parse(&args[1..]).and_then(|o| run(&o)),
         Some("import") => Options::parse(&args[1..]).and_then(|o| import(&o)),
+        Some("edit") => Options::parse(&args[1..]).and_then(|o| edit(&o)),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -66,6 +69,7 @@ struct Options {
     no_results: bool,
     history: Option<PathBuf>,
     days: Option<u64>,
+    app: Option<String>,
 }
 
 impl Options {
@@ -111,6 +115,7 @@ impl Options {
                 "--no-results" => o.no_results = true,
                 "--history" => o.history = Some(value()?.into()),
                 "--days" => o.days = Some(number(value()?)?),
+                "--app" => o.app = Some(value()?),
                 other => return Err(format!("unknown option {other}\n\n{USAGE}")),
             }
         }
@@ -244,6 +249,50 @@ fn results_dir() -> Option<PathBuf> {
         .find(|a| a.join(".git").exists())
         .map(|root| root.join("docs/results"))
         .filter(|dir| dir.is_dir())
+}
+
+/// Voice edits (spec 151, AC-9): runs `edits.json` through the app's edit path and writes the
+/// summary, and each selection and result in full into the set folder for the owner to judge.
+fn edit(o: &Options) -> Result<(), String> {
+    use hyperme_quality::edits;
+    let dir = o.set()?;
+    set::check_location(dir)?;
+    let samples = edits::load(dir, &o.only)?;
+    let (config, config_from) = config(o.config.as_deref())?;
+    let editor = hyperme_providers::any::cleanup_with_fallback(&config, &EnvOrKeychain(&config))
+        .map_err(|e| e.message)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("starting the runtime: {e}"))?;
+    eprintln!("Running {} edits from {}", samples.len(), dir.display());
+    let results = runtime.block_on(edits::run(&editor, &samples, o.app.as_deref(), |r| {
+        eprintln!("{} {} ms", r.sample.id, r.total_ms);
+    }));
+    let c = &config.cleanup;
+    let date = command("date", &["+%F"]).unwrap_or_default();
+    let heading = format!(
+        "## Voice edits, {date}\n\n- Machine: {}\n- Network: {}\n- Edit model: {} `{}`, \
+         reasoning {}, prompt `{}` (config: {config_from})\n- Set: {} edits",
+        machine(),
+        o.network.as_deref().unwrap_or("not stated"),
+        c.provider,
+        c.model,
+        c.reasoning_effort,
+        config.edit.prompt,
+        results.len(),
+    );
+    let summary = edits::markdown(&results, &heading);
+    println!("\n{summary}");
+    let texts = unused(dir, &format!("edit-texts-{date}"), "md");
+    std::fs::write(&texts, edits::texts(&results))
+        .map_err(|e| format!("writing {}: {e}", texts.display()))?;
+    eprintln!("Selections and results: {}", texts.display());
+    if let Some(out) = &o.out {
+        std::fs::write(out, &summary).map_err(|e| format!("writing {}: {e}", out.display()))?;
+        eprintln!("Summary: {}", out.display());
+    }
+    Ok(())
 }
 
 fn run(o: &Options) -> Result<(), String> {

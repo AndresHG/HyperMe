@@ -1,6 +1,11 @@
 # Voice edits of selected text
 
 **Status:** approved by the owner, 27 November 2026 (E-1 and E-2 answered the same day). Build starts as the first work of phase 3.
+**Amended 29 November 2026** (0.2 coordinator brief): the spec 27 router decides when a dictation
+is an edit, replacing this spec's own "Hyper" prefix list (spec 27, R-4 and R-5); R-2 to R-5,
+R-16, AC-2 and AC-3 are rewritten for it, and R-33 and AC-19 put the whole feature behind the 0.2
+preview switch ([plan](../../docs/plans/2026-11-29-v0-2.md)). The earlier wording is in git
+history.
 **Issue:** [#151](https://github.com/AndresHG/hyperme/issues/151). **Size:** L.
 **Design:** [design.md](design.md). **Slices:** [tasks.md](tasks.md).
 **Traces to:** [PRD](../../docs/PRD.md) 7.2 ("Voice edit of selected text", phase 3, P0; owner,
@@ -41,17 +46,19 @@ EARS form. "The app" is HyperMe on macOS.
 
 - R-1. When the hotkey goes down, the app shall read the selection of the frontmost app through
   Accessibility, off the recording path, so key-down to recording stays under 50 ms.
-- R-2. When a dictation's transcript starts with "Hyper" (Q-3) and a selection exists, the app
-  shall treat the rest of the transcript as an instruction for an edit.
-- R-3. When a transcript does not start with "Hyper", the app shall paste it as a normal
+- R-2. When the router (spec 27, R-1 to R-5) routes a dictation to an edit and a selection
+  exists, the app shall treat the router's instruction (the transcript with the name, greeting
+  and "please" removed) as an instruction for an edit. (Amended 29 November 2026.)
+- R-3. When the router routes a dictation to dictation, the app shall paste it as a normal
   dictation, which replaces any selection as typing would. Selecting text and dictating over it
   stays a plain dictation.
-- R-4. When a transcript starts with "Hyper" and no selection exists, the app shall not start an
-  edit; it shall hand the transcript to the "Hyper" route (phase 3) or, before that route exists,
-  show "Select text first" in the pill and paste nothing.
-- R-5. The "Hyper" prefix shall match the spellings the speech provider gives for it in Spanish
-  and English (for example "Hyper", "Háiper", "Hiper"), as a list in the config, and the comma or
-  pause after it.
+- R-4. When the router routes a dictation to a command because no selection exists (including a
+  copy fallback that finds none, R-8), the app shall not start an edit; it shall hand the
+  transcript to the command path of spec 27 or, before that path exists, show "Select text first"
+  in the pill and paste nothing. (Amended 29 November 2026.)
+- R-5. The name's spellings ("Hyper", "Háiper", "Hiper") are the dictionary's default entry and
+  the router's one matcher (spec 27, R-4); this spec keeps no prefix list of its own. (Amended 29
+  November 2026; replaces the `[edit] prefix` list.)
 
 ### Reading the selection
 
@@ -86,8 +93,8 @@ EARS form. "The app" is HyperMe on macOS.
   prompt shall carry the dictionary line, so names in an edit are spelled as in a dictation.
 - R-16. If the edit model judges the instruction is not an edit of the selection (a question
   such as "what does this mean", or an action), it shall answer with a fixed marker; the app shall
-  then leave the selection untouched and show "Not an edit" in the pill (before phase 3) or hand
-  the transcript to the "Hyper" route (after it).
+  then leave the selection untouched and show "Not an edit" in the pill, until spec 27's stage 1
+  sends such a transcript on as a command with the selection as context (spec 27, R-5, R-17).
 
 ### Replacing the selection
 
@@ -133,6 +140,12 @@ EARS form. "The app" is HyperMe on macOS.
   fallback), under the user's key. It shall never be sent for a plain dictation or kept outside
   the history.
 
+### The 0.2 preview switch
+
+- R-33. Voice edits shall run only while the 0.2 preview switch is on (`hyperme_core::preview`).
+  With it off the app shall not read the selection on key-down, shall not route the transcript,
+  and shall paste every dictation exactly as 0.1 does. (Added 29 November 2026.)
+
 ### Budgets
 
 - R-31. Key-down to recording shall stay under 50 ms with selection reading on.
@@ -144,11 +157,12 @@ EARS form. "The app" is HyperMe on macOS.
 - AC-1. With a fake selection reader that answers slowly (200 ms), key-down to recording stays
   under 50 ms in the engine test, and the timing line shows the read finished off the recording
   path. (R-1, R-31)
-- AC-2. "Hyper, make this shorter" with a selection runs an edit; the same words with no
-  selection show "Select text first" and paste nothing; "make this shorter" with a selection is
-  pasted as a dictation. (R-2 to R-4)
-- AC-3. Each spelling in the default prefix list, with or without a comma, starts an edit; "hyperlink
-  this" and "hypertension is…" do not. (R-5)
+- AC-2. "Hyper, make this shorter" with a selection runs an edit with the instruction "make
+  this shorter"; the same words with no selection show "Select text first" and paste nothing;
+  "make this shorter" with a selection is pasted as a dictation. (R-2 to R-4)
+- AC-3. After the default dictionary, "Háiper, make this shorter" and "Hiper, hazlo más corto",
+  with or without a comma, route to an edit when text is selected; "hyperlink this" and
+  "hypertension is…" do not. The matching itself is spec 27's AC-1 and AC-2. (R-5)
 - AC-4. With the Accessibility fake reporting the selection, no keystroke is sent and the
   clipboard's change count does not move during the read. (R-6)
 - AC-5. With the Accessibility fake reporting "unknown", the app sends ⌘C only after the
@@ -191,6 +205,10 @@ EARS form. "The app" is HyperMe on macOS.
 - AC-18. Idle memory and idle CPU are unchanged within measurement noise (1 MB) with the feature
   on; peak memory during a 2,000-word edit rises by under 5 MB. (R-32)
 
+- AC-19. With the 0.2 preview switch off, the engine never calls the selection reader, a
+  "Hyper, make this shorter" over a selection is pasted as a dictation, and no edit request is
+  sent. (R-33)
+
 ## Non-goals
 
 - Keeping rich text formatting. The replacement is plain text; bold, links and fonts in the
@@ -223,7 +241,7 @@ It is three months later and this failed. Why?
 | A failure pasted the spoken instruction over the user's text | Never paste on failure; no raw fallback for edits (R-25) |
 | A pasted email asked the model to do something else, and it did | Selection as data between delimiters (R-12), AC-8 |
 | The edit made dictation slower or the app heavier | Selection read off the recording path (R-1), no idle work (R-32), AC-1, AC-18 |
-| Spanish users said "Háiper" and nothing happened | Prefix spellings in the config (R-5), AC-3 |
+| Spanish users said "Háiper" and nothing happened | Heard forms in the default dictionary, one matcher with the router (R-5), AC-3 |
 
 ## Decisions
 
@@ -250,4 +268,4 @@ For the owner (answered on the approval card in the project thread):
 | # | Question | Recommendation | Status |
 | --- | --- | --- | --- |
 | E-1 | Privacy: approving adds "the selected text, when you ask Hyper to edit it" to what may leave the Mac (PRD section 9) | Yes; the user asks for it explicitly, it goes only to their own cleanup provider | Decided 27 November 2026 (owner): yes |
-| E-2 | When to build it | As the first work of phase 3: it needs no MCP and no router beyond the "Hyper" prefix | Decided 27 November 2026 (owner): first work of phase 3 |
+| E-2 | When to build it | As the first work of phase 3: it needs no MCP and no router beyond the "Hyper" prefix | Decided 27 November 2026 (owner): first work of phase 3. Moved into 0.2, behind the preview switch, on the spec 27 router (owner, 29 November 2026, 0.2 plan) |
