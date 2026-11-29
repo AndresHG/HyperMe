@@ -80,6 +80,12 @@ EARS form. "The app" is HyperMe on macOS. Behind the 0.2 preview switch.
   Numbers and app names only; no text (spec 182, R-5 applies).
 - R-2. The write shall happen after the paste, on the history writer's background task, and never
   fail or slow a dictation (as spec 182, R-11).
+  *Amended 29 November 2026 (coordinator review of PR 336):* the history has no writer task of its
+  own; the count runs after the paste on a blocking thread, computes cleanup's word changes before
+  taking the history store, and holds it only for one transaction of two upserts: 0.35 ms median,
+  0.74 ms worst of 200 on a real file (M-series Mac, release build). The next dictation's history
+  entry is made after recording has started (Phase 1 AC-2), so the write never reaches key-down.
+  With the preview or Keep usage stats off, nothing is computed or written.
 - R-3. `usage_day` shall be kept after the history items it counts are removed by retention, so
   all-time totals and streaks survive (IN-2). **Clear history** and a **Reset stats** button on the
   page shall delete it.
