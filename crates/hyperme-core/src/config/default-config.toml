@@ -137,6 +137,21 @@ words = [
 ]
 tools = ["answer", "today"]
 
+# The day rows (spec 27, R-8b). A day question, the whole question whatever its case, accents
+# or punctuation, is answered on this Mac with the morning card, without a model. A day word,
+# anywhere in a question, lets the answers model ask for the day's titles and times.
+[commands.day]
+questions = [
+  "what's on today", "what do I have today", "what's my day", "my day",
+  "qué tengo hoy", "qué hay hoy", "cómo es mi día", "mi día",
+]
+words = [
+  "today", "tonight", "tomorrow", "this morning", "this afternoon", "this evening",
+  "this week", "after lunch", "agenda", "calendar", "schedule", "meeting", "meetings", "free",
+  "hoy", "esta noche", "mañana", "esta mañana", "esta tarde", "esta semana",
+  "después de comer", "calendario", "reunión", "reuniones", "libre",
+]
+
 [edit]
 # Voice edits of selected text ("Hyper, make this shorter"), while the 0.2 preview is on.
 # The prompt version that rewrites the selection, on the cleanup provider and model.

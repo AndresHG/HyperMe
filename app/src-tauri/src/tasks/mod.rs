@@ -206,6 +206,22 @@ pub fn start(app: &tauri::AppHandle) {
     });
 }
 
+/// The morning card's content now, for a day question (spec 271, R-6).
+pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
+    let (store, rules) = state(app)?;
+    let runner = DailyRunner {
+        store: store.clone(),
+        clock: hyperme_platform::presence::MacClock,
+        rules,
+        syncer: McpSyncer {
+            app: app.clone(),
+            store,
+        },
+        ui: AppUi(app.clone()),
+    };
+    runner.day_card().await
+}
+
 /// The connectors changed (an account added, removed, switched): rebuild the job table.
 pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {
