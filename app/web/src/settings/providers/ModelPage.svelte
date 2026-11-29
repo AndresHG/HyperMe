@@ -52,7 +52,10 @@
   let live = $state<{ provider: string; models: string[]; notice: string } | null>(null);
   $effect(() => {
     const provider = shownId;
-    if (!on || !provider || onMac || live?.provider === provider) return;
+    // The Commands row offers only the catalogue's tool-calling models (R-25): a key's list
+    // does not say which models call tools. Any other goes through "Other model…", whose Test
+    // checks a tool call.
+    if (!on || !provider || onMac || live?.provider === provider || role === 'commands') return;
     commands
       .modelsList(provider)
       .then((menu) => (live = { provider, models: menu.models, notice: menu.notice ?? '' }))
@@ -61,7 +64,7 @@
   const SHORT = 8;
   const models = $derived.by(() => {
     const own = shown?.models.map((m) => m.id) ?? [];
-    const listed = live?.provider === shownId ? live.models : [];
+    const listed = live?.provider === shownId && role !== 'commands' ? live.models : [];
     const all = [...own, ...listed.filter((m) => !own.includes(m))];
     // The model in use is always in the list, even when typed by hand.
     const current = pending?.model || (shownId === r?.provider ? r?.model : '');
@@ -310,6 +313,10 @@
       {/if}
     {/if}
 
+    {#if role === 'commands' && activeModel && !shown?.models.some((m) => m.id === activeModel)}
+      <!-- Spec 27, R-25: a model set by hand that the catalogue does not list may not call tools. -->
+      <p class="foot">{activeModel} is not in the catalogue, so HyperMe can't tell whether it calls tools. Press Test to check before your next command.</p>
+    {/if}
     {#if role === 'commands'}
       <!-- Spec 27, R-21: commands use the language model's fallback; none of their own. -->
       <p class="foot">If this model fails, the language model's fallback answers.</p>

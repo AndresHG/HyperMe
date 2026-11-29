@@ -97,7 +97,7 @@ fn ac12_a_choice_writes_the_commands_section() {
         Config::default().commands.keywords
     );
 
-    let back = parse(&reset_to_recommended(&out).unwrap());
+    let back = parse(&reset_to_recommended(&out.replace("v0_2 = false", "v0_2 = true")).unwrap());
     assert_eq!(
         (
             back.commands.provider.as_str(),
@@ -150,4 +150,48 @@ fn ac12_an_older_file_gains_the_section() {
         Config::default().commands.keywords
     );
     assert!(reset_to_recommended(older).is_ok());
+}
+
+/// Review of PR 360: with the preview off, Reset to recommended writes exactly what it did in
+/// 0.1: it never touches `[commands]`, nor adds the section to an older file.
+#[test]
+fn reset_with_the_preview_off_leaves_commands_alone() {
+    let chosen = choose_provider(DEFAULT_CONFIG, Role::Commands, "openai", "gpt-6-luna").unwrap();
+    let reset = reset_to_recommended(&chosen).unwrap();
+    assert_eq!(
+        parse(&reset).commands.model,
+        "gpt-6-luna",
+        "untouched with the preview off"
+    );
+    let older = include_str!("fixtures/config-before-96.toml");
+    let reset = reset_to_recommended(older).unwrap();
+    assert!(!reset.lines().any(|l| l.trim() == "[commands]"), "{reset}");
+}
+
+/// Review of PR 360 (R-25): a catalogue model marked as not calling tools is refused for
+/// commands, by a choice or by hand; a model the catalogue doesn't list loads, for the user to
+/// test.
+#[test]
+fn a_catalogue_model_without_tools_is_refused() {
+    let without_tools = r#"
+[providers.plain]
+name = "Plain"
+protocol = "openai-chat"
+endpoint = "https://plain.example.com/v1"
+roles = ["cleanup", "commands"]
+
+[[providers.plain.models]]
+id = "words-only"
+prices_checked = "2026-11-29"
+"#;
+    let text = format!("{DEFAULT_CONFIG}{without_tools}");
+    let error = choose_provider(&text, Role::Commands, "plain", "words-only")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("commands.model") && error.contains("does not call tools"),
+        "{error}"
+    );
+    let by_hand = choose_provider(&text, Role::Commands, "openai", "gpt-unlisted-1").unwrap();
+    assert_eq!(parse(&by_hand).commands.model, "gpt-unlisted-1");
 }

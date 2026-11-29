@@ -284,6 +284,11 @@ pub fn reset_to_recommended(text: &str) -> Result<String, ConfigError> {
     let (provider, model) = Config::recommended(Role::Cleanup);
     let effort = defaults().cleanup.reasoning_effort.as_str();
     let text = choose(&text, Role::Cleanup, provider, model, true, Some(effort))?;
+    // The Commands row is a 0.2 surface: with the preview off, Reset writes exactly what 0.1 did
+    // (review of PR 360).
+    if !crate::preview::v0_2(&Config::parse(&text, Path::new("config.toml"))?) {
+        return Ok(text);
+    }
     let (provider, model) = Config::recommended(Role::Commands);
     let effort = defaults().commands.reasoning_effort.as_str();
     choose(&text, Role::Commands, provider, model, true, Some(effort))
