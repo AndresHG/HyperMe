@@ -6,9 +6,13 @@ mod common;
 
 use common::tasks::MemoryTaskStore;
 use hyperme_core::commands::dates::check_dates;
-use hyperme_core::commands::task_actions::{self, Plan, PlanError, Question};
+use hyperme_core::commands::task_actions::{
+    self, AddTask, Change, Pick, Plan, PlanError, Question, UndoError,
+};
 use hyperme_core::commands::tools::{ToolCall, ToolRegistry, validate_call};
-use hyperme_core::tasks::{Due, NewTask, Source, Status, Task, TaskId, TaskStore};
+use hyperme_core::tasks::{
+    Due, Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
+};
 use serde_json::{Value, json};
 use time::macros::{date, datetime, time};
 use time::{Date, PrimitiveDateTime};
@@ -57,14 +61,19 @@ async fn titles(store: &MemoryTaskStore) -> Vec<String> {
 }
 
 /// The plan for a call, as stage 3 would hand it over: validated, with its dates checked.
-async fn plan(store: &MemoryTaskStore, name: &str, arguments: Value) -> Result<Plan, PlanError> {
+async fn plan(
+    store: &MemoryTaskStore,
+    said: &str,
+    name: &str,
+    arguments: Value,
+) -> Result<Plan, PlanError> {
     let registry = ToolRegistry::built_in();
     let calls = [ToolCall {
         name: name.to_owned(),
         arguments,
     }];
     let call = validate_call(&registry, &[name], &calls).unwrap();
-    let dates = check_dates(&call.arguments, NOW);
+    let dates = check_dates(&call.arguments, said, NOW);
     let open = store.open().await.unwrap();
     task_actions::plan(&call, &dates, &open)
 }
@@ -82,6 +91,7 @@ async fn a_reminder_is_added_at_once_and_undone() {
     let store = MemoryTaskStore::default();
     let plan = plan(
         &store,
+        "remind me to call the dentist tomorrow at 10",
         "add_tasks",
         json!({"tasks": [{"title": "Call the dentist", "due": "tomorrow at 10",
                           "due_iso": "2026-11-27T10:00:00+01:00"}]}),
@@ -102,7 +112,7 @@ async fn a_reminder_is_added_at_once_and_undone() {
     );
     assert!(!added.check_date);
 
-    task_actions::undo(&applied.undo, &store).await.unwrap();
+    task_actions::undo(applied.undo, &store).await.unwrap();
     assert!(titles(&store).await.is_empty());
 }
 
@@ -112,6 +122,7 @@ async fn a_chain_blocks_each_task_on_the_one_before() {
     let store = MemoryTaskStore::default();
     let plan = plan(
         &store,
+        "first book the room, then send the invite, then prepare the slides",
         "add_tasks",
         json!({"chain": true, "tasks": [
             {"title": "Book the room"}, {"title": "Send the invite"}, {"title": "Prepare the slides"}
@@ -136,6 +147,7 @@ async fn a_named_blocker_with_one_match_is_linked() {
     add(&store, "Buy milk").await;
     let plan = plan(
         &store,
+        "send Ana the numbers after the insurance call",
         "add_tasks",
         json!({"tasks": [{"title": "Send Ana the numbers", "after": "the insurance call"}]}),
     )
@@ -155,6 +167,7 @@ async fn a_named_blocker_with_two_matches_asks_which() {
     let home = add(&store, "Call the home insurance").await;
     let mut plan = plan(
         &store,
+        "send Ana the numbers after the insurance call",
         "add_tasks",
         json!({"tasks": [{"title": "Send Ana the numbers", "after": "the insurance call"}]}),
     )
@@ -185,6 +198,7 @@ async fn a_named_blocker_with_no_match_offers_to_add_it() {
     let store = MemoryTaskStore::default();
     let mut plan = plan(
         &store,
+        "send Ana the numbers after the insurance call",
         "add_tasks",
         json!({"tasks": [{"title": "Send Ana the numbers", "after": "the insurance call"}]}),
     )
@@ -201,7 +215,7 @@ async fn a_named_blocker_with_no_match_offers_to_add_it() {
     let blocker = task(&store, numbers.blocked_by[0]).await;
     assert_eq!(blocker.title, "the insurance call");
 
-    task_actions::undo(&applied.undo, &store).await.unwrap();
+    task_actions::undo(applied.undo, &store).await.unwrap();
     assert!(titles(&store).await.is_empty(), "undo removes both");
 }
 
@@ -214,6 +228,7 @@ async fn an_ambiguous_task_name_asks_which() {
     let second = add(&store, "Send the report to Ana").await;
     let mut plan = plan(
         &store,
+        "done with the report",
         "finish_task",
         json!({"task": "the report", "how": "done"}),
     )
@@ -232,6 +247,7 @@ async fn an_ambiguous_task_name_asks_which() {
 
     let missing = self::plan(
         &store,
+        "done with the dentist",
         "finish_task",
         json!({"task": "the dentist", "how": "done"}),
     )
@@ -249,6 +265,7 @@ async fn a_disagreeing_date_takes_the_words() {
     let store = MemoryTaskStore::default();
     let plan = plan(
         &store,
+        "remind me to call the dentist tomorrow",
         "add_tasks",
         json!({"tasks": [{"title": "Call the dentist", "day": "tomorrow", "day_iso": "2026-11-28"}]}),
     )
@@ -272,6 +289,7 @@ async fn undo_reverses_an_update_and_a_finish() {
 
     let moved = plan(
         &store,
+        "rename the report to write the Q4 report and move it to el lunes, after the insurer",
         "update_task",
         json!({"task": "the report", "title": "Write the Q4 report", "day": "el lunes",
                "day_iso": "2026-11-30", "after": "the insurer"}),
@@ -283,7 +301,7 @@ async fn undo_reverses_an_update_and_a_finish() {
     assert_eq!(changed.title, "Write the Q4 report");
     assert_eq!(changed.day, Some(date!(2026 - 11 - 30)));
     assert_eq!(changed.blocked_by, [insurer]);
-    task_actions::undo(&applied.undo, &store).await.unwrap();
+    task_actions::undo(applied.undo, &store).await.unwrap();
     let back = task(&store, report).await;
     assert_eq!(back.title, "Write the report");
     assert_eq!(back.day, None);
@@ -291,14 +309,19 @@ async fn undo_reverses_an_update_and_a_finish() {
 
     let done = plan(
         &store,
+        "drop the insurer",
         "finish_task",
         json!({"task": "the insurer", "how": "dropped"}),
     )
     .await
     .unwrap();
+    // A finish named by one word is confirmed first.
+    let mut done = done;
+    assert_eq!(done.questions.len(), 1);
+    done.answer(0).unwrap();
     let applied = apply(&store, done).await;
     assert_eq!(task(&store, insurer).await.status, Status::Dropped);
-    task_actions::undo(&applied.undo, &store).await.unwrap();
+    task_actions::undo(applied.undo, &store).await.unwrap();
     assert_eq!(task(&store, insurer).await.status, Status::Open);
 }
 
@@ -317,4 +340,229 @@ async fn offline_saves_the_words_to_check_the_date() {
     assert_eq!(saved.title, "remind me to call the dentist tomorrow at 10");
     assert!(saved.check_date);
     assert_eq!(saved.day, None);
+}
+
+/// AC-11a (R-24, review of PR 329): more matches than a card can list ask for a more specific
+/// name instead of offering only some; nothing changes.
+#[tokio::test]
+async fn too_many_matches_ask_for_a_more_specific_name() {
+    let store = MemoryTaskStore::default();
+    for title in ["Q1 report", "Q2 report", "Q3 report", "Q4 report"] {
+        add(&store, title).await;
+    }
+    let plan = plan(
+        &store,
+        "move the report to Monday",
+        "update_task",
+        json!({"task": "the report", "day": "Monday", "day_iso": "2026-11-30"}),
+    )
+    .await;
+    assert!(
+        matches!(&plan, Err(PlanError::TooMany { count: 4, .. })),
+        "{plan:?}"
+    );
+}
+
+/// AC-11a: a finish named by one word is never certain; even one match is asked, with 1 to
+/// confirm. Two significant words with one match finish at once.
+#[tokio::test]
+async fn a_vague_finish_is_confirmed() {
+    let store = MemoryTaskStore::default();
+    let dentist = add(&store, "Call the dentist").await;
+    let vague = plan(
+        &store,
+        "done with the dentist",
+        "finish_task",
+        json!({"task": "the dentist", "how": "done"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(vague.questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 1),
+        "{:?}",
+        vague.questions
+    );
+    let sure = plan(
+        &store,
+        "done with calling the dentist",
+        "finish_task",
+        json!({"task": "call the dentist", "how": "done"}),
+    )
+    .await
+    .unwrap();
+    assert!(sure.questions.is_empty());
+    apply(&store, sure).await;
+    assert_eq!(task(&store, dentist).await.status, Status::Done);
+}
+
+/// AC-7a (R-7, review of PR 329): an update whose blocker is the task itself, or a task that
+/// waits on it, is refused before anything is written.
+#[tokio::test]
+async fn a_blocker_loop_writes_nothing() {
+    let store = MemoryTaskStore::default();
+    let a = add(&store, "Write the report").await;
+    let b = add(&store, "Send the report").await;
+    store.block(b, a).await.unwrap();
+
+    for blocker in [a, b] {
+        let change = Plan {
+            change: Change::Update {
+                task: Pick::Task(a),
+                update: TaskUpdate {
+                    title: Some("Renamed".to_owned()),
+                    ..TaskUpdate::default()
+                },
+                after: Some(Pick::Task(blocker)),
+            },
+            questions: vec![],
+        };
+        let error = task_actions::apply(change, &store, NOW_MS, TODAY)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TaskError::Cycle(_)), "{error:?}");
+        let unchanged = task(&store, a).await;
+        assert_eq!(unchanged.title, "Write the report");
+        assert!(unchanged.blocked_by.is_empty());
+    }
+    assert_eq!(titles(&store).await.len(), 2, "no blocker was orphaned");
+}
+
+/// AC-3a (review of PR 329): when a later task of a chain fails, the earlier ones are removed,
+/// so a retry does not duplicate them.
+#[tokio::test]
+async fn a_failed_chain_leaves_nothing() {
+    let store = MemoryTaskStore::default();
+    let task = |title: &str, after| AddTask {
+        title: title.to_owned(),
+        notes: None,
+        day: None,
+        due: None,
+        after,
+    };
+    let chain = Plan {
+        change: Change::Add(vec![
+            task(
+                "Book the room",
+                Some(Pick::New("Ask for the budget".to_owned())),
+            ),
+            task("Send the invite", Some(Pick::Earlier(0))),
+            task("Prepare the slides", Some(Pick::Task(999))),
+        ]),
+        questions: vec![],
+    };
+    let error = task_actions::apply(chain, &store, NOW_MS, TODAY)
+        .await
+        .unwrap_err();
+    assert_eq!(error, TaskError::NotFound(999));
+    assert!(
+        titles(&store).await.is_empty(),
+        "{:?}",
+        titles(&store).await
+    );
+}
+
+/// AC-7a (R-15, review of PR 329): ⌘Z after the task was edited, finished or reopened since
+/// changes nothing and says "edited since". The `Undo` is taken by value, so one command is
+/// undone at most once.
+#[tokio::test]
+async fn undo_refuses_after_an_edit() {
+    let store = MemoryTaskStore::default();
+    let added = plan(
+        &store,
+        "remind me to call the dentist",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, added).await;
+    let id = applied.ids[0];
+    store
+        .update(
+            id,
+            TaskUpdate {
+                title: Some("Call the dentist about the crown".to_owned()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        task_actions::undo(applied.undo, &store).await,
+        Err(UndoError::EditedSince)
+    );
+    assert_eq!(
+        task(&store, id).await.title,
+        "Call the dentist about the crown"
+    );
+
+    let added = plan(
+        &store,
+        "add buy milk",
+        "add_tasks",
+        json!({"tasks": [{"title": "Buy milk"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, added).await;
+    store
+        .finish(applied.ids[0], Finish::Done, NOW_MS)
+        .await
+        .unwrap();
+    assert_eq!(
+        task_actions::undo(applied.undo, &store).await,
+        Err(UndoError::EditedSince)
+    );
+    assert_eq!(
+        task(&store, applied_id(&store, "Buy milk").await)
+            .await
+            .status,
+        Status::Done
+    );
+
+    let report = add(&store, "Write the report").await;
+    let mut done = plan(
+        &store,
+        "done with the report",
+        "finish_task",
+        json!({"task": "the report", "how": "done"}),
+    )
+    .await
+    .unwrap();
+    done.answer(0).unwrap();
+    let applied = apply(&store, done).await;
+    store.reopen(report).await.unwrap();
+    assert_eq!(
+        task_actions::undo(applied.undo, &store).await,
+        Err(UndoError::EditedSince)
+    );
+}
+
+async fn applied_id(store: &MemoryTaskStore, title: &str) -> TaskId {
+    store
+        .snapshot(TODAY, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.title == title)
+        .unwrap()
+        .id
+}
+
+/// AC-6c (R-11, R-30, review of PR 329): a date the model gives with no words said is not saved.
+#[tokio::test]
+async fn an_unsaid_date_is_not_saved() {
+    let store = MemoryTaskStore::default();
+    let plan = plan(
+        &store,
+        "remind me to call the dentist",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist", "day_iso": "2026-11-27", "due": "at 10",
+                          "due_iso": "2026-11-27T10:00"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, plan).await;
+    let saved = task(&store, applied.ids[0]).await;
+    assert_eq!((saved.day, saved.due), (None, None));
 }

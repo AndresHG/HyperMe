@@ -89,6 +89,9 @@ pub struct Plan {
 pub enum PlanError {
     /// No open task matches the words; nothing changes.
     NoTask(String),
+    /// More open tasks match than a card can list (R-24): the card asks for a more specific
+    /// name instead of offering only some of them.
+    TooMany { said: String, count: usize },
     /// Not a task tool.
     NotATaskTool(String),
 }
@@ -101,28 +104,75 @@ pub enum AnswerError {
 }
 
 /// What was written, for the card and for ⌘Z.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Applied {
     /// The tasks added, in order, or the one task changed.
     pub ids: Vec<TaskId>,
     pub undo: Undo,
 }
 
-/// How to reverse what [`apply`] wrote (R-15).
+/// A task as [`apply`] left it, to tell whether it was edited since (R-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub id: TaskId,
+    title: String,
+    notes: Option<String>,
+    day: Option<Date>,
+    due: Option<Due>,
+    blocked_by: Vec<TaskId>,
+}
+
+impl Written {
+    fn of(task: &Task) -> Written {
+        let mut blocked_by = task.blocked_by.clone();
+        blocked_by.sort_unstable();
+        Written {
+            id: task.id,
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            day: task.day,
+            due: task.due,
+            blocked_by,
+        }
+    }
+
+    /// The task is still open and as it was written.
+    fn unchanged_in(&self, open: &[Task]) -> bool {
+        open.iter().any(|t| Written::of(t) == *self)
+    }
+}
+
+/// How to reverse what [`apply`] wrote (R-15). It is not `Clone` and [`undo`] takes it by
+/// value, so one apply is undone at most once.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Undo {
-    /// Remove these added tasks, with their links.
-    Remove(Vec<TaskId>),
-    /// Put a task's fields back, and remove the link the update added.
+    /// Remove these added tasks, with their links, in this order.
+    Remove(Vec<Written>),
+    /// Put a task's fields back, and remove the link and the blocker the update added.
     Restore {
-        id: TaskId,
+        written: Box<Written>,
         before: TaskUpdate,
         unblock: Option<TaskId>,
         /// A blocker the update added as a new task.
-        remove: Option<TaskId>,
+        remove: Option<Written>,
     },
     /// Open a finished task again.
     Reopen(TaskId),
+}
+
+/// Why ⌘Z did nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndoError {
+    /// A task was changed, finished, reopened or removed after the command: undoing would
+    /// overwrite that, so nothing is changed (docs/ux/commands-page.md, "Edited since").
+    EditedSince,
+    Store(TaskError),
+}
+
+impl From<TaskError> for UndoError {
+    fn from(e: TaskError) -> Self {
+        UndoError::Store(e)
+    }
 }
 
 /// The plan for `call`, with its dates checked against the words (`dates`) and its named tasks
@@ -139,7 +189,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                 let at = Some(i);
                 let pointer = format!("/tasks/{i}");
                 let after = match text(item, "after") {
-                    Some(said) => Some(blocker(Slot::After(at), &said, open, &mut questions)),
+                    Some(said) => Some(blocker(Slot::After(at), &said, open, &mut questions)?),
                     None if chain && i > 0 => Some(Pick::Earlier(i - 1)),
                     None => None,
                 };
@@ -154,7 +204,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
             Change::Add(tasks)
         }
         "update_task" => {
-            let task = target(args, open, &mut questions)?;
+            let task = target(args, open, false, &mut questions)?;
             let update = TaskUpdate {
                 title: text(args, "title"),
                 notes: text(args, "notes").map(Some),
@@ -162,7 +212,8 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                 due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
             };
             let after = text(args, "after")
-                .map(|said| blocker(Slot::After(None), &said, open, &mut questions));
+                .map(|said| blocker(Slot::After(None), &said, open, &mut questions))
+                .transpose()?;
             Change::Update {
                 task,
                 update,
@@ -170,7 +221,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
             }
         }
         "finish_task" => Change::Finish {
-            task: target(args, open, &mut questions)?,
+            task: target(args, open, true, &mut questions)?,
             how: match args["how"].as_str() {
                 Some("dropped") => Finish::Dropped,
                 _ => Finish::Done,
@@ -224,6 +275,10 @@ impl Plan {
 
 /// Writes `plan` (R-13: a local change runs at once). Refused while a question is open. A due
 /// date with no day said plans the task for the due date (spec 92, AC-1).
+///
+/// All or nothing: what can be checked is checked before the first write (a blocker that is the
+/// task itself or would close a loop, R-7), and a write that fails later puts back what this
+/// call already wrote, so a retry never duplicates a task.
 pub async fn apply<S: TaskStore + Sync>(
     plan: Plan,
     store: &S,
@@ -251,34 +306,57 @@ pub async fn apply<S: TaskStore + Sync>(
         Change::Add(tasks) => {
             let mut ids: Vec<TaskId> = Vec::new();
             let mut added: Vec<TaskId> = Vec::new();
+            let mut failed = None;
             for task in tasks {
                 let mut blocked_by = Vec::new();
                 match task.after {
                     Some(Pick::Task(id)) => blocked_by.push(id),
                     Some(Pick::Earlier(i)) => blocked_by.extend(ids.get(i).copied()),
-                    Some(Pick::New(said)) => {
-                        let id = store.add(new(said)).await?;
-                        added.push(id);
-                        blocked_by.push(id);
-                    }
+                    Some(Pick::New(said)) => match store.add(new(said)).await {
+                        Ok(id) => {
+                            added.push(id);
+                            blocked_by.push(id);
+                        }
+                        Err(e) => {
+                            failed = Some(e);
+                            break;
+                        }
+                    },
                     Some(Pick::Asked | Pick::Nothing) | None => {}
                 }
-                let id = store
-                    .add(NewTask {
-                        notes: task.notes,
-                        day: task.day.or(task.due.map(|d| d.date)),
-                        due: task.due,
-                        blocked_by,
-                        ..new(task.title)
-                    })
-                    .await?;
-                ids.push(id);
-                added.push(id);
+                let task = NewTask {
+                    notes: task.notes,
+                    day: task.day.or(task.due.map(|d| d.date)),
+                    due: task.due,
+                    blocked_by,
+                    ..new(task.title)
+                };
+                match store.add(task).await {
+                    Ok(id) => {
+                        ids.push(id);
+                        added.push(id);
+                    }
+                    Err(e) => {
+                        failed = Some(e);
+                        break;
+                    }
+                }
             }
             added.reverse();
+            if let Some(error) = failed {
+                for id in &added {
+                    let _ = store.remove(*id).await;
+                }
+                return Err(error);
+            }
+            let open = store.open().await?;
+            let written = added
+                .iter()
+                .filter_map(|id| open.iter().find(|t| t.id == *id).map(Written::of))
+                .collect();
             Ok(Applied {
                 ids,
-                undo: Undo::Remove(added),
+                undo: Undo::Remove(written),
             })
         }
         Change::Update {
@@ -294,6 +372,16 @@ pub async fn apply<S: TaskStore + Sync>(
                 .iter()
                 .find(|t| t.id == id)
                 .ok_or(TaskError::NotFound(id))?;
+            // R-7: a blocker that is the task itself, or that waits on it, is refused before
+            // anything is written.
+            if let Some(Pick::Task(b)) = after {
+                if b == id {
+                    return Err(TaskError::Cycle(vec![id]));
+                }
+                if let Some(path) = crate::tasks::cycle(&open, id, b) {
+                    return Err(TaskError::Cycle(path));
+                }
+            }
             let restore = TaskUpdate {
                 title: update.title.as_ref().map(|_| before.title.clone()),
                 notes: update.notes.as_ref().map(|_| before.notes.clone()),
@@ -301,28 +389,50 @@ pub async fn apply<S: TaskStore + Sync>(
                 due: update.due.map(|_| before.due),
             };
             let had = before.blocked_by.clone();
-            store.update(id, update).await?;
+            let mut new_blocker = None;
+            let mut updated = false;
             let mut unblock = None;
-            let mut remove = None;
-            let blocker = match after {
-                Some(Pick::Task(b)) => Some(b),
-                Some(Pick::New(said)) => {
-                    let b = store.add(new(said)).await?;
-                    remove = Some(b);
-                    Some(b)
+            let result: Result<(), TaskError> = async {
+                let blocker = match after {
+                    Some(Pick::Task(b)) => Some(b),
+                    Some(Pick::New(said)) => {
+                        let b = store.add(new(said)).await?;
+                        new_blocker = Some(b);
+                        Some(b)
+                    }
+                    _ => None,
+                };
+                store.update(id, update).await?;
+                updated = true;
+                if let Some(b) = blocker
+                    && !had.contains(&b)
+                {
+                    store.block(id, b).await?;
+                    unblock = Some(b);
                 }
-                _ => None,
-            };
-            if let Some(b) = blocker
-                && !had.contains(&b)
-            {
-                store.block(id, b).await?;
-                unblock = Some(b);
+                Ok(())
             }
+            .await;
+            if let Err(error) = result {
+                if updated {
+                    let _ = store.update(id, restore).await;
+                }
+                if let Some(b) = new_blocker {
+                    let _ = store.remove(b).await;
+                }
+                return Err(error);
+            }
+            let open = store.open().await?;
+            let written = open
+                .iter()
+                .find(|t| t.id == id)
+                .map(Written::of)
+                .ok_or(TaskError::NotFound(id))?;
+            let remove = new_blocker.and_then(|b| open.iter().find(|t| t.id == b).map(Written::of));
             Ok(Applied {
                 ids: vec![id],
                 undo: Undo::Restore {
-                    id,
+                    written: Box::new(written),
                     before: restore,
                     unblock,
                     remove,
@@ -342,29 +452,47 @@ pub async fn apply<S: TaskStore + Sync>(
     }
 }
 
-/// Reverses an [`apply`] (R-15).
-pub async fn undo<S: TaskStore + Sync>(undo: &Undo, store: &S) -> Result<(), TaskError> {
+/// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
+/// since the command, nothing is changed and the answer is [`UndoError::EditedSince`].
+pub async fn undo<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
+    let open = store.open().await?;
     match undo {
-        Undo::Remove(ids) => {
-            for id in ids {
-                store.remove(*id).await?;
+        Undo::Remove(written) => {
+            if !written.iter().all(|w| w.unchanged_in(&open)) {
+                return Err(UndoError::EditedSince);
+            }
+            for w in &written {
+                store.remove(w.id).await?;
             }
         }
         Undo::Restore {
-            id,
+            written,
             before,
             unblock,
             remove,
         } => {
-            store.update(*id, before.clone()).await?;
-            if let Some(b) = unblock {
-                store.unblock(*id, *b).await?;
+            let blocker_unchanged = remove.as_ref().is_none_or(|w| w.unchanged_in(&open));
+            if !written.unchanged_in(&open) || !blocker_unchanged {
+                return Err(UndoError::EditedSince);
             }
-            if let Some(b) = remove {
-                store.remove(*b).await?;
+            store.update(written.id, before).await?;
+            if let Some(b) = unblock {
+                store.unblock(written.id, b).await?;
+            }
+            if let Some(w) = remove {
+                store.remove(w.id).await?;
             }
         }
-        Undo::Reopen(id) => store.reopen(*id).await?,
+        Undo::Reopen(id) => {
+            // Reopened since (it is open again), or removed (the store does not find it).
+            if open.iter().any(|t| t.id == id) {
+                return Err(UndoError::EditedSince);
+            }
+            store.reopen(id).await.map_err(|e| match e {
+                TaskError::NotFound(_) => UndoError::EditedSince,
+                other => UndoError::Store(other),
+            })?;
+        }
     }
     Ok(())
 }
@@ -393,13 +521,24 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The task an update or finish acts on.
-fn target(args: &Value, open: &[Task], questions: &mut Vec<Question>) -> Result<Pick, PlanError> {
+/// The task an update or finish acts on. A finish named by a single word ("done with the
+/// report") is never taken as certain: even one match is asked, with 1 to confirm.
+fn target(
+    args: &Value,
+    open: &[Task],
+    finishing: bool,
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
     let said = text(args, "task").unwrap_or_default();
     let found = matching(&said, open);
+    let vague = finishing && significant(&said).len() <= 1;
     match found.as_slice() {
         [] => Err(PlanError::NoTask(said)),
-        [one] => Ok(Pick::Task(one.id)),
+        [one] if !vague => Ok(Pick::Task(one.id)),
+        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
+            said,
+            count: many.len(),
+        }),
         many => {
             questions.push(Question::WhichTask {
                 slot: Slot::Target,
@@ -412,34 +551,39 @@ fn target(args: &Value, open: &[Task], questions: &mut Vec<Question>) -> Result<
 }
 
 /// A blocker named by description (spec 92, R-9).
-fn blocker(slot: Slot, said: &str, open: &[Task], questions: &mut Vec<Question>) -> Pick {
+fn blocker(
+    slot: Slot,
+    said: &str,
+    open: &[Task],
+    questions: &mut Vec<Question>,
+) -> Result<Pick, PlanError> {
     let found = matching(said, open);
     match found.as_slice() {
-        [one] => Pick::Task(one.id),
+        [one] => Ok(Pick::Task(one.id)),
         [] => {
             questions.push(Question::AddBlocker {
                 slot,
                 said: said.to_owned(),
             });
-            Pick::Asked
+            Ok(Pick::Asked)
         }
+        many if many.len() > MOST_CANDIDATES => Err(PlanError::TooMany {
+            said: said.to_owned(),
+            count: many.len(),
+        }),
         many => {
             questions.push(Question::WhichTask {
                 slot,
                 said: said.to_owned(),
                 candidates: candidates(many),
             });
-            Pick::Asked
+            Ok(Pick::Asked)
         }
     }
 }
 
 fn candidates(tasks: &[&Task]) -> Vec<(TaskId, String)> {
-    tasks
-        .iter()
-        .take(MOST_CANDIDATES)
-        .map(|t| (t.id, t.title.clone()))
-        .collect()
+    tasks.iter().map(|t| (t.id, t.title.clone())).collect()
 }
 
 /// Words that say nothing about which task: articles, possessives and the like.

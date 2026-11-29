@@ -370,11 +370,14 @@ async fn a_disagreeing_date_keeps_both() {
         json!({"tasks": [
             {"title": "Dentist", "due": "tomorrow at 10", "due_iso": "2026-11-27T10:00:00+01:00"},
             {"title": "Form", "due": "tomorrow at 10", "due_iso": "2026-11-28T10:00:00"},
-            {"title": "Report", "day": "when the draft is back", "day_iso": "2026-12-01"},
+            {"title": "Report", "day": "once the draft is back", "day_iso": "2026-12-01"},
         ]}),
     )]);
     let understood = stages(&world, &classifier, &fields)
-        .understand("remind me …", &context())
+        .understand(
+            "remind me: the dentist tomorrow at 10, the form tomorrow at 10, the report once the draft is back",
+            &context(),
+        )
         .await;
     let Understood::Call { dates, .. } = understood else {
         panic!("{understood:?}");

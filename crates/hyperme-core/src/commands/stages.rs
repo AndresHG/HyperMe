@@ -169,7 +169,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         match checked {
             Ok(call) if call.tool.name == "just_dictation" => Understood::Paste,
             Ok(call) => Understood::Call {
-                dates: check_dates(&call.arguments, context.now),
+                dates: check_dates(&call.arguments, command, context.now),
                 call,
                 sure,
                 by_fallback,

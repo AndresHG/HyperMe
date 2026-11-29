@@ -93,6 +93,14 @@ EARS form. "The app" is HyperMe on macOS.
   *Amended 29 November 2026 (owner, keeping the logic light):* when the two disagree, the app saves
   its own reading of the words at once, with no question; the model's value is used only for words
   the app cannot read. The done card shows the date saved, and ⌘Z undoes it.
+  *Refined 29 November 2026 by the 0.2 coordinator's review of PR 329, for the owner to see:*
+  (a) a date is kept only when its words occur in what was said, compared without case or
+  accents; a model value with no words, or with words nobody said, saves no date. (b) The app's
+  reading wins only when it understood every word of the phrase; when it understood only part
+  ("Friday the 4th", "next week", "in two weeks on Friday"), the model's value is used. Neither
+  asks a question. (c) "this Friday" and "este viernes" are the coming Friday, today when today
+  is Friday; "Friday", "next Friday", "el próximo viernes" and "el viernes que viene" are the
+  next Friday after today; 12am is midnight.
 - R-12. One command is one tool call in 0.2. Several steps in one sentence ("first X, then Y") are
   handled only where a tool takes a list, as `add_tasks` does for chains (spec 92, R-8).
 
@@ -221,7 +229,8 @@ EARS form. "The app" is HyperMe on macOS.
   nothing and shows the R-23 card. (R-10, R-23)
 - AC-6. "Tomorrow at 10" said on Thursday 26 November in Europe/Madrid resolves to Friday 27 at 10:00
   local; a model ISO date that disagrees is not used: the task is saved with Friday 27 at 10:00
-  (amended 29 November 2026). (R-11)
+  (amended 29 November 2026). A model date with no date words said saves no date, and a phrase
+  the app reads only in part takes the model's value (refined 29 November 2026). (R-11)
 - AC-7. A task command saves at once and shows the done card; ⌘Z within 5 s removes the task and
   offers Paste as text, which pastes the original words. (R-13, R-15)
 - AC-8. A GitHub ticket command shows a preview; Esc creates nothing (test MCP server counts calls);
