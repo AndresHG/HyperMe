@@ -56,7 +56,8 @@ impl Seen {
     }
 }
 
-/// Answers `StartRecognition` with `RecognitionStarted`; other messages go to `reply`.
+/// Answers `StartRecognition` with `RecognitionStarted`; other messages go to `reply`. Like
+/// Speechmatics, `EndOfStream` is followed by `EndOfTranscript`, after which the client closes.
 pub fn started_then(
     mut reply: impl FnMut(&Got) -> Vec<Reply> + Send + 'static,
 ) -> impl FnMut(&Got) -> Vec<Reply> + Send + 'static {
@@ -66,7 +67,17 @@ pub fn started_then(
                 serde_json::json!({"message": "RecognitionStarted", "id": "test"}),
             )]
         } else {
-            reply(got)
+            let mut replies = reply(got);
+            let ends = replies.iter().any(|r| {
+                matches!(r, Reply::Json(v) if v["message"] == "EndOfTranscript")
+                    || matches!(r, Reply::Close(_) | Reply::Drop)
+            });
+            if got.is("EndOfStream") && !ends {
+                replies.push(Reply::Json(
+                    serde_json::json!({"message": "EndOfTranscript"}),
+                ));
+            }
+            replies
         }
     }
 }

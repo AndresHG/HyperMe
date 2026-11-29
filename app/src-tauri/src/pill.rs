@@ -149,6 +149,11 @@ fn short(message: &str) -> String {
     if let Some(edit) = message.strip_prefix("Edit: ") {
         return edit_short(edit);
     }
+    // "Speech: Speechmatics is busy: too many sessions at once…" becomes "Speechmatics busy".
+    if let Some((before, _)) = message.split_once(" is busy: ") {
+        let provider = before.rsplit(": ").next().unwrap_or(before);
+        return format!("{provider} busy");
+    }
     // Spec 151, R-24.
     if message == "Edit took too long" {
         "Edit took too long"
@@ -939,6 +944,18 @@ mod tests {
             ),
             ("retry", "Connection lost · Retry", None, true)
         );
+    }
+
+    /// A speech provider at its plan's limit of sessions at once says it is busy, not that the
+    /// connection was lost: 62 of the owner's dictations showed "Connection lost" for
+    /// Speechmatics' `quota_exceeded` (28 and 29 November 2026).
+    #[test]
+    fn a_busy_provider_is_not_a_lost_connection() {
+        let busy = view(Status::Failed {
+            message: "Speech: Speechmatics is busy: too many sessions at once. Try again.".into(),
+            retry: true,
+        });
+        assert_eq!(busy.label, "Speechmatics busy · Retry");
     }
 
     /// The bead at rest (U-13, brought forward by the owner): with "Show while idle" on, the
