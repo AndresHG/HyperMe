@@ -126,6 +126,8 @@
     models_list: { models: [], notice: null },
     provider_hint: { cost: 'About $0.40 a month for 30 minutes a day', speed: '310 ms median', source: null, mine: null },
   };
+  // Insights' fixture, for a check that wraps it (a slow answer, review of PR 340).
+  window.__fixtureInsights = fixtures.insights;
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];

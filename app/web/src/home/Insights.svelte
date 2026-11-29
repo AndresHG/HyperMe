@@ -17,14 +17,29 @@
   let hovered = $state(-1);
 
   const n = (v: number) => v.toLocaleString(LOCALE);
-  const offset = () => -new Date().getTimezoneOffset();
 
+  // Today's local date, `YYYY-MM-DD`: days after it are hidden in the grid. Read again on each
+  // load, so the grid is right after midnight.
+  function localToday(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  let today = $state(localToday());
+
+  // Each load is numbered; an answer that arrives after a newer load started, or for a page no
+  // longer shown, is dropped (a quick ‹ then a refresh must not bring the old page back).
+  let latest = 0;
   async function load() {
+    const mine = ++latest;
+    const asked = page;
     try {
-      view = await commands.insights(page, offset());
+      const answer = await commands.insights(asked);
+      if (mine !== latest || asked !== page) return;
+      view = answer;
+      today = localToday();
       failed = '';
     } catch (e) {
-      failed = String(e);
+      if (mine === latest) failed = String(e);
     }
   }
 
@@ -77,10 +92,6 @@
     if (c.top_app) parts.push(`most in ${c.top_app}`);
     return parts.join(', ');
   }
-  const today = $derived.by(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
   const detail = $derived.by(() => {
     const at = hovered >= 0 ? hovered : chosen;
     const cell = view && at >= 0 ? view.grid[at] : null;
@@ -271,7 +282,7 @@
   .body { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
 
   .months, .grid { display: grid; grid-template-columns: repeat(26, var(--cell)); gap: var(--gap); }
-  .activity { --cell: 14px; --gap: 3px; }
+  .activity { --cell: var(--space-4); --gap: var(--space-1); }
   .months { margin-left: var(--space-8); font-size: var(--text-caption); color: var(--color-label-secondary); }
   .months span { white-space: nowrap; }
   .grid-row { display: flex; gap: var(--space-2); }

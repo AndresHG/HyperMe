@@ -290,6 +290,38 @@ mod page {
         }
     }
 
+    /// docs/DESIGN.md (review of PR 340): the grid's cell and gap are spacing tokens, and any
+    /// other size written in pixels sits on the 4-point grid.
+    #[test]
+    fn sizes_sit_on_the_four_point_grid() {
+        assert!(PAGE.contains("--cell: var(--space-4); --gap: var(--space-1);"));
+        let style = &PAGE[PAGE.find("<style>").expect("styles")..];
+        for (at, _) in style.match_indices("px") {
+            let digits: String = style[..at]
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let value: f64 = digits
+                .parse()
+                .unwrap_or_else(|_| panic!("a size near {at}"));
+            assert!(value % 4.0 == 0.0, "{value}px is off the 4-point grid");
+        }
+    }
+
+    /// Review of PR 340: an answer for a page no longer shown, or older than the last load, is
+    /// dropped; today is read again on each load, so the grid is right after midnight.
+    #[test]
+    fn stale_answers_are_dropped_and_today_is_fresh() {
+        assert!(PAGE.contains("if (mine !== latest || asked !== page) return;"));
+        let load = &PAGE[PAGE.find("async function load()").unwrap()..];
+        let load = &load[..load.find("\n  }\n").unwrap()];
+        assert!(load.contains("today = localToday();"));
+    }
+
     /// AC-9 (R-15): the page asks the app for nothing but `insights` (and Reset stats).
     #[test]
     fn the_page_calls_only_insights() {

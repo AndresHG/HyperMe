@@ -492,6 +492,28 @@ test('insights-blocks', async ({ page }) => {
   await expect(page).toHaveURL(/#chat$/);
 });
 
+// Review of PR 340: a refresh of page 0 that answers after ‹ moved to page 1 does not bring
+// page 0 back.
+test('insights-stale-answer', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__insightsCalls = 0;
+    window.__mockOverrides = { home_sections: sections };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await page.evaluate(() => {
+    const base = (args) => window.__fixtureInsights(args);
+    window.__mockOverrides.insights = (args) =>
+      args.page === 0 ? new Promise((done) => setTimeout(() => done(base(args)), 1500)) : base(args);
+  });
+  const cells = page.locator('.grid .cell');
+  await page.evaluate(() => window.__mockEmit('home://changed', null));
+  await page.waitForTimeout(1100);
+  await page.getByRole('button', { name: '26 weeks earlier' }).click();
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 31 May 2026/);
+  await page.waitForTimeout(1600);
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 31 May 2026/);
+});
+
 // AC-7 (R-11, R-12): under 200 words no speed; every block with nothing yet says so in a line.
 test('insights-empty', async ({ page }) => {
   await page.addInitScript((sections) => {
