@@ -128,26 +128,67 @@ fn writes_the_default_file_when_there_is_none() {
     assert_eq!(edited.dictation.min_hold_ms, 300);
 }
 
-/// Design, "Config": an unknown key is an error with the file and the line.
+/// #327 AC-1: an unknown key in a known section loads (a newer build may have written it); the
+/// warning names the key and its line, and saving a setting keeps the key in the file. This
+/// replaces Phase 1's "an unknown key is an error" (owner, issue 327).
 #[test]
-fn unknown_key_names_the_file_and_line() {
+fn ac1_an_unknown_key_in_a_known_section_loads_with_a_warning_and_survives_a_save() {
     let text = default_with("sounds = true", "sounds = true\nsound_volume = 3");
-    let err = parse(&text).unwrap_err().to_string();
-    let line = line_of(&text, "sound_volume");
-    assert!(err.contains("/tmp/hyperme/config.toml"), "{err}");
-    assert!(err.contains(&format!("line {line}")), "{err}");
-    assert!(err.contains("sound_volume"), "{err}");
+    let config = parse(&text).unwrap();
+    let unknown = config.unknown_keys();
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert_eq!(unknown[0].key, "dictation.sound_volume");
+    assert_eq!(unknown[0].line, Some(line_of(&text, "sound_volume")));
+    let warning = unknown[0].to_string();
+    assert!(warning.contains("dictation.sound_volume"), "{warning}");
+    assert!(
+        warning.contains(&format!("line {}", line_of(&text, "sound_volume"))),
+        "{warning}"
+    );
+    // The rest loads as written.
+    assert!(config.dictation.sounds);
+
+    let saved = hyperme_core::config::set_value(&text, "dictation", "min_hold_ms", "300").unwrap();
+    assert!(saved.contains("sound_volume = 3"), "{saved}");
+    let reloaded = parse(&saved).unwrap();
+    assert_eq!(reloaded.dictation.min_hold_ms, 300);
+    assert_eq!(reloaded.unknown_keys().len(), 1);
 }
 
+/// #327 AC-2: the same for an unknown top-level section, and for a key under a provider entry.
 #[test]
-fn unknown_section_names_the_file_and_line() {
-    let text = format!("{DEFAULT_CONFIG}\n[ui]\ntheme = \"dark\"\n");
+fn ac2_an_unknown_section_loads_with_a_warning_and_survives_a_save() {
+    let text = format!("{DEFAULT_CONFIG}\n[meetings]\nmodel = \"x\"\nkeep_days = 30\n");
+    let config = parse(&text).unwrap();
+    let keys: Vec<&str> = config
+        .unknown_keys()
+        .iter()
+        .map(|u| u.key.as_str())
+        .collect();
+    assert_eq!(keys, ["meetings"]);
+    assert_eq!(
+        config.unknown_keys()[0].line,
+        Some(line_of(&text, "[meetings]"))
+    );
+    let saved = hyperme_core::config::set_value(&text, "dictation", "min_hold_ms", "300").unwrap();
+    assert!(saved.contains("[meetings]\nmodel = \"x\""), "{saved}");
+    assert_eq!(parse(&saved).unwrap().unknown_keys().len(), 1);
+
+    // A file with nothing unknown has no warnings.
+    assert!(parse(DEFAULT_CONFIG).unwrap().unknown_keys().is_empty());
+}
+
+/// #327 AC-3: a known key with a wrong type still refuses the file, with the file and line.
+#[test]
+fn ac3_a_known_key_with_a_wrong_type_still_fails() {
+    let text = default_with("sounds = true", "sounds = \"loud\"");
     let err = parse(&text).unwrap_err().to_string();
+    assert!(err.contains("/tmp/hyperme/config.toml"), "{err}");
     assert!(
-        err.contains(&format!("line {}", line_of(&text, "[ui]"))),
+        err.contains(&format!("line {}", line_of(&text, "sounds = "))),
         "{err}"
     );
-    assert!(err.contains("ui"), "{err}");
+    assert!(err.contains("sounds"), "{err}");
 }
 
 /// #167 AC-8: a file written before hands-free existed still loads, with the default window.

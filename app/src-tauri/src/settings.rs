@@ -95,6 +95,9 @@ pub struct View {
     config: Option<ConfigView>,
     /// Why the config could not be read, if it could not.
     config_error: Option<String>,
+    /// Keys in the file this version does not know, kept and ignored (#327): for the Setup
+    /// check, one line each with its line number.
+    config_warnings: Vec<String>,
     config_path: String,
     keys: KeysView,
     /// Settings → Providers' table of roles (specs/96-provider-settings, R-6).
@@ -328,6 +331,9 @@ pub fn settings_view(app: AppHandle) -> View {
         roles: config.map_or_else(Vec::new, |c| roles_view(c, &keys)),
         destinations: config.map_or_else(Vec::new, Config::destinations),
         config: config.map(config_view),
+        config_warnings: config.map_or_else(Vec::new, |c| {
+            c.unknown_keys().iter().map(ToString::to_string).collect()
+        }),
         config_error: loaded.err(),
         config_path: path.display().to_string(),
         setup: SetupView {

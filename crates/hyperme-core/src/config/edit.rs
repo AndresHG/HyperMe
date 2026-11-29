@@ -71,7 +71,16 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     if text.ends_with('\n') {
         out.push('\n');
     }
-    Config::parse(&out, path)?;
+    let config = Config::parse(&out, path)?;
+    // #327: a file may hold keys this build does not know, but Settings never writes one: a
+    // key it sets that comes back unknown is refused, as before.
+    if config
+        .unknown_keys()
+        .iter()
+        .any(|u| u.key == full || u.key == section)
+    {
+        return Err(unknown(format!("{full} is not a setting")));
+    }
     Ok(out)
 }
 

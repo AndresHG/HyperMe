@@ -13,7 +13,7 @@
   import TodayPage from './TodayPage.svelte';
 
   let sections = $state<Section[]>([]);
-  let info = $state<HomeInfo>({ history: true, dictionary: false });
+  let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0 });
   let attention = $state(false);
   // The 0.2 preview switch: Today and the "Hyper, …" hints show only with it on.
   let preview = $state(false);
@@ -85,6 +85,14 @@
 <div id="titlebar" data-tauri-drag-region></div>
 <Sidebar {sections} current={route.id} {attention} {preview} />
 <main id="main" bind:this={scroller}>
+  {#if info?.unknown_settings}
+    <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
+    <p class="config-note" id="config-note" role="status">
+      config.toml has {info.unknown_settings === 1 ? 'a setting' : `${info.unknown_settings} settings`} this version doesn't know.
+      {info.unknown_settings === 1 ? 'It is' : 'They are'} kept in the file and ignored.
+      <button class="link" onclick={() => openSettings('setup')}>Show</button>
+    </p>
+  {/if}
   {#if ready && scroller}
     {#key `${route.id}/${route.block}/${generation}`}
       {#if route.id === 'history'}
@@ -116,5 +124,7 @@
 
 <style>
   .dict-error { color: var(--color-red); margin: var(--space-2) 0 0; }
+  .config-note { margin: 0 0 var(--space-3); color: var(--color-label-secondary); font-size: var(--text-subheadline); }
+  .config-note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--color-accent-text); cursor: pointer; }
   .dict-error:empty { display: none; }
 </style>

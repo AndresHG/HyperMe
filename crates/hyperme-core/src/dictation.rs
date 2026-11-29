@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::route::{Route, route};
 use crate::config::{self, CleanupLevel, Config};
 use crate::dictionary::Dictionary;
@@ -165,6 +166,11 @@ pub enum Status {
     SelectionTooLong {
         limit: u64,
     },
+    /// Spec 27, R-18: the command is a question, handed to the question handler; the pill names
+    /// the route ("Question") while it answers.
+    Question,
+    /// Spec 27: the question handler showed its answer.
+    Answered,
 }
 
 /// Voice edits of the selection (spec 151). Given to the engine only while the 0.2 preview
@@ -286,6 +292,8 @@ pub struct Engine<M, S, C, I, F, H, N> {
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
     /// Voice edits, while the 0.2 preview is on (spec 151, R-33).
     edits: Option<Edits>,
+    /// Questions, while the 0.2 preview is on (spec 27, R-13 "Read"; spec 271).
+    questions: Option<Questions>,
     /// The last edit that failed, for Retry (spec 151, R-27).
     failed_edit: Option<FailedEdit>,
 }
@@ -405,6 +413,7 @@ where
             dictionary_line: None,
             pasted: None,
             edits: None,
+            questions: None,
             failed_edit: None,
         }
     }
@@ -413,6 +422,13 @@ where
     /// none while the 0.2 preview switch is off (R-33).
     pub fn edits(&mut self, edits: Option<Edits>) {
         self.edits = edits;
+    }
+
+    /// Hands questions to `questions` (spec 27, spec 271). Build them with
+    /// [`Questions::from_config`], which gives none while the 0.2 preview switch is off. They
+    /// are routed only where voice edits route, so they need edits on too.
+    pub fn questions(&mut self, questions: Option<Questions>) {
+        self.questions = questions;
     }
 
     /// Tells `to` of each dictation pasted (spec 93, D6): learning and use counts.
@@ -470,6 +486,7 @@ where
             dictionary_line,
             pasted,
             edits,
+            questions,
             failed_edit,
             ..
         } = self;
@@ -729,7 +746,92 @@ where
                     Waited::Closed => return Flow::Closed,
                 };
             let maybe_selected = matches!(probe, Probe::Text { .. } | Probe::Unknown { .. });
-            let found = match route(&heard.substituted.text, false, maybe_selected) {
+            let routed = route(&heard.substituted.text, false, maybe_selected);
+            // Spec 27, R-13 "Read": a question goes to the question handler, which answers it
+            // in its own card (spec 271); the engine does not answer it. The selection goes
+            // along only when the app said what it is: a question never copies with ⌘C. The
+            // handler is given the history entry while its audio is there, and the entry is
+            // discarded after, so a question leaves no history item (R-28 as amended).
+            let asked = match (&routed, questions.as_ref()) {
+                (Route::Edit { instruction: text } | Route::Command { text }, Some(q))
+                    if q.is_question(text) =>
+                {
+                    Some((q, text.clone()))
+                }
+                _ => None,
+            };
+            if let Some((questions, command)) = asked {
+                emit(Status::Question);
+                let question = Question {
+                    text: command,
+                    dictation: id,
+                    selection: match &probe {
+                        Probe::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+                        _ => None,
+                    },
+                    app: app.clone(),
+                };
+                let asked = wait(
+                    pin!(tokio::time::timeout(
+                        questions::BACKSTOP,
+                        questions.handler.ask(question)
+                    )),
+                    events,
+                    warm.as_mut(),
+                    &mut warming,
+                    &emit,
+                )
+                .await;
+                let asked = match asked {
+                    Waited::Done(Ok(asked)) => asked,
+                    Waited::Done(Err(_)) => Asked::Failed {
+                        message: "Took too long".to_owned(),
+                        kept: false,
+                    },
+                    Waited::Cancelled => Asked::Cancelled { kept: false },
+                    Waited::Closed => return Flow::Closed,
+                };
+                // Discard only what the handler holds; otherwise the entry stays in History
+                // with its audio and words, and a failure offers Retry (R-15, R-21).
+                let kept_here = if asked.kept() {
+                    discard(history);
+                    false
+                } else {
+                    let reason = match &asked {
+                        Asked::Failed { message, .. } => message.as_str(),
+                        _ => "Cancelled",
+                    };
+                    match id {
+                        Some(id) if history.failed(id, reason).is_ok() => {
+                            *failed = Some(FailedDictation {
+                                id,
+                                app: app.clone(),
+                            });
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                match asked {
+                    Asked::Answered => {
+                        trace.end(Outcome::Answered);
+                        emit(Status::Answered);
+                    }
+                    Asked::Failed { message, .. } => {
+                        trace.end(Outcome::Failed);
+                        emit(Status::Failed {
+                            message,
+                            retry: kept_here,
+                        });
+                    }
+                    Asked::Cancelled { .. } => {
+                        trace.end(Outcome::Cancelled);
+                        emit(Status::Cancelled);
+                    }
+                }
+                return Flow::Ended;
+            }
+            let found = match routed {
                 Route::Dictation => None,
                 Route::Edit { instruction } => {
                     let (selection, copied) = match &probe {

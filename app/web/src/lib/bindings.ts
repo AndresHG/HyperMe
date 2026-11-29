@@ -937,6 +937,11 @@ export type HomeInfo = {
 	/**  History is on; while it is off, History lists only failed items with audio. */
 	history: boolean,
 	dictionary: boolean,
+	/**
+	 *  How many settings in config.toml this version does not know and ignores (#327),
+	 *  for the note at the top of Home; the Setup check lists them.
+	 */
+	unknown_settings: number,
 };
 
 /**  Home reloads a block or a section (R-22). */
@@ -1537,6 +1542,11 @@ export type SettingsView_Deserialize = {
 	config?: ConfigView_Deserialize | null,
 	/**  Why the config could not be read, if it could not. */
 	config_error?: string | null,
+	/**
+	 *  Keys in the file this version does not know, kept and ignored (#327): for the Setup
+	 *  check, one line each with its line number.
+	 */
+	config_warnings: string[],
 	config_path: string,
 	keys: KeysView,
 	/**  Settings → Providers' table of roles (specs/96-provider-settings, R-6). */
@@ -1552,6 +1562,11 @@ export type SettingsView_Serialize = {
 	config: ConfigView_Serialize | null,
 	/**  Why the config could not be read, if it could not. */
 	config_error: string | null,
+	/**
+	 *  Keys in the file this version does not know, kept and ignored (#327): for the Setup
+	 *  check, one line each with its line number.
+	 */
+	config_warnings: string[],
 	config_path: string,
 	keys: KeysView,
 	/**  Settings → Providers' table of roles (specs/96-provider-settings, R-6). */
