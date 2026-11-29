@@ -19,7 +19,7 @@
   </g>
   <text x="232" y="74" fill="#18181B" font-size="24" font-weight="700">Commands</text>
   <text x="232" y="98" fill="#71717A" font-size="13">Everything Hyper did for you, and how. Undo today's tasks until midnight.</text>
-  <text x="232" y="570" fill="#B45309" font-size="11">Draft mockup. Sidebar order waits on the owner (shared question); every page sits behind the 0.2 preview switch.</text>
+  <text x="232" y="570" fill="#B45309" font-size="11">Draft mockup. Sidebar order decided by the owner, 29 November 2026; every page sits behind the 0.2 preview switch.</text>
   <rect x="232" y="114" width="200" height="26" rx="7" fill="#F4F2EE"/><rect x="234" y="116" width="50" height="22" rx="6" fill="#FFFFFF"/><text x="249" y="131" fill="#18181B" font-size="12" font-weight="600">All</text><text x="300" y="131" fill="#52525B" font-size="12">Done</text><text x="346" y="131" fill="#52525B" font-size="12">Needs a look</text>
   <rect x="700" y="58" width="200" height="28" rx="8" fill="#FFFFFF" stroke="#ECE9E3"/><text x="714" y="77" fill="#A1A1AA" font-size="12">⌕  Search commands</text>
   <text x="232" y="168" fill="#71717A" font-size="11" font-weight="700" letter-spacing="0.6">TODAY</text>

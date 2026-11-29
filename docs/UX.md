@@ -293,7 +293,9 @@ actions.
 - A section or block appears only once its feature exists: Home, History, Dictionary and Style
   in Phase 2, the Waiting and Today blocks in Phase 4, Meetings in Phase 5. Nothing empty waits
   for a later phase.
-- Five sections at most. A sixth only if the roadmap adds a job that none of them fits.
+- Six sections at most, seven with Calendar in 0.3: Home, Chat, History, Commands, Dictionary,
+  Insights, with ⌘1 to ⌘7 by position (owner, 29 November 2026, replacing "five at most"). Another
+  only if the roadmap adds a job that none of them fits.
 - One mark of attention: a violet dot on Home in the sidebar when something waits for a yes. No
   counts.
 - ⌘, opens Settings at the section closest to where you are.
@@ -413,7 +415,7 @@ date and your statistics ([docs](https://docs.wisprflow.ai/articles/5096240724-n
 The colours and type here are our own (Hyper violet, rounded titles), and the sections come from
 our roadmap. It follows the system's light or dark mode.
 
-Open it with **Open HyperMe ⌘↑** in the quick sheet, from the menu, or with ⌥⌘Space (proposed). While the window is open HyperMe shows a Dock icon, which goes away when it closes, as OpenWhispr does with its control panel ([docs](https://docs.openwhispr.com/platform/running-in-the-background.md)). ⌘1 to ⌘5 jump between
+Open it with **Open HyperMe ⌘↑** in the quick sheet, from the menu, or with ⌥⌘Space (proposed). While the window is open HyperMe shows a Dock icon, which goes away when it closes, as OpenWhispr does with its control panel ([docs](https://docs.openwhispr.com/platform/running-in-the-background.md)). ⌘1 to ⌘7 jump between
 sections. Sections are added by phase:
 
 | Section | Phase | Holds |

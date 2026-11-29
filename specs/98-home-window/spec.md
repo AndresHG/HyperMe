@@ -44,6 +44,8 @@ EARS form. "The app" is HyperMe on macOS. "Home" is the Home window.
   History, Dictionary, then later Calendar (V0.3) and Commands, with Settings and Help at the
   bottom. Every view is a sidebar item, not a tab inside a page. ⌘1 to ⌘5 shall open the sections
   by position, and ⌘, shall open Settings.
+  *Amended 29 November 2026 (owner, spec 271 CH-4):* the order is Home, Chat, History, Commands,
+  Dictionary, Insights, then Calendar in 0.3, with ⌘1 to ⌘7 by position.
 - R-6. The app shall open Home at a target: a section id (`history`) or the id of a block on the
   Home page, which opens the Home page scrolled to that block. Other parts of the app call it with
   the target (the morning card's "Open Today" opens `today`, the Home page). An unknown target

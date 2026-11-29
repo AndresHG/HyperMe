@@ -1,7 +1,7 @@
 # Chat: where spoken questions and their answers go
 
-**Status:** draft, 29 November 2026. Not approved: the open questions CH-1 to CH-5 wait for the
-owner.
+**Status:** draft, 29 November 2026. Open questions CH-1 to CH-5 answered by the owner the same day
+(Decisions); the spec itself is not yet approved.
 **Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
 a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
@@ -31,8 +31,8 @@ questions and a place to ask one or two follow-ups, not a general chat client.
 
 "Hyper, when is the dentist?" → within about a second and a half the pill grows into an answer
 card with a few lines; ↵ copies, Esc closes, ⌘O opens the same exchange in Home → Chat, where it
-can be continued by typing or by voice. Every question and answer is kept on the Mac under the
-same retention as dictation history, and nothing about today's tasks or calendar leaves the Mac
+can be continued by typing or by voice. Every question and answer is kept on the Mac under Chat's
+own retention setting, which starts out matching dictation history, and nothing about today's tasks or calendar leaves the Mac
 unless the question needs it.
 
 ## Words used here
@@ -74,7 +74,8 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 
 ### Chat in Home
 
-- R-7. Home shall have a **Chat** section in the sidebar, after Home (CH-4 sets the final order).
+- R-7. Home shall have a **Chat** section in the sidebar, second: Home, Chat, History, Commands,
+  Dictionary, Insights, with ⌘1 to ⌘6 by position (⌘7 for Calendar in 0.3) (CH-4).
 - R-8. Chat shall show threads newest first, grouped by day as History is (spec 98, R-10), each a
   row with the question's first line and the time; a click or ↵ opens the thread on the right.
 - R-9. Every question asked by voice shall be kept as a thread in Chat, whether or not ⌘O was
@@ -111,11 +112,18 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 ### Storage and retention
 
 - R-19. Threads shall be kept in the history database (`history.sqlite3`), in their own tables,
-  under the history's retention and size limit (PRD section 9), and deleted with it (CH-5).
-- R-20. While history is off, the answer card shall work as above, but no thread shall be kept
-  after the card closes and Chat shall say "History is off" with a link to Settings → Privacy,
-  as History does (spec 98, R-19) (CH-5).
-- R-21. Deleting a thread shall delete its turns and the audio of its spoken questions.
+  under Chat's own retention setting (CH-5): **Keep chats** (on or off) and **for** 30 days or
+  unlimited, beside the history settings (Settings → History). The defaults match dictation
+  history's (on, 30 days). A change to history's setting does not change Chat's.
+- R-19a. Threads shall count toward the history's size limit (default 1 GB); when it is reached,
+  the oldest items go first, dictations and threads alike. **Clear chats** deletes every thread;
+  **Clear history** leaves threads alone.
+- R-20. While history is off and Keep chats is on, threads shall still be kept with their text,
+  but the audio of a spoken question shall not be kept once its answer arrives (audio follows the
+  history switch, PRD section 9). While Keep chats is off, the answer card shall work as above,
+  no thread shall be kept after the card closes, and Chat shall say "Chats are not kept" with a
+  link to the setting (CH-5).
+- R-21. Deleting a thread shall delete its turns and any audio of its spoken questions.
 - R-22. Chat shall read and write threads only through the app's commands; no thread text in the
   web view's storage (spec 98, R-24).
 
@@ -160,9 +168,12 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - AC-9 *(fake)*: "Move the dentist to Friday" as a follow-up shows the task done card and changes
   the task through the command path; the answers request offers no write tool. An answer holding
   `<img src=x onerror=…>` renders as text. (R-17, R-18)
-- AC-10 *(fake)*: Threads follow retention: an item past the days and the size limit is removed
-  with its audio; with history off, nothing is in the tables after the card closes and Chat
-  shows the line linking to Privacy. (R-19 to R-21)
+- AC-10 *(fake)*: Threads follow Chat's retention: a thread past its days is removed with its
+  audio, and the size limit removes the oldest items whether dictations or threads; changing
+  history's days leaves Chat's unchanged; Clear chats removes threads and Clear history does not.
+  With history off and Keep chats on, threads keep their text and no question audio remains; with
+  Keep chats off, nothing is in the tables after the card closes and Chat shows the line linking
+  to the setting. (R-19 to R-21)
 - AC-11 *(fake)*: The trace of a question holds the R-23 fields and none of the fixture's texts
   (privacy grep of spec 182, AC-3, extended to questions). (R-23)
 - AC-12 *(fake)*: A slow fake gives the failure card at the deadline with Retry and Paste as text;
@@ -192,19 +203,19 @@ It is three months later and Chat failed. Why?
 | An answer card stayed on screen and covered work | 30 s timeout and Esc (R-4) |
 | A follow-up silently moved a task | Actions go through the command router and its done or preview card (R-17), AC-9 |
 | An answer injected markup into Home | Plain-text rendering (R-18), AC-9 |
-| A user with history off found their questions kept | Nothing kept with history off (R-20), AC-10 |
+| A user who turned history off was surprised to find their questions kept | Chat's own Keep chats setting sits beside history's, and Chat says when chats are not kept (R-19, R-20), AC-10 |
 
-## Open questions for the owner
+## Questions answered by the owner
 
-Short options; the recommendation is first.
+Asked on 29 November 2026 through the 0.2 coordinator; the recommendation is first.
 
-| # | Question | Options | Recommendation |
+| # | Question | Options | Answer |
 | --- | --- | --- | --- |
-| CH-1 | How the pop-up card and Chat connect | A: every question is saved as a thread; "Hyper, …" while the card is open is a follow-up; ⌘O opens the thread. B: only saved when you press ⌘O. C: card only, Chat is typed questions only | A |
-| CH-2 | What of today's tasks and calendar an answer may use | A: "what's on today?" answered locally like the morning card (no model); other day questions get titles and times through a tool, only when the words are about the day. B: always send today's summary with every question. C: no day data to the model in 0.2 | A. Note: this settles the clash between spec 92 R-20 (show the morning card again) and spec 27 C-6 (to Chat): both, the card's content shown as the answer and kept in Chat |
-| CH-3 | Web search for answers in 0.2 | A: only through a search connector you add; otherwise answer from the model and say when it needs fresh facts. B: ship a built-in search provider (needs a key). C: none in 0.2 | A |
-| CH-4 | Where Chat sits in the sidebar (with Commands and Insights the sidebar passes UX.md's five sections) | See the shared question in the batch (sidebar order) | Home, Chat, History, Commands, Dictionary, Insights |
-| CH-5 | How long threads are kept | A: same retention and switch as dictation history; nothing kept with history off. B: kept even with history off, 30 days. C: own setting | A |
+| CH-1 | How the pop-up card and Chat connect | A: every question is saved as a thread; "Hyper, …" while the card is open is a follow-up; ⌘O opens the thread. B: only saved when you press ⌘O. C: card only, Chat is typed questions only | A (owner, 29 November 2026) |
+| CH-2 | What of today's tasks and calendar an answer may use | A: "what's on today?" answered locally like the morning card (no model); other day questions get titles and times through a tool, only when the words are about the day. B: always send today's summary with every question. C: no day data to the model in 0.2 | A (owner, 29 November 2026). This settles spec 92 R-20 against spec 27 C-6: both hold, the morning card's content is the answer and the thread is kept in Chat (R-6) |
+| CH-3 | Web search for answers in 0.2 | A: only through a search connector you add; otherwise answer from the model and say when it needs fresh facts. B: a built-in search provider (needs a key). C: none in 0.2 | A (owner, 29 November 2026) |
+| CH-4 | Where Chat sits in the sidebar, which passes UX.md's five sections with Commands and Insights | A: allow six (seven with Calendar), order Home, Chat, History, Commands, Dictionary, Insights. B: Commands as a History filter and Insights on the Home page. C: A with Insights at the bottom | A (owner, 29 November 2026); UX.md's rule updated |
+| CH-5 | How long threads are kept | A: same retention and switch as dictation history. B: kept 30 days even with history off. C: its own setting | C (owner, 29 November 2026), not the recommendation: Keep chats and its days, defaults matching history (R-19 to R-20) |
 
 ## Decisions
 
@@ -214,3 +225,4 @@ Short options; the recommendation is first.
 | D-2 | Answers have their own model row, cheap and fast by default, switchable from the card with regenerate | Owner, PRD Q-11 |
 | D-3 | Calendar content may go to the user's own model provider only when a question needs it; task titles leave only as context for a spoken command | Owner, PRD G-3; spec 92 R-40 |
 | D-4 | Short exchanges, not a chat client | PRD section 8 |
+| D-5 | CH-1 to CH-5 as answered above | Owner, 29 November 2026 |

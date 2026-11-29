@@ -1,6 +1,6 @@
 # Home → Commands: design note (#231)
 
-**Status:** draft, 29 November 2026. **Size:** M, so the acceptance criteria live in the issue
+**Status:** draft, 29 November 2026; its open question (how Steps read) answered by the owner the same day. **Size:** M, so the acceptance criteria live in the issue
 ([#231](https://github.com/AndresHG/hyperme/issues/231)); this note is the short design behind them.
 **Version:** 0.2, behind the "0.2 preview" switch. **Traces to:** spec
 [27](../../specs/27-voice-commands/spec.md) R-15a, R-28, R-29 and C-5; spec
@@ -39,7 +39,8 @@ A click or Space opens a sheet, as History rows do (spec 98, R-11):
    disagreed (spec 27, R-11), both.
 3. **Steps**: what the agent did, in order: keyword or classifier stage, the tool call, the
    preview shown and the key pressed (↵ confirmed, Esc dropped), the result (task id, issue link) or
-   the error in plain words. The raw tool name and JSON fields sit behind **Show details**.
+   the error in plain words. The raw tool name and JSON fields sit behind **Show details** (owner,
+   29 November 2026: plain steps by default, raw calls behind Show details).
 4. **Timing**: the trace's stage bars (router, classifier, fields, release to card), as History's
    details sheet draws them for dictations.
 5. Actions: Undo / Open / Retry, Copy what you said, **Paste as text** (spec 27, R-15), Delete.

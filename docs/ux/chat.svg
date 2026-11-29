@@ -19,7 +19,7 @@
   </g>
   <text x="232" y="74" fill="#18181B" font-size="24" font-weight="700">Chat</text>
   <text x="232" y="98" fill="#71717A" font-size="13">Your questions to Hyper and their answers. Kept like your history.</text>
-  <text x="232" y="570" fill="#B45309" font-size="11">Draft mockup. Sidebar order waits on the owner (shared question); every page sits behind the 0.2 preview switch.</text>
+  <text x="232" y="570" fill="#B45309" font-size="11">Draft mockup. Sidebar order decided by the owner, 29 November 2026; every page sits behind the 0.2 preview switch.</text>
   <rect x="640" y="58" width="150" height="28" rx="8" fill="#FFFFFF" stroke="#ECE9E3"/><text x="654" y="77" fill="#A1A1AA" font-size="12">⌕  Search chats</text>
   <rect x="798" y="58" width="102" height="28" rx="8" fill="#7C5CFF"/><text x="810" y="77" fill="#FFFFFF" font-size="12" font-weight="700">New question ⌘N</text>
   <text x="232" y="132" fill="#71717A" font-size="11" font-weight="700" letter-spacing="0.6">TODAY</text>

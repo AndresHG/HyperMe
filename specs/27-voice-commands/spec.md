@@ -92,7 +92,9 @@ EARS form. "The app" is HyperMe on macOS.
     7.2; the gate in `crates/hyperme-core/src/actions.rs`). Email stays draft-only.
   - **Read:** only reads. In 0.2 every read is a question: "what's on today?" and any other question
     go to the Chat tab (#271), answered by the answers model (PRD 7.2), and the answer pops up from
-    the pill so it can be read without opening Home (C-6).
+    the pill so it can be read without opening Home (C-6). *Amended 29 November 2026 (owner, spec
+    271 CH-2):* "what's on today?" is answered locally with the morning card's content (spec 92,
+    R-20), no model call, and kept in Chat like any question.
 - R-14. A connector tool shall be outside unless its preset marks it read (`ToolAccess` in
   `registry.rs`). A tool can never be promoted from outside to local by the model.
 - R-15. ⌘Z on a done card shall reverse the action and offer "Paste as text", which pastes the

@@ -1,7 +1,7 @@
 # Insights: usage stats, computed on the Mac
 
-**Status:** draft, 29 November 2026. Not approved: the open questions IN-1 to IN-3 wait for the
-owner.
+**Status:** draft, 29 November 2026. Open questions IN-1 to IN-3 answered by the owner the same
+day (Decisions); the spec itself is not yet approved.
 **Issue:** [#235](https://github.com/AndresHG/hyperme/issues/235). **Size:** L (a new Home section
 and a new store of daily totals that outlives the history's retention).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
@@ -91,8 +91,8 @@ EARS form. "The app" is HyperMe on macOS. Behind the 0.2 preview switch.
 
 ### The page
 
-- R-7. Home shall have an **Insights** section in the sidebar (order in the shared sidebar
-  question).
+- R-7. Home shall have an **Insights** section in the sidebar, sixth: Home, Chat, History,
+  Commands, Dictionary, Insights, with ⌘6 (owner, 29 November 2026; spec 271, CH-4).
 - R-8. The page shall show, top to bottom (IN-1):
   - a row of four tiles: **Words** this week (and all time below), **Time saved** this week (and all
     time), **Speaking speed** (words per minute over the last 30 days), **Streak** (current, and
@@ -186,13 +186,15 @@ It is three months later and Insights failed. Why?
 | A user with history off found counts kept and felt watched | A switch beside Keep timing traces, and the "nothing is sent" line (R-4, R-14) |
 | App names in stats looked like tracking | Counts and app names only, kept local, Reset stats on the page (R-1, R-3) |
 
-## Open questions for the owner
+## Questions answered by the owner
 
-| # | Question | Options | Recommendation |
+Asked on 29 November 2026 through the 0.2 coordinator; the recommendation is first.
+
+| # | Question | Options | Answer |
 | --- | --- | --- | --- |
-| IN-1 | Which numbers ship | A: the full set in R-8 (words, time saved, speaking speed, streaks and grid, commands, questions, tasks, fixes, top apps). B: the dictation four only (words, time saved, speed, streak). C: A plus share cards | A |
-| IN-2 | Keep daily totals after history removes the dictations | A: yes, numbers and app names only, kept until Reset stats or Clear history, with a Keep usage stats switch (on). B: no; Insights covers only what history still holds (30 days by default) | A |
-| IN-3 | Share cards (an image of your week, as Wispr Flow is reported to have) | A: not in 0.2. B: a copy-as-image button | A |
+| IN-1 | Which numbers ship | A: the full set in R-8 (words, time saved, speaking speed, streaks and grid, commands, questions, tasks, fixes, top apps). B: the dictation four only (words, time saved, speed, streak). C: A plus share cards | A (owner, 29 November 2026) |
+| IN-2 | Keep daily totals after history removes the dictations | A: yes, numbers and app names only, kept until Reset stats or Clear history, with a Keep usage stats switch (on). B: no; Insights covers only what history still holds (30 days by default) | A (owner, 29 November 2026) |
+| IN-3 | Share cards (an image of your week, as Wispr Flow is reported to have) | A: not in 0.2. B: a copy-as-image button | A (owner, 29 November 2026: the full set without share cards) |
 
 ## Decisions
 
@@ -201,3 +203,4 @@ It is three months later and Insights failed. Why?
 | D-1 | Computed locally from history, traces and the task store; nothing leaves the Mac | Owner, #235; PRD Q-18 |
 | D-2 | No charting library: a 26-week grid and a few bars are a few dozen lines of Svelte and SVG; libraries such as Chart.js or LayerChart would add tens of kilobytes gzipped for this (size not measured here, unverified) | This spec, from the 0.2 rule "lightweight and fast" |
 | D-3 | Time saved uses the existing 40 wpm formula, shared with the Home page | Spec 98, R-7 |
+| D-4 | IN-1 to IN-3 as answered above: the full set of R-8, daily totals kept after history with a Keep usage stats switch, no share cards in 0.2 | Owner, 29 November 2026 |
