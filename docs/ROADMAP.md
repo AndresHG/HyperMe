@@ -111,13 +111,17 @@ Its recommendations, none decided yet:
 - A spoken name resolves on the Mac with no model call: a clear match links and shows a chip, a
   tie asks, no match stays text. Two people are never merged without a yes.
 - On screen: first a chip on the task that filters the list, then the card, then the graph.
+- A model helps where rules cannot (owner, 29 November 2026): when several people fit a name,
+  the Commands model ranks them inside the call a command already makes and the user decides;
+  and a regular tidy-up pass by a strong model proposes links, merges and clean-ups for
+  approval, so the graph improves over time.
 
 Where this differs from the bullets above (a person is a kind of its own beside contexts; links
 from tasks to people live with the task list in SQLite, as tasks do), the research proposes a
 change and the owner has not decided it.
 
 The research lists the few things 0.2 to 0.4 should do or avoid so this is not blocked (its
-section 8), and the questions for the interview before the memory spec (E-1 to E-9; [PRD](PRD.md)
+section 8), and the questions for the interview before the memory spec (E-1 to E-12; [PRD](PRD.md)
 Q-16). Tracked in issue [#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task
 commands in 0.2 match a name to tasks by their text only.
 

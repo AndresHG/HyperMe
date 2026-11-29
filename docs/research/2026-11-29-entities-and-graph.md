@@ -31,10 +31,13 @@ lists what was not checked.
    guess a type the user invented.
 3. **The contexts decision (N-3) should change in one point.** Keep contexts and the two-level
    list on screen. Stop making the group the file's folder and identity: one person is often in
-   two groups (a sister who is also the landlord), and groups change. Each file gets a stable id and a
+   two groups (a sister who is also the landlord), and groups change. Each file gets a stable id
+   and a
    type; groups and the relation to the user become properties. Section 4 has the detail and
    question E-2 asks the owner.
-4. **Names resolve on the Mac, with no model call, and never on "sounds similar".** An exact
+4. **Names resolve on the Mac first, with no extra model call, and never on "sounds similar".**
+   When several people fit, the model call a command already makes ranks them and the user
+   decides (5.3; owner, 29 November 2026). An exact
    match on a name, nickname or relation word ("my sister") links and shows a chip; when several
    fit and one is clearly the usual one, that one is linked and the chip makes a wrong pick one
    key away; a real tie asks with 1, 2, 3; no match stays plain text. Two people are never merged
@@ -45,6 +48,15 @@ lists what was not checked.
    to that person. Then the card in a side panel, filled only from what the user already does
    (tasks, facts, meetings), because hand-filled personal CRMs are what people abandon. The graph
    view is last and optional; the evidence that people use graph views for work is weak.
+
+6. **The graph is in scope; a graph database and silent learning are not.** The entities, their
+   links and the cards are the plan. What comes last is only the picture of the graph. And the
+   graph should get better by itself: a regular tidy-up pass by a strong model proposes links,
+   merges and clean-ups, and the user approves them (6.1; owner, 29 November 2026).
+
+The owner's direction, given on 29 November 2026 after reading the summary: do as much as
+possible with fixed rules, use a model where matching needs judgement, and let the system keep
+learning over time. Links made only by hand, as in Obsidian, do not get made.
 
 ## 2. What exists
 
@@ -90,7 +102,8 @@ Sources for the table are in section 12, by product.
 - **No research system was found that resolves "my sister" against a stored graph.** The
   closest work
   (Joko and Hasibi, 2022) finds mentions that start with "my" by rule and links them to something
-  said earlier in the same conversation, at modest accuracy. So a table of relation words the user has
+  said earlier in the same conversation, at modest accuracy. So a table of relation words the
+  user has
   confirmed is not a shortcut: it is the available method.
 - **The Semantic Desktop is the cautionary tale.** NEPOMUK (2006 to 2008) gave the desktop a full
   ontology of people, projects and roles. KDE removed it: its maintainer wrote in 2015 that the
@@ -265,7 +278,8 @@ Known holes in this sketch, to settle in the spec and not before:
 ### 5.1 The rules
 
 Only commands resolve names (a task, a reminder, "remember …", later a draft). Plain dictation
-does not: its hot path stays as it is. The work is a few lookups in memory, with no model call.
+does not: its hot path stays as it is. The work is a few lookups in memory, with no model call
+of its own; 5.3 covers the case where several people fit.
 
 1. **Fold** what was said the way the dictionary already does (lower case, accents removed).
 2. **Relation words.** "My X" or "mi X" looks X up among the relation words on the user's
@@ -292,7 +306,29 @@ already have the pieces:
 | Several, none likelier | The card lists them with 1, 2, 3 (spec 27, R-24 already asks for this). The pick counts as a use, so with two sisters the one named more often becomes the usual one and the other is said by name |
 | None | The words stay as plain text. Later, an unlinked name that keeps coming back becomes a proposal (section 6), never a silent new person |
 
-### 5.3 The dictionary and people
+### 5.3 When several fit: the model ranks, the user decides
+
+Asked by the owner on 29 November 2026: when a first name has several candidates and none is
+clearly right, could a very cheap model evaluate and propose?
+
+Yes, and without a second call. A command already goes to the small Commands model to fill in
+the task (spec 27). The local rules find the candidates; the app adds them to that same request,
+each as a name and one line ("sister", "works at Acme"), and the model returns its pick and how
+sure it is. That costs a few dozen tokens.
+
+- **The model proposes, the user decides.** The card lists the candidates with the model's pick
+  first, and Enter takes it. Whether a confident pick may link without the card is question E-10.
+- **It covers what a list cannot.** "The one from the bank" or "Alex from the Acme deal" are
+  descriptions, not names, and only a model can match them.
+- **Every answer teaches the local rules.** The pick becomes a nickname, or a note that this name
+  beside Acme means this person. Next time the match is clear on the Mac and the model has
+  nothing to rank, so the tokens spent fall as the graph grows.
+- **Cost of privacy:** the candidates' names and one line about each go to the user's own model
+  provider for that command. The dictionary already goes there, but this is about other people,
+  so it is the owner's call (E-10).
+- **Offline or model down:** the card lists the candidates in order of use, as in 5.2.
+
+### 5.4 The dictionary and people
 
 The dictionary (spec 93) makes a name come out spelled right; people entries say who the name
 means. They meet in two places and stay two stores:
@@ -317,7 +353,36 @@ compete for that room, and a name that is also a common word would be refused.
 | Mail senders | A sender the user answers often | Same sign-in; mail content must not feed facts without approval | Proposals only, later |
 | Apple Contacts | Look a name up when the user asks | On the Mac the permission is all or nothing: one system prompt gives the whole address book; reading contact notes needs a special entitlement from Apple | Not a bulk import. At most a look-up when the user says a name HyperMe does not know, and only if the owner wants the prompt |
 | Google Contacts | Same | One more permission on the Google sign-in; whether it needs Google's review is unverified | Same as Apple Contacts |
-| A model reading everything said | What Zep and Mem0 do | A model call per dictation, wrong links nobody sees, against "nothing learned silently" | No. Stays in "evaluate again" (N-5) |
+| A model reading everything said, as it is said | What Zep and Mem0 do | A model call per dictation, wrong links nobody sees, against "nothing learned silently" | No. Stays in "evaluate again" (N-5) |
+| A strong model tidying what is already stored | The tidy-up pass (6.1) | One larger model call now and then; proposals only | Yes, after the card exists (owner, 29 November 2026) |
+
+### 6.1 The tidy-up pass
+
+The owner's idea (29 November 2026): the graph should keep improving day by day, by the system
+itself, the way one would open a session with a strong model and ask it to put things in order.
+
+This is the middle way between links made only by hand and a model reading everything said. It
+is not on the path of any dictation or command, so it can use a strong, slow model:
+
+- **What it reads:** the memory folder and the names in open tasks. Nothing new leaves the Mac
+  that memory does not already allow, but it is the largest single send, so the spec must say
+  what goes.
+- **What it proposes:** two entries that are one person; a name in tasks or facts with no entry;
+  a missing nickname or relation word; a fact that a newer one replaces; a person without a
+  company the facts already name; files that drifted from the format.
+- **Where it goes:** the approval list, in one batch the user can accept item by item or all at
+  once. Tana's new product and Letta work this way (proposals to review; changes kept so they can
+  be undone). Whether format-only fixes may apply without a yes is question E-11.
+- **When:** on a schedule (the scheduler already runs prompt jobs, `scheduler.rs`), only when
+  something changed since the last pass, or from a button on the People page.
+- **Who pays:** the user's model key; or, later, the pass is handed to Claude Code on the user's
+  own login, so it uses the plan instead of API tokens. That fits the decision already made that
+  a Claude Code task runs through its own command line, and the memory folder is plain files it
+  can read. Question E-12.
+
+Evidence for the shape: Letta gives memory to a second agent that rewrites it in idle time, and
+Zep's graph needs a periodic refresh. Evidence for the limit: every system that applied such
+changes silently (Mem, Granola) left errors nobody saw. So the pass proposes; it does not write.
 
 **Never without the user's yes:** creating a person or company; merging two; a relation to the
 user (family, a couple); anything about health, money, beliefs or private life; any fact taken from
@@ -391,7 +456,8 @@ to old items later can rely on task titles only, which is why hook 1 matters.
 
 ## 9. Questions for the owner
 
-For the interview before the memory spec. Each has a recommendation.
+For the interview before the memory spec. Each has a recommendation. E-10 to E-12 were added on
+29 November 2026 after the owner read the summary.
 
 | ID | Question | Options | Recommended |
 | --- | --- | --- | --- |
@@ -404,6 +470,9 @@ For the interview before the memory spec. Each has a recommendation.
 | E-7 | Should dictation use people too (spell a known name right), or only commands? | (a) Names of approved people go to the dictionary, so dictation spells them right; linking stays in commands; (b) commands only | (a) |
 | E-8 | Facts about other people: may other tools read them through HyperMe's MCP server? | (a) Off by default, a switch per kind of data; (b) on, like the rest of memory | (a) |
 | E-9 | The graph view | (a) Open the folder in Obsidian for now; decide on an in-app graph after using the card; (b) build an in-app graph with the card | (a) |
+| E-10 | When a name has several candidates, the small Commands model can rank them inside the call a command already makes (5.3). May it? | (a) Yes, and the card always shows the options with its pick first; (b) yes, and a confident pick links without the card, shown as a chip; (c) no model: list them by use | (a), relaxed to (b) once it proves right. Sending the candidates' names and one line each to your model provider is part of the yes |
+| E-11 | The tidy-up pass (6.1): what may it change without asking? | (a) Nothing: everything is a proposal; (b) format-only fixes apply, the rest is proposed; (c) it applies what it is sure of | (b) |
+| E-12 | The tidy-up pass: how often, and who runs it? | (a) Weekly and on a button, with your model key; (b) daily; (c) handed to Claude Code on your login, when that hand-off exists, so it uses your plan | (a) first, (c) when the hand-off exists |
 
 ## 10. Order of work, when memory is scheduled
 
@@ -413,8 +482,10 @@ After 1.0, with the memory spec ([PRD](../PRD.md) Q-16). Each step is useful alo
    "remember that X works at Acme"; the resolver and its outcomes.
 2. Links from tasks, the chip, the filter, "what do I have for X?"; names into the dictionary.
 3. The card and the People and Companies list; rename, alias, merge, unlink.
-4. Proposals from use; attendee matching for meetings.
-5. Evaluate again, as N-5 already says: embeddings for fuzzy recall, and a model that proposes
+4. Proposals from use; attendee matching for meetings; the Commands model ranking candidates
+   (5.3).
+5. The tidy-up pass (6.1), first on a button, then on a schedule.
+6. Evaluate again, as N-5 already says: embeddings for fuzzy recall, and a model that proposes
    (never writes) entities and facts.
 
 ## 11. Not checked
