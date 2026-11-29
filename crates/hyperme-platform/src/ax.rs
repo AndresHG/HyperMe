@@ -1,0 +1,175 @@
+//! Read-only Accessibility on macOS, shared by the field watcher (spec 93) and the selection
+//! probe (spec 151): an owned AX object, attribute reads, the selected range and the secure-field
+//! check. Checked against the SDK's `HIServices` headers (`AXUIElement.h`, `AXAttributeConstants.h`,
+//! `AXRoleConstants.h`, `AXError.h`) on 29 November 2026.
+
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+
+use core_foundation::base::TCFType;
+use core_foundation::string::{CFString, CFStringRef};
+
+pub(crate) mod ffi {
+    use std::ffi::c_void;
+
+    use core_foundation::string::CFStringRef;
+
+    pub type Element = *const c_void;
+
+    /// `kAXValueCFRangeType`.
+    pub const VALUE_CF_RANGE: u32 = 4;
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct CFRange {
+        pub location: isize,
+        pub length: isize,
+    }
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        pub fn AXUIElementCreateSystemWide() -> Element;
+        pub fn AXUIElementCreateApplication(pid: i32) -> Element;
+        pub fn AXUIElementCopyAttributeValue(
+            element: Element,
+            attribute: CFStringRef,
+            value: *mut *const c_void,
+        ) -> i32;
+        pub fn AXUIElementGetPid(element: Element, pid: *mut i32) -> i32;
+        pub fn AXUIElementIsAttributeSettable(
+            element: Element,
+            attribute: CFStringRef,
+            settable: *mut u8,
+        ) -> i32;
+        pub fn AXUIElementSetMessagingTimeout(element: Element, seconds: f32) -> i32;
+        pub fn AXValueGetValue(value: *const c_void, kind: u32, out: *mut c_void) -> u8;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CFRelease(object: *const c_void);
+        pub fn CFGetTypeID(object: *const c_void) -> usize;
+        pub fn CFStringGetTypeID() -> usize;
+        pub fn CFHash(object: *const c_void) -> usize;
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        /// True while any process has secure input on.
+        pub safe fn IsSecureEventInputEnabled() -> u8;
+    }
+}
+
+/// `kAXErrorNoValue`: the attribute exists and has no value.
+pub(crate) const NO_VALUE: i32 = -25212;
+
+/// Whether secure input is on, as it is while a password field has focus.
+pub(crate) fn secure_input() -> bool {
+    ffi::IsSecureEventInputEnabled() != 0
+}
+
+/// An accessibility object this code owns, released once.
+pub(crate) struct Owned(pub(crate) *const c_void);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: created or copied here with a +1 count, released exactly once.
+            unsafe { ffi::CFRelease(self.0) };
+        }
+    }
+}
+
+// SAFETY: AXUIElementRef is a CFType; CF objects may be released from any thread.
+unsafe impl Send for Owned {}
+
+/// Copies one attribute of `element`: the value, or the AX error code.
+pub(crate) fn attribute_or_error(element: ffi::Element, name: &'static str) -> Result<Owned, i32> {
+    let name = CFString::from_static_string(name);
+    let mut value: *const c_void = std::ptr::null();
+    // SAFETY: the element is valid for the call; a returned value is owned by the caller.
+    let error = unsafe {
+        ffi::AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef(), &mut value)
+    };
+    match error {
+        0 if !value.is_null() => Ok(Owned(value)),
+        0 => Err(NO_VALUE),
+        error => Err(error),
+    }
+}
+
+/// Copies one attribute of `element`, or `None`.
+pub(crate) fn attribute(element: ffi::Element, name: &'static str) -> Option<Owned> {
+    attribute_or_error(element, name).ok()
+}
+
+/// An attribute that is a string.
+pub(crate) fn string_attribute(element: ffi::Element, name: &'static str) -> Option<String> {
+    let value = attribute(element, name)?;
+    // SAFETY: the value is a live CF object; it is wrapped with a retain so `value` still
+    // releases its own count.
+    unsafe {
+        if ffi::CFGetTypeID(value.0) != ffi::CFStringGetTypeID() {
+            return None;
+        }
+        Some(CFString::wrap_under_get_rule(value.0 as CFStringRef).to_string())
+    }
+}
+
+/// The selected range, in UTF-16 units: `(location, length)`.
+pub(crate) fn selected_range(element: ffi::Element) -> Option<(usize, usize)> {
+    let value = attribute(element, "AXSelectedTextRange")?;
+    let mut range = ffi::CFRange::default();
+    // SAFETY: AXValueGetValue checks the value's kind and writes a CFRange.
+    let ok = unsafe {
+        ffi::AXValueGetValue(
+            value.0,
+            ffi::VALUE_CF_RANGE,
+            (&raw mut range).cast::<c_void>(),
+        )
+    };
+    (ok != 0 && range.location >= 0 && range.length >= 0)
+        .then_some((range.location as usize, range.length as usize))
+}
+
+/// Whether the element is a secure text field.
+pub(crate) fn is_secure(element: ffi::Element) -> bool {
+    let secure = Some("AXSecureTextField");
+    string_attribute(element, "AXRole").as_deref() == secure
+        || string_attribute(element, "AXSubrole").as_deref() == secure
+}
+
+/// Whether an attribute can be set; `None` when the app does not say.
+pub(crate) fn settable(element: ffi::Element, name: &'static str) -> Option<bool> {
+    let name = CFString::from_static_string(name);
+    let mut settable = 0u8;
+    // SAFETY: the element is valid for the call and `settable` is a live Boolean.
+    let error = unsafe {
+        ffi::AXUIElementIsAttributeSettable(element, name.as_concrete_TypeRef(), &mut settable)
+    };
+    (error == 0).then_some(settable != 0)
+}
+
+/// A stable hash of an element, to tell whether focus is still on it.
+pub(crate) fn hash(element: ffi::Element) -> usize {
+    // SAFETY: the element is a live CF object.
+    unsafe { ffi::CFHash(element) }
+}
+
+/// The application element of a process, with a messaging timeout so a hung app cannot hold
+/// the caller for the system's default of about 6 s. The timeout is set on this element only,
+/// never on the system-wide one, which would change it for every AX call HyperMe makes.
+pub(crate) fn application(pid: i32, timeout_s: f32) -> Owned {
+    // SAFETY: creating an application element has no preconditions; the result is owned.
+    let app = Owned(unsafe { ffi::AXUIElementCreateApplication(pid) });
+    // SAFETY: the element is valid; a failure leaves the default timeout.
+    unsafe { ffi::AXUIElementSetMessagingTimeout(app.0, timeout_s) };
+    app
+}
+
+/// Sets a messaging timeout on one element.
+pub(crate) fn set_timeout(element: ffi::Element, timeout_s: f32) {
+    // SAFETY: the element is valid; a failure leaves the default timeout.
+    unsafe { ffi::AXUIElementSetMessagingTimeout(element, timeout_s) };
+}

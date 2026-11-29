@@ -128,6 +128,67 @@ pub trait Inserter {
     /// Leaves `text` on the clipboard without pasting, for a retry whose app is no longer in
     /// front (R-31).
     fn copy(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Spec 151, R-7, R-8: copies the frontmost app's selection with the copy shortcut and
+    /// returns its text, or `None` when the clipboard does not change within `wait`. The
+    /// clipboard as it was before is kept: the next [`paste`](Self::paste) puts it back after
+    /// pasting, or [`restore_clipboard`](Self::restore_clipboard) does (R-20). An inserter that
+    /// cannot copy answers `None`.
+    fn copy_selection(
+        &mut self,
+        _wait: std::time::Duration,
+    ) -> impl Future<Output = Option<String>> + Send {
+        async { None }
+    }
+
+    /// Puts back the clipboard kept by [`copy_selection`](Self::copy_selection) when the edit
+    /// ends without a paste, unless something else wrote to it since (R-20).
+    fn restore_clipboard(&mut self) {}
+}
+
+/// Identifies the focused element at key-down, for the check before an edit's paste (spec 151,
+/// R-18): the app's process id and the element's hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusId {
+    pub pid: i32,
+    pub element: usize,
+}
+
+/// What Accessibility says about the selection at key-down (spec 151, R-6, R-9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    /// Text is selected in the focused element.
+    Text { text: String, focus: FocusId },
+    /// The element exposes a selection, and it is empty.
+    Empty,
+    /// The app does not say, or did not answer in time: the copy fallback may try (R-7). The
+    /// frontmost app's process id, when known, for the focus check on that path.
+    Unknown { pid: Option<i32> },
+    /// A secure text field, or secure input is on: never read, never copied (R-9).
+    Secure,
+}
+
+/// Whether an edit may be pasted (spec 151, R-18, R-19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// Same app, element and selected text, and editable.
+    Same,
+    /// Focus moved, or the selection changed: show the result with Copy instead.
+    Moved,
+    /// The element cannot be edited (a web page, a PDF): show the result with Copy.
+    ReadOnly,
+    /// The copy path, where there is no element to compare: the same app is in front.
+    CannotTell,
+}
+
+/// Reads the selection of the frontmost app through Accessibility, without the clipboard or a
+/// keystroke (spec 151, R-1, R-6, R-9, R-18, R-19). The ⌘C fallback is the inserter's
+/// ([`Inserter::copy_selection`]), since it owns the clipboard. Costs nothing between calls.
+pub trait Selection: Send + Sync {
+    /// Called on key-down, off the recording path (R-1).
+    fn probe(&self) -> Probe;
+    /// Called just before the paste, with the probe from key-down.
+    fn still_focused(&self, probe: &Probe) -> Focus;
 }
 
 /// Identifies one dictation in the history.
