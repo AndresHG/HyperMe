@@ -842,6 +842,7 @@ fn with_questions(log: &Log, selection: FakeSelection, answer: Option<Asked>) ->
         questions: Some(FakeQuestions {
             log: log.clone(),
             answer,
+            holds: false,
         }),
         ..FakeEdits::on(selection)
     }
@@ -1034,6 +1035,40 @@ async fn a_hung_handler_ends_on_esc_or_at_the_backstop() {
     })
     .await;
     assert!(started.elapsed() >= hyperme_core::commands::questions::BACKSTOP);
+}
+
+/// Spec 27 AC-13 (review of PR 338): a handler whose thread already holds the question (its
+/// kept flag set) and is then dropped, on Esc or at the backstop, has its history entry
+/// discarded: the question is in one place, its thread, with no Retry on the pill.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
+    let holding = |log: &Log| {
+        let mut edits = nothing_selected(log, None);
+        if let Some(q) = edits.questions.as_mut() {
+            q.holds = true;
+        }
+        edits
+    };
+    let log = Log::new();
+    let mut h = engine(&log, "Hyper, what's on today?", holding(&log));
+    dictate(&h).await;
+    h.until(&Status::Question).await;
+    h.send(Event::Esc).await;
+    h.until(&Status::Cancelled).await;
+    h.settle().await;
+    assert!(log.has("history discard 1"), "{:?}", log.entries());
+    assert!(!log.has("history failed 1"));
+
+    let log = Log::new();
+    let mut h = engine(&log, "Hyper, what's on today?", holding(&log));
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "Took too long".to_owned(),
+        retry: false,
+    })
+    .await;
+    h.settle().await;
+    assert!(log.has("history discard 1"));
 }
 
 /// Spec 151 AC-19 and spec 27 R-23: with the preview off, a handler given changes nothing (the

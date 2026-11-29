@@ -154,7 +154,11 @@ export const commands = {
 	 *  one answer slot.
 	 */
 	answerRetry: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_retry", undefined, options),
-	/**  ⌘R on the answer card (R-3): the last answer again; the earlier one is taken back. */
+	/**
+	 *  ⌘R on the answer card (R-3): the last answer again. As on the page (review of PR 348), the
+	 *  old answer stays in the thread, unseen by the model, until the new one has come; then it is
+	 *  taken back. A failed or stopped ⌘R leaves the old answer where it was.
+	 */
 	answerRegenerate: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_regenerate", undefined, options),
 	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
