@@ -2,6 +2,7 @@
 //! machine and providers, and scores the text against the owner's corrected texts. The measure
 //! for the phase 2 gate and for every prompt change.
 
+pub mod commands;
 pub mod edits;
 pub mod replay;
 pub mod report;
