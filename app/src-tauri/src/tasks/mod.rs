@@ -223,6 +223,37 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     runner.day_card().await
 }
 
+/// What Chat's `day_context` tool returns for `range` (spec 271, R-15): titles, times and
+/// states of the tasks and meetings, from the store and the calendar cache only.
+pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, String> {
+    use hyperme_platform::presence::MacClock;
+    let (store, rules) = state(app)?;
+    let now = MacClock.now();
+    let (today, _) = today_of(&MacClock, &rules, now);
+    let last = today.checked_add(Duration::days(6)).unwrap_or(today);
+    let tasks = store
+        .tasks_between(today, last)
+        .map_err(|e| e.to_string())?;
+    let mut meetings = Vec::new();
+    for offset in 0..7 {
+        let Some(day) = today.checked_add(Duration::days(offset)) else {
+            break;
+        };
+        let list = sync::meetings_on(&*store, day, &MacClock)?
+            .into_iter()
+            .map(|m| Meeting {
+                title: m.title,
+                start: m.start.to_offset(MacClock.offset_at(m.start)).time(),
+                end: m.end.to_offset(MacClock.offset_at(m.end)).time(),
+                account: None,
+                link: None,
+            })
+            .collect();
+        meetings.push((day, list));
+    }
+    Ok(hyperme_core::chat::day_context(range, today, &tasks, &meetings).to_string())
+}
+
 /// The connectors changed (an account added, removed, switched): rebuild the job table.
 pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {

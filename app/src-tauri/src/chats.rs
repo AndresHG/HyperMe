@@ -94,6 +94,310 @@ pub async fn answer_day(
     Ok(thread)
 }
 
+/// Runs Chat's read tools for the answers model: `day_context` from the task store and the
+/// calendar cache. Search connectors join when the app can call a connector's tool (spec 27
+/// slice 7); until then none is offered, so none is asked for.
+struct AppTools(AppHandle);
+
+impl hyperme_core::chat::ToolRunner for AppTools {
+    async fn run(&self, tool: &str, arguments: &serde_json::Value) -> Result<String, String> {
+        if tool != hyperme_core::chat::DAY_CONTEXT {
+            return Err(format!("{tool} is not available"));
+        }
+        let range = arguments["range"].as_str().unwrap_or("today");
+        crate::tasks::day_context(&self.0, range).await
+    }
+}
+
+/// Where a question's turn is kept: the history store, or a test's own.
+pub(crate) trait Threads {
+    fn ask(
+        &self,
+        thread: Option<i64>,
+        question: &str,
+        from: Option<hyperme_core::traits::DictationId>,
+    ) -> Result<(i64, i64), String>;
+    fn earlier(&self, thread: i64) -> Result<Vec<hyperme_core::chat::Earlier>, String>;
+    fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String>;
+    fn failed(&self, turn: i64, message: &str) -> Result<(), String>;
+}
+
+fn earlier_of(turns: Vec<Turn>) -> Vec<hyperme_core::chat::Earlier> {
+    turns
+        .into_iter()
+        .filter_map(|t| {
+            t.answer.map(|answer| hyperme_core::chat::Earlier {
+                question: t.question,
+                answer,
+            })
+        })
+        .collect()
+}
+
+impl Threads for AppHandle {
+    fn ask(
+        &self,
+        thread: Option<i64>,
+        question: &str,
+        from: Option<hyperme_core::traits::DictationId>,
+    ) -> Result<(i64, i64), String> {
+        crate::runtime::with_history_mut(self, |h| h.ask(thread, question, from))
+    }
+    fn earlier(&self, thread: i64) -> Result<Vec<hyperme_core::chat::Earlier>, String> {
+        crate::runtime::with_history(self, |h| h.turns(thread)).map(earlier_of)
+    }
+    fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
+        crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))
+    }
+    fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
+        crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
+    }
+}
+
+/// What a question needs once it is kept: the model and the rest of R-14.
+pub(crate) struct Setup<M> {
+    pub model: M,
+    pub provider: String,
+    pub rows: hyperme_core::commands::day::DayRows,
+    pub context: hyperme_core::commands::stages::Context,
+    pub deadline: std::time::Duration,
+    pub idle: std::time::Duration,
+}
+
+/// The app's setup: the config, the answers model on the warm cleanup host when they share a
+/// provider, the dictionary line and the Mac's date and time zone.
+fn setup(app: &AppHandle) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
+    use hyperme_core::schedule::Zone;
+    use hyperme_core::scheduler::Clock;
+    use hyperme_platform::presence::MacClock;
+
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let live = crate::runtime::live_providers(app)
+        .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
+    let model = hyperme_providers::any::answers_model(
+        &config,
+        &hyperme_platform::keychain::KeychainStore::new(),
+        &live.cleanup,
+    )
+    .map_err(|e| e.message)?;
+    let now = MacClock.now();
+    let local = now.to_offset(MacClock.offset_at(now));
+    let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
+    Ok(Setup {
+        model,
+        provider: config.answers.provider.clone(),
+        rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
+        context: hyperme_core::commands::stages::Context {
+            now: time::PrimitiveDateTime::new(local.date(), local.time()),
+            time_zone: hyperme_platform::presence::zone_name(),
+            app: None,
+            dictionary: crate::dictionary::current(app)
+                .prompt_line(config.dictation.dictionary_prompt_cap as usize),
+            selection: None,
+        },
+        deadline,
+        idle: deadline,
+    })
+}
+
+/// Answers `question` in `thread`, or in a new thread (R-14 to R-17, R-23, R-24): keeps the
+/// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
+/// `on_text`, and keeps the answer or the failure in the thread. Returns the thread and the
+/// outcome for the card. The router hands questions here from Chat slice 4 on, so nothing
+/// calls it yet.
+#[allow(dead_code)]
+pub async fn answer(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    on_thread: impl FnOnce(i64),
+    on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
+    preview_on(app)?;
+    let tools = AppTools(app.clone());
+    run_question(
+        app,
+        || setup(app),
+        thread,
+        question,
+        from,
+        &tools,
+        on_thread,
+        on_text,
+    )
+    .await
+}
+
+/// The thread's line for a failure: what failed and who, never the provider's error body,
+/// which stays in the warnings file (review of PR 328).
+fn thread_message(message: &str) -> String {
+    match message.find("HTTP ") {
+        Some(at) => match message[at..].find(':') {
+            Some(colon) => message[..at + colon].to_owned(),
+            None => message.to_owned(),
+        },
+        None => message.to_owned(),
+    }
+}
+
+/// A turn being answered. Dropped before it is settled, as when the card is closed while the
+/// answer streams, it is kept as cancelled (R-23), never left waiting.
+struct Pending<'a, T: Threads> {
+    threads: &'a T,
+    turn: i64,
+    root: Option<tracing::Span>,
+    settled: bool,
+}
+
+impl<T: Threads> Drop for Pending<'_, T> {
+    fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
+        if let Some(root) = &self.root {
+            root.record("outcome", "cancelled");
+        }
+        let _ = self.threads.failed(self.turn, "Cancelled");
+    }
+}
+
+/// The question's turn from start to end: kept first, so a setup failure (no key, no config)
+/// still leaves the question and the failure in the thread (R-24).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_question<T, M, R>(
+    threads: &T,
+    setup: impl FnOnce() -> Result<Setup<M>, String>,
+    thread: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+    runner: &R,
+    on_thread: impl FnOnce(i64),
+    mut on_text: impl FnMut(&str),
+) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String>
+where
+    T: Threads,
+    M: hyperme_core::chat::AnswerModel + Sync,
+    R: hyperme_core::chat::ToolRunner,
+{
+    use hyperme_core::chat::{AnswerOutcome, Answers, Question};
+    use hyperme_core::trace::{ANSWER, FIRST_TOKEN, QUESTION};
+    use hyperme_core::traits::{Error, ErrorKind};
+
+    let earlier = match thread {
+        Some(id) => threads.earlier(id)?,
+        None => Vec::new(),
+    };
+    let (thread, turn) = threads.ask(thread, question, from)?;
+    on_thread(thread);
+    let mut pending = Pending {
+        threads,
+        turn,
+        root: None,
+        settled: false,
+    };
+    let setup = match setup() {
+        Ok(setup) => setup,
+        Err(message) => {
+            pending.settled = true;
+            threads.failed(turn, &message)?;
+            let error = Error {
+                kind: ErrorKind::Other,
+                message,
+            };
+            return Ok((thread, AnswerOutcome::Failed(error)));
+        }
+    };
+    // "The thread already used it" (R-15): an earlier question about the day.
+    let day_used = earlier
+        .iter()
+        .any(|t| setup.rows.has_day_word(&t.question) || setup.rows.is_day_question(&t.question));
+    let answers = Answers {
+        model: &setup.model,
+        day_rows: &setup.rows,
+        search: Vec::new(),
+        deadline: setup.deadline,
+        idle: setup.idle,
+    };
+    let root = tracing::info_span!(
+        QUESTION,
+        turn_id = turn as u64,
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+        day_context_offered = tracing::field::Empty,
+        day_context_called = tracing::field::Empty,
+        answers_provider = setup.provider.as_str(),
+        answers_model = setup.model.model(),
+    );
+    pending.root = Some(root.clone());
+    let span = tracing::info_span!(
+        parent: &root,
+        ANSWER,
+        tokens_in = tracing::field::Empty,
+        tokens_out = tracing::field::Empty,
+    );
+    let mut first = true;
+    let outcome = {
+        use tracing::Instrument;
+        let question = Question {
+            text: question,
+            earlier: &earlier,
+            day_used,
+            context: &setup.context,
+        };
+        answers
+            .answer(&question, runner, |piece| {
+                if first {
+                    first = false;
+                    tracing::info!(name: FIRST_TOKEN, "first");
+                }
+                on_text(piece);
+            })
+            .instrument(span.clone())
+            .await
+    };
+    pending.settled = true;
+    let saved = match &outcome {
+        AnswerOutcome::Answered {
+            text,
+            day_offered,
+            day_called,
+            tokens_in,
+            tokens_out,
+        } => {
+            span.record("tokens_in", tokens_in);
+            span.record("tokens_out", tokens_out);
+            root.record("day_context_offered", day_offered);
+            root.record("day_context_called", day_called);
+            root.record("outcome", "answered");
+            // A turn is never left waiting: if the answer cannot be kept, say so in the thread.
+            threads
+                .answered(turn, text, setup.model.model())
+                .or_else(|e| {
+                    threads.failed(turn, "The answer could not be saved")?;
+                    Err(e)
+                })
+        }
+        AnswerOutcome::Failed(error) => {
+            root.record("outcome", "failed");
+            root.record(
+                "error_kind",
+                format!("{:?}", error.kind).to_lowercase().as_str(),
+            );
+            threads.failed(turn, &thread_message(&error.message))
+        }
+        AnswerOutcome::TooLong => {
+            root.record("outcome", "failed");
+            root.record("error_kind", "deadline");
+            threads.failed(turn, "Took too long")
+        }
+    };
+    drop(span);
+    drop(root);
+    saved?;
+    Ok((thread, outcome))
+}
+
 fn preview_on(app: &AppHandle) -> Result<(), String> {
     gate(crate::runtime::config(app).ok().as_deref())
 }
@@ -109,7 +413,193 @@ fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use hyperme_core::config::Config;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message, ToolRunner};
+    use hyperme_core::commands::tools::Tool;
+    use hyperme_core::config::{Config, Retention};
+    use hyperme_core::traits::{DictationId, Error, ErrorKind};
+    use hyperme_platform::history::{HistorySettings, SqliteHistory, TurnState};
+    use tokio::sync::mpsc::UnboundedSender;
+
+    use super::{Setup, Threads, run_question};
+
+    impl Threads for Mutex<SqliteHistory> {
+        fn ask(
+            &self,
+            thread: Option<i64>,
+            question: &str,
+            from: Option<DictationId>,
+        ) -> Result<(i64, i64), String> {
+            self.lock()
+                .unwrap()
+                .ask(thread, question, from)
+                .map_err(|e| e.message)
+        }
+        fn earlier(&self, thread: i64) -> Result<Vec<Earlier>, String> {
+            self.lock()
+                .unwrap()
+                .turns(thread)
+                .map(super::earlier_of)
+                .map_err(|e| e.message)
+        }
+        fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
+            self.lock()
+                .unwrap()
+                .answered(turn, text, Some(model))
+                .map_err(|e| e.message)
+        }
+        fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
+            self.lock()
+                .unwrap()
+                .turn_failed(turn, message)
+                .map_err(|e| e.message)
+        }
+    }
+
+    fn store(name: &str) -> Mutex<SqliteHistory> {
+        let dir =
+            std::env::temp_dir().join(format!("hyperme-app-chats-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = HistorySettings {
+            enabled: true,
+            retention: Retention::Days(30),
+            size_limit_bytes: 1 << 30,
+        };
+        Mutex::new(SqliteHistory::open(&dir, settings).unwrap())
+    }
+
+    /// A model that fails with a body, or never answers.
+    enum Fake {
+        Fails,
+        Hangs,
+    }
+
+    impl AnswerModel for Fake {
+        fn model(&self) -> &str {
+            "fake"
+        }
+        async fn stream(
+            &self,
+            _: &[Message],
+            _: &[&Tool],
+            events: UnboundedSender<AnswerEvent>,
+        ) -> Result<(), Error> {
+            match self {
+                Fake::Fails => Err(Error {
+                    kind: ErrorKind::Other,
+                    message:
+                        "groq: HTTP 500 Internal Server Error: {\"secret\": \"request id 42\"}"
+                            .to_owned(),
+                }),
+                Fake::Hangs => {
+                    let _ = events.send(AnswerEvent::Text("Half".to_owned()));
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    struct NoTools;
+    impl ToolRunner for NoTools {
+        async fn run(&self, _: &str, _: &serde_json::Value) -> Result<String, String> {
+            Err("none".to_owned())
+        }
+    }
+
+    fn setup(model: Fake) -> Result<Setup<Fake>, String> {
+        let config = Config::default();
+        Ok(Setup {
+            model,
+            provider: "fake".to_owned(),
+            rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
+            context: hyperme_core::commands::stages::Context {
+                now: time::macros::datetime!(2026-11-27 12:00),
+                time_zone: "Europe/Madrid".to_owned(),
+                app: None,
+                dictionary: String::new(),
+                selection: None,
+            },
+            deadline: Duration::from_secs(6),
+            idle: Duration::from_secs(6),
+        })
+    }
+
+    fn only_turn(threads: &Mutex<SqliteHistory>) -> hyperme_platform::history::Turn {
+        let store = threads.lock().unwrap();
+        let thread = store.threads(None, 10).unwrap()[0].id;
+        store.turns(thread).unwrap().remove(0)
+    }
+
+    /// Spec 271, R-24 (review of PR 328): with no key, the question is still kept, with what
+    /// failed, and nothing is left waiting.
+    #[test]
+    fn a_setup_failure_keeps_the_question_and_why() {
+        let threads = store("no-key");
+        let failure = "Questions need the speech and cleanup keys; add them in Settings";
+        let result = tauri::async_runtime::block_on(run_question(
+            &threads,
+            || -> Result<Setup<Fake>, String> { Err(failure.to_owned()) },
+            None,
+            "What is the capital of Peru?",
+            None,
+            &NoTools,
+            |_| {},
+            |_| {},
+        ));
+        assert!(result.is_ok());
+        let turn = only_turn(&threads);
+        assert_eq!(turn.question, "What is the capital of Peru?");
+        assert_eq!(turn.state, TurnState::Failed);
+        assert_eq!(turn.message.as_deref(), Some(failure));
+    }
+
+    /// Spec 271, R-23 (review of PR 328): an answer dropped while it streams is kept as
+    /// cancelled, never left waiting.
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_answer_is_cancelled() {
+        let threads = store("dropped");
+        let running = run_question(
+            &threads,
+            || setup(Fake::Hangs),
+            None,
+            "Tell me a story",
+            None,
+            &NoTools,
+            |_| {},
+            |_| {},
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), running)
+                .await
+                .is_err()
+        );
+        let turn = only_turn(&threads);
+        assert_eq!(turn.state, TurnState::Failed);
+        assert_eq!(turn.message.as_deref(), Some("Cancelled"));
+    }
+
+    /// Review of PR 328: the thread says what failed and who, never the provider's error body.
+    #[test]
+    fn the_thread_never_keeps_the_error_body() {
+        let threads = store("body");
+        tauri::async_runtime::block_on(run_question(
+            &threads,
+            || setup(Fake::Fails),
+            None,
+            "Anything?",
+            None,
+            &NoTools,
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        let message = only_turn(&threads).message.unwrap();
+        assert_eq!(message, "groq: HTTP 500 Internal Server Error");
+        assert!(!message.contains("secret"));
+    }
 
     /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a
     /// config that does not load counts as off.

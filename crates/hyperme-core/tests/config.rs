@@ -394,6 +394,33 @@ fn chats_have_their_own_retention() {
     assert!(msg.contains("history.chats_retention_days"), "{msg}");
 }
 
+/// Spec 271, R-14 and R-24 (PRD 7.2, Q-11): the answers model has its own setting, a cheap
+/// and fast hosted model by default, with a 6 s deadline to the first word; a file written
+/// before it takes the defaults; a bad deadline is refused.
+#[test]
+fn answers_have_their_own_model() {
+    let config = parse(DEFAULT_CONFIG).unwrap();
+    assert_eq!(config.answers.provider, "groq");
+    assert!(!config.answers.model.is_empty());
+    assert_eq!(config.answers.deadline_ms, 6000);
+    assert!(
+        config.answers.endpoint.starts_with("https://"),
+        "filled from the catalogue"
+    );
+
+    let start = DEFAULT_CONFIG.find("[answers]").unwrap();
+    let end = DEFAULT_CONFIG[start + 1..]
+        .find("\n[")
+        .map_or(DEFAULT_CONFIG.len(), |i| start + 2 + i);
+    let before = format!("{}{}", &DEFAULT_CONFIG[..start], &DEFAULT_CONFIG[end..]);
+    assert!(!before.contains("[answers]"));
+    assert_eq!(parse(&before).unwrap().answers, config.answers);
+
+    let bad = default_with("deadline_ms = 6000", "deadline_ms = 100");
+    let msg = parse(&bad).unwrap_err().to_string();
+    assert!(msg.contains("answers.deadline_ms"), "{msg}");
+}
+
 /// R-18: history keeps 30 days or unlimited.
 #[test]
 fn retention_can_be_unlimited() {

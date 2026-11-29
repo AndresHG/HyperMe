@@ -495,6 +495,21 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    /// The tasks planned or due from `from` to `to`, both included, in any state, oldest
+    /// first; their blockers are left out. For Chat's day context (spec 271, R-15).
+    pub fn tasks_between(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task
+             WHERE day BETWEEN ?1 AND ?2 OR due_date BETWEEN ?1 AND ?2 ORDER BY id"
+        )))?;
+        let raw: Vec<RawTask> = sql(sql(
+            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
+        )?
+        .collect())?;
+        raw.into_iter().map(RawTask::into_task).collect()
+    }
+
     /// `day`'s line of the day log; zeros for a day with none.
     pub fn day_log(&self, day: Date) -> Result<DayLog, TaskError> {
         let log = sql(self

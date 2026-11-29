@@ -13,4 +13,10 @@ linked in the table, in the 0.2 milestone.
 | 5 (#314) | Chat in Home: the sidebar entry second with ⌘2, threads by day, search, the follow-up field with voice, the 20-turn limit, Copy, Regenerate, Switch model, Delete, answers rendered as plain text, "Chats are not kept" when Keep chats is off | AC-5, AC-6, AC-9 (render half), AC-10 (page line) | M | 1, 3 |
 | 6 (#315) | Live check on the owner's Mac: 30 spoken questions, release to first word, idle memory with Chat on; numbers to `docs/results/` | AC-13 | S | 4, 5 |
 
+In the app, slice 3 offers no search connector yet: the core offers and runs a search
+connector's read tools (AC-8), but the app can call a connector's tool only once spec 27 slice 7
+(#282) brings that path; search joins the answers there. The answers model's default
+(`[answers]` in config, a cheap and fast hosted model) was accepted by the coordinator on 29
+November 2026 and can be changed in Settings.
+
 Slice 1 can start now. Slices 4 and 5 can run in parallel once slice 3 has merged.
