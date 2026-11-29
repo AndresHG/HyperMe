@@ -55,7 +55,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
   send, and backends (research; PRD Q-18 decided: no telemetry, a report bundle)
 - `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
-  task-list mirrors (research for #270; decisions D-1 to D-7 open)
+  task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
 - `docs/UX.md`: UX and UI by phase (one shape at the bottom centre: dot, pill, card and quick sheet; the Home window; settings and menus), with mockups in `docs/ux/` (draft)
 - `docs/DESIGN.md`: the macOS design system (native window chrome, the type scale, the 4-point
   grid, radii, semantic colours, behaviour rules) and `app/web/src/lib/ui/tokens.css`. Required
