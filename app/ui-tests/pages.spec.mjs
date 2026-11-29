@@ -101,6 +101,26 @@ test('home-preview-on', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// Spec 151, AC-16: with the 0.2 preview on, Privacy names the selected text, sent to the cleanup
+// provider only when you ask Hyper to edit it; off, the 0.1 words.
+for (const on of [true, false]) {
+  test(`settings-privacy-voice-edits-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      window.__mockOverrides = { preview_v0_2: value };
+      window.__mockDestinations = [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }];
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const rows = page.locator('#privacy');
+    if (on) {
+      await expect(rows).toContainText('the selected text when you ask Hyper to edit it go to');
+    } else {
+      await expect(rows).toContainText('The transcript, the app name and your dictionary go to');
+      await expect(rows).not.toContainText('selected text');
+    }
+  });
+}
+
 // AC-6: Settings → Advanced has the switch, showing the config's value (on in the fixture), and
 // switching it saves `[preview] v0_2` and says a restart applies it.
 test('settings-preview-switch', async ({ page }) => {

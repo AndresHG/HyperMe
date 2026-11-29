@@ -156,6 +156,23 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Borrowed<'_, C> {
     }
 }
 
+/// A replay runs dictations only: the engine is given no voice edits (spec 151), so it never
+/// asks for one.
+impl<C: CleanupProvider + Sync> hyperme_core::traits::TextEditor for Borrowed<'_, C> {
+    async fn edit(
+        &self,
+        _instruction: &str,
+        _selection: &str,
+        _app: Option<&str>,
+        _on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        Err(Error {
+            kind: ErrorKind::Other,
+            message: "a replay does not edit".to_owned(),
+        })
+    }
+}
+
 /// The audio comes from the replay's own events, not a device.
 struct NoMicrophone;
 

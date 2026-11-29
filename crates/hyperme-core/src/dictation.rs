@@ -20,13 +20,15 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::config::{CleanupLevel, Config};
+use crate::commands::route::{Route, route};
+use crate::config::{self, CleanupLevel, Config};
 use crate::dictionary::Dictionary;
+use crate::edit::{self, Answer, Length};
 use crate::tone::AppStyle;
 use crate::trace::{DictationTrace, Outcome};
 use crate::traits::{
-    CleanupProvider, DictationId, Error, FocusInfo, History, Inserter, LiveSession, Microphone,
-    Sound, Sounds, SpeechProvider,
+    CleanupProvider, DictationId, Error, Focus, FocusInfo, History, Inserter, LiveSession,
+    Microphone, Probe, Selection, Sound, Sounds, SpeechProvider, TextEditor,
 };
 
 /// The numbers the state machine needs from the config.
@@ -142,6 +144,61 @@ pub enum Status {
     Copied {
         raw: bool,
     },
+    /// Spec 151, R-22: a voice edit of the selection is being written ("Editing…").
+    Editing,
+    /// Spec 151, R-21: the selection was replaced in one paste ("Replaced · ⌘Z to undo"), by a
+    /// fallback when `via` names one (R-26).
+    Replaced {
+        via: Option<String>,
+    },
+    /// Spec 151, R-18, R-19: focus moved or the text is read-only, so the edited text is shown
+    /// in a card with Copy instead of pasted.
+    Edited {
+        text: String,
+    },
+    /// Spec 151, R-4: "Hyper, make this shorter" with nothing selected.
+    SelectTextFirst,
+    /// Spec 151, R-16: the model judged the instruction is not an edit; nothing changed.
+    NotAnEdit,
+    /// Spec 151, R-10: the selection is over the word limit; nothing was sent.
+    SelectionTooLong {
+        limit: u64,
+    },
+}
+
+/// Voice edits of the selection (spec 151). Given to the engine only while the 0.2 preview
+/// switch is on (R-33); without it, the engine never reads the selection or routes a
+/// transcript, and every dictation takes the 0.1 path.
+pub struct Edits {
+    pub selection: Arc<dyn Selection>,
+    pub config: config::Edit,
+}
+
+impl std::fmt::Debug for Edits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Edits")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Edits {
+    /// Edits for `config`, or `None` while the 0.2 preview switch is off (R-33).
+    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Option<Edits> {
+        crate::preview::v0_2(config).then(|| Edits {
+            selection,
+            config: config.edit.clone(),
+        })
+    }
+}
+
+/// An edit that failed with its instruction and selection kept, for Retry (spec 151, R-27).
+#[derive(Debug, Clone)]
+struct FailedEdit {
+    instruction: String,
+    selection: String,
+    probe: Probe,
+    app: Option<String>,
 }
 
 /// A dictation pasted into the app in front, for learning from the user's fixes and for the
@@ -200,6 +257,10 @@ pub struct Engine<M, S, C, I, F, H, N> {
     dictionary_line: Option<String>,
     /// Where each pasted dictation is told (spec 93, D6).
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
+    /// Voice edits, while the 0.2 preview is on (spec 151, R-33).
+    edits: Option<Edits>,
+    /// The last edit that failed, for Retry (spec 151, R-27).
+    failed_edit: Option<FailedEdit>,
 }
 
 /// Hands a changed dictionary to a running engine (spec 93, R-10a). The newest one wins; the
@@ -288,7 +349,7 @@ impl<M, S, C, I, F, H, N> Engine<M, S, C, I, F, H, N>
 where
     M: Microphone + Send,
     S: SpeechProvider + Send + Sync,
-    C: CleanupProvider + Send + Sync,
+    C: CleanupProvider + TextEditor + Send + Sync,
     I: Inserter + Send,
     F: FocusInfo + Send,
     H: History + Send,
@@ -307,7 +368,15 @@ where
             dictionary: DictionaryUpdates::default(),
             dictionary_line: None,
             pasted: None,
+            edits: None,
+            failed_edit: None,
         }
+    }
+
+    /// Turns voice edits on (spec 151). Build them with [`Edits::from_config`], which gives
+    /// none while the 0.2 preview switch is off (R-33).
+    pub fn edits(&mut self, edits: Option<Edits>) {
+        self.edits = edits;
     }
 
     /// Tells `to` of each dictation pasted (spec 93, D6): learning and use counts.
@@ -334,8 +403,15 @@ where
             if matches!(event, Event::KeyDown | Event::Retry(_)) {
                 self.apply_dictionary_update();
             }
+            // Spec 151, R-27: Retry offers the last edit only until the next dictation starts.
+            if event == Event::KeyDown {
+                self.failed_edit = None;
+            }
             let flow = match event {
                 Event::KeyDown => self.dictate(&mut events).await,
+                Event::Retry(None) if self.failed_edit.is_some() => {
+                    self.retry_edit(&mut events).await
+                }
                 Event::Retry(None) => self.retry(&mut events).await,
                 Event::Retry(Some(id)) => self.retry_by_id(id, &mut events).await,
                 Event::KeyUp | Event::Esc | Event::Stop | Event::Audio(_) => continue,
@@ -355,6 +431,8 @@ where
             failed,
             dictionary_line,
             pasted,
+            edits,
+            failed_edit,
             ..
         } = self;
         let Parts {
@@ -400,6 +478,11 @@ where
             sounds.play(Sound::Start);
         }
         emit(Status::Recording);
+        // Spec 151, R-1: the selection is read on its own thread while recording, so key-down
+        // to recording is untouched; only an edit waits for it.
+        let probe = edits
+            .as_ref()
+            .map(|e| probe_selection(Arc::clone(&e.selection)));
         // R-11: the app the user is dictating into.
         let app = focus.frontmost_app();
         // R-18, R-31: audio goes to disk as it is captured. A history that cannot be written
@@ -568,9 +651,95 @@ where
                 Waited::Closed => return Flow::Closed,
             },
         };
-        let text = transcribe_and_clean(
+        let heard = transcribe(
             live,
             &buffer,
+            settings,
+            events,
+            warm.as_mut(),
+            &mut warming,
+            &emit,
+            &mut trace,
+        )
+        .await;
+        let heard = match heard {
+            Ok(heard) => heard,
+            Err(NoText::Speech(error)) => {
+                fail_speech(history, &mut trace, &error);
+                return Flow::Ended;
+            }
+            Err(NoText::Cancelled | NoText::NothingHeard) => {
+                discard(history);
+                return Flow::Ended;
+            }
+            Err(NoText::Closed) => return Flow::Closed,
+        };
+        // Spec 151 on the spec 27 router (R-2 to R-5): only with edits on (R-33).
+        if let (Some(edits), Some(probe)) = (edits.as_ref(), probe) {
+            let probe = match wait(pin!(probe), events, warm.as_mut(), &mut warming, &emit).await {
+                // A probe that panicked counts as not knowing.
+                Waited::Done(probe) => probe.unwrap_or(Probe::Unknown { pid: None }),
+                Waited::Cancelled => {
+                    discard(history);
+                    emit(Status::Cancelled);
+                    return Flow::Ended;
+                }
+                Waited::Closed => return Flow::Closed,
+            };
+            let maybe_selected = matches!(probe, Probe::Text { .. } | Probe::Unknown { .. });
+            let found = match route(&heard.substituted.text, false, maybe_selected) {
+                Route::Dictation => None,
+                Route::Edit { instruction } => {
+                    let selection = match &probe {
+                        Probe::Text { text, .. } => Some(text.clone()),
+                        // R-7: the copy fallback, only now that the transcript asks for an edit.
+                        Probe::Unknown { .. } => {
+                            let wait = Duration::from_millis(edits.config.copy_wait_ms);
+                            inserter.copy_selection(wait).await
+                        }
+                        Probe::Empty | Probe::Secure => None,
+                    };
+                    Some((instruction, selection))
+                }
+                Route::Command { text } => Some((text, None)),
+            };
+            match found {
+                None => {}
+                Some((instruction, Some(selection))) => {
+                    discard(history);
+                    let job = FailedEdit {
+                        instruction,
+                        selection,
+                        probe,
+                        app: app.clone(),
+                    };
+                    return run_edit(
+                        job,
+                        cleanup,
+                        inserter,
+                        edits,
+                        failed_edit,
+                        events,
+                        &emit,
+                        &mut trace,
+                    )
+                    .await;
+                }
+                // R-4: nothing selected. Interim until spec 27's command path (coordinator, 29
+                // November 2026): words that read as an edit say "Select text first"; anything
+                // else is pasted as a dictation below, so nothing said is lost. SEAM: spec 27
+                // slice 6 takes `Route::Command` here.
+                Some((command, None)) if edit::reads_as_edit(&command, &edits.config.verbs) => {
+                    discard(history);
+                    trace.end(Outcome::Cancelled);
+                    emit(Status::SelectTextFirst);
+                    return Flow::Ended;
+                }
+                Some((_, None)) => {}
+            }
+        }
+        let text = clean(
+            heard,
             cleanup,
             settings,
             app.as_deref(),
@@ -616,6 +785,37 @@ where
             via: text.via,
         });
         Flow::Ended
+    }
+
+    /// Spec 151, R-27: runs the last failed edit again with the same instruction and selection,
+    /// without recording, and checks focus again before pasting.
+    async fn retry_edit(&mut self, events: &mut mpsc::Receiver<Event>) -> Flow {
+        let Some(job) = self.failed_edit.take() else {
+            return Flow::Ended;
+        };
+        let Some(edits) = self.edits.as_ref() else {
+            return Flow::Ended;
+        };
+        let current = Arc::clone(&self.parts.providers.borrow());
+        if let Some(line) = self.dictionary_line.as_deref() {
+            current.cleanup.set_dictionary(line);
+        }
+        let status = &self.status;
+        let emit = |s: Status| {
+            let _ = status.send(s);
+        };
+        let mut trace = DictationTrace::retry(None);
+        run_edit(
+            job,
+            &current.cleanup,
+            &mut self.parts.inserter,
+            edits,
+            &mut self.failed_edit,
+            events,
+            &emit,
+            &mut trace,
+        )
+        .await
     }
 
     /// R-31: sends the last failed dictation's saved audio again; pastes the result, or copies
@@ -871,11 +1071,10 @@ where
     }
 }
 
-/// From an open session to the text to insert: sends the audio not yet sent, finalizes
-/// (R-9, AC-6), and cleans the transcript within the deadline (R-11 to R-14, R-20).
+/// From an open session to the text to insert: [`transcribe`], then [`clean`].
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_and_clean<L: LiveSession, C: CleanupProvider>(
-    mut live: L,
+    live: L,
     unsent: &[i16],
     cleanup: &C,
     settings: &Settings,
@@ -886,6 +1085,48 @@ async fn transcribe_and_clean<L: LiveSession, C: CleanupProvider>(
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
 ) -> Result<Text, NoText> {
+    let heard = transcribe(
+        live,
+        unsent,
+        settings,
+        events,
+        warm.as_mut(),
+        warming,
+        emit,
+        trace,
+    )
+    .await?;
+    clean(
+        heard, cleanup, settings, app, events, warm, warming, emit, trace,
+    )
+    .await
+}
+
+/// The final transcript, after the dictionary: what the router reads (spec 27, R-2) and what
+/// [`clean`] cleans.
+struct Heard {
+    /// The speech provider's transcript before the dictionary (spec 267, R-1).
+    heard: String,
+    substituted: crate::dictionary::Substituted,
+    used: Vec<String>,
+    words: usize,
+    language: Option<String>,
+    speech_via: Option<String>,
+}
+
+/// Sends the audio not yet sent, finalizes (R-9, AC-6), and applies the dictionary (spec 93,
+/// R-1). Nothing heard ends here (R-14).
+#[allow(clippy::too_many_arguments)]
+async fn transcribe<L: LiveSession>(
+    mut live: L,
+    unsent: &[i16],
+    settings: &Settings,
+    events: &mut mpsc::Receiver<Event>,
+    mut warm: Pin<&mut impl Future<Output = ()>>,
+    warming: &mut bool,
+    emit: &impl Fn(Status),
+    trace: &mut DictationTrace,
+) -> Result<Heard, NoText> {
     if !unsent.is_empty() {
         live.send_audio(unsent).await.map_err(NoText::Speech)?;
     }
@@ -920,14 +1161,46 @@ async fn transcribe_and_clean<L: LiveSession, C: CleanupProvider>(
         .collect();
     let words = raw.split_whitespace().count();
     trace.words(words);
-    // Issue 219: the app in front shapes the text after the model too.
-    let style = AppStyle::for_app(app);
     // R-14.
     if words == 0 {
         trace.end(Outcome::NothingHeard);
         emit(Status::NothingHeard);
         return Err(NoText::NothingHeard);
     }
+    Ok(Heard {
+        heard,
+        used,
+        words,
+        language,
+        speech_via,
+        substituted,
+    })
+}
+
+/// Cleans the transcript within the deadline (R-11 to R-13, R-20).
+#[allow(clippy::too_many_arguments)]
+async fn clean<C: CleanupProvider>(
+    heard: Heard,
+    cleanup: &C,
+    settings: &Settings,
+    app: Option<&str>,
+    events: &mut mpsc::Receiver<Event>,
+    warm: Pin<&mut impl Future<Output = ()>>,
+    warming: &mut bool,
+    emit: &impl Fn(Status),
+    trace: &mut DictationTrace,
+) -> Result<Text, NoText> {
+    let Heard {
+        heard,
+        substituted,
+        used,
+        words,
+        language,
+        speech_via,
+    } = heard;
+    let raw = substituted.text.as_str();
+    // Issue 219: the app in front shapes the text after the model too.
+    let style = AppStyle::for_app(app);
     if words < settings.short_words {
         // R-13: no cleanup for short dictations.
         let text = style.finish(&format_short(raw));
@@ -1036,6 +1309,138 @@ async fn wait<T>(
             },
         }
     }
+}
+
+/// Spec 151, R-1: reads the selection on tokio's blocking pool and hands the probe back;
+/// nothing stays running after the read (R-32).
+fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<Probe> {
+    tokio::task::spawn_blocking(move || selection.probe())
+}
+
+/// One voice edit, from the selection to the replaced text (spec 151, R-10 to R-27). The
+/// clipboard kept by a copy fallback is put back on every path that does not paste (R-20).
+#[allow(clippy::too_many_arguments)]
+async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
+    job: FailedEdit,
+    editor: &C,
+    inserter: &mut I,
+    edits: &Edits,
+    failed_edit: &mut Option<FailedEdit>,
+    events: &mut mpsc::Receiver<Event>,
+    emit: &impl Fn(Status),
+    trace: &mut DictationTrace,
+) -> Flow {
+    let words = match edit::length(&job.selection, &edits.config) {
+        Length::Fits(words) => words,
+        // R-10: never sent.
+        Length::TooLong(_) => {
+            inserter.restore_clipboard();
+            emit(Status::SelectionTooLong {
+                limit: edits.config.max_words,
+            });
+            return Flow::Ended;
+        }
+    };
+    emit(Status::Editing);
+    trace.cleanup_started();
+    let mut answer = String::new();
+    let outcome = {
+        let mut on_text = |piece: &str| {
+            if !piece.is_empty() && answer.is_empty() {
+                trace.first_token();
+            }
+            answer.push_str(piece);
+        };
+        // R-24: a deadline that grows with the selection.
+        let request = pin!(timeout(
+            edit::deadline(words, &edits.config),
+            editor.edit(
+                &job.instruction,
+                &job.selection,
+                job.app.as_deref(),
+                &mut on_text
+            ),
+        ));
+        let mut warm = pin!(std::future::ready(()));
+        let mut warming = false;
+        wait(request, events, warm.as_mut(), &mut warming, emit).await
+    };
+    let mut fail = |message: String, job: FailedEdit| {
+        trace.fail("edit");
+        *failed_edit = Some(job);
+        emit(Status::Failed {
+            message,
+            retry: true,
+        });
+    };
+    let text = match outcome {
+        Waited::Done(Ok(Ok(()))) => match edit::fit(&answer, &job.selection) {
+            Answer::Text(text) => text,
+            Answer::NotAnEdit => {
+                inserter.restore_clipboard();
+                emit(Status::NotAnEdit);
+                return Flow::Ended;
+            }
+            Answer::Empty => {
+                inserter.restore_clipboard();
+                fail("Edit: the model gave no text".to_owned(), job);
+                return Flow::Ended;
+            }
+        },
+        // R-24.
+        Waited::Done(Err(_)) => {
+            inserter.restore_clipboard();
+            fail("Edit took too long".to_owned(), job);
+            return Flow::Ended;
+        }
+        // R-25: the selection stays as it is; the message names the provider.
+        Waited::Done(Ok(Err(error))) => {
+            inserter.restore_clipboard();
+            fail(format!("Edit: {error}"), job);
+            return Flow::Ended;
+        }
+        // R-23.
+        Waited::Cancelled => {
+            inserter.restore_clipboard();
+            emit(Status::Cancelled);
+            return Flow::Ended;
+        }
+        Waited::Closed => {
+            inserter.restore_clipboard();
+            return Flow::Closed;
+        }
+    };
+    let via = editor.fallback_used();
+    if let Some(via) = &via {
+        trace.cleanup_via(&via.provider, &via.model);
+    }
+    trace.ready(false);
+    // R-18, R-19: paste only where the selection still is.
+    match edits.selection.still_focused(&job.probe) {
+        Focus::Same | Focus::CannotTell => {}
+        Focus::Moved | Focus::ReadOnly => {
+            inserter.restore_clipboard();
+            trace.end(Outcome::Copied);
+            emit(Status::Edited { text });
+            return Flow::Ended;
+        }
+    }
+    emit(Status::Pasting);
+    // R-17, R-21: one paste, so one ⌘Z undoes it; the paste puts the clipboard back (R-20).
+    if let Err(error) = inserter.paste(&text).await {
+        trace.fail("paste");
+        emit(Status::Failed {
+            message: format!("Paste: {error}"),
+            retry: false,
+        });
+        return Flow::Ended;
+    }
+    trace.inserted();
+    trace.end(Outcome::Pasted);
+    emit(Status::Replaced {
+        via: via.map(|v| v.name),
+    });
+    Flow::Ended
 }
 
 /// R-13: a short transcript with its first letter capitalised and a full stop added when it

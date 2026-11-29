@@ -80,6 +80,7 @@ pub fn nudge_card(
             detail: format!("{}–{}", hhmm(m.start, zone), hhmm(m.end, zone)),
             action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
             link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
+            copy: None,
         });
     }
     let task_id: TaskId = id.strip_prefix("task:")?.parse().ok()?;
@@ -92,6 +93,7 @@ pub fn nudge_card(
         detail: format!("Due at {} · in {} min", hhmm(due, zone), minutes(due)),
         action: "Open Today".to_owned(),
         link: Some(TODAY_LINK.to_owned()),
+        copy: None,
     })
 }
 

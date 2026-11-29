@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use hyperme_core::config::{Config, ConfigError};
 use hyperme_core::config_file::ConfigFile;
 use hyperme_core::dictation::{
-    DictionaryUpdates, Engine, Event, Parts, Providers, Settings, Status,
+    DictionaryUpdates, Edits, Engine, Event, Parts, Providers, Settings, Status,
 };
 use hyperme_core::dictionary::Dictionary;
 use hyperme_core::fallback::FallbackStreak;
@@ -76,6 +76,9 @@ struct Shared {
     card: Option<pill::Card>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
+    /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
+    /// R-18, R-19).
+    edited: Option<String>,
     /// The preferred microphones, which Settings changes for the next dictation (#221).
     microphones: Preference,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
@@ -218,6 +221,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         dictionary: None,
         card: None,
         fallback_notice: None,
+        edited: None,
         microphones: Preference::default(),
         mute: MuteSettings::new(true),
     }));
@@ -330,6 +334,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         ..Settings::from_config(&config)
     };
     let mut engine = Engine::new(parts, settings, status_tx);
+    // Spec 151, R-33: voice edits only while the 0.2 preview switch is on.
+    engine.edits(Edits::from_config(
+        &config,
+        Arc::new(hyperme_platform::selection::MacSelection),
+    ));
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
     engine.tell_pasted(pasted_tx);
@@ -576,8 +585,13 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                         events::DictationPasted(ms).emit_to(&app, crate::walkthrough::WALKTHROUGH);
                 }
             }
+            Status::Edited { ref text } => lock(&app).edited = Some(text.clone()),
             Status::Idle => {
                 released = None;
+                let edited = lock(&app).edited.take();
+                if let Some(text) = edited {
+                    show_card(&app, pill::edited_card(&text), false);
+                }
                 // R-28: the notice waits until the "Pasted · via" pill has been read.
                 if let Some(card) = lock(&app).fallback_notice.take() {
                     let app = app.clone();
@@ -736,11 +750,19 @@ pub fn card_open_today(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_action(app: AppHandle) {
-    let link = match &lock(&app).card {
-        Some(pill::Card::Alert(alert)) => alert.link.clone(),
-        _ => None,
+    let (link, copy) = match &lock(&app).card {
+        Some(pill::Card::Alert(alert)) => (alert.link.clone(), alert.copy.clone()),
+        _ => (None, None),
     };
     settle(&app);
+    // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
+    if let Some(text) = copy {
+        use hyperme_platform::paste::Pasteboard;
+        if let Err(error) = MacPasteboard.write_text(&text) {
+            set_status(&app, &format!("Copy: {error}"));
+        }
+        return;
+    }
     match link.as_deref() {
         Some(crate::tasks::TODAY_LINK) => crate::home::open(&app, "today"),
         Some(url) if url.starts_with("https://") => {

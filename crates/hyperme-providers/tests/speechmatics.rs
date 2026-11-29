@@ -321,6 +321,18 @@ impl CleanupProvider for EchoCleanup {
     }
 }
 
+impl hyperme_core::traits::TextEditor for EchoCleanup {
+    async fn edit(
+        &self,
+        _instruction: &str,
+        _selection: &str,
+        _app: Option<&str>,
+        _on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        unreachable!("no edits in these tests")
+    }
+}
+
 struct Paste(Recorder);
 impl Inserter for Paste {
     async fn paste(&mut self, text: &str) -> Result<(), Error> {

@@ -107,7 +107,11 @@
         window.__mockInvokes.push({ cmd, args });
         const overrides = window.__mockOverrides || {};
         const f = cmd in overrides ? overrides[cmd] : fixtures[cmd];
-        return typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        const answer = typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
+        // A check that needs Privacy's provider rows sets `window.__mockDestinations` (spec 151,
+        // AC-16); every other page keeps the fixture's empty list.
+        if (cmd === 'settings_view' && window.__mockDestinations) answer.destinations = window.__mockDestinations;
+        return answer;
       },
     },
     event: { listen: async () => () => {}, emit: async () => {} },

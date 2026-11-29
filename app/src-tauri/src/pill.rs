@@ -90,6 +90,30 @@ pub fn change_for(status: &Status) -> Change {
             retry: true,
         }),
         Status::Idle => Change::Keep,
+        // Spec 151, R-22.
+        Status::Editing => show("working", "Editing…", None),
+        // R-21, R-26.
+        Status::Replaced { via: None } => show("done", "Replaced · ⌘Z to undo", Some(1500)),
+        Status::Replaced { via: Some(name) } => show(
+            "done",
+            &format!("Replaced · via {name} · ⌘Z to undo"),
+            Some(2000),
+        ),
+        // R-18, R-19: the runtime shows the card once the edit has ended.
+        Status::Edited { .. } => Change::Keep,
+        // R-4.
+        Status::SelectTextFirst => show("quiet", "Select text first", Some(2000)),
+        // R-16.
+        Status::NotAnEdit => show("quiet", "Not an edit", Some(2000)),
+        // R-10.
+        Status::SelectionTooLong { limit } => show(
+            "quiet",
+            &format!(
+                "Selection too long to edit (limit {} words)",
+                thousands(*limit)
+            ),
+            Some(3000),
+        ),
     }
 }
 
@@ -114,7 +138,10 @@ pub const LOCKED_WIDTH: f64 = 140.0;
 /// "Speech: speechmatics: the connection dropped: ..." becomes "Connection lost" for the pill;
 /// the full message stays in the menu's status line.
 fn short(message: &str) -> &'static str {
-    if message.contains("rejected") {
+    // Spec 151, R-24.
+    if message == "Edit took too long" {
+        "Edit took too long"
+    } else if message.contains("rejected") {
         "Key rejected"
     } else {
         "Connection lost"
@@ -304,6 +331,33 @@ pub struct AlertView {
     pub action: String,
     /// A `hyperme://settings/...` link the main button opens, when there is one.
     pub link: Option<String>,
+    /// Text the main button copies instead, for an edit that could not be pasted (spec 151,
+    /// R-18, R-19).
+    pub copy: Option<String>,
+}
+
+/// Spec 151, R-18, R-19: the edited text, when focus moved or the text is read-only, with Copy.
+pub fn edited_card(text: &str) -> Card {
+    Card::Alert(AlertView {
+        title: "Edited text".to_owned(),
+        detail: text.trim().to_owned(),
+        action: "Copy".to_owned(),
+        link: None,
+        copy: Some(text.to_owned()),
+    })
+}
+
+/// "2,000": a word count as the pill writes it.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A card the pill grows into: the morning card or an alert.
@@ -378,6 +432,7 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
         ),
         action: "Open".to_owned(),
         link: Some(format!("hyperme://settings/providers/{}", role.section())),
+        copy: None,
     })
 }
 
@@ -836,6 +891,62 @@ mod level_tests {
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.
+    /// Spec 151, R-4, R-10, R-16, R-21, R-22, R-24, R-26: the edit's states in the pill.
+    #[test]
+    fn voice_edit_states_have_their_words() {
+        use hyperme_core::dictation::Status;
+        let view = |s: Status| match super::change_for(&s) {
+            super::Change::Show(v) => v,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(view(Status::Editing).label, "Editing…");
+        let replaced = view(Status::Replaced { via: None });
+        assert_eq!(
+            (replaced.kind, replaced.label.as_str()),
+            ("done", "Replaced · ⌘Z to undo")
+        );
+        assert_eq!(
+            view(Status::Replaced {
+                via: Some("OpenAI".to_owned())
+            })
+            .label,
+            "Replaced · via OpenAI · ⌘Z to undo"
+        );
+        assert_eq!(view(Status::SelectTextFirst).label, "Select text first");
+        assert_eq!(view(Status::NotAnEdit).label, "Not an edit");
+        assert_eq!(
+            view(Status::SelectionTooLong { limit: 2000 }).label,
+            "Selection too long to edit (limit 2,000 words)"
+        );
+        let late = view(Status::Failed {
+            message: "Edit took too long".to_owned(),
+            retry: true,
+        });
+        assert_eq!(
+            (late.label.as_str(), late.retry),
+            ("Edit took too long · Retry", true)
+        );
+        // R-18: the card comes from the runtime once the edit ends.
+        assert_eq!(
+            super::change_for(&Status::Edited {
+                text: "x".to_owned()
+            }),
+            super::Change::Keep
+        );
+    }
+
+    /// Spec 151, R-18, R-19: the card holds the edited text and copies it.
+    #[test]
+    fn the_edited_card_copies_the_text() {
+        let super::Card::Alert(card) = super::edited_card("  Short.\n") else {
+            panic!("an alert");
+        };
+        assert_eq!(card.action, "Copy");
+        assert_eq!(card.detail, "Short.");
+        assert_eq!(card.copy.as_deref(), Some("  Short.\n"));
+        assert_eq!(card.link, None);
+    }
+
     #[test]
     fn an_alert_card_is_tagged_and_sized() {
         use super::{AlertView, Card};
@@ -844,6 +955,7 @@ mod level_tests {
             detail: "Couldn't reach your calendar twice today".into(),
             action: "Fix".into(),
             link: Some("hyperme://settings/connectors/google:personal".into()),
+            copy: None,
         });
         assert_eq!(
             alert.size(),

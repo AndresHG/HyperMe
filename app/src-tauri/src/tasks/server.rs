@@ -26,6 +26,7 @@ pub fn failed_alert(
             detail: format!("{job} failed twice today"),
             action: "Fix".to_owned(),
             link: None,
+            copy: None,
         };
     };
     let what = server
@@ -49,6 +50,7 @@ pub fn failed_alert(
         detail: format!("Couldn't reach your {} {what} twice today", connector.name),
         action: "Fix".to_owned(),
         link: Some(link),
+        copy: None,
     }
 }
 
@@ -303,6 +305,7 @@ pub fn needs_ok_alert(
         ),
         action: "Review".to_owned(),
         link: Some(hyperme_core::connector_settings::link_for(account)),
+        copy: None,
     }
 }
 

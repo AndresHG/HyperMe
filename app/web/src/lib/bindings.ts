@@ -366,6 +366,11 @@ export type AlertCard_Deserialize = {
 	action: string,
 	/**  A `hyperme://settings/...` link the main button opens, when there is one. */
 	link?: string | null,
+	/**
+	 *  Text the main button copies instead, for an edit that could not be pasted (spec 151,
+	 *  R-18, R-19).
+	 */
+	copy?: string | null,
 };
 
 /**
@@ -379,6 +384,11 @@ export type AlertCard_Serialize = {
 	action: string,
 	/**  A `hyperme://settings/...` link the main button opens, when there is one. */
 	link: string | null,
+	/**
+	 *  Text the main button copies instead, for an edit that could not be pasted (spec 151,
+	 *  R-18, R-19).
+	 */
+	copy: string | null,
 };
 
 /**  What the card shows (R-10). Its `Debug` leaves out the title and message (R-20). */

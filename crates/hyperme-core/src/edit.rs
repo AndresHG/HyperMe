@@ -116,3 +116,16 @@ fn unquote(text: &str) -> Option<&str> {
         (!inside.contains(open) && !inside.contains(close)).then_some(inside)
     })
 }
+
+/// Whether a command said with nothing selected reads as an edit: its first word is one of
+/// `verbs` ("make this shorter", "traduce esto"), folded as the dictionary folds. Interim, until
+/// spec 27's command path takes every command (spec 151 R-4; coordinator, 29 November 2026).
+pub fn reads_as_edit(command: &str, verbs: &[String]) -> bool {
+    command
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|w| !w.is_empty())
+        .is_some_and(|first| {
+            let first = crate::dictionary::key(first);
+            verbs.iter().any(|v| crate::dictionary::key(v) == first)
+        })
+}
