@@ -413,15 +413,92 @@ pub enum CardAnswer {
     Action,
     /// Later or Close.
     Dismiss,
+    /// ↵ on the answer card: copy the answer (spec 271, R-3).
+    CopyAnswer,
+    /// ⌘↵ on the answer card: paste it where the cursor is.
+    PasteAnswer,
+    /// ⌘O on the answer card: Home at Chat.
+    OpenChat,
 }
 
-/// A card the pill grows into: the morning card or an alert.
+/// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
+/// four lines of the answer as it streams, and "More in Chat" when it runs longer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "AnswerCard")]
+pub struct AnswerView {
+    /// The thread the answer is kept in, for "Open in Chat".
+    pub thread: i64,
+    pub title: String,
+    /// The answer so far, "Thinking…" before its first word, or empty on a failure.
+    pub text: String,
+    /// The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2).
+    pub more: bool,
+    /// The whole answer has arrived: copy and paste are on.
+    pub done: bool,
+    /// What failed (R-24): the card offers Retry and Paste as text.
+    pub failed: Option<String>,
+}
+
+/// Where an answer stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerState {
+    Thinking,
+    Streaming(String),
+    Done(String),
+    Failed(String),
+}
+
+/// About how many characters of callout text fit on one line of a 360 pt card.
+const ANSWER_LINE_CHARS: usize = 46;
+/// Lines of answer the card shows (R-2).
+const ANSWER_LINES: usize = 4;
+
+/// The lines `text` takes on the card, wrapping at word boundaries.
+fn answer_lines(text: &str) -> usize {
+    text.lines()
+        .map(|line| {
+            let mut lines = 1;
+            let mut used = 0;
+            for word in line.split_whitespace() {
+                let n = word.chars().count();
+                if used > 0 && used + 1 + n > ANSWER_LINE_CHARS {
+                    lines += 1;
+                    used = n;
+                } else {
+                    used += n + usize::from(used > 0);
+                }
+            }
+            lines
+        })
+        .sum()
+}
+
+/// The answer card for `question` in `thread`.
+pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
+    let (text, done, failed) = match state {
+        AnswerState::Thinking => ("Thinking…".to_owned(), false, None),
+        AnswerState::Streaming(text) => (text, false, None),
+        AnswerState::Done(text) => (text, true, None),
+        AnswerState::Failed(message) => (String::new(), false, Some(message)),
+    };
+    Card::Answer(AnswerView {
+        thread,
+        title: question.trim().to_owned(),
+        more: answer_lines(&text) > ANSWER_LINES,
+        text,
+        done,
+        failed,
+    })
+}
+
+/// A card the pill grows into: the morning card, an alert or an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[serde(rename = "PillCard")]
 pub enum Card {
     Morning(CardView),
     Alert(AlertView),
+    Answer(AnswerView),
 }
 
 /// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
@@ -431,14 +508,50 @@ pub fn card_keys_for(card: &Card, preview: bool) -> Vec<hyperme_platform::card_k
     if preview { card.keys() } else { Vec::new() }
 }
 
+/// Whether a card may show now: an update only over a card of its kind still on screen, and
+/// nothing over a dictation in progress except that dictation's own question card (spec 271,
+/// R-1, R-6).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn card_may_show(update: bool, same_on_screen: bool, busy: bool, question: bool) -> bool {
+    !(update && !same_on_screen) && !(busy && !question)
+}
+
+/// The engine's closing pill ("Answered", or a failure) is skipped while the question's own
+/// card is on screen: the card holds the answer or says what failed (spec 271, R-1, R-24).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn closing_pill_skipped(question_card_up: bool, status: &Status) -> bool {
+    question_card_up && matches!(status, Status::Answered | Status::Failed { .. })
+}
+
+/// An answer card shrinks back into the dot after 30 s without a key or the pointer over it
+/// (spec 271, R-4).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const ANSWER_LINGER_MS: u64 = 30_000;
+
 impl Card {
     /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
-    /// main action and Esc to close. macOS only, like the platform crate it names.
+    /// main action and Esc to close; the answer card also ⌘↵ to paste and ⌘O to open Chat
+    /// (spec 271, R-3). macOS only, like the platform crate it names.
     #[cfg(target_os = "macos")]
     pub fn keys(&self) -> Vec<hyperme_platform::card_keys::CardKey> {
         use hyperme_platform::card_keys::CardKey;
         match self {
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
+            Card::Answer(_) => vec![
+                CardKey::Return,
+                CardKey::CmdReturn,
+                CardKey::CmdO,
+                CardKey::Escape,
+            ],
+        }
+    }
+
+    /// How long the card stays unanswered before it goes back into the dot.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn linger_ms(&self) -> u64 {
+        match self {
+            Card::Answer(_) => ANSWER_LINGER_MS,
+            _ => CARD_LINGER_MS,
         }
     }
 
@@ -449,6 +562,9 @@ impl Card {
         use hyperme_platform::card_keys::CardKey;
         match (self, key) {
             (Card::Morning(_), CardKey::Return) => Some(CardAnswer::OpenToday),
+            (Card::Answer(_), CardKey::Return) => Some(CardAnswer::CopyAnswer),
+            (Card::Answer(_), CardKey::CmdReturn) => Some(CardAnswer::PasteAnswer),
+            (Card::Answer(_), CardKey::CmdO) => Some(CardAnswer::OpenChat),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
             (_, CardKey::Escape) => Some(CardAnswer::Dismiss),
@@ -471,6 +587,11 @@ impl Card {
             Card::Alert(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + CARD_LINE + CARD_KEYS,
+            ),
+            // One size while it streams, so the panel never jumps (R-2): four lines and "More".
+            Card::Answer(_) => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
             ),
         }
     }
@@ -1014,6 +1135,80 @@ mod level_tests {
             empty.text(),
             "Today · Friday 27\nNothing planned for today."
         );
+    }
+
+    /// Spec 271, AC-1 (R-1, R-24): the question's own card shows while its dictation is still
+    /// busy and is not replaced by the engine's closing pill; any other card waits, and the
+    /// pill still shows when no question card is up.
+    #[test]
+    fn the_question_card_shows_during_its_dictation_and_stays() {
+        use super::{card_may_show, closing_pill_skipped};
+        use hyperme_core::dictation::Status;
+        assert!(card_may_show(false, false, true, true));
+        assert!(!card_may_show(false, false, true, false));
+        assert!(card_may_show(true, true, true, true), "streaming updates");
+        assert!(
+            !card_may_show(true, false, false, true),
+            "no update over another card"
+        );
+        let failed = Status::Failed {
+            message: "groq unreachable".into(),
+            retry: false,
+        };
+        assert!(closing_pill_skipped(true, &Status::Answered));
+        assert!(closing_pill_skipped(true, &failed));
+        assert!(!closing_pill_skipped(false, &Status::Answered));
+        assert!(!closing_pill_skipped(true, &Status::Idle));
+    }
+
+    /// Spec 271, AC-2 (R-1, R-2): the answer card has one size while it streams, room for four
+    /// lines and the "More in Chat" line; a long answer says there is more, a short one does
+    /// not; a failure says what failed and offers Retry (R-24).
+    #[test]
+    fn the_answer_card_holds_four_lines() {
+        use super::{AnswerState, answer_card};
+        let thinking = answer_card(7, "What is the capital of Peru?", AnswerState::Thinking);
+        let short = answer_card(
+            7,
+            "What is the capital of Peru?",
+            AnswerState::Done("Lima.".into()),
+        );
+        let twelve: String = (1..=12).map(|n| format!("Line {n}\n")).collect();
+        let long = answer_card(7, "List twelve things", AnswerState::Done(twelve));
+        let wrapped = answer_card(7, "Explain", AnswerState::Streaming("word ".repeat(80)));
+        let height = 2.0 * CARD_PAD + CARD_TITLE + 5.0 * CARD_LINE + CARD_KEYS;
+        for card in [&thinking, &short, &long, &wrapped] {
+            assert_eq!(card.size(), (CARD_WIDTH, height));
+        }
+        let super::Card::Answer(view) = &thinking else {
+            panic!()
+        };
+        assert_eq!(
+            (view.title.as_str(), view.text.as_str(), view.more),
+            ("What is the capital of Peru?", "Thinking…", false)
+        );
+        let super::Card::Answer(view) = &short else {
+            panic!()
+        };
+        assert!(!view.more && view.done);
+        let super::Card::Answer(view) = &long else {
+            panic!()
+        };
+        assert!(view.more);
+        let super::Card::Answer(view) = &wrapped else {
+            panic!()
+        };
+        assert!(view.more, "80 words wrap past four lines");
+        let failed = answer_card(
+            7,
+            "Will it rain?",
+            AnswerState::Failed("Took too long".into()),
+        );
+        let super::Card::Answer(view) = &failed else {
+            panic!()
+        };
+        assert_eq!(view.failed.as_deref(), Some("Took too long"));
+        assert_eq!(view.thread, 7);
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.

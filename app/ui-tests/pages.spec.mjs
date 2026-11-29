@@ -387,6 +387,39 @@ test('pill-card-keys', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 271, AC-1 and AC-2 (page half): the answer card shows its question and up to four lines,
+// "More in Chat ⌘O" when the answer runs longer, and the keys as buttons; Copy and Paste wait
+// for the whole answer; a failure offers Retry and Paste as text.
+test('pill-answer-card', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  const twelve = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer`).join('\n');
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: twelve, more: true, done: true, failed: null, ...over });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const answer = page.locator('#card .answer');
+  await expect(page.locator('#card h1')).toHaveText('What do I need for the trip?');
+  const lines = await answer.evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBe(4);
+  await expect(page.locator('#card .more')).toHaveText('More in Chat ⌘O');
+  await expect(page).toHaveScreenshot('pill-answer-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button', { hasText: 'Copy' }).click();
+  await page.locator('#card button', { hasText: 'Paste' }).click();
+  await page.locator('#card .more').click();
+  const calls = await page.evaluate(() => window.__mockCalls);
+  for (const cmd of ['answer_copy', 'answer_paste', 'answer_open']) expect(calls).toContain(cmd);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Thinking…', more: false, done: false }));
+  await expect(page.locator('#card .more')).toHaveCount(0);
+  await expect(page.locator('#card button', { hasText: 'Copy' })).toBeDisabled();
+
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: '', more: false, done: false, failed: 'Took too long' }));
+  await expect(page.locator('#card .answer')).toHaveText('Took too long');
+  await page.locator('#card button', { hasText: 'Retry' }).click();
+  await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {

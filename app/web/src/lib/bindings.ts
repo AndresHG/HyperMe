@@ -107,6 +107,18 @@ export const commands = {
 	insights: (page: number, options?: InvokeOptions) => __TAURI_INVOKE<InsightsView_Serialize>("insights", { page }, options),
 	/**  **Reset stats** (R-3): deletes every count on the page. History and chats stay. */
 	insightsReset: (options?: InvokeOptions) => __TAURI_INVOKE<null>("insights_reset", undefined, options),
+	/**  ↵ on the answer card: copies the whole answer and closes the card (R-3). */
+	answerCopy: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_copy", undefined, options),
+	/**
+	 *  ⌘↵ on the answer card: pastes the answer where the cursor is (the card never took focus, so
+	 *  the app in front is the one dictated into) and closes the card (R-3). On a failure card it
+	 *  is Paste as text: the question's own words (R-24).
+	 */
+	answerPaste: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_paste", undefined, options),
+	/**  ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3). */
+	answerOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("answer_open", undefined, options),
+	/**  Retry on a failure card (R-24): the same question again, in the same thread. */
+	answerRetry: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_retry", undefined, options),
 	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
 	 *  exist is lost, and the bead is sent at launch (26 November 2026, the bead showed the hidden
@@ -425,6 +437,48 @@ export type AlertCard_Serialize = {
 	 *  R-18, R-19).
 	 */
 	copy: string | null,
+};
+
+/**
+ *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
+ *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ */
+export type AnswerCard = AnswerCard_Serialize | AnswerCard_Deserialize;
+
+/**
+ *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
+ *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ */
+export type AnswerCard_Deserialize = {
+	/**  The thread the answer is kept in, for "Open in Chat". */
+	thread: number,
+	title: string,
+	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
+	text: string,
+	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
+	more: boolean,
+	/**  The whole answer has arrived: copy and paste are on. */
+	done: boolean,
+	/**  What failed (R-24): the card offers Retry and Paste as text. */
+	failed?: string | null,
+};
+
+/**
+ *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
+ *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ */
+export type AnswerCard_Serialize = {
+	/**  The thread the answer is kept in, for "Open in Chat". */
+	thread: number,
+	title: string,
+	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
+	text: string,
+	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
+	more: boolean,
+	/**  The whole answer has arrived: copy and paste are on. */
+	done: boolean,
+	/**  What failed (R-24): the card offers Retry and Paste as text. */
+	failed: string | null,
 };
 
 /**  One of the top apps, by words over the last 30 days. */
@@ -1404,22 +1458,26 @@ export type Permissions_Serialize = {
 /**  A state of the pill. */
 export type Pill = Pill_Serialize | Pill_Deserialize;
 
-/**  A card the pill grows into: the morning card or an alert. */
+/**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard = PillCard_Serialize | PillCard_Deserialize;
 
-/**  A card the pill grows into: the morning card or an alert. */
+/**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Deserialize = {
 	kind: "morning",
 } & MorningCard_Deserialize | {
 	kind: "alert",
-} & AlertCard_Deserialize;
+} & AlertCard_Deserialize | {
+	kind: "answer",
+} & AnswerCard_Deserialize;
 
-/**  A card the pill grows into: the morning card or an alert. */
+/**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Serialize = {
 	kind: "morning",
 } & MorningCard_Serialize | {
 	kind: "alert",
-} & AlertCard_Serialize;
+} & AlertCard_Serialize | {
+	kind: "answer",
+} & AnswerCard_Serialize;
 
 /**  The pill has shrunk away. */
 export type PillHidden = null;
