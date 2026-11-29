@@ -16,10 +16,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSData, NSPoint, NSString};
 
-use super::{Item, Keystrokes, Pasteboard};
+use super::{Item, Keystrokes, PLAIN_TEXT, Pasteboard};
 
-/// The value of `NSPasteboardTypeString`.
-const PLAIN_TEXT: &str = "public.utf8-plain-text";
 /// Types that ask clipboard managers not to record our temporary write (nspasteboard.org).
 const MARKERS: &[&str] = &[
     "org.nspasteboard.TransientType",
@@ -27,6 +25,8 @@ const MARKERS: &[&str] = &[
 ];
 /// `kVK_ANSI_V`.
 const KEY_V: u16 = 0x09;
+/// `kVK_ANSI_C` (`HIToolbox/Events.h`).
+const KEY_C: u16 = 0x08;
 
 fn device_error(what: impl std::fmt::Display) -> Error {
     Error {
@@ -117,17 +117,28 @@ impl Pasteboard for MacPasteboard {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CmdV;
 
+/// Posts Cmd and `key`, down then up, with only the Command flag set, so a modifier still held
+/// (the fn hotkey) is not merged into it.
+fn command_key(key: u16) -> Result<(), Error> {
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+        .map_err(|()| device_error("could not create a keyboard event source"))?;
+    for down in [true, false] {
+        let event = CGEvent::new_keyboard_event(source.clone(), key, down)
+            .map_err(|()| device_error("could not create the keystroke"))?;
+        event.set_flags(CGEventFlags::CGEventFlagCommand);
+        event.post(CGEventTapLocation::HID);
+    }
+    Ok(())
+}
+
 impl Keystrokes for CmdV {
     fn paste_shortcut(&self) -> Result<(), Error> {
-        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
-            .map_err(|()| device_error("could not create a keyboard event source"))?;
-        for down in [true, false] {
-            let event = CGEvent::new_keyboard_event(source.clone(), KEY_V, down)
-                .map_err(|()| device_error("could not create the paste keystroke"))?;
-            event.set_flags(CGEventFlags::CGEventFlagCommand);
-            event.post(CGEventTapLocation::HID);
-        }
-        Ok(())
+        command_key(KEY_V)
+    }
+
+    /// Spec 151, R-7: Cmd+C, for an app that does not say what is selected.
+    fn copy_shortcut(&self) -> Result<(), Error> {
+        command_key(KEY_C)
     }
 }
 

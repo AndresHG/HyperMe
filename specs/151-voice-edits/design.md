@@ -81,6 +81,16 @@ pub trait TextEditor {
 }
 ```
 
+Amended 29 November 2026 (slice 2): the ⌘C fallback is not on `Selection` but on the inserter,
+which already owns the clipboard and its save-and-restore: `Inserter::copy_selection(wait)` and
+`Inserter::restore_clipboard()`, both default methods so existing fakes need no change. The
+clipboard saved before ⌘C is kept as the inserter's pending restore, so the edit's paste puts it
+back exactly as a dictation's paste does (there is no separate `paste_restoring`). `Selection`
+keeps `probe` and `still_focused`; `Probe::Unknown` carries the frontmost pid for `CannotTell`.
+The Accessibility reads live in `hyperme-platform/src/ax.rs`, shared with the field watcher, and
+the messaging timeout is set on the frontmost app's element, never on the system-wide one (that
+would change it for every AX call HyperMe makes).
+
 `TextEditor` is its own trait rather than a new method on `CleanupProvider`, so the cleanup
 trait and its fakes stay as they are, and a later separate edit model (a non-goal today) would
 only be another implementor. `CannotTell` (the copy path, where there is no element to compare)

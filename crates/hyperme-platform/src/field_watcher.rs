@@ -14,6 +14,8 @@ use core_foundation::string::{CFString, CFStringRef};
 use hyperme_core::field_watch::{End, Field, FieldWatch};
 use hyperme_core::traits::FieldWatcher;
 
+use crate::ax::{Owned, attribute, is_secure, secure_input, selected_range, string_attribute};
+
 #[allow(unsafe_code)]
 mod ffi {
     use std::ffi::c_void;
@@ -25,26 +27,8 @@ mod ffi {
     pub type Observer = *const c_void;
     pub type Callback = unsafe extern "C" fn(Observer, Element, CFStringRef, *mut c_void);
 
-    /// `kAXValueCFRangeType`.
-    pub const VALUE_CF_RANGE: u32 = 4;
-
-    #[repr(C)]
-    #[derive(Default)]
-    pub struct CFRange {
-        pub location: isize,
-        pub length: isize,
-    }
-
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
-        pub fn AXUIElementCreateSystemWide() -> Element;
-        pub fn AXUIElementCreateApplication(pid: i32) -> Element;
-        pub fn AXUIElementCopyAttributeValue(
-            element: Element,
-            attribute: CFStringRef,
-            value: *mut *const c_void,
-        ) -> i32;
-        pub fn AXUIElementGetPid(element: Element, pid: *mut i32) -> i32;
         pub fn AXObserverCreate(pid: i32, callback: Callback, observer: *mut Observer) -> i32;
         pub fn AXObserverAddNotification(
             observer: Observer,
@@ -58,21 +42,9 @@ mod ffi {
             notification: CFStringRef,
         ) -> i32;
         pub fn AXObserverGetRunLoopSource(observer: Observer) -> CFRunLoopSourceRef;
-        pub fn AXValueGetValue(value: *const c_void, kind: u32, out: *mut c_void) -> u8;
     }
 
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        pub fn CFRelease(object: *const c_void);
-        pub fn CFGetTypeID(object: *const c_void) -> usize;
-        pub fn CFStringGetTypeID() -> usize;
-    }
-
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        /// True while any process has secure input on.
-        pub safe fn IsSecureEventInputEnabled() -> u8;
-    }
+    pub use crate::ax::ffi::*;
 }
 
 /// How long to wait for the paste to land in the field, and how often to look.
@@ -154,65 +126,9 @@ impl FieldWatcher for MacFieldWatcher {
     }
 }
 
-fn secure_input() -> bool {
-    ffi::IsSecureEventInputEnabled() != 0
-}
-
-/// An accessibility object this code owns, released once.
-struct Owned(*const c_void);
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: created or copied here with a +1 count, released exactly once.
-            #[allow(unsafe_code)]
-            unsafe {
-                ffi::CFRelease(self.0)
-            };
-        }
-    }
-}
-
-/// Copies one attribute of `element`, or `None`.
-fn attribute(element: ffi::Element, name: &'static str) -> Option<Owned> {
-    let name = CFString::from_static_string(name);
-    let mut value: *const c_void = std::ptr::null();
-    // SAFETY: the element is valid for the call; a returned value is owned by the caller.
-    #[allow(unsafe_code)]
-    let error = unsafe {
-        ffi::AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef(), &mut value)
-    };
-    (error == 0 && !value.is_null()).then_some(Owned(value))
-}
-
-/// An attribute that is a string.
-fn string_attribute(element: ffi::Element, name: &'static str) -> Option<String> {
-    let value = attribute(element, name)?;
-    // SAFETY: the value is a live CF object; it is wrapped with a retain so `value` still
-    // releases its own count.
-    #[allow(unsafe_code)]
-    unsafe {
-        if ffi::CFGetTypeID(value.0) != ffi::CFStringGetTypeID() {
-            return None;
-        }
-        Some(CFString::wrap_under_get_rule(value.0 as CFStringRef).to_string())
-    }
-}
-
 /// The insertion point, in UTF-16 units.
 fn caret(element: ffi::Element) -> Option<usize> {
-    let value = attribute(element, "AXSelectedTextRange")?;
-    let mut range = ffi::CFRange::default();
-    // SAFETY: AXValueGetValue checks the value's kind and writes a CFRange.
-    #[allow(unsafe_code)]
-    let ok = unsafe {
-        ffi::AXValueGetValue(
-            value.0,
-            ffi::VALUE_CF_RANGE,
-            (&raw mut range).cast::<c_void>(),
-        )
-    };
-    (ok != 0 && range.location >= 0).then(|| (range.location + range.length) as usize)
+    selected_range(element).map(|(location, length)| location + length)
 }
 
 /// The text of the field, or `None` while secure input is on (R-20).
@@ -221,13 +137,6 @@ fn read(element: ffi::Element) -> Option<String> {
         return None;
     }
     string_attribute(element, "AXValue")
-}
-
-/// Whether the element is a secure text field (R-20).
-fn is_secure(element: ffi::Element) -> bool {
-    let secure = Some("AXSecureTextField");
-    string_attribute(element, "AXRole").as_deref() == secure
-        || string_attribute(element, "AXSubrole").as_deref() == secure
 }
 
 /// Records what the observer saw; runs on the watch thread, inside its run loop.
