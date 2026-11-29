@@ -7,6 +7,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
+use hyperme_core::commands::questions::Asked;
 use hyperme_core::dictation::{Event, Status};
 use hyperme_core::traits::{ErrorKind, Focus, Probe};
 
@@ -833,4 +834,235 @@ async fn ac15_the_timing_line_has_the_edit_fields() {
     assert_eq!((edit.read.as_str(), edit.words), ("ax", 8));
     assert!(line.first_ms.is_some());
     assert!(line.paste_ms >= line.total_ms);
+}
+
+fn with_questions(log: &Log, selection: FakeSelection, answer: Option<Asked>) -> FakeEdits {
+    FakeEdits {
+        questions: Some(FakeQuestions {
+            log: log.clone(),
+            answer,
+        }),
+        ..FakeEdits::on(selection)
+    }
+}
+
+/// Builds the edits for one case from its log.
+type EditsFor = fn(&Log) -> FakeEdits;
+
+fn nothing_selected(log: &Log, answer: Option<Asked>) -> FakeEdits {
+    with_questions(log, FakeSelection::with(log, Probe::Empty), answer)
+}
+
+fn position(log: &Log, entry: &str) -> Option<usize> {
+    log.entries().iter().position(|e| e.starts_with(entry))
+}
+
+/// Spec 27 AC-1 and AC-13 (R-13 "Read", R-18, R-28 as amended): "Hyper, what's on today?" goes
+/// to the question handler with the words, the history entry and the app; the pill names the
+/// route, then says "Answered"; nothing is pasted, and the entry is discarded only after the
+/// handler, which kept the question, returns.
+#[tokio::test(start_paused = true)]
+async fn a_question_goes_to_the_question_handler() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, Some(Asked::Answered)),
+    );
+    dictate(&h).await;
+    let seen = h.until(&Status::Answered).await;
+    assert!(seen.contains(&Status::Question), "{seen:?}");
+    h.settle().await;
+    assert!(
+        log.has(
+            "question: what's on today? | id Some(1) | selection None | app Some(\"TextEdit\")"
+        ),
+        "{:?}",
+        log.entries()
+    );
+    assert!(log.pasted().is_empty());
+    assert!(!log.entries().iter().any(|e| e.starts_with("clean: ")));
+    assert!(position(&log, "question: ") < position(&log, "history discard 1"));
+    assert!(position(&log, "history discard 1").is_some());
+}
+
+/// Spec 27 AC-3 (R-5, R-17): over a selection the app reports, a question takes it along as
+/// "this"; "make this shorter" over a selection is still an edit with a handler set, since no
+/// read row takes an edit instruction.
+#[tokio::test(start_paused = true)]
+async fn a_question_takes_the_selection_and_an_edit_stays_an_edit() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what does this mean?",
+        with_questions(
+            &log,
+            FakeSelection::text(&log, SELECTED),
+            Some(Asked::Answered),
+        ),
+    );
+    dictate(&h).await;
+    h.until(&Status::Answered).await;
+    assert!(
+        log.has(&format!(
+            "question: what does this mean? | id Some(1) | selection Some({SELECTED:?}) | app Some(\"TextEdit\")"
+        )),
+        "{:?}",
+        log.entries()
+    );
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, make this shorter",
+        with_questions(
+            &log,
+            FakeSelection::text(&log, SELECTED),
+            Some(Asked::Answered),
+        ),
+    );
+    dictate(&h).await;
+    h.until(&replaced()).await;
+    assert!(
+        position(&log, "question: ").is_none(),
+        "{:?}",
+        log.entries()
+    );
+    assert_eq!(log.pasted(), ["Edited."]);
+}
+
+/// Spec 27 AC-9 (R-21), spec 271 AC-12: a failure the handler did not keep stays in History
+/// with its audio and offers Retry, which pastes the words as text; nothing is lost.
+#[tokio::test(start_paused = true)]
+async fn a_failure_the_handler_did_not_keep_offers_retry_as_text() {
+    let log = Log::new();
+    let failed = Asked::Failed {
+        message: "groq: the key was rejected. Check it in Settings".to_owned(),
+        kept: false,
+    };
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, Some(failed)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "groq: the key was rejected. Check it in Settings".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(log.has("history failed 1"));
+    assert!(position(&log, "history discard 1").is_none());
+    assert!(log.pasted().is_empty());
+
+    h.send(Event::Retry(None)).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+}
+
+/// Spec 27 AC-13 (R-28 as amended): a failure or a cancel the handler kept in its thread is
+/// discarded from History, with no Retry on the pill.
+#[tokio::test(start_paused = true)]
+async fn what_the_handler_kept_is_discarded() {
+    let log = Log::new();
+    let failed = Asked::Failed {
+        message: "The answer stopped".to_owned(),
+        kept: true,
+    };
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, Some(failed)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "The answer stopped".to_owned(),
+        retry: false,
+    })
+    .await;
+    h.settle().await;
+    assert!(log.has("history discard 1"));
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, Some(Asked::Cancelled { kept: true })),
+    );
+    dictate(&h).await;
+    h.until(&Status::Cancelled).await;
+    h.settle().await;
+    assert!(log.has("history discard 1"));
+}
+
+/// Spec 27 AC-9 (R-19, R-20): Esc while a handler never answers cancels at once and keeps the
+/// entry; a handler that never answers and is left alone ends at the engine's backstop with
+/// "Took too long" and Retry.
+#[tokio::test(start_paused = true)]
+async fn a_hung_handler_ends_on_esc_or_at_the_backstop() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Question).await;
+    h.send(Event::Esc).await;
+    h.until(&Status::Cancelled).await;
+    h.settle().await;
+    assert!(log.has("history failed 1"));
+    assert!(position(&log, "history discard 1").is_none());
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, what's on today?",
+        nothing_selected(&log, None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Question).await;
+    let started = tokio::time::Instant::now();
+    h.until(&Status::Failed {
+        message: "Took too long".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(started.elapsed() >= hyperme_core::commands::questions::BACKSTOP);
+}
+
+/// Spec 151 AC-19 and spec 27 R-23: with the preview off, a handler given changes nothing (the
+/// 0.1 path pastes); with no handler, a question is pasted; a command that is not a question is
+/// pasted until the command path takes it.
+#[tokio::test(start_paused = true)]
+async fn questions_need_the_preview_and_a_handler() {
+    let preview_off = |log: &Log| FakeEdits {
+        preview: false,
+        ..nothing_selected(log, Some(Asked::Answered))
+    };
+    let cases: [(&str, EditsFor); 3] = [
+        ("Hyper, what's on today?", preview_off),
+        ("Hyper, what's on today?", |log| {
+            FakeEdits::on(FakeSelection::with(log, Probe::Empty))
+        }),
+        ("Hyper, remind me to call the dentist", |log| {
+            nothing_selected(log, Some(Asked::Answered))
+        }),
+    ];
+    for (said, edits) in cases {
+        let log = Log::new();
+        let mut h = engine(&log, said, edits(&log));
+        dictate(&h).await;
+        h.until(&Status::Done {
+            raw: false,
+            via: None,
+        })
+        .await;
+        assert_eq!(log.pasted(), ["Cleaned dictation."], "{said}");
+        assert!(position(&log, "question: ").is_none(), "{said}");
+    }
 }

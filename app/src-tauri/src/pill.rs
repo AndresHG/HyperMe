@@ -105,6 +105,10 @@ pub fn change_for(status: &Status) -> Change {
         Status::SelectTextFirst => show("quiet", "Select text first", Some(2000)),
         // R-16.
         Status::NotAnEdit => show("quiet", "Not an edit", Some(2000)),
+        // Spec 27, R-18: the route first, while the question handler answers.
+        Status::Question => show("working", "Question", None),
+        // Spec 271: the handler's card holds the answer; the pill only closes.
+        Status::Answered => show("done", "Answered", Some(600)),
         // R-10.
         Status::SelectionTooLong { limit } => show(
             "quiet",
@@ -959,6 +963,8 @@ mod level_tests {
         );
         assert_eq!(view(Status::SelectTextFirst).label, "Select text first");
         assert_eq!(view(Status::NotAnEdit).label, "Not an edit");
+        assert_eq!(view(Status::Question).label, "Question");
+        assert_eq!(view(Status::Answered).label, "Answered");
         assert_eq!(
             view(Status::SelectionTooLong { limit: 2000 }).label,
             "Selection too long to edit (limit 2,000 words)"
