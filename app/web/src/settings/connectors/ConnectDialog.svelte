@@ -2,7 +2,9 @@
   // Connect a preset (V0.1 redesign): a two-step dialog, the main button always bottom right.
   // Step 1 is the user's own OAuth client; step 2 the account's label and what Hyper may use. The
   // label is a choice, so it can never look filled in (#216). Sign in again keeps the label.
+  import { onMount } from 'svelte';
   import { commands, type SignInResult } from '../../lib/ipc';
+  import { v0_2 } from '../../lib/preview';
   import { noMark, testing, useSettings, type Mark } from '../state.svelte';
 
   let {
@@ -39,6 +41,12 @@
   let inTesting = $state(false);
   let done = $state<SignInResult | null>(null);
   let otherField = $state<HTMLInputElement>();
+
+  // The "Hyper, …" example is a 0.2 command: shown only with the 0.2 preview on.
+  let preview = $state(false);
+  onMount(() => {
+    v0_2().then((on) => (preview = on));
+  });
 
   const word = $derived(choice === 'other' ? other.trim() : (choice ?? ''));
 
@@ -154,7 +162,7 @@
               bind:value={other}
               bind:this={otherField}
             />
-            <small class="say">{word ? `You’ll say it: “Hyper, what’s on my ${word} calendar?”` : ''}</small>
+            <small class="say">{preview && word ? `You’ll say it: “Hyper, what’s on my ${word} calendar?”` : ''}</small>
           </fieldset>
           <fieldset class="choice">
             <legend>What can Hyper use?</legend>

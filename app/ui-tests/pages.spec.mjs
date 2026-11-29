@@ -122,6 +122,37 @@ test('settings-preview-switch', async ({ page }) => {
   ]);
 });
 
+// AC-8: the connect dialog's "Hyper, what's on my … calendar?" example is a 0.2 command, so it
+// shows only with the switch on.
+for (const on of [false, true]) {
+  test(`connect-dialog-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((on) => {
+      window.__mockOverrides = {
+        preview_v0_2: on,
+        connectors_view: {
+          rows: [], setup: [], pages: [], privacy: null,
+          choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
+          sheets: [{
+            connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [],
+            features: [{ id: 'calendar', label: 'Calendar', on_by_default: true }],
+          }],
+        },
+      };
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('connectors'));
+    await page.getByRole('button', { name: '+ Add connector' }).click();
+    await page.getByRole('button', { name: 'Set up' }).click();
+    const dialog = page.locator('#connectors-oauth');
+    await expect(dialog).toContainText('Step 2 of 2');
+    await dialog.getByLabel('Personal').check();
+    const say = dialog.locator('.say');
+    if (on) await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
+    else await expect(say).toHaveText('');
+    if (!on) await expect(dialog).not.toContainText('Hyper,');
+  });
+}
+
 // Spec 267, AC-10 (R-4, R-6): Correct opens the whole text selected; Esc cancels; ⌘↵ saves, and
 // the first save asks once, in a modal, before anything is kept; the row then shows its mark.
 test('history-correct', async ({ page }) => {

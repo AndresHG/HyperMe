@@ -773,7 +773,46 @@ fn the_connectors_share_the_schedulers_store() {
         commands,
         store: store.clone(),
         rules: DayRules::default(),
+        on: true,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
+}
+
+/// AC-3: the scheduler runs only with the 0.2 preview on; a config that fails to load counts
+/// as off.
+#[test]
+fn the_scheduler_runs_only_with_the_preview_on() {
+    let mut config = hyperme_core::config::Config::default();
+    assert!(!should_run_scheduler(Some(&config)));
+    assert!(!should_run_scheduler(None));
+    config.preview.v0_2 = true;
+    assert!(should_run_scheduler(Some(&config)));
+}
+
+/// AC-7: with the preview off, the store stays shared with the connectors but every daily-task
+/// path (Home's Today, add and act, the connector review and its pull into tasks) refuses.
+#[test]
+fn daily_tasks_refuse_with_the_preview_off() {
+    use tauri::Manager;
+    for on in [false, true] {
+        let app = tauri::test::mock_app();
+        let store = store(if on { "preview_on" } else { "preview_off" });
+        let (commands, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.manage(Tasks {
+            commands,
+            store: store.clone(),
+            rules: DayRules::default(),
+            on,
+        });
+        assert!(shared_store(app.handle()).is_some());
+        assert_eq!(daily_tasks_on(app.handle()), on);
+        match tasks_on(app.handle()) {
+            Ok(_) => assert!(on),
+            Err(e) => {
+                assert!(!on);
+                assert_eq!(e, "daily tasks are off");
+            }
+        }
+    }
 }

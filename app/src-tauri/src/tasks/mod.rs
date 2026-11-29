@@ -39,6 +39,34 @@ pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
     store: Arc<SqliteTaskStore>,
     rules: DayRules,
+    /// The 0.2 preview switch as it was at start-up (it applies after a restart).
+    on: bool,
+}
+
+/// Whether the scheduler and the daily tasks run: only with the 0.2 preview on, and a config
+/// that does not load counts as off (AC-3).
+pub(crate) fn should_run_scheduler(config: Option<&hyperme_core::config::Config>) -> bool {
+    hyperme_core::preview::v0_2_or_off(config)
+}
+
+/// The managed daily-task state, or why there is none: the store could not open, or the 0.2
+/// preview is off. Every daily-task path (Home's Today, the connector review) asks this.
+fn tasks_on<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<tauri::State<'_, Tasks>, String> {
+    use tauri::Manager;
+    let tasks = app
+        .try_state::<Tasks>()
+        .ok_or("Daily tasks are off: the task store could not open")?;
+    if !tasks.on {
+        return Err("daily tasks are off".to_owned());
+    }
+    Ok(tasks)
+}
+
+/// Whether daily tasks run in this app: the store opened and the 0.2 preview is on.
+pub fn daily_tasks_on<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    tasks_on(app).is_ok()
 }
 
 fn config(app: &tauri::AppHandle) -> Result<std::sync::Arc<hyperme_core::config::Config>, String> {
@@ -91,16 +119,18 @@ pub fn start(app: &tauri::AppHandle) {
         .map(|c| c.tasks.day_rules())
         .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
+    let on = should_run_scheduler(loaded.as_deref());
     // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
         rules,
+        on,
     });
     // The 0.2 preview switch (crate docs of `hyperme_core::preview`): with it off, no scheduler,
     // no roll-over, no morning card and no nudges, as in 0.1. Dropping the receiver makes every
     // command to the scheduler a no-op.
-    if !hyperme_core::preview::v0_2_or_off(loaded.as_deref()) {
+    if !on {
         drop(commands_rx);
         return;
     }
@@ -178,8 +208,7 @@ pub fn start(app: &tauri::AppHandle) {
 
 /// The connectors changed (an account added, removed, switched): rebuild the job table.
 pub fn jobs_changed(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let Some(tasks) = app.try_state::<Tasks>() else {
+    let Ok(tasks) = tasks_on(app) else {
         return;
     };
     let (commands, store, app) = (tasks.commands.clone(), tasks.store.clone(), app.clone());
@@ -203,10 +232,7 @@ pub fn shared_store<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<
 }
 
 fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
-    use tauri::Manager;
-    let tasks = app
-        .try_state::<Tasks>()
-        .ok_or("Daily tasks are off: the task store could not open")?;
+    let tasks = tasks_on(app)?;
     Ok((tasks.store.clone(), tasks.rules))
 }
 
@@ -254,8 +280,7 @@ impl Ui for AppUi {
 /// after every job (a sync brings new meetings) and after every change in Home.
 fn plan_nudges(app: &tauri::AppHandle) {
     use hyperme_platform::presence::MacClock;
-    use tauri::Manager;
-    let Some(tasks) = app.try_state::<Tasks>() else {
+    let Ok(tasks) = tasks_on(app) else {
         return;
     };
     let (commands, store, rules) = (tasks.commands.clone(), tasks.store.clone(), tasks.rules);
