@@ -351,3 +351,20 @@ test('pill', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted · 42 words' }));
   await expect(page).toHaveScreenshot('pill.png');
 });
+
+// Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
+// the card, on several lines, with Copy and Close; Copy calls the card's action.
+test('pill-edited-card', async ({ page }) => {
+  // 2 × 20 pt padding, the title, six lines and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 6 * 20 + 42 });
+  const text = 'First line of the edited text.\nSecond line, which is long enough to wrap onto another line in the card.\nThird.';
+  await page.evaluate((detail) => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail, action: 'Copy', link: null, copy: detail }), text);
+  const body = page.locator('#card .text');
+  await expect(body).toBeVisible();
+  await expect(body).toHaveText(text);
+  expect(await body.evaluate((b) => b.clientHeight > 40)).toBe(true);
+  await expect(page.locator('#card .keys button').nth(1)).toHaveText('Close');
+  await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_action');
+  expect(await layoutProblems(page)).toEqual([]);
+});

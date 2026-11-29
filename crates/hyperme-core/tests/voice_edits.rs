@@ -719,3 +719,23 @@ async fn a_main_provider_failing_mid_stream_still_falls_back_with_nothing_partia
     assert_eq!(text, "Fine.");
     assert_eq!(fine.fallback_used(), None);
 }
+
+/// R-17, R-25 (review of PR 324): a paste that fails does not lose the edit: the card shows it
+/// with Copy, and the clipboard kept by a copy goes back.
+#[tokio::test(start_paused = true)]
+async fn a_failed_paste_shows_the_edited_text_in_the_card() {
+    let log = Log::new();
+    let mut edits = FakeEdits::on(FakeSelection::with(&log, Probe::Unknown { pid: Some(7) }));
+    edits.selection.focus = Focus::CannotTell;
+    edits.copies = Some(SELECTED.to_owned());
+    edits.paste_fails = true;
+    let mut h = engine(&log, "Hyper, make this shorter", edits);
+    dictate(&h).await;
+    h.until(&Status::Edited {
+        text: "Edited.".to_owned(),
+    })
+    .await;
+    h.settle().await;
+    assert!(log.has("paste failed: Edited."));
+    assert!(log.has("restore clipboard"));
+}

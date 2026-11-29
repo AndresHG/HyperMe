@@ -805,6 +805,12 @@ where
             return Flow::Ended;
         };
         let Some(edits) = self.edits.as_ref() else {
+            // Not reached while the app runs: edits are set once at launch, from the switch.
+            let _ = self.status.send(Status::Failed {
+                message: "Voice edits are off: the 0.2 preview switch takes effect after a restart"
+                    .to_owned(),
+                retry: false,
+            });
             return Flow::Ended;
         };
         let current = Arc::clone(&self.parts.providers.borrow());
@@ -1478,12 +1484,11 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     }
     emit(Status::Pasting);
     // R-17, R-21: one paste, so one ⌘Z undoes it; the paste puts the clipboard back (R-20).
-    if let Err(error) = inserter.paste(&text).await {
+    // R-17, R-25 (review of PR 324): a paste that fails must not lose the edit: it goes to the
+    // card with Copy, as when focus moved.
+    if inserter.paste(&text).await.is_err() {
         trace.fail("paste");
-        emit(Status::Failed {
-            message: format!("Paste: {error}"),
-            retry: false,
-        });
+        emit(Status::Edited { text });
         return ended;
     }
     trace.inserted();

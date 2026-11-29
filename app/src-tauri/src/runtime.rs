@@ -702,6 +702,11 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
     let _ = events::Card(card.clone()).emit_to(app, PILL);
     on_panel(app, |panel| panel.show());
     shadow(app, pill::wants_shadow("card"));
+    // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
+    // screen, so it stays until Copy or Close instead of shrinking back after a minute.
+    if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(pill::CARD_LINGER_MS)).await;

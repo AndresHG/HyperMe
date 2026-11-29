@@ -279,6 +279,8 @@ pub struct FakeInserter {
     pub log: Log,
     /// Spec 151, R-7: what the frontmost app copies on Cmd+C; `None` copies nothing.
     pub copies: Option<String>,
+    /// Every paste fails, as when the paste shortcut cannot be sent.
+    pub paste_fails: bool,
 }
 
 impl Inserter for FakeInserter {
@@ -295,6 +297,10 @@ impl Inserter for FakeInserter {
     }
 
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
+        if self.paste_fails {
+            self.log.push(format!("paste failed: {text}"));
+            return Err(err(ErrorKind::Device, "could not send the paste shortcut"));
+        }
         self.log.push(format!("paste: {text}"));
         Ok(())
     }
@@ -562,6 +568,8 @@ pub struct FakeEdits {
     pub copies: Option<String>,
     /// The 0.2 preview switch (R-33).
     pub preview: bool,
+    /// Every paste fails.
+    pub paste_fails: bool,
 }
 
 impl FakeEdits {
@@ -570,6 +578,7 @@ impl FakeEdits {
             selection,
             copies: None,
             preview: true,
+            paste_fails: false,
         }
     }
 }
@@ -746,6 +755,7 @@ impl Harness {
             inserter: FakeInserter {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
+                paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
             },
             focus,
             history,

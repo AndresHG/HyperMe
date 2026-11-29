@@ -137,7 +137,10 @@ pub const LOCKED_WIDTH: f64 = 140.0;
 
 /// "Speech: speechmatics: the connection dropped: ..." becomes "Connection lost" for the pill;
 /// the full message stays in the menu's status line.
-fn short(message: &str) -> &'static str {
+fn short(message: &str) -> String {
+    if let Some(edit) = message.strip_prefix("Edit: ") {
+        return edit_short(edit);
+    }
     // Spec 151, R-24.
     if message == "Edit took too long" {
         "Edit took too long"
@@ -145,6 +148,28 @@ fn short(message: &str) -> &'static str {
         "Key rejected"
     } else {
         "Connection lost"
+    }
+    .to_owned()
+}
+
+/// Spec 151, R-25, AC-13 (review of PR 324): what failed in an edit, naming the provider the
+/// message starts with ("groq: the key was rejected…" becomes "Groq key rejected").
+fn edit_short(edit: &str) -> String {
+    if edit.starts_with("the model gave no text") {
+        return "No text from the model".to_owned();
+    }
+    let provider = edit.split(':').next().unwrap_or("").trim();
+    let mut name = provider.chars();
+    let name: String = name
+        .next()
+        .map(|c| c.to_uppercase().chain(name).collect())
+        .unwrap_or_else(|| "The edit model".to_owned());
+    if edit.contains("rejected") {
+        format!("{name} key rejected")
+    } else if edit.contains("could not reach") || edit.contains("broke off") {
+        format!("{name} unreachable")
+    } else {
+        format!("{name} edit failed")
     }
 }
 
@@ -336,6 +361,18 @@ pub struct AlertView {
     pub copy: Option<String>,
 }
 
+/// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
+/// fit the card's 320 points.
+pub fn text_lines(text: &str) -> usize {
+    text.lines()
+        .map(|line| line.chars().count().div_ceil(46).max(1))
+        .sum::<usize>()
+        .clamp(1, EDIT_LINES)
+}
+
+/// An edit's text shows up to this many lines; longer text scrolls (`Card.svelte` uses 120 px).
+pub const EDIT_LINES: usize = 6;
+
 /// Spec 151, R-18, R-19: the edited text, when focus moved or the text is read-only, with Copy.
 pub fn edited_card(text: &str) -> Card {
     Card::Alert(AlertView {
@@ -374,6 +411,14 @@ impl Card {
     pub fn size(&self) -> (f64, f64) {
         match self {
             Card::Morning(view) => card_size(view),
+            // Spec 151 (review of PR 324): an edit's text gets up to six lines, then scrolls.
+            Card::Alert(alert) if alert.copy.is_some() => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + text_lines(&alert.detail) as f64 * CARD_LINE
+                    + CARD_KEYS,
+            ),
             Card::Alert(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + CARD_LINE + CARD_KEYS,
@@ -926,6 +971,35 @@ mod level_tests {
             (late.label.as_str(), late.retry),
             ("Edit took too long · Retry", true)
         );
+        // AC-13 (review of PR 324): the provider is named; an empty answer says so.
+        let label = |message: &str| {
+            view(Status::Failed {
+                message: message.to_owned(),
+                retry: true,
+            })
+            .label
+        };
+        assert_eq!(
+            label("Edit: groq: the key was rejected. Check it in Settings"),
+            "Groq key rejected · Retry"
+        );
+        assert_eq!(
+            label("Edit: the model gave no text"),
+            "No text from the model · Retry"
+        );
+        assert_eq!(
+            label("Edit: openai: could not reach the cleanup host: timed out"),
+            "Openai unreachable · Retry"
+        );
+        assert_eq!(
+            label("Edit: groq: HTTP 500: down"),
+            "Groq edit failed · Retry"
+        );
+        // A dictation's messages keep their words.
+        assert_eq!(
+            label("Speech: x: the key was rejected"),
+            "Key rejected · Retry"
+        );
         // R-18: the card comes from the runtime once the edit ends.
         assert_eq!(
             super::change_for(&Status::Edited {
@@ -936,6 +1010,17 @@ mod level_tests {
     }
 
     /// Spec 151, R-18, R-19: the card holds the edited text and copies it.
+    /// Spec 151 (review of PR 324): the card grows with the edit's text, to six lines.
+    #[test]
+    fn the_edited_card_grows_to_six_lines() {
+        let height = |text: &str| super::edited_card(text).size().1;
+        assert_eq!(super::text_lines("Short."), 1);
+        assert_eq!(super::text_lines("one\ntwo\nthree"), 3);
+        assert_eq!(super::text_lines(&"word ".repeat(200)), super::EDIT_LINES);
+        assert!(height("a\nb\nc") > height("a"));
+        assert_eq!(height(&"x\n".repeat(20)), height(&"y\n".repeat(6)));
+    }
+
     #[test]
     fn the_edited_card_copies_the_text() {
         let super::Card::Alert(card) = super::edited_card("  Short.\n") else {
