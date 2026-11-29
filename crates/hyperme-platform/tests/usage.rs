@@ -296,3 +296,62 @@ fn reset_stats_does_not_refill() {
     assert!(!store.fill_usage().unwrap());
     assert!(store.usage_days().unwrap().is_empty());
 }
+
+/// AC-6 (R-10): the week's time saved on Insights is the Home page's number for the same week.
+#[test]
+fn insights_time_saved_equals_the_home_page() {
+    let dir = temp_dir("home-equal");
+    let (mut store, clock) = open_store(&dir, settings(true, Retention::Days(30)));
+    for n in 0..4 {
+        clock.store(START_MS + n * HOUR_MS, Ordering::SeqCst);
+        dictate(&mut store, &"word ".repeat(120), 3000, "Mail");
+        store.record_dictation(&usage(120, Some("Mail"))).unwrap();
+    }
+    let now = clock.load(Ordering::SeqCst);
+    let home = store.stats(now, 60).unwrap();
+    let page = store.insights(0, now, 60, (1, 4)).unwrap();
+    assert!(home.seconds_saved > 0);
+    assert_eq!(page.seconds_saved_week, home.seconds_saved);
+    assert_eq!(page.words_week, home.words_this_week);
+    assert_eq!(page.words_all, 480);
+    assert_eq!((page.tasks_week, page.tasks_all), (1, 4));
+    assert_eq!(page.top_apps, [("Mail".to_owned(), 480)]);
+    let today = page
+        .grid
+        .iter()
+        .find(|c| c.day == date(Month::January, 1))
+        .unwrap();
+    assert_eq!(today.top_app.as_deref(), Some("Mail"));
+}
+
+/// AC-9 (R-15, R-17): with three years of totals (1 100 days, a few apps each), `insights`
+/// returns in under 20 ms; a guard on CI's machine, measured live on the owner's Mac.
+#[test]
+fn insights_over_three_years_is_fast() {
+    let dir = temp_dir("three-years");
+    let (mut store, clock) = open_store(&dir, settings(false, Retention::Days(30)));
+    let apps = ["Mail", "Slack", "Notes", "Safari", "Terminal", "Xcode"];
+    for n in 0..1100i64 {
+        clock.store(START_MS + n * DAY_MS, Ordering::SeqCst);
+        for app in apps.iter().cycle().skip(n as usize % 6).take(3) {
+            store.record_dictation(&usage(40, Some(app))).unwrap();
+        }
+        store.record_command(CommandOutcome::Done).unwrap();
+    }
+    assert_eq!(store.usage_days().unwrap().len(), 1100);
+    let now = clock.load(Ordering::SeqCst);
+    // The best of five, so one slow tick on a shared runner does not fail the guard.
+    let mut best = std::time::Duration::MAX;
+    let mut page = None;
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        page = Some(store.insights(0, now, 60, (0, 0)).unwrap());
+        best = best.min(started.elapsed());
+    }
+    let page = page.unwrap();
+    assert_eq!(page.words_all, 1100 * 120);
+    assert_eq!(page.streak.longest, 1100);
+    assert!(page.earlier);
+    eprintln!("insights over 1100 days: {best:?}");
+    assert!(best.as_millis() < 20, "insights took {best:?}");
+}

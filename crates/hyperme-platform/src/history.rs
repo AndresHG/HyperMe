@@ -102,8 +102,9 @@ pub struct Stats {
     pub seconds_saved: i64,
 }
 
-/// The typing speed time saved is counted against (#98 R-7).
-pub const TYPING_WPM: u64 = 40;
+/// The typing speed time saved is counted against (#98 R-7), shared with Insights (spec 235,
+/// R-10).
+pub use hyperme_core::usage::TYPING_WPM;
 
 /// The columns [`item_from_row`] reads, in order.
 const ITEM_COLUMNS: &str = "id, started_ms, app, language, text, state, audio_bytes, message, \
@@ -543,11 +544,10 @@ impl SqliteHistory {
             let bytes = Self::sql(row.get::<_, i64>(1))? as u64;
             audio_bytes += bytes.saturating_sub(HEADER_BYTES);
         }
-        let typing_ms = words * 60_000 / TYPING_WPM;
         let speaking_ms = audio_bytes * 1000 / (u64::from(SAMPLE_RATE) * 2);
         Ok(Stats {
             words_this_week: words,
-            seconds_saved: (typing_ms.saturating_sub(speaking_ms) / 1000) as i64,
+            seconds_saved: hyperme_core::usage::seconds_saved(words, speaking_ms),
         })
     }
 

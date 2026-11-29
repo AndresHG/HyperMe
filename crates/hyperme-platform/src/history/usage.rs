@@ -4,7 +4,7 @@
 //! delete them.
 
 use hyperme_core::schedule::Zone;
-use hyperme_core::usage::{CommandOutcome, UsageDay};
+use hyperme_core::usage::{self, CommandOutcome, DayApps, HistoryWeek, Insights, UsageDay};
 use rusqlite::{Connection, OptionalExtension, params};
 use time::{Date, UtcDateTime, UtcOffset};
 
@@ -218,6 +218,61 @@ impl SqliteHistory {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
         }))?;
         Self::sql(rows.collect())
+    }
+
+    /// Words per app per day from `from` to `to`, both included, most words first each day:
+    /// the grid's top app (R-8).
+    pub fn usage_app_days(&self, from: Date, to: Date) -> Result<Vec<DayApps>, Error> {
+        let mut query = Self::sql(self.db.prepare(
+            "SELECT day, app, words FROM usage_app WHERE day >= ?1 AND day <= ?2
+             ORDER BY day, words DESC, app",
+        ))?;
+        let rows = Self::sql(query.query_map(params![day_key(from), day_key(to)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?.max(0) as u64,
+            ))
+        }))?;
+        let mut days: Vec<DayApps> = Vec::new();
+        for row in rows {
+            let (key, app, words) = Self::sql(row)?;
+            let Some(day) = parse_day(&key) else { continue };
+            match days.last_mut() {
+                Some(last) if last.day == day => last.apps.push((app, words)),
+                _ => days.push(DayApps {
+                    day,
+                    apps: vec![(app, words)],
+                }),
+            }
+        }
+        Ok(days)
+    }
+
+    /// Every number on the Insights page in one read (R-15): the daily totals, the grid page's
+    /// apps, and this week's words and time saved from the history exactly as the Home page
+    /// counts them (R-10). `tasks` is done this week and all time, from the task store (R-6).
+    /// The week starts in the local time `utc_offset_minutes` east of UTC, as on the Home page.
+    pub fn insights(
+        &self,
+        page: u32,
+        now_ms: i64,
+        utc_offset_minutes: i32,
+        tasks: (u64, u64),
+    ) -> Result<Insights, Error> {
+        let today = local_date(self.zone.as_ref(), now_ms);
+        let days = self.usage_days()?;
+        let (from, to) = usage::grid_range(today, page);
+        let day_apps = self.usage_app_days(from, to)?;
+        let apps = self.usage_apps(usage::window_start(today), today)?;
+        let stats = self.stats(now_ms, utc_offset_minutes)?;
+        let week = HistoryWeek {
+            words: stats.words_this_week,
+            seconds_saved: stats.seconds_saved,
+        };
+        Ok(usage::insights(
+            &days, today, page, week, apps, &day_apps, tasks,
+        ))
     }
 
     /// **Reset stats** (R-3): the totals go. The history is not counted in again.

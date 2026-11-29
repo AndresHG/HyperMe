@@ -101,6 +101,11 @@ export const commands = {
 	/**  **Clear chats**: every thread and its audio; dictations stay (R-19a). */
 	chatClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_clear", undefined, options),
 	/**
+	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
+	 *  before, and so on; the week starts in the page's local time, as the Home page's does (R-10).
+	 */
+	insights: (page: number, utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<InsightsView_Serialize>("insights", { page, utcOffsetMinutes }, options),
+	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
 	 *  exist is lost, and the bead is sent at launch (26 November 2026, the bead showed the hidden
 	 *  recording bars instead).
@@ -391,6 +396,12 @@ export type AlertCard_Serialize = {
 	 *  R-18, R-19).
 	 */
 	copy: string | null,
+};
+
+/**  One of the top apps, by words over the last 30 days. */
+export type AppWords = {
+	app: string,
+	words: number,
 };
 
 /**  What the card shows (R-10). Its `Debug` leaves out the title and message (R-20). */
@@ -940,6 +951,78 @@ export type HomeRetry_Deserialize = RetryEvent_Deserialize;
 /**  A retry from Home moved on (R-16). */
 export type HomeRetry_Serialize = RetryEvent_Serialize;
 
+/**  One cell of the activity grid. `day` is `YYYY-MM-DD`, local. */
+export type InsightsDay = InsightsDay_Serialize | InsightsDay_Deserialize;
+
+/**  One cell of the activity grid. `day` is `YYYY-MM-DD`, local. */
+export type InsightsDay_Deserialize = {
+	day: string,
+	words: number,
+	commands: number,
+	top_app?: string | null,
+};
+
+/**  One cell of the activity grid. `day` is `YYYY-MM-DD`, local. */
+export type InsightsDay_Serialize = {
+	day: string,
+	words: number,
+	commands: number,
+	top_app: string | null,
+};
+
+/**  Every number on the Insights page (R-8). */
+export type InsightsView = InsightsView_Serialize | InsightsView_Deserialize;
+
+/**  Every number on the Insights page (R-8). */
+export type InsightsView_Deserialize = {
+	words_week: number,
+	words_all: number,
+	seconds_saved_week: number,
+	seconds_saved_all: number,
+	/**  Words a minute over the last 30 days; absent under 200 words (R-11). */
+	speaking_speed?: number | null,
+	streak_current: number,
+	streak_longest: number,
+	/**  26 weeks, Monday first, oldest first. */
+	grid: InsightsDay_Deserialize[],
+	/**  Totals reach back before this page of the grid. */
+	earlier: boolean,
+	/**  The six outcomes, in the Commands page's order. */
+	outcomes: OutcomeCount[],
+	questions_week: number,
+	questions_all: number,
+	tasks_week: number,
+	tasks_all: number,
+	replacements_week: number,
+	cleanup_words_week: number,
+	top_apps: AppWords[],
+};
+
+/**  Every number on the Insights page (R-8). */
+export type InsightsView_Serialize = {
+	words_week: number,
+	words_all: number,
+	seconds_saved_week: number,
+	seconds_saved_all: number,
+	/**  Words a minute over the last 30 days; absent under 200 words (R-11). */
+	speaking_speed: number | null,
+	streak_current: number,
+	streak_longest: number,
+	/**  26 weeks, Monday first, oldest first. */
+	grid: InsightsDay_Serialize[],
+	/**  Totals reach back before this page of the grid. */
+	earlier: boolean,
+	/**  The six outcomes, in the Commands page's order. */
+	outcomes: OutcomeCount[],
+	questions_week: number,
+	questions_all: number,
+	tasks_week: number,
+	tasks_all: number,
+	replacements_week: number,
+	cleanup_words_week: number,
+	top_apps: AppWords[],
+};
+
 /**
  *  One dictation as the page sees it (R-24, AC-14): its text and facts, never a path to its
  *  audio or anything about keys.
@@ -1191,6 +1274,14 @@ export type MorningCard_Serialize = {
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */
 export type OnboardingLevel = [number | null, boolean];
+
+/**  One command outcome and how many ended with it. */
+export type OutcomeCount = {
+	/**  The Commands page's word for it (spec 27, R-28). */
+	label: string,
+	week: number,
+	all: number,
+};
 
 /**  What Paste again did, for the page. */
 export type PasteOutcome = PasteOutcome_Serialize | PasteOutcome_Deserialize;
