@@ -99,11 +99,27 @@ Hyper should know who a spoken name means, as part of the memory work above:
 - **Learned with approval.** A new person or relation is proposed and approved like any other
   fact; nothing about people is stored outside the memory folder on the user's Mac.
 
-Open, for the interview before the memory spec ([PRD](PRD.md) Q-16): how relations are written
-in the Markdown files, how Hyper learns them without asking too often, and whether dictation
-itself uses them (spelling a name right) or only commands do. Tracked in issue
-[#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task commands in 0.2 match a
-name to tasks by their text only.
+Researched on 29 November 2026: [people, companies and the graph](research/2026-11-29-entities-and-graph.md).
+Its recommendations, none decided yet:
+
+- The graph is the memory folder: one file per person, company or context, with a stable id and a
+  type, links between files and the SQLite index. No graph database and no model that extracts
+  entities from everything said.
+- Three kinds of thing: person, organisation, and context for everything else.
+- Contexts stay, with one change proposed to N-3: folders by kind and groups as a label, so one
+  person can be in two groups (question E-2).
+- A spoken name resolves on the Mac with no model call: a clear match links and shows a chip, a
+  tie asks, no match stays text. Two people are never merged without a yes.
+- On screen: first a chip on the task that filters the list, then the card, then the graph.
+
+Where this differs from the bullets above (a person is a kind of its own beside contexts; links
+from tasks to people live with the task list in SQLite, as tasks do), the research proposes a
+change and the owner has not decided it.
+
+The research lists the few things 0.2 to 0.4 should do or avoid so this is not blocked (its
+section 8), and the questions for the interview before the memory spec (E-1 to E-9; [PRD](PRD.md)
+Q-16). Tracked in issue [#349](https://github.com/AndresHG/HyperMe/issues/349). Until then, task
+commands in 0.2 match a name to tasks by their text only.
 
 ## How this differs from the earlier plan
 
