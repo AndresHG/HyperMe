@@ -125,6 +125,17 @@ pub(crate) trait Threads {
     ) -> Result<Vec<hyperme_core::chat::Earlier>, String>;
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String>;
     fn failed(&self, turn: i64, message: &str) -> Result<(), String>;
+    /// Takes a turn back (an answer regenerated).
+    fn take_back(&self, turn: i64) -> Result<(), String>;
+}
+
+/// Regenerate on the page and ⌘R on the card (review of PR 348): the old turn, which the model
+/// did not see, goes only once the new answer has come; a failed or stopped one leaves it.
+fn regenerated<T: Threads>(threads: &T, old: i64, answered: bool) -> Result<(), String> {
+    if answered {
+        threads.take_back(old)?;
+    }
+    Ok(())
 }
 
 fn earlier_of(turns: Vec<Turn>, except: Option<i64>) -> Vec<hyperme_core::chat::Earlier> {
@@ -164,6 +175,9 @@ impl Threads for AppHandle {
     }
     fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
+    }
+    fn take_back(&self, turn: i64) -> Result<(), String> {
+        crate::runtime::with_history_mut(self, |h| h.delete_turn(turn))
     }
 }
 
@@ -222,20 +236,9 @@ fn setup(
 
 /// Answers `question` in `thread`, or in a new thread (R-14 to R-17, R-23, R-24): keeps the
 /// question (moving the audio of `from`, the dictation it was spoken in), streams the answer to
-/// `on_text`, and keeps the answer or the failure in the thread. Returns the thread and the
-/// outcome for the card.
-pub async fn answer(
-    app: &AppHandle,
-    thread: Option<i64>,
-    question: &str,
-    from: Option<hyperme_core::traits::DictationId>,
-    on_thread: impl FnOnce(i64),
-    on_text: impl FnMut(&str),
-) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    answer_with(app, thread, None, question, from, None, on_thread, on_text).await
-}
-
-/// As [`answer`], with another model of the answers provider (Switch model, R-12).
+/// `on_text`, and keeps the answer or the failure in the thread. `except` is a turn the model
+/// does not see (Regenerate); `model` another model of the answers provider (Switch model,
+/// R-12). Returns the thread and the outcome for the card.
 #[allow(clippy::too_many_arguments)]
 pub async fn answer_with(
     app: &AppHandle,
@@ -445,7 +448,8 @@ impl hyperme_core::commands::questions::QuestionHandler for ChatQuestions {
     > {
         Box::pin(async move {
             use hyperme_core::commands::questions::Asked;
-            match ask_from_voice(&self.0, &question.text, question.dictation).await {
+            match ask_from_voice(&self.0, &question.text, question.dictation, &question.kept).await
+            {
                 Ok(Spoken::Answered) => Asked::Answered,
                 Ok(Spoken::Failed(message)) => Asked::Failed {
                     message,
@@ -534,17 +538,20 @@ pub async fn ask_from_voice(
     app: &AppHandle,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
+    kept: &hyperme_core::commands::questions::Kept,
 ) -> Result<Spoken, String> {
     preview_on(app)?;
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let open = crate::runtime::open_answer_thread(app);
     if open.is_none() && rows.is_day_question(question) {
-        return answer_day(app, question, from)
-            .await
-            .map(|_| Spoken::Answered);
+        let answered = answer_day(app, question, from).await;
+        if answered.is_ok() {
+            kept.set();
+        }
+        return answered.map(|_| Spoken::Answered);
     }
-    stream_into_card(app, open, question, from).await
+    stream_into_card(app, open, None, question, from, kept).await
 }
 
 /// Closes an unfinished answer card when the question is dropped (Esc to the engine, or its
@@ -563,12 +570,15 @@ impl Drop for CloseIfDropped<'_> {
 }
 
 /// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
-/// one answer slot (review of PR 338).
+/// one answer slot (review of PR 338). `except` is a turn the model does not see (⌘R's old
+/// answer, still in the thread until the new one has come).
 async fn stream_into_card(
     app: &AppHandle,
     thread: Option<i64>,
+    except: Option<i64>,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
+    kept: &hyperme_core::commands::questions::Kept,
 ) -> Result<Spoken, String> {
     use crate::pill::{AnswerState, answer_card};
     use hyperme_core::chat::AnswerOutcome;
@@ -584,12 +594,18 @@ async fn stream_into_card(
     crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
     let mut guard = CloseIfDropped { app, armed: true };
     let mut text = String::new();
-    let answering = answer(
+    let answering = answer_with(
         app,
         thread,
+        except,
         question,
         from,
-        |t| shown.store(t, Ordering::Relaxed),
+        None,
+        // The thread holds the question (and the dictation's audio) from here on.
+        |t| {
+            shown.store(t, Ordering::Relaxed);
+            kept.set();
+        },
         |piece| {
             text.push_str(piece);
             crate::runtime::show_question_card(
@@ -749,9 +765,7 @@ pub async fn chat_regenerate(
         model.as_deref(),
     )
     .await?;
-    if answered {
-        crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
-    }
+    regenerated(&app, last.id, answered)?;
     Ok(thread)
 }
 
@@ -900,12 +914,14 @@ pub fn answer_open(app: AppHandle) {
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
     let view = answer_on_screen(&app)?;
     let thread = (view.thread != 0).then_some(view.thread);
-    stream_into_card(&app, thread, &view.title, None)
+    stream_into_card(&app, thread, None, &view.title, None, &Default::default())
         .await
         .map(|_| ())
 }
 
-/// ⌘R on the answer card (R-3): the last answer again; the earlier one is taken back.
+/// ⌘R on the answer card (R-3): the last answer again. As on the page (review of PR 348), the
+/// old answer stays in the thread, unseen by the model, until the new one has come; then it is
+/// taken back. A failed or stopped ⌘R leaves the old answer where it was.
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
@@ -913,13 +929,16 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
     let view = answer_on_screen(&app)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
-    // Take the slot before touching the thread, so nothing else streams into it.
-    cancel_answer();
-    crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
-    let thread = (turns.len() > 1).then_some(view.thread);
-    stream_into_card(&app, thread, &last.question, None)
-        .await
-        .map(|_| ())
+    let spoken = stream_into_card(
+        &app,
+        Some(view.thread),
+        Some(last.id),
+        &last.question,
+        None,
+        &Default::default(),
+    )
+    .await?;
+    regenerated(&app, last.id, spoken == Spoken::Answered)
 }
 
 /// What failed, short enough for the card: the provider and what went wrong (R-24).
@@ -986,6 +1005,12 @@ mod tests {
                 .turn_failed(turn, message)
                 .map_err(|e| e.message)
         }
+        fn take_back(&self, turn: i64) -> Result<(), String> {
+            self.lock()
+                .unwrap()
+                .delete_turn(turn)
+                .map_err(|e| e.message)
+        }
     }
 
     fn store(name: &str) -> Mutex<SqliteHistory> {
@@ -1000,10 +1025,11 @@ mod tests {
         Mutex::new(SqliteHistory::open(&dir, settings).unwrap())
     }
 
-    /// A model that fails with a body, or never answers.
+    /// A model that fails with a body, never answers, or answers.
     enum Fake {
         Fails,
         Hangs,
+        Answers(&'static str),
     }
 
     impl AnswerModel for Fake {
@@ -1023,6 +1049,10 @@ mod tests {
                         "groq: HTTP 500 Internal Server Error: {\"secret\": \"request id 42\"}"
                             .to_owned(),
                 }),
+                Fake::Answers(text) => {
+                    let _ = events.send(AnswerEvent::Text((*text).to_owned()));
+                    Ok(())
+                }
                 Fake::Hangs => {
                     let _ = events.send(AnswerEvent::Text("Half".to_owned()));
                     tokio::time::sleep(Duration::from_secs(3600)).await;
@@ -1061,6 +1091,50 @@ mod tests {
         let store = threads.lock().unwrap();
         let thread = store.threads(None, 10).unwrap()[0].id;
         store.turns(thread).unwrap().remove(0)
+    }
+
+    /// Spec 271, R-3 and R-12 (review of PR 348): ⌘R on the card, like Regenerate on the page,
+    /// keeps the old answer, unseen by the model, until the new one has come; a failed one
+    /// leaves it, an answered one takes it back.
+    #[test]
+    fn a_regenerate_keeps_the_old_answer_until_the_new_one_comes() {
+        let threads = store("regenerate");
+        let ask = |thread, except, model| {
+            tauri::async_runtime::block_on(run_question(
+                &threads,
+                || setup(model),
+                thread,
+                except,
+                "What is the capital of Peru?",
+                None,
+                &NoTools,
+                |_| {},
+                |_| {},
+            ))
+            .unwrap()
+        };
+        let answered = |outcome: &hyperme_core::chat::AnswerOutcome| {
+            matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. })
+        };
+        let (thread, _) = ask(None, None, Fake::Answers("Lima."));
+        let old = only_turn(&threads).id;
+        let (_, failed) = ask(Some(thread), Some(old), Fake::Fails);
+        super::regenerated(&threads, old, answered(&failed)).unwrap();
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        assert_eq!(turns[0].id, old, "the old answer stays");
+        assert_eq!(turns[0].answer.as_deref(), Some("Lima."));
+        let (_, again) = ask(
+            Some(thread),
+            Some(old),
+            Fake::Answers("Lima, on the coast."),
+        );
+        super::regenerated(&threads, old, answered(&again)).unwrap();
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        assert!(turns.iter().all(|t| t.id != old), "taken back");
+        assert_eq!(
+            turns.last().unwrap().answer.as_deref(),
+            Some("Lima, on the coast.")
+        );
     }
 
     /// Spec 271, R-24 (review of PR 328): with no key, the question is still kept, with what

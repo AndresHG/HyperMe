@@ -1690,11 +1690,13 @@ async fn ask_question<H: History>(
     trace: &mut DictationTrace,
 ) -> Flow {
     emit(Status::Question);
+    let kept = questions::Kept::default();
     let question = Question {
         text,
         dictation: id,
         selection,
         app: app.clone(),
+        kept: kept.clone(),
     };
     let asked = wait(
         pin!(tokio::time::timeout(
@@ -1709,11 +1711,12 @@ async fn ask_question<H: History>(
     .await;
     let asked = match asked {
         Waited::Done(Ok(asked)) => asked,
+        // The handler's future is dropped: what it holds is what it said it holds.
         Waited::Done(Err(_)) => Asked::Failed {
             message: "Took too long".to_owned(),
-            kept: false,
+            kept: kept.get(),
         },
-        Waited::Cancelled => Asked::Cancelled { kept: false },
+        Waited::Cancelled => Asked::Cancelled { kept: kept.get() },
         Waited::Closed => return Flow::Closed,
     };
     let kept_here = if asked.kept() {

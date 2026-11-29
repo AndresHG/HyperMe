@@ -27,7 +27,7 @@ streaming in. ↵ copies it, ⌘↵ pastes it where you were typing, ⌘O opens 
 again, Esc closes it. If you type in your app first, the card says **Click to confirm** and the
 keys go to your app.
 
-## Part A: the card (about 10 questions)
+## Part A: the card (about 11 questions)
 
 | # | Try | Expected | OK? | Notes |
 | --- | --- | --- | --- | --- |
@@ -41,6 +41,7 @@ keys go to your app.
 | 8 | A question, then Esc while it streams | The card closes; the question is in Chat as cancelled, not in History | | |
 | 9 | A question, then type a few letters in your app, then ↵ | ↵ goes to your app; the card says "Click to confirm" | | |
 | 10 | Turn off Wi-Fi, ask a question | "Took too long" or the provider unreachable, with Retry and Paste as text | | |
+| 11 | A question, then ⌘R; then turn off Wi-Fi and ⌘R again | The first ⌘R streams a new answer and Chat keeps only it; the second fails and Chat still shows the last answer | | |
 
 ## Part B: Chat in Home
 
