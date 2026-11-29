@@ -160,7 +160,7 @@ impl DeviceClient {
             }
             pause.pause(interval).await;
             waited += interval;
-            let json = self
+            let answer = self
                 .post(
                     &self.endpoints.token_url,
                     &[
@@ -169,7 +169,14 @@ impl DeviceClient {
                         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                     ],
                 )
-                .await?;
+                .await;
+            let json = match answer {
+                Ok(json) => json,
+                // A blip on the way: the next poll, an interval later, tries again until the
+                // code expires (review of PR 342).
+                Err(OAuthError::Network(_)) => continue,
+                Err(other) => return Err(other),
+            };
             match json["error"].as_str() {
                 None => return token(&json),
                 Some("authorization_pending") => {}

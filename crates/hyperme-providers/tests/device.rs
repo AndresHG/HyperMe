@@ -265,3 +265,52 @@ async fn disconnect_forgets_and_points_at_github() {
         "{note}"
     );
 }
+
+/// AC-4 (review of PR 342): a blip while polling does not end the sign-in; the next poll, an
+/// interval later, goes on.
+#[tokio::test]
+async fn a_blip_while_polling_waits_for_the_next_poll() {
+    let device = FakeDevice::start(vec![Poll::Garbage, Poll::Token]).await;
+    let client = client(&device);
+    let code = client.start(&["public_repo"]).await.unwrap();
+    let pause = Recorded::default();
+    client.wait(&code, &pause).await.unwrap();
+    assert_eq!(pause.seconds(), [5, 5]);
+}
+
+/// AC-7 (review of PR 342): a refused paste for an account that works leaves its token alone.
+#[tokio::test]
+async fn a_refused_paste_keeps_the_working_token() {
+    let device = FakeDevice::start(vec![]).await;
+    let mcp = FakeMcp::start(Arc::new(|token| token == "fake-good")).await;
+    let github = github(&device, Some(&mcp));
+    let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());
+    store.set("github:work", "fake-good").unwrap();
+    store
+        .set("github:work#refresh", "fake-gh-refresh-1")
+        .unwrap();
+    setup::paste_token(&github, store.clone(), "github:work", "fake-typo")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        store.get("github:work").unwrap().as_deref(),
+        Some("fake-good")
+    );
+    assert!(store.get("github:work#refresh").unwrap().is_some());
+}
+
+/// AC-6 (review of PR 342): after a new sign-in, a server refusing the old cached token gets
+/// the new one from the keychain rather than "Sign in again".
+#[tokio::test]
+async fn renew_takes_a_newer_token_from_the_keychain() {
+    let device = FakeDevice::start(vec![]).await;
+    let github = github(&device, None);
+    let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());
+    store.set("github:work", "fake-old").unwrap();
+    let auth = setup::account_auth(&github, store.clone(), "github:work").unwrap();
+    let old = auth.token().await.unwrap();
+    store.set("github:work", "fake-new").unwrap();
+    assert_eq!(auth.renew(&old).await.unwrap().secret(), "fake-new");
+    let again = auth.renew(&auth.token().await.unwrap()).await.unwrap_err();
+    assert!(matches!(again, OAuthError::SignInAgain), "{again:?}");
+}

@@ -2,6 +2,7 @@
   // Sign in with GitHub (#339): the account's label and what Hyper may reach, then a short code
   // the user types on GitHub's page while HyperMe waits; or a pasted fine-grained token instead.
   // There is no client step: HyperMe's own GitHub app has a public client ID and no secret.
+  import { onDestroy } from 'svelte';
   import { commands, type DeviceStart, type SignInResult } from '../../lib/ipc';
   import { noMark, testing, useSettings, type Mark } from '../state.svelte';
 
@@ -80,6 +81,12 @@
     await navigator.clipboard.writeText(start.user_code);
     copied = true;
   }
+
+  // Closing the dialog while GitHub waits stops the waiting, so an approval given later
+  // adds no account unseen (review of PR 342).
+  onDestroy(() => {
+    if (waiting) commands.connectorsCancelSignIn().catch(s.fail);
+  });
 
   const open = (which: string) => commands.connectorsOpenUrl(connector, which).catch(s.fail);
 

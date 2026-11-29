@@ -272,9 +272,11 @@ pub async fn paste_token(
             "the connector has no remote server".to_owned(),
         ));
     };
-    store.set(account, token).map_err(keychain)?;
-    let _ = store.delete(&AccountAuth::refresh_item(account));
-    let auth = Arc::new(AccountAuth::stored(store.clone(), account, None));
+    // Checked from memory first, so a refused or uncheckable token never replaces one that
+    // works (review of PR 342).
+    let trial = hyperme_core::secrets::MemorySecretStore::default();
+    trial.set(account, token).map_err(keychain)?;
+    let auth = Arc::new(AccountAuth::stored(Arc::new(trial), account, None));
     let server = RemoteServer::new(
         &connector.servers[0].id,
         url,
@@ -283,14 +285,15 @@ pub async fn paste_token(
         Arc::new(|| time::UtcDateTime::now().date()),
     );
     match server.list_tools().await {
-        Ok(tools) => Ok(tools.len()),
-        Err(error) => {
-            let _ = store.delete(account);
-            Err(match error {
-                ConnectorError::SignInAgain => SetupError::TokenRefused,
-                other => SetupError::Check(other.to_string()),
-            })
+        Ok(tools) => {
+            store.set(account, token).map_err(keychain)?;
+            store
+                .delete(&AccountAuth::refresh_item(account))
+                .map_err(keychain)?;
+            Ok(tools.len())
         }
+        Err(ConnectorError::SignInAgain) => Err(SetupError::TokenRefused),
+        Err(other) => Err(SetupError::Check(other.to_string())),
     }
 }
 

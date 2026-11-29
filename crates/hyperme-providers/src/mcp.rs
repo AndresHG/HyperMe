@@ -228,6 +228,15 @@ impl AccountAuth {
         }
         let token = match &self.source {
             Source::Refresh(oauth) => oauth.refresh(&*self.store, &self.account).await?,
+            // A new sign-in may have stored a newer token since this one was cached.
+            Source::Stored(_)
+                if self
+                    .store
+                    .get(&self.account)?
+                    .is_some_and(|stored| stored != rejected.secret()) =>
+            {
+                AccessToken::lasting(self.store.get(&self.account)?.unwrap_or_default())
+            }
             Source::Stored(Some(oauth)) => {
                 let item = Self::refresh_item(&self.account);
                 let renewed = match oauth.refresh(&*self.store, &item).await {

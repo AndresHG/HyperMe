@@ -15,6 +15,8 @@ use tokio::net::{TcpListener, TcpStream};
 #[derive(Clone, Debug)]
 pub enum Poll {
     Pending,
+    /// A server error page, not JSON: a blip on the way.
+    Garbage,
     /// `slow_down`, with the new interval when `Some`.
     SlowDown(Option<u64>),
     Denied,
@@ -140,6 +142,8 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) {
                 Some("urn:ietf:params:oauth:grant-type:device_code") => {
                     match s.script.pop_front().unwrap_or(Poll::Pending) {
                         Poll::Pending => error("authorization_pending"),
+                        Poll::Garbage => "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/html\r\ncontent-length: 5\r\nconnection: close\r\n\r\n<html"
+                            .to_owned(),
                         Poll::SlowDown(None) => error("slow_down"),
                         Poll::SlowDown(Some(interval)) => reply(
                             "200 OK",

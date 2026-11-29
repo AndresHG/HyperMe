@@ -511,6 +511,18 @@ fn sign_in_error(error: SetupError) -> SignInError {
     }
 }
 
+/// Keeps `task` as the sign-in Cancel stops, stopping any earlier one: a dropped handle would
+/// leave it polling and adding its account unseen (review of PR 342).
+fn wait_on(task: tauri::async_runtime::JoinHandle<()>) {
+    if let Some(old) = SIGN_IN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .replace(task)
+    {
+        old.abort();
+    }
+}
+
 /// The sign-in waiting in the browser, so Cancel can stop it.
 static SIGN_IN: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>> =
     std::sync::Mutex::new(None);
@@ -559,7 +571,7 @@ pub async fn connectors_sign_in(
             let _ = sender.send(signed);
         })
     };
-    *SIGN_IN.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
+    wait_on(task);
     let token = match receiver.await {
         Ok(signed) => signed.map_err(sign_in_error)?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
@@ -717,7 +729,7 @@ pub async fn connectors_device_wait(
     let task = tauri::async_runtime::spawn(async move {
         let _ = sender.send(client.wait(&code, &hyperme_providers::device::Sleep).await);
     });
-    *SIGN_IN.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
+    wait_on(task);
     let token = match receiver.await {
         Ok(token) => token.map_err(|e| fail(e.to_string()))?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
@@ -753,11 +765,21 @@ pub async fn connectors_paste_token(
     setup::paste_token(&preset, store.clone(), &account, &token)
         .await
         .map_err(sign_in_error)?;
-    let features: Vec<String> = setup_core::features(&preset)
-        .into_iter()
-        .filter(|f| f.on_by_default)
-        .map(|f| f.id)
-        .collect();
+    // A new token for an account keeps its switches; a new account starts with the defaults.
+    let (_, config) = load(&app).map_err(fail)?;
+    let features = match config
+        .connectors
+        .accounts
+        .iter()
+        .find(|a| a.id() == account)
+    {
+        Some(entry) => setup_core::features_on(&preset, entry),
+        None => setup_core::features(&preset)
+            .into_iter()
+            .filter(|f| f.on_by_default)
+            .map(|f| f.id)
+            .collect(),
+    };
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
     finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await
 }
