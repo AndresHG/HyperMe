@@ -62,6 +62,8 @@ keep = ["number", "title", "html_url"]
 list = "items"
 fields = { id = "html_url", title = "title", number = "number", url = "html_url" }
 mirror = true
+page_arg = "page"
+page_size = { perPage = 100 }
 close_tool = "issue_write"
 close_args = { method = "update", state = "closed", state_reason = "completed" }
 into = "issues"

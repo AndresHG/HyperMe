@@ -41,6 +41,8 @@ struct FakeIssues {
     items: Mutex<Vec<Value>>,
     total: Mutex<Option<usize>>,
     calls: Mutex<Vec<(String, Value)>>,
+    /// Answers with an object that has no list, as a changed or broken answer would.
+    broken: Mutex<bool>,
 }
 
 impl FakeIssues {
@@ -51,10 +53,20 @@ impl FakeIssues {
 
 impl ToolCaller for FakeIssues {
     async fn call(&self, _server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
-        self.calls.lock().unwrap().push((tool.to_owned(), args));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((tool.to_owned(), args.clone()));
+        if *self.broken.lock().unwrap() {
+            return Ok(json!({ "message": "something changed" }));
+        }
         let items = self.items.lock().unwrap().clone();
         let total = self.total.lock().unwrap().unwrap_or(items.len());
-        Ok(json!({ "total_count": total, "incomplete_results": false, "items": items }))
+        // GitHub pages its search: `perPage` items (30 when not said) of page `page`.
+        let per = args["perPage"].as_u64().unwrap_or(30) as usize;
+        let page = args["page"].as_u64().unwrap_or(1) as usize;
+        let shown: Vec<Value> = items.into_iter().skip((page - 1) * per).take(per).collect();
+        Ok(json!({ "total_count": total, "incomplete_results": false, "items": shown }))
     }
 }
 
@@ -278,4 +290,43 @@ async fn ticking_a_github_task_done_offers_to_close_it() {
         url: None,
     };
     assert!(sync::close_offer(&mail, &registry(), &connectors()).is_none());
+}
+
+/// Review of PR 346: more open issues than one page are all mirrored, page by page, so an issue
+/// closed among them still resolves its task.
+#[tokio::test]
+async fn more_issues_than_one_page_are_all_seen() {
+    let fake = FakeIssues::default();
+    let many: Vec<Value> = (1..=150)
+        .map(|n| issue("a/b", n, &format!("Issue {n}")))
+        .collect();
+    fake.set(many.clone());
+    let store = MemoryTaskStore::default();
+    let report = sync::pull_issues(&fake, &store, "github:work", &pull(), now(), &Utc)
+        .await
+        .unwrap();
+    assert_eq!(report.issues, 150);
+    assert_eq!(fake.calls.lock().unwrap().len(), 2, "two pages of 100");
+
+    fake.set(many[1..].to_vec());
+    let report = sync::pull_issues(&fake, &store, "github:work", &pull(), now(), &Utc)
+        .await
+        .unwrap();
+    assert_eq!(report.closed, 1);
+    assert_eq!(mirrors(&store).await.len(), 149);
+}
+
+/// Review of PR 346: an answer without its list or count closes nothing.
+#[tokio::test]
+async fn an_answer_without_its_list_closes_nothing() {
+    let fake = FakeIssues::default();
+    fake.set(vec![issue("a/b", 1, "One")]);
+    let store = MemoryTaskStore::default();
+    sync::pull_issues(&fake, &store, "github:work", &pull(), now(), &Utc)
+        .await
+        .unwrap();
+    *fake.broken.lock().unwrap() = true;
+    let report = sync::pull_issues(&fake, &store, "github:work", &pull(), now(), &Utc).await;
+    assert!(report.is_err() || report.unwrap().closed == 0);
+    assert_eq!(mirrors(&store).await.len(), 1);
 }

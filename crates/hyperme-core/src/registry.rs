@@ -143,6 +143,11 @@ pub struct Pull {
     pub close_tool: Option<String>,
     #[serde(default)]
     pub close_args: BTreeMap<String, String>,
+    /// Issues: the argument that names the page, when the tool pages its answer, and the page
+    /// size asked for, by argument (GitHub: `page`, `perPage = 100`).
+    pub page_arg: Option<String>,
+    #[serde(default)]
+    pub page_size: BTreeMap<String, u32>,
     pub into: String,
 }
 

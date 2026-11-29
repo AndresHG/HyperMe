@@ -52,16 +52,20 @@
     offer = null;
   }
 
+  // ↵ closes and Esc leaves it open at GitHub, but only a fresh key press outside a text field
+  // and on no other button counts: a held key's repeat, or Enter meant for the New task field,
+  // never closes an issue (review of PR 346). Nothing takes focus by itself.
   function offerKeys(e: KeyboardEvent) {
+    if (!offer || e.repeat || e.isComposing) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable]')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       answer(false);
+    } else if (e.key === 'Enter' && !target?.closest('button')) {
+      e.preventDefault();
+      answer(true);
     }
-  }
-
-  // The offer's ↵ button takes focus, so Enter closes and Esc leaves it open at GitHub.
-  function focus(node: HTMLElement) {
-    node.focus();
   }
 
   async function add(e: KeyboardEvent) {
@@ -82,6 +86,8 @@
 
 </script>
 
+<svelte:window onkeydown={offerKeys} />
+
 <div id="today-root">
   {#if failed}
     <p class="error">{failed}</p>
@@ -100,8 +106,8 @@
         {#if offer}
           <div class="stale">
             <span class="what">{offer.question}</span>
-            <button onkeydown={offerKeys} onclick={() => answer(false)}>Not now <kbd>esc</kbd></button>
-            <button class="main" disabled={closing} use:focus onkeydown={offerKeys} onclick={() => answer(true)}>Close <kbd>↵</kbd></button>
+            <button onclick={() => answer(false)}>Not now <kbd>esc</kbd></button>
+            <button class="main" disabled={closing} onclick={() => answer(true)}>Close <kbd>↵</kbd></button>
           </div>
         {:else if closed}
           <p class="closed">{closed}</p>

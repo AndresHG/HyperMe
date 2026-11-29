@@ -724,6 +724,10 @@ pub async fn fetch_body<C: ToolCaller>(
     Ok(untrusted(text))
 }
 
+/// The most pages an issues pull reads: 1,000 issues at GitHub's 100 a page. Past that the
+/// answer is partial and nothing is closed.
+const MAX_PAGES: u32 = 10;
+
 /// What one issues pull did (spec 92 slice 11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IssueReport {
@@ -756,13 +760,42 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<IssueReport, SyncError> {
-    let args = expand_args(&pull.args, now, zone);
-    let answer = caller.call(&pull.server, &pull.tool, args).await?;
     let mut report = IssueReport::default();
     let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let mut seen = Vec::new();
-    let listed = items(&answer, pull)?;
-    for item in listed {
+    // Every page, up to MAX_PAGES. The answer counts as complete only when each page held its
+    // list and a count, none said it was incomplete, and the pages held every issue counted; a
+    // closed issue is inferred only from a complete answer (review of PR 346).
+    let mut listed: Vec<Value> = Vec::new();
+    let mut shaped = true;
+    let mut incomplete = false;
+    let mut total = None;
+    for page in 1..=MAX_PAGES {
+        let mut args = expand_args(&pull.args, now, zone);
+        if let Some(map) = args.as_object_mut() {
+            for (name, size) in &pull.page_size {
+                map.insert(name.clone(), Value::from(*size));
+            }
+            if let Some(name) = &pull.page_arg {
+                map.insert(name.clone(), Value::from(page));
+            }
+        }
+        let answer = caller.call(&pull.server, &pull.tool, args).await?;
+        let (Some(items), Some(count)) = (
+            answer.get(&pull.list).and_then(Value::as_array),
+            answer["total_count"].as_u64(),
+        ) else {
+            shaped = false;
+            break;
+        };
+        incomplete |= answer["incomplete_results"] == Value::Bool(true);
+        total = Some(count as usize);
+        listed.extend(items.iter().cloned());
+        if pull.page_arg.is_none() || items.is_empty() || listed.len() >= count as usize {
+            break;
+        }
+    }
+    for item in &listed {
         let field = |name: &str| text_at(item, &pull.fields, name);
         let (Some(id), Some(title)) = (field("id"), field("title")) else {
             report.skipped += 1;
@@ -792,10 +825,7 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         seen.push(id);
         report.issues += 1;
     }
-    let complete = answer["incomplete_results"] != Value::Bool(true)
-        && answer["total_count"]
-            .as_u64()
-            .is_none_or(|total| total as usize <= listed.len());
+    let complete = shaped && !incomplete && total.is_some_and(|t| t <= listed.len());
     if !complete {
         return Ok(report);
     }
