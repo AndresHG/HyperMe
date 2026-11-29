@@ -20,6 +20,9 @@ pub enum ErrorKind {
     Auth,
     /// Could not connect, or the connection dropped (R-19).
     Network,
+    /// The provider refused a new session: the account has as many open at once as its plan
+    /// allows (Speechmatics `quota_exceeded`). Trying again shortly may work.
+    Busy,
     /// A local device or OS service failed: microphone, clipboard.
     Device,
     /// Anything else the provider answered.
