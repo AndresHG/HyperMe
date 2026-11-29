@@ -41,13 +41,15 @@ impl CommandHandler for AppCommands {
     }
 }
 
-/// What was said, carried through a command's cards: the words for Paste as text, the app it
-/// was said into (Paste as text only pastes there), and the History entry that keeps the words
-/// until the command is done or pasted (review of PR 355).
+/// What was said, carried through a command's cards: the words for Paste as text, the process
+/// it was said into (Paste as text only pastes there), and the History entry that keeps the
+/// words until the command is done or pasted (review of PR 355).
 #[derive(Debug, Clone)]
 pub struct Said {
     pub words: String,
-    pub app: Option<String>,
+    /// The process in front when the command started: Paste as text pastes only there
+    /// (`chats::paste_allowed`, the answer card's rule).
+    pub pid: Option<i32>,
     pub dictation: Option<hyperme_core::traits::DictationId>,
 }
 
@@ -169,7 +171,7 @@ async fn work_out(
     let today = context.now.date();
     let said = Said {
         words: command.words.clone(),
-        app: command.app.clone(),
+        pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
         dictation: command.dictation,
     };
     match stages.understand(&command.text, &context).await {
@@ -415,33 +417,33 @@ fn now() -> (i64, time::Date) {
     )
 }
 
-/// Pastes the words where they were said (R-15, R-23), once the card has gone: only if that app
-/// is still in front and no password field has focus, as the engine's own Retry does; otherwise
-/// copies them and says so (review of PR 355).
+/// Pastes the words where they were said (R-15, R-23), once the card has gone: only into the
+/// app in front when the command started and never with secure input on, by the answer card's
+/// rule (`chats::paste_allowed`); otherwise copies them and the card says so.
 async fn paste_or_copy(app: &AppHandle, said: Said) -> Option<(Step, CommandView)> {
-    use hyperme_core::traits::{FocusInfo, Inserter};
-    use hyperme_platform::paste::macos::{CmdV, MacFocus, MacPasteboard};
+    use hyperme_core::traits::Inserter;
+    use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
     use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
     tokio::time::sleep(Duration::from_millis(150)).await;
     let mut inserter = ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER);
-    let same_app = said.app.is_some() && MacFocus.frontmost_app() == said.app;
-    if same_app && !MacFocus.secure_input() {
-        let pasted = inserter.paste(&said.words).await.is_ok();
-        if pasted {
-            finished(app, &said);
-            return None;
-        }
+    let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+    let secure = hyperme_platform::card_keys::macos::secure_input_on();
+    if crate::chats::paste_allowed(said.pid, front, secure)
+        && inserter.paste(&said.words).await.is_ok()
+    {
+        finished(app, &said);
+        return None;
     }
     let copied = inserter.copy(&said.words).await.is_ok();
     if copied {
         finished(app, &said);
     }
-    let line = match (&said.app, copied) {
-        (Some(name), true) => format!("{name} is not in front, so the words were copied"),
-        (None, true) => "The words were copied".to_owned(),
-        (_, false) => "The words could not be copied".to_owned(),
+    let line = match (copied, secure) {
+        (true, true) => "Copied, not pasted: a password field has focus",
+        (true, false) => "Copied, not pasted: another app is in front",
+        (false, _) => "The words could not be copied",
     };
-    Some((Step::Notice, notice("Copied", &line)))
+    Some((Step::Notice, notice("Paste as text", line)))
 }
 
 /// ↵ on a ticket's preview: the one write, never repeated (R-16). The card to show, and whether
