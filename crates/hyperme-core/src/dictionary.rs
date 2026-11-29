@@ -73,6 +73,11 @@ pub const NAME: &str = "Hyper";
 /// "Háiper" also covers "Haiper" and "HAIPER", since the matcher ignores case and accents, so
 /// removing it removes both. "Piper", also heard in the research, is left out: it is a real
 /// name, and the entry would rewrite it in every dictation.
+///
+/// When this is wired (spec 27, slice 6), the entry joins the live dictionary only while the
+/// 0.2 preview switch is on. With the switch off it must not be there: it would rewrite
+/// "Hiper" and "Haiper" to "Hyper" in every 0.1 dictation, Spanish "hiper" included. The wiring
+/// adds a test that dictation output with the switch off is byte-identical to today's.
 pub fn name_term() -> Term {
     Term {
         written: NAME.to_owned(),

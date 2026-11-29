@@ -333,14 +333,14 @@ pub enum Hotkey {
     Fn,
     RightOption,
     /// One or more modifiers and one other key, such as `ctrl+option+space`. The key is
-    /// lowercase.
+    /// lowercase; the modifiers are sorted, so `option+ctrl+space` is the same chord.
     Chord {
         modifiers: Vec<Modifier>,
         key: String,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Modifier {
     Cmd,
     Ctrl,
@@ -404,6 +404,7 @@ impl Hotkey {
         if Modifier::named(key).is_some() {
             return Err(invalid("the chord ends in a modifier, not a key"));
         }
+        seen.sort();
         Ok(Hotkey::Chord {
             modifiers: seen,
             key: (*key).to_owned(),
