@@ -215,6 +215,17 @@ mod reading {
         );
     }
 
+    /// A page number from the page far past any date (a `u32`) never panics: the grid stops at
+    /// the earliest page dates allow, with nothing earlier.
+    #[test]
+    fn a_huge_page_never_panics() {
+        for page in [5_000, 1_000_000, u32::MAX] {
+            let i = insights(&sample(), today(), page, week(), vec![], &[], (0, 0));
+            assert_eq!(i.grid.len(), GRID_WEEKS * 7);
+            assert!(!i.earlier);
+        }
+    }
+
     /// R-12: nothing yet is zeros and no speed, never a panic.
     #[test]
     fn an_empty_store_reads_as_zeros() {

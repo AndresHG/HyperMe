@@ -102,9 +102,9 @@ export const commands = {
 	chatClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_clear", undefined, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
-	 *  before, and so on; the week starts in the page's local time, as the Home page's does (R-10).
+	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.
 	 */
-	insights: (page: number, utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<InsightsView_Serialize>("insights", { page, utcOffsetMinutes }, options),
+	insights: (page: number, options?: InvokeOptions) => __TAURI_INVOKE<InsightsView_Serialize>("insights", { page }, options),
 	/**  **Reset stats** (R-3): deletes every count on the page. History and chats stay. */
 	insightsReset: (options?: InvokeOptions) => __TAURI_INVOKE<null>("insights_reset", undefined, options),
 	/**
