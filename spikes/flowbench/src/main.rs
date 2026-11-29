@@ -5,6 +5,7 @@
 
 mod audio;
 mod cleanup;
+mod commands;
 mod fake;
 mod http;
 mod lang;
@@ -176,6 +177,36 @@ struct Args {
     #[arg(long, value_name = "NAME")]
     record: Option<String>,
 
+    /// Time voice-command stages 2 and 3 on the texts in commands.json (spec 27, slice 1).
+    /// Real paid calls: a few cents per run
+    #[arg(long)]
+    commands: bool,
+
+    /// Command texts for --commands
+    #[arg(long, value_name = "PATH")]
+    commands_file: Option<PathBuf>,
+
+    /// Stage 2 model for --commands, as provider:model[:effort]; default: the app's cleanup
+    #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
+    classifier: String,
+
+    /// Stage 3 model for --commands, as provider:model[:effort]; repeat to compare
+    #[arg(long, default_value = "openai:gpt-6-luna:none")]
+    fields: Vec<String>,
+
+    /// Pause between commands in --commands, to stay under per-minute rate limits
+    #[arg(long, default_value_t = 1500)]
+    pace_ms: u64,
+
+    /// The 0.1 speech times (key release to final transcript) to add for release to card,
+    /// comma-separated ms
+    #[arg(long, value_delimiter = ',', default_value = "200")]
+    stt_ms: Vec<u64>,
+
+    /// The frontmost app named in the stage 3 request
+    #[arg(long, default_value = "Slack")]
+    app: String,
+
     /// Sample names to run, for example es-01 en-01; default: every WAV in samples/
     samples: Vec<String>,
 }
@@ -207,6 +238,9 @@ async fn main() -> Result<()> {
         };
         print!("{}", net::report(&hosts).await);
         return Ok(());
+    }
+    if args.commands {
+        return commands_run(&args).await;
     }
     if args.replay {
         let saved = replay::load_transcripts(
@@ -297,6 +331,66 @@ async fn main() -> Result<()> {
         }
         SttProvider::Fake => unreachable!("handled above"),
     }
+}
+
+/// `--commands`: stages 2 and 3 on the command texts; the report goes to target/.
+async fn commands_run(args: &Args) -> Result<()> {
+    let fixtures = commands::load(
+        &args
+            .commands_file
+            .clone()
+            .unwrap_or_else(|| crate_dir().join("commands.json")),
+    )?;
+    let http = http_client()?;
+    let classifier = commands::Endpoint::parse(&args.classifier, http.clone())?;
+    let fields = args
+        .fields
+        .iter()
+        .map(|spec| commands::Endpoint::parse(spec, http.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    let (date, _) = report::today()?;
+    let ctx = commands::CommandContext {
+        date,
+        weekday: report_command("date", &["+%A"]),
+        time_zone: time_zone(),
+        app: args.app.clone(),
+        dictionary: "HyperMe, GitHub, Hyper".to_owned(),
+    };
+    let header = commands::header()?;
+    let body = commands::run(commands::Options {
+        fixtures: &fixtures,
+        classifier: &classifier,
+        fields: &fields,
+        runs: args.runs,
+        pace: Duration::from_millis(args.pace_ms),
+        stt_ms: &args.stt_ms,
+        ctx,
+    })
+    .await?;
+    let content = header + &body;
+    println!("\n{content}");
+    let path = report::write_new(&crate_dir().join("target"), "command-stages", &content)?;
+    println!("Written to {}", path.display());
+    Ok(())
+}
+
+fn report_command(program: &str, args: &[&str]) -> String {
+    std::process::Command::new(program)
+        .args(args)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// The Mac's time zone name, such as Europe/Madrid, from the /etc/localtime link.
+fn time_zone() -> String {
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|p| {
+            let p = p.to_string_lossy().into_owned();
+            p.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
+        })
+        .unwrap_or_else(|| "UTC".to_owned())
 }
 
 fn live_model(args: &Args) -> String {

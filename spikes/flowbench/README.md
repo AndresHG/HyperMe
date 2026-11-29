@@ -224,6 +224,32 @@ Then drop `es-01 en-01` for all samples, and repeat with `--stt-provider deepgra
   did not on 25 November 2026: the session was refused (see `--vocab` above).
   Not verified there: the exact form of Speechmatics `language_hints`.
 
+## 9. Time voice-command stages (spec 27, slice 1)
+
+`--commands` times stages 2 and 3 of a voice command (`specs/27-voice-commands/spec.md`):
+the classifier (one short request that answers with a command name, on the cleanup model) and
+the fields (one tool-calling request). It reads the synthetic command texts in `commands.json`
+(English and Spanish, written for the bench, never spoken by anyone), warms each connection,
+then sends the requests one after another and times each from send to the parsed answer.
+Release to card adds the 0.1 speech times given with `--stt-ms`, pairing every speech time with
+every command.
+
+Models are `provider:model[:effort]`, with `provider` one of `groq`, `openai`, `anthropic` or
+`cerebras`; each reads its key from `<PROVIDER>_API_KEY`. Repeat `--fields` to compare models:
+
+```bash
+GROQ_API_KEY=$(security find-generic-password -a "$USER" -s GROQ_API_KEY -w) \
+OPENAI_API_KEY=$(security find-generic-password -a "$USER" -s OPENAI_API_KEY -w) \
+cargo run --release -- --commands --runs 2 \
+  --classifier groq:openai/gpt-oss-20b:low \
+  --fields openai:gpt-6-luna:none --fields groq:openai/gpt-oss-20b:low
+```
+
+These are real paid calls: a 30-command run with two stage 3 models costs about a cent. On a
+free Groq tier they also use the day's token allowance that dictation's cleanup shares, so keep
+runs few. The report is printed and written to `target/command-stages.md`, never to
+`docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -252,6 +278,13 @@ Then drop `es-01 en-01` for all samples, and repeat with `--stt-provider deepgra
 | `--mic` | | Live microphone instead of samples |
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
+| `--commands` | off | Time voice-command stages 2 and 3 (section 9) |
+| `--commands-file PATH` | `commands.json` | Command texts for `--commands` |
+| `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
+| `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare |
+| `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
+| `--stt-ms LIST` | `200` | 0.1 speech times in ms, comma-separated, added for release to card |
+| `--app NAME` | `Slack` | Frontmost app named in the stage 3 request |
 
 To try the cleanup on another host, change `--llm-base-url`, `--llm-key-env` and
 `--llm-model`. Check that host's current documentation first, and use `--reasoning-effort off`
@@ -296,6 +329,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/stt/deepgram.rs` | Deepgram streaming WebSocket |
 | `src/stt/ws.rs` | What the streaming providers share: socket, reader, end of speech |
 | `src/net.rs` | TCP round trips, `--net` |
+| `src/commands.rs` | `--commands`: the classifier and tool-call requests, their timing |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |
 | `src/quality.rs` | Fillers, unchanged texts, zero-edit and edit distance |
