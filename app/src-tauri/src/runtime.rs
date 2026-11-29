@@ -87,6 +87,13 @@ struct Shared {
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
     /// R-18, R-19).
     edited: Option<String>,
+    /// What a voice command's card on screen acts on, for that card only (spec 27, slice 6).
+    command: pill::CommandSlot<crate::voice_commands::Step>,
+    /// A voice command's first step, and its card when it has one, run or shown once the
+    /// dictation is idle.
+    command_pending: Option<(crate::voice_commands::Step, Option<pill::CommandView>)>,
+    /// The voice-command models, built once per provider change on the cleanup host (spec 27).
+    command_models: Option<Arc<any::CommandModels>>,
     /// The preferred microphones, which Settings changes for the next dictation (#221).
     microphones: Preference,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
@@ -231,6 +238,9 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         follow_up: None,
         question_card: false,
         fallback_notice: None,
+        command: pill::CommandSlot::default(),
+        command_pending: None,
+        command_models: None,
         edited: None,
         microphones: Preference::default(),
         mute: MuteSettings::new(true),
@@ -319,6 +329,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         &dictionary,
         &config,
     );
+    lock(app).command_models = build_command_models(&config, &providers);
     let (switch, providers) = watch::channel(Arc::new(providers));
     let (timing, timing_on, traces) = {
         let shared = lock(app);
@@ -381,6 +392,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     engine.questions(hyperme_core::commands::questions::Questions::from_config(
         &config,
         Arc::new(crate::chats::ChatQuestions(app.clone())),
+    ));
+    // Spec 27, slice 6: voice commands, behind the same switch.
+    engine.commands(hyperme_core::commands::handler::Commands::from_config(
+        &config,
+        Arc::new(crate::voice_commands::AppCommands(app.clone())),
     ));
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
@@ -460,6 +476,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
         store.set_labels(labels(&config));
         store.set_settings(TraceSettings::from_config(&config.history));
     }
+    lock(app).command_models = build_command_models(&config, &providers);
     switch.send_replace(Arc::new(providers));
     Ok(())
 }
@@ -566,6 +583,8 @@ fn with_dictionary(
 /// Hands a dictionary saved in Settings to the running dictation (spec 93, R-10a). Before the
 /// dictation is running there is nothing to update: it reads the file when it starts.
 pub fn update_dictionary(app: &AppHandle, dictionary: Dictionary) {
+    // Spec 27, R-4: the name's entry only while the 0.2 preview switch is on.
+    let dictionary = crate::dictionary::live(app, &dictionary);
     if let Some(updates) = lock(app).dictionary.clone() {
         updates.send(dictionary);
     }
@@ -658,6 +677,11 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
+            // Spec 27 (review of PR 355): a new dictation disarms any command card.
+            let mut shared = lock(&app);
+            shared.command.clear();
+            shared.command_pending = None;
+            drop(shared);
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
         }
         match status {
@@ -680,6 +704,20 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 let edited = lock(&app).edited.take();
                 if let Some(text) = edited {
                     show_card(&app, pill::edited_card(&text), false);
+                }
+                // Spec 27, slice 6: a command's card, once the dictation has ended.
+                let pending = lock(&app).command_pending.take();
+                match pending {
+                    // A sure command is written now that the dictation is over (R-19).
+                    Some((step, _)) if step.runs_first() => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let next = crate::voice_commands::start(&app, step).await;
+                            next_command_card(&app, next);
+                        });
+                    }
+                    Some((step, Some(view))) => arm_command_card(&app, step, view),
+                    _ => {}
                 }
                 // R-28: the notice waits until the "Pasted · via" pill has been read.
                 if let Some(card) = lock(&app).fallback_notice.take() {
@@ -745,6 +783,7 @@ fn show(app: &AppHandle, view: View) {
             shared.follow_up = Some(answer.thread);
             unfinished = pill::answer_unfinished(&answer);
         }
+        shared.command.clear();
         (shared.generation, was_pill, unfinished)
     };
     // An answer still streaming stops with its card: it would spend tokens for nothing and could
@@ -931,6 +970,23 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         let _ = crate::chats::answer_regenerate(app).await;
                     });
                 }
+                // The key came from the card on screen (its tap's serial was checked above), so
+                // it answers with that card's command serial.
+                Some(pill::CardAnswer::CommandMain) => {
+                    if let Some(serial) = lock(app).command.current() {
+                        card_command_main(app.clone(), serial);
+                    }
+                }
+                Some(pill::CardAnswer::CommandSecond) => {
+                    if let Some(serial) = lock(app).command.current() {
+                        card_command_second(app.clone(), serial);
+                    }
+                }
+                Some(pill::CardAnswer::Pick(n)) => {
+                    if let Some(serial) = lock(app).command.current() {
+                        card_command_pick(app.clone(), serial, n);
+                    }
+                }
                 None => {}
             }
             return;
@@ -1032,7 +1088,127 @@ pub fn card_action(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {
+    // Esc on a command's card drops it: nothing more is written (R-19).
+    lock(&app).command.clear();
     settle(&app);
+}
+
+/// Keeps a voice command's first step and card for when the dictation is idle (spec 27, slice
+/// 6). Replaces any earlier one.
+pub fn set_command(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    card: Option<pill::CommandView>,
+) {
+    lock(app).command_pending = Some((step, card));
+}
+
+/// The voice-command models for the providers in use, if they could be built.
+pub fn command_models(app: &AppHandle) -> Option<Arc<any::CommandModels>> {
+    lock(app).command_models.clone()
+}
+
+/// Builds the voice-command models for `providers` (spec 27): on the cleanup host, so the
+/// classifier and a Commands model on the same provider share its warm connection. Done when the
+/// providers are built, never per command; `None` when they cannot be (a missing key), and
+/// commands then say so.
+fn build_command_models(
+    config: &Config,
+    providers: &Providers<any::Speech, any::Cleanup>,
+) -> Option<Arc<any::CommandModels>> {
+    if !hyperme_core::preview::v0_2(config) {
+        return None;
+    }
+    any::command_models(config, &KeychainStore::new(), &providers.cleanup)
+        .ok()
+        .map(Arc::new)
+}
+
+/// Holds `step` for a new card and shows it: the card carries the serial its answers need.
+fn arm_command_card(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    mut view: pill::CommandView,
+) {
+    {
+        let mut shared = lock(app);
+        // A dictation already under way: the card would not show, so its step is not armed.
+        if shared.busy {
+            return;
+        }
+        view.serial = shared.command.arm(step);
+    }
+    let done = view.step == pill::CommandStep::Done;
+    let serial = view.serial;
+    show_card(app, pill::Card::Command(view), false);
+    if done {
+        // A done card offers ⌘Z for five seconds, then goes (R-13).
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(crate::voice_commands::UNDO_FOR).await;
+            if lock(&app).command.current() == Some(serial) {
+                lock(&app).command.clear();
+                settle(&app);
+            }
+        });
+    }
+}
+
+/// What a command card's answer leads to: the next card, or the card goes.
+fn next_command_card(
+    app: &AppHandle,
+    next: Option<(crate::voice_commands::Step, pill::CommandView)>,
+) {
+    match next {
+        Some((step, view)) => arm_command_card(app, step, view),
+        None => settle(app),
+    }
+}
+
+/// Shows a card that waits on nothing, while a step runs ("Creating…").
+pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) {
+    show_card(app, pill::Card::Command(view), false);
+}
+
+/// A command card's main button, or its key: Save, Create, Undo (⌘Z), Paste as text (↵). Only
+/// for the card on screen (`serial`), once.
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_main(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::main(&app, step).await;
+        next_command_card(&app, next);
+    });
+}
+
+/// A command card's second button, or ⌘↵: Paste as text on a best guess (R-23).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_second(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    settle(&app);
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::second(&app, step).await;
+        next_command_card(&app, next);
+    });
+}
+
+/// A pick on a command's choice card, 1 to 3, by click or key (R-24).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_pick(app: AppHandle, serial: u64, n: u8) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let next = crate::voice_commands::pick(&app, step, n).await;
+        next_command_card(&app, next);
+    });
 }
 
 /// Sizes the panel for `width` and puts it at the bottom centre.
@@ -1099,6 +1275,7 @@ fn hide(app: &AppHandle) {
         shared.generation += 1;
         shared.view = None;
         shared.question_card = false;
+        shared.command.clear();
         shared.card.clear()
     };
     // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer

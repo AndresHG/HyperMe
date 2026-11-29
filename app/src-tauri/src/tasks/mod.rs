@@ -91,6 +91,18 @@ fn registry(
     .map_err(|e| e.to_string())
 }
 
+/// The connectors' registry, from the presets and the config (spec 27: tickets).
+pub fn connector_registry(
+    app: &tauri::AppHandle,
+) -> Result<hyperme_core::registry::Registry, String> {
+    registry(app, &*config(app)?)
+}
+
+/// The task store for a voice command: only while daily tasks run (the 0.2 preview is on).
+pub fn task_store(app: &tauri::AppHandle) -> Result<Arc<SqliteTaskStore>, String> {
+    Ok(tasks_on(app)?.store.clone())
+}
+
 /// The job table from the store and the config: the built-in jobs and one sync job per
 /// connected connector's server (R-31; specs/97-google-connectors, R-16).
 async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Vec<Job>, String> {

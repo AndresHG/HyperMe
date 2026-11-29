@@ -85,6 +85,20 @@ pub fn name_term() -> Term {
     }
 }
 
+/// The dictionary dictation uses (spec 27, R-4, slice 6): with the 0.2 preview switch on, the
+/// stored one with the name's default entry added when it has none; with the switch off, the
+/// stored one unchanged, so 0.1 dictation is byte-identical to before for everyone ("hiper"
+/// stays "hiper"; an entry the user wrote themselves is theirs).
+pub fn live(stored: &Dictionary, preview: bool) -> Dictionary {
+    let has_name = stored.terms().iter().any(|t| t.written == NAME);
+    if !preview || has_name {
+        return stored.clone();
+    }
+    let mut terms = stored.terms().to_vec();
+    terms.push(name_term());
+    Dictionary::new(terms)
+}
+
 /// What a fix from History made of the dictionary (R-12, R-17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Corrected {

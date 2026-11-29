@@ -455,3 +455,25 @@ fn refusals_do_not_echo_the_transcript() {
     assert!(text.contains("answer"), "{text}");
     assert!(!text.contains(secret), "{text}");
 }
+
+/// Entities research (29 November 2026): the title the model fills is the user's own words, and
+/// a plan keeps it as given, names included.
+#[test]
+fn a_title_is_kept_in_the_users_words() {
+    let registry = ToolRegistry::built_in();
+    let add = registry.get("add_tasks").unwrap();
+    assert_eq!(
+        add.schema["properties"]["tasks"]["items"]["properties"]["title"]["description"],
+        "The task, in the user's words."
+    );
+    let call = ToolCall {
+        name: "add_tasks".to_owned(),
+        arguments: json!({"tasks": [{"title": "Llamar a Alex de Acme"}]}),
+    };
+    let valid = validate_call(&registry, &["add_tasks"], &[call]).unwrap();
+    let plan = hyperme_core::commands::task_actions::plan(&valid, &[], &[]).unwrap();
+    let hyperme_core::commands::task_actions::Change::Add(tasks) = plan.change else {
+        panic!("an add");
+    };
+    assert_eq!(tasks[0].title, "Llamar a Alex de Acme");
+}

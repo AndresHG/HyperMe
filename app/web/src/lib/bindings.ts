@@ -167,6 +167,15 @@ export const commands = {
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
 	 */
 	cardAction: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_action", undefined, options),
+	/**
+	 *  A command card's main button, or its key: Save, Create, Undo (⌘Z), Paste as text (↵). Only
+	 *  for the card on screen (`serial`), once.
+	 */
+	cardCommandMain: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_main", { serial }, options),
+	/**  A command card's second button, or ⌘↵: Paste as text on a best guess (R-23). */
+	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
+	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
+	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
 	/**
 	 *  Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
@@ -662,6 +671,63 @@ export type CloseOfferView = {
 	/**  "Close AndresHG/HyperMe#350 in GitHub too?" */
 	question: string,
 };
+
+/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+export type CommandCard = CommandCard_Serialize | CommandCard_Deserialize;
+
+/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+export type CommandCard_Deserialize = {
+	/**
+	 *  Which card this is: the page sends it back with a click, and only the card on screen is
+	 *  answered ([`CommandSlot`]).
+	 */
+	serial: number,
+	step: CommandStep,
+	title: string,
+	/**  What was understood, a line each. */
+	lines: string[],
+	/**  The choices of a choice card, keyed 1, 2, 3. */
+	options: string[],
+	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
+	main?: string | null,
+	/**  The second button's word: Paste as text on a best guess. */
+	second?: string | null,
+};
+
+/**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
+export type CommandCard_Serialize = {
+	/**
+	 *  Which card this is: the page sends it back with a click, and only the card on screen is
+	 *  answered ([`CommandSlot`]).
+	 */
+	serial: number,
+	step: CommandStep,
+	title: string,
+	/**  What was understood, a line each. */
+	lines: string[],
+	/**  The choices of a choice card, keyed 1, 2, 3. */
+	options: string[],
+	/**  The main button's word: Undo, Paste as text, Save, Create issue. */
+	main: string | null,
+	/**  The second button's word: Paste as text on a best guess. */
+	second: string | null,
+};
+
+/**  Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler. */
+export type CommandStep = 
+/**  Saved: Undo (⌘Z) for 5 seconds (R-13, R-15). */
+"done" | 
+/**  Undone: Paste as text (↵) (R-15). */
+"undone" | 
+/**
+ *  A best guess or a ticket's preview: the main action (↵), and Paste as text when offered
+ *  (⌘↵) (R-13, R-23).
+ */
+"confirm" | 
+/**  A pick, 1 to 3 (R-24). */
+"choose" | 
+/**  A line to read. */
+"notice";
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
 
@@ -1477,7 +1543,9 @@ export type PillCard_Deserialize = {
 	kind: "alert",
 } & AlertCard_Deserialize | {
 	kind: "answer",
-} & AnswerCard_Deserialize;
+} & AnswerCard_Deserialize | {
+	kind: "command",
+} & CommandCard_Deserialize;
 
 /**  A card the pill grows into: the morning card, an alert or an answer. */
 export type PillCard_Serialize = {
@@ -1486,7 +1554,9 @@ export type PillCard_Serialize = {
 	kind: "alert",
 } & AlertCard_Serialize | {
 	kind: "answer",
-} & AnswerCard_Serialize;
+} & AnswerCard_Serialize | {
+	kind: "command",
+} & CommandCard_Serialize;
 
 /**  The pill has shrunk away. */
 export type PillHidden = null;

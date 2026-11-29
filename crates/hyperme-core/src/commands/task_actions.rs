@@ -123,7 +123,8 @@ pub struct Written {
 }
 
 impl Written {
-    fn of(task: &Task) -> Written {
+    /// The task as it is now.
+    pub fn of(task: &Task) -> Written {
         let mut blocked_by = task.blocked_by.clone();
         blocked_by.sort_unstable();
         Written {
