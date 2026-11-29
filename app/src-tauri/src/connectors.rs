@@ -55,6 +55,10 @@ pub struct Page {
     /// What Disconnect cannot do here, said before it runs: a device-flow token is revoked at
     /// the provider by the user (#339, AC-9).
     disconnect_note: Option<String>,
+    /// The connector takes tickets, so the page asks where they go (spec 27 slice 7).
+    tickets: bool,
+    default_repo: String,
+    repos: Vec<String>,
 }
 
 /// The setup sheet for one OAuth preset.
@@ -208,6 +212,11 @@ fn build_view(
             let entry = connectors.accounts.iter().find(|a| a.id() == row.id);
             Some(Page {
                 oauth: matches!(connector.auth, Auth::OAuth(_) | Auth::Device(_)),
+                tickets: connector.actions.iter().any(|a| a.ticket),
+                default_repo: entry
+                    .and_then(|a| a.default_repo.clone())
+                    .unwrap_or_default(),
+                repos: entry.map(|a| a.repos.clone()).unwrap_or_default(),
                 disconnect_note: match &connector.auth {
                     Auth::Device(device) => Some(format!(
                         "{} still lists HyperMe until you revoke it at {}.",
@@ -395,6 +404,21 @@ pub fn connectors_set_enabled(
 ) -> Result<(), String> {
     save(&app, |connectors, _| {
         cs::set_enabled(connectors, &account, enabled)
+    })
+}
+
+/// Where a tracker account's tickets go (spec 27 slice 7, D-3): the default repository and
+/// the others the user may name.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn connectors_set_repos(
+    app: AppHandle,
+    account: String,
+    default_repo: String,
+    repos: Vec<String>,
+) -> Result<(), String> {
+    save(&app, |connectors, _| {
+        cs::set_repos(connectors, &account, &default_repo, &repos)
     })
 }
 

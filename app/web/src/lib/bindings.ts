@@ -243,6 +243,11 @@ export const commands = {
 	connectorsView: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectorsView_Serialize>("connectors_view", undefined, options),
 	connectorsSetTool: (connector: string, tool: string, access: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_tool", { connector, tool, access }, options),
 	connectorsSetEnabled: (account: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_enabled", { account, enabled }, options),
+	/**
+	 *  Where a tracker account's tickets go (spec 27 slice 7, D-3): the default repository and
+	 *  the others the user may name.
+	 */
+	connectorsSetRepos: (account: string, defaultRepo: string, repos: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_repos", { account, defaultRepo, repos }, options),
 	/**  Adds a custom server and returns its id; its bearer token, if any, is entered next. */
 	connectorsAddCustom: (form: CustomForm, options?: InvokeOptions) => __TAURI_INVOKE<string>("connectors_add_custom", { form }, options),
 	/**  A custom server's bearer token goes straight to the keychain; it is never sent back. */
@@ -680,6 +685,10 @@ export type ConnectorPage_Deserialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note?: string | null,
+	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	tickets: boolean,
+	default_repo: string,
+	repos: string[],
 };
 
 /**  One account's or custom server's page. */
@@ -711,6 +720,10 @@ export type ConnectorPage_Serialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note: string | null,
+	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	tickets: boolean,
+	default_repo: string,
+	repos: string[],
 };
 
 /**  One row of the list page or of Setup check. */

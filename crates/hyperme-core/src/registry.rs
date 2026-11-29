@@ -269,6 +269,15 @@ pub struct Action {
     /// The arguments shown, in order, each with its label: `[["to", "To"], ...]`.
     #[serde(default)]
     pub fields: Vec<[String; 2]>,
+    /// This tool creates a ticket: the built-in `create_ticket` command calls it (spec 27
+    /// slice 7).
+    #[serde(default)]
+    pub ticket: bool,
+    /// The server the tool is on, when the connector has more than one.
+    pub server: Option<String>,
+    /// Arguments always sent, whatever the user said, such as `method = "create"`.
+    #[serde(default)]
+    pub fixed: BTreeMap<String, String>,
 }
 
 impl Connector {

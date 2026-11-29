@@ -96,6 +96,8 @@ fn account(features: &[&str]) -> AccountEntry {
         label: "work".to_owned(),
         enabled: true,
         features: features.iter().map(|f| (*f).to_owned()).collect(),
+        default_repo: None,
+        repos: Vec::new(),
     }
 }
 

@@ -12,6 +12,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it | added command settings by hand (no Settings row yet) |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |
 | `[answers]` | the whole section | added Chat answer settings by hand (no Settings row yet) |
+| `[[connectors.accounts]]` | the lines `default_repo = …` and `repos = …` | set a GitHub account's repositories (Settings → Connectors → GitHub) |
 
 Your dictation, speech, cleanup, history, timing, task, provider and connector settings stay as they are: the older build reads them.
 

@@ -29,6 +29,13 @@ pub struct AccountEntry {
     /// Empty means the connector's defaults.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// A tracker account: where "create a ticket" goes when no repository is said
+    /// (`owner/name`; spec 27 slice 7, D-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_repo: Option<String>,
+    /// Other repositories a ticket may go to, picked by saying their name ("in mobile app").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -65,6 +72,9 @@ impl AccountEntry {
                 "label {:?} must be lowercase letters, digits, - or _, starting with a letter",
                 self.label
             ));
+        }
+        for repo in self.default_repo.iter().chain(&self.repos) {
+            crate::commands::ticket::check_repo(repo)?;
         }
         Ok(())
     }
@@ -178,6 +188,8 @@ fn custom_row(
         label: String::new(),
         enabled: true,
         features: Vec::new(),
+        default_repo: None,
+        repos: Vec::new(),
     };
     let (state, tone) = account_state(&entry, health(&connector.id, ""), now);
     Row {
@@ -534,4 +546,33 @@ pub fn write_connectors(text: &str, connectors: &Connectors) -> Result<String, C
     }
     Config::parse(&out, Path::new("config.toml"))?;
     Ok(out)
+}
+
+/// Saves a tracker account's repositories from Settings (spec 27 slice 7, D-3): the default
+/// for tickets, and others picked by saying their name. Blank entries are dropped; each must
+/// be `owner/name`.
+pub fn set_repos(
+    connectors: &mut Connectors,
+    account: &str,
+    default_repo: &str,
+    repos: &[String],
+) -> Result<(), String> {
+    let entry = connectors
+        .accounts
+        .iter_mut()
+        .find(|a| a.id() == account)
+        .ok_or_else(|| format!("{account} is not a connected account"))?;
+    let default_repo = Some(default_repo.trim().to_owned()).filter(|r| !r.is_empty());
+    let mut others: Vec<String> = Vec::new();
+    for repo in repos.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        if Some(repo) != default_repo.as_deref() && !others.iter().any(|o| o == repo) {
+            others.push(repo.to_owned());
+        }
+    }
+    for repo in default_repo.iter().chain(&others) {
+        crate::commands::ticket::check_repo(repo)?;
+    }
+    entry.default_repo = default_repo;
+    entry.repos = others;
+    Ok(())
 }

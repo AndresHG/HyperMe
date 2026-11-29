@@ -75,3 +75,50 @@ pub async fn run_action<C: Confirmer + Sync>(
         .map(Some)
         .map_err(ActionError::Connector)
 }
+
+/// How a ticket command ended (spec 27 slice 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TicketEnd {
+    /// Esc on the card: nothing was sent (R-19).
+    Dropped,
+    /// The issue was made; its number and link, for the done card.
+    Created(hyperme_core::commands::ticket::Created),
+    /// The server took the write but its answer held no link.
+    Made,
+}
+
+/// Runs a ticket plan through its card (AC-8): Esc sends nothing; ↵ sends the one write, which
+/// is never retried, so a failure or a timeout after ↵ is reported, not repeated (R-16).
+pub async fn run_ticket<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    plan: &hyperme_core::commands::ticket::TicketPlan,
+    confirmer: &C,
+) -> Result<TicketEnd, ActionError> {
+    if confirmer.confirm(&plan.preview).await == Decision::Esc {
+        return Ok(TicketEnd::Dropped);
+    }
+    let Value::Object(arguments) = plan.arguments.clone() else {
+        return Err(ActionError::Refused(
+            "a ticket's arguments must be an object".to_owned(),
+        ));
+    };
+    let result = server
+        .call_tool(
+            &plan.tool,
+            Some(arguments),
+            std::slice::from_ref(&plan.tool),
+        )
+        .await
+        .map_err(ActionError::Connector)?;
+    let answer = serde_json::to_value(&result).unwrap_or_default();
+    if answer["isError"] == Value::Bool(true) {
+        let text = answer["content"][0]["text"]
+            .as_str()
+            .unwrap_or("the server refused the ticket");
+        return Err(ActionError::Refused(text.chars().take(200).collect()));
+    }
+    Ok(
+        hyperme_core::commands::ticket::created(&answer)
+            .map_or(TicketEnd::Made, TicketEnd::Created),
+    )
+}
