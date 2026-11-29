@@ -78,6 +78,11 @@ impl Tool {
 }
 
 impl Tool {
+    /// The arguments fit the tool's schema.
+    pub fn accepts(&self, arguments: &Value) -> bool {
+        self.validator.is_valid(arguments)
+    }
+
     /// A built-in read tool outside the command registry, such as Chat's `day_context`
     /// (spec 271, R-15); `None` when its schema does not compile.
     pub fn read_tool(name: &str, description: &str, schema: Value) -> Option<Tool> {

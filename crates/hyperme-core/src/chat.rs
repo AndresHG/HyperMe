@@ -129,6 +129,9 @@ pub struct Answers<'a, M> {
     pub search: Vec<&'a Tool>,
     /// From release to the first word (R-24).
     pub deadline: Duration,
+    /// After the first word, the longest wait for the next piece: a stream that stalls longer
+    /// ends the turn (R-24).
+    pub idle: Duration,
 }
 
 impl<M> std::fmt::Debug for Answers<'_, M> {
@@ -172,7 +175,6 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
 
         let mut messages = request(question);
         let deadline = tokio::time::Instant::now() + self.deadline;
-        let mut first = true;
         let (mut text, mut day_called) = (String::new(), false);
         let (mut tokens_in, mut tokens_out) = (0, 0);
         for round in 0..MAX_ROUNDS {
@@ -185,25 +187,29 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                 let mut produced: Option<Result<(), Error>> = None;
                 let mut calls = Vec::new();
                 loop {
-                    let next = async {
-                        if first {
-                            tokio::time::timeout_at(deadline, events.recv()).await
-                        } else {
-                            Ok(events.recv().await)
-                        }
+                    // Until the first word, the deadline from release holds, tool rounds
+                    // included; after it, each piece must follow the last within `idle`.
+                    let started = !text.is_empty();
+                    let until = if started {
+                        tokio::time::Instant::now() + self.idle
+                    } else {
+                        deadline
                     };
+                    let next = tokio::time::timeout_at(until, events.recv());
                     tokio::select! {
                         result = &mut produce, if produced.is_none() => produced = Some(result),
                         event = next => match event {
+                            Err(_) if started => return AnswerOutcome::Failed(Error {
+                                kind: ErrorKind::Network,
+                                message: "the answer stopped coming".to_owned(),
+                            }),
                             Err(_) => return AnswerOutcome::TooLong,
                             Ok(None) => break,
                             Ok(Some(AnswerEvent::Text(piece))) => {
-                                first = false;
                                 on_text(&piece);
                                 text.push_str(&piece);
                             }
                             Ok(Some(AnswerEvent::ToolCall { id, name, arguments })) => {
-                                first = false;
                                 calls.push((id, name, arguments));
                             }
                             Ok(Some(AnswerEvent::Usage { tokens_in: i, tokens_out: o })) => {
@@ -226,19 +232,24 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                 break;
             }
             for (id, name, arguments) in calls {
-                if !offered.iter().any(|t| t.name == name) {
+                let Some(tool) = offered.iter().find(|t| t.name == name) else {
                     return AnswerOutcome::Failed(Error {
                         kind: ErrorKind::Other,
                         message: format!(
                             "the answers model asked for {name}, which a question cannot use"
                         ),
                     });
-                }
-                day_called |= name == DAY_CONTEXT;
-                let content = runner
-                    .run(&name, &arguments)
-                    .await
-                    .unwrap_or_else(|why| format!("The tool failed: {why}"));
+                };
+                let content = if !tool.accepts(&arguments) {
+                    "The arguments did not fit the tool's schema; answer without it.".to_owned()
+                } else {
+                    day_called |= name == DAY_CONTEXT;
+                    match tokio::time::timeout(self.idle, runner.run(&name, &arguments)).await {
+                        Ok(Ok(content)) => content,
+                        Ok(Err(why)) => format!("The tool failed: {why}"),
+                        Err(_) => "The tool took too long; answer without it.".to_owned(),
+                    }
+                };
                 messages.push(Message::ToolCall {
                     id: id.clone(),
                     name,
@@ -246,6 +257,12 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                 });
                 messages.push(Message::ToolResult { id, content });
             }
+        }
+        if text.trim().is_empty() {
+            return AnswerOutcome::Failed(Error {
+                kind: ErrorKind::Other,
+                message: "the model returned no answer".to_owned(),
+            });
         }
         AnswerOutcome::Answered {
             text,

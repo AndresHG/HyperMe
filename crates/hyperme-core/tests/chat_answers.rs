@@ -168,6 +168,7 @@ fn answers<'a>(world: &'a World, model: &'a FakeModel) -> Answers<'a, FakeModel>
         day_rows: &world.rows,
         search: world.search.iter().collect(),
         deadline: Duration::from_secs(6),
+        idle: Duration::from_secs(6),
     }
 }
 
@@ -413,4 +414,89 @@ fn a_follow_up_action_goes_to_the_command_path() {
         follow_up("and Chile?", &table, &registry),
         FollowUp::Question
     );
+}
+
+/// R-24 (review of PR 328): after a tool round, a stream that never sends its next piece ends
+/// the turn instead of hanging; so does one that stops mid-answer.
+#[tokio::test(start_paused = true)]
+async fn a_stall_after_a_tool_round_or_mid_answer_ends_the_turn() {
+    let world = world(false);
+    let stalled = FakeModel::new(vec![
+        calls(DAY_CONTEXT, json!({"range": "today"})),
+        Reply::Events(
+            Duration::from_secs(3600),
+            vec![AnswerEvent::Text("late".to_owned())],
+        ),
+    ]);
+    let (outcome, _, _) = ask(&world, &stalled, "what's after lunch today?", &[], false).await;
+    assert!(matches!(outcome, AnswerOutcome::TooLong), "{outcome:?}");
+
+    /// A model that sends a first piece, then nothing for an hour.
+    #[derive(Clone, Default)]
+    struct Stops;
+    impl AnswerModel for Stops {
+        fn model(&self) -> &str {
+            "stops"
+        }
+        async fn stream(
+            &self,
+            _: &[Message],
+            _: &[&Tool],
+            events: UnboundedSender<AnswerEvent>,
+        ) -> Result<(), Error> {
+            let _ = events.send(AnswerEvent::Text("The first".to_owned()));
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            Ok(())
+        }
+    }
+    let stops = Stops;
+    let answers = Answers {
+        model: &stops,
+        day_rows: &world.rows,
+        search: Vec::new(),
+        deadline: Duration::from_secs(6),
+        idle: Duration::from_secs(6),
+    };
+    let context = context();
+    let question = Question {
+        text: "Tell me a story",
+        earlier: &[],
+        day_used: false,
+        context: &context,
+    };
+    let outcome = answers.answer(&question, &Runner::default(), |_| {}).await;
+    let AnswerOutcome::Failed(error) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(error.message.contains("stopped"), "{}", error.message);
+}
+
+/// R-1 (review of PR 328): an answer with no text, only reasoning or nothing, is a failure, so
+/// the card is never blank.
+#[tokio::test(start_paused = true)]
+async fn an_empty_answer_is_a_failure() {
+    let world = world(false);
+    let model = FakeModel::new(vec![tokens(&["  ", "\n"])]);
+    let (outcome, _, _) = ask(&world, &model, "Anything?", &[], false).await;
+    let AnswerOutcome::Failed(error) = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(error.message.contains("no answer"), "{}", error.message);
+}
+
+/// R-17 (review of PR 328): a tool call whose arguments do not fit the tool's schema is never
+/// run; the model is told so and answers without it.
+#[tokio::test(start_paused = true)]
+async fn arguments_that_do_not_fit_are_never_run() {
+    let world = world(false);
+    let model = FakeModel::new(vec![
+        calls(DAY_CONTEXT, json!({"range": "next year"})),
+        tokens(&["I can only look at this week."]),
+    ]);
+    let (outcome, shown, runner) =
+        ask(&world, &model, "what do I have tomorrow?", &[], false).await;
+    assert!(runner.asked.lock().unwrap().is_empty());
+    assert!(all_text(&model.seen()[1].0).contains("did not fit"));
+    assert_eq!(shown, "I can only look at this week.");
+    assert!(matches!(outcome, AnswerOutcome::Answered { .. }));
 }
