@@ -8,10 +8,14 @@ use std::time::Duration;
 
 use hyperme_core::connector_setup::{consent_scopes, in_testing};
 use hyperme_core::connectors::AccountData;
-use hyperme_core::registry::{Auth, Connector};
+use std::sync::Arc;
+
+use hyperme_core::registry::{Auth, Connector, DeviceEndpoints, Transport};
 use hyperme_core::secrets::SecretStore;
 use serde_json::{Value, json};
 
+use crate::device::{DeviceClient, DeviceToken};
+use crate::mcp::{AccountAuth, ConnectorError, RemoteServer};
 use crate::oauth::{AccessToken, Browser, OAuthClient, OAuthConfig, OAuthError};
 
 /// Why setting up or disconnecting failed. Never carries a token or a secret.
@@ -29,6 +33,10 @@ pub enum SetupError {
         fix_url: Option<String>,
     },
     Auth(OAuthError),
+    /// The server refused a pasted token; it was not kept (#339, AC-7).
+    TokenRefused,
+    /// The token works but the server could not be checked.
+    Check(String),
     /// The account's cached data could not be deleted.
     Data(String),
 }
@@ -45,6 +53,11 @@ impl fmt::Display for SetupError {
                  to In production, then sign in again"
             ),
             SetupError::Auth(error) => write!(f, "{error}"),
+            SetupError::TokenRefused => write!(
+                f,
+                "GitHub did not take this token; check it can read issues, then paste it again"
+            ),
+            SetupError::Check(reason) => write!(f, "could not check the token: {reason}"),
             SetupError::Data(reason) => write!(f, "could not delete the account's data: {reason}"),
         }
     }
@@ -181,4 +194,153 @@ pub async fn disconnect(
     let revoked = oauth.revoke(store, account).await;
     data.delete_account(account).map_err(SetupError::Data)?;
     revoked.map_err(SetupError::from)
+}
+
+/// The device flow of a device-flow connector (#339).
+pub fn device_client(connector: &Connector) -> Result<DeviceClient, SetupError> {
+    match &connector.auth {
+        Auth::Device(endpoints) => Ok(DeviceClient::new(endpoints)),
+        _ => Err(SetupError::NotOAuth),
+    }
+}
+
+/// Keeps a device-flow token (AC-5): the access token under `account`, a refresh token, if
+/// GitHub gave one, under `<account>#refresh`.
+pub fn save_device_token(
+    store: &dyn SecretStore,
+    account: &str,
+    token: &DeviceToken,
+) -> Result<(), SetupError> {
+    let keychain = |e| SetupError::Auth(OAuthError::Keychain(e));
+    store.set(account, &token.access).map_err(keychain)?;
+    let refresh_item = AccountAuth::refresh_item(account);
+    match &token.refresh {
+        Some(refresh) => store.set(&refresh_item, refresh).map_err(keychain),
+        None => store.delete(&refresh_item).map_err(keychain),
+    }
+}
+
+/// A device-flow app's client for refreshing, with its client ID alone: there is no secret.
+fn refresh_client(endpoints: &DeviceEndpoints) -> OAuthClient {
+    OAuthClient::new(OAuthConfig {
+        auth_url: String::new(),
+        token_url: endpoints.token_url.clone(),
+        revoke_url: None,
+        client_id: endpoints.client_id.clone(),
+        client_secret: None,
+        extra_auth_params: Vec::new(),
+    })
+}
+
+/// How `account`'s servers get their token, whatever the connector signs in with.
+pub fn account_auth(
+    connector: &Connector,
+    store: Arc<dyn SecretStore + Send + Sync>,
+    account: &str,
+) -> Result<AccountAuth, SetupError> {
+    match &connector.auth {
+        Auth::OAuth(_) => Ok(AccountAuth::new(
+            Arc::new(oauth_client(connector, &*store)?),
+            store,
+            account,
+        )),
+        Auth::Device(endpoints) => Ok(AccountAuth::stored(
+            store,
+            account,
+            Some(Arc::new(refresh_client(endpoints))),
+        )),
+        Auth::Bearer => Ok(AccountAuth::stored(store, account, None)),
+        Auth::None => Err(SetupError::NotOAuth),
+    }
+}
+
+/// Saves a pasted token under `account` and checks it by listing the first server's tools
+/// (AC-7). A token the server refuses is removed again. Returns how many tools it offers.
+pub async fn paste_token(
+    connector: &Connector,
+    store: Arc<dyn SecretStore + Send + Sync>,
+    account: &str,
+    token: &str,
+) -> Result<usize, SetupError> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err(SetupError::TokenRefused);
+    }
+    let keychain = |e| SetupError::Auth(OAuthError::Keychain(e));
+    let Some(Transport::Http(url)) = connector.servers.first().map(|s| &s.transport) else {
+        return Err(SetupError::Check(
+            "the connector has no remote server".to_owned(),
+        ));
+    };
+    // Checked from memory first, so a refused or uncheckable token never replaces one that
+    // works (review of PR 342).
+    let trial = hyperme_core::secrets::MemorySecretStore::default();
+    trial.set(account, token).map_err(keychain)?;
+    let auth = Arc::new(AccountAuth::stored(Arc::new(trial), account, None));
+    let server = RemoteServer::new(
+        &connector.servers[0].id,
+        url,
+        auth,
+        Arc::new(hyperme_core::connectors::MemoryRequestLog::default()),
+        Arc::new(|| time::UtcDateTime::now().date()),
+    );
+    match server.list_tools().await {
+        Ok(tools) => {
+            store.set(account, token).map_err(keychain)?;
+            store
+                .delete(&AccountAuth::refresh_item(account))
+                .map_err(keychain)?;
+            Ok(tools.len())
+        }
+        Err(ConnectorError::SignInAgain) => Err(SetupError::TokenRefused),
+        Err(other) => Err(SetupError::Check(other.to_string())),
+    }
+}
+
+/// Disconnect for a device-flow account (AC-9): forgets its tokens and its data. Without a
+/// client secret the app cannot revoke at the provider, so the returned line says where the
+/// user does.
+pub fn forget_device(
+    connector: &Connector,
+    store: &dyn SecretStore,
+    data: &dyn AccountData,
+    account: &str,
+) -> Result<String, SetupError> {
+    let keychain = |e| SetupError::Auth(OAuthError::Keychain(e));
+    store.delete(account).map_err(keychain)?;
+    store
+        .delete(&AccountAuth::refresh_item(account))
+        .map_err(keychain)?;
+    data.delete_account(account).map_err(SetupError::Data)?;
+    let page = match &connector.auth {
+        Auth::Device(endpoints) => endpoints.applications_page.clone(),
+        _ => String::new(),
+    };
+    Ok(format!(
+        "Removed from HyperMe. {} still lists HyperMe until you revoke it at {page}",
+        connector.name
+    ))
+}
+
+/// The scopes asked for that GitHub did not grant (the user can narrow a grant on its page);
+/// `granted` is space- or comma-separated, as GitHub sends it. A scope another asked one covers
+/// counts as granted (`repo` covers `public_repo`).
+pub fn not_granted(connector: &Connector, asked: &[String], granted: &str) -> Vec<String> {
+    let granted: Vec<&str> = granted
+        .split([' ', ','])
+        .filter(|s| !s.is_empty())
+        .collect();
+    asked
+        .iter()
+        .filter(|scope| {
+            !granted.contains(&scope.as_str())
+                && !granted.iter().any(|g| {
+                    connector
+                        .scope_covers
+                        .get(*g)
+                        .is_some_and(|covered| covered.contains(scope))
+                })
+        })
+        .cloned()
+        .collect()
 }

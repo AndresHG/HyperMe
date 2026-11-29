@@ -391,22 +391,25 @@ pub struct Choice {
 }
 
 /// The Add connector sheet: the presets, then "Custom MCP server".
-pub fn add_choices(registry: &Registry, connectors: &Connectors) -> Vec<Choice> {
+pub fn add_choices(registry: &Registry, connectors: &Connectors, v0_2: bool) -> Vec<Choice> {
+    use crate::registry::Auth;
     let mut choices: Vec<Choice> = registry
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
+        // A 0.2 connector waits for the preview switch (#339, AC-2).
+        .filter(|connector| v0_2 || !connector.preview)
         .map(|connector| {
-            let oauth = matches!(connector.auth, crate::registry::Auth::OAuth(_));
+            let (ready, note) = match connector.auth {
+                Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),
+                Auth::Device(_) => (true, "Sign in in your browser, or paste a token"),
+                _ => (false, "Added in config.toml for now"),
+            };
             Choice {
                 id: connector.id.clone(),
                 name: connector.name.clone(),
-                ready: oauth,
-                note: if oauth {
-                    "Your own OAuth client, then sign in".to_owned()
-                } else {
-                    "Added in config.toml for now".to_owned()
-                },
+                ready,
+                note: note.to_owned(),
             }
         })
         .collect();

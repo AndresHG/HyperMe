@@ -212,7 +212,7 @@ fn an_account_turns_off_and_on() {
 fn add_connector_offers_presets_and_saves_custom_servers() {
     let mut connectors = config("").connectors;
     let registry = cs::registry(None, &connectors).unwrap();
-    let choices = cs::add_choices(&registry, &connectors);
+    let choices = cs::add_choices(&registry, &connectors, false);
     assert_eq!(choices[0].id, "google");
     assert!(
         choices[0].ready,

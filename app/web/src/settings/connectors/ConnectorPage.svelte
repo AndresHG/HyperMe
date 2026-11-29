@@ -51,7 +51,8 @@
   }
 
   async function disconnect() {
-    if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.`)) return;
+    const note = page.disconnect_note ? ` ${page.disconnect_note}` : '';
+    if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.${note}`)) return;
     try {
       await commands.connectorsDisconnect(page.id);
       s.go('connectors');

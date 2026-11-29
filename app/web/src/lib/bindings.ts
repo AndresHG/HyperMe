@@ -258,6 +258,21 @@ export const commands = {
 	 *  scopes, and adds it to the config. Then calls `tools/list` on each switched-on server.
 	 */
 	connectorsSignIn: (connector: string, label: string, features: string[], options?: InvokeOptions) => __TAURI_INVOKE<SignInResult>("connectors_sign_in", { connector, label, features }, options),
+	/**
+	 *  "Sign in with GitHub", step 1: asks for a device code with only the switched-on scopes
+	 *  and opens the page where the user types it (AC-3).
+	 */
+	connectorsDeviceStart: (connector: string, features: string[], options?: InvokeOptions) => __TAURI_INVOKE<DeviceStart>("connectors_device_start", { connector, features }, options),
+	/**
+	 *  Step 2: waits for the approval at GitHub's pace (AC-4), keeps the token in the keychain
+	 *  (AC-5) and adds the account. Stop waiting cancels it.
+	 */
+	connectorsDeviceWait: (connector: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<SignInResult>("connectors_device_wait", { connector, label }, options),
+	/**
+	 *  "Paste a token instead" (AC-7): keeps the token only if the server takes it, then adds
+	 *  the account with the default switches.
+	 */
+	connectorsPasteToken: (connector: string, label: string, token: string, options?: InvokeOptions) => __TAURI_INVOKE<SignInResult>("connectors_paste_token", { connector, label, token }, options),
 	/**  Cancel in the "Finish in your browser" step: stops waiting and closes the listener. */
 	connectorsCancelSignIn: (options?: InvokeOptions) => __TAURI_INVOKE<void>("connectors_cancel_sign_in", undefined, options),
 	/**
@@ -660,6 +675,11 @@ export type ConnectorPage_Deserialize = {
 	 *  user or holding items back (specs/166, R-8, R-15 to R-17).
 	 */
 	approvals: ApprovalLine_Deserialize[],
+	/**
+	 *  What Disconnect cannot do here, said before it runs: a device-flow token is revoked at
+	 *  the provider by the user (#339, AC-9).
+	 */
+	disconnect_note?: string | null,
 };
 
 /**  One account's or custom server's page. */
@@ -686,6 +706,11 @@ export type ConnectorPage_Serialize = {
 	 *  user or holding items back (specs/166, R-8, R-15 to R-17).
 	 */
 	approvals: ApprovalLine_Serialize[],
+	/**
+	 *  What Disconnect cannot do here, said before it runs: a device-flow token is revoked at
+	 *  the provider by the user (#339, AC-9).
+	 */
+	disconnect_note: string | null,
 };
 
 /**  One row of the list page or of Setup check. */
@@ -776,6 +801,14 @@ export type Destination_Serialize = {
 	fallback_for: string | null,
 	/**  A server on this Mac: nothing leaves it. */
 	on_this_mac: boolean,
+};
+
+/**  What "Sign in with GitHub" shows while the user approves in the browser (#339, AC-3). */
+export type DeviceStart = {
+	user_code: string,
+	verification_uri: string,
+	/**  Seconds until the code expires. */
+	expires_in: number,
 };
 
 /**  Everything the Diagnostics section shows except the warnings, which come from their file. */
@@ -1507,6 +1540,13 @@ export type SetupSheet_Deserialize = {
 	production_url?: string | null,
 	commands: string[],
 	features: Feature[],
+	/**
+	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
+	 *  (#339): no client step.
+	 */
+	device: boolean,
+	/**  Where the user makes a token to paste instead (device sheets). */
+	token_page?: string | null,
 };
 
 /**  The setup sheet for one OAuth preset. */
@@ -1520,6 +1560,13 @@ export type SetupSheet_Serialize = {
 	production_url: string | null,
 	commands: string[],
 	features: Feature[],
+	/**
+	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
+	 *  (#339): no client step.
+	 */
+	device: boolean,
+	/**  Where the user makes a token to paste instead (device sheets). */
+	token_page: string | null,
 };
 
 export type SetupView = SetupView_Serialize | SetupView_Deserialize;

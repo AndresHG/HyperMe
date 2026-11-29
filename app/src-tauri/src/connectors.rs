@@ -52,6 +52,9 @@ pub struct Page {
     /// "Mail · Needs your OK", "Mail · Google held back 12 items", per server waiting for the
     /// user or holding items back (specs/166, R-8, R-15 to R-17).
     approvals: Vec<ApprovalLine>,
+    /// What Disconnect cannot do here, said before it runs: a device-flow token is revoked at
+    /// the provider by the user (#339, AC-9).
+    disconnect_note: Option<String>,
 }
 
 /// The setup sheet for one OAuth preset.
@@ -66,6 +69,11 @@ pub struct SetupSheet {
     production_url: Option<String>,
     commands: Vec<String>,
     features: Vec<setup_core::Feature>,
+    /// Signs in with the device flow, or a pasted token, instead of the user's own client
+    /// (#339): no client step.
+    device: bool,
+    /// Where the user makes a token to paste instead (device sheets).
+    token_page: Option<String>,
 }
 
 /// One server's state on the account page, with the key that resolves it (specs/166, A-3).
@@ -189,6 +197,7 @@ fn build_view(
     store: &dyn SecretStore,
     local: &Local<'_>,
     now: UtcDateTime,
+    v0_2: bool,
 ) -> View {
     let health = |connector: &str, label: &str| health(registry, store, local, connector, label);
     let rows = cs::list_rows(registry, connectors, &health, now);
@@ -198,7 +207,14 @@ fn build_view(
             let connector = registry.get(&row.connector)?;
             let entry = connectors.accounts.iter().find(|a| a.id() == row.id);
             Some(Page {
-                oauth: matches!(connector.auth, Auth::OAuth(_)),
+                oauth: matches!(connector.auth, Auth::OAuth(_) | Auth::Device(_)),
+                disconnect_note: match &connector.auth {
+                    Auth::Device(device) => Some(format!(
+                        "{} still lists HyperMe until you revoke it at {}.",
+                        connector.name, device.applications_page
+                    )),
+                    _ => None,
+                },
                 label: entry.map(|a| a.label.clone()).unwrap_or_default(),
                 features: entry
                     .map(|a| setup_core::features_on(connector, a))
@@ -237,8 +253,26 @@ fn build_view(
     let sheets = registry
         .connectors()
         .iter()
-        .filter(|c| matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
+        .filter(|c| v0_2 || !c.preview)
+        .filter(|c| {
+            (matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
+                || matches!(c.auth, Auth::Device(_))
+        })
         .map(|c| {
+            if let Auth::Device(device) = &c.auth {
+                return SetupSheet {
+                    connector: c.id.clone(),
+                    name: c.name.clone(),
+                    client_saved: true,
+                    client_id: None,
+                    client_url: None,
+                    production_url: None,
+                    commands: Vec::new(),
+                    features: setup_core::features(c),
+                    device: true,
+                    token_page: Some(device.token_page.clone()),
+                };
+            }
             let client = setup::load_client(store, &c.id).ok().flatten();
             let help = c.setup.clone().unwrap_or_default();
             SetupSheet {
@@ -250,12 +284,14 @@ fn build_view(
                 production_url: help.production_url,
                 commands: help.commands,
                 features: setup_core::features(c),
+                device: false,
+                token_page: None,
             }
         })
         .collect();
     View {
         setup: cs::setup_rows(registry, connectors, &health, now),
-        choices: cs::add_choices(registry, connectors),
+        choices: cs::add_choices(registry, connectors, v0_2),
         privacy: setup_core::privacy(registry, connectors),
         sheets,
         rows,
@@ -301,6 +337,7 @@ pub fn connectors_view(app: AppHandle) -> View {
                     servers: &*data,
                 },
                 UtcDateTime::now(),
+                hyperme_core::preview::v0_2(&config),
             ),
             Err(error) => empty(error),
         },
@@ -474,6 +511,18 @@ fn sign_in_error(error: SetupError) -> SignInError {
     }
 }
 
+/// Keeps `task` as the sign-in Cancel stops, stopping any earlier one: a dropped handle would
+/// leave it polling and adding its account unseen (review of PR 342).
+fn wait_on(task: tauri::async_runtime::JoinHandle<()>) {
+    if let Some(old) = SIGN_IN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .replace(task)
+    {
+        old.abort();
+    }
+}
+
 /// The sign-in waiting in the browser, so Cancel can stop it.
 static SIGN_IN: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>> =
     std::sync::Mutex::new(None);
@@ -522,14 +571,36 @@ pub async fn connectors_sign_in(
             let _ = sender.send(signed);
         })
     };
-    *SIGN_IN.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
+    wait_on(task);
     let token = match receiver.await {
         Ok(signed) => signed.map_err(sign_in_error)?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
+    let account = format!("{connector}:{label}");
+    let auth = std::sync::Arc::new(
+        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(token),
+    );
+    finish_sign_in(&app, &preset, &label, &features, auth).await
+}
+
+/// After a sign-in: adds the account to the config, clears its old marks, and checks each
+/// switched-on server (a pull runs, otherwise `tools/list`).
+async fn finish_sign_in(
+    app: &AppHandle,
+    preset: &hyperme_core::registry::Connector,
+    label: &str,
+    features: &[String],
+    auth: std::sync::Arc<hyperme_providers::mcp::AccountAuth>,
+) -> Result<SignInResult, SignInError> {
+    let fail = |message: String| SignInError {
+        message,
+        testing: false,
+        fix_url: None,
+    };
+    let (app, connector) = (app.clone(), preset.id.clone());
     let mut account = String::new();
     save(&app, |connectors, _| {
-        account = setup_core::add_account(connectors, &connector, &label, &features)?;
+        account = setup_core::add_account(connectors, &connector, label, features)?;
         Ok(())
     })
     .map_err(fail)?;
@@ -539,11 +610,8 @@ pub async fn connectors_sign_in(
     // A new sign-in starts the account's servers afresh (specs/166, R-16a).
     hyperme_core::health::ServerStatusStore::clear_account(&*data, &account).map_err(fail)?;
 
-    let auth = std::sync::Arc::new(
-        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(token),
-    );
     let mut checks = Vec::new();
-    for feature in setup_core::features(&preset) {
+    for feature in setup_core::features(preset) {
         let Some(server) = preset.server(&feature.id) else {
             continue;
         };
@@ -578,6 +646,172 @@ pub async fn connectors_sign_in(
         });
     }
     Ok(SignInResult { account, checks })
+}
+
+/// What "Sign in with GitHub" shows while the user approves in the browser (#339, AC-3).
+#[derive(Debug, Serialize, specta::Type)]
+pub struct DeviceStart {
+    user_code: String,
+    verification_uri: String,
+    /// Seconds until the code expires.
+    expires_in: u32,
+}
+
+/// A device-flow sign-in waiting for the user: the connector, the code, and the switches and
+/// scopes asked for at start, which the wait uses as they were (coordinator's review of PR 342).
+struct Pending {
+    connector: String,
+    code: hyperme_providers::device::DeviceCode,
+    features: Vec<String>,
+    scopes: Vec<String>,
+}
+
+static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
+
+/// A device-flow connector, refused with the 0.2 preview off (AC-2).
+fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
+    let preset = connector_of(app, id)?;
+    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
+    if preset.preview && !v0_2 {
+        return Err(format!("{} needs the 0.2 preview", preset.name));
+    }
+    if !matches!(preset.auth, Auth::Device(_)) {
+        return Err(format!("{} does not sign in in the browser", preset.name));
+    }
+    Ok(preset)
+}
+
+/// "Sign in with GitHub", step 1: asks for a device code with only the switched-on scopes
+/// and opens the page where the user types it (AC-3).
+#[tauri::command]
+#[specta::specta]
+pub async fn connectors_device_start(
+    app: AppHandle,
+    connector: String,
+    features: Vec<String>,
+) -> Result<DeviceStart, String> {
+    use hyperme_providers::oauth::Browser;
+    let preset = device_preset(&app, &connector)?;
+    let scopes = setup_core::consent_scopes(&preset, &features)?;
+    let asked: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    let code = setup::device_client(&preset)
+        .map_err(|e| e.to_string())?
+        .start(&asked)
+        .await
+        .map_err(|e| e.to_string())?;
+    // The page is the preset's; `start` refused an answer naming another.
+    let Auth::Device(device) = &preset.auth else {
+        return Err("not a device-flow connector".to_owned());
+    };
+    hyperme_providers::oauth::SystemBrowser.open(&device.verification_page)?;
+    let start = DeviceStart {
+        user_code: code.user_code.clone(),
+        verification_uri: code.verification_uri.clone(),
+        expires_in: u32::try_from(code.expires_in.as_secs()).unwrap_or(u32::MAX),
+    };
+    *DEVICE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Pending {
+        connector,
+        code,
+        features,
+        scopes,
+    });
+    Ok(start)
+}
+
+/// Step 2: waits for the approval at GitHub's pace (AC-4), keeps the token in the keychain
+/// (AC-5) and adds the account. Stop waiting cancels it.
+#[tauri::command]
+#[specta::specta]
+pub async fn connectors_device_wait(
+    app: AppHandle,
+    connector: String,
+    label: String,
+) -> Result<SignInResult, SignInError> {
+    let fail = |message: String| SignInError {
+        message,
+        testing: false,
+        fix_url: None,
+    };
+    let label = setup_core::account_label(&label).map_err(fail)?;
+    let preset = device_preset(&app, &connector).map_err(fail)?;
+    // Kept until the next start, so "Open GitHub again" still finds the code page.
+    let (code, features, scopes) = match DEVICE.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        Some(p) if p.connector == connector => {
+            (p.code.clone(), p.features.clone(), p.scopes.clone())
+        }
+        _ => return Err(fail("Start the sign-in again".to_owned())),
+    };
+    let client = setup::device_client(&preset).map_err(sign_in_error)?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = sender.send(client.wait(&code, &hyperme_providers::device::Sleep).await);
+    });
+    wait_on(task);
+    let token = match receiver.await {
+        Ok(token) => token.map_err(|e| fail(e.to_string()))?,
+        Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
+    };
+    let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
+        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+    let account = format!("{connector}:{label}");
+    setup::save_device_token(&*store, &account, &token).map_err(sign_in_error)?;
+    let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
+    let mut done =
+        finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await?;
+    let missing = setup::not_granted(&preset, &scopes, &token.scope);
+    if !missing.is_empty() {
+        done.checks.insert(
+            0,
+            format!(
+                "{} did not grant {}: private repositories stay out of reach",
+                preset.name,
+                missing.join(", ")
+            ),
+        );
+    }
+    Ok(done)
+}
+
+/// "Paste a token instead" (AC-7): keeps the token only if the server takes it, then adds
+/// the account with the default switches.
+#[tauri::command]
+#[specta::specta]
+pub async fn connectors_paste_token(
+    app: AppHandle,
+    connector: String,
+    label: String,
+    token: String,
+) -> Result<SignInResult, SignInError> {
+    let fail = |message: String| SignInError {
+        message,
+        testing: false,
+        fix_url: None,
+    };
+    let label = setup_core::account_label(&label).map_err(fail)?;
+    let preset = device_preset(&app, &connector).map_err(fail)?;
+    let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
+        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+    let account = format!("{connector}:{label}");
+    setup::paste_token(&preset, store.clone(), &account, &token)
+        .await
+        .map_err(sign_in_error)?;
+    // A new token for an account keeps its switches; a new account starts with the defaults.
+    let (_, config) = load(&app).map_err(fail)?;
+    let features = match config
+        .connectors
+        .accounts
+        .iter()
+        .find(|a| a.id() == account)
+    {
+        Some(entry) => setup_core::features_on(&preset, entry),
+        None => setup_core::features(&preset)
+            .into_iter()
+            .filter(|f| f.on_by_default)
+            .map(|f| f.id)
+            .collect(),
+    };
+    let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
+    finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await
 }
 
 /// Review, or Ask again, on the account page: runs the server's pulls now, with the approval
@@ -634,6 +868,13 @@ pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<()
     let preset = connector_of(&app, &connector)?;
     let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
     let data = account_data(&app)?;
+    if matches!(preset.auth, Auth::Device(_)) {
+        // No client secret, so nothing to revoke with: the page said where the user does.
+        setup::forget_device(&preset, &store, &*data, &account).map_err(|e| e.to_string())?;
+        return save(&app, |connectors, _| {
+            setup_core::remove_account(connectors, &account)
+        });
+    }
     let revoked = match setup::oauth_client(&preset, &store) {
         Ok(oauth) => setup::disconnect(&oauth, &store, &*data, &account).await,
         Err(_) => {
@@ -656,11 +897,20 @@ pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<()
 #[specta::specta]
 pub fn connectors_open_url(app: AppHandle, connector: String, which: String) -> Result<(), String> {
     let preset = connector_of(&app, &connector)?;
-    let help = preset.setup.ok_or("no setup help for this connector")?;
-    let url = match which.as_str() {
-        "client" => Some(help.client_url),
-        "production" => help.production_url,
-        _ => None,
+    let url = match (&preset.auth, which.as_str()) {
+        // A device-flow connector's pages (#339): where a token is made, and where access is
+        // taken back, and the code page again.
+        (Auth::Device(device), "token") => Some(device.token_page.clone()),
+        (Auth::Device(device), "applications") => Some(device.applications_page.clone()),
+        (Auth::Device(device), "device") => Some(device.verification_page.clone()),
+        _ => {
+            let help = preset.setup.ok_or("no setup help for this connector")?;
+            match which.as_str() {
+                "client" => Some(help.client_url),
+                "production" => help.production_url,
+                _ => None,
+            }
+        }
     }
     .ok_or_else(|| format!("{which} is not a setup page"))?;
     std::process::Command::new("open")
@@ -869,7 +1119,7 @@ mod tests {
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
 
-        let view = build_view(&connectors, &registry, &store, &local(), now);
+        let view = build_view(&connectors, &registry, &store, &local(), now, false);
         assert_eq!(view.rows[0].state, "Not signed in");
         assert_eq!(
             view.setup[1].link,
@@ -877,7 +1127,7 @@ mod tests {
         );
 
         store.set("google:personal", "fake-refresh-token").unwrap();
-        let view = build_view(&connectors, &registry, &store, &local(), now);
+        let view = build_view(&connectors, &registry, &store, &local(), now, false);
         assert_eq!(view.rows[0].state, "Works · not synced yet");
         assert_eq!(view.pages[0].id, "google:personal");
         assert!(view.pages[0].account);
@@ -900,10 +1150,48 @@ mod tests {
             &MemorySecretStore::default(),
             &local(),
             UtcDateTime::now(),
+            false,
         );
         let states: Vec<&str> = view.rows.iter().map(|r| r.state.as_str()).collect();
         assert_eq!(states, ["Works · not synced yet", "Not signed in"]);
         assert!(!view.pages[0].account);
+    }
+
+    /// #339 AC-2, AC-9: the GitHub sheet is a device sheet with no client step, shown only
+    /// with the 0.2 preview on; a GitHub account's page says Disconnect cannot revoke at GitHub.
+    #[test]
+    fn the_github_sheet_waits_for_the_preview() {
+        let connectors =
+            connectors("[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n");
+        let registry = cs::registry(None, &connectors).unwrap();
+        let store = MemorySecretStore::default();
+        let now = UtcDateTime::now();
+        let off = build_view(&connectors, &registry, &store, &local(), now, false);
+        assert!(!off.sheets.iter().any(|x| x.connector == "github"));
+        assert!(!off.choices.iter().any(|c| c.id == "github"));
+
+        store.set("github:work", "fake-gh-token").unwrap();
+        let on = build_view(&connectors, &registry, &store, &local(), now, true);
+        let sheet = on.sheets.iter().find(|x| x.connector == "github").unwrap();
+        assert!(sheet.device && sheet.client_saved);
+        assert!(
+            sheet
+                .token_page
+                .as_deref()
+                .unwrap()
+                .starts_with("https://github.com/")
+        );
+        let page = on.pages.iter().find(|p| p.id == "github:work").unwrap();
+        assert_eq!(page.state, "Works · not synced yet");
+        assert!(page.oauth);
+        assert!(
+            page.disconnect_note
+                .as_deref()
+                .unwrap()
+                .contains("https://github.com/settings/applications")
+        );
+        let shown = serde_json::to_string(&on).unwrap();
+        assert!(!shown.contains("fake-gh-token"), "{shown}");
     }
 
     /// G-1, R-24: the Google sheet says whether a client is saved (never the secret), the
@@ -915,7 +1203,14 @@ mod tests {
         );
         let registry = cs::registry(None, &connectors).unwrap();
         let store = MemorySecretStore::default();
-        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
+        let view = build_view(
+            &connectors,
+            &registry,
+            &store,
+            &local(),
+            UtcDateTime::now(),
+            false,
+        );
         assert!(!view.sheets[0].client_saved);
 
         setup::save_client(
@@ -927,7 +1222,14 @@ mod tests {
             },
         )
         .unwrap();
-        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
+        let view = build_view(
+            &connectors,
+            &registry,
+            &store,
+            &local(),
+            UtcDateTime::now(),
+            false,
+        );
         let sheet = &view.sheets[0];
         assert!(sheet.client_saved);
         assert_eq!(sheet.client_id.as_deref(), Some("fake-id.apps.example"));
@@ -998,7 +1300,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now);
+        let view = build_view(&connectors, &registry, &store, &local, now, false);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1016,7 +1318,7 @@ mod tests {
         after_pull(&servers, "google:work", "gmail", deny, now.date()).unwrap();
         let block = PullEnd::NeedsUser(ServerState::Blocked);
         after_pull(&servers, "google:work", "calendar", block, now.date()).unwrap();
-        let view = build_view(&connectors, &registry, &store, &local, now);
+        let view = build_view(&connectors, &registry, &store, &local, now, false);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1056,7 +1358,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now);
+        let view = build_view(&connectors, &registry, &store, &local, now, false);
         assert_eq!(view.rows[0].state, "Sign in again");
         assert_eq!(view.rows[0].tone, cs::Tone::Bad);
         assert!(
