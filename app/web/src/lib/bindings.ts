@@ -335,6 +335,7 @@ export const commands = {
 /** Events */
 export const events = {
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
+	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
 	dictationPasted: makeEvent<DictationPasted, DictationPasted>("dictation-pasted"),
@@ -477,6 +478,12 @@ export type Block = {
 
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card = Card_Serialize | Card_Deserialize;
+
+/**
+ *  Whether the card on screen takes its keys (card keys): `held`, `click` once the user typed or
+ *  when the card rose mid-typing, or `unavailable` when keys cannot be held.
+ */
+export type CardKeys = string;
 
 /**  One task on the morning card. */
 export type CardLine = {

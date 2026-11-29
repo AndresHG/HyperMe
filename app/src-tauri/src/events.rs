@@ -21,6 +21,12 @@ pub struct PillHidden;
 #[tauri_specta(event_name = "card")]
 pub struct Card(pub crate::pill::Card);
 
+/// Whether the card on screen takes its keys (card keys): `held`, `click` once the user typed or
+/// when the card rose mid-typing, or `unavailable` when keys cannot be held.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "card-keys")]
+pub struct CardKeys(pub String);
+
 /// The microphone level while recording, 0 to 1.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "level")]

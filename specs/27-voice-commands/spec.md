@@ -101,6 +101,10 @@ EARS form. "The app" is HyperMe on macOS.
   - **Outside:** creates or changes something outside the Mac (a GitHub issue, a calendar event, an
     email draft). It shows a preview card; ↵ runs it, Esc drops it, ⌘K offers edit and more (PRD
     7.2; the gate in `crates/hyperme-core/src/actions.rs`). Email stays draft-only.
+    *Amended 29 November 2026 (owner, card keys):* the card's ↵, Esc and ⌘K work while it holds
+    its keys, from when it appears until the user types anything else in their app; after that,
+    and when keys cannot be held, the preview is confirmed by click (docs/UX.md, rule 2). A ↵
+    typed in the user's app never runs a preview.
   - **Read:** only reads. In 0.2 every read is a question: "what's on today?" and any other question
     go to the Chat tab (#271), answered by the answers model (PRD 7.2), and the answer pops up from
     the pill so it can be read without opening Home (C-6). *Amended 29 November 2026 (owner, spec

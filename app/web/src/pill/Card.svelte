@@ -4,7 +4,12 @@
   // never takes focus, so it is answered with a click.
   import { commands, type Card } from '../lib/ipc';
 
-  let { card }: { card: Card | null } = $props();
+  // `keys` (card keys, owner 29 November 2026): `held` while the card answers to ↵ and Esc,
+  // `click` once the user typed in their app (or the card rose mid-typing), `unavailable` when
+  // keys cannot be held. Unknown until Rust says.
+  let { card, keys = null }: { card: Card | null; keys?: string | null } = $props();
+  const held = $derived(keys === 'held');
+  const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
 </script>
 
 <div id="card" class="card" role="dialog" aria-label="Morning card" hidden={!card}>
@@ -19,8 +24,9 @@
       <div class="line strong">{card.detail}</div>
     {/if}
     <div class="keys">
-      <button class="main" onclick={() => commands.cardAction()}>{card.action}</button>
-      <button onclick={() => commands.cardDismiss()}>{card.copy ? 'Close' : 'Later'}</button>
+      <button class="main" onclick={() => commands.cardAction()}>{card.action}{#if held}<kbd>↵</kbd>{/if}</button>
+      <button onclick={() => commands.cardDismiss()}>{card.copy ? 'Close' : 'Later'}{#if held}<kbd>esc</kbd>{/if}</button>
+      {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {:else if card}
     <h1>{card.title}</h1>
@@ -36,8 +42,9 @@
     {#if card.mail}<div class="line strong">{card.mail}</div>{/if}
     {#if card.stale}<div class="line">{card.stale}</div>{/if}
     <div class="keys">
-      <button class="main" onclick={() => commands.cardOpenToday()}>Open Today</button>
-      <button onclick={() => commands.cardDismiss()}>Later</button>
+      <button class="main" onclick={() => commands.cardOpenToday()}>Open Today{#if held}<kbd>↵</kbd>{/if}</button>
+      <button onclick={() => commands.cardDismiss()}>Later{#if held}<kbd>esc</kbd>{/if}</button>
+      {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
   {/if}
 </div>
@@ -65,4 +72,6 @@
   button { font: 600 var(--text-subheadline) var(--font-system); height: 26px; padding: 0 var(--space-3); border-radius: var(--radius-control); border: 0; background: var(--color-pill-hover); color: var(--color-pill-label-secondary); }
   button.main { background: var(--color-accent); color: var(--color-on-accent); }
   .bad { color: var(--color-recording); }
+  kbd { font: inherit; opacity: 0.7; margin-left: var(--space-1); }
+  .hint { margin-left: auto; align-self: center; font-size: var(--text-footnote); color: var(--color-pill-label-tertiary); }
 </style>
