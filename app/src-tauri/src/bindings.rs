@@ -49,6 +49,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::chats::answer_paste,
         crate::chats::answer_open,
         crate::chats::answer_retry,
+        crate::chats::answer_regenerate,
         crate::runtime::pill_view,
         crate::runtime::pill_drawn,
         crate::diagnostics::diagnostics_view,

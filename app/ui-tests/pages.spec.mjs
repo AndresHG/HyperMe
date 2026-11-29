@@ -409,6 +409,10 @@ test('pill-answer-card', async ({ page }) => {
   const calls = await page.evaluate(() => window.__mockCalls);
   for (const cmd of ['answer_copy', 'answer_paste', 'answer_open']) expect(calls).toContain(cmd);
 
+  // Review of PR 338: a paste refused because another app is in front says so on the card.
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ note: 'Copied, not pasted: another app is in front' }));
+  await expect(page.locator('#card .more-row .note')).toHaveText('Copied, not pasted: another app is in front');
+
   await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Thinking…', more: false, done: false }));
   await expect(page.locator('#card .more')).toHaveCount(0);
   await expect(page.locator('#card button', { hasText: 'Copy' })).toBeDisabled();

@@ -431,19 +431,61 @@ pub enum Spoken {
     Cancelled,
 }
 
-/// Wakes the answer in flight when its card is closed (R-23); one at a time.
-static IN_FLIGHT: std::sync::Mutex<Option<std::sync::Arc<tokio::sync::Notify>>> =
-    std::sync::Mutex::new(None);
+/// The one answer streaming at a time, from the card or the Chat page (review of PR 338):
+/// taking the slot cancels the answer before it, so two streams never write into one thread.
+#[derive(Debug, Default)]
+pub(crate) struct Slot {
+    current: Option<std::sync::Arc<tokio::sync::Notify>>,
+}
 
-/// The answer card closed: an answer still streaming stops, kept as cancelled.
-pub fn cancel_answer() {
-    let in_flight = IN_FLIGHT
+impl Slot {
+    /// Cancels the answer in flight, if any, and holds the slot for a new one.
+    pub(crate) fn take(&mut self) -> std::sync::Arc<tokio::sync::Notify> {
+        self.cancel();
+        let mine = std::sync::Arc::new(tokio::sync::Notify::new());
+        self.current = Some(mine.clone());
+        mine
+    }
+
+    /// Cancels the answer in flight, if any.
+    pub(crate) fn cancel(&mut self) {
+        if let Some(previous) = self.current.take() {
+            previous.notify_one();
+        }
+    }
+
+    /// The answer holding `mine` ended: the slot is free, unless another took it since.
+    pub(crate) fn done(&mut self, mine: &std::sync::Arc<tokio::sync::Notify>) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|c| std::sync::Arc::ptr_eq(c, mine))
+        {
+            self.current = None;
+        }
+    }
+}
+
+static IN_FLIGHT: std::sync::Mutex<Slot> = std::sync::Mutex::new(Slot { current: None });
+
+fn slot() -> std::sync::MutexGuard<'static, Slot> {
+    IN_FLIGHT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    if let Some(notify) = in_flight {
-        notify.notify_one();
-    }
+}
+
+/// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
+/// as cancelled.
+pub fn cancel_answer() {
+    slot().cancel();
+}
+
+/// The app a question was asked in, where ⌘↵ may paste its answer (review of PR 338).
+static PASTE_TARGET: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
+
+/// Paste only into the app the question came from, and never with secure input on.
+pub(crate) fn paste_allowed(target: Option<i32>, front: Option<i32>, secure: bool) -> bool {
+    !secure && target.is_some() && target == front
 }
 
 /// A spoken question from the router (spec 27 slice 8; spec 271, R-1 to R-6): a day question
@@ -455,10 +497,6 @@ pub async fn ask_from_voice(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
 ) -> Result<Spoken, String> {
-    use crate::pill::{AnswerState, answer_card};
-    use hyperme_core::chat::AnswerOutcome;
-    use std::sync::atomic::{AtomicI64, Ordering};
-
     preview_on(app)?;
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
@@ -468,20 +506,52 @@ pub async fn ask_from_voice(
             .await
             .map(|_| Spoken::Answered);
     }
-    let shown = AtomicI64::new(open.unwrap_or(0));
-    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
-    crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
-    let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
-    *IN_FLIGHT
+    stream_into_card(app, open, question, from).await
+}
+
+/// Closes an unfinished answer card when the question is dropped (Esc to the engine, or its
+/// backstop), so it never sits on "Thinking…" (review of PR 338).
+struct CloseIfDropped<'a> {
+    app: &'a AppHandle,
+    armed: bool,
+}
+
+impl Drop for CloseIfDropped<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            crate::runtime::dismiss_unfinished_answer(self.app);
+        }
+    }
+}
+
+/// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
+/// one answer slot (review of PR 338).
+async fn stream_into_card(
+    app: &AppHandle,
+    thread: Option<i64>,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+) -> Result<Spoken, String> {
+    use crate::pill::{AnswerState, answer_card};
+    use hyperme_core::chat::AnswerOutcome;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    *PASTE_TARGET
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cancel.clone());
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+    let shown = AtomicI64::new(thread.unwrap_or(0));
+    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
+    let cancel = slot().take();
+    crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
+    let mut guard = CloseIfDropped { app, armed: true };
     let mut text = String::new();
     let answering = answer(
         app,
-        open,
+        thread,
         question,
         from,
-        |thread| shown.store(thread, Ordering::Relaxed),
+        |t| shown.store(t, Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
             crate::runtime::show_question_card(
@@ -491,15 +561,17 @@ pub async fn ask_from_voice(
             );
         },
     );
-    // Closing the card drops the answer, which keeps the turn as cancelled (R-23).
+    // Closing the card, or another answer taking the slot, drops this one, which keeps the turn
+    // as cancelled (R-23).
     let result = tokio::select! {
         result = answering => result,
-        () = cancel.notified() => return Ok(Spoken::Cancelled),
+        () = cancel.notified() => {
+            guard.armed = false;
+            return Ok(Spoken::Cancelled);
+        }
     };
-    IN_FLIGHT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
+    guard.armed = false;
+    slot().done(&cancel);
     let (state, spoken) = match result {
         Ok((_, AnswerOutcome::Answered { text, .. })) => {
             (AnswerState::Done(text), Spoken::Answered)
@@ -565,7 +637,25 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
         (None, true) => view.text.clone(),
         (None, false) => return Err("The answer is still coming".to_owned()),
     };
+    // Only into the app the question came from, never into a password field: otherwise copy,
+    // and the card says so (review of PR 338).
+    let target = *PASTE_TARGET
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+    let secure = hyperme_platform::card_keys::macos::secure_input_on();
+    if !paste_allowed(target, front, secure) {
+        inserter().copy(&text).await.map_err(|e| e.message)?;
+        let note = if secure {
+            "Copied, not pasted: a password field has focus"
+        } else {
+            "Copied, not pasted: another app is in front"
+        };
+        crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
+        return Ok(());
+    }
     crate::runtime::card_dismiss(app);
+    // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
     inserter().paste(&text).await.map_err(|e| e.message)
 }
 
@@ -577,12 +667,33 @@ pub fn answer_open(app: AppHandle) {
     crate::home::open(&app, "chat");
 }
 
-/// Retry on a failure card (R-24): the same question again, in the same thread.
+/// Retry on a failure card (R-24): the same question again, in the same thread, holding the
+/// one answer slot.
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
     let view = answer_on_screen(&app)?;
-    ask_from_voice(&app, &view.title, None).await.map(|_| ())
+    let thread = (view.thread != 0).then_some(view.thread);
+    stream_into_card(&app, thread, &view.title, None)
+        .await
+        .map(|_| ())
+}
+
+/// ⌘R on the answer card (R-3): the last answer again; the earlier one is taken back.
+#[tauri::command]
+#[specta::specta]
+pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
+    preview_on(&app)?;
+    let view = answer_on_screen(&app)?;
+    let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
+    let last = turns.last().ok_or("This answer is not kept")?.clone();
+    // Take the slot before touching the thread, so nothing else streams into it.
+    cancel_answer();
+    crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
+    let thread = (turns.len() > 1).then_some(view.thread);
+    stream_into_card(&app, thread, &last.question, None)
+        .await
+        .map(|_| ())
 }
 
 /// What failed, short enough for the card: the provider and what went wrong (R-24).
@@ -792,6 +903,41 @@ mod tests {
         let message = only_turn(&threads).message.unwrap();
         assert_eq!(message, "groq: HTTP 500 Internal Server Error");
         assert!(!message.contains("secret"));
+    }
+
+    /// Review of PR 338: taking the answer slot cancels the answer before it, so the card and
+    /// the page never run two streams; an answer that ended frees the slot only if it still
+    /// holds it.
+    #[tokio::test(start_paused = true)]
+    async fn one_answer_streams_at_a_time() {
+        let mut slot = super::Slot::default();
+        let first = slot.take();
+        let second = slot.take();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), first.notified())
+                .await
+                .is_ok(),
+            "the first was cancelled"
+        );
+        slot.done(&first);
+        slot.cancel();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), second.notified())
+                .await
+                .is_ok(),
+            "done(first) left the second's slot alone"
+        );
+    }
+
+    /// Review of PR 338: ⌘↵ pastes only into the app the question came from, never with secure
+    /// input on; otherwise the answer is copied.
+    #[test]
+    fn paste_goes_only_where_the_question_came_from() {
+        use super::paste_allowed;
+        assert!(paste_allowed(Some(42), Some(42), false));
+        assert!(!paste_allowed(Some(42), Some(7), false));
+        assert!(!paste_allowed(Some(42), Some(42), true));
+        assert!(!paste_allowed(None, Some(42), false));
     }
 
     /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a

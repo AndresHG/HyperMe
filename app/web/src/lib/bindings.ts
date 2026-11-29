@@ -117,8 +117,13 @@ export const commands = {
 	answerPaste: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_paste", undefined, options),
 	/**  ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3). */
 	answerOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("answer_open", undefined, options),
-	/**  Retry on a failure card (R-24): the same question again, in the same thread. */
+	/**
+	 *  Retry on a failure card (R-24): the same question again, in the same thread, holding the
+	 *  one answer slot.
+	 */
 	answerRetry: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_retry", undefined, options),
+	/**  ⌘R on the answer card (R-3): the last answer again; the earlier one is taken back. */
+	answerRegenerate: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_regenerate", undefined, options),
 	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
 	 *  exist is lost, and the bead is sent at launch (26 November 2026, the bead showed the hidden
@@ -461,6 +466,8 @@ export type AnswerCard_Deserialize = {
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */
 	failed?: string | null,
+	/**  A line under the answer, such as "Copied, not pasted: another app is in front". */
+	note?: string | null,
 };
 
 /**
@@ -479,6 +486,8 @@ export type AnswerCard_Serialize = {
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */
 	failed: string | null,
+	/**  A line under the answer, such as "Copied, not pasted: another app is in front". */
+	note: string | null,
 };
 
 /**  One of the top apps, by words over the last 30 days. */

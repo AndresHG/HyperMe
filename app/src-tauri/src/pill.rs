@@ -419,6 +419,8 @@ pub enum CardAnswer {
     PasteAnswer,
     /// ⌘O on the answer card: Home at Chat.
     OpenChat,
+    /// ⌘R on the answer card: ask again (spec 271, R-3).
+    Regenerate,
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -437,6 +439,21 @@ pub struct AnswerView {
     pub done: bool,
     /// What failed (R-24): the card offers Retry and Paste as text.
     pub failed: Option<String>,
+    /// A line under the answer, such as "Copied, not pasted: another app is in front".
+    pub note: Option<String>,
+}
+
+/// The answer has not come yet: no whole answer and no failure (review of PR 338).
+pub fn answer_unfinished(view: &AnswerView) -> bool {
+    !view.done && view.failed.is_none()
+}
+
+/// The same answer card with a note under it (review of PR 338).
+pub fn with_note(view: &AnswerView, note: &str) -> Card {
+    Card::Answer(AnswerView {
+        note: Some(note.to_owned()),
+        ..view.clone()
+    })
 }
 
 /// Where an answer stands.
@@ -488,6 +505,7 @@ pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
         text,
         done,
         failed,
+        note: None,
     })
 }
 
@@ -541,6 +559,7 @@ impl Card {
                 CardKey::Return,
                 CardKey::CmdReturn,
                 CardKey::CmdO,
+                CardKey::CmdR,
                 CardKey::Escape,
             ],
         }
@@ -565,6 +584,7 @@ impl Card {
             (Card::Answer(_), CardKey::Return) => Some(CardAnswer::CopyAnswer),
             (Card::Answer(_), CardKey::CmdReturn) => Some(CardAnswer::PasteAnswer),
             (Card::Answer(_), CardKey::CmdO) => Some(CardAnswer::OpenChat),
+            (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
             (_, CardKey::Escape) => Some(CardAnswer::Dismiss),
@@ -1135,6 +1155,31 @@ mod level_tests {
             empty.text(),
             "Today · Friday 27\nNothing planned for today."
         );
+    }
+
+    /// Review of PR 338: an answer still coming is unfinished (a dictation replacing its card
+    /// cancels it); a whole answer or a failure is not; a note keeps the rest of the card.
+    #[test]
+    fn an_unfinished_answer_and_a_note() {
+        use super::{AnswerState, answer_card, answer_unfinished, with_note};
+        let view = |state| match answer_card(1, "Q", state) {
+            super::Card::Answer(v) => v,
+            _ => unreachable!(),
+        };
+        assert!(answer_unfinished(&view(AnswerState::Thinking)));
+        assert!(answer_unfinished(&view(AnswerState::Streaming(
+            "Li".into()
+        ))));
+        assert!(!answer_unfinished(&view(AnswerState::Done("Lima.".into()))));
+        assert!(!answer_unfinished(&view(AnswerState::Failed(
+            "Took too long".into()
+        ))));
+        let done = view(AnswerState::Done("Lima.".into()));
+        let super::Card::Answer(noted) = with_note(&done, "Copied, not pasted") else {
+            unreachable!()
+        };
+        assert_eq!(noted.note.as_deref(), Some("Copied, not pasted"));
+        assert_eq!(noted.text, "Lima.");
     }
 
     /// Spec 271, AC-1 (R-1, R-24): the question's own card shows while its dictation is still

@@ -732,7 +732,7 @@ fn set_status(app: &AppHandle, text: &str) {
 }
 
 fn show(app: &AppHandle, view: View) {
-    let (generation, was_pill) = {
+    let (generation, was_pill, unfinished) = {
         let mut shared = lock(app);
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
@@ -740,11 +740,18 @@ fn show(app: &AppHandle, view: View) {
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
+        let mut unfinished = false;
         if let Some(pill::Card::Answer(answer)) = shared.card.clear() {
             shared.follow_up = Some(answer.thread);
+            unfinished = pill::answer_unfinished(&answer);
         }
-        (shared.generation, was_pill)
+        (shared.generation, was_pill, unfinished)
     };
+    // An answer still streaming stops with its card: it would spend tokens for nothing and could
+    // write into the thread a new question continues (review of PR 338).
+    if unfinished {
+        crate::chats::cancel_answer();
+    }
     let width = pill::width_for(&view);
     shadow(app, pill::wants_shadow(view.kind));
     if view.kind == "idle" && was_pill {
@@ -917,6 +924,13 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                     });
                 }
                 Some(pill::CardAnswer::OpenChat) => crate::chats::answer_open(app.clone()),
+                // Spec 271, R-3 (review of PR 338): ⌘R asks again.
+                Some(pill::CardAnswer::Regenerate) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::chats::answer_regenerate(app).await;
+                    });
+                }
                 None => {}
             }
             return;
@@ -926,6 +940,18 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     };
     lock(app).card.keys().let_go();
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
+}
+
+/// Closes the answer card when it is still waiting for its answer: the question was dropped
+/// (Esc to the engine, or its backstop) (review of PR 338).
+pub fn dismiss_unfinished_answer(app: &AppHandle) {
+    let unfinished = matches!(
+        lock(app).card.card(),
+        Some(pill::Card::Answer(view)) if pill::answer_unfinished(view)
+    );
+    if unfinished {
+        settle(app);
+    }
 }
 
 /// The thread a question continues (spec 271, R-5): the answer card on screen, or the one the

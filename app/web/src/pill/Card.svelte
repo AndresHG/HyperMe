@@ -28,7 +28,8 @@
     {:else}
       <div class="answer" class:thinking={!card.done && card.text === 'Thinking…'}>{card.text}</div>
       <div class="more-row">
-        {#if card.more}<button class="more" onclick={() => commands.answerOpen()}>More in Chat ⌘O</button>{/if}
+        {#if card.note}<span class="note">{card.note}</span>
+        {:else if card.more}<button class="more" onclick={() => commands.answerOpen()}>More in Chat ⌘O</button>{/if}
       </div>
       <div class="keys">
         <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if held}<kbd>↵</kbd>{/if}</button>
@@ -102,6 +103,7 @@
   .answer { height: 80px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
   .answer.thinking, .answer.failed { color: var(--color-pill-label-secondary); }
   .more-row { height: 20px; }
+  .more-row .note { line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
   button.more { height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
   button:disabled { opacity: 0.5; }
 </style>
