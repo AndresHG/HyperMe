@@ -1,0 +1,84 @@
+# Voice commands: the live check on your Mac
+
+**Slice 10** of [tasks.md](tasks.md), for AC-3, AC-15 and AC-16, and the live half of AC-7, AC-8, AC-10 and AC-11. About 40 minutes. Everything here stays on your Mac: the traces hold numbers only, never text.
+
+## Before you start
+
+1. **The build.** HyperMe from `master` at commit `ba28874` (PR 355, commands by voice) or later, installed with `scripts/bundle-macos.sh`. Part E also needs PRs 360 and 361 (the Voice commands row, the command key and the tools list). Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
+2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe.
+3. **Timing traces:** Settings → Privacy → **Keep timing traces** stays on (it is by default).
+4. **For the ticket:** GitHub connected in Settings → Connectors, with a default repository you can make a test issue in.
+5. **Accessibility:** if System Settings asks again after the new build, allow HyperMe.
+
+How a command works: hold fn, say **"Hyper, …"**, and let go. The pill says **Action**, then a card shows what was understood. A task saves at once and its card offers **⌘Z** for five seconds; a ticket waits for **↵**. Every card also works by click.
+
+## Part A: each command once (AC-7, AC-8, AC-10, AC-11)
+
+Do each line in TextEdit with nothing selected unless it says so. Write what happened in the table.
+
+| # | Say | You should see | What happened |
+| --- | --- | --- | --- |
+| 1 | "Hyper, remind me to call the dentist tomorrow at 10" | **Added**: Call the dentist · tomorrow's date · 10:00. It is in Home → Today. | |
+| 2 | The same again, then **⌘Z** within five seconds | **Undone**; the task is gone. Press **↵**: the words are pasted into TextEdit. | |
+| 3 | "Hyper, first book the room, then send the invite" | Two tasks, the second waiting for the first. | |
+| 4 | Make two tasks with "report" in them, then "Hyper, done with the report" | A card asking which, keyed **1** and **2**. Nothing changes until you press one. | |
+| 5 | "Hyper, move the dentist to Friday" | **Changed**, with Friday's date. | |
+| 6 | "Hyper, what's on today?" | Today's card, as in the morning. | |
+| 7 | "Hyper, create a ticket for the login bug on Safari" | A preview card with the repository and title. Press **Esc**: nothing is created on GitHub. | |
+| 8 | The same, then **↵** | **Ticket #… created** with its link. Exactly one issue on GitHub. | |
+| 9 | Turn Wi-Fi off. "Hyper, remind me to water the plants" | **Saved offline**, with **Check the date**. Turn Wi-Fi back on. | |
+| 10 | "Remind me to call you on Monday" (no "Hyper") | Pasted as you said it; no card. | |
+
+## Part B: a selection (AC-3)
+
+| # | Select, then say | You should see | What happened |
+| --- | --- | --- | --- |
+| 1 | A sentence in TextEdit: "Hyper, make this shorter" | The sentence is replaced, shorter (a voice edit). | |
+| 2 | A sentence in TextEdit: "Hyper, create a ticket for this" | A ticket preview whose title and body come from the sentence. Press **Esc**. | |
+| 3 | A sentence in Slack or VS Code: "Hyper, create a ticket for this" | A ticket preview from your words only: these apps don't tell HyperMe what is selected ([#359](https://github.com/AndresHG/hyperme/issues/359)). Press **Esc**. | |
+
+## Part C: 30 timed commands (AC-15)
+
+```bash
+scripts/measure-commands.sh --start
+```
+
+Give 30 commands in a mix of English and Spanish: tasks, changes to tasks and tickets (press **Esc** on the ticket previews). Leave questions out: they are measured with `scripts/measure-questions.sh`. Then run:
+
+```bash
+scripts/measure-commands.sh
+```
+
+The target: key release to the card under **1.0 s** at the median and under **1.5 s** for the slowest tenth, with the default Commands model (Groq `openai/gpt-oss-20b`).
+
+## Part D: memory and key-down (AC-16)
+
+With the 0.2 preview on, run both, as for 0.1:
+
+```bash
+scripts/measure-idle.sh
+```
+
+```bash
+scripts/measure-pill.sh
+```
+
+Idle memory and CPU should be the same as before within 1 MB, and key-down to recording still under 50 ms. Run them once more with the preview off, for the "before" numbers.
+
+## Part E (needs PRs 360 and 361): Settings
+
+1. Settings → AI models → **Voice commands**: Groq and `openai/gpt-oss-20b` are chosen. **Test** passes. Pick OpenAI `gpt-6-luna`, Test, then give one command: it uses Luna (Part C's numbers will be slower). Put Groq back.
+2. Under **Tools**, turn off **Change an open task**. "Hyper, move the dentist to Friday" no longer changes it. Turn it back on.
+3. Settings → Shortcuts → **Command (hold)**: choose Right Option and restart HyperMe. Hold Right Option and say "remind me to buy bread" (no "Hyper"): a task card. Set it back to **None**.
+
+## Part F (later, with slice 10's runner): the quality score (AC-14)
+
+The 40 invented commands are in `crates/hyperme-quality/sets/commands/commands.json`. Their routes are checked by the tests already. The run that scores their tools against the model, and asks you to judge the fields, comes with slice 10.
+
+## Going back to the installed 0.1 build
+
+The installed 0.1 build stops at launch if `config.toml` holds a setting it doesn't know. Before you open it again, remove the lines listed in [config-rollback.md](../../docs/config-rollback.md). Builds from issue 327 on keep and ignore such settings.
+
+## What to send back
+
+The two filled tables, the outputs of Part C and Part D (with the preview on and off), what you saw in Part E, and anything that surprised you. The session turns them into `docs/results/`, with the date, this Mac and the network.
