@@ -30,6 +30,35 @@
       { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘3' },
     ],
     home_blocks: [],
+    // Spec 235: Insights, with 26 weeks of synthetic days ending Sunday 29 November 2026. Each
+    // earlier page repeats the pattern; the third has nothing before it.
+    insights: ({ page }) => {
+      const grid = [];
+      const end = Date.UTC(2026, 10, 29) - page * 182 * 86400000;
+      for (let i = 181; i >= 0; i--) {
+        const d = new Date(end - i * 86400000);
+        const k = (i * 37 + 11) % 23;
+        const future = page === 0 && i < 2;
+        const words = future || k < 6 ? 0 : k * 41;
+        grid.push({ day: d.toISOString().slice(0, 10), words, commands: words ? k % 4 : 0, top_app: words ? ['Slack', 'Mail', 'Notes'][k % 3] : null });
+      }
+      return {
+        words_week: 4812, words_all: 61240, seconds_saved_week: 5640, seconds_saved_all: 68400,
+        speaking_speed: 148, streak_current: 12, streak_longest: 31, grid, earlier: page < 2,
+        outcomes: [
+          { label: 'Done', week: 22, all: 131 }, { label: 'Confirmed', week: 8, all: 44 },
+          { label: 'Dropped', week: 3, all: 17 }, { label: 'Undone', week: 2, all: 9 },
+          { label: 'Failed', week: 1, all: 8 }, { label: 'Took too long', week: 1, all: 3 },
+        ],
+        questions_week: 19, questions_all: 96, tasks_week: 23, tasks_all: 140,
+        replacements_week: 86, cleanup_words_week: 410,
+        top_apps: [
+          { app: 'Slack', words: 9120 }, { app: 'Claude', words: 6480 }, { app: 'Mail', words: 4210 },
+          { app: 'Notes', words: 1830 }, { app: 'Linear', words: 960 },
+        ],
+      };
+    },
+    insights_reset: null,
     home_attention: false,
     home_stats: { words_this_week: 1840, seconds_saved: 2460 },
     home_page: [item(4, 5, long, 'Mail'), item(3, 12, 'Send the weekly update to the team before lunch.', 'Mail'), item(2, 95, 'Remind me to review the design tokens pull request.', 'Slack'), item(1, 1500, 'The quick brown fox jumps over the lazy dog.', 'Notes')],

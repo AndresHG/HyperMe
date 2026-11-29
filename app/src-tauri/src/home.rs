@@ -18,7 +18,7 @@ pub struct Section {
     pub title: &'static str,
     /// The page that draws it; the Home page itself is part of `home.html` (app/web/src/home).
     pub page: &'static str,
-    /// ⌘1 to ⌘5, by position.
+    /// ⌘1 to ⌘9, by position (spec 271, R-7).
     pub shortcut: &'static str,
 }
 
@@ -27,30 +27,28 @@ pub struct Section {
 /// Commands join later.
 /// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
 /// with their own changes.
-pub fn sections(dictionary_present: bool) -> Vec<Section> {
+pub fn sections(dictionary_present: bool, insights: bool) -> Vec<Section> {
+    const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
     let mut list = vec![
-        Section {
-            id: "home",
-            title: "Home",
-            page: "home.html",
-            shortcut: "⌘1",
-        },
-        Section {
-            id: "history",
-            title: "History",
-            page: "home.html",
-            shortcut: "⌘2",
-        },
+        ("home", "Home", "home.html"),
+        ("history", "History", "home.html"),
     ];
     if dictionary_present {
-        list.push(Section {
-            id: "dictionary",
-            title: "Dictionary",
-            page: "home-dictionary.html",
-            shortcut: "⌘3",
-        });
+        list.push(("dictionary", "Dictionary", "home-dictionary.html"));
     }
-    list
+    // Spec 235, R-7: Insights after the Dictionary, with the 0.2 preview only.
+    if insights {
+        list.push(("insights", "Insights", "home.html"));
+    }
+    list.into_iter()
+        .zip(KEYS)
+        .map(|((id, title, page), shortcut)| Section {
+            id,
+            title,
+            page,
+            shortcut,
+        })
+        .collect()
 }
 
 /// One block on the Home page, above Recent (R-9).
@@ -420,6 +418,11 @@ mod window {
         state(app).dictionary.is_some()
     }
 
+    /// Insights is listed with the 0.2 preview only (spec 235, R-7).
+    fn insights_on(app: &AppHandle) -> bool {
+        hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref())
+    }
+
     /// The window's size and position, kept between openings (R-4).
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, specta::Type)]
     pub struct Geometry {
@@ -465,7 +468,11 @@ mod window {
 
     /// Opens Home at `target` (R-1, R-6), or brings it to the front there.
     pub fn open(app: &AppHandle, target: &str) {
-        let resolved = hash(resolve(target, &sections(has_dictionary(app)), &blocks()));
+        let resolved = hash(resolve(
+            target,
+            &sections(has_dictionary(app), insights_on(app)),
+            &blocks(),
+        ));
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {
@@ -578,7 +585,7 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub fn home_sections(app: AppHandle) -> Vec<Section> {
-        sections(has_dictionary(&app))
+        sections(has_dictionary(&app), insights_on(&app))
     }
 
     /// The Home page's blocks (R-9).
@@ -1107,11 +1114,25 @@ mod tests {
         let ids = |list: Vec<Section>| -> Vec<(&str, &str)> {
             list.iter().map(|s| (s.id, s.shortcut)).collect()
         };
-        assert_eq!(ids(sections(false)), [("home", "⌘1"), ("history", "⌘2")]);
         assert_eq!(
-            ids(sections(true)),
+            ids(sections(false, false)),
+            [("home", "⌘1"), ("history", "⌘2")]
+        );
+        assert_eq!(
+            ids(sections(true, false)),
             [("home", "⌘1"), ("history", "⌘2"), ("dictionary", "⌘3")]
         );
+        // Spec 235, R-7: Insights last, with the 0.2 preview, keyed by its place.
+        assert_eq!(
+            ids(sections(true, true)),
+            [
+                ("home", "⌘1"),
+                ("history", "⌘2"),
+                ("dictionary", "⌘3"),
+                ("insights", "⌘4")
+            ]
+        );
+        assert_eq!(ids(sections(false, true))[2], ("insights", "⌘3"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }
@@ -1120,7 +1141,7 @@ mod tests {
     /// anything else the Home page.
     #[test]
     fn targets_resolve() {
-        let s = sections(false);
+        let s = sections(false, false);
         let brief = [Block {
             id: "brief",
             title: "Brief",

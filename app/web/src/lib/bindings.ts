@@ -105,6 +105,8 @@ export const commands = {
 	 *  before, and so on; the week starts in the page's local time, as the Home page's does (R-10).
 	 */
 	insights: (page: number, utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<InsightsView_Serialize>("insights", { page, utcOffsetMinutes }, options),
+	/**  **Reset stats** (R-3): deletes every count on the page. History and chats stay. */
+	insightsReset: (options?: InvokeOptions) => __TAURI_INVOKE<null>("insights_reset", undefined, options),
 	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
 	 *  exist is lost, and the bead is sent at launch (26 November 2026, the bead showed the hidden
@@ -1530,7 +1532,7 @@ export type Section = {
 	title: string,
 	/**  The page that draws it; the Home page itself is part of `home.html` (app/web/src/home). */
 	page: string,
-	/**  ⌘1 to ⌘5, by position. */
+	/**  ⌘1 to ⌘9, by position (spec 271, R-7). */
 	shortcut: string,
 };
 

@@ -157,6 +157,14 @@ pub fn insights(
         .map(InsightsView::from)
 }
 
+/// **Reset stats** (R-3): deletes every count on the page. History and chats stay.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn insights_reset(app: AppHandle) -> Result<(), String> {
+    gate(crate::runtime::config(&app).ok().as_deref())?;
+    crate::runtime::with_history_mut(&app, |h| h.reset_usage())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +224,97 @@ mod tests {
         let mut on = off.clone();
         on.preview.v0_2 = true;
         assert!(gate(Some(&on)).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod page {
+    const PAGE: &str = include_str!("../../web/src/home/Insights.svelte");
+
+    /// AC-8 (R-13): no charting library: the Home bundle's dependencies are only Tauri's API,
+    /// and the page imports nothing but the app's own modules and Svelte.
+    #[test]
+    fn no_chart_library() {
+        let package: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/package.json")).expect("package.json");
+        let deps: Vec<&String> = package["dependencies"]
+            .as_object()
+            .expect("dependencies")
+            .keys()
+            .collect();
+        assert_eq!(deps, ["@tauri-apps/api"]);
+        for line in PAGE
+            .lines()
+            .filter(|l| l.trim_start().starts_with("import "))
+        {
+            let from = line.rsplit(" from ").next().unwrap_or(line);
+            assert!(
+                from.contains("'svelte'") || from.contains("'./") || from.contains("'../lib/"),
+                "the page imports {line}"
+            );
+        }
+    }
+
+    /// AC-8 (R-13): only token colours: no colour written as a value anywhere in the page,
+    /// not even in an inline SVG attribute the stylesheet lint does not read.
+    #[test]
+    fn only_token_colours() {
+        // A hex colour: `#` then 3, 4, 6 or 8 hex digits and no more letters (`{#each}` is not).
+        let hex = PAGE.match_indices('#').any(|(at, _)| {
+            let run: String = PAGE[at + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            [3, 4, 6, 8].contains(&run.len()) && run.chars().all(|c| c.is_ascii_hexdigit())
+        });
+        assert!(!hex, "a hex colour in the page");
+        for banned in ["rgb(", "rgba(", "hsl(", "fill=\"", "stroke=\""] {
+            let found = PAGE.lines().find(|l| l.contains(banned));
+            assert!(found.is_none(), "{banned} in: {found:?}");
+        }
+    }
+
+    /// AC-8 (R-13): every grid cell and bar has a text label for VoiceOver.
+    #[test]
+    fn cells_and_bars_are_labelled() {
+        let cell = PAGE.find("class=\"cell").expect("grid cells");
+        let end = cell + PAGE[cell..].find("></span>").expect("cell end");
+        assert!(PAGE[cell..end].contains("aria-label={label(cell)}"));
+        assert!(PAGE[cell..end].contains("role=\"img\""));
+        for bar in ["class=\"bar\"", "class=\"track\""] {
+            let at = PAGE.find(bar).unwrap_or_else(|| panic!("{bar}"));
+            let tag = &PAGE[at..at + PAGE[at..].find('>').unwrap()];
+            assert!(tag.contains("aria-label="), "{bar} has no label");
+        }
+    }
+
+    /// AC-9 (R-15): the page asks the app for nothing but `insights` (and Reset stats).
+    #[test]
+    fn the_page_calls_only_insights() {
+        let calls: Vec<&str> = PAGE
+            .match_indices("commands.")
+            .map(|(at, _)| {
+                let rest = &PAGE[at + "commands.".len()..];
+                &rest[..rest.find('(').unwrap_or(0)]
+            })
+            .collect();
+        assert!(!calls.is_empty());
+        for call in calls {
+            assert!(
+                call == "insights" || call == "insightsReset",
+                "the page calls {call}"
+            );
+        }
+    }
+
+    /// AC-6a (R-8): a click on the commands opens Commands with no filter, on the questions
+    /// opens Chat; the outcome words are the Commands page's, from the command's view.
+    #[test]
+    fn click_through_to_commands_and_chat() {
+        assert!(PAGE.contains("href=\"#commands\" id=\"open-commands\""));
+        assert!(PAGE.contains("href=\"#chat\" id=\"open-chat\""));
+        assert!(PAGE.contains("view.outcomes"));
+        // R-14: the line under the tiles.
+        assert!(PAGE.contains("Counted on this Mac. Nothing is sent."));
     }
 }
