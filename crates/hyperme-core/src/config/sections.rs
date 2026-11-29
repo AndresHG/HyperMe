@@ -2,6 +2,7 @@
 //! defaults and the values that take more than a plain type (hotkeys, retention, clock times).
 
 use super::*;
+use crate::commands::keywords::KeywordRow;
 
 fn show_while_idle() -> bool {
     true
@@ -181,10 +182,21 @@ pub struct History {
     /// history off. A file written before traces has no such key: on.
     #[serde(default = "keep_traces_default")]
     pub keep_traces: bool,
+    /// Spec 271, R-19 (CH-5): Chat's own **Keep chats**. A file written before Chat has no such
+    /// key: on, as history is by default.
+    #[serde(default = "keep_traces_default")]
+    pub keep_chats: bool,
+    /// Spec 271, R-19: the days a thread is kept, or "unlimited"; 30 for an older file.
+    #[serde(default = "chats_retention_default")]
+    pub chats_retention_days: Retention,
 }
 
 fn keep_traces_default() -> bool {
     true
+}
+
+fn chats_retention_default() -> Retention {
+    Retention::Days(30)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -214,6 +226,14 @@ pub struct Tasks {
     pub stale_after: u32,
     pub morning_from: String,
     pub morning_latest: String,
+}
+
+/// `[commands]`: voice commands (specs/27-voice-commands).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Commands {
+    /// Stage 1's keyword table (R-8), in English and Spanish.
+    pub keywords: Vec<KeywordRow>,
 }
 
 fn default_double_tap_ms() -> u64 {
@@ -247,6 +267,10 @@ fn default_prompt_cap() -> u32 {
 
 pub(super) fn default_tasks() -> Tasks {
     defaults().tasks.clone()
+}
+
+pub(super) fn default_commands() -> Commands {
+    defaults().commands.clone()
 }
 
 /// "HH:MM", 00:00 to 23:59.

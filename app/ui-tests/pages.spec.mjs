@@ -122,6 +122,39 @@ test('settings-preview-switch', async ({ page }) => {
   ]);
 });
 
+// Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
+// days and Clear chats beside the history settings; Clear chats asks once, then calls
+// `chat_clear`. Off, none of it shows.
+for (const on of [false, true]) {
+  test(`privacy-chats-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((on) => {
+      window.__mockOverrides = { preview_v0_2: on };
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const rows = page.locator('#privacy .row[data-words^="chats"]');
+    if (!on) {
+      await expect(page.locator('#privacy .row[data-words^="history dictation"]')).toBeVisible();
+      await expect(rows).toHaveCount(0);
+      return;
+    }
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('Keep chats');
+    await expect(rows.nth(0).locator('input[type="checkbox"]')).toBeChecked();
+    await expect(rows.nth(1).locator('select')).toHaveValue('30');
+    await rows.nth(1).locator('select').selectOption('unlimited');
+    const clear = rows.nth(2);
+    await expect(clear).toContainText('Clearing history leaves chats');
+    await clear.getByRole('button', { name: 'Clear chats' }).click();
+    expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_clear');
+    await clear.getByRole('button', { name: 'Clear all chats' }).click();
+    expect(await page.evaluate(() => window.__mockCalls)).toContain('chat_clear');
+    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+    expect(saved).toEqual([{ section: 'history', key: 'chats_retention_days', value: 'unlimited' }]);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
 // AC-8: the connect dialog's "Hyper, what's on my … calendar?" example is a 0.2 command, so it
 // shows only with the switch on.
 for (const on of [false, true]) {

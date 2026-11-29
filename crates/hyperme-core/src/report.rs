@@ -63,6 +63,8 @@ const ALLOWED: &[(&str, Show)] = &[
     ("history.retention_days", Show::AsIs),
     ("history.size_limit_mb", Show::AsIs),
     ("history.keep_traces", Show::OnOff),
+    ("history.keep_chats", Show::OnOff),
+    ("history.chats_retention_days", Show::AsIs),
     ("timing.log", Show::OnOff),
 ];
 

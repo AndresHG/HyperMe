@@ -364,6 +364,36 @@ fn the_command_key_clashes_with_the_hotkey_in_any_modifier_order() {
     assert!(msg.contains("same key"), "{msg}");
 }
 
+/// Spec 271, R-19 (CH-5): Chat's own Keep chats and days, defaults matching history's; a file
+/// written before them reads as on and 30 days; the days take "unlimited" and the same range.
+#[test]
+fn chats_have_their_own_retention() {
+    let config = parse(DEFAULT_CONFIG).unwrap();
+    assert!(config.history.keep_chats);
+    assert_eq!(config.history.chats_retention_days, Retention::Days(30));
+
+    let before = DEFAULT_CONFIG
+        .lines()
+        .filter(|l| !l.starts_with("keep_chats") && !l.starts_with("chats_retention_days"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let old = parse(&before).unwrap();
+    assert!(old.history.keep_chats);
+    assert_eq!(old.history.chats_retention_days, Retention::Days(30));
+
+    let text = default_with(
+        "chats_retention_days = 30",
+        "chats_retention_days = \"unlimited\"",
+    );
+    assert_eq!(
+        parse(&text).unwrap().history.chats_retention_days,
+        Retention::Unlimited
+    );
+    let bad = default_with("chats_retention_days = 30", "chats_retention_days = 0");
+    let msg = parse(&bad).unwrap_err().to_string();
+    assert!(msg.contains("history.chats_retention_days"), "{msg}");
+}
+
 /// R-18: history keeps 30 days or unlimited.
 #[test]
 fn retention_can_be_unlimited() {

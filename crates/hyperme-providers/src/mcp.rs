@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyperme_core::approval::{Approval, ApprovalAsk, Approver, Choice, Unattended};
+use hyperme_core::commands::tools::ListedTool;
 use hyperme_core::connectors::RequestLog;
 use hyperme_core::health::ServerState;
 use hyperme_core::secrets::SecretStore;
@@ -284,6 +285,12 @@ impl RemoteServer {
             Reply::Tools(tools) => Ok(tools),
             Reply::Called(_) => Err(ConnectorError::Transport("unexpected reply".to_owned())),
         }
+    }
+
+    /// Every tool the server offers, as voice commands take them (specs/27-voice-commands,
+    /// R-7): the registry in `hyperme_core::commands::tools` gives each its class.
+    pub async fn list_command_tools(&self) -> Result<Vec<ListedTool>, ConnectorError> {
+        Ok(self.list_tools().await?.iter().map(listed_tool).collect())
     }
 
     /// Calls `name` if it is in `allowlist`, the tools this caller may use. Nobody is there to
@@ -768,5 +775,14 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .ok_or_else(|| format!("{tool} answered with no text"))?;
         serde_json::from_str(&text)
             .map_err(|_| format!("{tool} answered text that is not JSON").into())
+    }
+}
+
+/// An MCP tool as voice commands take it: its name, description and input schema.
+pub fn listed_tool(tool: &Tool) -> ListedTool {
+    ListedTool {
+        name: tool.name.to_string(),
+        description: tool.description.as_deref().unwrap_or_default().to_owned(),
+        input_schema: serde_json::Value::Object(tool.input_schema.as_ref().clone()),
     }
 }

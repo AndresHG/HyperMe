@@ -145,6 +145,9 @@ impl Config {
             range("history.retention_days", days.into(), 1, 3650)?;
         }
         range("history.size_limit_mb", h.size_limit_mb, 10, 1_000_000)?;
+        if let Retention::Days(days) = h.chats_retention_days {
+            range("history.chats_retention_days", days.into(), 1, 3650)?;
+        }
 
         let t = &self.tasks;
         let time_of = |key, value: &str| match clock_time(value) {
@@ -182,6 +185,29 @@ impl Config {
             }
         }
         range("tasks.stale_after", t.stale_after.into(), 1, 30)?;
+
+        let mut commands = HashSet::new();
+        for row in &self.commands.keywords {
+            let name = row.command.trim();
+            if name.is_empty() {
+                invalid(
+                    "commands.keywords",
+                    "has a row without a command".to_owned(),
+                )?;
+            }
+            if !commands.insert(name) {
+                invalid(
+                    "commands.keywords",
+                    format!("has the command {name:?} twice"),
+                )?;
+            }
+            if row.words.iter().all(|w| w.trim().is_empty()) {
+                invalid("commands.keywords", format!("{name:?} has no words"))?;
+            }
+            if row.tools.iter().all(|t| t.trim().is_empty()) {
+                invalid("commands.keywords", format!("{name:?} has no tools"))?;
+            }
+        }
 
         for server in &self.connectors.custom {
             if let Err(message) = server.check() {

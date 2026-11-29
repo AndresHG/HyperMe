@@ -2,6 +2,7 @@
   // Privacy: where audio and text go (specs/96, R-29: every provider set, fallbacks included, and
   // what each one receives), what stays on this Mac, and the connected accounts' rules.
   import { commands, type Destination, type SamplesView } from '../lib/ipc';
+  import { v0_2 } from '../lib/preview';
   import { Button } from '../lib/ui';
   import Setting from './Setting.svelte';
   import { useSettings } from './state.svelte';
@@ -33,6 +34,20 @@
   function keep(e: Event & { currentTarget: HTMLSelectElement }) {
     const v = e.currentTarget.value;
     s.save('history', 'retention_days', v === 'unlimited' ? 'unlimited' : Number(v));
+  }
+
+  // Chat's own retention and Clear chats (spec 271, R-19, R-19a), with the 0.2 preview only.
+  let preview = $state(false);
+  v0_2().then((v) => (preview = v));
+  const chatDays = $derived(config?.chats_retention_days ?? null);
+  let confirmClearChats = $state(false);
+  function keepChats(e: Event & { currentTarget: HTMLSelectElement }) {
+    const v = e.currentTarget.value;
+    s.save('history', 'chats_retention_days', v === 'unlimited' ? 'unlimited' : Number(v));
+  }
+  async function clearChats() {
+    confirmClearChats = false;
+    await commands.chatClear().catch(() => {});
   }
 </script>
 
@@ -66,6 +81,31 @@
     <div class="what">Size limit (MB)<small>The oldest dictations go first.</small></div>
     <Setting section="history" key="size_limit_mb" field="size_limit_mb" type="number" min={10} />
   </div>
+  {#if preview}
+    <div class="row" data-words="chats keep questions answers">
+      <div class="what">Keep chats<small>Keeps your questions to Hyper and their answers in Chat.</small></div>
+      <Setting section="history" key="keep_chats" field="keep_chats" />
+    </div>
+    <div class="row" data-words="chats retention days unlimited">
+      <div class="what">Keep chats for<small>Older chats are deleted. Chats count toward the size limit.</small></div>
+      <select value={chatDays === null ? 'unlimited' : String(chatDays)} onchange={keepChats}>
+        <option value="30">30 days</option>
+        <option value="unlimited">Unlimited</option>
+        {#if chatDays !== null && chatDays !== 30}<option value={String(chatDays)}>{chatDays} days</option>{/if}
+      </select>
+    </div>
+    <div class="row" data-words="chats clear delete">
+      <div class="what">Clear chats<small>Deletes every chat and its audio. Clearing history leaves chats.</small></div>
+      <span class="actions">
+        {#if confirmClearChats}
+          <Button size="small" onclick={clearChats}>Clear all chats</Button>
+          <Button size="small" variant="borderless" onclick={() => (confirmClearChats = false)}>Keep</Button>
+        {:else}
+          <Button size="small" onclick={() => (confirmClearChats = true)}>Clear chats</Button>
+        {/if}
+      </span>
+    </div>
+  {/if}
   <div class="row" data-words="ground truth golden samples corrected benchmark keep audio">
     <div class="what">
       Ground truth<small

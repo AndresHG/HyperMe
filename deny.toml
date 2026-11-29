@@ -35,6 +35,9 @@ exceptions = [
   { allow = ["Zlib"], crate = "foldhash" },
   # Permissive (ISC); the tray icon's library loader on Linux only.
   { allow = ["ISC"], crate = "libloading" },
+  # MIT without the attribution clause (owner, 29 November 2026); through `jsonschema` ->
+  # `referencing` -> `fluent-uri`, which checks voice commands' tool calls (spec 27, R-10).
+  { allow = ["MIT-0"], crate = "borrow-or-share" },
 ]
 
 [licenses.private]

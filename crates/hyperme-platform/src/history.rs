@@ -9,6 +9,13 @@
 //! - history on: items past the retention period go, then the oldest items until the total is
 //!   under the size limit, done items before failed ones;
 //! - history off: a successful dictation is deleted at once, and a failed one after 24 hours.
+//!
+//! Chat's threads live here too ([`chats`]), under their own retention but inside the same size
+//! limit (spec 271, R-19, R-19a).
+
+mod chats;
+
+pub use chats::{ChatSettings, Thread, ThreadId, Turn, TurnId, TurnState};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -125,11 +132,21 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
+/// An item the size limit may remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Oldest {
+    Dictation(DictationId),
+    Thread(ThreadId),
+}
+
 /// The history store.
 pub struct SqliteHistory {
     dir: PathBuf,
     db: Connection,
     settings: HistorySettings,
+    chat: ChatSettings,
+    /// The thread whose answer card is open, which Keep chats off still keeps until it closes.
+    open_thread: Option<ThreadId>,
     /// Open audio files of dictations still recording.
     writers: HashMap<DictationId, File>,
     now: Box<dyn Fn() -> i64 + Send>,
@@ -231,10 +248,13 @@ impl SqliteHistory {
         )
         .map_err(|e| error(format!("creating the index: {e}")))?;
         add_benchmark_columns(&db)?;
+        chats::create(&db)?;
         let mut store = SqliteHistory {
             dir: dir.to_owned(),
             db,
             settings,
+            chat: ChatSettings::default(),
+            open_thread: None,
             writers: HashMap::new(),
             now: Box::new(now),
         };
@@ -292,13 +312,17 @@ impl SqliteHistory {
         Ok(())
     }
 
+    fn remove_audio_file(&self, path: PathBuf) -> Result<(), Error> {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(error(format!("deleting audio: {e}"))),
+        }
+    }
+
     fn delete(&mut self, id: DictationId) -> Result<(), Error> {
         self.writers.remove(&id);
-        match std::fs::remove_file(self.audio_path(id)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(error(format!("deleting audio: {e}"))),
-        }
+        self.remove_audio_file(self.audio_path(id))?;
         Self::sql(
             self.db
                 .execute("DELETE FROM dictations WHERE id = ?1", params![id]),
@@ -313,9 +337,10 @@ impl SqliteHistory {
     }
 
     /// Applies the retention period, the size limit and, with history off, the 24 hours for
-    /// failed audio.
+    /// failed audio; Chat's threads follow their own days (spec 271, R-19).
     pub fn cleanup(&mut self) -> Result<(), Error> {
         let now = (self.now)();
+        self.cleanup_chats(now)?;
         if !self.settings.enabled {
             let expired = self.ids(
                 "SELECT id FROM dictations WHERE state = 'done'
@@ -336,29 +361,42 @@ impl SqliteHistory {
                 self.delete(id)?;
             }
         }
-        // Oldest first, done before failed.
-        let order = self.ids(
-            "SELECT id FROM dictations WHERE state != 'recording' AND ?1 = ?1
-             ORDER BY state = 'failed', started_ms, id",
-            0,
-        )?;
-        for id in order {
+        // Oldest first, dictations and threads alike (spec 271, R-19a), failed dictations last.
+        let mut order: Vec<(bool, i64, Oldest)> = {
+            let mut query = Self::sql(self.db.prepare(
+                "SELECT state = 'failed', started_ms, id FROM dictations WHERE state != 'recording'",
+            ))?;
+            let rows = Self::sql(query.query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, Oldest::Dictation(r.get(2)?)))
+            }))?;
+            Self::sql(rows.collect())?
+        };
+        order.extend(
+            self.threads_by_age()?
+                .into_iter()
+                .map(|(ms, id)| (false, ms, Oldest::Thread(id))),
+        );
+        order.sort_by_key(|(failed, ms, item)| (*failed, *ms, *item));
+        for (_, _, item) in order {
             if self.total_bytes()? <= self.settings.size_limit_bytes {
                 break;
             }
-            self.delete(id)?;
+            match item {
+                Oldest::Dictation(id) => self.delete(id)?,
+                Oldest::Thread(id) => self.delete_thread(id)?,
+            }
         }
         Ok(())
     }
 
-    /// The audio bytes on disk.
+    /// The audio bytes on disk, dictations and spoken questions.
     pub fn total_bytes(&self) -> Result<u64, Error> {
         let total: i64 = Self::sql(self.db.query_row(
             "SELECT COALESCE(SUM(audio_bytes), 0) FROM dictations",
             [],
             |r| r.get(0),
         ))?;
-        Ok(total as u64)
+        Ok(total as u64 + self.chat_audio_bytes()?)
     }
 
     /// The text of the last successful dictation, for "Copy last dictation" and "Paste last

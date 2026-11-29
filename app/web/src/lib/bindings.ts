@@ -88,6 +88,16 @@ export const commands = {
 	samplesDeleteAll: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_delete_all", undefined, options),
 	/**  Show in Finder (R-12). */
 	samplesReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_reveal", undefined, options),
+	/**  Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8). */
+	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_threads", { before, limit }, options),
+	/**  Threads whose questions or answers hold every word of `query` (R-13). */
+	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_search", { query, before, limit }, options),
+	/**  The turns of one thread, oldest first. */
+	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
+	/**  Deletes a thread with its turns and audio (R-12, R-21). */
+	chatDelete: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_delete", { thread }, options),
+	/**  **Clear chats**: every thread and its audio; dictations stay (R-19a). */
+	chatClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_clear", undefined, options),
 	/**
 	 *  The pill's current view, for the page once it has loaded: an event sent before its listeners
 	 *  exist is lost, and the bead is sent at launch (26 November 2026, the bead showed the hidden
@@ -458,6 +468,49 @@ export type Card_Deserialize = PillCard_Deserialize;
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card_Serialize = PillCard_Serialize;
 
+/**  One row of Chat's list. */
+export type ChatThread = {
+	id: number,
+	started_ms: number,
+	updated_ms: number,
+	/**  The thread's first question. */
+	question: string,
+	turns: number,
+};
+
+/**  One question and its answer. */
+export type ChatTurn = ChatTurn_Serialize | ChatTurn_Deserialize;
+
+/**  One question and its answer. */
+export type ChatTurn_Deserialize = {
+	id: number,
+	asked_ms: number,
+	question: string,
+	answer?: string | null,
+	/**  `asking`, `answered` or `failed`. */
+	state: string,
+	/**  Why the answer failed (R-24). */
+	message?: string | null,
+	model?: string | null,
+	/**  The spoken question's audio is still kept (R-20). */
+	has_audio: boolean,
+};
+
+/**  One question and its answer. */
+export type ChatTurn_Serialize = {
+	id: number,
+	asked_ms: number,
+	question: string,
+	answer: string | null,
+	/**  `asking`, `answered` or `failed`. */
+	state: string,
+	/**  Why the answer failed (R-24). */
+	message: string | null,
+	model: string | null,
+	/**  The spoken question's audio is still kept (R-20). */
+	has_audio: boolean,
+};
+
 /**
  *  What has been tested so far. Each flag is set only by a real test, never by the user saying
  *  so (R-27: "test each before saying it is ready").
@@ -504,6 +557,8 @@ export type ConfigView_Deserialize = {
 	retention_days?: number | null,
 	size_limit_mb: number,
 	keep_traces: boolean,
+	keep_chats: boolean,
+	chats_retention_days?: number | null,
 	timing_log: boolean,
 	/**  The 0.2 preview switch (`hyperme_core::preview`). */
 	preview_v0_2: boolean,
@@ -529,6 +584,8 @@ export type ConfigView_Serialize = {
 	retention_days: number | null,
 	size_limit_mb: number,
 	keep_traces: boolean,
+	keep_chats: boolean,
+	chats_retention_days: number | null,
 	timing_log: boolean,
 	/**  The 0.2 preview switch (`hyperme_core::preview`). */
 	preview_v0_2: boolean,
