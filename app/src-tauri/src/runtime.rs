@@ -76,6 +76,12 @@ struct Shared {
     /// The card on screen, while it is: the morning card or an alert (#92, R-19, R-36).
     /// With the keys it holds: clearing or replacing the card drops its tap (card keys).
     card: CardSlot<pill::Card, MacCardKeyTap>,
+    /// The thread of an answer card a new dictation replaced: a question in that dictation
+    /// continues it (spec 271, R-5); otherwise it is closed when the dictation ends (R-20).
+    follow_up: Option<i64>,
+    /// The card on screen is the question in progress's own (its answer or the day card): it
+    /// may show while the engine is busy, and the engine's closing pill leaves it (spec 271).
+    question_card: bool,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
@@ -222,6 +228,8 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
         card: CardSlot::new(MacCardKeyTap),
+        follow_up: None,
+        question_card: false,
         fallback_notice: None,
         edited: None,
         microphones: Preference::default(),
@@ -368,6 +376,11 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     engine.edits(Edits::from_config(
         &config,
         Arc::new(hyperme_platform::selection::MacSelection),
+    ));
+    // Spec 27 slice 8, spec 271: questions go to Chat, only while the preview switch is on.
+    engine.questions(hyperme_core::commands::questions::Questions::from_config(
+        &config,
+        Arc::new(crate::chats::ChatQuestions(app.clone())),
     ));
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
@@ -659,6 +672,11 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             Status::Edited { ref text } => lock(&app).edited = Some(text.clone()),
             Status::Idle => {
                 released = None;
+                // An answer card the dictation replaced, not continued: closed now (R-20).
+                let follow_up = lock(&app).follow_up.take();
+                if let Some(thread) = follow_up {
+                    let _ = with_history_mut(&app, |h| h.card_closed(thread));
+                }
                 let edited = lock(&app).edited.take();
                 if let Some(text) = edited {
                     show_card(&app, pill::edited_card(&text), false);
@@ -687,6 +705,15 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             set_status(&app, "Ready");
             let _ = lock(&app).menu.retry.set_enabled(false);
         }
+        // Spec 271, R-1, R-24: the answer card holds the question's end, answer or failure;
+        // the engine's closing pill does not replace it.
+        let question_card = {
+            let shared = lock(&app);
+            shared.question_card && shared.card.card().is_some()
+        };
+        if pill::closing_pill_skipped(question_card, &status) {
+            continue;
+        }
         match pill::change_for(&status) {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
@@ -705,15 +732,26 @@ fn set_status(app: &AppHandle, text: &str) {
 }
 
 fn show(app: &AppHandle, view: View) {
-    let (generation, was_pill) = {
+    let (generation, was_pill, unfinished) = {
         let mut shared = lock(app);
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
         shared.view = Some(view.clone());
-        // A pill state (or the bead) in the card's place: its tap goes with it.
-        shared.card.clear();
-        (shared.generation, was_pill)
+        // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
+        // thread waits for the dictation: a question continues it (spec 271, R-5).
+        shared.question_card = false;
+        let mut unfinished = false;
+        if let Some(pill::Card::Answer(answer)) = shared.card.clear() {
+            shared.follow_up = Some(answer.thread);
+            unfinished = pill::answer_unfinished(&answer);
+        }
+        (shared.generation, was_pill, unfinished)
     };
+    // An answer still streaming stops with its card: it would spend tokens for nothing and could
+    // write into the thread a new question continues (review of PR 338).
+    if unfinished {
+        crate::chats::cancel_answer();
+    }
     let width = pill::width_for(&view);
     shadow(app, pill::wants_shadow(view.kind));
     if view.kind == "idle" && was_pill {
@@ -749,11 +787,30 @@ fn show(app: &AppHandle, view: View) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
+    show_card_as(app, card, update, false);
+}
+
+/// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
+/// during the dictation that asked, and the engine's closing pill does not replace it.
+pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
+    show_card_as(app, card, update, true);
+}
+
+fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool) {
     let generation = {
         let mut shared = lock(app);
-        let morning_on_screen = matches!(shared.card.card(), Some(pill::Card::Morning(_)));
-        if (update && !morning_on_screen) || shared.busy {
+        // An update replaces only a card of the same kind still on screen: a morning card a
+        // sync filled in (R-18), or an answer as it streams (spec 271, R-1).
+        let same_on_screen = shared
+            .card
+            .card()
+            .is_some_and(|on| std::mem::discriminant(on) == std::mem::discriminant(&card));
+        // A dictation in progress is never interrupted, except by its own question's card.
+        if !pill::card_may_show(update, same_on_screen, shared.busy, question) {
             return;
+        }
+        if !update {
+            shared.question_card = question;
         }
         shared.generation += 1;
         shared.view = Some(View {
@@ -783,8 +840,9 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
         return;
     }
     let app = app.clone();
+    let linger = card.linger_ms();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(pill::CARD_LINGER_MS)).await;
+        tokio::time::sleep(Duration::from_millis(linger)).await;
         if lock(&app).generation == generation {
             settle(&app);
         }
@@ -852,6 +910,27 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 // Spec 151, R-19a: Copy puts the edited text on the clipboard, as the click does.
                 Some(pill::CardAnswer::Copy | pill::CardAnswer::Action) => card_action(app.clone()),
                 Some(pill::CardAnswer::Dismiss) => card_dismiss(app.clone()),
+                // Spec 271, R-3: ↵ copies, ⌘↵ pastes, ⌘O opens Chat.
+                Some(pill::CardAnswer::CopyAnswer) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::chats::answer_copy(app).await;
+                    });
+                }
+                Some(pill::CardAnswer::PasteAnswer) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::chats::answer_paste(app).await;
+                    });
+                }
+                Some(pill::CardAnswer::OpenChat) => crate::chats::answer_open(app.clone()),
+                // Spec 271, R-3 (review of PR 338): ⌘R asks again.
+                Some(pill::CardAnswer::Regenerate) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::chats::answer_regenerate(app).await;
+                    });
+                }
                 None => {}
             }
             return;
@@ -861,6 +940,28 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     };
     lock(app).card.keys().let_go();
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
+}
+
+/// Closes the answer card when it is still waiting for its answer: the question was dropped
+/// (Esc to the engine, or its backstop) (review of PR 338).
+pub fn dismiss_unfinished_answer(app: &AppHandle) {
+    let unfinished = matches!(
+        lock(app).card.card(),
+        Some(pill::Card::Answer(view)) if pill::answer_unfinished(view)
+    );
+    if unfinished {
+        settle(app);
+    }
+}
+
+/// The thread a question continues (spec 271, R-5): the answer card on screen, or the one the
+/// dictation that asked it replaced. Taken once.
+pub fn open_answer_thread(app: &AppHandle) -> Option<i64> {
+    let mut shared = lock(app);
+    match shared.card.card() {
+        Some(pill::Card::Answer(view)) => Some(view.thread),
+        _ => shared.follow_up.take(),
+    }
 }
 
 /// Where a card of `size` goes: bottom centre, like the pill.
@@ -993,11 +1094,18 @@ fn settle(app: &AppHandle) {
 }
 
 fn hide(app: &AppHandle) {
-    {
+    let closed = {
         let mut shared = lock(app);
         shared.generation += 1;
         shared.view = None;
-        shared.card.clear();
+        shared.question_card = false;
+        shared.card.clear()
+    };
+    // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer
+    // still streaming is cancelled (R-23).
+    if let Some(pill::Card::Answer(view)) = closed {
+        crate::chats::cancel_answer();
+        let _ = with_history_mut(app, |h| h.card_closed(view.thread));
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);

@@ -431,6 +431,24 @@ impl SqliteHistory {
         Ok(())
     }
 
+    /// Takes one turn back with its audio, for Regenerate (R-12); a thread left with no turn
+    /// goes too.
+    pub fn delete_turn(&mut self, turn: TurnId) -> Result<(), Error> {
+        let thread = self.ids("SELECT thread_id FROM chat_turns WHERE id = ?1", turn)?;
+        self.remove_audio_file(self.turn_audio_path(turn))?;
+        Self::sql(
+            self.db
+                .execute("DELETE FROM chat_turns WHERE id = ?1", params![turn]),
+        )?;
+        for thread in thread {
+            let left = self.ids("SELECT id FROM chat_turns WHERE thread_id = ?1", thread)?;
+            if left.is_empty() {
+                self.delete_thread(thread)?;
+            }
+        }
+        Ok(())
+    }
+
     /// **Clear chats**: every thread and its audio; dictations stay (R-19a).
     pub fn clear_chats(&mut self) -> Result<(), Error> {
         for thread in self.ids("SELECT id FROM chat_threads WHERE ?1 = ?1", 0)? {

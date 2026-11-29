@@ -64,6 +64,10 @@
     home_page: [item(4, 5, long, 'Mail'), item(3, 12, 'Send the weekly update to the team before lunch.', 'Mail'), item(2, 95, 'Remind me to review the design tokens pull request.', 'Slack'), item(1, 1500, 'The quick brown fox jumps over the lazy dog.', 'Notes')],
     home_search: [],
     chat_clear: null,
+    answer_copy: null,
+    answer_paste: null,
+    answer_open: null,
+    answer_retry: null,
     home_correct: ({ text, agreed: yes }) => {
       if (!agreed && !yes) return { outcome: 'needs_agreement' };
       agreed = true;

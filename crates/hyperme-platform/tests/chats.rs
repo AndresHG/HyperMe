@@ -394,3 +394,53 @@ fn a_local_answer_is_kept_in_one_step() {
     assert!(!turns[0].has_audio);
     assert!(store.items().unwrap().is_empty());
 }
+
+/// Spec 271, R-12 (Regenerate): the last turn can be taken back, with its audio; the thread
+/// keeps its earlier turns, and a thread left with none goes too.
+#[test]
+fn the_last_turn_can_be_taken_back() {
+    let dir = temp_dir("delete-turn");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let (thread, first) = store.ask(None, "First?", None).unwrap();
+    store.answered(first, "One.", None).unwrap();
+    let q = speak(&mut store, 300);
+    let (_, second) = store.ask(Some(thread), "Second?", Some(q)).unwrap();
+    store.answered(second, "Two.", None).unwrap();
+    store.delete_turn(second).unwrap();
+    assert!(store.question_audio(second).is_err());
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].question, "First?");
+    store.delete_turn(first).unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+}
+
+/// Spec 271, AC-1 (review of PR 338): Esc to the engine mid-answer, or its backstop, marks the
+/// dictation failed after the question already moved to its thread. Nothing comes back in
+/// History: the question is in Chat only, with its audio.
+#[test]
+fn a_question_dropped_mid_answer_is_in_chat_only() {
+    let dir = temp_dir("esc-mid-answer");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 400);
+    let (thread, turn) = store.ask(None, "Tell me a story", Some(dictation)).unwrap();
+    store.turn_failed(turn, "Cancelled").unwrap();
+    // What the engine does on Esc or its backstop, when the handler did not report it kept.
+    store.failed(dictation, "Cancelled").unwrap();
+    assert!(
+        store.items().unwrap().is_empty(),
+        "no Retry item in History"
+    );
+    assert!(store.failed_with_audio().unwrap().is_empty());
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns[0].question, "Tell me a story");
+    assert!(turns[0].has_audio);
+}
