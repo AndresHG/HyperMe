@@ -709,6 +709,14 @@ mod window {
         pub dictionary: bool,
     }
 
+    /// The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
+    /// `hyperme_core::preview::v0_2`; a config that does not load counts as off.
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn preview_v0_2(app: AppHandle) -> bool {
+        hyperme_core::preview::v0_2_or_off(crate::runtime::config(&app).ok().as_deref())
+    }
+
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_info(app: AppHandle) -> Info {

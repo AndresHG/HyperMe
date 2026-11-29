@@ -74,6 +74,54 @@ for (const [name, url] of home) {
   });
 }
 
+// The 0.2 preview switch (AC-4): off, Home is 0.1: no Today, no task list and no "Hyper, …"
+// hint anywhere, and nothing asks for the day; History and the Dictionary are as before.
+test('home-preview-off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { preview_v0_2: false };
+  });
+  await open(page, 'home.html#home');
+  await expect(page.locator('#greeting')).toBeVisible();
+  await expect(page.locator('#today-root')).toHaveCount(0);
+  await expect(page.locator('nav .hint')).toHaveText(/^\s*Hold fn to dictate\.\s*$/);
+  await expect(page.locator('body')).not.toContainText('Hyper,');
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_today');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.goto('home.html#history');
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('body')).not.toContainText('Hyper,');
+  await expect(page.locator('nav a[data-id="history"]')).toHaveClass(/on/);
+});
+
+// AC-5: on, Home shows Today and both hints, as the approved home.png shows.
+test('home-preview-on', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await expect(page.locator('#today-root')).toBeVisible();
+  await expect(page.locator('nav .hint')).toContainText('Say "Hyper, …" for a command.');
+  await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
+});
+
+// AC-6: Settings → Advanced has the switch, showing the config's value (on in the fixture), and
+// switching it saves `[preview] v0_2` and says a restart applies it.
+test('settings-preview-switch', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await page.locator('#general .row[data-words="advanced"] input').check();
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#advanced .row[data-words^="preview"]');
+  await expect(row).toContainText('0.2 preview');
+  await expect(row).toContainText('Takes effect after a restart.');
+  const box = row.locator('input[type="checkbox"]');
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await box.check();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([
+    { section: 'preview', key: 'v0_2', value: false },
+    { section: 'preview', key: 'v0_2', value: true },
+  ]);
+});
+
 // Spec 267, AC-10 (R-4, R-6): Correct opens the whole text selected; Esc cancels; ⌘↵ saves, and
 // the first save asks once, in a modal, before anything is kept; the row then shows its mark.
 test('history-correct', async ({ page }) => {

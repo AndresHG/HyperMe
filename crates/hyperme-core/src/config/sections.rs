@@ -194,6 +194,16 @@ pub struct Timing {
     pub log: bool,
 }
 
+/// `[preview]`: early features of the next version, off until it ships (docs/RELEASES.md).
+/// Read it through [`crate::preview`], never directly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    /// Voice commands and the to-do list (0.2).
+    #[serde(default)]
+    pub v0_2: bool,
+}
+
 /// The task list's day, workdays and stale mark, and the morning card's times
 /// (specs/92-daily-tasks). Times are "HH:MM"; weekdays are `mon` to `sun`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

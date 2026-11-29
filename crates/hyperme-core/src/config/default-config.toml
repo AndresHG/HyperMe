@@ -99,6 +99,11 @@ morning_from = "06:00"
 # or at this time if you are already there. Later than morning_from.
 morning_latest = "09:30"
 
+[preview]
+# Early features of the next version, before it ships: voice commands and the to-do list (0.2).
+# Off by default; Settings → Advanced → 0.2 preview turns it on. Takes effect after a restart.
+v0_2 = false
+
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.
 # Tools ask before running unless you list them under read; list destructive ones under off.

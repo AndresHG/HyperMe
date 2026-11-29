@@ -41,6 +41,11 @@ export const commands = {
 	/**  History's search (R-12). */
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
+	/**
+	 *  The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
+	 *  `hyperme_core::preview::v0_2`; a config that does not load counts as off.
+	 */
+	previewV02: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_2", undefined, options),
 	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
 	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
 	/**  One item again, after an action changed it. */
@@ -500,6 +505,8 @@ export type ConfigView_Deserialize = {
 	size_limit_mb: number,
 	keep_traces: boolean,
 	timing_log: boolean,
+	/**  The 0.2 preview switch (`hyperme_core::preview`). */
+	preview_v0_2: boolean,
 };
 
 export type ConfigView_Serialize = {
@@ -523,6 +530,8 @@ export type ConfigView_Serialize = {
 	size_limit_mb: number,
 	keep_traces: boolean,
 	timing_log: boolean,
+	/**  The 0.2 preview switch (`hyperme_core::preview`). */
+	preview_v0_2: boolean,
 };
 
 /**  A connector server asks something (specs/166). */

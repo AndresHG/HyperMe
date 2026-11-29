@@ -57,6 +57,9 @@ pub struct Config {
     /// The task list and the morning card. Optional: an older file takes the defaults.
     #[serde(default = "default_tasks")]
     pub tasks: Tasks,
+    /// Early features behind one switch (`crate::preview`). Optional: an older file is off.
+    #[serde(default)]
+    pub preview: Preview,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,

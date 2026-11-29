@@ -3,6 +3,7 @@
   // by the address's hash (`#history`, `#home/brief`). Settings opens as a sheet over it.
   import { onMount } from 'svelte';
   import { commands, on, type HomeInfo, type Section } from '../lib/ipc';
+  import { v0_2 } from '../lib/preview';
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
@@ -14,6 +15,8 @@
   let sections = $state<Section[]>([]);
   let info = $state<HomeInfo>({ history: true, dictionary: false });
   let attention = $state(false);
+  // The 0.2 preview switch: Today and the "Hyper, …" hints show only with it on.
+  let preview = $state(false);
   let ready = $state(false);
   let hash = $state(location.hash);
   // A new value redraws the section from scratch (`home://refresh`).
@@ -69,7 +72,7 @@
   });
 
   onMount(async () => {
-    [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
+    [info, sections, preview] = await Promise.all([commands.homeInfo(), commands.homeSections(), v0_2()]);
     attention = await commands.homeAttention(null);
     ready = true;
     const pending = await commands.settingsPending();
@@ -80,7 +83,7 @@
 <svelte:window {onkeydown} onhashchange={() => (hash = location.hash)} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} />
+<Sidebar {sections} current={route.id} {attention} {preview} />
 <main id="main" bind:this={scroller}>
   {#if ready && scroller}
     {#key `${route.id}/${route.block}/${generation}`}
@@ -99,7 +102,7 @@
           <Dictionary say={(m) => (dictError = m)} />
         </section>
       {:else}
-        <TodayPage block={route.block} />
+        <TodayPage block={route.block} {preview} />
       {/if}
     {/key}
   {/if}

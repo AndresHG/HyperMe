@@ -21,6 +21,7 @@ pub mod health;
 pub mod hints;
 pub mod learning;
 pub mod microphones;
+pub mod preview;
 pub mod registry;
 pub mod report;
 pub mod samples;

@@ -171,6 +171,8 @@ struct ConfigView {
     size_limit_mb: u64,
     keep_traces: bool,
     timing_log: bool,
+    /// The 0.2 preview switch (`hyperme_core::preview`).
+    preview_v0_2: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -227,6 +229,7 @@ fn config_view(config: &Config) -> ConfigView {
         size_limit_mb: config.history.size_limit_mb,
         keep_traces: config.history.keep_traces,
         timing_log: config.timing.log,
+        preview_v0_2: hyperme_core::preview::v0_2(config),
     }
 }
 

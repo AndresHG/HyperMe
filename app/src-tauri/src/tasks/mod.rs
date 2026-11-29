@@ -71,7 +71,8 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
 }
 
 /// Starts the scheduler (R-30). Called once from setup, on the main thread, where the presence
-/// observers must live. Without a store the app runs without daily tasks.
+/// observers must live. Without a store the app runs without daily tasks; with the 0.2 preview
+/// off it opens the store and starts nothing else.
 pub fn start(app: &tauri::AppHandle) {
     use hyperme_platform::presence::{MacClock, MacPresence};
     use tauri::Manager;
@@ -84,18 +85,30 @@ pub fn start(app: &tauri::AppHandle) {
             return;
         }
     };
-    let rules = config(app).map(|c| c.tasks.day_rules()).unwrap_or_default();
-    let (presence, observers) = MacPresence::start();
-    // The observers deliver on the main queue and stop when dropped: keep them for the life of
-    // the app.
-    std::mem::forget(observers);
+    let loaded = config(app).ok();
+    let rules = loaded
+        .as_deref()
+        .map(|c| c.tasks.day_rules())
+        .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
+    // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
         rules,
     });
+    // The 0.2 preview switch (crate docs of `hyperme_core::preview`): with it off, no scheduler,
+    // no roll-over, no morning card and no nudges, as in 0.1. Dropping the receiver makes every
+    // command to the scheduler a no-op.
+    if !hyperme_core::preview::v0_2_or_off(loaded.as_deref()) {
+        drop(commands_rx);
+        return;
+    }
+    let (presence, observers) = MacPresence::start();
+    // The observers deliver on the main queue and stop when dropped: keep them for the life of
+    // the app.
+    std::mem::forget(observers);
+    let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
     // Home showed Today: what arrived until now is no longer "new" (R-21), and the dot goes.
     {
         use tauri_specta::Event as _;

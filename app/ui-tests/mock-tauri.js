@@ -21,6 +21,9 @@
   let agreed = false;
   const fixtures = {
     home_info: { history: true, dictionary: true },
+    // The 0.2 preview switch, on as in the owner's copy; a check sets it off with
+    // `window.__mockOverrides` (an init script) to see the page as 0.1 shows it.
+    preview_v0_2: true,
     home_sections: [
       { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
       { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
@@ -73,7 +76,7 @@
       { label: 'Daily', minutes_per_day: 30, detail: '30 minutes a day, about', shown_as: 'About $1.20 a month', speech_usd: 0.9, cleanup_usd: 0.3 },
       { label: 'Heavy', minutes_per_day: 90, detail: '90 minutes a day, about', shown_as: 'About $3.60 a month', speech_usd: 2.7, cleanup_usd: 0.9 } ] },
     settings_view: {
-      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, speech_provider: 'groq', speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, timing_log: false },
+      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, speech_provider: 'groq', speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, timing_log: false, preview_v0_2: true },
       config_error: null, config_path: '~/Library/Application Support/HyperMe/config.toml',
       keys: { speech: true, cleanup: true }, destinations: [],
       roles: [
@@ -94,11 +97,15 @@
     provider_hint: { cost: 'About $0.40 a month for 30 minutes a day', speed: '310 ms median', source: null, mine: null },
   };
   window.__mockCalls = [];
+  // Every command with its arguments, for checks that look at what a page saved.
+  window.__mockInvokes = [];
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
         window.__mockCalls.push(cmd);
-        const f = fixtures[cmd];
+        window.__mockInvokes.push({ cmd, args });
+        const overrides = window.__mockOverrides || {};
+        const f = cmd in overrides ? overrides[cmd] : fixtures[cmd];
         return typeof f === 'function' ? f(args) : structuredClone(f === undefined ? null : f);
       },
     },
