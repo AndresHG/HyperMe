@@ -411,6 +411,15 @@ pub enum Card {
 }
 
 impl Card {
+    /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
+    /// main action and Esc to close.
+    pub fn keys(&self) -> Vec<hyperme_platform::card_keys::CardKey> {
+        use hyperme_platform::card_keys::CardKey;
+        match self {
+            Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
+        }
+    }
+
     /// The panel's size for this card.
     pub fn size(&self) -> (f64, f64) {
         match self {

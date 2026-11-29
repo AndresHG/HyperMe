@@ -94,7 +94,11 @@ fn run(
             move |_proxy, event_type, event| {
                 let kind = match event_type {
                     CGEventType::FlagsChanged => Kind::FlagsChanged,
-                    CGEventType::KeyDown => Kind::KeyDown,
+                    CGEventType::KeyDown => {
+                        // A card that rises now must not catch the user's next ↵ (card keys).
+                        crate::card_keys::note_key_down();
+                        Kind::KeyDown
+                    }
                     CGEventType::KeyUp => Kind::KeyUp,
                     CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
                         disabled.store(true, Ordering::SeqCst);

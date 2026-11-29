@@ -19,7 +19,15 @@ patterns are borrowed from the best Mac apps, not from any single app.
    to recording). No animation delays text; animations run beside the work, never before it.
 2. **Never take focus.** The pill and its cards are non-activating panels (spec R-23). Typing
    goes on in the app you were in. Only Home, a normal window, takes focus, and only when you
-   open it.
+   open it. **Card keys, "keys until you type"** (decided by the owner on 29 November 2026,
+   relayed by the 0.2 coordinator): a card takes ↵, Esc and its own shortcuts when it appears,
+   without taking focus; the moment you type anything else in your app it lets go of them, and
+   then it is confirmed by click ("Click to confirm"), so a stray ↵ mid-typing never fires a
+   card. A card that appears within half a second of a key-down starts released; a key already
+   held when it appears does not count; nothing is taken while secure input is on; and when
+   keys cannot be held (no Accessibility permission, or macOS stops the tap) the card says so and
+   takes clicks. While no card holds keys there is no key tap at all
+   (`crates/hyperme-platform/src/card_keys`).
 3. **Quiet until needed.** Nothing on screen while idle in Phase 1. Later, a small dot on the
    bottom edge, with a ring only when something waits.
 4. **Say what happened, in a few words.** Every state has one short label ("Raw text",

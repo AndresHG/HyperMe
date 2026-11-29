@@ -20,6 +20,7 @@ use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
+use hyperme_platform::card_keys::{CardKeys, macos::MacCardKeyTap};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::keychain::KeychainStore;
@@ -74,6 +75,8 @@ struct Shared {
     dictionary: Option<DictionaryUpdates>,
     /// The card on screen, while it is: the morning card or an alert (#92, R-19, R-36).
     card: Option<pill::Card>,
+    /// Holds the card's keys while it takes them; no tap otherwise (card keys).
+    card_keys: CardKeys<MacCardKeyTap>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
@@ -220,6 +223,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
         card: None,
+        card_keys: CardKeys::new(MacCardKeyTap),
         fallback_notice: None,
         edited: None,
         microphones: Preference::default(),
@@ -750,6 +754,9 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
         let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
     }
     let _ = events::Card(card.clone()).emit_to(app, PILL);
+    if !update {
+        hold_card_keys(app, &card);
+    }
     on_panel(app, |panel| panel.show());
     shadow(app, pill::wants_shadow("card"));
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
@@ -764,6 +771,51 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
             settle(&app);
         }
     });
+}
+
+/// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
+/// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
+fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
+    use hyperme_platform::card_keys::{self, KeysState, macos::secure_input_on};
+    let handle = app.clone();
+    let sink: card_keys::Sink = Arc::new(move |event| {
+        // On the tap's thread: hand it over and return at once.
+        let app = handle.clone();
+        tauri::async_runtime::spawn(async move { card_key_event(&app, event) });
+    });
+    let state = lock(app).card_keys.card_shown(
+        &card.keys(),
+        card_keys::typing_now(),
+        secure_input_on(),
+        sink,
+    );
+    let name = match state {
+        KeysState::Held => "held",
+        KeysState::Click => "click",
+        KeysState::Unavailable => "unavailable",
+    };
+    let _ = events::CardKeys(name.to_owned()).emit_to(app, PILL);
+}
+
+/// A key the card took, or the keys let go or lost.
+fn card_key_event(app: &AppHandle, event: hyperme_platform::card_keys::CardEvent) {
+    use hyperme_platform::card_keys::{CardEvent, CardKey};
+    let state = match event {
+        CardEvent::Key(key) => {
+            let card = lock(app).card.clone();
+            match (card, key) {
+                (Some(pill::Card::Morning(_)), CardKey::Return) => card_open_today(app.clone()),
+                (Some(pill::Card::Alert(_)), CardKey::Return) => card_action(app.clone()),
+                (Some(_), CardKey::Escape) => card_dismiss(app.clone()),
+                _ => {}
+            }
+            return;
+        }
+        CardEvent::Released => "click",
+        CardEvent::Lost => "unavailable",
+    };
+    lock(app).card_keys.let_go();
+    let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
 /// Where a card of `size` goes: bottom centre, like the pill.
@@ -901,6 +953,7 @@ fn hide(app: &AppHandle) {
         shared.generation += 1;
         shared.view = None;
         shared.card = None;
+        shared.card_keys.card_gone();
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
