@@ -95,7 +95,11 @@
   </div>
   {#if relaunch}
     <div class="callout" id="relaunch-row">
-      <span><b>Switched them on already?</b> macOS sometimes passes a permission on only after a restart.</span>
+      <span>
+        <b>Switched them on already?</b> macOS sometimes passes a permission on only after a restart. Still red after
+        that? An older copy of HyperMe holds the switch: select HyperMe in the list, remove it with −, then relaunch
+        and click Allow again.
+      </span>
       <button id="relaunch" onclick={relaunchApp}>Relaunch HyperMe</button>
     </div>
   {/if}

@@ -87,6 +87,9 @@ pub fn open(app: &AppHandle, step: onboarding::Step) {
         let _ = window.set_focus();
         return;
     }
+    // A Dock icon and a place in ⌘Tab while it is open, so the user finds it again after
+    // System Settings (lifecycle.rs).
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let url = format!("onboarding.html#{}", step.name());
     let built = WebviewWindowBuilder::new(app, WALKTHROUGH, WebviewUrl::App(url.into()))
         .title("Welcome to HyperMe")
@@ -101,12 +104,34 @@ pub fn open(app: &AppHandle, step: onboarding::Step) {
         let handle = app.clone();
         window.on_window_event(move |event| match event {
             // The user closed it: it starts again from Welcome next time. Quitting the app sends
-            // no close request, so a quit keeps the screen to come back to.
-            tauri::WindowEvent::CloseRequested { .. } => forget_step(&handle),
-            tauri::WindowEvent::Destroyed => crate::home::free_closed_window(&handle),
+            // no close request, and ⌘Q closes it through `close_keeping_step`, so both keep
+            // the screen to come back to.
+            tauri::WindowEvent::CloseRequested { .. } => {
+                if !KEEP_STEP.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    forget_step(&handle);
+                }
+            }
+            tauri::WindowEvent::Destroyed => {
+                crate::lifecycle::update_dock_icon(&handle, WALKTHROUGH);
+                crate::home::free_closed_window(&handle);
+            }
             _ => {}
         });
         let _ = window.set_focus();
+    } else {
+        crate::lifecycle::update_dock_icon(app, WALKTHROUGH);
+    }
+}
+
+/// Set while ⌘Q closes the walkthrough, so the close keeps the screen it was on.
+static KEEP_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// ⌘Q on the walkthrough: closes it like a quit would, keeping its screen for next time. The
+/// user pressed it by habit (often meaning System Settings), not to throw the setup away.
+pub fn close_keeping_step(window: &tauri::WebviewWindow) {
+    KEEP_STEP.store(true, std::sync::atomic::Ordering::Relaxed);
+    if window.close().is_err() {
+        KEEP_STEP.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

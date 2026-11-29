@@ -25,6 +25,8 @@ mod icon;
 #[cfg(any(target_os = "macos", test))]
 mod install;
 #[cfg(any(target_os = "macos", test))]
+mod lifecycle;
+#[cfg(any(target_os = "macos", test))]
 mod onboarding;
 #[cfg(any(target_os = "macos", test))]
 mod pill;
@@ -116,6 +118,9 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder
         .activate_ignoring_other_apps(activate_at_launch())
+        // Not Tauri's default app menu: its ⌘Q quits HyperMe whenever one of its windows is in
+        // front. Here ⌘Q closes that window and dictation keeps running.
+        .menu(lifecycle::app_menu)
         .plugin(tauri_nspanel::init())
         // Checks and installs signed updates when the user asks (docs/RELEASING.md).
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -232,7 +237,9 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         updater::manage(app, item.clone());
         item
     };
-    let quit = MenuItem::with_id(app, "quit", "Quit HyperMe", true, Some("CmdOrCtrl+Q"))?;
+    // No ⌘Q: in a HyperMe window it closes the window. The app menu's Quit shares the id
+    // "quit" (lifecycle::QUIT), so this handler serves both.
+    let quit = MenuItem::with_id(app, "quit", "Quit HyperMe", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
@@ -272,6 +279,8 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit" => app.exit(0),
+            #[cfg(target_os = "macos")]
+            lifecycle::CLOSE_WINDOW => lifecycle::close_front_window(app),
             #[cfg(target_os = "macos")]
             updater::MENU_ID => updater::clicked(app),
             #[cfg(target_os = "macos")]

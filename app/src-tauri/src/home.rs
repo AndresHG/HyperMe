@@ -458,12 +458,7 @@ mod window {
     fn closed(app: &AppHandle) {
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
-        if app
-            .get_webview_window(crate::walkthrough::WALKTHROUGH)
-            .is_none()
-        {
-            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-        }
+        crate::lifecycle::update_dock_icon(app, HOME);
         free_closed_window(app);
     }
 
