@@ -175,6 +175,12 @@ impl KeyGate {
         self.released = true;
     }
 
+    /// A key the gate counted as taken that the card did not take after all: its release is
+    /// the app's.
+    pub fn forget(&mut self, code: u16) {
+        self.down.remove(&code);
+    }
+
     /// Keys the card took whose release has not come yet: the tap stays (briefly) to swallow
     /// them, so the app in front never sees a key-up without its key-down.
     pub fn pending_ups(&self) -> bool {
@@ -357,6 +363,60 @@ impl<T: CardKeyTap> CardKeys<T> {
     }
 }
 
+/// The card on screen and the keys it holds, together, so a card can never leave its tap
+/// behind: replacing or clearing the card drops the tap (second review of PR 334).
+pub struct CardSlot<C, T> {
+    card: Option<C>,
+    keys: CardKeys<T>,
+}
+
+impl<C, T> std::fmt::Debug for CardSlot<C, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CardSlot")
+            .field("card", &self.card.is_some())
+            .field("keys", &self.keys)
+            .finish()
+    }
+}
+
+impl<C, T: CardKeyTap> CardSlot<C, T> {
+    pub fn new(tap: T) -> Self {
+        CardSlot {
+            card: None,
+            keys: CardKeys::new(tap),
+        }
+    }
+
+    pub fn card(&self) -> Option<&C> {
+        self.card.as_ref()
+    }
+
+    /// A card on screen in place of any other: the other's tap goes with it. An update of the
+    /// same card keeps its tap (`keep_keys`).
+    pub fn show(&mut self, card: C, keep_keys: bool) {
+        if !keep_keys {
+            self.keys.card_gone();
+        }
+        self.card = Some(card);
+    }
+
+    /// No card on screen any more (a pill state, the bead, or nothing): its tap goes too.
+    pub fn clear(&mut self) -> Option<C> {
+        self.keys.card_gone();
+        self.card.take()
+    }
+
+    /// The keys of the card on screen.
+    pub fn keys(&mut self) -> &mut CardKeys<T> {
+        &mut self.keys
+    }
+
+    /// An event with `serial` is from the card on screen; with no card, none is.
+    pub fn is_current(&self, serial: u64) -> bool {
+        self.card.is_some() && self.keys.is_current(serial)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -486,6 +546,38 @@ mod tests {
         assert!(watch.lost(true, Some(42)));
         assert!(watch.lost(false, Some(7)));
         assert!(watch.lost(false, None));
+    }
+
+    /// Second review of PR 334: clearing the card (the bead after the linger, a new pill state)
+    /// or showing another drops the tap; an update of the same card keeps it; with no card, no
+    /// event is current.
+    #[test]
+    fn the_tap_never_outlives_its_card() {
+        let tap = FakeTap::default();
+        let live = tap.live.clone();
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(tap);
+        slot.show("morning", false);
+        let serial = slot.keys().next_serial();
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        assert_eq!(live.load(Ordering::SeqCst), 1);
+        assert!(slot.is_current(serial));
+        slot.show("morning, updated", true);
+        assert_eq!(live.load(Ordering::SeqCst), 1, "an update keeps the tap");
+        assert_eq!(slot.clear(), Some("morning, updated"));
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            0,
+            "clearing the card drops the tap"
+        );
+        assert!(!slot.is_current(serial));
+        slot.show("alert", false);
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        slot.show("another alert", false);
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            0,
+            "a new card drops the old tap"
+        );
     }
 
     /// Review of PR 334: an event from a card that another replaced is not the new card's.

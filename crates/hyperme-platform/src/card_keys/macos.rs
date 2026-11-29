@@ -34,6 +34,12 @@ pub fn secure_input_on() -> bool {
     crate::ax::secure_input()
 }
 
+/// The keyboard input source types ASCII. With an input method composing (kana, pinyin), an ↵
+/// may confirm a candidate, so cards take no keys then (second review of PR 334).
+pub fn input_is_ascii() -> bool {
+    crate::ax::input_is_ascii()
+}
+
 fn front_pid() -> Option<i32> {
     crate::paste::macos::frontmost().map(|(pid, _)| pid)
 }
@@ -128,11 +134,25 @@ impl CardKeyTap for MacCardKeyTap {
     }
 }
 
-/// One key event through the gate; what the tap does with it.
-fn on_key(shared: &Shared, sink: &Sink, key: KeyIn) -> CallbackResult {
+/// One key event through the gate; what the tap does with it. `lost` says whether the user
+/// went to another app or to a password field since the card appeared; it is asked only before
+/// taking a key, so the 100 ms poll leaves no window (second review of PR 334).
+fn on_key(shared: &Shared, sink: &Sink, key: KeyIn, lost: impl Fn() -> bool) -> CallbackResult {
     let stopped = shared.stop.load(Ordering::SeqCst);
     let verdict = shared.gate().on(key);
     match verdict {
+        Verdict::Take(_) if !stopped && lost() => {
+            if !shared.stop.swap(true, Ordering::SeqCst) {
+                sink(CardEvent::Released);
+            }
+            shared.gate().release();
+            // The key was not the card's: the app gets it, and its release passes too.
+            if let KeyIn::Down { code, .. } = key {
+                shared.gate().forget(code);
+            }
+            shared.end_if_settled();
+            CallbackResult::Keep
+        }
         Verdict::Take(key) if !stopped => {
             sink(CardEvent::Key(key));
             CallbackResult::Drop
@@ -196,7 +216,9 @@ fn run(
                         }
                         _ => return CallbackResult::Keep,
                     };
-                    on_key(&shared, &sink, key)
+                    on_key(&shared, &sink, key, || {
+                        watch.lost(secure_input_on() || !input_is_ascii(), front_pid())
+                    })
                 }))
                 .unwrap_or(CallbackResult::Keep)
             },
@@ -236,7 +258,7 @@ fn run(
             continue;
         }
         // The user went to a password field or to another app: let go (review of PR 334).
-        if watch.lost(secure_input_on(), front_pid()) {
+        if watch.lost(secure_input_on() || !input_is_ascii(), front_pid()) {
             if !shared.stop.swap(true, Ordering::SeqCst) {
                 sink(CardEvent::Released);
             }
@@ -293,17 +315,23 @@ mod tests {
     fn after_letting_go_keys_pass_but_owed_releases_are_swallowed() {
         let shared = shared(&[CardKey::Return, CardKey::Escape]);
         let (sink, seen) = recorder();
-        assert!(dropped(&on_key(&shared, &sink, down(RETURN))));
+        assert!(dropped(&on_key(&shared, &sink, down(RETURN), || false)));
         assert_eq!(*seen.lock().unwrap(), [CardEvent::Key(CardKey::Return)]);
         shared.let_go();
         assert!(shared.stop.load(Ordering::SeqCst));
-        assert!(!dropped(&on_key(&shared, &sink, down(RETURN))));
-        assert!(dropped(&on_key(&shared, &sink, KeyIn::Up { code: RETURN })));
+        assert!(!dropped(&on_key(&shared, &sink, down(RETURN), || false)));
+        assert!(dropped(&on_key(
+            &shared,
+            &sink,
+            KeyIn::Up { code: RETURN },
+            || false
+        )));
         assert!(!shared.gate().pending_ups());
         assert!(!dropped(&on_key(
             &shared,
             &sink,
-            KeyIn::Up { code: RETURN }
+            KeyIn::Up { code: RETURN },
+            || false
         )));
         assert_eq!(
             seen.lock().unwrap().len(),
@@ -317,8 +345,8 @@ mod tests {
     fn typing_sends_released_once() {
         let shared = shared(&[CardKey::Return]);
         let (sink, seen) = recorder();
-        assert!(!dropped(&on_key(&shared, &sink, down(0))));
-        assert!(!dropped(&on_key(&shared, &sink, down(1))));
+        assert!(!dropped(&on_key(&shared, &sink, down(0), || false)));
+        assert!(!dropped(&on_key(&shared, &sink, down(1), || false)));
         assert_eq!(*seen.lock().unwrap(), [CardEvent::Released]);
         assert!(shared.stop.load(Ordering::SeqCst));
     }
@@ -329,7 +357,7 @@ mod tests {
     fn a_replaced_card_keeps_swallowing_its_owed_release() {
         let old = shared(&[CardKey::Return]);
         let (sink, _) = recorder();
-        on_key(&old, &sink, down(RETURN));
+        on_key(&old, &sink, down(RETURN), || false);
         let held = MacHeld {
             shared: old.clone(),
         };
@@ -339,6 +367,37 @@ mod tests {
             old.gate().pending_ups(),
             "the tap stays for the owed release"
         );
-        assert!(dropped(&on_key(&old, &sink, KeyIn::Up { code: RETURN })));
+        assert!(dropped(&on_key(
+            &old,
+            &sink,
+            KeyIn::Up { code: RETURN },
+            || false
+        )));
+    }
+
+    /// Second review of PR 334: a declared key that arrives after the user switched apps or
+    /// went to a password field, before the next poll, is not taken: it goes to the app, the
+    /// card lets go, and the key's release passes too.
+    #[test]
+    fn a_key_after_a_context_change_is_not_taken() {
+        let shared = shared(&[CardKey::Return]);
+        let (sink, seen) = recorder();
+        assert!(!dropped(&on_key(&shared, &sink, down(RETURN), || true)));
+        assert_eq!(*seen.lock().unwrap(), [CardEvent::Released]);
+        assert!(shared.stop.load(Ordering::SeqCst));
+        assert!(!shared.gate().pending_ups());
+        assert!(!dropped(&on_key(
+            &shared,
+            &sink,
+            KeyIn::Up { code: RETURN },
+            || true
+        )));
+    }
+
+    /// Second review of PR 334: the input source check runs, and a plain keyboard layout (the
+    /// test machines' English or Spanish layouts) types ASCII, so cards take keys there.
+    #[test]
+    fn a_plain_layout_types_ascii() {
+        assert!(input_is_ascii());
     }
 }

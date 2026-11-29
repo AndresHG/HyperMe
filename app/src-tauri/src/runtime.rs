@@ -20,7 +20,7 @@ use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
-use hyperme_platform::card_keys::{CardKeys, macos::MacCardKeyTap};
+use hyperme_platform::card_keys::{CardSlot, macos::MacCardKeyTap};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::keychain::KeychainStore;
@@ -74,9 +74,8 @@ struct Shared {
     /// Where Settings → Dictionary sends a saved dictionary (spec 93, R-10a).
     dictionary: Option<DictionaryUpdates>,
     /// The card on screen, while it is: the morning card or an alert (#92, R-19, R-36).
-    card: Option<pill::Card>,
-    /// Holds the card's keys while it takes them; no tap otherwise (card keys).
-    card_keys: CardKeys<MacCardKeyTap>,
+    /// With the keys it holds: clearing or replacing the card drops its tap (card keys).
+    card: CardSlot<pill::Card, MacCardKeyTap>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
@@ -222,8 +221,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         home_retry: None,
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
-        card: None,
-        card_keys: CardKeys::new(MacCardKeyTap),
+        card: CardSlot::new(MacCardKeyTap),
         fallback_notice: None,
         edited: None,
         microphones: Preference::default(),
@@ -693,7 +691,8 @@ fn show(app: &AppHandle, view: View) {
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
         shared.view = Some(view.clone());
-        shared.card = None;
+        // A pill state (or the bead) in the card's place: its tap goes with it.
+        shared.card.clear();
         (shared.generation, was_pill)
     };
     let width = pill::width_for(&view);
@@ -733,7 +732,7 @@ fn show(app: &AppHandle, view: View) {
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
     let generation = {
         let mut shared = lock(app);
-        let morning_on_screen = matches!(shared.card, Some(pill::Card::Morning(_)));
+        let morning_on_screen = matches!(shared.card.card(), Some(pill::Card::Morning(_)));
         if (update && !morning_on_screen) || shared.busy {
             return;
         }
@@ -744,7 +743,7 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
             hide_after_ms: None,
             retry: false,
         });
-        shared.card = Some(card.clone());
+        shared.card.show(card.clone(), update);
         shared.generation
     };
     let (width, height) = card.size();
@@ -776,28 +775,33 @@ pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
 /// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
 fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
-    use hyperme_platform::card_keys::{self, KeysState, macos::secure_input_on};
+    use hyperme_platform::card_keys::{
+        self, KeysState,
+        macos::{input_is_ascii, secure_input_on},
+    };
     // A 0.2 surface: with the preview switch off no tap is ever made and the page is as in 0.1
     // (review of PR 334).
     let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     let keys = pill::card_keys_for(card, preview);
     let mut shared = lock(app);
     if keys.is_empty() {
-        shared.card_keys.card_gone();
+        shared.card.keys().card_gone();
         return;
     }
     // Each event carries its card's serial: one from a card that was replaced is ignored.
-    let serial = shared.card_keys.next_serial();
+    let serial = shared.card.keys().next_serial();
     let handle = app.clone();
     let sink: card_keys::Sink = Arc::new(move |event| {
         // On the tap's thread: hand it over and return at once.
         let app = handle.clone();
         tauri::async_runtime::spawn(async move { card_key_event(&app, serial, event) });
     });
-    let state =
-        shared
-            .card_keys
-            .card_shown(&keys, card_keys::typing_now(), secure_input_on(), sink);
+    let state = shared.card.keys().card_shown(
+        &keys, // An input method composing counts as typing: click to confirm.
+        card_keys::typing_now() || !input_is_ascii(),
+        secure_input_on(),
+        sink,
+    );
     drop(shared);
     let name = match state {
         KeysState::Held => "held",
@@ -810,12 +814,20 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
     use hyperme_platform::card_keys::{CardEvent, CardKey};
-    if !lock(app).card_keys.is_current(serial) {
-        return;
+    {
+        let mut shared = lock(app);
+        if !shared.card.is_current(serial) {
+            // From a card that is gone or was replaced; with no card at all, let go
+            // (second review of PR 334).
+            if shared.card.card().is_none() {
+                shared.card.keys().let_go();
+            }
+            return;
+        }
     }
     let state = match event {
         CardEvent::Key(key) => {
-            let card = lock(app).card.clone();
+            let card = lock(app).card.card().cloned();
             match (card, key) {
                 (Some(pill::Card::Morning(_)), CardKey::Return) => card_open_today(app.clone()),
                 (Some(pill::Card::Alert(_)), CardKey::Return) => card_action(app.clone()),
@@ -827,7 +839,7 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
         CardEvent::Released => "click",
         CardEvent::Lost => "unavailable",
     };
-    lock(app).card_keys.let_go();
+    lock(app).card.keys().let_go();
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
@@ -854,7 +866,7 @@ fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
 #[tauri::command]
 #[specta::specta]
 pub fn pill_card(app: AppHandle) -> Option<pill::Card> {
-    lock(&app).card.clone()
+    lock(&app).card.card().cloned()
 }
 
 /// "Open Today" on the card: Home at Today, and the card goes back into the dot (R-19).
@@ -870,7 +882,7 @@ pub fn card_open_today(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_action(app: AppHandle) {
-    let (link, copy) = match &lock(&app).card {
+    let (link, copy) = match lock(&app).card.card() {
         Some(pill::Card::Alert(alert)) => (alert.link.clone(), alert.copy.clone()),
         _ => (None, None),
     };
@@ -965,8 +977,7 @@ fn hide(app: &AppHandle) {
         let mut shared = lock(app);
         shared.generation += 1;
         shared.view = None;
-        shared.card = None;
-        shared.card_keys.card_gone();
+        shared.card.clear();
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
