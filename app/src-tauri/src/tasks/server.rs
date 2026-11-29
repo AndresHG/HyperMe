@@ -202,11 +202,8 @@ pub async fn review(
 ) -> Result<String, String> {
     use hyperme_core::health::after_review;
     use hyperme_providers::mcp::McpCaller;
-    use tauri::Manager;
-    let store = app
-        .try_state::<Tasks>()
-        .map(|t| t.store.clone())
-        .ok_or("daily tasks are off")?;
+    // The pull into tasks is a 0.2 path: off with the preview off (AC-7).
+    let store = tasks_on(app)?.store.clone();
     let config = config(app)?;
     let registry = registry(app, &config)?;
     let entry = config
