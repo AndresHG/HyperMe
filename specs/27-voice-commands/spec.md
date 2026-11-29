@@ -90,6 +90,9 @@ EARS form. "The app" is HyperMe on macOS.
 - R-11. Dates and times shall come back both as the words said ("tomorrow at 10", "el lunes") and as
   the model's ISO value. The app shall resolve the words itself in the Mac's time zone (spec 92,
   R-2) and, when the two disagree, show both on the card instead of picking one.
+  *Amended 29 November 2026 (owner, keeping the logic light):* when the two disagree, the app saves
+  its own reading of the words at once, with no question; the model's value is used only for words
+  the app cannot read. The done card shows the date saved, and ⌘Z undoes it.
 - R-12. One command is one tool call in 0.2. Several steps in one sentence ("first X, then Y") are
   handled only where a tool takes a list, as `add_tasks` does for chains (spec 92, R-8).
 
@@ -217,7 +220,8 @@ EARS form. "The app" is HyperMe on macOS.
 - AC-5. A model answer with two tool calls, an unknown tool or a field that fails the schema writes
   nothing and shows the R-23 card. (R-10, R-23)
 - AC-6. "Tomorrow at 10" said on Thursday 26 November in Europe/Madrid resolves to Friday 27 at 10:00
-  local; a model ISO date that disagrees shows both on the card. (R-11)
+  local; a model ISO date that disagrees is not used: the task is saved with Friday 27 at 10:00
+  (amended 29 November 2026). (R-11)
 - AC-7. A task command saves at once and shows the done card; ⌘Z within 5 s removes the task and
   offers Paste as text, which pastes the original words. (R-13, R-15)
 - AC-8. A GitHub ticket command shows a preview; Esc creates nothing (test MCP server counts calls);

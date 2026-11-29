@@ -1,7 +1,7 @@
 //! Task commands (specs/27-voice-commands, R-11, R-13, R-15, R-22, R-24; specs/92-daily-tasks,
 //! R-2 to R-4, R-8, R-9): a valid call to `add_tasks`, `update_task` or `finish_task` becomes a
 //! [`Plan`], the change it makes and the questions still open. Nothing is written while a
-//! question is open (R-24, R-11); then [`apply`] writes the change at once (T-3) and returns what
+//! question is open (R-24); then [`apply`] writes the change at once (T-3) and returns what
 //! [`undo`] needs for ⌘Z.
 
 use serde_json::Value;
@@ -61,10 +61,6 @@ pub enum Slot {
     Target,
     /// The blocker of the added task at this index, or of the update (`None`).
     After(Option<usize>),
-    /// The day of the added task at this index, or of the update.
-    Day(Option<usize>),
-    /// The due date of the added task at this index, or of the update.
-    Due(Option<usize>),
 }
 
 /// What the card asks before anything is written.
@@ -79,13 +75,6 @@ pub enum Question {
     /// No open task matches a named blocker (spec 92, R-9): 1 adds it as a new task, 2 adds no
     /// link.
     AddBlocker { slot: Slot, said: String },
-    /// The words and the model's ISO value disagree (R-11): 1 takes ours, 2 the model's.
-    WhichDate {
-        slot: Slot,
-        said: String,
-        ours: String,
-        model: String,
-    },
 }
 
 /// A change and the questions still open, answered in order.
@@ -157,10 +146,8 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                 tasks.push(AddTask {
                     title: text(item, "title").unwrap_or_default(),
                     notes: text(item, "notes"),
-                    day: date(dates, &pointer, "day", Slot::Day(at), &mut questions)
-                        .map(|(d, _)| d),
-                    due: date(dates, &pointer, "due", Slot::Due(at), &mut questions)
-                        .map(|(date, time)| Due { date, time }),
+                    day: date(dates, &pointer, "day").map(|(d, _)| d),
+                    due: date(dates, &pointer, "due").map(|(date, time)| Due { date, time }),
                     after,
                 });
             }
@@ -171,9 +158,8 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
             let update = TaskUpdate {
                 title: text(args, "title"),
                 notes: text(args, "notes").map(Some),
-                day: date(dates, "", "day", Slot::Day(None), &mut questions).map(|(d, _)| Some(d)),
-                due: date(dates, "", "due", Slot::Due(None), &mut questions)
-                    .map(|(date, time)| Some(Due { date, time })),
+                day: date(dates, "", "day").map(|(d, _)| Some(d)),
+                due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
             };
             let after = text(args, "after")
                 .map(|said| blocker(Slot::After(None), &said, open, &mut questions));
@@ -215,17 +201,6 @@ impl Plan {
                 1 => self.set_pick(slot, Pick::Nothing),
                 _ => return Err(AnswerError::OutOfRange),
             },
-            Question::WhichDate {
-                slot, ours, model, ..
-            } => {
-                let value = match choice {
-                    0 => ours,
-                    1 => model,
-                    _ => return Err(AnswerError::OutOfRange),
-                };
-                let (date, time) = parse_iso(&value).ok_or(AnswerError::OutOfRange)?;
-                self.set_date(slot, date, time);
-            }
         }
         self.questions.remove(0);
         Ok(())
@@ -242,26 +217,6 @@ impl Plan {
                 }
             }
             (Change::Update { after, .. }, Slot::After(None)) => *after = Some(pick),
-            _ => {}
-        }
-    }
-
-    fn set_date(&mut self, slot: Slot, date: Date, time: Option<Time>) {
-        match (&mut self.change, slot) {
-            (Change::Add(tasks), Slot::Day(Some(i))) => {
-                if let Some(t) = tasks.get_mut(i) {
-                    t.day = Some(date);
-                }
-            }
-            (Change::Add(tasks), Slot::Due(Some(i))) => {
-                if let Some(t) = tasks.get_mut(i) {
-                    t.due = Some(Due { date, time });
-                }
-            }
-            (Change::Update { update, .. }, Slot::Day(None)) => update.day = Some(Some(date)),
-            (Change::Update { update, .. }, Slot::Due(None)) => {
-                update.due = Some(Some(Due { date, time }));
-            }
             _ => {}
         }
     }
@@ -524,30 +479,17 @@ fn matching<'t>(said: &str, open: &'t [Task]) -> Vec<&'t Task> {
         .collect()
 }
 
-/// The date a field ends with: the words' value when they agree or the model gave none, the
-/// model's when the words could not be read, and a question when the two disagree (R-11).
-fn date(
-    dates: &[CheckedDate],
-    pointer: &str,
-    key: &str,
-    slot: Slot,
-    questions: &mut Vec<Question>,
-) -> Option<(Date, Option<Time>)> {
+/// The date a field ends with (R-11, owner 29 November 2026): the words' own reading when there
+/// is one, so a model's date slip never wins over what was said, and the model's value only for
+/// words the reader cannot read. The card shows the date saved, and ⌘Z undoes it.
+fn date(dates: &[CheckedDate], pointer: &str, key: &str) -> Option<(Date, Option<Time>)> {
     let field = format!("{pointer}/{key}");
     let checked = dates.iter().find(|d| d.field == field)?;
     match &checked.check {
-        DateCheck::Agree(value) | DateCheck::WordsOnly(value) | DateCheck::ModelOnly(value) => {
-            parse_iso(value)
-        }
-        DateCheck::Disagree { ours, model } => {
-            questions.push(Question::WhichDate {
-                slot,
-                said: checked.words.clone(),
-                ours: ours.clone(),
-                model: model.clone(),
-            });
-            None
-        }
+        DateCheck::Agree(value)
+        | DateCheck::WordsOnly(value)
+        | DateCheck::Disagree { ours: value, .. }
+        | DateCheck::ModelOnly(value) => parse_iso(value),
     }
 }
 

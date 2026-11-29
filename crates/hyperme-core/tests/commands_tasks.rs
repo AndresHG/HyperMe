@@ -242,28 +242,19 @@ async fn an_ambiguous_task_name_asks_which() {
     );
 }
 
-/// AC-6b (spec 27 AC-6, R-11): a date the words and the model disagree on is asked, with both;
-/// nothing is written until one is picked.
+/// AC-6b (spec 27 AC-6, R-11, owner 29 November 2026): when the words and the model's date
+/// disagree, the words' own reading is saved at once, with no question.
 #[tokio::test]
-async fn a_disagreeing_date_is_asked() {
+async fn a_disagreeing_date_takes_the_words() {
     let store = MemoryTaskStore::default();
-    let mut plan = plan(
+    let plan = plan(
         &store,
         "add_tasks",
         json!({"tasks": [{"title": "Call the dentist", "day": "tomorrow", "day_iso": "2026-11-28"}]}),
     )
     .await
     .unwrap();
-    let Some(Question::WhichDate { ours, model, .. }) = plan.questions.first() else {
-        panic!("{:?}", plan.questions);
-    };
-    assert_eq!(
-        (ours.as_str(), model.as_str()),
-        ("2026-11-27", "2026-11-28")
-    );
-    assert!(titles(&store).await.is_empty());
-
-    plan.answer(0).unwrap();
+    assert!(plan.questions.is_empty(), "{:?}", plan.questions);
     let applied = apply(&store, plan).await;
     assert_eq!(
         task(&store, applied.ids[0]).await.day,
