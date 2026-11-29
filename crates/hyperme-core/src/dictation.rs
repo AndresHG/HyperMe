@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::commands::questions::{Asked, Question, Questions};
+use crate::commands::questions::{self, Asked, Question, Questions};
 use crate::commands::route::{Route, route};
 use crate::config::{self, CleanupLevel, Config};
 use crate::dictionary::Dictionary;
@@ -755,31 +755,62 @@ where
                     app: app.clone(),
                 };
                 let asked = wait(
-                    pin!(questions.handler.ask(question)),
+                    pin!(tokio::time::timeout(
+                        questions::BACKSTOP,
+                        questions.handler.ask(question)
+                    )),
                     events,
                     warm.as_mut(),
                     &mut warming,
                     &emit,
                 )
                 .await;
-                discard(history);
+                let asked = match asked {
+                    Waited::Done(Ok(asked)) => asked,
+                    Waited::Done(Err(_)) => Asked::Failed {
+                        message: "Took too long".to_owned(),
+                        kept: false,
+                    },
+                    Waited::Cancelled => Asked::Cancelled { kept: false },
+                    Waited::Closed => return Flow::Closed,
+                };
+                // Discard only what the handler holds; otherwise the entry stays in History
+                // with its audio and words, and a failure offers Retry (R-15, R-21).
+                let kept_here = if asked.kept() {
+                    discard(history);
+                    false
+                } else {
+                    let reason = match &asked {
+                        Asked::Failed { message, .. } => message.as_str(),
+                        _ => "Cancelled",
+                    };
+                    match id {
+                        Some(id) if history.failed(id, reason).is_ok() => {
+                            *failed = Some(FailedDictation {
+                                id,
+                                app: app.clone(),
+                            });
+                            true
+                        }
+                        _ => false,
+                    }
+                };
                 match asked {
-                    Waited::Done(Asked::Answered) => {
+                    Asked::Answered => {
                         trace.end(Outcome::Answered);
                         emit(Status::Answered);
                     }
-                    Waited::Done(Asked::Failed(message)) => {
+                    Asked::Failed { message, .. } => {
                         trace.end(Outcome::Failed);
                         emit(Status::Failed {
                             message,
-                            retry: false,
+                            retry: kept_here,
                         });
                     }
-                    Waited::Done(Asked::Cancelled) | Waited::Cancelled => {
+                    Asked::Cancelled { .. } => {
                         trace.end(Outcome::Cancelled);
                         emit(Status::Cancelled);
                     }
-                    Waited::Closed => return Flow::Closed,
                 }
                 return Flow::Ended;
             }

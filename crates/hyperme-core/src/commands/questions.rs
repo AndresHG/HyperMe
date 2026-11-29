@@ -19,10 +19,11 @@ use crate::traits::DictationId;
 pub struct Question {
     /// The question with the name stripped ("what's on today").
     pub text: String,
-    /// The dictation's history entry, while its audio is still there. The handler copies what
-    /// it keeps (the audio moves to the thread, spec 27 R-28 as amended); the engine discards the
-    /// entry once [`QuestionHandler::ask`] returns, so a question leaves no history item. `None`
-    /// when the history could not be written.
+    /// The dictation's history entry, while its audio is still there. A handler that keeps the
+    /// question copies what it needs (the audio moves to the thread, spec 27 R-28 as amended)
+    /// and says so in [`Asked`]; only then does the engine discard the entry, so a question the
+    /// handler has leaves no history item, and one it does not have is never lost. `None` when
+    /// the history could not be written.
     pub dictation: Option<DictationId>,
     /// The selected text, when the app said what is selected: what "this" means (R-17).
     pub selection: Option<String>,
@@ -30,19 +31,37 @@ pub struct Question {
     pub app: Option<String>,
 }
 
-/// How the question ended, for the pill.
+/// How the question ended, for the pill, and whether the handler kept it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
-    /// The answer is shown (the handler's card); the pill says "Answered".
+    /// The answer is shown (the handler's card) and the question is kept in its thread; the
+    /// pill says "Answered".
     Answered,
-    /// The message names what failed and never holds a key.
-    Failed(String),
-    /// The user closed it before the answer.
-    Cancelled,
+    /// The message names what failed and never holds a key. `kept`: the handler holds the
+    /// question (its words and audio) in its thread, failure included.
+    Failed { message: String, kept: bool },
+    /// The user closed it before the answer. `kept` as for `Failed`.
+    Cancelled { kept: bool },
 }
 
+impl Asked {
+    /// The handler holds the question, so the engine may discard the history entry.
+    pub fn kept(&self) -> bool {
+        match self {
+            Asked::Answered => true,
+            Asked::Failed { kept, .. } | Asked::Cancelled { kept } => *kept,
+        }
+    }
+}
+
+/// How long the engine waits for a handler before it gives up (R-20, a backstop only). The
+/// handler bounds itself (spec 271: 6 s to the first word, and between words), so this is
+/// longer than any streamed answer.
+pub const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Answers a question. Implemented in the app; tests use fakes. Esc on the pill drops the
-/// future, which cancels the question.
+/// future, which cancels the question; so does the engine's [`BACKSTOP`]. A dropped question
+/// counts as not kept.
 pub trait QuestionHandler: Send + Sync {
     fn ask(&self, question: Question) -> Pin<Box<dyn Future<Output = Asked> + Send + '_>>;
 }

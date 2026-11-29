@@ -611,10 +611,10 @@ impl FakeEdits {
     }
 }
 
-/// A question handler that logs what it is asked and answers `answer`.
+/// A question handler that logs what it is asked and answers `answer`; `None` never answers.
 pub struct FakeQuestions {
     pub log: Log,
-    pub answer: hyperme_core::commands::questions::Asked,
+    pub answer: Option<hyperme_core::commands::questions::Asked>,
 }
 
 impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
@@ -629,7 +629,12 @@ impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
             question.text, question.dictation, question.selection, question.app
         ));
         let answer = self.answer.clone();
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            match answer {
+                Some(answer) => answer,
+                None => std::future::pending().await,
+            }
+        })
     }
 }
 
