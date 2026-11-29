@@ -648,3 +648,95 @@ fn an_old_index_gains_the_benchmark_columns() {
     let texts = store.benchmark_texts(1).unwrap().unwrap();
     assert_eq!((texts.transcript, texts.first_text), (None, None));
 }
+
+/// One voice edit, recorded as the engine does.
+fn record_edit(store: &mut SqliteHistory, result: &str) -> i64 {
+    let id = store.begin(Some("Notes")).unwrap();
+    for frame in tone(1500).chunks(480) {
+        store.append(id, frame).unwrap();
+    }
+    store
+        .edited(
+            id,
+            &hyperme_core::traits::EditRecord {
+                instruction: "make this shorter",
+                original: "A long and winding sentence.",
+                result,
+                transcript: "hyper make this shorter",
+                language: Some("en"),
+            },
+        )
+        .unwrap();
+    id
+}
+
+/// Spec 151, AC-15 (R-28): an edit is one row with its instruction, the original selection
+/// and the result as its text; a dictation has no edit parts.
+#[test]
+fn an_edit_is_kept_with_its_instruction_and_original() {
+    let dir = temp_dir("edit-kept");
+    let (mut store, _) = open_store(&dir, on(Retention::Days(30), 1024));
+    let plain = dictate(&mut store, "Just a dictation.", 1000);
+    let id = record_edit(&mut store, "A short sentence.");
+    let item = store.item(id).unwrap().unwrap();
+    assert_eq!(item.text.as_deref(), Some("A short sentence."));
+    assert_eq!(item.state, "done");
+    let parts = item.edit.expect("edit parts");
+    assert_eq!(parts.instruction, "make this shorter");
+    assert_eq!(parts.original, "A long and winding sentence.");
+    assert_eq!(store.item(plain).unwrap().unwrap().edit, None);
+    // The index made before edits gains the columns; reopening keeps the row.
+    drop(store);
+    let (store, _) = open_store(&dir, on(Retention::Days(30), 1024));
+    assert!(store.item(id).unwrap().unwrap().edit.is_some());
+}
+
+/// Spec 151, AC-15 (R-28): with history off, an edit leaves nothing behind.
+#[test]
+fn with_history_off_an_edit_leaves_nothing() {
+    let dir = temp_dir("edit-off");
+    let (mut store, _) = open_store(&dir, off());
+    let id = record_edit(&mut store, "Short.");
+    assert_eq!(store.item(id).unwrap(), None);
+    assert_eq!(audio_files(&dir), 0);
+}
+
+/// Spec 151: an edit's words were not dictated, so they add no words and save no time.
+#[test]
+fn edits_do_not_count_in_the_stats() {
+    let dir = temp_dir("edit-stats");
+    let (mut store, clock) = open_store(&dir, on(Retention::Days(30), 1024));
+    clock.store(MONDAY + HOUR_MS, Ordering::SeqCst);
+    record_edit(&mut store, "Five words in this result.");
+    let stats = store.stats(MONDAY + 2 * HOUR_MS, 0).unwrap();
+    assert_eq!(stats.words_this_week, 0);
+}
+
+/// Spec 151, R-27, R-28 (review of PR 326): a failed edit's row is marked failed, as an edit,
+/// never left recording; a successful Retry makes the same row done.
+#[test]
+fn a_failed_edit_is_marked_failed_and_retry_completes_it() {
+    let dir = temp_dir("edit-failed");
+    let (mut store, _) = open_store(&dir, on(Retention::Days(30), 1024));
+    let id = store.begin(Some("Notes")).unwrap();
+    store.append(id, &tone(500)).unwrap();
+    let edit = |result| hyperme_core::traits::EditRecord {
+        instruction: "make this shorter",
+        original: "A long and winding sentence.",
+        result,
+        transcript: "hyper make this shorter",
+        language: Some("en"),
+    };
+    store
+        .edit_failed(id, "Edit took too long", &edit(""))
+        .unwrap();
+    let item = store.item(id).unwrap().unwrap();
+    assert_eq!(item.state, "failed");
+    assert_eq!(item.message.as_deref(), Some("Edit took too long"));
+    assert!(item.edit.is_some());
+    store.edited(id, &edit("A short sentence.")).unwrap();
+    let item = store.item(id).unwrap().unwrap();
+    assert_eq!(item.state, "done");
+    assert_eq!(item.text.as_deref(), Some("A short sentence."));
+    assert_eq!(item.message, None);
+}

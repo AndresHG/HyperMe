@@ -277,6 +277,7 @@ mod tests {
             has_audio,
             message: None,
             heard: None,
+            edit: None,
         }
     }
 

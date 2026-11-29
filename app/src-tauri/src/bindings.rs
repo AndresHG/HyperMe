@@ -26,6 +26,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::home::home_failed,
         crate::home::home_item,
         crate::home::home_copy,
+        crate::home::home_copy_original,
         crate::home::home_paste,
         crate::home::home_retry,
         crate::home::home_delete,

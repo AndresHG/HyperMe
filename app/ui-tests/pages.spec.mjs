@@ -255,6 +255,36 @@ test('history-menu', async ({ page }) => {
   await expect(page).toHaveScreenshot('history-menu.png');
 });
 
+// Spec 151, AC-15 (R-28): a voice edit's row names its instruction; its menu offers Copy original
+// (Copy result is the row's own Copy), and no Correct, Fix a word or Retry. Synthetic texts only.
+test('history-voice-edit', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const actions = [
+      { id: 'details', label: 'Details', key: 'Space' },
+      { id: 'copy', label: 'Copy result', key: '⌘C' },
+      { id: 'copy-original', label: 'Copy original', key: '' },
+      { id: 'paste', label: 'Paste again', key: '↵' },
+      { id: 'save-audio', label: 'Save audio…', key: '⌘S' },
+      { id: 'delete', label: 'Delete', key: '⌘⌫' },
+    ];
+    const edit = { id: 9, started_ms: now - 60000, app: 'Notes', language: 'en', text: 'A short sentence.', state: 'done', message: null, has_audio: true, sample: false, audio_ms: 2000, heard: 'hyper make this shorter', actions, instruction: 'make this shorter' };
+    window.__mockOverrides = { home_page: [edit], home_item: () => edit };
+  });
+  await open(page, 'home.html#history');
+  const row = page.locator('.row[data-id="9"]');
+  await expect(row.locator('.edit')).toHaveText('Edit · make this shorter');
+  await row.hover();
+  expect(await row.locator('.tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')))).toEqual(['Play', 'Copy', 'More actions']);
+  await row.locator('button[aria-label="More actions"]').click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: /Copy original/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Correct|Fix a word|Retry/ })).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: /Copy original/ }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('home_copy_original');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // The whole text shows, never cut, and a long row pushes the next one down (no overlap).
 test('history-full-text', async ({ page }) => {
   await open(page, 'home.html#history');

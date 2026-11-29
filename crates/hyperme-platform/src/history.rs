@@ -24,7 +24,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{self, Retention};
-use hyperme_core::traits::{DictationId, Error, ErrorKind, History};
+use hyperme_core::traits::{DictationId, EditRecord, Error, ErrorKind, History};
 use rusqlite::{Connection, OptionalExtension, params};
 
 const SAMPLE_RATE: u32 = 24_000;
@@ -70,6 +70,16 @@ pub struct Item {
     /// What speech heard, before the dictionary and cleanup (spec 267, R-1); `None` for
     /// dictations made before it was kept.
     pub heard: Option<String>,
+    /// A voice edit's instruction and the selection before it (spec 151, R-28); `None` for a
+    /// dictation. `text` holds the edited text.
+    pub edit: Option<EditParts>,
+}
+
+/// What a voice edit keeps besides its result (spec 151, R-28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditParts {
+    pub instruction: String,
+    pub original: String,
 }
 
 /// The texts a benchmark sample needs (spec 267, R-1).
@@ -93,8 +103,8 @@ pub struct Stats {
 pub const TYPING_WPM: u64 = 40;
 
 /// The columns [`item_from_row`] reads, in order.
-const ITEM_COLUMNS: &str =
-    "id, started_ms, app, language, text, state, audio_bytes, message, transcript";
+const ITEM_COLUMNS: &str = "id, started_ms, app, language, text, state, audio_bytes, message, \
+     transcript, kind, instruction, original";
 
 /// An item from a row of [`ITEM_COLUMNS`], before its audio is checked.
 fn item_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
@@ -109,6 +119,13 @@ fn item_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         has_audio: false,
         message: r.get(7)?,
         heard: r.get(8)?,
+        edit: match r.get::<_, Option<String>>(9)?.as_deref() {
+            Some("edit") => Some(EditParts {
+                instruction: r.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                original: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -173,7 +190,14 @@ fn add_benchmark_columns(db: &Connection) -> Result<(), Error> {
         .map(|n| n > 0)
         .map_err(|e| error(format!("reading the index: {e}")))
     };
-    for column in ["transcript", "first_text"] {
+    // Spec 151, R-28: a voice edit's kind, instruction and original selection.
+    for column in [
+        "transcript",
+        "first_text",
+        "kind",
+        "instruction",
+        "original",
+    ] {
         if !has(column)? {
             db.execute_batch(&format!("ALTER TABLE dictations ADD COLUMN {column} TEXT;"))
                 .map_err(|e| error(format!("updating the index: {e}")))?;
@@ -496,8 +520,9 @@ impl SqliteHistory {
         let week_start = (local_day - since_monday) * DAY_MS - offset_ms;
 
         let mut query = Self::sql(self.db.prepare(
+            // Spec 151: a voice edit's words were not dictated, so they save no typing.
             "SELECT text, audio_bytes FROM dictations
-             WHERE state = 'done' AND started_ms >= ?1 AND started_ms <= ?2",
+             WHERE state = 'done' AND kind IS NOT 'edit' AND started_ms >= ?1 AND started_ms <= ?2",
         ))?;
         let mut rows = Self::sql(query.query(params![week_start, now_ms]))?;
         let mut words: u64 = 0;
@@ -627,6 +652,36 @@ impl History for SqliteHistory {
             params![id, text, language, now, transcript],
         ))?;
         self.cleanup()
+    }
+
+    /// Spec 151, R-28: one row, with the edited text as its text. With history off, nothing
+    /// is left behind, as for a dictation.
+    fn edited(&mut self, id: DictationId, edit: &EditRecord<'_>) -> Result<(), Error> {
+        self.done(id, edit.result, edit.transcript, edit.language)?;
+        if !self.settings.enabled {
+            return Ok(());
+        }
+        Self::sql(self.db.execute(
+            "UPDATE dictations SET kind = 'edit', instruction = ?2, original = ?3 WHERE id = ?1",
+            params![id, edit.instruction, edit.original],
+        ))?;
+        Ok(())
+    }
+
+    /// Spec 151, R-27, R-28: a failed edit's row, marked as an edit so Home offers no
+    /// dictation steps on it.
+    fn edit_failed(
+        &mut self,
+        id: DictationId,
+        message: &str,
+        edit: &EditRecord<'_>,
+    ) -> Result<(), Error> {
+        self.failed(id, message)?;
+        Self::sql(self.db.execute(
+            "UPDATE dictations SET kind = 'edit', instruction = ?2, original = ?3 WHERE id = ?1",
+            params![id, edit.instruction, edit.original],
+        ))?;
+        Ok(())
     }
 
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error> {

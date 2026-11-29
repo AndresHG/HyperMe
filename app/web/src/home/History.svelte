@@ -142,6 +142,11 @@
         await commands.homeCopy(id);
         say(id, 'Copied');
       }
+      // Spec 151, R-28: the selection a voice edit replaced.
+      if (action === 'copy-original') {
+        await commands.homeCopyOriginal(id);
+        say(id, 'Original copied');
+      }
       if (action === 'paste') {
         const outcome = await commands.homePaste(id);
         say(id, outcome.pasted ? 'Pasted' : outcome.notice);

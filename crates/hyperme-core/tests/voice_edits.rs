@@ -739,3 +739,98 @@ async fn a_failed_paste_shows_the_edited_text_in_the_card() {
     assert!(log.has("paste failed: Edited."));
     assert!(log.has("restore clipboard"));
 }
+
+/// AC-15 (R-28): a replaced edit is kept in the history with its instruction, original and
+/// result; one that changes nothing is discarded.
+#[tokio::test(start_paused = true)]
+async fn ac15_an_edit_is_kept_in_the_history_and_a_non_edit_is_not() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, make this shorter",
+        FakeEdits::on(FakeSelection::text(&log, SELECTED)),
+    );
+    dictate(&h).await;
+    h.until(&replaced()).await;
+    h.settle().await;
+    assert!(
+        log.has(&format!(
+            "history edit 1: make this shorter | {SELECTED} -> Edited."
+        )),
+        "{:?}",
+        log.entries()
+    );
+    assert!(!log.has("history discard 1"));
+
+    let log = Log::new();
+    let mut cleanup = FakeCleanup::new(&log, "x");
+    cleanup.edit_reply = Ok(hyperme_core::edit::MARKER.to_owned());
+    let mut h = engine_with(
+        &log,
+        "Hyper, what does this mean",
+        cleanup,
+        FakeEdits::on(FakeSelection::text(&log, SELECTED)),
+    );
+    dictate(&h).await;
+    h.until(&Status::NotAnEdit).await;
+    h.settle().await;
+    assert!(log.has("history discard 1"));
+    assert!(!log.entries().iter().any(|e| e.starts_with("history edit")));
+}
+
+/// AC-15 (R-27, R-28): a failed edit keeps its history row for Retry; a successful Retry keeps
+/// it as an edit, and a new dictation instead drops it.
+#[tokio::test(start_paused = true)]
+async fn ac15_a_failed_edit_keeps_its_row_until_retry_or_the_next_dictation() {
+    let log = Log::new();
+    let mut cleanup = FakeCleanup::new(&log, "x");
+    cleanup.edit_reply = Err(err(ErrorKind::Network, "groq: could not reach it"));
+    let mut h = engine_with(
+        &log,
+        "Hyper, make this shorter",
+        cleanup,
+        FakeEdits::on(FakeSelection::text(&log, SELECTED)),
+    );
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "Edit: groq: could not reach it".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(!log.has("history discard 1"));
+    // R-27 (review of PR 326): the row is marked as a failed edit, never left recording.
+    assert!(log.has("history edit failed 1: make this shorter | Edit: groq: could not reach it"));
+    // The next dictation starts: the failed edit is no longer offered, and its row goes.
+    dictate(&h).await;
+    h.until(&Status::Failed {
+        message: "Edit: groq: could not reach it".to_owned(),
+        retry: true,
+    })
+    .await;
+    assert!(log.has("history discard 1"));
+}
+
+/// AC-15 (R-29): the trace of an edit carries how the selection was read, its words and the
+/// read time, so its timing line has them; never the text.
+#[tokio::test(start_paused = true)]
+async fn ac15_the_timing_line_has_the_edit_fields() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, make this shorter",
+        FakeEdits::on(FakeSelection::text(&log, SELECTED)),
+    );
+    dictate(&h).await;
+    h.until(&replaced()).await;
+    h.until(&Status::Idle).await;
+    h.settle().await;
+    let traces = h.traces.all();
+    let line = traces
+        .iter()
+        .find_map(hyperme_core::traits::TimingLine::from_trace)
+        .expect("a timing line for the pasted edit");
+    let edit = line.edit.expect("edit fields");
+    assert_eq!((edit.read.as_str(), edit.words), ("ax", 8));
+    assert!(line.first_ms.is_some());
+    assert!(line.paste_ms >= line.total_ms);
+}

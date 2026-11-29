@@ -194,6 +194,20 @@ pub trait Selection: Send + Sync {
 /// Identifies one dictation in the history.
 pub type DictationId = i64;
 
+/// One voice edit for the history (spec 151, R-28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditRecord<'a> {
+    /// What was said after the name: "make this shorter".
+    pub instruction: &'a str,
+    /// The selection before the edit.
+    pub original: &'a str,
+    /// The edited text, pasted or shown with Copy.
+    pub result: &'a str,
+    /// The speech transcript before the dictionary (spec 267, R-1).
+    pub transcript: &'a str,
+    pub language: Option<&'a str>,
+}
+
 /// The dictation history on disk (R-18, R-28, R-31): each dictation's audio, written while it
 /// is captured, and its text. What is kept depends on the history setting: with history off,
 /// a successful dictation leaves nothing behind, and a failed one keeps its audio for a retry.
@@ -211,6 +225,25 @@ pub trait History {
         transcript: &str,
         language: Option<&str>,
     ) -> Result<(), Error>;
+    /// A voice edit replaced a selection, or was shown with Copy (spec 151, R-28): kept as one
+    /// row with its instruction, the original selection and the edited text, under the same
+    /// rules as [`done`](Self::done). A history without edit columns keeps the result as a
+    /// dictation's text.
+    fn edited(&mut self, id: DictationId, edit: &EditRecord<'_>) -> Result<(), Error> {
+        self.done(id, edit.result, edit.transcript, edit.language)
+    }
+    /// A voice edit failed and is offered for Retry (spec 151, R-27, R-28): the row is marked
+    /// failed, with its instruction and original, so it is never left recording. A successful
+    /// Retry then calls [`edited`](Self::edited) on the same row.
+    fn edit_failed(
+        &mut self,
+        id: DictationId,
+        message: &str,
+        edit: &EditRecord<'_>,
+    ) -> Result<(), Error> {
+        let _ = edit;
+        self.failed(id, message)
+    }
     /// The dictation failed; its audio stays for a retry.
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error>;
     /// Cancelled, or nothing was heard: the dictation and its audio are deleted.
@@ -324,6 +357,19 @@ pub struct TimingLine {
     pub speech_via: Option<(String, String)>,
     /// The fallback cleanup provider and model that answered, when one did (specs/96, R-27).
     pub cleanup_via: Option<(String, String)>,
+    /// A voice edit's selection (spec 151, R-29); `None` for a dictation.
+    pub edit: Option<EditTiming>,
+}
+
+/// How a voice edit's selection was read (spec 151, R-29). Numbers and a word, never text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditTiming {
+    /// `ax` (Accessibility) or `copy` (the Cmd+C fallback).
+    pub read: String,
+    /// The selection's length in words.
+    pub words: usize,
+    /// How long reading it took.
+    pub read_ms: u64,
 }
 
 /// Where timing lines go when the timing log is on (R-30). The state machine calls it once per

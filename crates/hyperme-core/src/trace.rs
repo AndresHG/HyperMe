@@ -17,7 +17,7 @@ use tracing::{Event, Span, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 
-use crate::traits::{TimingLine, TimingLog};
+use crate::traits::{EditTiming, TimingLine, TimingLog};
 
 /// Runs a future (such as [`crate::dictation::Engine::run`]) with a given subscriber, for tools
 /// and tests that do not install a global one.
@@ -130,6 +130,10 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("cleanup_via_model", Kind::Name),
             ("speech_via", Kind::Name),
             ("speech_via_model", Kind::Name),
+            // Spec 151, R-29: a voice edit's selection, numbers and the read path only.
+            ("edit_read", Kind::Name),
+            ("selection_words", Kind::U64),
+            ("selection_read_ms", Kind::U64),
         ],
     ),
     (MIC_START, &[("no_audio", Kind::Bool)]),
@@ -506,6 +510,13 @@ impl TimingLine {
                 .name("cleanup_via")
                 .zip(root.name("cleanup_via_model"))
                 .map(|(p, m)| (p.to_owned(), m.to_owned())),
+            // Spec 151, R-29: `first_ms` is then the edit's first token, `total_ms` its last
+            // and `paste_ms` key release to replaced.
+            edit: root.name("edit_read").map(|read| EditTiming {
+                read: read.to_owned(),
+                words: root.u64("selection_words").unwrap_or(0) as usize,
+                read_ms: root.u64("selection_read_ms").unwrap_or(0),
+            }),
         })
     }
 }
@@ -694,6 +705,14 @@ impl DictationTrace {
         self.root.record("cleanup_via_model", model);
     }
 
+    /// Spec 151, R-29: a voice edit, with how its selection was read (`ax` or `copy`), its
+    /// length in words and how long the read took. Never the text.
+    pub fn edit(&self, read: &'static str, words: usize, read_ms: u64) {
+        self.root.record("edit_read", read);
+        self.root.record("selection_words", words as u64);
+        self.root.record("selection_read_ms", read_ms);
+    }
+
     /// The paste or copy was sent.
     pub fn inserted(&mut self) {
         self.insert = None;
@@ -730,6 +749,9 @@ fn new_root() -> Span {
         cleanup_via_model = tracing::field::Empty,
         speech_via = tracing::field::Empty,
         speech_via_model = tracing::field::Empty,
+        edit_read = tracing::field::Empty,
+        selection_words = tracing::field::Empty,
+        selection_read_ms = tracing::field::Empty,
     )
 }
 

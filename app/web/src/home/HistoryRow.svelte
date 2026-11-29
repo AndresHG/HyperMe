@@ -116,7 +116,9 @@
             >{piece.text}</mark
           >{:else}{piece.text}{/if}{/each}{/if}
     </span>
-    <span class="app">{item.app || ''}{#if item.sample}<span class="truth" title="Kept with its audio as ground truth for benchmarks">Ground truth</span>{/if}</span>
+    <span class="app"
+      >{item.app || ''}{#if item.instruction}<span class="tag edit" title="A voice edit of selected text: what you asked for">Edit · {item.instruction}</span
+        >{/if}{#if item.sample}<span class="tag truth" title="Kept with its audio as ground truth for benchmarks">Ground truth</span>{/if}</span>
   </div>
   <!-- The tools on hover, as in Wispr Flow: Play, Copy, Correct and the rest under ⋯ (⌘K); a
        failed dictation shows Retry instead (R-13, R-16). -->
@@ -237,7 +239,8 @@
   .ask.warn { color: var(--color-orange-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
   textarea { flex: 1 1 100%; font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
-  .truth { margin-left: var(--space-2); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
+  /* A quiet tag after the app: Ground truth, and a voice edit's instruction (spec 151, R-28). */
+  .tag { margin-left: var(--space-2); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
   input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; width: 200px; }
   .row.working .text { color: var(--color-label-secondary); }
   mark { background: color-mix(in srgb, var(--color-accent) 28%, transparent); color: inherit; border-radius: var(--radius-small); padding: 0 0; }

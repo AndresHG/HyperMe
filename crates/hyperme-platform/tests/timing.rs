@@ -35,6 +35,7 @@ fn line(total: u64, fallback: bool) -> TimingLine {
         fallback,
         speech_via: None,
         cleanup_via: None,
+        edit: None,
     }
 }
 
@@ -52,7 +53,7 @@ fn writes_a_header_then_one_line_per_dictation() {
     assert!(HEADER.contains("\tstt_ms\tfirst_ms\ttotal_ms\t"));
     assert_eq!(
         lines[1],
-        "1700000000000\t31\t4200\t215\t380\t430\t432\tes\t12\t0\tspeechmatics\tmelia-1\tgroq\topenai/gpt-oss-20b"
+        "1700000000000\t31\t4200\t215\t380\t430\t432\tes\t12\t0\tspeechmatics\tmelia-1\tgroq\topenai/gpt-oss-20b\t-\t-\t-"
     );
     assert_eq!(
         lines[2].split('\t').nth(4),
@@ -142,7 +143,7 @@ fn a_fallback_provider_is_named_on_its_line() {
     let text = std::fs::read_to_string(&path).unwrap();
     let cols: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
     assert_eq!(
-        &cols[10..],
+        &cols[10..14],
         [
             "openai-speech",
             "gpt-live-transcribe",
@@ -150,4 +151,23 @@ fn a_fallback_provider_is_named_on_its_line() {
             "gpt-6-luna"
         ]
     );
+}
+
+/// Spec 151, AC-15 (R-29): a voice edit's line adds how the selection was read, its words and
+/// the read time, after the dictation columns; a dictation has "-" there.
+#[test]
+fn an_edit_line_has_the_read_path_words_and_read_time() {
+    let path = temp_file("edit.tsv");
+    let mut log = FileTimingLog::with_clock(path.clone(), names(), || 1);
+    let mut edit = line(700, false);
+    edit.edit = Some(hyperme_core::traits::EditTiming {
+        read: "copy".into(),
+        words: 42,
+        read_ms: 61,
+    });
+    log.record(&edit);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(HEADER.ends_with("\tedit_read\tselection_words\tselection_read_ms"));
+    let cols: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
+    assert_eq!(&cols[14..], ["copy", "42", "61"]);
 }

@@ -52,6 +52,8 @@ export const commands = {
 	homeItem: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize | null>("home_item", { id }, options),
 	/**  Copy (R-14). */
 	homeCopy: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("home_copy", { id }, options),
+	/**  Copy original: the selection a voice edit replaced (spec 151, R-28). */
+	homeCopyOriginal: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("home_copy_original", { id }, options),
 	/**
 	 *  Paste again (R-15, AC-9): back to the app in front before Home, paste there; Home stays
 	 *  open behind it. Copies with a notice when that app is gone.
@@ -964,6 +966,12 @@ export type ItemView_Deserialize = {
 	heard?: string | null,
 	/**  How long the audio plays, in milliseconds; 0 without audio. */
 	audio_ms: number,
+	/**
+	 *  A voice edit's instruction, shown on its row (spec 151, R-28); `None` for a
+	 *  dictation. The selection before the edit stays in the history; Copy original asks
+	 *  for it.
+	 */
+	instruction?: string | null,
 };
 
 /**
@@ -988,6 +996,12 @@ export type ItemView_Serialize = {
 	heard: string | null,
 	/**  How long the audio plays, in milliseconds; 0 without audio. */
 	audio_ms: number,
+	/**
+	 *  A voice edit's instruction, shown on its row (spec 151, R-28); `None` for a
+	 *  dictation. The selection before the edit stays in the history; Copy original asks
+	 *  for it.
+	 */
+	instruction: string | null,
 };
 
 /**
