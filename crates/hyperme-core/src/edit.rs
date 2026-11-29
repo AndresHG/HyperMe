@@ -79,6 +79,11 @@ pub fn fit(answer: &str, selection: &str) -> Answer {
     if trimmed == MARKER {
         return Answer::NotAnEdit;
     }
+    // A selection of only white space has nothing to edit; its outer space would be the whole
+    // of it twice (review of PR 320). The engine never sends one; this guards the rule itself.
+    if selection.trim().is_empty() {
+        return Answer::Empty;
+    }
     let inner = selection.trim();
     let mut text = trimmed;
     if !inner.starts_with("```")
@@ -115,4 +120,17 @@ fn unquote(text: &str) -> Option<&str> {
         let inside = text.strip_prefix(open)?.strip_suffix(close)?;
         (!inside.contains(open) && !inside.contains(close)).then_some(inside)
     })
+}
+
+/// Whether a command said with nothing selected reads as an edit: its first word is one of
+/// `verbs` ("make this shorter", "traduce esto"), folded as the dictionary folds. Interim, until
+/// spec 27's command path takes every command (spec 151 R-4; coordinator, 29 November 2026).
+pub fn reads_as_edit(command: &str, verbs: &[String]) -> bool {
+    command
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|w| !w.is_empty())
+        .is_some_and(|first| {
+            let first = crate::dictionary::key(first);
+            verbs.iter().any(|v| crate::dictionary::key(v) == first)
+        })
 }

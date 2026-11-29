@@ -9,11 +9,18 @@
 
 <div id="card" class="card" role="dialog" aria-label="Morning card" hidden={!card}>
   {#if card?.kind === 'alert'}
-    <h1><span class="bad">!</span> {card.title}</h1>
-    <div class="line strong">{card.detail}</div>
+    {#if card.copy}
+      <!-- Spec 151, R-18, R-19: an edit that could not be pasted, whole, up to six lines then
+           scrolling (pill.rs EDIT_LINES). Copy is a click: the card never takes focus. -->
+      <h1>{card.title}</h1>
+      <div class="text">{card.detail}</div>
+    {:else}
+      <h1><span class="bad">!</span> {card.title}</h1>
+      <div class="line strong">{card.detail}</div>
+    {/if}
     <div class="keys">
       <button class="main" onclick={() => commands.cardAction()}>{card.action}</button>
-      <button onclick={() => commands.cardDismiss()}>Later</button>
+      <button onclick={() => commands.cardDismiss()}>{card.copy ? 'Close' : 'Later'}</button>
     </div>
   {:else if card}
     <h1>{card.title}</h1>
@@ -44,6 +51,7 @@
   .card[hidden] { display: none; }
   h1 { margin: 0; height: 24px; font: 700 var(--text-title3) var(--font-system); }
   .line { height: 20px; line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .text { max-height: 120px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-pill-label); }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }

@@ -101,6 +101,26 @@ test('home-preview-on', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// Spec 151, AC-16: with the 0.2 preview on, Privacy names the selected text, sent to the cleanup
+// provider only when you ask Hyper to edit it; off, the 0.1 words.
+for (const on of [true, false]) {
+  test(`settings-privacy-voice-edits-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      window.__mockOverrides = { preview_v0_2: value };
+      window.__mockDestinations = [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }];
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const rows = page.locator('#privacy');
+    if (on) {
+      await expect(rows).toContainText('the selected text when you ask Hyper to edit it go to');
+    } else {
+      await expect(rows).toContainText('The transcript, the app name and your dictionary go to');
+      await expect(rows).not.toContainText('selected text');
+    }
+  });
+}
+
 // AC-6: Settings → Advanced has the switch, showing the config's value (on in the fixture), and
 // switching it saves `[preview] v0_2` and says a restart applies it.
 test('settings-preview-switch', async ({ page }) => {
@@ -330,4 +350,21 @@ test('pill', async ({ page }) => {
   await page.setViewportSize({ width: 200, height: 32 });
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted · 42 words' }));
   await expect(page).toHaveScreenshot('pill.png');
+});
+
+// Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
+// the card, on several lines, with Copy and Close; Copy calls the card's action.
+test('pill-edited-card', async ({ page }) => {
+  // 2 × 20 pt padding, the title, six lines and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 6 * 20 + 42 });
+  const text = 'First line of the edited text.\nSecond line, which is long enough to wrap onto another line in the card.\nThird.';
+  await page.evaluate((detail) => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail, action: 'Copy', link: null, copy: detail }), text);
+  const body = page.locator('#card .text');
+  await expect(body).toBeVisible();
+  await expect(body).toHaveText(text);
+  expect(await body.evaluate((b) => b.clientHeight > 40)).toBe(true);
+  await expect(page.locator('#card .keys button').nth(1)).toHaveText('Close');
+  await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_action');
+  expect(await layoutProblems(page)).toEqual([]);
 });

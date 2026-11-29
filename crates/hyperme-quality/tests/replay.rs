@@ -99,6 +99,18 @@ impl CleanupProvider for FakeCleanup {
     }
 }
 
+impl hyperme_core::traits::TextEditor for FakeCleanup {
+    async fn edit(
+        &self,
+        _instruction: &str,
+        _selection: &str,
+        _app: Option<&str>,
+        _on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        unreachable!("no edits in these tests")
+    }
+}
+
 fn settings() -> Settings {
     Settings {
         min_hold: Duration::from_millis(300),
@@ -332,6 +344,18 @@ async fn a_fallback_after_a_cleanup_error_says_why() {
             })
         }
     }
+    impl hyperme_core::traits::TextEditor for Limited {
+        async fn edit(
+            &self,
+            _instruction: &str,
+            _selection: &str,
+            _app: Option<&str>,
+            _on_text: &mut (dyn FnMut(&str) + Send),
+        ) -> Result<(), Error> {
+            unreachable!("no edits in these tests")
+        }
+    }
+
     let raw: BTreeMap<String, String> = [("es-01", "hola equipo esto es una prueba")]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))

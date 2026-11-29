@@ -233,6 +233,15 @@ pub struct Edit {
     pub deadline_max_ms: u64,
     /// R-7: how long the copy fallback waits for the clipboard to change.
     pub copy_wait_ms: u64,
+    /// First words that make a "Hyper, …" with nothing selected read as an edit, so the pill
+    /// says "Select text first" instead of pasting it (spec 151 R-4; interim until spec 27's
+    /// command path, coordinator, 29 November 2026). Folded: lower case, no accents.
+    #[serde(default = "default_edit_verbs")]
+    pub verbs: Vec<String>,
+}
+
+fn default_edit_verbs() -> Vec<String> {
+    defaults().edit.verbs.clone()
 }
 
 pub(super) fn default_edit() -> Edit {

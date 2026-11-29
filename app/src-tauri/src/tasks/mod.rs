@@ -168,6 +168,7 @@ pub fn start(app: &tauri::AppHandle) {
                         detail: format!("{job} failed twice today"),
                         action: "Fix".to_owned(),
                         link: None,
+                        copy: None,
                     },
                 };
                 crate::runtime::show_card(&app, crate::pill::Card::Alert(alert), false);

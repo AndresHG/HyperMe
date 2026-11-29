@@ -180,6 +180,13 @@ deadline_ms_per_100_words = 1000
 deadline_max_ms = 20000
 # When an app does not say what is selected, how long to wait for the copy shortcut. 20 to 1000.
 copy_wait_ms = 150
+# A "Hyper, …" that starts with one of these words, with nothing selected, says "Select text
+# first" instead of being pasted. Lower case, no accents.
+verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase", "reword",
+  "summarize", "summarise", "simplify", "expand", "turn", "change", "polish", "proofread",
+  "format", "hazlo", "haz", "reescribe", "acorta", "resume", "resumelo", "traduce", "traducelo",
+  "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
+  "mejora", "mejoralo"]
 
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.

@@ -90,6 +90,30 @@ pub fn change_for(status: &Status) -> Change {
             retry: true,
         }),
         Status::Idle => Change::Keep,
+        // Spec 151, R-22.
+        Status::Editing => show("working", "Editing…", None),
+        // R-21, R-26.
+        Status::Replaced { via: None } => show("done", "Replaced · ⌘Z to undo", Some(1500)),
+        Status::Replaced { via: Some(name) } => show(
+            "done",
+            &format!("Replaced · via {name} · ⌘Z to undo"),
+            Some(2000),
+        ),
+        // R-18, R-19: the runtime shows the card once the edit has ended.
+        Status::Edited { .. } => Change::Keep,
+        // R-4.
+        Status::SelectTextFirst => show("quiet", "Select text first", Some(2000)),
+        // R-16.
+        Status::NotAnEdit => show("quiet", "Not an edit", Some(2000)),
+        // R-10.
+        Status::SelectionTooLong { limit } => show(
+            "quiet",
+            &format!(
+                "Selection too long to edit (limit {} words)",
+                thousands(*limit)
+            ),
+            Some(3000),
+        ),
     }
 }
 
@@ -113,11 +137,39 @@ pub const LOCKED_WIDTH: f64 = 140.0;
 
 /// "Speech: speechmatics: the connection dropped: ..." becomes "Connection lost" for the pill;
 /// the full message stays in the menu's status line.
-fn short(message: &str) -> &'static str {
-    if message.contains("rejected") {
+fn short(message: &str) -> String {
+    if let Some(edit) = message.strip_prefix("Edit: ") {
+        return edit_short(edit);
+    }
+    // Spec 151, R-24.
+    if message == "Edit took too long" {
+        "Edit took too long"
+    } else if message.contains("rejected") {
         "Key rejected"
     } else {
         "Connection lost"
+    }
+    .to_owned()
+}
+
+/// Spec 151, R-25, AC-13 (review of PR 324): what failed in an edit, naming the provider the
+/// message starts with ("groq: the key was rejected…" becomes "Groq key rejected").
+fn edit_short(edit: &str) -> String {
+    if edit.starts_with("the model gave no text") {
+        return "No text from the model".to_owned();
+    }
+    let provider = edit.split(':').next().unwrap_or("").trim();
+    let mut name = provider.chars();
+    let name: String = name
+        .next()
+        .map(|c| c.to_uppercase().chain(name).collect())
+        .unwrap_or_else(|| "The edit model".to_owned());
+    if edit.contains("rejected") {
+        format!("{name} key rejected")
+    } else if edit.contains("could not reach") || edit.contains("broke off") {
+        format!("{name} unreachable")
+    } else {
+        format!("{name} edit failed")
     }
 }
 
@@ -304,6 +356,45 @@ pub struct AlertView {
     pub action: String,
     /// A `hyperme://settings/...` link the main button opens, when there is one.
     pub link: Option<String>,
+    /// Text the main button copies instead, for an edit that could not be pasted (spec 151,
+    /// R-18, R-19).
+    pub copy: Option<String>,
+}
+
+/// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
+/// fit the card's 320 points.
+pub fn text_lines(text: &str) -> usize {
+    text.lines()
+        .map(|line| line.chars().count().div_ceil(46).max(1))
+        .sum::<usize>()
+        .clamp(1, EDIT_LINES)
+}
+
+/// An edit's text shows up to this many lines; longer text scrolls (`Card.svelte` uses 120 px).
+pub const EDIT_LINES: usize = 6;
+
+/// Spec 151, R-18, R-19: the edited text, when focus moved or the text is read-only, with Copy.
+pub fn edited_card(text: &str) -> Card {
+    Card::Alert(AlertView {
+        title: "Edited text".to_owned(),
+        detail: text.trim().to_owned(),
+        action: "Copy".to_owned(),
+        link: None,
+        copy: Some(text.to_owned()),
+    })
+}
+
+/// "2,000": a word count as the pill writes it.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A card the pill grows into: the morning card or an alert.
@@ -320,6 +411,14 @@ impl Card {
     pub fn size(&self) -> (f64, f64) {
         match self {
             Card::Morning(view) => card_size(view),
+            // Spec 151 (review of PR 324): an edit's text gets up to six lines, then scrolls.
+            Card::Alert(alert) if alert.copy.is_some() => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + text_lines(&alert.detail) as f64 * CARD_LINE
+                    + CARD_KEYS,
+            ),
             Card::Alert(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + CARD_LINE + CARD_KEYS,
@@ -378,6 +477,7 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
         ),
         action: "Open".to_owned(),
         link: Some(format!("hyperme://settings/providers/{}", role.section())),
+        copy: None,
     })
 }
 
@@ -836,6 +936,102 @@ mod level_tests {
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.
+    /// Spec 151, R-4, R-10, R-16, R-21, R-22, R-24, R-26: the edit's states in the pill.
+    #[test]
+    fn voice_edit_states_have_their_words() {
+        use hyperme_core::dictation::Status;
+        let view = |s: Status| match super::change_for(&s) {
+            super::Change::Show(v) => v,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(view(Status::Editing).label, "Editing…");
+        let replaced = view(Status::Replaced { via: None });
+        assert_eq!(
+            (replaced.kind, replaced.label.as_str()),
+            ("done", "Replaced · ⌘Z to undo")
+        );
+        assert_eq!(
+            view(Status::Replaced {
+                via: Some("OpenAI".to_owned())
+            })
+            .label,
+            "Replaced · via OpenAI · ⌘Z to undo"
+        );
+        assert_eq!(view(Status::SelectTextFirst).label, "Select text first");
+        assert_eq!(view(Status::NotAnEdit).label, "Not an edit");
+        assert_eq!(
+            view(Status::SelectionTooLong { limit: 2000 }).label,
+            "Selection too long to edit (limit 2,000 words)"
+        );
+        let late = view(Status::Failed {
+            message: "Edit took too long".to_owned(),
+            retry: true,
+        });
+        assert_eq!(
+            (late.label.as_str(), late.retry),
+            ("Edit took too long · Retry", true)
+        );
+        // AC-13 (review of PR 324): the provider is named; an empty answer says so.
+        let label = |message: &str| {
+            view(Status::Failed {
+                message: message.to_owned(),
+                retry: true,
+            })
+            .label
+        };
+        assert_eq!(
+            label("Edit: groq: the key was rejected. Check it in Settings"),
+            "Groq key rejected · Retry"
+        );
+        assert_eq!(
+            label("Edit: the model gave no text"),
+            "No text from the model · Retry"
+        );
+        assert_eq!(
+            label("Edit: openai: could not reach the cleanup host: timed out"),
+            "Openai unreachable · Retry"
+        );
+        assert_eq!(
+            label("Edit: groq: HTTP 500: down"),
+            "Groq edit failed · Retry"
+        );
+        // A dictation's messages keep their words.
+        assert_eq!(
+            label("Speech: x: the key was rejected"),
+            "Key rejected · Retry"
+        );
+        // R-18: the card comes from the runtime once the edit ends.
+        assert_eq!(
+            super::change_for(&Status::Edited {
+                text: "x".to_owned()
+            }),
+            super::Change::Keep
+        );
+    }
+
+    /// Spec 151, R-18, R-19: the card holds the edited text and copies it.
+    /// Spec 151 (review of PR 324): the card grows with the edit's text, to six lines.
+    #[test]
+    fn the_edited_card_grows_to_six_lines() {
+        let height = |text: &str| super::edited_card(text).size().1;
+        assert_eq!(super::text_lines("Short."), 1);
+        assert_eq!(super::text_lines("one\ntwo\nthree"), 3);
+        assert_eq!(super::text_lines(&"word ".repeat(200)), super::EDIT_LINES);
+        assert!(height("a\nb\nc") > height("a"));
+        assert_eq!(height(&"x\n".repeat(20)), height(&"y\n".repeat(6)));
+    }
+
+    #[test]
+    fn the_edited_card_copies_the_text() {
+        let super::Card::Alert(card) = super::edited_card("  Short.\n") else {
+            panic!("an alert");
+        };
+        assert_eq!(card.action, "Copy");
+        assert_eq!(card.detail, "Short.");
+        assert_eq!(card.copy.as_deref(), Some("  Short.\n"));
+        assert_eq!(card.link, None);
+    }
+
     #[test]
     fn an_alert_card_is_tagged_and_sized() {
         use super::{AlertView, Card};
@@ -844,6 +1040,7 @@ mod level_tests {
             detail: "Couldn't reach your calendar twice today".into(),
             action: "Fix".into(),
             link: Some("hyperme://settings/connectors/google:personal".into()),
+            copy: None,
         });
         assert_eq!(
             alert.size(),

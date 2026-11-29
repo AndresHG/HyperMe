@@ -421,6 +421,7 @@ async fn secure_input_records_nothing() {
         settings(),
         FakeFocus {
             secure: true,
+            secure_now: Default::default(),
             ..FakeFocus::textedit()
         },
     );

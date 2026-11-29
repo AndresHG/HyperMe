@@ -105,6 +105,11 @@ EARS form. "The app" is HyperMe on macOS.
   shall show the edited text in the pill's card with Copy (↵).
 - R-19. When the focused element is known to be read-only (a web page, a PDF), the app shall not
   paste; it shall show the edited text in the card with Copy (↵).
+- R-19a. *Amended 29 November 2026 (review of PR 324):* the card shows the whole edited text, up to
+  six lines and then scrolling, and stays until Copy or Close; it does not shrink back after a
+  minute as other cards do. Copy is a click, not ↵: the card never takes focus, so the user's app
+  keeps it and ↵ would go there. The same card shows when the paste itself fails (R-17), so the
+  edit is never lost. With history on, the edit is also kept in History (R-28).
 - R-20. After the replace, the clipboard shall hold what it held before the edit, whichever way
   the selection was read, unless something else wrote to it in the meantime (Phase 1 R-16).
 - R-21. The edit shall be one paste in the target app, so the app's own undo (⌘Z) restores the

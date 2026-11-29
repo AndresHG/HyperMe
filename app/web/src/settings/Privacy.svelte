@@ -13,7 +13,16 @@
   const privacy = $derived(s.connectors?.privacy);
   const retention = $derived(config?.retention_days ?? null);
 
-  const SENT = { speech: 'Your audio', cleanup: 'The transcript, the app name and your dictionary' };
+  // The 0.2 preview: Chat's retention below (spec 271, R-19, R-19a), and voice edits, which send
+  // the selected text to the cleanup provider when you ask Hyper to edit it (spec 151, AC-16).
+  let preview = $state(false);
+  v0_2().then((v) => (preview = v));
+  const SENT = $derived({
+    speech: 'Your audio',
+    cleanup: preview
+      ? 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it'
+      : 'The transcript, the app name and your dictionary',
+  });
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
   const when = (d: Destination) => (d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : 'Dictation cleanup');
 
@@ -37,8 +46,6 @@
   }
 
   // Chat's own retention and Clear chats (spec 271, R-19, R-19a), with the 0.2 preview only.
-  let preview = $state(false);
-  v0_2().then((v) => (preview = v));
   const chatDays = $derived(config?.chats_retention_days ?? null);
   let confirmClearChats = $state(false);
   function keepChats(e: Event & { currentTarget: HTMLSelectElement }) {

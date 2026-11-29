@@ -195,6 +195,9 @@ pub struct FakeCleanup {
     pub reply: Result<String, Error>,
     /// What `fallback_used` answers, as a fallback wrapper would after the call.
     pub via: Option<hyperme_core::traits::Via>,
+    /// Spec 151: what a voice edit answers, and after how long.
+    pub edit_reply: Result<String, Error>,
+    pub edit_delay: Duration,
 }
 
 impl FakeCleanup {
@@ -205,6 +208,8 @@ impl FakeCleanup {
             delay: Duration::ZERO,
             reply: Ok(reply.to_owned()),
             via: None,
+            edit_reply: Ok("Edited.".to_owned()),
+            edit_delay: Duration::ZERO,
         }
     }
 }
@@ -247,12 +252,55 @@ impl CleanupProvider for FakeCleanup {
     }
 }
 
+impl hyperme_core::traits::TextEditor for FakeCleanup {
+    async fn edit(
+        &self,
+        instruction: &str,
+        selection: &str,
+        app: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        self.log.push(format!(
+            "edit: {instruction} | {selection} [{}]",
+            app.unwrap_or("-")
+        ));
+        if !self.edit_delay.is_zero() {
+            sleep(self.edit_delay).await;
+        }
+        let reply = self.edit_reply.clone()?;
+        let (a, b) = reply.split_at(reply.len() / 2);
+        on_text(a);
+        on_text(b);
+        Ok(())
+    }
+}
+
 pub struct FakeInserter {
     pub log: Log,
+    /// Spec 151, R-7: what the frontmost app copies on Cmd+C; `None` copies nothing.
+    pub copies: Option<String>,
+    /// Every paste fails, as when the paste shortcut cannot be sent.
+    pub paste_fails: bool,
 }
 
 impl Inserter for FakeInserter {
+    async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
+        self.log.push("copy selection");
+        if self.copies.is_none() {
+            sleep(wait).await;
+        }
+        self.copies.clone()
+    }
+
+    fn restore_clipboard(&mut self) {
+        self.log.push("restore clipboard");
+    }
+
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
+        if self.paste_fails {
+            self.log.push(format!("paste failed: {text}"));
+            return Err(err(ErrorKind::Device, "could not send the paste shortcut"));
+        }
         self.log.push(format!("paste: {text}"));
         Ok(())
     }
@@ -434,6 +482,8 @@ impl Sounds for FakeSounds {
 pub struct FakeFocus {
     /// Whether a password field has focus (secure input on).
     pub secure: bool,
+    /// Secure input turned on while the engine runs, after key-down (spec 151, R-9).
+    pub secure_now: Arc<AtomicBool>,
     /// The frontmost app; changeable while the engine runs.
     pub app: Arc<Mutex<String>>,
 }
@@ -442,6 +492,7 @@ impl FakeFocus {
     pub fn textedit() -> Self {
         FakeFocus {
             secure: false,
+            secure_now: Arc::default(),
             app: Arc::new(Mutex::new("TextEdit".to_owned())),
         }
     }
@@ -453,7 +504,82 @@ impl FocusInfo for FakeFocus {
     }
 
     fn secure_input(&self) -> bool {
-        self.secure
+        self.secure || self.secure_now.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Spec 151: what Accessibility reports at key-down, and whether focus stays.
+pub struct FakeSelection {
+    pub log: Log,
+    pub probe: hyperme_core::traits::Probe,
+    /// How long the probe blocks its thread, as a slow app would.
+    pub probe_delay: Duration,
+    pub focus: hyperme_core::traits::Focus,
+    /// How long the focus check blocks its thread, as a slow app would.
+    pub focus_delay: Duration,
+}
+
+impl FakeSelection {
+    /// "A long text." selected in TextEdit, focus kept.
+    pub fn text(log: &Log, text: &str) -> Self {
+        FakeSelection {
+            log: log.clone(),
+            probe: hyperme_core::traits::Probe::Text {
+                text: text.to_owned(),
+                focus: hyperme_core::traits::FocusId { pid: 7, element: 1 },
+            },
+            probe_delay: Duration::ZERO,
+            focus: hyperme_core::traits::Focus::Same,
+            focus_delay: Duration::ZERO,
+        }
+    }
+
+    pub fn with(log: &Log, probe: hyperme_core::traits::Probe) -> Self {
+        FakeSelection {
+            probe,
+            ..Self::text(log, "")
+        }
+    }
+}
+
+impl hyperme_core::traits::Selection for FakeSelection {
+    fn probe(&self) -> hyperme_core::traits::Probe {
+        self.log.push("probe start");
+        if !self.probe_delay.is_zero() {
+            std::thread::sleep(self.probe_delay);
+        }
+        self.log.push("probe done");
+        self.probe.clone()
+    }
+
+    fn still_focused(&self, _probe: &hyperme_core::traits::Probe) -> hyperme_core::traits::Focus {
+        self.log.push("focus check");
+        if !self.focus_delay.is_zero() {
+            std::thread::sleep(self.focus_delay);
+        }
+        self.focus
+    }
+}
+
+/// Voice edits for a test engine (spec 151).
+pub struct FakeEdits {
+    pub selection: FakeSelection,
+    /// What Cmd+C copies, for the copy fallback.
+    pub copies: Option<String>,
+    /// The 0.2 preview switch (R-33).
+    pub preview: bool,
+    /// Every paste fails.
+    pub paste_fails: bool,
+}
+
+impl FakeEdits {
+    pub fn on(selection: FakeSelection) -> Self {
+        FakeEdits {
+            selection,
+            copies: None,
+            preview: true,
+            paste_fails: false,
+        }
     }
 }
 
@@ -558,8 +684,67 @@ impl Harness {
         settings: Settings,
         focus: FakeFocus,
         history: FakeHistory,
+        timing: (FakeTiming, bool),
+        traced: bool,
+    ) -> Self {
+        Self::start_edits(
+            log, speech, cleanup, settings, focus, history, timing, traced, None,
+        )
+    }
+
+    /// [`Harness::with_edits`] with its own settings.
+    pub fn with_edits_settings(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        settings: Settings,
+        edits: FakeEdits,
+    ) -> Self {
+        Self::start_edits(
+            log,
+            speech,
+            cleanup,
+            settings,
+            FakeFocus::textedit(),
+            FakeHistory::new(log),
+            (FakeTiming::default(), false),
+            true,
+            Some(edits),
+        )
+    }
+
+    /// An engine with voice edits set up as `edits` says (spec 151).
+    pub fn with_edits(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        focus: FakeFocus,
+        edits: FakeEdits,
+    ) -> Self {
+        Self::start_edits(
+            log,
+            speech,
+            cleanup,
+            settings(),
+            focus,
+            FakeHistory::new(log),
+            (FakeTiming::default(), false),
+            true,
+            Some(edits),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_edits(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        settings: Settings,
+        focus: FakeFocus,
+        history: FakeHistory,
         (timing, timing_on): (FakeTiming, bool),
         traced: bool,
+        edits: Option<FakeEdits>,
     ) -> Self {
         let (events, events_rx) = mpsc::channel(256);
         let (status_tx, status) = mpsc::unbounded_channel();
@@ -567,12 +752,24 @@ impl Harness {
         let parts = Parts {
             mic: FakeMic { log: log.clone() },
             providers,
-            inserter: FakeInserter { log: log.clone() },
+            inserter: FakeInserter {
+                log: log.clone(),
+                copies: edits.as_ref().and_then(|e| e.copies.clone()),
+                paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
+            },
             focus,
             history,
             sounds: FakeSounds { log: log.clone() },
         };
         let mut engine = Engine::new(parts, settings, status_tx);
+        if let Some(edits) = edits {
+            let mut config = hyperme_core::config::Config::default();
+            config.preview.v0_2 = edits.preview;
+            engine.edits(hyperme_core::dictation::Edits::from_config(
+                &config,
+                Arc::new(edits.selection),
+            ));
+        }
         let dictionary = engine.dictionary_updates();
         let (pasted_tx, pasted) = mpsc::unbounded_channel();
         engine.tell_pasted(pasted_tx);
