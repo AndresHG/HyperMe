@@ -43,10 +43,10 @@
   },
   {
     "id": "en-after-1",
-    "text": "Hyper, send Ana the numbers after the insurance call",
+    "text": "Hyper, send Alex Example the numbers after the insurance call",
     "route": "command",
     "tool": "add_tasks",
-    "expect": "title: send Ana the numbers; after: the insurance call"
+    "expect": "title: send Alex Example the numbers; after: the insurance call"
   },
   {
     "id": "en-done-1",

@@ -29,8 +29,10 @@ while [ $# -gt 0 ]; do
       echo "Start marked. Give the commands, then run: scripts/measure-commands.sh (or --each)"
       exit 0 ;;
     --each) each=1; shift ;;
-    --since) since="$2"; shift 2 ;;
-    --db) db="$2"; shift 2 ;;
+    --since|--db)
+      [ $# -ge 2 ] || { echo "$1 needs a value" >&2; exit 2; }
+      if [ "$1" = --since ]; then since="$2"; else db="$2"; fi
+      shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done

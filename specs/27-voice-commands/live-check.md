@@ -2,6 +2,8 @@
 
 **Slice 10** of [tasks.md](tasks.md), for AC-3, AC-15 and AC-16, and the live half of AC-7, AC-8, AC-10 and AC-11. About 40 minutes. Everything here stays on your Mac: the traces hold numbers only, never text.
 
+**AC-14 is not part of this check yet.** It asks for the right tool on at least 95% of the 40 command samples and fields you judge right on at least 90%. The samples are ready, and their routes are already checked by the tests. The harness run that sends them to the Commands model and lists the results for you to judge comes with slice 10; Part F says how it will run.
+
 ## Before you start
 
 1. **The build.** HyperMe from `master` at commit `ba28874` (PR 355, commands by voice) or later, installed with `scripts/bundle-macos.sh`. Part E also needs PRs 360 and 361 (the Voice commands row, the command key and the tools list). Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
@@ -73,7 +75,7 @@ Idle memory and CPU should be the same as before within 1 MB, and key-down to re
 
 ## Part F (later, with slice 10's runner): the quality score (AC-14)
 
-The 40 invented commands are in `crates/hyperme-quality/sets/commands/commands.json`. Their routes are checked by the tests already. The run that scores their tools against the model, and asks you to judge the fields, comes with slice 10.
+The 40 invented commands are in `crates/hyperme-quality/sets/commands/commands.json`. Their routes are checked by the tests already. The run that scores their tools against the model, and asks you to judge the fields, comes with slice 10. It will send each sample once to the default Commands model on your Groq key: 40 requests of under 1,000 tokens, under 1 US cent. It passes when every sample takes its route, at least 38 of 40 call the right tool (95%), and you judge the fields right on at least 36 (90%).
 
 ## Going back to the installed 0.1 build
 
