@@ -90,6 +90,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::connectors::connectors_set_tool,
         crate::connectors::connectors_set_enabled,
         crate::connectors::connectors_set_repos,
+        crate::tasks::tasks_close_at_source,
         crate::connectors::connectors_add_custom,
         crate::connectors::connectors_set_token,
         crate::connectors::connectors_open_link,

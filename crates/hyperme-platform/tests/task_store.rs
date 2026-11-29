@@ -621,3 +621,17 @@ async fn voice_commands_reopen_list_open_tasks_and_keep_the_mark() {
         Err(TaskError::NotFound(999))
     ));
 }
+
+/// Spec 92 slice 11: `task` reads one task, open or finished, so a mirror sync can tell when
+/// it was finished; an unknown id is `None`.
+#[tokio::test]
+async fn one_task_is_read_open_or_finished() {
+    let store = open("one_task");
+    let id = store.add(new("Crash on wake")).await.unwrap();
+    assert_eq!(store.task(id).await.unwrap().unwrap().status, Status::Open);
+    store.finish(id, Finish::Done, 42).await.unwrap();
+    let done = store.task(id).await.unwrap().unwrap();
+    assert_eq!(done.status, Status::Done);
+    assert_eq!(done.finished_at, Some(42));
+    assert_eq!(store.task(999).await.unwrap(), None);
+}

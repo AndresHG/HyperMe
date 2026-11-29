@@ -503,6 +503,10 @@ pub trait TaskStore {
     /// specs/92-daily-tasks, R-9; specs/27-voice-commands, R-24).
     fn open(&self) -> impl Future<Output = Result<Vec<Task>, TaskError>> + Send;
 
+    /// One task, open or finished, without its blockers; `None` when there is none. A mirror
+    /// sync reads it to know whether an issue that came back should reopen it (spec 92 slice 11).
+    fn task(&self, id: TaskId) -> impl Future<Output = Result<Option<Task>, TaskError>> + Send;
+
     /// Deletes a task and its links, for ⌘Z right after adding it (R-3).
     fn remove(&self, id: TaskId) -> impl Future<Output = Result<(), TaskError>> + Send;
 
