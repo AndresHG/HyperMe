@@ -218,6 +218,25 @@ pub fn actions(
     list
 }
 
+/// What a voice edit's row offers (spec 151, R-28): Copy result and Copy original, Paste
+/// again, the audio, and Delete. Correct, Fix a word, Undo AI edit and Retry are for dictations:
+/// an edit's text is the model's rewrite of a selection, not what was said.
+pub fn edit_actions(has_text: bool, has_audio: bool) -> Vec<Action> {
+    let mut list = Vec::new();
+    let mut add = |id, label, key| list.push(Action { id, label, key });
+    add("details", "Details", "Space");
+    if has_text {
+        add("copy", "Copy result", "⌘C");
+        add("copy-original", "Copy original", "");
+        add("paste", "Paste again", "↵");
+    }
+    if has_audio {
+        add("save-audio", "Save audio…", "⌘S");
+    }
+    add("delete", "Delete", "⌘⌫");
+    list
+}
+
 /// Whether cleanup or the dictionary changed what speech heard, so Undo AI edit has something
 /// to undo. Case and spacing alone count as no change.
 pub fn edited(text: Option<&str>, heard: Option<&str>) -> bool {
@@ -355,7 +374,8 @@ mod window {
 
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, edited, fix_word, hash, paste_again, resolve, sections,
+        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, paste_again, resolve,
+        sections,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -606,13 +626,22 @@ mod window {
         pub heard: Option<String>,
         /// How long the audio plays, in milliseconds; 0 without audio.
         pub audio_ms: u64,
+        /// A voice edit's instruction, shown on its row (spec 151, R-28); `None` for a
+        /// dictation. The selection before the edit stays in the history; Copy original asks
+        /// for it.
+        pub instruction: Option<String>,
     }
 
     fn view(item: Item, dictionary: bool, sample: bool) -> ItemView {
         let has_text = item.state == "done" && item.text.as_deref().is_some_and(|t| !t.is_empty());
         let edited = edited(item.text.as_deref(), item.heard.as_deref());
         ItemView {
-            actions: actions(has_text, item.has_audio, dictionary, sample, edited),
+            actions: if item.edit.is_some() {
+                edit_actions(has_text, item.has_audio)
+            } else {
+                actions(has_text, item.has_audio, dictionary, sample, edited)
+            },
+            instruction: item.edit.map(|e| e.instruction),
             audio_ms: if item.has_audio {
                 audio_ms(item.audio_bytes)
             } else {
@@ -761,6 +790,20 @@ mod window {
     pub async fn home_copy(app: AppHandle, id: DictationId) -> Result<(), String> {
         let (text, _) = text_of(&app, id)?;
         inserter().copy(&text).await.map_err(|e| e.message)
+    }
+
+    /// Copy original: the selection a voice edit replaced (spec 151, R-28).
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn home_copy_original(app: AppHandle, id: DictationId) -> Result<(), String> {
+        let item = crate::runtime::with_history(&app, |h| h.item(id))?
+            .ok_or_else(|| "This dictation is gone".to_owned())?;
+        let original = item
+            .edit
+            .map(|e| e.original)
+            .filter(|o| !o.is_empty())
+            .ok_or_else(|| "This is not an edit".to_owned())?;
+        inserter().copy(&original).await.map_err(|e| e.message)
     }
 
     /// Brings an app forward and waits, at most [`FRONT_WAIT`], until it is in front.
@@ -983,6 +1026,7 @@ mod window {
                     has_audio: true,
                     message: None,
                     heard: Some("hola".into()),
+                    edit: None,
                 },
                 false,
                 false,
@@ -1004,6 +1048,7 @@ mod window {
                     "has_audio",
                     "heard",
                     "id",
+                    "instruction",
                     "language",
                     "message",
                     "sample",
@@ -1284,6 +1329,29 @@ mod tests {
             .map(|a| a.key)
             .collect();
         assert_eq!(keys, ["Space", "⌘C", "↵", "⌘E", "⌘F", "⌘R", "⌘S", "⌘⌫"]);
+    }
+
+    /// Spec 151, AC-15 (R-28): an edit's row offers Copy result and Copy original, not the
+    /// dictation steps (Correct, Fix a word, Undo AI edit, Retry).
+    #[test]
+    fn an_edit_row_offers_copy_result_and_copy_original() {
+        let list = edit_actions(true, true);
+        let ids: Vec<&str> = list.iter().map(|a| a.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "details",
+                "copy",
+                "copy-original",
+                "paste",
+                "save-audio",
+                "delete"
+            ]
+        );
+        let labels: Vec<&str> = list.iter().map(|a| a.label).collect();
+        assert!(labels.contains(&"Copy result") && labels.contains(&"Copy original"));
+        let ids: Vec<&str> = edit_actions(false, false).iter().map(|a| a.id).collect();
+        assert_eq!(ids, ["details", "delete"]);
     }
 
     /// Undo AI edit is offered only when cleanup or the dictionary changed the words.

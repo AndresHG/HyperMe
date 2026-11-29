@@ -26,6 +26,7 @@ use crate::dictionary::Dictionary;
 use crate::edit::{self, Answer, Length};
 use crate::tone::AppStyle;
 use crate::trace::{DictationTrace, Outcome};
+use crate::traits::EditRecord;
 use crate::traits::{
     CleanupProvider, DictationId, Error, Focus, FocusInfo, History, Inserter, LiveSession,
     Microphone, Probe, Selection, Sound, Sounds, SpeechProvider, TextEditor,
@@ -199,6 +200,26 @@ struct FailedEdit {
     selection: String,
     probe: Probe,
     app: Option<String>,
+    /// The history row the edit is kept in once it succeeds (R-28); discarded if it never does.
+    history: Option<DictationId>,
+    /// The speech transcript before the dictionary, for the history (spec 267, R-1).
+    transcript: String,
+    language: Option<String>,
+    /// How the selection was read and how long it took, for the timing log (R-29).
+    read: &'static str,
+    read_ms: u64,
+}
+
+/// How an edit ended, for what [`run_edit`] keeps (R-20, R-28).
+enum EditEnd {
+    /// The edited text was pasted; the paste's own restore puts the clipboard back.
+    Pasted(String),
+    /// The edited text was shown with Copy (R-18, R-19).
+    Shown(String),
+    /// It failed and is offered for Retry, which keeps its history row (R-27).
+    Retry,
+    /// Nothing to keep: cancelled, too long, not an edit, or a paste that failed.
+    Dropped,
 }
 
 /// A dictation pasted into the app in front, for learning from the user's fixes and for the
@@ -404,8 +425,10 @@ where
                 self.apply_dictionary_update();
             }
             // Spec 151, R-27: Retry offers the last edit only until the next dictation starts.
-            if event == Event::KeyDown {
-                self.failed_edit = None;
+            if event == Event::KeyDown
+                && let Some(id) = self.failed_edit.take().and_then(|f| f.history)
+            {
+                let _ = self.parts.history.discard(id);
             }
             let flow = match event {
                 Event::KeyDown => self.dictate(&mut events).await,
@@ -676,37 +699,40 @@ where
         };
         // Spec 151 on the spec 27 router (R-2 to R-5): only with edits on (R-33).
         if let (Some(edits), Some(probe)) = (edits.as_ref(), probe) {
-            let probe = match wait(pin!(probe), events, warm.as_mut(), &mut warming, &emit).await {
-                // A probe that panicked counts as not knowing.
-                Waited::Done(probe) => probe.unwrap_or(Probe::Unknown { pid: None }),
-                Waited::Cancelled => {
-                    discard(history);
-                    emit(Status::Cancelled);
-                    return Flow::Ended;
-                }
-                Waited::Closed => return Flow::Closed,
-            };
+            let (probe, probe_ms) =
+                match wait(pin!(probe), events, warm.as_mut(), &mut warming, &emit).await {
+                    // A probe that panicked counts as not knowing.
+                    Waited::Done(probe) => probe.unwrap_or((Probe::Unknown { pid: None }, 0)),
+                    Waited::Cancelled => {
+                        discard(history);
+                        emit(Status::Cancelled);
+                        return Flow::Ended;
+                    }
+                    Waited::Closed => return Flow::Closed,
+                };
             let maybe_selected = matches!(probe, Probe::Text { .. } | Probe::Unknown { .. });
             let found = match route(&heard.substituted.text, false, maybe_selected) {
                 Route::Dictation => None,
                 Route::Edit { instruction } => {
                     let (selection, copied) = match &probe {
-                        Probe::Text { text, .. } => (Some(text.clone()), false),
+                        Probe::Text { text, .. } => (Some((text.clone(), "ax", probe_ms)), false),
                         // R-9: a password field may have taken focus since key-down; then
                         // nothing is copied.
                         Probe::Unknown { .. } if focus.secure_input() => (None, false),
                         // R-7: the copy fallback, only now that the transcript asks for an edit.
                         Probe::Unknown { .. } => {
                             let wait = Duration::from_millis(edits.config.copy_wait_ms);
+                            let started = Instant::now();
                             let copied = inserter.copy_selection(wait).await;
+                            let ms = started.elapsed().as_millis() as u64;
                             let wrote = copied.is_some();
-                            (copied, wrote)
+                            (copied.map(|text| (text, "copy", ms)), wrote)
                         }
                         Probe::Empty | Probe::Secure => (None, false),
                     };
                     // Only white space selected is nothing to edit (R-4). A copy that found
                     // only that has written to the clipboard, so it is put back.
-                    let selection = selection.filter(|s| !s.trim().is_empty());
+                    let selection = selection.filter(|(s, _, _)| !s.trim().is_empty());
                     if selection.is_none() && copied {
                         inserter.restore_clipboard();
                     }
@@ -716,18 +742,23 @@ where
             };
             match found {
                 None => {}
-                Some((instruction, Some(selection))) => {
-                    discard(history);
+                Some((instruction, Some((selection, read, read_ms)))) => {
                     let job = FailedEdit {
                         instruction,
                         selection,
                         probe,
                         app: app.clone(),
+                        history: id,
+                        transcript: heard.heard.clone(),
+                        language: heard.language.clone(),
+                        read,
+                        read_ms,
                     };
                     return run_edit(
                         job,
                         cleanup,
                         inserter,
+                        history,
                         edits,
                         failed_edit,
                         events,
@@ -826,6 +857,7 @@ where
             job,
             &current.cleanup,
             &mut self.parts.inserter,
+            &mut self.parts.history,
             edits,
             &mut self.failed_edit,
             events,
@@ -1330,26 +1362,34 @@ async fn wait<T>(
 
 /// Spec 151, R-1: reads the selection on tokio's blocking pool and hands the probe back;
 /// nothing stays running after the read (R-32).
-fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<Probe> {
-    tokio::task::spawn_blocking(move || selection.probe())
+fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<(Probe, u64)> {
+    tokio::task::spawn_blocking(move || {
+        // R-29: how long the read took, for the timing log.
+        let started = std::time::Instant::now();
+        let probe = selection.probe();
+        (probe, started.elapsed().as_millis() as u64)
+    })
 }
 
-/// One voice edit, from the selection to the replaced text (spec 151, R-10 to R-27). The single
-/// exit point: unless the edited text was pasted (whose own restore puts the clipboard back),
-/// the clipboard kept by a copy fallback is put back here, on every path (R-20).
+/// One voice edit, from the selection to the replaced text (spec 151, R-10 to R-28). The single
+/// exit point decides what is kept: unless the edited text was pasted (whose own restore puts
+/// the clipboard back), the clipboard kept by a copy fallback is put back here (R-20); an edit
+/// whose text exists is kept in the history, one offered for Retry keeps its row, and any other
+/// ending removes the row the dictation began (R-28).
 #[allow(clippy::too_many_arguments)]
-async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
+async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter, H: History>(
     job: FailedEdit,
     editor: &C,
     inserter: &mut I,
+    history: &mut H,
     edits: &Edits,
     failed_edit: &mut Option<FailedEdit>,
     events: &mut mpsc::Receiver<Event>,
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
 ) -> Flow {
-    let (flow, pasted) = edit_steps(
-        job,
+    let (flow, end) = edit_steps(
+        &job,
         editor,
         inserter,
         edits,
@@ -1359,16 +1399,39 @@ async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
         trace,
     )
     .await;
-    if !pasted {
+    if !matches!(end, EditEnd::Pasted(_)) {
         inserter.restore_clipboard();
+    }
+    let Some(id) = job.history else {
+        return flow;
+    };
+    match end {
+        EditEnd::Pasted(text) | EditEnd::Shown(text) => {
+            let _ = trace.history_write(|| {
+                history.edited(
+                    id,
+                    &EditRecord {
+                        instruction: &job.instruction,
+                        original: &job.selection,
+                        result: &text,
+                        transcript: &job.transcript,
+                        language: job.language.as_deref(),
+                    },
+                )
+            });
+        }
+        EditEnd::Retry => {}
+        EditEnd::Dropped => {
+            let _ = history.discard(id);
+        }
     }
     flow
 }
 
-/// The steps of [`run_edit`]: the flow, and whether the text was pasted.
+/// The steps of [`run_edit`]: the flow, and how the edit ended.
 #[allow(clippy::too_many_arguments)]
 async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
-    job: FailedEdit,
+    job: &FailedEdit,
     editor: &C,
     inserter: &mut I,
     edits: &Edits,
@@ -1376,8 +1439,7 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     events: &mut mpsc::Receiver<Event>,
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
-) -> (Flow, bool) {
-    let ended = (Flow::Ended, false);
+) -> (Flow, EditEnd) {
     let words = match edit::length(&job.selection, &edits.config) {
         Length::Fits(words) => words,
         // R-10: never sent.
@@ -1385,9 +1447,10 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
             emit(Status::SelectionTooLong {
                 limit: edits.config.max_words,
             });
-            return ended;
+            return (Flow::Ended, EditEnd::Dropped);
         }
     };
+    trace.edit(job.read, words, job.read_ms);
     emit(Status::Editing);
     trace.cleanup_started();
     // R-25: every piece is kept here and nothing is pasted until the whole answer has passed
@@ -1414,9 +1477,9 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
         let mut warming = false;
         wait(request, events, warm.as_mut(), &mut warming, emit).await
     };
-    let mut fail = |message: String, job: FailedEdit| {
+    let mut fail = |message: String| {
         trace.fail("edit");
-        *failed_edit = Some(job);
+        *failed_edit = Some(job.clone());
         emit(Status::Failed {
             message,
             retry: true,
@@ -1427,29 +1490,29 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
             Answer::Text(text) => text,
             Answer::NotAnEdit => {
                 emit(Status::NotAnEdit);
-                return ended;
+                return (Flow::Ended, EditEnd::Dropped);
             }
             Answer::Empty => {
-                fail("Edit: the model gave no text".to_owned(), job);
-                return ended;
+                fail("Edit: the model gave no text".to_owned());
+                return (Flow::Ended, EditEnd::Retry);
             }
         },
         // R-24.
         Waited::Done(Err(_)) => {
-            fail("Edit took too long".to_owned(), job);
-            return ended;
+            fail("Edit took too long".to_owned());
+            return (Flow::Ended, EditEnd::Retry);
         }
         // R-25: the selection stays as it is; the message names the provider.
         Waited::Done(Ok(Err(error))) => {
-            fail(format!("Edit: {error}"), job);
-            return ended;
+            fail(format!("Edit: {error}"));
+            return (Flow::Ended, EditEnd::Retry);
         }
         // R-23.
         Waited::Cancelled => {
             emit(Status::Cancelled);
-            return ended;
+            return (Flow::Ended, EditEnd::Dropped);
         }
-        Waited::Closed => return (Flow::Closed, false),
+        Waited::Closed => return (Flow::Closed, EditEnd::Dropped),
     };
     let via = editor.fallback_used();
     if let Some(via) = &via {
@@ -1470,16 +1533,16 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
         Waited::Done(focus) => focus.unwrap_or(Focus::Moved),
         Waited::Cancelled => {
             emit(Status::Cancelled);
-            return ended;
+            return (Flow::Ended, EditEnd::Dropped);
         }
-        Waited::Closed => return (Flow::Closed, false),
+        Waited::Closed => return (Flow::Closed, EditEnd::Dropped),
     };
     match focus {
         Focus::Same | Focus::CannotTell => {}
         Focus::Moved | Focus::ReadOnly => {
             trace.end(Outcome::Copied);
-            emit(Status::Edited { text });
-            return ended;
+            emit(Status::Edited { text: text.clone() });
+            return (Flow::Ended, EditEnd::Shown(text));
         }
     }
     emit(Status::Pasting);
@@ -1488,15 +1551,15 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     // card with Copy, as when focus moved.
     if inserter.paste(&text).await.is_err() {
         trace.fail("paste");
-        emit(Status::Edited { text });
-        return ended;
+        emit(Status::Edited { text: text.clone() });
+        return (Flow::Ended, EditEnd::Shown(text));
     }
     trace.inserted();
     trace.end(Outcome::Pasted);
     emit(Status::Replaced {
         via: via.map(|v| v.name),
     });
-    (Flow::Ended, true)
+    (Flow::Ended, EditEnd::Pasted(text))
 }
 
 /// R-13: a short transcript with its first letter capitalised and a full stop added when it

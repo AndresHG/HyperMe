@@ -381,6 +381,18 @@ impl History for FakeHistory {
         Ok(())
     }
 
+    fn edited(
+        &mut self,
+        id: DictationId,
+        edit: &hyperme_core::traits::EditRecord<'_>,
+    ) -> Result<(), Error> {
+        self.log.push(format!(
+            "history edit {id}: {} | {} -> {}",
+            edit.instruction, edit.original, edit.result
+        ));
+        Ok(())
+    }
+
     fn failed(&mut self, id: DictationId, _message: &str) -> Result<(), Error> {
         self.log.push(format!("history failed {id}"));
         Ok(())

@@ -937,7 +937,12 @@ fn follow_for_home(app: &AppHandle, status: &Status) {
     let Some(id) = retrying else {
         if matches!(
             status,
-            Status::Done { .. } | Status::Copied { .. } | Status::Failed { retry: true, .. }
+            Status::Done { .. }
+                | Status::Copied { .. }
+                | Status::Failed { retry: true, .. }
+                // Spec 151, R-28: an edit kept in the history.
+                | Status::Replaced { .. }
+                | Status::Edited { .. }
         ) {
             crate::home::emit_changed(app);
         }
