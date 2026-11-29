@@ -402,7 +402,7 @@ fn the_command_key_clashes_with_the_hotkey_in_any_modifier_order() {
     );
     let msg = parse(&text).unwrap_err().to_string();
     assert!(msg.contains("dictation.command_hotkey"), "{msg}");
-    assert!(msg.contains("same key"), "{msg}");
+    assert!(msg.contains("overlaps dictation.hotkey"), "{msg}");
 }
 
 /// Spec 271, R-19 (CH-5): Chat's own Keep chats and days, defaults matching history's; a file

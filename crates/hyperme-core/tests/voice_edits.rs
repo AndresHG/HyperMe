@@ -1384,3 +1384,43 @@ async fn a_failure_without_history_copies_the_words() {
         log.entries()
     );
 }
+
+/// Spec 27 AC-1 (R-1, R-26, slice 5b): held, the command key makes a dictation a command without
+/// the name; the same words with the dictation key are pasted.
+#[tokio::test(start_paused = true)]
+async fn the_command_key_routes_without_the_name() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "remind me to call the dentist",
+        with_commands(&log, Some(Ran::Taken), None),
+    );
+    h.send(Event::CommandKeyDown).await;
+    h.frames(0, 3).await;
+    tokio::time::sleep(ms(400)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::Acted).await;
+    assert!(
+        position(
+            &log,
+            "command: remind me to call the dentist | words remind me to call the dentist"
+        )
+        .is_some(),
+        "{:?}",
+        log.entries()
+    );
+
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "remind me to call the dentist",
+        with_commands(&log, Some(Ran::Taken), None),
+    );
+    dictate(&h).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
+    assert!(position(&log, "command: ").is_none());
+}

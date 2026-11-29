@@ -9,6 +9,25 @@ use super::*;
 /// out in the file (`# dictionary = ...`) is switched on. The result is validated like the file
 /// itself, so an out-of-range value, an unknown key or a key-like field (R-26) is refused and
 /// nothing changes.
+/// Turns an optional setting off by commenting out the line that sets it, such as the command
+/// key (spec 27, R-26). Nothing changes when no line sets it. The result is validated.
+pub fn clear_value(text: &str, section: &str, key: &str) -> Result<String, ConfigError> {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if let Some((start, end)) = section_body(&lines, section) {
+        for line in &mut lines[start..end] {
+            if sets(line, key) {
+                *line = format!("# {}", line.trim_start());
+            }
+        }
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    Config::parse(&out, Path::new("config.toml"))?;
+    Ok(out)
+}
+
 pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<String, ConfigError> {
     let path = Path::new("config.toml");
     let full = format!("{section}.{key}");

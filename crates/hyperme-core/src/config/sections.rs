@@ -294,6 +294,10 @@ pub struct Commands {
     /// From key release to the card (R-20). 500 to 20000.
     #[serde(default = "default_commands_deadline")]
     pub deadline_ms: u64,
+    /// Built-in tools turned off in Settings (R-27): commands never offer them. A connector's
+    /// tools have their own switches, on the connector's page.
+    #[serde(default)]
+    pub off: Vec<String>,
     /// Stage 1's keyword table (R-8), in English and Spanish.
     #[serde(default = "default_keywords")]
     pub keywords: Vec<KeywordRow>,

@@ -14,6 +14,19 @@
     picked = e.currentTarget.value;
     if (picked !== 'chord') s.save('dictation', 'hotkey', picked);
   }
+
+  // Spec 27, R-26: the optional command key, a 0.2 surface. Held, what you say is a command
+  // without saying "Hyper". Unset by default; it starts listening after a restart.
+  const preview = $derived(s.view?.config?.preview_v0_2 ?? false);
+  const commandKey = $derived(s.view?.config?.command_hotkey ?? '');
+  let commandPicked = $state<string | null>(null);
+  const commandChoice = $derived(commandPicked ?? (commandKey === '' ? 'none' : PRESETS.includes(commandKey) ? commandKey : 'chord'));
+
+  function chooseCommand(e: Event & { currentTarget: HTMLSelectElement }) {
+    commandPicked = e.currentTarget.value;
+    if (commandPicked === 'none') s.save('dictation', 'command_hotkey', '');
+    else if (commandPicked !== 'chord') s.save('dictation', 'command_hotkey', commandPicked);
+  }
 </script>
 
 <section id="shortcuts" class:on>
@@ -36,4 +49,25 @@
       /></span
     >
   </div>
+  {#if preview}
+    <div class="row" data-words="command key hyper shortcut voice commands hold">
+      <div class="what">Command (hold)<small>Hold it to give Hyper a command without saying “Hyper”. Takes effect after a restart.</small></div>
+      <span
+        ><select value={commandChoice} onchange={chooseCommand} aria-label="Command key">
+          <option value="none">None</option>
+          <option value="fn" disabled={hotkey === 'fn'}>Fn (Globe)</option>
+          <option value="right_option" disabled={hotkey === 'right_option'}>Right Option</option>
+          <option value="chord">Chord…</option>
+        </select>
+        <input
+          type="text"
+          class:hidden={commandChoice !== 'chord'}
+          placeholder="ctrl+option+h"
+          aria-label="Command key chord"
+          value={commandKey !== '' && !PRESETS.includes(commandKey) ? commandKey : ''}
+          onchange={(e) => s.save('dictation', 'command_hotkey', e.currentTarget.value)}
+        /></span
+      >
+    </div>
+  {/if}
 </section>
