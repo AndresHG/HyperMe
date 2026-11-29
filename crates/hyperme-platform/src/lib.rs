@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod ax;
+pub mod card_keys;
 pub mod crash;
 pub mod dictionary_store;
 #[cfg(target_os = "macos")]

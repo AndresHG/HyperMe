@@ -54,6 +54,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
   not a Home section (owner, same day)
+- `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
 - `docs/research/2026-11-27-telemetry-and-tracing.md`: local tracing, what other users' copies may
@@ -215,6 +216,11 @@ research checks are dropped.
   check needs them, and never replace or reinstall `~/Applications/HyperMe.app` unless the owner
   asked. On 28 November 2026 about 30 test copies and several quits by name looked to the owner like
   HyperMe opening and closing windows at random.
+- Build output fills the owner's disk: each worktree's `target/` grows to 5 to 20 GB, and on
+  29 November 2026 there were 338 GB of them. Build with `CARGO_INCREMENTAL=0`. When your pull
+  request merges, remove your worktree (`git worktree remove <path>`), which takes its `target/`
+  with it. `scripts/clean-builds.sh` runs daily and enforces the rest (`docs/CLEANUP.md`); run it
+  by hand with `--apply` when the disk is low.
 - Work data from the owner's employer is out of scope until the owner says otherwise.
 - The repository is meant to be public. Never commit audio, transcripts, meeting notes, personal
   or family details, or anything naming the owner's employer, clients or other projects.

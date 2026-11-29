@@ -39,6 +39,7 @@ const channels = {
   pill: events.pill,
   'pill-hidden': events.pillHidden,
   card: events.card,
+  'card-keys': events.cardKeys,
   level: events.level,
   'onboarding-level': events.onboardingLevel,
   'dictation-pasted': events.dictationPasted,
