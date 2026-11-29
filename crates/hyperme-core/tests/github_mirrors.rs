@@ -95,10 +95,8 @@ impl ToolCaller for FakeIssues {
             let number = args["issue_number"].as_u64().unwrap();
             return match self.reads.lock().unwrap().get(&number).cloned() {
                 Some(Read::Closed) => Ok(json!({"state": "closed", "assignees": []})),
-                Some(Read::Open(logins)) => Ok(json!({
-                    "state": "open",
-                    "assignees": logins.iter().map(|l| json!({"login": l})).collect::<Vec<_>>(),
-                })),
+                // As the live server answers (29 November 2026): logins as plain strings.
+                Some(Read::Open(logins)) => Ok(json!({"state": "open", "assignees": logins})),
                 Some(Read::Fails) | None => Err("issue_read answered with an error".into()),
             };
         }
