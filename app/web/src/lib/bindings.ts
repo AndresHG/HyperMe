@@ -101,6 +101,15 @@ export const commands = {
 	/**  **Clear chats**: every thread and its audio; dictations stay (R-19a). */
 	chatClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_clear", undefined, options),
 	chatInfo: (options?: InvokeOptions) => __TAURI_INVOKE<ChatInfo>("chat_info", undefined, options),
+	/**  A page of commands, newest first, older than `before` (`[started_ms, id]` of the last row). */
+	commandsPage: (before: [number, number] | null, limit: number, filter: string, query: string, options?: InvokeOptions) => __TAURI_INVOKE<CommandRow_Serialize[]>("commands_page", { before, limit, filter, query }, options),
+	/**
+	 *  Undo on a row (spec 27, R-15a, C-5): the command's undo record, until midnight; `anyway`
+	 *  after "Edited since. Undo anyway?".
+	 */
+	commandUndo: (id: number, anyway: boolean, options?: InvokeOptions) => __TAURI_INVOKE<UndoOutcome>("command_undo", { id, anyway }, options),
+	/**  Deletes a command's row. */
+	commandDelete: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("command_delete", { id }, options),
 	/**
 	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
 	 *  thread (R-10, R-11). The answer streams as `chat://progress`.
@@ -747,6 +756,63 @@ export type CommandCard_Serialize = {
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second: string | null,
+};
+
+/**  One row of the page. */
+export type CommandRow = CommandRow_Serialize | CommandRow_Deserialize;
+
+/**  One row of the page. */
+export type CommandRow_Deserialize = {
+	id: number,
+	started_ms: number,
+	/**  The dictation it was spoken in, for its trace's stage bars. */
+	history_id?: number | null,
+	/**  What was said (history on only). */
+	said?: string | null,
+	tool: string,
+	/**  "Task", "GitHub issue", "Edit". */
+	label: string,
+	field?: string | null,
+	/**  `local`, `outside`, `read` or `edit`. */
+	class: string,
+	/**
+	 *  `done`, `confirmed`, `dropped`, `undone`, `failed` or `took_too_long`; `unknown` for an
+	 *  outcome a newer build wrote.
+	 */
+	outcome: string,
+	link?: string | null,
+	can_undo: boolean,
+	/**  The tool call's fields as JSON, for Hyper understood and Show details. */
+	fields?: string | null,
+	/**  The steps in plain words. */
+	steps: string[],
+};
+
+/**  One row of the page. */
+export type CommandRow_Serialize = {
+	id: number,
+	started_ms: number,
+	/**  The dictation it was spoken in, for its trace's stage bars. */
+	history_id: number | null,
+	/**  What was said (history on only). */
+	said: string | null,
+	tool: string,
+	/**  "Task", "GitHub issue", "Edit". */
+	label: string,
+	field: string | null,
+	/**  `local`, `outside`, `read` or `edit`. */
+	class: string,
+	/**
+	 *  `done`, `confirmed`, `dropped`, `undone`, `failed` or `took_too_long`; `unknown` for an
+	 *  outcome a newer build wrote.
+	 */
+	outcome: string,
+	link: string | null,
+	can_undo: boolean,
+	/**  The tool call's fields as JSON, for Hyper understood and Show details. */
+	fields: string | null,
+	/**  The steps in plain words. */
+	steps: string[],
 };
 
 /**  Where a voice command's card is (spec 27, slice 6). macOS only, like the command handler. */
@@ -2079,6 +2145,11 @@ export type TraceView_Serialize = {
 	cleanup: [string, string] | null,
 	outcome: string,
 };
+
+/**  What Undo did. */
+export type UndoOutcome = "undone" | 
+/**  A task was changed since: the page asks "Edited since. Undo anyway?" (AC-5). */
+"edited_since";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

@@ -75,6 +75,13 @@ impl TaskStore for NoTasks {
     async fn unblock(&self, _: TaskId, _: TaskId) -> Result<(), TaskError> {
         unreachable!()
     }
+    async fn revert(
+        &self,
+        _: Vec<hyperme_core::tasks::RevertStep>,
+        _: bool,
+    ) -> Result<(), TaskError> {
+        unreachable!()
+    }
     async fn roll_over(&self, _: Date) -> Result<Vec<TaskId>, TaskError> {
         unreachable!()
     }

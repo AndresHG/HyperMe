@@ -10,7 +10,10 @@ use time::{Date, Time};
 use super::dates::{CheckedDate, DateCheck};
 use super::tools::ValidCall;
 use crate::dictionary;
-use crate::tasks::{Due, Finish, NewTask, Source, Task, TaskError, TaskId, TaskStore, TaskUpdate};
+use crate::tasks::{
+    Due, Finish, NewTask, RevertStep, Source, Task, TaskError, TaskGuard, TaskId, TaskStore,
+    TaskUpdate,
+};
 
 /// The most candidates a card lists, keyed 1, 2, 3 (R-24).
 const MOST_CANDIDATES: usize = 3;
@@ -111,55 +114,30 @@ pub struct Applied {
     pub undo: Undo,
 }
 
-/// A task as [`apply`] left it, to tell whether it was edited since (R-15).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Written {
-    pub id: TaskId,
-    title: String,
-    notes: Option<String>,
-    day: Option<Date>,
-    due: Option<Due>,
-    blocked_by: Vec<TaskId>,
-}
-
-impl Written {
-    /// The task as it is now.
-    pub fn of(task: &Task) -> Written {
-        let mut blocked_by = task.blocked_by.clone();
-        blocked_by.sort_unstable();
-        Written {
-            id: task.id,
-            title: task.title.clone(),
-            notes: task.notes.clone(),
-            day: task.day,
-            due: task.due,
-            blocked_by,
-        }
-    }
-
-    /// The task is still open and as it was written.
-    fn unchanged_in(&self, open: &[Task]) -> bool {
-        open.iter().any(|t| Written::of(t) == *self)
-    }
-}
-
 /// How to reverse what [`apply`] wrote (R-15). [`undo`] takes it by value; the app's card slot
-/// hands a step out once, so ⌘Z runs once, and [`undo`] refuses when anything changed since.
-/// `Clone`, so the command log can keep it for Undo on the Commands page (#231, #284).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// hands a step out once, so ⌘Z runs once, and the Commands page takes its kept copy from the
+/// database once. Both run through [`reverse`]: one transaction in the store, guarded by each
+/// task's creation time. `Clone` and serializable so the command log keeps it until midnight
+/// (#231; spec 27, R-15a, C-5).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Undo {
     /// Remove these added tasks, with their links, in this order.
-    Remove(Vec<Written>),
+    Remove(Vec<TaskGuard>),
     /// Put a task's fields back, and remove the link and the blocker the update added.
     Restore {
-        written: Box<Written>,
+        written: Box<TaskGuard>,
         before: TaskUpdate,
         unblock: Option<TaskId>,
         /// A blocker the update added as a new task.
-        remove: Option<Written>,
+        remove: Option<TaskGuard>,
     },
-    /// Open a finished task again.
-    Reopen(TaskId),
+    /// Open a finished task again: the task created at `created_at` and finished at
+    /// `finished_at`, not a later one with its id or one finished again since.
+    Reopen {
+        id: TaskId,
+        created_at: i64,
+        finished_at: Option<i64>,
+    },
 }
 
 /// Why ⌘Z did nothing.
@@ -354,7 +332,7 @@ pub async fn apply<S: TaskStore + Sync>(
             let open = store.open().await?;
             let written = added
                 .iter()
-                .filter_map(|id| open.iter().find(|t| t.id == *id).map(Written::of))
+                .filter_map(|id| open.iter().find(|t| t.id == *id).map(TaskGuard::of))
                 .collect();
             Ok(Applied {
                 ids,
@@ -428,9 +406,10 @@ pub async fn apply<S: TaskStore + Sync>(
             let written = open
                 .iter()
                 .find(|t| t.id == id)
-                .map(Written::of)
+                .map(TaskGuard::of)
                 .ok_or(TaskError::NotFound(id))?;
-            let remove = new_blocker.and_then(|b| open.iter().find(|t| t.id == b).map(Written::of));
+            let remove =
+                new_blocker.and_then(|b| open.iter().find(|t| t.id == b).map(TaskGuard::of));
             Ok(Applied {
                 ids: vec![id],
                 undo: Undo::Restore {
@@ -446,9 +425,14 @@ pub async fn apply<S: TaskStore + Sync>(
                 return Err(TaskError::NotFound(0));
             };
             store.finish(id, how, now_ms).await?;
+            let task = store.task(id).await?.ok_or(TaskError::NotFound(id))?;
             Ok(Applied {
                 ids: vec![id],
-                undo: Undo::Reopen(id),
+                undo: Undo::Reopen {
+                    id,
+                    created_at: task.created_at,
+                    finished_at: task.finished_at,
+                },
             })
         }
     }
@@ -457,46 +441,50 @@ pub async fn apply<S: TaskStore + Sync>(
 /// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
 /// since the command, nothing is changed and the answer is [`UndoError::EditedSince`].
 pub async fn undo<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
-    let open = store.open().await?;
-    match undo {
-        Undo::Remove(written) => {
-            if !written.iter().all(|w| w.unchanged_in(&open)) {
-                return Err(UndoError::EditedSince);
-            }
-            for w in &written {
-                store.remove(w.id).await?;
-            }
-        }
+    reverse(undo, store, false).await
+}
+
+/// As [`undo`], over an edit made since: "Edited since. Undo anyway?" answered yes on the
+/// Commands page (#231, AC-5). A task already gone is skipped.
+pub async fn undo_anyway<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
+    reverse(undo, store, true).await
+}
+
+/// One implementation for ⌘Z on the card and Undo on the Commands page: the undo becomes
+/// [`RevertStep`]s that the store checks and runs in one transaction, so a failure part way
+/// leaves nothing half undone and a task that reused an id or was finished since is never
+/// touched.
+async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Result<(), UndoError> {
+    let steps = match undo {
+        Undo::Remove(written) => written.into_iter().map(RevertStep::Remove).collect(),
         Undo::Restore {
             written,
             before,
             unblock,
             remove,
         } => {
-            let blocker_unchanged = remove.as_ref().is_none_or(|w| w.unchanged_in(&open));
-            if !written.unchanged_in(&open) || !blocker_unchanged {
-                return Err(UndoError::EditedSince);
-            }
-            store.update(written.id, before).await?;
-            if let Some(b) = unblock {
-                store.unblock(written.id, b).await?;
-            }
-            if let Some(w) = remove {
-                store.remove(w.id).await?;
-            }
+            let mut steps = vec![RevertStep::Restore {
+                task: *written,
+                before,
+                unblock,
+            }];
+            steps.extend(remove.map(RevertStep::Remove));
+            steps
         }
-        Undo::Reopen(id) => {
-            // Reopened since (it is open again), or removed (the store does not find it).
-            if open.iter().any(|t| t.id == id) {
-                return Err(UndoError::EditedSince);
-            }
-            store.reopen(id).await.map_err(|e| match e {
-                TaskError::NotFound(_) => UndoError::EditedSince,
-                other => UndoError::Store(other),
-            })?;
-        }
-    }
-    Ok(())
+        Undo::Reopen {
+            id,
+            created_at,
+            finished_at,
+        } => vec![RevertStep::Reopen {
+            id,
+            created_at,
+            finished_at,
+        }],
+    };
+    store.revert(steps, force).await.map_err(|e| match e {
+        TaskError::Changed(_) => UndoError::EditedSince,
+        other => UndoError::Store(other),
+    })
 }
 
 /// The task a command saves offline (R-22): the spoken words as its title, no date read from

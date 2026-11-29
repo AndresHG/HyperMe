@@ -14,9 +14,11 @@
 //! limit (spec 271, R-19, R-19a).
 
 mod chats;
+mod commands;
 mod usage;
 
 pub use chats::{ChatSettings, Thread, ThreadId, Turn, TurnId, TurnState};
+pub use commands::{CommandGroup, CommandOutcome, CommandRow, NewCommand};
 pub use hyperme_core::usage::UsageDay;
 pub use usage::DictationUsage;
 
@@ -281,6 +283,7 @@ impl SqliteHistory {
         .map_err(|e| error(format!("creating the index: {e}")))?;
         add_benchmark_columns(&db)?;
         chats::create(&db)?;
+        commands::create(&db)?;
         usage::create(&db)?;
         let mut store = SqliteHistory {
             dir: dir.to_owned(),
@@ -376,6 +379,7 @@ impl SqliteHistory {
     pub fn cleanup(&mut self) -> Result<(), Error> {
         let now = (self.now)();
         self.cleanup_chats(now)?;
+        self.cleanup_commands(now)?;
         if !self.settings.enabled {
             let expired = self.ids(
                 "SELECT id FROM dictations WHERE state = 'done'

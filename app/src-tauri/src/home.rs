@@ -35,6 +35,10 @@ pub fn sections(dictionary_present: bool, preview: bool) -> Vec<Section> {
         list.push(("chat", "Chat", "home.html"));
     }
     list.push(("history", "History", "home.html"));
+    // #231: Commands after History, with the 0.2 preview (spec 271, CH-4).
+    if preview {
+        list.push(("commands", "Commands", "home.html"));
+    }
     if dictionary_present {
         list.push(("dictionary", "Dictionary", "home-dictionary.html"));
     }
@@ -1132,11 +1136,12 @@ mod tests {
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
                 ("history", "⌘3"),
-                ("dictionary", "⌘4"),
-                ("insights", "⌘5")
+                ("commands", "⌘4"),
+                ("dictionary", "⌘5"),
+                ("insights", "⌘6")
             ]
         );
-        assert_eq!(ids(sections(false, true))[3], ("insights", "⌘4"));
+        assert_eq!(ids(sections(false, true))[4], ("insights", "⌘5"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }

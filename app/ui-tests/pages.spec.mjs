@@ -428,6 +428,79 @@ test('home-chat', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
+// The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with
+// what was said, what Hyper did and the outcome, an edit with no Undo; AC-2 the filter; AC-5
+// Edited since. Undo anyway?; AC-6 Open for an outside action; AC-7 the details sheet; AC-8 the
+// History-is-off line.
+test('home-commands', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const row = (id, minutes, said, label, field, cls, outcome, extra = {}) => ({
+      id, started_ms: now - minutes * 60000, history_id: null, said, tool: 'add_tasks', label, field,
+      class: cls, outcome, link: null, can_undo: cls === 'local' && outcome === 'done', fields: null, steps: [], ...extra,
+    });
+    const rows = [
+      row(4, 5, 'remind me to call the dentist tomorrow at 10', 'Task', 'Call the dentist · Fri 10:00', 'local', 'done', {
+        fields: '{"tasks":[{"title":"Call the dentist","due":"tomorrow at 10"}]}',
+        steps: ['Read as a task (keywords)', 'Added "Call the dentist", due Friday 27 at 10:00'],
+        history_id: 7,
+      }),
+      row(3, 30, 'open an issue for the login bug', 'GitHub issue', 'hyperme#312', 'outside', 'confirmed', { link: 'https://github.com/x/hyperme/issues/312' }),
+      row(2, 60, 'make this shorter', 'Edit', 'Make this shorter', 'edit', 'done'),
+      row(1, 26 * 60, 'add buy milk', 'Task', 'Buy milk', 'local', 'took_too_long'),
+    ];
+    let undos = 0;
+    window.__mockOverrides = {
+      home_info: { history: false, dictionary: true },
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
+        { id: 'commands', title: 'Commands', page: 'home.html', shortcut: '⌘3' },
+      ],
+      commands_page: ({ filter }) => rows.filter((r) => filter === 'done' ? ['done', 'confirmed'].includes(r.outcome)
+        : filter === 'needs_look' ? ['failed', 'took_too_long', 'dropped'].includes(r.outcome) : true),
+      command_undo: () => (undos++ === 0 ? 'edited_since' : 'undone'),
+      command_delete: null,
+      history_trace: { bars: [{ stage: 'router', start_ms: 0, duration_ms: 1 }, { stage: 'fields', start_ms: 1, duration_ms: 420 }], speech: '', cleanup: '', outcome: 'acted' },
+    };
+  });
+  await open(page, 'home.html#commands');
+  const rows = page.locator('#commands .row');
+  await expect(page.locator('#commands h2').first()).toHaveText(/Today/);
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText('remind me to call the dentist');
+  await expect(rows.nth(0)).toContainText('Task · Call the dentist');
+  await expect(rows.nth(0).locator('.tag')).toHaveText('Done');
+  await expect(rows.nth(2)).toContainText('Edit · Make this shorter');
+  await expect(rows.nth(2).getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await expect(rows.nth(3).locator('.tag')).toHaveText('Took too long');
+  await expect(page.locator('#commands-history-off')).toBeVisible();
+  await expect(page).toHaveScreenshot('home-commands.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // AC-6: an outside action opens its link.
+  await rows.nth(1).getByRole('button', { name: 'Open' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://github.com/x/hyperme/issues/312']);
+  // AC-5: Edited since. Undo anyway?
+  await rows.nth(0).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(rows.nth(0)).toContainText('Edited since. Undo anyway?');
+  await rows.nth(0).getByRole('button', { name: 'Undo anyway' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_undo').map((c) => c.args.anyway))).toEqual([false, true]);
+  // AC-2: Needs a look.
+  await page.getByRole('radio', { name: 'Needs a look' }).check({ force: true });
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('radio', { name: 'All' }).check({ force: true });
+  await expect(rows).toHaveCount(4);
+  // AC-7: the details sheet, steps in plain words, the raw call behind Show details, the timing.
+  await rows.nth(0).click();
+  const sheet = page.locator('#command-details');
+  await expect(sheet).toContainText('Title: Call the dentist');
+  await expect(sheet).toContainText('Added "Call the dentist", due Friday 27 at 10:00');
+  await expect(sheet.locator('.raw')).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Show details' }).click();
+  await expect(sheet.locator('.raw')).toContainText('add_tasks');
+  await expect(sheet.locator('.bar')).toHaveCount(2);
+});
+
 // Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its
 // buttons show them; once the user types, or when keys cannot be held, it says to click.
 test('pill-card-keys', async ({ page }) => {

@@ -566,3 +566,127 @@ async fn an_unsaid_date_is_not_saved() {
     let saved = task(&store, applied.ids[0]).await;
     assert_eq!((saved.day, saved.due), (None, None));
 }
+
+/// Commands page (#231) AC-3 to AC-5: the undo of a command survives being kept (JSON, until
+/// midnight); a chain's undo removes all three tasks in one step; when a task was edited since,
+/// undo refuses with EditedSince, and undo anyway applies it.
+#[tokio::test]
+async fn a_kept_undo_reverses_a_chain_and_undo_anyway_overrides_an_edit() {
+    let store = MemoryTaskStore::default();
+    let chain = plan(
+        &store,
+        "first book the room, then send the invite, then prepare the slides",
+        "add_tasks",
+        json!({"chain": true, "tasks": [
+            {"title": "Book the room"}, {"title": "Send the invite"}, {"title": "Prepare the slides"}
+        ]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, chain).await;
+    let kept = serde_json::to_string(&applied.undo).unwrap();
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    task_actions::undo(back, &store).await.unwrap();
+    assert!(titles(&store).await.is_empty(), "all three in one step");
+
+    let one = plan(
+        &store,
+        "remind me to call the dentist",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, one).await;
+    let kept = serde_json::to_string(&applied.undo).unwrap();
+    store
+        .update(
+            applied.ids[0],
+            TaskUpdate {
+                title: Some("Call the dentist about Friday".to_owned()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    assert_eq!(
+        task_actions::undo(back, &store).await,
+        Err(UndoError::EditedSince)
+    );
+    assert_eq!(titles(&store).await.len(), 1, "nothing changed");
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    task_actions::undo_anyway(back, &store).await.unwrap();
+    assert!(titles(&store).await.is_empty());
+}
+
+/// Commands page (#231) AC-5, review of PR 358: "Undo anyway" never touches a task that reused
+/// the id of the one the command added, nor a task finished since; a reopen is skipped when
+/// the task was reopened and finished again since.
+#[tokio::test]
+async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
+    let store = MemoryTaskStore::default();
+    let one = plan(
+        &store,
+        "remind me to call the dentist",
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, one).await;
+    let kept = serde_json::to_string(&applied.undo).unwrap();
+    // The task is deleted and a new one takes its id.
+    store.remove(applied.ids[0]).await.unwrap();
+    let other = add(&store, "Pay the rent").await;
+    assert_eq!(other, applied.ids[0], "the id was reused");
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    assert_eq!(
+        task_actions::undo(back, &store).await,
+        Err(UndoError::EditedSince)
+    );
+    let back: task_actions::Undo = serde_json::from_str(&kept).unwrap();
+    task_actions::undo_anyway(back, &store).await.unwrap();
+    assert_eq!(titles(&store).await, ["Pay the rent"]);
+
+    // Finished since: undo anyway leaves the finished task alone.
+    store.remove(other).await.unwrap();
+    let two = plan(
+        &store,
+        "remind me to water the plants",
+        "add_tasks",
+        json!({"tasks": [{"title": "Water the plants"}]}),
+    )
+    .await
+    .unwrap();
+    let applied = apply(&store, two).await;
+    let id = applied.ids[0];
+    store.finish(id, Finish::Done, NOW_MS + 1).await.unwrap();
+    task_actions::undo_anyway(applied.undo, &store)
+        .await
+        .unwrap();
+    assert_eq!(task(&store, id).await.status, Status::Done);
+
+    // Reopened and finished again since: the old reopen is skipped.
+    store.reopen(id).await.unwrap();
+    let finish = task_actions::apply(
+        Plan {
+            change: Change::Finish {
+                task: Pick::Task(id),
+                how: Finish::Dropped,
+            },
+            questions: vec![],
+        },
+        &store,
+        NOW_MS + 2,
+        TODAY,
+    )
+    .await
+    .unwrap();
+    store.reopen(id).await.unwrap();
+    store.finish(id, Finish::Done, NOW_MS + 3).await.unwrap();
+    task_actions::undo_anyway(finish.undo, &store)
+        .await
+        .unwrap();
+    assert_eq!(task(&store, id).await.status, Status::Done, "not reopened");
+}

@@ -441,7 +441,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 .await
                 .ok()
                 .and_then(|open| open.into_iter().find(|t| t.id == id))
-                .map(|task| task_actions::Written::of(&task))
+                .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
                 .into_iter()
                 .collect();
             Some((

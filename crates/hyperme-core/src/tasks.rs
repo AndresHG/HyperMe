@@ -42,7 +42,7 @@ pub enum Source {
 }
 
 /// A hard deadline: a local date, and optionally a local time (T-7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Due {
     pub date: Date,
     pub time: Option<Time>,
@@ -428,7 +428,7 @@ pub struct NewTask {
 }
 
 /// The fields to change; `None` leaves a field as it is, `Some(None)` clears it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskUpdate {
     pub title: Option<String>,
     pub notes: Option<Option<String>>,
@@ -452,6 +452,9 @@ pub enum TaskError {
     Cycle(Vec<TaskId>),
     /// The store itself failed.
     Store(Error),
+    /// A task an undo would change was edited, finished, removed or replaced since
+    /// ([`RevertStep::check`]); nothing was changed.
+    Changed(TaskId),
 }
 
 impl fmt::Display for TaskError {
@@ -463,6 +466,7 @@ impl fmt::Display for TaskError {
                 write!(f, "the link would make a loop: {}", ids.join(" ← "))
             }
             TaskError::Store(e) => write!(f, "{e}"),
+            TaskError::Changed(id) => write!(f, "task {id} changed since"),
         }
     }
 }
@@ -477,6 +481,108 @@ impl From<Error> for TaskError {
 
 /// The task list on disk (SQLite in `hyperme-platform`, slice 2). Async methods return
 /// `impl Future + Send`, as in [`crate::traits`]; implementations may write `async fn`.
+/// A task as a command left it, to tell whether it was edited since (specs/27-voice-commands,
+/// R-15) and, by `created_at`, from a later task that reused its id (#231).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TaskGuard {
+    pub id: TaskId,
+    pub created_at: i64,
+    title: String,
+    notes: Option<String>,
+    day: Option<Date>,
+    due: Option<Due>,
+    blocked_by: Vec<TaskId>,
+}
+
+impl TaskGuard {
+    pub fn of(task: &Task) -> TaskGuard {
+        let mut blocked_by = task.blocked_by.clone();
+        blocked_by.sort_unstable();
+        TaskGuard {
+            id: task.id,
+            created_at: task.created_at,
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            day: task.day,
+            due: task.due,
+            blocked_by,
+        }
+    }
+
+    /// The same task (not a later one with its id), still open.
+    fn same_and_open(&self, task: &Task) -> bool {
+        task.id == self.id && task.created_at == self.created_at && task.status == Status::Open
+    }
+
+    /// The same task, open and as it was written.
+    fn unchanged(&self, task: &Task) -> bool {
+        task.status == Status::Open && TaskGuard::of(task) == *self
+    }
+}
+
+/// One step of an undo, run by [`TaskStore::revert`] (specs/27-voice-commands, R-15; #231).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevertStep {
+    /// Remove a task the command added, with its links.
+    Remove(TaskGuard),
+    /// Put a changed task's fields back, and remove the link the command added.
+    Restore {
+        task: TaskGuard,
+        before: TaskUpdate,
+        unblock: Option<TaskId>,
+    },
+    /// Open again a task the command finished.
+    Reopen {
+        id: TaskId,
+        created_at: i64,
+        finished_at: Option<i64>,
+    },
+}
+
+impl RevertStep {
+    pub fn id(&self) -> TaskId {
+        match self {
+            RevertStep::Remove(g) | RevertStep::Restore { task: g, .. } => g.id,
+            RevertStep::Reopen { id, .. } => *id,
+        }
+    }
+
+    /// The rule every store applies to a step, against the task with that id as the
+    /// transaction found it (with its blockers): `Ok(true)` runs the step, `Ok(false)` skips it,
+    /// `Err(Changed)` stops the whole undo. Without `force`, the task must be as the command
+    /// left it. With `force` ("Undo anyway?"), edits are overwritten, but a task that is gone,
+    /// was replaced by a later task with its id, or was finished since (or, for a reopen,
+    /// reopened since) is skipped: an undo never removes or changes a finished task.
+    pub fn check(&self, current: Option<&Task>, force: bool) -> Result<bool, TaskError> {
+        let ok = match self {
+            RevertStep::Remove(g) | RevertStep::Restore { task: g, .. } => {
+                current.is_some_and(|t| {
+                    if force {
+                        g.same_and_open(t)
+                    } else {
+                        g.unchanged(t)
+                    }
+                })
+            }
+            RevertStep::Reopen {
+                id,
+                created_at,
+                finished_at,
+            } => current.is_some_and(|t| {
+                t.id == *id
+                    && t.created_at == *created_at
+                    && t.status != Status::Open
+                    && t.finished_at == *finished_at
+            }),
+        };
+        match (ok, force) {
+            (true, _) => Ok(true),
+            (false, true) => Ok(false),
+            (false, false) => Err(TaskError::Changed(self.id())),
+        }
+    }
+}
+
 pub trait TaskStore {
     /// Adds a task, with its blockers. A blocker that does not exist is `NotFound`.
     fn add(&self, task: NewTask) -> impl Future<Output = Result<TaskId, TaskError>> + Send;
@@ -532,6 +638,15 @@ pub trait TaskStore {
         &self,
         blocked: TaskId,
         blocker: TaskId,
+    ) -> impl Future<Output = Result<(), TaskError>> + Send;
+
+    /// Runs an undo in one transaction (specs/27-voice-commands, R-15; #231): every step is
+    /// checked with [`RevertStep::check`] against the tasks as the transaction found them, then
+    /// the steps that pass run in order. A failed check or write changes nothing.
+    fn revert(
+        &self,
+        steps: Vec<RevertStep>,
+        force: bool,
     ) -> impl Future<Output = Result<(), TaskError>> + Send;
 
     /// Applies [`roll_over`] for the day start of `today` and returns the ids rolled.

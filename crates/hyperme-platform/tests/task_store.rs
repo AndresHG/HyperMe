@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::tasks::{
-    DayRules, Due, Finish, Group, NewTask, Source, Status, TaskError, TaskId, TaskStore,
-    TaskUpdate, order_today,
+    DayRules, Due, Finish, Group, NewTask, RevertStep, Source, Status, TaskError, TaskGuard,
+    TaskId, TaskStore, TaskUpdate, order_today,
 };
 use hyperme_platform::task_store::{DayCounter, DayLog, SqliteTaskStore};
 use time::{Date, Month, Time};
@@ -634,4 +634,96 @@ async fn one_task_is_read_open_or_finished() {
     assert_eq!(done.status, Status::Done);
     assert_eq!(done.finished_at, Some(42));
     assert_eq!(store.task(999).await.unwrap(), None);
+}
+
+// --- Undo in one transaction (#231, review of PR 358) ------------------------------------------
+
+fn path_of(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("task_store")
+        .join(name)
+        .join("hyperme.sqlite3")
+}
+
+async fn guards(store: &SqliteTaskStore, ids: &[TaskId]) -> Vec<RevertStep> {
+    let open = store.open().await.unwrap();
+    ids.iter()
+        .map(|id| RevertStep::Remove(TaskGuard::of(open.iter().find(|t| t.id == *id).unwrap())))
+        .collect()
+}
+
+/// Commands page AC-5: an undo that fails part way changes nothing, and can be retried.
+#[tokio::test]
+async fn an_undo_that_fails_part_way_changes_nothing() {
+    let store = open("revert_atomic");
+    let a = store.add(new("Book the room")).await.unwrap();
+    let b = store
+        .add(NewTask {
+            blocked_by: vec![a],
+            ..new("Send the invite")
+        })
+        .await
+        .unwrap();
+    let c = store
+        .add(NewTask {
+            blocked_by: vec![b],
+            ..new("Prepare the slides")
+        })
+        .await
+        .unwrap();
+    let steps = guards(&store, &[c, b, a]).await;
+    // A second connection makes deleting the middle task fail, as a disk error would.
+    let other = rusqlite::Connection::open(path_of("revert_atomic")).unwrap();
+    other
+        .execute_batch(&format!(
+            "CREATE TRIGGER fail_once BEFORE DELETE ON task WHEN old.id = {b}
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+        ))
+        .unwrap();
+    assert!(store.revert(steps.clone(), false).await.is_err());
+    assert_eq!(store.open().await.unwrap().len(), 3, "nothing half undone");
+    other.execute_batch("DROP TRIGGER fail_once").unwrap();
+    store.revert(steps, false).await.unwrap();
+    assert!(
+        store.open().await.unwrap().is_empty(),
+        "the retry undoes all of it"
+    );
+}
+
+/// Review of PR 358: SQLite reuses the highest id after a delete; "Undo anyway" skips the
+/// later task, and never removes a task finished since.
+#[tokio::test]
+async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
+    let store = open("revert_guard");
+    let first = store
+        .add(NewTask {
+            created_at: 1,
+            ..new("Call the dentist")
+        })
+        .await
+        .unwrap();
+    let steps = guards(&store, &[first]).await;
+    store.remove(first).await.unwrap();
+    let later = store
+        .add(NewTask {
+            created_at: 2,
+            ..new("Pay the rent")
+        })
+        .await
+        .unwrap();
+    assert_eq!(later, first, "the id was reused");
+    assert_eq!(
+        store.revert(steps.clone(), false).await,
+        Err(TaskError::Changed(first))
+    );
+    store.revert(steps, true).await.unwrap();
+    assert_eq!(store.open().await.unwrap().len(), 1, "the later task stays");
+
+    let steps = guards(&store, &[later]).await;
+    store.finish(later, Finish::Done, 5).await.unwrap();
+    store.revert(steps, true).await.unwrap();
+    assert_eq!(
+        store.task(later).await.unwrap().unwrap().status,
+        Status::Done
+    );
 }

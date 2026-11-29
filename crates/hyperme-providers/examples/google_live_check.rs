@@ -635,6 +635,13 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
     async fn unblock(&self, _: i64, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }
+    async fn revert(
+        &self,
+        _: Vec<hyperme_core::tasks::RevertStep>,
+        _: bool,
+    ) -> Result<(), hyperme_core::tasks::TaskError> {
+        Ok(())
+    }
     async fn roll_over(&self, _: time::Date) -> Result<Vec<i64>, hyperme_core::tasks::TaskError> {
         Ok(Vec::new())
     }

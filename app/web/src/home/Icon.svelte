@@ -6,6 +6,7 @@
 <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width={stroke}>
   {#if name === 'home'}<path d="M2.5 7 8 2.5 13.5 7v6.5h-11z" />
   {:else if name === 'chat'}<path d="M2.5 3.5h11v7.5H7l-3 2.5v-2.5H2.5z" />
+  {:else if name === 'commands'}<path d="M3 4.5 6 8l-3 3.5M8 12h5" />
   {:else if name === 'history'}<circle cx="8" cy="8" r="6" /><path d="M8 4.8V8l2.2 1.6" />
   {:else if name === 'dictionary'}<path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 1 3 12z" /><path
       d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"

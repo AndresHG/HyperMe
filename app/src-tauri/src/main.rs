@@ -11,6 +11,8 @@ mod bindings;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
+mod command_page;
+#[cfg(target_os = "macos")]
 mod connectors;
 #[cfg(target_os = "macos")]
 mod diagnostics;
