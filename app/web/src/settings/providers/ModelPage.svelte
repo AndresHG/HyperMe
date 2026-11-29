@@ -6,6 +6,7 @@
   import { commands, type ProviderHint, type ProviderView, type Role } from '../../lib/ipc';
   import StateMark from '../StateMark.svelte';
   import { mark, testing, useSettings, type Mark } from '../state.svelte';
+  import CommandTools from './CommandTools.svelte';
   import Fallback from './Fallback.svelte';
   import LocalServer from './LocalServer.svelte';
 
@@ -320,6 +321,7 @@
     {#if role === 'commands'}
       <!-- Spec 27, R-21: commands use the language model's fallback; none of their own. -->
       <p class="foot">If this model fails, the language model's fallback answers.</p>
+      <CommandTools {on} />
     {:else}
       <Fallback {r} />
     {/if}

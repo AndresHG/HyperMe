@@ -247,7 +247,10 @@ async fn work_out(
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    let registry = ToolRegistry::built_in().with_tickets(&connectors, &config.connectors);
+    // R-27: the tools switched off in Settings are never offered.
+    let registry = ToolRegistry::built_in()
+        .with_tickets(&connectors, &config.connectors)
+        .without(&config.commands.off);
     let table = KeywordTable::new(&config.commands.keywords);
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));

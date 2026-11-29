@@ -155,6 +155,8 @@ struct ModelView {
 #[derive(Debug, Serialize, specta::Type)]
 struct ConfigView {
     hotkey: String,
+    /// The optional command key, as the config writes it; `None` when unset (spec 27, R-26).
+    command_hotkey: Option<String>,
     min_hold_ms: u64,
     max_length_s: u64,
     short_dictation_words: u32,
@@ -213,6 +215,7 @@ fn hotkey_text(hotkey: &Hotkey) -> String {
 fn config_view(config: &Config) -> ConfigView {
     ConfigView {
         hotkey: hotkey_text(&config.dictation.hotkey),
+        command_hotkey: config.dictation.command_hotkey.as_ref().map(hotkey_text),
         min_hold_ms: config.dictation.min_hold_ms,
         max_length_s: config.dictation.max_length_s,
         short_dictation_words: config.dictation.short_dictation_words,
@@ -395,6 +398,10 @@ pub fn settings_set(
     key: String,
     value: Value,
 ) -> Result<(), String> {
+    // The command key is optional: an empty value turns it off (spec 27, R-26).
+    if section == "dictation" && key == "command_hotkey" && value.as_str() == Some("") {
+        return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
+    }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
     // A change to a model row reaches the next dictation or command (AC-12).
@@ -911,6 +918,70 @@ pub async fn key_test(
             .map_err(|e| e.message)?;
     }
     Ok(start.elapsed().as_millis() as u64)
+}
+
+/// One tool voice commands can use, for Settings (spec 27, R-27).
+#[derive(Debug, Serialize, PartialEq, specta::Type)]
+pub struct CommandToolView {
+    name: String,
+    /// One line on what it does.
+    description: String,
+    /// `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`.
+    class: &'static str,
+    on: bool,
+}
+
+/// The tools voice commands can use, with each one's class and switch (R-27): the built-in ones,
+/// and a ticket tool while a tracker is connected. `just_dictation` is always on and not listed.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
+    use hyperme_core::commands::tools::{SWITCHABLE, ToolClass, ToolRegistry};
+    let config = load(&app)?;
+    let connectors = crate::tasks::connector_registry(&app)?;
+    let registry = ToolRegistry::built_in().with_tickets(&connectors, &config.connectors);
+    Ok(registry
+        .tools()
+        .iter()
+        .filter(|tool| SWITCHABLE.contains(&tool.name.as_str()))
+        .map(|tool| CommandToolView {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            class: match tool.class {
+                ToolClass::Local => "local",
+                ToolClass::Outside => "outside",
+                ToolClass::Read => "read",
+            },
+            on: !config.commands.off.contains(&tool.name),
+        })
+        .collect())
+}
+
+/// Turns a tool voice commands can use on or off (R-27), in `commands.off`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_tool_set(app: AppHandle, name: String, on: bool) -> Result<(), String> {
+    let config = load(&app)?;
+    let mut off: Vec<String> = config
+        .commands
+        .off
+        .iter()
+        .filter(|n| **n != name)
+        .cloned()
+        .collect();
+    if !on {
+        off.push(name);
+    }
+    let list = format!(
+        "[{}]",
+        off.iter()
+            .map(|n| format!("{n:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    rewrite_config(&app, |text| {
+        config::set_value(text, "commands", "off", &list)
+    })
 }
 
 /// Opens a System Settings page or the config file.

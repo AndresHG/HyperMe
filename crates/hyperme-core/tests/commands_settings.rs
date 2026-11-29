@@ -194,4 +194,55 @@ prices_checked = "2026-11-29"
     );
     let by_hand = choose_provider(&text, Role::Commands, "openai", "gpt-unlisted-1").unwrap();
     assert_eq!(parse(&by_hand).commands.model, "gpt-unlisted-1");
+/// R-26 (5b): the optional command key is set and turned off again; turning it off comments the
+/// line out, and a file without it stays as it is.
+#[test]
+fn the_command_key_is_set_and_cleared() {
+    use hyperme_core::config::{Hotkey, clear_value, set_value};
+    let set = set_value(
+        DEFAULT_CONFIG,
+        "dictation",
+        "command_hotkey",
+        "\"right_option\"",
+    )
+    .unwrap();
+    assert_eq!(
+        parse(&set).dictation.command_hotkey,
+        Some(Hotkey::RightOption)
+    );
+    let cleared = clear_value(&set, "dictation", "command_hotkey").unwrap();
+    assert_eq!(parse(&cleared).dictation.command_hotkey, None);
+    assert_eq!(
+        clear_value(DEFAULT_CONFIG, "dictation", "command_hotkey").unwrap(),
+        DEFAULT_CONFIG
+    );
+}
+
+/// R-27 (5b): built-in tools can be switched off, never `just_dictation`; a switched-off tool
+/// leaves the registry commands use.
+#[test]
+fn tools_are_switched_off_but_never_just_dictation() {
+    use hyperme_core::commands::tools::ToolRegistry;
+    use hyperme_core::config::set_value;
+    let off = set_value(
+        DEFAULT_CONFIG,
+        "commands",
+        "off",
+        "[\"update_task\", \"today\"]",
+    )
+    .unwrap();
+    let config = parse(&off);
+    assert_eq!(config.commands.off, ["update_task", "today"]);
+    let registry = ToolRegistry::built_in().without(&config.commands.off);
+    assert!(registry.get("update_task").is_none());
+    assert!(registry.get("today").is_none());
+    assert!(registry.get("add_tasks").is_some());
+    assert!(registry.get("just_dictation").is_some());
+
+    for bad in ["just_dictation", "delete_everything"] {
+        let error = set_value(DEFAULT_CONFIG, "commands", "off", &format!("[\"{bad}\"]"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("commands.off"), "{bad}: {error}");
+    }
 }

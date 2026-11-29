@@ -57,6 +57,8 @@ struct Shared {
     show_while_idle: bool,
     /// Hotkey listening must live as long as the app.
     _hotkey: Option<HotkeyListener>,
+    /// The optional command key's listener (spec 27, R-26), with the 0.2 preview on.
+    _command_hotkey: Option<HotkeyListener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
     /// The timing log, whose provider and model names follow a switch.
@@ -226,6 +228,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         menu,
         show_while_idle: self::config(app).map_or(true, |config| config.dictation.show_while_idle),
         _hotkey: None,
+        _command_hotkey: None,
         providers: None,
         timing,
         timing_on,
@@ -352,6 +355,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let (mic_tx, mic_rx) = mpsc::channel(1024);
     let hotkey =
         HotkeyListener::start(&config.dictation.hotkey, events.clone()).map_err(|e| e.message)?;
+    let command_hotkey = command_key_listener(&config, &events);
     let (microphones, mute) = {
         let shared = lock(app);
         (shared.microphones.clone(), shared.mute.clone())
@@ -416,9 +420,41 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let mut shared = lock(app);
     shared.events = Some(events);
     shared._hotkey = Some(hotkey);
+    shared._command_hotkey = command_hotkey;
     shared.providers = Some(switch);
     shared.dictionary = Some(dictionary_updates);
     Ok(())
+}
+
+/// The optional command key (spec 27, R-26): only with the 0.2 preview on and a key set. Its
+/// key-down starts a dictation routed as a command without the name; its key-up ends it like the
+/// dictation key's. A key that cannot be listened to leaves dictation working without it.
+fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option<HotkeyListener> {
+    let key = config.dictation.command_hotkey.as_ref()?;
+    if !hyperme_core::preview::v0_2(config) {
+        return None;
+    }
+    let (tx, mut rx) = mpsc::channel(64);
+    let listener = match HotkeyListener::start(key, tx) {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::warn!("command key not listened to: {}", error.message);
+            return None;
+        }
+    };
+    let events = events.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            let event = match event {
+                Event::KeyDown => Event::CommandKeyDown,
+                other => other,
+            };
+            if events.send(event).await.is_err() {
+                return;
+            }
+        }
+    });
+    Some(listener)
 }
 
 /// For `scripts/measure-pill.sh` (`HYPERME_PERF_TAPS=n`): `n` taps of the hotkey, sent where

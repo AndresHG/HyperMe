@@ -210,6 +210,19 @@ impl Config {
         }
         named("commands.reasoning_effort", &m.reasoning_effort)?;
         range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
+        // R-27: only a built-in tool can be switched off here, and never `just_dictation`, which
+        // keeps every command one step from plain text (R-8a, R-23).
+        for name in &m.off {
+            if !crate::commands::tools::SWITCHABLE.contains(&name.as_str()) {
+                invalid(
+                    "commands.off",
+                    format!(
+                        "has {name:?}: the tools that can be turned off are {}",
+                        crate::commands::tools::SWITCHABLE.join(", ")
+                    ),
+                )?;
+            }
+        }
         let a = &self.answers;
         let fields = self.role_provider(Role::Cleanup, "answers.provider", &a.provider, path)?;
         named("answers.model", &a.model)?;
