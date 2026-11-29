@@ -176,6 +176,8 @@ pub fn add_account(
         label,
         enabled: true,
         features: features.to_vec(),
+        default_repo: None,
+        repos: Vec::new(),
     };
     let id = entry.id();
     connectors.accounts.push(entry);

@@ -37,6 +37,18 @@ optional_scopes = { private = ["repo"] }
 optional_labels = { private = "Private repositories too: GitHub then lets HyperMe reach every private repository your account can see, not only chosen ones" }
 off_by_default = ["private"]
 
+# "Hyper, create a ticket for this in GitHub" (spec 27 slice 7): the built-in create_ticket
+# command calls issue_write with method "create", the repository from Settings (or said aloud)
+# as owner and repo, and nobody assigned (D-4). The card shows these before ↵.
+[[actions]]
+tool = "issue_write"
+server = "issues"
+ticket = true
+title = "New issue"
+enter = "Create issue"
+fixed = { method = "create" }
+fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
+
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask".
 [tools]
 read = ["issue_read", "list_issues", "search_issues", "get_label", "list_issue_types",

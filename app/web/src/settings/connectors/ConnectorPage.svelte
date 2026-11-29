@@ -8,6 +8,22 @@
   const s = useSettings();
   const connector = $derived(page.id.split(':')[0] ?? page.id);
   let token = $state('');
+  // svelte-ignore state_referenced_locally
+  let defaultRepo = $state(page.default_repo);
+  // svelte-ignore state_referenced_locally
+  let otherRepos = $state(page.repos.join(', '));
+  let repoState = $state('');
+
+  async function saveRepos() {
+    try {
+      const others = otherRepos.split(',').map((r) => r.trim()).filter(Boolean);
+      await commands.connectorsSetRepos(page.id, defaultRepo, others);
+      repoState = 'Saved';
+      await refresh();
+    } catch (e) {
+      repoState = String(e);
+    }
+  }
   const reviewed = s.reviewed;
   let checking = $state<string | null>(null);
 
@@ -83,6 +99,16 @@
   <div class="row" class:hidden={!(page.account && page.oauth)} data-words="sign in again disconnect account">
     <div class="what">Account<small>Disconnect removes access and deletes what HyperMe cached from this account.</small></div>
     <span style="white-space:nowrap"><button onclick={onsignin}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
+  </div>
+  <div class:hidden={!(page.account && page.tickets)}>
+    <div class="row" data-words="ticket issue default repository">
+      <div class="what">Tickets go to<small>“Hyper, create a ticket for this” uses this repository, as owner/name.</small></div>
+      <input type="text" placeholder="owner/name" autocomplete="off" bind:value={defaultRepo} onchange={saveRepos} />
+    </div>
+    <div class="row" data-words="ticket issue other repositories">
+      <div class="what">Other repositories<small>Say one by name: “…in mobile app”. Separate with commas. {repoState}</small></div>
+      <input type="text" placeholder="owner/other, team/mobile-app" autocomplete="off" bind:value={otherRepos} onchange={saveRepos} />
+    </div>
   </div>
   <div>
     {#each page.approvals as line, i (i)}

@@ -279,6 +279,24 @@ impl ToolRegistry {
         self
     }
 
+    /// Adds a built-in outside tool, such as `create_ticket`, whose arguments HyperMe turns into
+    /// a connector call itself (spec 27 slice 7). Its schema is a constant, so it compiles.
+    pub(crate) fn with_built_in_outside(
+        mut self,
+        name: &str,
+        description: &str,
+        schema: Value,
+    ) -> ToolRegistry {
+        self.tools.extend(Tool::new(
+            name.to_owned(),
+            description.to_owned(),
+            schema,
+            ToolClass::Outside,
+            ToolSource::BuiltIn,
+        ));
+        self
+    }
+
     pub fn tools(&self) -> &[Tool] {
         &self.tools
     }

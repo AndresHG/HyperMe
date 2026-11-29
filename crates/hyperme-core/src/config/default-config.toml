@@ -215,3 +215,9 @@ deadline_ms = 6000
 # url = "https://wiki.example.com/mcp"
 # auth = "bearer"            # or "oauth" (with auth_url, token_url, scopes) or "none"
 # tools = { read = ["search_*", "get_*"], off = ["delete_*"] }
+#
+# Settings → Connectors adds an account entry when you sign in. A GitHub account's entry may
+# name where "Hyper, create a ticket" goes, and other repositories you pick by saying their name:
+#
+# default_repo = "owner/name"
+# repos = ["owner/other", "team/mobile-app"]
