@@ -210,6 +210,16 @@ fn main() {
                 // bring it to the front explicitly, as the app no longer activates itself (#130).
                 tauri::RunEvent::Ready => walkthrough::bring_to_front(_app),
                 tauri::RunEvent::Exit => runtime::flush_exports(),
+                // `hyperme://` links from outside the app: a notification, a browser, `open`
+                // (#140). The bundle's Info.plist registers the scheme (scripts/bundle-macos.sh);
+                // macOS hands the links over at launch and while running.
+                tauri::RunEvent::Opened { urls } => {
+                    for url in urls {
+                        if let Err(e) = connectors::open_link(_app, url.as_str()) {
+                            tracing::warn!("{e}");
+                        }
+                    }
+                }
                 _ => {}
             }
         });

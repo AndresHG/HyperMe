@@ -70,6 +70,13 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>org.hyperme.HyperMe</string>
+      <key>CFBundleURLSchemes</key><array><string>hyperme</string></array>
+    </dict>
+  </array>
   <key>HyperMeGitCommit</key><string>$commit</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <!-- A menu-bar app: no Dock icon (spec R-22). -->

@@ -670,12 +670,35 @@ pub fn connectors_open_url(app: AppHandle, connector: String, which: String) -> 
         .map_err(|e| e.to_string())
 }
 
-/// Opens a `hyperme://settings/...` link, such as an expired account's alert or a Setup check
-/// row (UX rule 5, R-6). Anything else is refused.
+/// Where a `hyperme://` link goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A Home target such as `today` (`hyperme://home/today`, the nudge cards' link).
+    Home(String),
+    /// A Settings section and row, as a hash (`hyperme://settings/connectors/google:work`).
+    Settings(String),
+}
+
+/// Reads a `hyperme://settings/...` or `hyperme://home/<target>` link; anything else is `None`.
+pub fn link_target(url: &str) -> Option<LinkTarget> {
+    let url = url.strip_suffix('/').unwrap_or(url);
+    if let Some(target) = url.strip_prefix("hyperme://home/") {
+        let ok = !target.is_empty()
+            && target
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        return ok.then(|| LinkTarget::Home(target.to_owned()));
+    }
+    cs::parse_link(url).map(|link| LinkTarget::Settings(link.hash()))
+}
+
+/// Opens a `hyperme://` link: an expired account's alert, a Setup check row (UX rule 5, R-6),
+/// or a link from outside the app through the URL scheme (#140). Anything else is refused.
 pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
-    let link =
-        cs::parse_link(url).ok_or_else(|| format!("{url} is not a HyperMe settings link"))?;
-    crate::settings::open(app, &link.hash());
+    match link_target(url).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
+        LinkTarget::Home(target) => crate::home::open(app, &target),
+        LinkTarget::Settings(hash) => crate::settings::open(app, &hash),
+    }
     Ok(())
 }
 
@@ -688,6 +711,41 @@ pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #140: a link from outside the app (a notification, a browser, `open hyperme://...`)
+    /// goes to the same place as inside it: settings links to their Settings row, home links to
+    /// their Home target.
+    #[test]
+    fn outside_links_go_to_settings_or_home() {
+        assert_eq!(
+            link_target("hyperme://settings/connectors/google:work"),
+            Some(LinkTarget::Settings("connectors/google:work".into()))
+        );
+        assert_eq!(
+            link_target(crate::tasks::TODAY_LINK),
+            Some(LinkTarget::Home("today".into()))
+        );
+        // A trailing slash, as some apps add to a URL, changes nothing.
+        assert_eq!(
+            link_target("hyperme://home/today/"),
+            Some(LinkTarget::Home("today".into()))
+        );
+    }
+
+    /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.
+    #[test]
+    fn other_links_are_refused() {
+        for url in [
+            "https://example.com",
+            "hyperme://",
+            "hyperme://home/",
+            "hyperme://home/to day",
+            "hyperme://elsewhere/today",
+            "hyperme://settings/",
+        ] {
+            assert_eq!(link_target(url), None, "{url}");
+        }
+    }
     use hyperme_core::config::DEFAULT_CONFIG;
     use hyperme_core::secrets::MemorySecretStore;
 
