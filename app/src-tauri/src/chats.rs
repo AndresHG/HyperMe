@@ -655,9 +655,12 @@ async fn ask_in_page(
     model: Option<&str>,
 ) -> Result<i64, String> {
     use tauri_specta::Event as _;
+    // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
+    // still streaming, and the other way round.
+    let cancel = slot().take();
     let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
     let mut text = String::new();
-    let (thread, _) = answer_with(
+    let answering = answer_with(
         app,
         thread,
         question,
@@ -672,8 +675,13 @@ async fn ask_in_page(
             )
             .emit_to(app, crate::home::HOME);
         },
-    )
-    .await?;
+    );
+    let result = tokio::select! {
+        result = answering => result,
+        () = cancel.notified() => return Err("Stopped: another answer started".to_owned()),
+    };
+    slot().done(&cancel);
+    let (thread, _) = result?;
     Ok(thread)
 }
 
@@ -706,6 +714,8 @@ pub async fn chat_regenerate(
     preview_on(&app)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
     let last = turns.last().ok_or("This chat has no question")?.clone();
+    // Nothing else may stream into the thread while its last turn is replaced.
+    cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
     let keep = if turns.len() > 1 { Some(thread) } else { None };
     ask_in_page(&app, keep, &last.question, model.as_deref()).await
