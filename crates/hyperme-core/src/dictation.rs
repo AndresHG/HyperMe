@@ -690,15 +690,26 @@ where
             let found = match route(&heard.substituted.text, false, maybe_selected) {
                 Route::Dictation => None,
                 Route::Edit { instruction } => {
-                    let selection = match &probe {
-                        Probe::Text { text, .. } => Some(text.clone()),
+                    let (selection, copied) = match &probe {
+                        Probe::Text { text, .. } => (Some(text.clone()), false),
+                        // R-9: a password field may have taken focus since key-down; then
+                        // nothing is copied.
+                        Probe::Unknown { .. } if focus.secure_input() => (None, false),
                         // R-7: the copy fallback, only now that the transcript asks for an edit.
                         Probe::Unknown { .. } => {
                             let wait = Duration::from_millis(edits.config.copy_wait_ms);
-                            inserter.copy_selection(wait).await
+                            let copied = inserter.copy_selection(wait).await;
+                            let wrote = copied.is_some();
+                            (copied, wrote)
                         }
-                        Probe::Empty | Probe::Secure => None,
+                        Probe::Empty | Probe::Secure => (None, false),
                     };
+                    // Only white space selected is nothing to edit (R-4). A copy that found
+                    // only that has written to the clipboard, so it is put back.
+                    let selection = selection.filter(|s| !s.trim().is_empty());
+                    if selection.is_none() && copied {
+                        inserter.restore_clipboard();
+                    }
                     Some((instruction, selection))
                 }
                 Route::Command { text } => Some((text, None)),
@@ -1317,8 +1328,9 @@ fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<Pro
     tokio::task::spawn_blocking(move || selection.probe())
 }
 
-/// One voice edit, from the selection to the replaced text (spec 151, R-10 to R-27). The
-/// clipboard kept by a copy fallback is put back on every path that does not paste (R-20).
+/// One voice edit, from the selection to the replaced text (spec 151, R-10 to R-27). The single
+/// exit point: unless the edited text was pasted (whose own restore puts the clipboard back),
+/// the clipboard kept by a copy fallback is put back here, on every path (R-20).
 #[allow(clippy::too_many_arguments)]
 async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
     job: FailedEdit,
@@ -1330,19 +1342,50 @@ async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
     emit: &impl Fn(Status),
     trace: &mut DictationTrace,
 ) -> Flow {
+    let (flow, pasted) = edit_steps(
+        job,
+        editor,
+        inserter,
+        edits,
+        failed_edit,
+        events,
+        emit,
+        trace,
+    )
+    .await;
+    if !pasted {
+        inserter.restore_clipboard();
+    }
+    flow
+}
+
+/// The steps of [`run_edit`]: the flow, and whether the text was pasted.
+#[allow(clippy::too_many_arguments)]
+async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
+    job: FailedEdit,
+    editor: &C,
+    inserter: &mut I,
+    edits: &Edits,
+    failed_edit: &mut Option<FailedEdit>,
+    events: &mut mpsc::Receiver<Event>,
+    emit: &impl Fn(Status),
+    trace: &mut DictationTrace,
+) -> (Flow, bool) {
+    let ended = (Flow::Ended, false);
     let words = match edit::length(&job.selection, &edits.config) {
         Length::Fits(words) => words,
         // R-10: never sent.
         Length::TooLong(_) => {
-            inserter.restore_clipboard();
             emit(Status::SelectionTooLong {
                 limit: edits.config.max_words,
             });
-            return Flow::Ended;
+            return ended;
         }
     };
     emit(Status::Editing);
     trace.cleanup_started();
+    // R-25: every piece is kept here and nothing is pasted until the whole answer has passed
+    // `fit`; a provider that fails part-way leaves nothing behind.
     let mut answer = String::new();
     let outcome = {
         let mut on_text = |piece: &str| {
@@ -1377,52 +1420,60 @@ async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
         Waited::Done(Ok(Ok(()))) => match edit::fit(&answer, &job.selection) {
             Answer::Text(text) => text,
             Answer::NotAnEdit => {
-                inserter.restore_clipboard();
                 emit(Status::NotAnEdit);
-                return Flow::Ended;
+                return ended;
             }
             Answer::Empty => {
-                inserter.restore_clipboard();
                 fail("Edit: the model gave no text".to_owned(), job);
-                return Flow::Ended;
+                return ended;
             }
         },
         // R-24.
         Waited::Done(Err(_)) => {
-            inserter.restore_clipboard();
             fail("Edit took too long".to_owned(), job);
-            return Flow::Ended;
+            return ended;
         }
         // R-25: the selection stays as it is; the message names the provider.
         Waited::Done(Ok(Err(error))) => {
-            inserter.restore_clipboard();
             fail(format!("Edit: {error}"), job);
-            return Flow::Ended;
+            return ended;
         }
         // R-23.
         Waited::Cancelled => {
-            inserter.restore_clipboard();
             emit(Status::Cancelled);
-            return Flow::Ended;
+            return ended;
         }
-        Waited::Closed => {
-            inserter.restore_clipboard();
-            return Flow::Closed;
-        }
+        Waited::Closed => return (Flow::Closed, false),
     };
     let via = editor.fallback_used();
     if let Some(via) = &via {
         trace.cleanup_via(&via.provider, &via.model);
     }
     trace.ready(false);
-    // R-18, R-19: paste only where the selection still is.
-    match edits.selection.still_focused(&job.probe) {
+    // R-18, R-19: paste only where the selection still is. The Accessibility reads can take a
+    // few hundred milliseconds in a slow app, so they run on the blocking pool, and Esc still
+    // cancels while they do.
+    let check = {
+        let (selection, probe) = (Arc::clone(&edits.selection), job.probe.clone());
+        tokio::task::spawn_blocking(move || selection.still_focused(&probe))
+    };
+    let mut warm = pin!(std::future::ready(()));
+    let mut warming = false;
+    let focus = match wait(pin!(check), events, warm.as_mut(), &mut warming, emit).await {
+        // A check that panicked cannot tell: show the card rather than paste blind.
+        Waited::Done(focus) => focus.unwrap_or(Focus::Moved),
+        Waited::Cancelled => {
+            emit(Status::Cancelled);
+            return ended;
+        }
+        Waited::Closed => return (Flow::Closed, false),
+    };
+    match focus {
         Focus::Same | Focus::CannotTell => {}
         Focus::Moved | Focus::ReadOnly => {
-            inserter.restore_clipboard();
             trace.end(Outcome::Copied);
             emit(Status::Edited { text });
-            return Flow::Ended;
+            return ended;
         }
     }
     emit(Status::Pasting);
@@ -1433,14 +1484,14 @@ async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter>(
             message: format!("Paste: {error}"),
             retry: false,
         });
-        return Flow::Ended;
+        return ended;
     }
     trace.inserted();
     trace.end(Outcome::Pasted);
     emit(Status::Replaced {
         via: via.map(|v| v.name),
     });
-    Flow::Ended
+    (Flow::Ended, true)
 }
 
 /// R-13: a short transcript with its first letter capitalised and a full stop added when it

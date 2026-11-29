@@ -166,3 +166,10 @@ fn the_edit_section_is_optional_and_checked() {
     let bad = DEFAULT_CONFIG.replace("deadline_max_ms = 20000", "deadline_max_ms = 1000");
     assert!(Config::parse(&bad, Path::new("config.toml")).is_err());
 }
+
+/// Review of PR 320: a selection of only white space is nothing to edit; it never doubles.
+#[test]
+fn a_white_space_selection_gives_no_text() {
+    assert_eq!(fit("Something.", "  \n "), Answer::Empty);
+    assert_eq!(fit("Something.", ""), Answer::Empty);
+}

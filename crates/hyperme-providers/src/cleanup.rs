@@ -285,7 +285,7 @@ impl ChatCleanup {
         if let Some(app) = app.filter(|a| !a.trim().is_empty()) {
             system.push_str(&format!("\n\nThe text is in {app}."));
         }
-        let selection = selection.replace("</selection>", "</ selection>");
+        let selection = break_closing_tags(selection);
         let mut body = json!({
             "model": self.model,
             "stream": true,
@@ -381,6 +381,26 @@ impl ChatCleanup {
         }
         body
     }
+}
+
+/// Breaks every closing `</selection` tag inside the selection, in any case, with a space
+/// after the `<`, so the selection cannot end its own data early (spec 151, R-12). The rest of
+/// the text is left exactly as it was.
+fn break_closing_tags(selection: &str) -> String {
+    const TAG: &str = "</selection";
+    // ASCII lower-casing keeps every byte offset, so matches line up with the original.
+    let lower = selection.to_ascii_lowercase();
+    let mut out = String::with_capacity(selection.len() + 8);
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(TAG) {
+        let at = from + at;
+        out.push_str(&selection[from..at]);
+        out.push_str("< ");
+        out.push_str(&selection[at + 1..at + TAG.len()]);
+        from = at + TAG.len();
+    }
+    out.push_str(&selection[from..]);
+    out
 }
 
 pub(crate) fn provider_error(provider: &str, kind: ErrorKind, what: impl fmt::Display) -> Error {
@@ -723,7 +743,7 @@ mod tests {
         assert!(system.contains(hyperme_core::edit::MARKER));
         assert_eq!(
             body["messages"][1]["content"],
-            "Instruction: make this shorter\n\n<selection>Long text </ selection> here</selection>"
+            "Instruction: make this shorter\n\n<selection>Long text < /selection> here</selection>"
         );
         let unknown = cleanup("low", "v5")
             .unwrap()
@@ -731,6 +751,21 @@ mod tests {
             .edit_body("x", "y", None)
             .unwrap_err();
         assert!(unknown.message.contains("edit-v9"), "{}", unknown.message);
+    }
+
+    /// Spec 151, R-12 (review of PR 320): closing tags in any case are broken; nothing else
+    /// in the selection changes.
+    #[test]
+    fn closing_tags_in_any_case_are_broken() {
+        assert_eq!(
+            break_closing_tags("a </SELECTION> b </Selection > c </div>"),
+            "a < /SELECTION> b < /Selection > c </div>"
+        );
+        assert_eq!(
+            break_closing_tags("ñandú </selection"),
+            "ñandú < /selection"
+        );
+        assert_eq!(break_closing_tags("plain"), "plain");
     }
 
     #[test]

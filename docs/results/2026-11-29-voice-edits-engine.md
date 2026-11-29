@@ -37,3 +37,16 @@ Runs alternate in blocks of 50 (20 blocks, 1,000 dictations each) so that drift 
 
 - Live numbers on the owner's Mac: Groq and the recommended cleanup model, 30 edits of up to 100 words through Accessibility, and the copy path (AC-17). That needs the timing fields of slice 4 and the owner's hands.
 - Idle memory and CPU with the feature on, and peak memory during a 2,000-word edit (AC-18). The design adds no thread, timer or observer at idle; the live check confirms it.
+
+## Accessibility reads, live (review of PR 324)
+
+`cargo test --release -p hyperme-platform --test selection_live -- --ignored --nocapture`, 30 runs, same Mac.
+
+From this session the test binary has no Accessibility permission. Every probe answered `Unknown`: p50 67 µs, p90 72 µs. One call took 99.7 ms, which is the 100 ms messaging timeout the probe sets on the app's element. So the cap holds, but this is not a timing of real reads.
+
+The worst case by design is about five AX messages for the probe and four for the focus check, each capped at 100 ms. Both now run on tokio's blocking pool:
+
+- The probe runs during recording. Key release waits for it only if it is still running after the transcript.
+- The focus check runs before the paste. Esc cancels during it: a 400 ms check is cancelled in under 100 ms (`a_slow_focus_check_stays_cancellable`).
+
+Real read times come from the owner's Mac in slice 5. The timing log's `selection_read_ms` records them for every edit.

@@ -441,3 +441,281 @@ async fn ac19_with_the_preview_off_dictation_is_exactly_0_1() {
     assert!(edits_requested(&log).is_empty());
     assert_eq!(log.pasted(), ["Cleaned dictation."]);
 }
+
+/// R-20 (review of PR 324): the clipboard kept by a copy is put back on every path that does
+/// not paste (too long, not an edit, empty answer, deadline, error, Esc, focus moved), and not
+/// after a paste, whose own restore does it.
+#[tokio::test(start_paused = true)]
+async fn the_clipboard_is_put_back_on_every_path_that_does_not_paste() {
+    enum Case {
+        TooLong,
+        NotAnEdit,
+        EmptyAnswer,
+        Deadline,
+        Error,
+        Esc,
+        Moved,
+        Replaced,
+    }
+    for case in [
+        Case::TooLong,
+        Case::NotAnEdit,
+        Case::EmptyAnswer,
+        Case::Deadline,
+        Case::Error,
+        Case::Esc,
+        Case::Moved,
+        Case::Replaced,
+    ] {
+        let log = Log::new();
+        let mut cleanup = FakeCleanup::new(&log, "x");
+        let mut edits = FakeEdits::on(FakeSelection::with(&log, Probe::Unknown { pid: Some(7) }));
+        edits.selection.focus = Focus::CannotTell;
+        edits.copies = Some(SELECTED.to_owned());
+        let end = match case {
+            Case::TooLong => {
+                edits.copies = Some("word ".repeat(2001));
+                Status::SelectionTooLong { limit: 2000 }
+            }
+            Case::NotAnEdit => {
+                cleanup.edit_reply = Ok(hyperme_core::edit::MARKER.to_owned());
+                Status::NotAnEdit
+            }
+            Case::EmptyAnswer => {
+                cleanup.edit_reply = Ok("  ".to_owned());
+                Status::Failed {
+                    message: "Edit: the model gave no text".to_owned(),
+                    retry: true,
+                }
+            }
+            Case::Deadline => {
+                cleanup.edit_delay = ms(30_000);
+                Status::Failed {
+                    message: "Edit took too long".to_owned(),
+                    retry: true,
+                }
+            }
+            Case::Error => {
+                cleanup.edit_reply = Err(err(ErrorKind::Network, "groq: down"));
+                Status::Failed {
+                    message: "Edit: groq: down".to_owned(),
+                    retry: true,
+                }
+            }
+            Case::Esc => {
+                cleanup.edit_delay = ms(1000);
+                Status::Cancelled
+            }
+            Case::Moved => {
+                edits.selection.focus = Focus::Moved;
+                Status::Edited {
+                    text: "Edited.".to_owned(),
+                }
+            }
+            Case::Replaced => replaced(),
+        };
+        let mut h = engine_with(&log, "Hyper, make this shorter", cleanup, edits);
+        dictate(&h).await;
+        if matches!(case, Case::Esc) {
+            h.until(&Status::Editing).await;
+            h.send(Event::Esc).await;
+        }
+        h.until(&end).await;
+        h.settle().await;
+        let restores = log
+            .entries()
+            .iter()
+            .filter(|e| *e == "restore clipboard")
+            .count();
+        let want = usize::from(!matches!(case, Case::Replaced));
+        assert_eq!(restores, want, "{end:?}: {:?}", log.entries());
+        assert!(log.has("copy selection"), "{end:?}");
+    }
+}
+
+/// R-9, AC-6 (review of PR 324): secure input that comes on after key-down stops the Cmd+C at
+/// release.
+#[tokio::test(start_paused = true)]
+async fn secure_input_at_release_stops_the_copy() {
+    let log = Log::new();
+    let focus = FakeFocus::textedit();
+    let secure = focus.secure_now.clone();
+    let mut edits = FakeEdits::on(FakeSelection::with(&log, Probe::Unknown { pid: Some(7) }));
+    edits.copies = Some(SELECTED.to_owned());
+    let mut h = Harness::with_edits(
+        &log,
+        FakeSpeech::new(&log, "Hyper, make this shorter"),
+        FakeCleanup::new(&log, "x"),
+        focus,
+        edits,
+    );
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    secure.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.frames(0, 3).await;
+    tokio::time::sleep(ms(400)).await;
+    h.send(Event::KeyUp).await;
+    h.until(&Status::SelectTextFirst).await;
+    assert!(!log.has("copy selection"));
+    assert!(edits_requested(&log).is_empty());
+}
+
+/// R-4 (review of PR 320): a selection of only white space is no selection.
+#[tokio::test(start_paused = true)]
+async fn a_white_space_selection_is_no_selection() {
+    let log = Log::new();
+    let mut h = engine(
+        &log,
+        "Hyper, make this shorter",
+        FakeEdits::on(FakeSelection::text(&log, " \n\t ")),
+    );
+    dictate(&h).await;
+    h.until(&Status::SelectTextFirst).await;
+    assert!(edits_requested(&log).is_empty());
+    assert!(log.pasted().is_empty());
+}
+
+/// R-18 (review of PR 324): a focus check that takes 400 ms in a slow app runs off the engine's
+/// task, so Esc still cancels during it and nothing is pasted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_focus_check_stays_cancellable() {
+    let log = Log::new();
+    let mut selection = FakeSelection::text(&log, SELECTED);
+    selection.focus_delay = ms(400);
+    let mut h = engine(&log, "Hyper, make this shorter", FakeEdits::on(selection));
+    dictate(&h).await;
+    h.until(&Status::Editing).await;
+    while !log.has("focus check") {
+        tokio::time::sleep(ms(5)).await;
+    }
+    let esc = std::time::Instant::now();
+    h.send(Event::Esc).await;
+    h.until(&Status::Cancelled).await;
+    assert!(esc.elapsed() < ms(100), "{:?}", esc.elapsed());
+    tokio::time::sleep(ms(500)).await;
+    assert!(log.pasted().is_empty());
+}
+
+/// Answers part of an edit, then fails, as a stream that drops would.
+struct Partial;
+
+impl hyperme_core::traits::CleanupProvider for Partial {
+    async fn warm(&self) -> Result<(), hyperme_core::traits::Error> {
+        Ok(())
+    }
+    async fn clean(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), hyperme_core::traits::Error> {
+        Ok(())
+    }
+}
+
+impl hyperme_core::traits::TextEditor for Partial {
+    async fn edit(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), hyperme_core::traits::Error> {
+        on_text("Half an ans");
+        Err(err(ErrorKind::Network, "the stream broke off"))
+    }
+}
+
+/// Answers a whole edit.
+struct Whole(&'static str);
+
+impl hyperme_core::traits::TextEditor for Whole {
+    async fn edit(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), hyperme_core::traits::Error> {
+        on_text(self.0);
+        Ok(())
+    }
+}
+
+enum Either {
+    Partial(Partial),
+    Whole(Whole),
+}
+
+impl hyperme_core::traits::CleanupProvider for Either {
+    async fn warm(&self) -> Result<(), hyperme_core::traits::Error> {
+        Ok(())
+    }
+    async fn clean(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), hyperme_core::traits::Error> {
+        Ok(())
+    }
+}
+
+impl hyperme_core::traits::TextEditor for Either {
+    async fn edit(
+        &self,
+        i: &str,
+        s: &str,
+        a: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), hyperme_core::traits::Error> {
+        match self {
+            Either::Partial(p) => p.edit(i, s, a, on_text).await,
+            Either::Whole(w) => w.edit(i, s, a, on_text).await,
+        }
+    }
+}
+
+/// R-25, R-26 (review of PR 324): a main provider that fails after part of its answer leaves no
+/// partial text, and the fallback still answers the whole edit.
+#[tokio::test]
+async fn a_main_provider_failing_mid_stream_still_falls_back_with_nothing_partial() {
+    use hyperme_core::traits::{CleanupProvider, TextEditor, Via};
+    let via = Via {
+        provider: "spare".into(),
+        model: "m".into(),
+        name: "Spare".into(),
+    };
+    let both = hyperme_core::fallback::Fallback::new(
+        Either::Partial(Partial),
+        Some((Either::Whole(Whole("Whole answer.")), via)),
+    );
+    let mut text = String::new();
+    both.edit("shorter", "A long text.", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Whole answer.");
+    assert_eq!(
+        both.fallback_used().map(|v| v.name),
+        Some("Spare".to_owned())
+    );
+
+    // A main provider that finishes passes its whole answer on, and no fallback is named.
+    let fine = hyperme_core::fallback::Fallback::new(
+        Either::Whole(Whole("Fine.")),
+        Some((
+            Either::Partial(Partial),
+            Via {
+                provider: "spare".into(),
+                model: "m".into(),
+                name: "Spare".into(),
+            },
+        )),
+    );
+    let mut text = String::new();
+    fine.edit("x", "y", None, &mut |p| text.push_str(p))
+        .await
+        .unwrap();
+    assert_eq!(text, "Fine.");
+    assert_eq!(fine.fallback_used(), None);
+}

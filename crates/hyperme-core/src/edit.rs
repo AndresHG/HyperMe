@@ -79,6 +79,11 @@ pub fn fit(answer: &str, selection: &str) -> Answer {
     if trimmed == MARKER {
         return Answer::NotAnEdit;
     }
+    // A selection of only white space has nothing to edit; its outer space would be the whole
+    // of it twice (review of PR 320). The engine never sends one; this guards the rule itself.
+    if selection.trim().is_empty() {
+        return Answer::Empty;
+    }
     let inner = selection.trim();
     let mut text = trimmed;
     if !inner.starts_with("```")

@@ -476,6 +476,8 @@ impl Sounds for FakeSounds {
 pub struct FakeFocus {
     /// Whether a password field has focus (secure input on).
     pub secure: bool,
+    /// Secure input turned on while the engine runs, after key-down (spec 151, R-9).
+    pub secure_now: Arc<AtomicBool>,
     /// The frontmost app; changeable while the engine runs.
     pub app: Arc<Mutex<String>>,
 }
@@ -484,6 +486,7 @@ impl FakeFocus {
     pub fn textedit() -> Self {
         FakeFocus {
             secure: false,
+            secure_now: Arc::default(),
             app: Arc::new(Mutex::new("TextEdit".to_owned())),
         }
     }
@@ -495,7 +498,7 @@ impl FocusInfo for FakeFocus {
     }
 
     fn secure_input(&self) -> bool {
-        self.secure
+        self.secure || self.secure_now.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -506,6 +509,8 @@ pub struct FakeSelection {
     /// How long the probe blocks its thread, as a slow app would.
     pub probe_delay: Duration,
     pub focus: hyperme_core::traits::Focus,
+    /// How long the focus check blocks its thread, as a slow app would.
+    pub focus_delay: Duration,
 }
 
 impl FakeSelection {
@@ -519,6 +524,7 @@ impl FakeSelection {
             },
             probe_delay: Duration::ZERO,
             focus: hyperme_core::traits::Focus::Same,
+            focus_delay: Duration::ZERO,
         }
     }
 
@@ -542,6 +548,9 @@ impl hyperme_core::traits::Selection for FakeSelection {
 
     fn still_focused(&self, _probe: &hyperme_core::traits::Probe) -> hyperme_core::traits::Focus {
         self.log.push("focus check");
+        if !self.focus_delay.is_zero() {
+            std::thread::sleep(self.focus_delay);
+        }
         self.focus
     }
 }

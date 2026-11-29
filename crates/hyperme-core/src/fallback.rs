@@ -104,9 +104,11 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
     }
 }
 
-/// Spec 151, R-26: an edit falls back on the same terms as a cleanup, before the first piece of
-/// text, and is reported through [`CleanupProvider::fallback_used`]. The engine's edit deadline
-/// wraps the whole call.
+/// Spec 151, R-25, R-26: an edit is pasted whole or not at all, so unlike a cleanup it can fall
+/// back even after the main provider streamed part of an answer: the main provider's pieces are
+/// kept here and passed on only when it finishes; if it fails at any point, they are dropped and
+/// the fallback answers from the start. Reported through [`CleanupProvider::fallback_used`]. The
+/// engine's edit deadline wraps the whole call.
 impl<C: TextEditor + Sync> TextEditor for Fallback<C> {
     async fn edit(
         &self,
@@ -116,24 +118,25 @@ impl<C: TextEditor + Sync> TextEditor for Fallback<C> {
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
         self.mark(None);
-        let mut started = false;
-        let result = {
-            let mut first = |piece: &str| {
-                if !piece.is_empty() {
-                    started = true;
-                }
-                on_text(piece);
-            };
-            self.main
-                .edit(instruction, selection, app, &mut first)
-                .await
+        let Some((fallback, via)) = &self.fallback else {
+            return self.main.edit(instruction, selection, app, on_text).await;
         };
-        match (result, &self.fallback) {
-            (Err(_), Some((fallback, via))) if !started => {
+        let mut kept = String::new();
+        let result = self
+            .main
+            .edit(instruction, selection, app, &mut |piece: &str| {
+                kept.push_str(piece);
+            })
+            .await;
+        match result {
+            Ok(()) => {
+                on_text(&kept);
+                Ok(())
+            }
+            Err(_) => {
                 self.mark(Some(via.clone()));
                 fallback.edit(instruction, selection, app, on_text).await
             }
-            (result, _) => result,
         }
     }
 }
