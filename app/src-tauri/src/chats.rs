@@ -70,12 +70,59 @@ impl From<Turn> for TurnView {
     }
 }
 
+/// Answers a day question on the Mac (R-6): the morning card's content now, shown as the day
+/// card and kept as a thread with no model call. `from` is the dictation it was spoken in.
+/// The router hands day questions here once questions reach Chat (spec 27 slice 8, Chat
+/// slice 4), so nothing calls it yet.
+#[allow(dead_code)]
+pub async fn answer_day(
+    app: &AppHandle,
+    question: &str,
+    from: Option<hyperme_core::traits::DictationId>,
+) -> Result<i64, String> {
+    preview_on(app)?;
+    let view = crate::pill::day_view(&crate::tasks::day_card(app).await?);
+    let text = view.text();
+    let thread = crate::runtime::with_history_mut(app, |h| {
+        let (thread, _) = h.ask_answered(None, question, from, &text)?;
+        // The day card shows its own content and takes no follow-up yet, so its thread needs
+        // no open card: with Keep chats off it goes now (R-20).
+        h.card_closed(thread)?;
+        Ok(thread)
+    })?;
+    crate::runtime::show_card(app, crate::pill::Card::Morning(view), false);
+    Ok(thread)
+}
+
 fn preview_on(app: &AppHandle) -> Result<(), String> {
-    let config = crate::runtime::config(app).ok();
-    if hyperme_core::preview::v0_2_or_off(config.as_deref()) {
+    gate(crate::runtime::config(app).ok().as_deref())
+}
+
+/// Every Chat command and answer path refuses with the 0.2 preview off, or with no config.
+fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
+    if hyperme_core::preview::v0_2_or_off(config) {
         Ok(())
     } else {
         Err("Chat is part of the 0.2 preview".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperme_core::config::Config;
+
+    /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a
+    /// config that does not load counts as off.
+    #[test]
+    fn chat_refuses_without_the_preview() {
+        let mut config = Config::default();
+        assert_eq!(
+            super::gate(Some(&config)).unwrap_err(),
+            "Chat is part of the 0.2 preview"
+        );
+        assert!(super::gate(None).is_err());
+        config.preview.v0_2 = true;
+        assert!(super::gate(Some(&config)).is_ok());
     }
 }
 

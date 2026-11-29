@@ -495,6 +495,62 @@ fn morning_from_10_000_tasks_on_disk_is_well_under_150_ms() {
     assert!(max < 150.0, "the morning job took {max:.2} ms");
 }
 
+/// Spec 271, R-6 (spec 92, R-20): "what's on today?" gets the morning card's content at that
+/// moment, at any hour, without marking the morning card shown or putting a card up itself.
+#[test]
+fn the_day_card_is_the_morning_card_now_without_marking_it() {
+    let store = store("day_card");
+    block_on(store.add(task("Send the report", day(FRI), day(THU)))).unwrap();
+    let s = setup(store.clone(), local(FRI, 15, 10), Feeds::default(), false);
+    let card = block_on(s.runner.day_card()).unwrap();
+    assert_eq!(card.date, day(FRI));
+    assert_eq!(card.top[0].title, "Send the report");
+    assert_eq!(card.meetings, Part::Ready(Vec::new()));
+    assert_eq!(store.morning_at(day(FRI)).unwrap(), None);
+    assert!(s.ui.cards.lock().unwrap().is_empty());
+}
+
+/// Spec 271, AC-4 (R-6): from 10 000 tasks on disk to the day card's words and the thread that
+/// keeps them, in under 150 ms. Release builds only; run with
+/// `cargo test --release -p hyperme-app day_question_from_10_000 -- --nocapture` on the Mac.
+#[test]
+#[cfg_attr(debug_assertions, ignore)]
+fn day_question_from_10_000_tasks_is_under_150_ms() {
+    use hyperme_platform::history::{HistorySettings, SqliteHistory};
+    let store = store("day_10k");
+    for i in 0..10_000u32 {
+        let planned = match i % 10 {
+            0 => day(FRI),
+            1 => day(THU),
+            _ => Date::from_calendar_date(2026, Month::December, 1 + (i % 28) as u8).unwrap(),
+        };
+        block_on(store.add(task(&format!("Task {i}"), planned, day(THU)))).unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("hyperme-app-day-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = HistorySettings {
+        enabled: true,
+        retention: hyperme_core::config::Retention::Days(30),
+        size_limit_bytes: 1 << 30,
+    };
+    let mut history = SqliteHistory::open(&dir, settings).unwrap();
+    let mut runs = Vec::new();
+    for _ in 0..21 {
+        let s = setup(store.clone(), local(FRI, 15, 10), calendar_feeds(), false);
+        let started = std::time::Instant::now();
+        let card = block_on(s.runner.day_card()).unwrap();
+        let text = crate::pill::day_view(&card).text();
+        let (_, turn) = history.ask(None, "what's on today?", None).unwrap();
+        history.answered(turn, &text, None).unwrap();
+        runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert!(text.contains("• Task"));
+    }
+    runs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let (median, max) = (runs[runs.len() / 2], runs[runs.len() - 1]);
+    println!("Day question, 10000 tasks on disk, 21 runs: median {median:.2} ms, max {max:.2} ms");
+    assert!(max < 150.0, "the day question took {max:.2} ms");
+}
+
 // --- Job failed ---
 
 fn google_with(

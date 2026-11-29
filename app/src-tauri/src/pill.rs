@@ -261,6 +261,38 @@ pub fn morning_view(card: &MorningCard) -> CardView {
     }
 }
 
+/// The morning card's content as the answer to a day question (spec 271, R-6; spec 92, R-20):
+/// the same parts, titled for any hour of the day.
+pub fn day_view(card: &MorningCard) -> CardView {
+    CardView {
+        title: format!("Today · {} {}", card.date.weekday(), card.date.day()),
+        ..morning_view(card)
+    }
+}
+
+impl CardView {
+    /// The card as plain lines, for the Chat thread that keeps a day answer (spec 271, R-6).
+    pub fn text(&self) -> String {
+        let mut lines = vec![self.title.clone()];
+        lines.extend(self.yesterday.clone());
+        lines.extend(self.meetings.clone());
+        lines.extend(self.tasks.iter().map(|t| {
+            if t.mark.is_empty() {
+                format!("• {}", t.title)
+            } else {
+                format!("• {} ({})", t.title, t.mark)
+            }
+        }));
+        lines.extend(self.footer.clone());
+        lines.extend(self.mail.clone());
+        lines.extend(self.stale.clone());
+        if lines.len() == 1 {
+            lines.push("Nothing planned for today.".to_owned());
+        }
+        lines.join("\n")
+    }
+}
+
 /// An alert from the dot (docs/UX.md, "Alerts"): a title, one line, and a button that opens
 /// where the fix is. Never takes focus.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -591,7 +623,8 @@ mod level_tests {
     }
 
     use super::{
-        CARD_KEYS, CARD_LINE, CARD_PAD, CARD_ROW, CARD_TITLE, CARD_WIDTH, card_size, morning_view,
+        CARD_KEYS, CARD_LINE, CARD_PAD, CARD_ROW, CARD_TITLE, CARD_WIDTH, card_size, day_view,
+        morning_view,
     };
 
     use hyperme_core::brief::{DayCounts, Meeting, MorningCard, Part, TaskLine};
@@ -742,6 +775,63 @@ mod level_tests {
             (view.meetings, view.mail),
             (None, None),
             "nothing to say, no line"
+        );
+    }
+
+    /// Spec 271, AC-4 (R-6; spec 92, R-20): "what's on today?" shows the same content as the
+    /// morning card, titled for any hour, and the thread keeps it as plain lines.
+    #[test]
+    fn the_day_answer_is_the_morning_card_as_text() {
+        let mut c = card();
+        c.meetings = Part::Ready(vec![Meeting {
+            title: "Weekly planning".into(),
+            start: Time::from_hms(10, 30, 0).unwrap(),
+            end: Time::from_hms(11, 0, 0).unwrap(),
+            account: None,
+            link: None,
+        }]);
+        c.top = vec![
+            line(
+                "Call the dentist",
+                Group::Due,
+                Some(Due {
+                    date: day(27),
+                    time: Some(Time::from_hms(10, 0, 0).unwrap()),
+                }),
+                0,
+            ),
+            line("Write the notes", Group::RolledOver, None, 0),
+        ];
+        c.more = 3;
+        c.mail_to_answer = Part::Ready(0);
+        let view = day_view(&c);
+        let morning = morning_view(&c);
+        assert_eq!(view.title, "Today · Friday 27");
+        assert_eq!(
+            (&view.meetings, &view.tasks, &view.footer, &view.mail),
+            (
+                &morning.meetings,
+                &morning.tasks,
+                &morning.footer,
+                &morning.mail
+            )
+        );
+        assert_eq!(
+            view.text(),
+            "Today · Friday 27\n\
+             1 meeting · first: Weekly planning, 10:30\n\
+             • Call the dentist (due 10:00)\n\
+             • Write the notes\n\
+             3 more in Today"
+        );
+        let empty = day_view(&MorningCard {
+            mail_to_answer: Part::Ready(0),
+            meetings: Part::Ready(Vec::new()),
+            ..card()
+        });
+        assert_eq!(
+            empty.text(),
+            "Today · Friday 27\nNothing planned for today."
         );
     }
 

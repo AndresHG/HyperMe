@@ -2,6 +2,7 @@
 //! defaults and the values that take more than a plain type (hotkeys, retention, clock times).
 
 use super::*;
+use crate::commands::day::DayConfig;
 use crate::commands::keywords::KeywordRow;
 
 fn show_while_idle() -> bool {
@@ -256,6 +257,13 @@ pub struct Tasks {
 pub struct Commands {
     /// Stage 1's keyword table (R-8), in English and Spanish.
     pub keywords: Vec<KeywordRow>,
+    /// The day rows (R-8b; spec 271, R-6 and R-15). A file without them gets the defaults.
+    #[serde(default = "default_day")]
+    pub day: DayConfig,
+}
+
+fn default_day() -> DayConfig {
+    defaults().commands.day.clone()
 }
 
 fn default_double_tap_ms() -> u64 {

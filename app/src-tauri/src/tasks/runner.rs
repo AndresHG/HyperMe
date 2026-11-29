@@ -160,6 +160,20 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         };
         Ok(brief::morning(&snapshot, &now_view, &sources))
     }
+
+    /// The morning card's content now, for "what's on today?" (spec 271, R-6; spec 92, R-20):
+    /// from the store and the caches, never the network. Items after today's morning card stay
+    /// marked new; nothing is marked shown.
+    pub async fn day_card(&self) -> Result<MorningCard, String> {
+        let now = self.clock.now();
+        let (today, _) = self.today(now);
+        let shown = self
+            .store
+            .morning_at(today)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| ms(now));
+        self.morning_card(now, shown, None).await
+    }
 }
 
 impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
