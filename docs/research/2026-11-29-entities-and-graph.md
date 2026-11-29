@@ -456,8 +456,8 @@ to old items later can rely on task titles only, which is why hook 1 matters.
 
 ## 9. Questions for the owner
 
-For the interview before the memory spec. Each has a recommendation. E-10 to E-12 were added on
-29 November 2026 after the owner read the summary.
+Asked and answered on 29 November 2026; the decisions are in 9.1. Each question had a
+recommendation. E-10 to E-12 were added that day after the owner read the summary.
 
 | ID | Question | Options | Recommended |
 | --- | --- | --- | --- |
@@ -474,6 +474,27 @@ For the interview before the memory spec. Each has a recommendation. E-10 to E-1
 | E-11 | The tidy-up pass (6.1): what may it change without asking? | (a) Nothing: everything is a proposal; (b) format-only fixes apply, the rest is proposed; (c) it applies what it is sure of | (b) |
 | E-12 | The tidy-up pass: how often, and who runs it? | (a) Weekly and on a button, with your model key; (b) daily; (c) handed to Claude Code on your login, when that hand-off exists, so it uses your plan | (a) first, (c) when the hand-off exists |
 
+### 9.1 Decided by the owner, 29 November 2026
+
+| ID | Decision |
+| --- | --- |
+| E-1 | People, companies and contexts. Events are not a fourth kind: a calendar event or meeting is its own record, linked to its people and companies, so a card lists its meetings. An event that deserves a page (a conference, a trip, a recurring meeting) becomes a context |
+| E-2 | Groups become labels; files are kept by kind; a person can be in two groups. This amends N-3 ("groups are folders") |
+| E-3 | A known name links without asking when one person fits or one is clearly the usual one, shown as a chip that one key removes; ask only on a real tie |
+| E-4 | A new person or company only with the user's yes: said by the user, or approved from a proposal. Nothing is created silently |
+| E-5 | No Contacts access at first. Later, to consider when the card is built: a photo on the card, more likely from Google (already signed in; it needs one more permission) than from the Mac's Contacts |
+| E-6 | The chip on tasks first, then the card |
+| E-7 | Names of approved people and companies go to the dictionary, so dictation spells them right; linking happens only in commands |
+| E-8 | Facts about other people are not exposed through the MCP server by default; a switch per kind of data |
+| E-9 | The graph view through Obsidian first; an in-app graph is decided after the cards have been used |
+| E-10 | The Commands model may rank candidates inside the call a command already makes, seeing each candidate's name and one line. The card always shows the options with its pick first. To relax later, if it proves right |
+| E-11 | The tidy-up pass may apply format-only fixes; everything else is a proposal |
+| E-12 | The tidy-up pass runs only on a button, not on a schedule. Running it through Claude Code on the user's login stays an option for when that hand-off exists |
+
+Where sections 1 to 8 and 10 say "recommended" or "proposes", read them with these decisions.
+One differs from the recommendation: E-12 (a button only; no weekly run), so in section 10 the
+tidy-up pass has no schedule step.
+
 ## 10. Order of work, when memory is scheduled
 
 After 1.0, with the memory spec ([PRD](../PRD.md) Q-16). Each step is useful alone.
@@ -484,7 +505,7 @@ After 1.0, with the memory spec ([PRD](../PRD.md) Q-16). Each step is useful alo
 3. The card and the People and Companies list; rename, alias, merge, unlink.
 4. Proposals from use; attendee matching for meetings; the Commands model ranking candidates
    (5.3).
-5. The tidy-up pass (6.1), first on a button, then on a schedule.
+5. The tidy-up pass (6.1), on a button (E-12).
 6. Evaluate again, as N-5 already says: embeddings for fuzzy recall, and a model that proposes
    (never writes) entities and facts.
 
