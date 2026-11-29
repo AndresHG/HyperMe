@@ -736,6 +736,9 @@ mod window {
         /// History is on; while it is off, History lists only failed items with audio.
         pub history: bool,
         pub dictionary: bool,
+        /// How many settings in config.toml this version does not know and ignores (#327),
+        /// for the note at the top of Home; the Setup check lists them.
+        pub unknown_settings: u32,
     }
 
     /// The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
@@ -752,6 +755,8 @@ mod window {
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
+            unknown_settings: crate::runtime::config(&app)
+                .map_or(0, |c| c.unknown_keys().len() as u32),
         }
     }
 

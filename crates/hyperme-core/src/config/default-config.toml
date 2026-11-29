@@ -1,8 +1,9 @@
 # HyperMe settings. HyperMe writes this file on first launch when there is none.
 #
 # Keys never go here: they live in the macOS keychain, one per provider, set in Settings.
-# An unknown key, a missing key or a value out of range stops HyperMe with a message that
-# names it. Delete this file to get the defaults back.
+# A missing key or a value out of range stops HyperMe with a message that names it. A key this
+# version does not know (from a newer HyperMe, or a typo) is kept and ignored, and the Setup
+# check names it. Delete this file to get the defaults back.
 
 [dictation]
 # Hold this key to dictate: "fn" (the Globe key), "right_option", or a chord such as

@@ -16,6 +16,8 @@ use crate::registry::{
 /// A connected account in the config: which connector, and the label the user picked
 /// ("personal", "work"). Its refresh token is the keychain item `<connector>:<label>`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
 #[serde(deny_unknown_fields)]
 pub struct AccountEntry {
     pub connector: String,

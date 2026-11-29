@@ -46,6 +46,8 @@ pub enum ToolAccess {
 
 /// Tool names or `*` patterns for each access level.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
 #[serde(deny_unknown_fields)]
 pub struct ToolLists {
     #[serde(default)]
@@ -359,6 +361,8 @@ pub enum CustomAuth {
 /// A custom MCP server from the config's `[[connectors.custom]]` (R-4). A bearer token or
 /// client secret is entered in Settings and kept in the keychain; the file never holds one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+// Strict, unlike the rest of config.toml (#327): a connector save rewrites the whole
+// [connectors] block from these structs, so a key they do not know would be lost.
 #[serde(deny_unknown_fields)]
 pub struct CustomServer {
     pub id: String,
@@ -535,7 +539,9 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             "{key} looks like a secret; a preset never holds one, the keychain does"
         )));
     }
-    let file: PresetFile = toml::from_str(text).map_err(|e| fail(e.to_string()))?;
+    // A preset ships inside HyperMe or comes from the user's own folder: an unknown key is a
+    // mistake to fix, as before #327 made config.toml tolerant.
+    let file: PresetFile = crate::config::from_toml_strict(text).map_err(fail)?;
     check_id(&file.id).map_err(fail)?;
     if file.name.trim().is_empty() {
         return Err(fail("the name is empty".to_owned()));
