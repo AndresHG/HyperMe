@@ -2,7 +2,13 @@
 # Spec 151, AC-17: key release to replaced for voice edits, from the timing log of the installed
 # app. Numbers only: the log never holds text.
 #
-#   scripts/measure-voice-edits.sh [--since UNIX_MS] [--max-words N] [--log FILE]
+#   scripts/measure-voice-edits.sh --start
+#   scripts/measure-voice-edits.sh [--each] [--since UNIX_MS] [--max-words N] [--log FILE]
+#
+# --start marks now as the start of a run; later calls read edits from that mark on, unless
+# --since says otherwise. --each lists every edit since the mark in order, one line each (read
+# path, words, read, first token and release to replaced), for the app matrix in
+# specs/151-voice-edits/live-check.md: do one edit per app, in the listed order.
 #
 # Before: turn on Settings → Privacy → Timing log, and the 0.2 preview (Settings → General →
 # Show advanced → Advanced). Note the time with `date +%s000` and pass it as --since. Then do 30
@@ -16,11 +22,19 @@
 # machine and network.
 set -eu
 
-since=0
+since=""
 max_words=100
+each=0
 log="$HOME/Library/Logs/HyperMe/timing.tsv"
+mark="$HOME/Library/Logs/HyperMe/voice-edits-start"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --start)
+      mkdir -p "$(dirname "$mark")"
+      date +%s000 > "$mark"
+      echo "Start marked. Do the edits, then run: scripts/measure-voice-edits.sh (or --each)"
+      exit 0 ;;
+    --each) each=1; shift ;;
     --since) since="$2"; shift 2 ;;
     --max-words) max_words="$2"; shift 2 ;;
     --log) log="$2"; shift 2 ;;
@@ -28,6 +42,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$log" ] || { echo "no timing log at $log: turn on Settings → Privacy → Timing log" >&2; exit 1; }
+if [ -z "$since" ]; then
+  if [ -f "$mark" ]; then since=$(cat "$mark"); else since=0; fi
+fi
+
+if [ "$each" = 1 ]; then
+  awk -F '\t' -v since="$since" '
+  NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+  !("edit_read" in col) { next }
+  $col["edit_read"] != "-" && $col["unix_ms"] + 0 >= since + 0 {
+    n++
+    printf "%2d  %-4s  %4s words  read %4s ms  first token %5s ms  replaced %5s ms\n", n, $col["edit_read"], $col["selection_words"], $col["selection_read_ms"], $col["first_ms"], $col["paste_ms"]
+  }
+  END { if (!n) print "no edits since the start mark" }' "$log"
+  exit 0
+fi
 
 # The columns are found by name in the header, so an older file with fewer columns still reads.
 awk -F '\t' -v since="$since" -v max_words="$max_words" '
