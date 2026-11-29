@@ -15,6 +15,9 @@ time = { workspace = true, features = ["parsing", "formatting"] }
 serde_json.workspace = true
 serde.workspace = true
 toml.workspace = true
+# The config's unknown keys (#327): which keys a struct ignored, so a file written by a newer
+# build loads with a warning instead of failing. Small, by serde's author, MIT OR Apache-2.0.
+serde_ignored = "0.1.14"
 # The state machine is one async task: channels, timers and select!; it never starts a runtime.
 # rt: only for spawn_blocking, the selection probe off the recording path (spec 151, R-1).
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

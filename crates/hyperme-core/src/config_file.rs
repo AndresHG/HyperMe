@@ -23,6 +23,22 @@ struct Cached {
     config: Arc<Config>,
 }
 
+/// #327: logs each unknown key of the config once per run, as a warning. Only a newly read or
+/// written file is checked, so the cost is a set lookup per unknown key, on those reads only.
+fn warn_unknown_once(config: &Config) {
+    static SEEN: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    if config.unknown_keys().is_empty() {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen = seen.get_or_insert_with(Default::default);
+    for unknown in config.unknown_keys() {
+        if seen.insert(unknown.key.clone()) {
+            tracing::warn!("{unknown}");
+        }
+    }
+}
+
 /// The config file at one path, cached.
 #[derive(Debug)]
 pub struct ConfigFile {
@@ -70,6 +86,7 @@ impl ConfigFile {
         }
         let text = std::fs::read_to_string(&self.path).map_err(|e| self.io(e))?;
         let config = Arc::new(Config::parse(&text, &self.path)?);
+        warn_unknown_once(&config);
         let text: Arc<str> = text.into();
         *cache = Some(Cached {
             stamp,
@@ -91,6 +108,7 @@ impl ConfigFile {
         let (text, _) = self.load_locked(&mut cache)?;
         let updated = change(&text)?;
         let config = Arc::new(Config::parse(&updated, &self.path)?);
+        warn_unknown_once(&config);
         let temp = self.path.with_extension("toml.new");
         std::fs::write(&temp, &updated).map_err(|source| ConfigError::Io {
             path: temp.clone(),

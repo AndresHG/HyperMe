@@ -16,7 +16,6 @@ use crate::registry::{
 /// A connected account in the config: which connector, and the label the user picked
 /// ("personal", "work"). Its refresh token is the keychain item `<connector>:<label>`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct AccountEntry {
     pub connector: String,
     pub label: String,

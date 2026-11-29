@@ -107,7 +107,7 @@ for (const on of [true, false]) {
   test(`settings-privacy-voice-edits-${on ? 'on' : 'off'}`, async ({ page }) => {
     await page.addInitScript((value) => {
       window.__mockOverrides = { preview_v0_2: value };
-      window.__mockDestinations = [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }];
+      window.__mockSettingsPatch = { destinations: [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }] };
     }, on);
     await open(page, 'home.html#home');
     await page.evaluate(() => window.openSettings('privacy'));
@@ -397,4 +397,25 @@ test('pill-edited-card', async ({ page }) => {
   await page.locator('#card .keys button.main').click();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('card_action');
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// #327: keys a newer HyperMe wrote show in the Setup check, one line each, as kept and ignored;
+// with none, the row is absent.
+test('setup-config-warnings', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { config_warnings: ['config.toml, line 120: answers is not a setting this version knows; it is kept in the file and ignored'] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  const row = page.locator('#setup .row[data-words^="config settings file"]');
+  await expect(row).toContainText("Settings this version doesn't know");
+  await expect(row).toContainText('line 120: answers');
+  await expect(row).toContainText('Kept, ignored');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
+test('setup-no-config-warnings', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  await expect(page.locator('#setup .row[data-words^="config settings file"]')).toHaveCount(0);
 });

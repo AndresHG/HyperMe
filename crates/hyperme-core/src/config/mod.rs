@@ -47,7 +47,6 @@ use validate::{find_secret_line, reject_secrets, validate_provider};
 pub const DEFAULT_CONFIG: &str = include_str!("default-config.toml");
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
     pub dictation: Dictation,
     pub speech: Speech,
@@ -77,13 +76,88 @@ pub struct Config {
     /// has none.
     #[serde(default)]
     pub connectors: Connectors,
+    /// Keys and sections this build does not know, kept in the file and ignored (#327).
+    #[serde(skip)]
+    unknown: Vec<UnknownKey>,
+}
+
+/// A key or section in `config.toml` that this build does not know (#327): written by a newer
+/// build, or a typo. It stays in the file, is ignored, and is shown as a warning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownKey {
+    /// Dotted, as `dictation.sound_volume` or `answers`.
+    pub key: String,
+    /// The 1-based line it is on, when it can be found.
+    pub line: Option<usize>,
+}
+
+impl fmt::Display for UnknownKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "config.toml")?;
+        if let Some(line) = self.line {
+            write!(f, ", line {line}")?;
+        }
+        write!(
+            f,
+            ": {} is not a setting this version knows; it is kept in the file and ignored",
+            self.key
+        )
+    }
+}
+
+/// Deserializes TOML, noting the dotted path of every key no struct takes (#327).
+fn from_toml_noting<T: serde::de::DeserializeOwned>(
+    text: &str,
+) -> Result<(T, Vec<String>), toml::de::Error> {
+    let mut ignored = Vec::new();
+    let value = serde_ignored::deserialize(toml::Deserializer::parse(text)?, |path| {
+        ignored.push(path.to_string());
+    })?;
+    Ok((value, ignored))
+}
+
+/// Deserializes a file that ships inside HyperMe (the provider catalogue, connector presets),
+/// where an unknown key is a mistake to fix, not a newer build's setting: it is an error.
+pub(crate) fn from_toml_strict<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    let (value, ignored) = from_toml_noting(text).map_err(|e| e.to_string())?;
+    match ignored.first() {
+        None => Ok(value),
+        Some(key) => Err(format!("unknown key {key}")),
+    }
+}
+
+/// The line an unknown key is on: the header for a whole section, else the first `key =` line
+/// inside the table its parent names. `None` when it cannot be placed (an inline table).
+fn unknown_line(text: &str, path: &str) -> Option<usize> {
+    let (table, key) = match path.rsplit_once('.') {
+        Some((table, key)) => (table, key),
+        None => ("", path),
+    };
+    let mut current = String::new();
+    for (at, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if let Some(header) = trimmed.strip_prefix('[') {
+            let name = header.trim_start_matches('[').split(']').next()?.trim();
+            if table.is_empty() && name == key {
+                return Some(at + 1);
+            }
+            current = name.to_owned();
+            continue;
+        }
+        let assigns = trimmed
+            .split_once('=')
+            .is_some_and(|(k, _)| k.trim().trim_matches('"') == key);
+        if assigns && current == table {
+            return Some(at + 1);
+        }
+    }
+    None
 }
 
 /// `[connectors]`: custom MCP servers, connected accounts and the user's tool switches.
 /// Presets are data files, not config. Settings writes this part of the file whole
 /// (`connector_settings::write_connectors`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Connectors {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<CustomServer>,
@@ -208,7 +282,15 @@ impl Config {
         }
         let table: toml::Table = toml::from_str(text).map_err(parse_error)?;
         reject_secrets(&table, "", text, path)?;
-        let mut config: Config = toml::from_str(text).map_err(parse_error)?;
+        // #327: unknown keys load, noted for a warning, so a newer build's file still opens.
+        let (mut config, ignored): (Config, _) = from_toml_noting(text).map_err(parse_error)?;
+        config.unknown = ignored
+            .into_iter()
+            .map(|key| UnknownKey {
+                line: unknown_line(text, &key),
+                key,
+            })
+            .collect();
         // P2-2: `prompt = "v4"` with no level is the old default line, not a choice.
         let cleanup = table.get("cleanup").and_then(toml::Value::as_table);
         if cleanup.is_some_and(|c| !c.contains_key("level"))
@@ -225,6 +307,12 @@ impl Config {
         config.validate(path)?;
         config.resolve_from_catalogue();
         Ok(config)
+    }
+
+    /// Keys and sections in the file this build does not know (#327), for the Setup check and
+    /// the log. They stay in the file, and a setting saved from Settings keeps them.
+    pub fn unknown_keys(&self) -> &[UnknownKey] {
+        &self.unknown
     }
 
     /// The cleanup section for the fallback, when one is set (R-24): the main one's prompt,
@@ -414,5 +502,42 @@ impl Config {
                 a.endpoint.clone_from(&entry.endpoint);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cost {
+    use super::*;
+
+    /// #327: what noting unknown keys adds to reading the file, against a plain parse of the
+    /// same text. `Config::parse` runs at launch and when the file changes. Ignored by default:
+    ///   cargo test --release -p hyperme-core --lib -- --ignored --nocapture noting_cost
+    #[test]
+    #[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+    fn noting_cost() {
+        const RUNS: u32 = 2000;
+        let text = format!("{DEFAULT_CONFIG}\n[answers]\nmodel = \"x\"\n");
+        let time = |f: &dyn Fn()| {
+            for _ in 0..100 {
+                f();
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..RUNS {
+                f();
+            }
+            start.elapsed().as_nanos() as f64 / f64::from(RUNS) / 1000.0
+        };
+        let noting = time(&|| {
+            let _: (Config, Vec<String>) = from_toml_noting(&text).unwrap();
+        });
+        let plain = time(&|| {
+            let _: Config = toml::from_str(&text).unwrap();
+        });
+        let full = time(&|| {
+            Config::parse(&text, Path::new("config.toml")).unwrap();
+        });
+        println!(
+            "deserialize with noting {noting:.1} µs, plain {plain:.1} µs; whole Config::parse {full:.1} µs"
+        );
     }
 }

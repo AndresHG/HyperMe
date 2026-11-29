@@ -9,7 +9,6 @@ use crate::dictionary;
 
 /// `[commands.day]` in config.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct DayConfig {
     /// Whole questions, matched against the whole question ignoring case, accents and
     /// punctuation.

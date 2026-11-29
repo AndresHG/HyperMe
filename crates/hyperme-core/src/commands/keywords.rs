@@ -10,7 +10,6 @@ use crate::dictionary;
 
 /// One row of `[[commands.keywords]]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct KeywordRow {
     /// The command this row stands for, as the classifier names it (stage 2).
     pub command: String,

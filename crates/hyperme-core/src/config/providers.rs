@@ -96,7 +96,6 @@ pub fn on_this_mac(endpoint: &str) -> bool {
 
 /// What a provider is (R-1).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProviderEntry {
     /// As people write it: "Speechmatics", "Local server".
     pub name: String,
@@ -143,7 +142,6 @@ pub struct ProviderEntry {
 
 /// One model of a provider: its prices and the latency this project measured (R-1, R-19).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ModelEntry {
     pub id: String,
     /// Speech.
@@ -176,7 +174,6 @@ impl ModelEntry {
 
 /// A latency this project measured, with the result it comes from (R-18, R-19).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Measured {
     /// Median from key release to text.
     pub release_to_text_ms: u64,
@@ -200,7 +197,7 @@ pub(super) fn built_in_providers() -> &'static BTreeMap<String, ProviderEntry> {
     PROVIDERS.get_or_init(|| {
         let path = Path::new("default-providers.toml");
         let catalogue: Catalogue =
-            toml::from_str(DEFAULT_PROVIDERS).expect("the built-in catalogue parses");
+            super::from_toml_strict(DEFAULT_PROVIDERS).expect("the built-in catalogue parses");
         for (id, entry) in &catalogue.providers {
             validate_provider(id, entry, path).expect("the built-in catalogue is valid");
         }
