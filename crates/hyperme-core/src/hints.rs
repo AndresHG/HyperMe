@@ -40,7 +40,7 @@ pub fn hint(
         .unwrap_or_else(|| ModelEntry::named(model));
     let priced = match role {
         Role::Speech => entry.price_per_hour_usd.is_some(),
-        Role::Cleanup => {
+        Role::Cleanup | Role::Commands => {
             entry.price_input_per_million_usd.is_some()
                 && entry.price_output_per_million_usd.is_some()
         }
@@ -56,16 +56,29 @@ pub fn hint(
     };
     let cost = if role == Role::Cleanup && endpoint.is_some_and(on_this_mac) {
         "Runs on this Mac: nothing leaves it for cleanup".to_owned()
+    } else if priced && role == Role::Commands {
+        // A command costs per use, not per minute of talking: the catalogue's token prices.
+        format!(
+            "USD {} in, {} out per million tokens",
+            entry.price_input_per_million_usd.unwrap_or_default(),
+            entry.price_output_per_million_usd.unwrap_or_default()
+        )
     } else if priced {
         let usd = match role {
             Role::Speech => speech_usd(&entry, minutes_per_day),
-            Role::Cleanup => cleanup_usd(&entry, &config.cleanup, minutes_per_day),
+            Role::Cleanup | Role::Commands => cleanup_usd(&entry, &config.cleanup, minutes_per_day),
         };
         format!("{} for {minutes_per_day} min a day", shown_as(usd))
     } else {
         "Price not in the catalogue".to_owned()
     };
-    let (speed, source) = match &entry.measured {
+    // The catalogue's measurements are dictation cleanup's: not a command's speed.
+    let measured = if role == Role::Commands {
+        &None
+    } else {
+        &entry.measured
+    };
+    let (speed, source) = match measured {
         Some(m) => (
             format!(
                 "{} from key release to text, measured",

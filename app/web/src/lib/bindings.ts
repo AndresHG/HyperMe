@@ -1719,7 +1719,13 @@ export type RetryEvent_Serialize = {
 };
 
 /**  One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later. */
-export type Role = "speech" | "cleanup";
+export type Role = "speech" | "cleanup" | 
+/**
+ *  Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
+ *  tools. A provider lists it when its chat endpoint takes tools; its models that can are
+ *  marked `tools`.
+ */
+"commands";
 
 /**  One row of the providers table: a role, what it uses, and what it could use. */
 export type RoleView = RoleView_Serialize | RoleView_Deserialize;

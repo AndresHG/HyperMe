@@ -190,7 +190,7 @@ impl Config {
             invalid("commands.day", message)?;
         }
         let m = &self.commands;
-        let fields = self.role_provider(Role::Cleanup, "commands.provider", &m.provider, path)?;
+        let fields = self.role_provider(Role::Commands, "commands.provider", &m.provider, path)?;
         named("commands.model", &m.model)?;
         if !m.endpoint.is_empty() {
             scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;

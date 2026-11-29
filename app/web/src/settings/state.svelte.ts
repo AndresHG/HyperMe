@@ -76,7 +76,7 @@ export class Settings {
       this.error = '';
       // Provider settings reach the next dictation at once (R-8); the rest need a restart.
       // So does muting while dictating (#221).
-      const live = section === 'speech' || section === 'cleanup' || key === 'mute_while_dictating';
+      const live = section === 'speech' || section === 'cleanup' || section === 'commands' || key === 'mute_while_dictating';
       if (!live) this.banner = true;
     } catch (e) {
       this.fail(e);

@@ -299,10 +299,10 @@
               >{/if}{hint.mine ? ' · ' + hint.mine : ''}
           </p>
         {/if}
-        {#if role === 'cleanup' && !pending}
+        {#if (role === 'cleanup' || role === 'commands') && !pending}
           <div class="effort" data-search data-words="reasoning effort thinking">
             Reasoning effort
-            <select aria-label="Reasoning effort" value={r.reasoning_effort} onchange={(e) => s.save('cleanup', 'reasoning_effort', e.currentTarget.value).then(() => s.refresh())}>
+            <select aria-label="Reasoning effort" value={r.reasoning_effort} onchange={(e) => s.save(role, 'reasoning_effort', e.currentTarget.value).then(() => s.refresh())}>
               {#each efforts as e (e)}<option value={e}>{e}</option>{/each}
             </select>
           </div>
@@ -310,7 +310,12 @@
       {/if}
     {/if}
 
-    <Fallback {r} />
+    {#if role === 'commands'}
+      <!-- Spec 27, R-21: commands use the language model's fallback; none of their own. -->
+      <p class="foot">If this model fails, the language model's fallback answers.</p>
+    {:else}
+      <Fallback {r} />
+    {/if}
     <p class="foot"><a class="link" href="#reset" onclick={(e) => (e.preventDefault(), reset())}>Reset to recommended</a></p>
   {/if}
 </section>

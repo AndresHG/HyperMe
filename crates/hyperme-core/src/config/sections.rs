@@ -277,18 +277,25 @@ pub(super) fn default_answers() -> Answers {
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Commands {
-    /// The Commands model (R-25, C-3): a provider in the catalogue that can clean (an
-    /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3.
+    /// The Commands model (R-25, C-3): a provider in the catalogue that can do commands (an
+    /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3. Each
+    /// key is optional: a file that names only some of them (a `[commands]` section Settings
+    /// added to an older file) takes the default file's for the rest.
+    #[serde(default = "default_commands_provider")]
     pub provider: String,
+    #[serde(default = "default_commands_model")]
     pub model: String,
     /// Base URL, from the catalogue unless the file sets one.
     #[serde(default)]
     pub endpoint: String,
     /// Sent as `reasoning_effort`; `off` leaves the field out.
+    #[serde(default = "default_commands_effort")]
     pub reasoning_effort: String,
     /// From key release to the card (R-20). 500 to 20000.
+    #[serde(default = "default_commands_deadline")]
     pub deadline_ms: u64,
     /// Stage 1's keyword table (R-8), in English and Spanish.
+    #[serde(default = "default_keywords")]
     pub keywords: Vec<KeywordRow>,
     /// The day rows (R-8b; spec 271, R-6 and R-15). A file without them gets the defaults.
     #[serde(default = "default_day")]
@@ -297,6 +304,26 @@ pub struct Commands {
 
 fn default_day() -> DayConfig {
     defaults().commands.day.clone()
+}
+
+fn default_commands_provider() -> String {
+    defaults().commands.provider.clone()
+}
+
+fn default_commands_model() -> String {
+    defaults().commands.model.clone()
+}
+
+fn default_commands_effort() -> String {
+    defaults().commands.reasoning_effort.clone()
+}
+
+fn default_commands_deadline() -> u64 {
+    defaults().commands.deadline_ms
+}
+
+fn default_keywords() -> Vec<KeywordRow> {
+    defaults().commands.keywords.clone()
 }
 
 fn default_double_tap_ms() -> u64 {
