@@ -476,3 +476,127 @@ test('home-no-config-note', async ({ page }) => {
   await open(page, 'home.html#home');
   await expect(page.locator('#config-note')).toHaveCount(0);
 });
+
+// Spec 235: the Insights page, as the owner's copy shows it with the 0.2 preview on: Insights
+// listed after the Dictionary with its key by position.
+const withInsights = [
+  { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+  { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
+  { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘3' },
+  { id: 'insights', title: 'Insights', page: 'home.html', shortcut: '⌘4' },
+];
+
+test('insights', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await expect(page.locator('#insights-title')).toBeVisible();
+  await expect(page.locator('nav a[data-id="insights"]')).toHaveClass(/on/);
+  await expect(page).toHaveScreenshot('insights.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // R-14, R-15: the line under the tiles; the page asked for nothing but insights.
+  await expect(page.locator('.note')).toHaveText('Counted on this Mac. Nothing is sent.');
+  const calls = await page.evaluate(() => window.__mockCalls);
+  expect(calls.filter((c) => c.startsWith('insights'))).toEqual(['insights']);
+});
+
+// AC-6a (R-8): six segments with the Commands page's words; the commands open Commands with no
+// filter, the questions open Chat; AC-8: every grid cell carries a label.
+test('insights-blocks', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await expect(page.locator('.bar .seg')).toHaveCount(6);
+  await expect(page.locator('.legend li')).toHaveText(['Done 131', 'Confirmed 44', 'Dropped 17', 'Undone 9', 'Failed 8', 'Took too long 3']);
+  const cells = page.locator('.grid .cell');
+  await expect(cells).toHaveCount(182);
+  const unlabelled = await cells.evaluateAll((all) => all.filter((c) => !c.getAttribute('aria-label')).length);
+  expect(unlabelled).toBe(0);
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 29 Nov 2026, 0 words$/);
+  // The keyboard reads a day out.
+  await page.locator('.grid').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.detail')).toContainText('Sun, 22 Nov 2026');
+  // Arrows move 26 weeks; the later arrow is off on the latest page.
+  await expect(page.getByRole('button', { name: '26 weeks later' })).toBeDisabled();
+  await page.getByRole('button', { name: '26 weeks earlier' }).click();
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 31 May 2026/);
+  await page.locator('#open-commands').click();
+  await expect(page).toHaveURL(/#commands$/);
+  await page.goto('home.html#insights');
+  await page.locator('#open-chat').click();
+  await expect(page).toHaveURL(/#chat$/);
+});
+
+// Review of PR 340: a refresh of page 0 that answers after ‹ moved to page 1 does not bring
+// page 0 back.
+test('insights-stale-answer', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__insightsCalls = 0;
+    window.__mockOverrides = { home_sections: sections };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await page.evaluate(() => {
+    const base = (args) => window.__fixtureInsights(args);
+    window.__mockOverrides.insights = (args) =>
+      args.page === 0 ? new Promise((done) => setTimeout(() => done(base(args)), 1500)) : base(args);
+  });
+  const cells = page.locator('.grid .cell');
+  await page.evaluate(() => window.__mockEmit('home://changed', null));
+  await page.waitForTimeout(1100);
+  await page.getByRole('button', { name: '26 weeks earlier' }).click();
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 31 May 2026/);
+  await page.waitForTimeout(1600);
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Sun, 31 May 2026/);
+});
+
+// AC-7 (R-11, R-12): under 200 words no speed; every block with nothing yet says so in a line.
+test('insights-empty', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    const day = (i) => new Date(Date.UTC(2026, 10, 29) - i * 86400000).toISOString().slice(0, 10);
+    window.__mockOverrides = {
+      home_sections: sections,
+      insights: () => ({
+        words_week: 0, words_all: 0, seconds_saved_week: 0, seconds_saved_all: 0, speaking_speed: null,
+        streak_current: 0, streak_longest: 0, earlier: false,
+        grid: Array.from({ length: 182 }, (_, i) => ({ day: day(181 - i), words: 0, commands: 0, top_app: null })),
+        outcomes: ['Done', 'Confirmed', 'Dropped', 'Undone', 'Failed', 'Took too long'].map((label) => ({ label, week: 0, all: 0 })),
+        questions_week: 0, questions_all: 0, tasks_week: 0, tasks_all: 0, replacements_week: 0, cleanup_words_week: 0, top_apps: [],
+      }),
+    };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await expect(page.locator('#tile-speed')).toContainText('Shows after 200 words');
+  await expect(page.locator('#commands-block')).toContainText('Your first command shows here');
+  await expect(page.locator('#commands-block')).toContainText('Your first question shows here');
+  await expect(page.locator('#tasks-block')).toContainText('Your first done task shows here');
+  await expect(page.locator('#apps-block')).toContainText('The apps you dictate into show here');
+  await expect(page.locator('.bar')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '26 weeks earlier' })).toBeDisabled();
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-7 (R-12): with the 0.2 preview off, Insights is not listed and its address opens Home.
+test('insights-preview-off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { preview_v0_2: false };
+  });
+  await open(page, 'home.html#insights');
+  await expect(page.locator('nav a[data-id="insights"]')).toHaveCount(0);
+  await expect(page.locator('#insights')).toHaveCount(0);
+  await expect(page.locator('#greeting')).toBeVisible();
+});
+
+// R-3: Reset stats asks once, then empties the counts.
+test('insights-reset', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withInsights);
+  await open(page, 'home.html#insights', { width: 1100, height: 900 });
+  await page.locator('#reset-stats').click();
+  await expect(page.locator('.reset')).toContainText('History and chats stay.');
+  await page.getByRole('button', { name: 'Reset stats' }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('insights_reset');
+});

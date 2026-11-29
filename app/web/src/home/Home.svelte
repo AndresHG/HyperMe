@@ -46,7 +46,7 @@
     }
     const n = Number(e.key);
     const target = sections[n - 1];
-    if (n >= 1 && n <= 5 && target) {
+    if (n >= 1 && n <= 9 && target) {
       e.preventDefault();
       location.hash = target.id;
     }
@@ -97,6 +97,11 @@
     {#key `${route.id}/${route.block}/${generation}`}
       {#if route.id === 'history'}
         <History {info} {scroller} />
+      {:else if route.id === 'insights'}
+        <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
+        {#await import('./Insights.svelte') then { default: Insights }}
+          <Insights />
+        {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->
         <section id="dictionary" aria-label="Dictionary">

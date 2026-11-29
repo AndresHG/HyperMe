@@ -43,6 +43,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::chats::chat_turns,
         crate::chats::chat_delete,
         crate::chats::chat_clear,
+        crate::insights::insights,
+        crate::insights::insights_reset,
         crate::runtime::pill_view,
         crate::runtime::pill_drawn,
         crate::diagnostics::diagnostics_view,

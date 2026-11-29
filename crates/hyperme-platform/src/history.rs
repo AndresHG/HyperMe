@@ -102,8 +102,9 @@ pub struct Stats {
     pub seconds_saved: i64,
 }
 
-/// The typing speed time saved is counted against (#98 R-7).
-pub const TYPING_WPM: u64 = 40;
+/// The typing speed time saved is counted against (#98 R-7), shared with Insights (spec 235,
+/// R-10).
+pub use hyperme_core::usage::TYPING_WPM;
 
 /// The columns [`item_from_row`] reads, in order.
 const ITEM_COLUMNS: &str = "id, started_ms, app, language, text, state, audio_bytes, message, \
@@ -528,7 +529,13 @@ impl SqliteHistory {
         // Day 4 since the epoch, 5 January 1970, was a Monday.
         let since_monday = (local_day - 4).rem_euclid(7);
         let week_start = (local_day - since_monday) * DAY_MS - offset_ms;
+        self.stats_since(week_start, now_ms)
+    }
 
+    /// Words and time saved of the dictations done from `start_ms` to `now_ms`, both in
+    /// milliseconds since the epoch: the Home page's count over a window the caller sets
+    /// (spec 235, R-10: Insights passes its week's start from the Mac's zone).
+    pub fn stats_since(&self, week_start: i64, now_ms: i64) -> Result<Stats, Error> {
         let mut query = Self::sql(self.db.prepare(
             // Spec 151: a voice edit's words were not dictated, so they save no typing.
             "SELECT text, audio_bytes FROM dictations
@@ -543,11 +550,10 @@ impl SqliteHistory {
             let bytes = Self::sql(row.get::<_, i64>(1))? as u64;
             audio_bytes += bytes.saturating_sub(HEADER_BYTES);
         }
-        let typing_ms = words * 60_000 / TYPING_WPM;
         let speaking_ms = audio_bytes * 1000 / (u64::from(SAMPLE_RATE) * 2);
         Ok(Stats {
             words_this_week: words,
-            seconds_saved: (typing_ms.saturating_sub(speaking_ms) / 1000) as i64,
+            seconds_saved: hyperme_core::usage::seconds_saved(words, speaking_ms),
         })
     }
 
