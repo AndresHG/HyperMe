@@ -170,6 +170,8 @@ struct ConfigView {
     retention_days: Option<u32>,
     size_limit_mb: u64,
     keep_traces: bool,
+    keep_chats: bool,
+    chats_retention_days: Option<u32>,
     timing_log: bool,
     /// The 0.2 preview switch (`hyperme_core::preview`).
     preview_v0_2: bool,
@@ -228,6 +230,11 @@ fn config_view(config: &Config) -> ConfigView {
         },
         size_limit_mb: config.history.size_limit_mb,
         keep_traces: config.history.keep_traces,
+        keep_chats: config.history.keep_chats,
+        chats_retention_days: match config.history.chats_retention_days {
+            Retention::Days(days) => Some(days),
+            Retention::Unlimited => None,
+        },
         timing_log: config.timing.log,
         preview_v0_2: hyperme_core::preview::v0_2(config),
     }
@@ -379,6 +386,7 @@ pub fn settings_set(
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).
         crate::runtime::refresh_traces(&app);
+        crate::runtime::refresh_chats(&app);
     }
     Ok(())
 }

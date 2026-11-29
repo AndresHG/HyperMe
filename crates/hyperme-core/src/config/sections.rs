@@ -181,10 +181,21 @@ pub struct History {
     /// history off. A file written before traces has no such key: on.
     #[serde(default = "keep_traces_default")]
     pub keep_traces: bool,
+    /// Spec 271, R-19 (CH-5): Chat's own **Keep chats**. A file written before Chat has no such
+    /// key: on, as history is by default.
+    #[serde(default = "keep_traces_default")]
+    pub keep_chats: bool,
+    /// Spec 271, R-19: the days a thread is kept, or "unlimited"; 30 for an older file.
+    #[serde(default = "chats_retention_default")]
+    pub chats_retention_days: Retention,
 }
 
 fn keep_traces_default() -> bool {
     true
+}
+
+fn chats_retention_default() -> Retention {
+    Retention::Days(30)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

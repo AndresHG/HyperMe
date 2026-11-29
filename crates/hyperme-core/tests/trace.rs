@@ -150,3 +150,57 @@ async fn undeclared_fields_and_text_never_reach_a_trace() {
     assert!(!shown.contains("quarterly"), "{shown}");
     assert!(!shown.contains("TextEdit"), "{shown}");
 }
+
+/// Spec 271, AC-11 (R-23): a question leaves one trace of kind `question` with the route and
+/// answer stages, whether `day_context` was offered and called, tokens, the model and the
+/// outcome; its text (question, answer, day context) never reaches it.
+#[tokio::test(start_paused = true)]
+async fn a_question_trace_keeps_numbers_and_names_only() {
+    use hyperme_core::trace::{ANSWER, FIRST_TOKEN, QUESTION, ROUTE};
+    let traces = FakeTraces::default();
+    let sinks: Vec<Arc<dyn TraceSink>> = vec![Arc::new(traces.clone())];
+    let subscriber = tracing_subscriber::registry().with(TraceLayer::new(sinks));
+    tracing::subscriber::with_default(subscriber, || {
+        let root = tracing::info_span!(
+            QUESTION,
+            turn_id = 7u64,
+            question = "secret: when is the dentist?",
+            outcome = tracing::field::Empty,
+            day_context_offered = true,
+            day_context_called = tracing::field::Empty,
+            answers_provider = "fake",
+            answers_model = "fake-model",
+        );
+        drop(tracing::info_span!(parent: &root, ROUTE));
+        {
+            let answer = tracing::info_span!(
+                parent: &root,
+                ANSWER,
+                tokens_in = 120u64,
+                tokens_out = tracing::field::Empty,
+                answer = "secret: tomorrow at 10",
+            );
+            let _in = answer.enter();
+            tracing::info!(name: FIRST_TOKEN, "first");
+            answer.record("tokens_out", 9u64);
+        }
+        root.record("day_context_called", true);
+        root.record("outcome", "answered");
+    });
+    let all = traces.all();
+    assert_eq!(all.len(), 1);
+    let shown = format!("{all:?}");
+    assert!(!shown.contains("secret"), "{shown}");
+    let trace = &all[0];
+    assert_eq!(names(trace), [QUESTION, ROUTE, ANSWER]);
+    let root = trace.root();
+    assert_eq!(root.u64("turn_id"), Some(7));
+    assert_eq!(root.name("outcome"), Some("answered"));
+    assert_eq!(root.bool("day_context_offered"), Some(true));
+    assert_eq!(root.bool("day_context_called"), Some(true));
+    assert_eq!(root.name("answers_model"), Some("fake-model"));
+    let answer = trace.span(ANSWER).unwrap();
+    assert_eq!(answer.u64("tokens_in"), Some(120));
+    assert_eq!(answer.u64("tokens_out"), Some(9));
+    assert!(answer.event_us(FIRST_TOKEN).is_some());
+}

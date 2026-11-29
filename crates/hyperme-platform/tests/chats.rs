@@ -1,0 +1,368 @@
+//! Spec 271 slice 1: Chat's threads in the history store. Tests cite the spec's requirements
+//! and acceptance criteria. Audio is synthetic; every store lives in a fresh folder under the
+//! target directory, on a manual clock.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use hyperme_core::config::Retention;
+use hyperme_core::traits::History;
+use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory, TurnState};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("chats")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn tone(ms: usize) -> Vec<i16> {
+    (0..ms * 24)
+        .map(|i| ((i as f32 * 0.05).sin() * 8000.0) as i16)
+        .collect()
+}
+
+fn history(enabled: bool, retention: Retention, size_limit_mb: u64) -> HistorySettings {
+    HistorySettings {
+        enabled,
+        retention,
+        size_limit_bytes: size_limit_mb * 1024 * 1024,
+    }
+}
+
+fn chats(keep: bool, retention: Retention) -> ChatSettings {
+    ChatSettings { keep, retention }
+}
+
+fn open_store(
+    dir: &Path,
+    settings: HistorySettings,
+    chat: ChatSettings,
+) -> (SqliteHistory, Arc<AtomicI64>) {
+    let clock = Arc::new(AtomicI64::new(100 * DAY_MS));
+    let now = clock.clone();
+    let mut store =
+        SqliteHistory::open_with_clock(dir, settings, move || now.load(Ordering::SeqCst)).unwrap();
+    store.set_chat_settings(chat).unwrap();
+    (store, clock)
+}
+
+/// A spoken question: recorded as every dictation is, then handed to Chat by the router.
+fn speak(store: &mut SqliteHistory, ms: usize) -> i64 {
+    let id = store.begin(Some("TextEdit")).unwrap();
+    for frame in tone(ms).chunks(480) {
+        store.append(id, frame).unwrap();
+    }
+    id
+}
+
+fn dictate(store: &mut SqliteHistory, text: &str, ms: usize) -> i64 {
+    let id = speak(store, ms);
+    store.done(id, text, "heard", Some("en")).unwrap();
+    id
+}
+
+/// R-9, spec 27 R-28 as amended: a spoken question becomes a turn of a new thread that holds
+/// its text and audio, and leaves no history item behind.
+#[test]
+fn a_spoken_question_moves_to_its_thread_and_leaves_no_history_item() {
+    let dir = temp_dir("moves");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 800);
+    let (thread, turn) = store
+        .ask(None, "What is the capital of Peru?", Some(dictation))
+        .unwrap();
+    assert!(store.items().unwrap().is_empty(), "no history item");
+    assert_eq!(store.question_audio(turn).unwrap(), tone(800));
+
+    store.answered(turn, "Lima.", Some("model-a")).unwrap();
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].question, "What is the capital of Peru?");
+    assert_eq!(turns[0].answer.as_deref(), Some("Lima."));
+    assert_eq!(turns[0].state, TurnState::Answered);
+    assert!(turns[0].has_audio, "history on keeps the audio");
+
+    // A follow-up goes to the same thread; a typed one has no audio.
+    let (same, typed) = store.ask(Some(thread), "And of Chile?", None).unwrap();
+    assert_eq!(same, thread);
+    store.answered(typed, "Santiago.", None).unwrap();
+    assert_eq!(store.turns(thread).unwrap().len(), 2);
+    assert_eq!(store.threads(None, 50).unwrap().len(), 1);
+}
+
+/// AC-10, R-20: with history off and Keep chats on, threads keep their text and a question's
+/// audio stays only until its answer arrives.
+#[test]
+fn history_off_drops_question_audio_once_answered() {
+    let dir = temp_dir("history-off");
+    let (mut store, _) = open_store(
+        &dir,
+        history(false, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 500);
+    let (thread, turn) = store
+        .ask(None, "¿Qué hora es en Tokio?", Some(dictation))
+        .unwrap();
+    assert!(store.question_audio(turn).is_ok(), "kept until answered");
+    store.answered(turn, "Las 3.", None).unwrap();
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns[0].question, "¿Qué hora es en Tokio?");
+    assert!(!turns[0].has_audio);
+    assert!(store.question_audio(turn).is_err());
+    assert_eq!(store.total_bytes().unwrap(), 0);
+}
+
+/// AC-10, R-20: with Keep chats off, the card works but nothing is kept after it closes.
+#[test]
+fn keep_chats_off_keeps_nothing_after_the_card_closes() {
+    let dir = temp_dir("keep-off");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 500);
+    let (thread, turn) = store
+        .ask(None, "How far is the moon?", Some(dictation))
+        .unwrap();
+    store.answered(turn, "About 384,000 km.", None).unwrap();
+    assert_eq!(
+        store.turns(thread).unwrap().len(),
+        1,
+        "while the card is open"
+    );
+    store.card_closed(thread).unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+    assert!(store.question_audio(turn).is_err());
+    assert_eq!(store.total_bytes().unwrap(), 0);
+}
+
+/// AC-10, R-19: a thread past Chat's days goes with its audio; history's days do not apply.
+#[test]
+fn threads_follow_chats_own_days() {
+    let dir = temp_dir("retention");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Days(3), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let old = speak(&mut store, 300);
+    let (old_thread, old_turn) = store.ask(None, "Old question", Some(old)).unwrap();
+    store.answered(old_turn, "Old answer", None).unwrap();
+
+    // Ten days on: past history's 3 days, inside Chat's 30.
+    clock.fetch_add(10 * DAY_MS, Ordering::SeqCst);
+    dictate(&mut store, "A dictation.", 300);
+    assert_eq!(store.threads(None, 50).unwrap().len(), 1);
+
+    // Forty days on: past Chat's 30.
+    clock.fetch_add(30 * DAY_MS, Ordering::SeqCst);
+    let (_, new_turn) = store.ask(None, "New question", None).unwrap();
+    store.answered(new_turn, "New answer", None).unwrap();
+    let threads = store.threads(None, 50).unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_ne!(threads[0].id, old_thread);
+    assert!(store.question_audio(old_turn).is_err());
+}
+
+/// AC-10, R-19a: the size limit removes the oldest items, dictations and threads alike.
+#[test]
+fn the_size_limit_removes_the_oldest_items_of_either_kind() {
+    let dir = temp_dir("size");
+    // One minute of audio is about 2.8 MB; the limit holds two of the three.
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Unlimited, 6),
+        chats(true, Retention::Unlimited),
+    );
+    let q = speak(&mut store, 60_000);
+    let (oldest_thread, turn) = store.ask(None, "Oldest question", Some(q)).unwrap();
+    store.answered(turn, "Answer", None).unwrap();
+    store.card_closed(oldest_thread).unwrap();
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let middle = dictate(&mut store, "Middle dictation.", 60_000);
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let newest = dictate(&mut store, "Newest dictation.", 60_000);
+
+    assert!(
+        store.threads(None, 50).unwrap().is_empty(),
+        "the oldest went"
+    );
+    assert!(store.turns(oldest_thread).unwrap().is_empty());
+    let ids: Vec<i64> = store.items().unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(ids, vec![newest, middle]);
+}
+
+/// AC-10, R-19a, R-21: Clear chats removes every thread and its audio and leaves dictations;
+/// deleting dictations leaves threads; deleting one thread removes its turns and audio.
+#[test]
+fn clear_chats_and_delete_act_on_threads_only() {
+    let dir = temp_dir("clear");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let kept = dictate(&mut store, "Kept dictation.", 300);
+    let q1 = speak(&mut store, 300);
+    let (first, t1) = store.ask(None, "First?", Some(q1)).unwrap();
+    store.answered(t1, "One.", None).unwrap();
+    let q2 = speak(&mut store, 300);
+    let (second, t2) = store.ask(None, "Second?", Some(q2)).unwrap();
+    store.answered(t2, "Two.", None).unwrap();
+
+    store.delete_item(kept).unwrap();
+    assert_eq!(store.threads(None, 50).unwrap().len(), 2);
+
+    store.delete_thread(first).unwrap();
+    assert!(store.turns(first).unwrap().is_empty());
+    assert!(store.question_audio(t1).is_err());
+    assert_eq!(store.threads(None, 50).unwrap()[0].id, second);
+
+    let other = dictate(&mut store, "Another dictation.", 300);
+    store.clear_chats().unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+    assert!(store.question_audio(t2).is_err());
+    assert_eq!(store.items().unwrap()[0].id, other);
+}
+
+/// R-24: a failed answer keeps the question and the failure in the thread.
+#[test]
+fn a_failed_answer_keeps_the_question() {
+    let dir = temp_dir("failed");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let q = speak(&mut store, 300);
+    let (thread, turn) = store.ask(None, "Will it rain?", Some(q)).unwrap();
+    store.turn_failed(turn, "Took too long").unwrap();
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns[0].state, TurnState::Failed);
+    assert_eq!(turns[0].message.as_deref(), Some("Took too long"));
+    assert!(turns[0].has_audio, "kept for Retry");
+}
+
+/// R-8, R-13: threads newest first in pages, and search over questions and answers ignoring
+/// case and accents.
+#[test]
+fn threads_page_newest_first_and_search_folds_accents() {
+    let dir = temp_dir("search");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let mut ids = Vec::new();
+    for n in 0..5 {
+        clock.fetch_add(1000, Ordering::SeqCst);
+        let (thread, turn) = store.ask(None, &format!("Question {n}"), None).unwrap();
+        store.answered(turn, "Nothing", None).unwrap();
+        ids.push(thread);
+    }
+    let (dentist, turn) = store.ask(None, "¿Cuándo es el dentista?", None).unwrap();
+    store.answered(turn, "Mañana a las 10.", None).unwrap();
+
+    let first = store.threads(None, 3).unwrap();
+    assert_eq!(first[0].id, dentist);
+    assert_eq!(first[0].question, "¿Cuándo es el dentista?");
+    let last = first.last().unwrap();
+    let rest = store.threads(Some((last.updated_ms, last.id)), 50).unwrap();
+    assert_eq!(first.len() + rest.len(), 6);
+    assert_eq!(rest.last().unwrap().id, ids[0]);
+
+    let found = store.search_threads("DENTISTA manana", None, 50).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, dentist);
+}
+
+/// R-9 (review of PR 323): `ask` is all or nothing. When the audio cannot move, no thread is
+/// left behind and the dictation keeps its row and its audio.
+#[test]
+fn a_failed_audio_move_leaves_the_dictation_as_it_was() {
+    let dir = temp_dir("failed-move");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 400);
+    // The first turn's audio file name is taken by a folder, so the move fails.
+    std::fs::create_dir_all(dir.join("audio").join("q-1.wav").join("blocker")).unwrap();
+    assert!(store.ask(None, "Lost?", Some(dictation)).is_err());
+    assert!(store.threads(None, 50).unwrap().is_empty());
+    assert_eq!(store.items().unwrap()[0].id, dictation);
+    assert_eq!(store.audio(dictation).unwrap(), tone(400));
+}
+
+/// R-19a (review of PR 323): the size limit removes only threads that free audio, never one
+/// still waiting for its answer or on the open card.
+#[test]
+fn the_size_limit_spares_text_only_waiting_and_open_threads() {
+    let dir = temp_dir("size-spares");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Unlimited, 6),
+        chats(true, Retention::Unlimited),
+    );
+    // Oldest: a typed thread, text only.
+    let (typed, t0) = store.ask(None, "Typed question", None).unwrap();
+    store.answered(t0, "Typed answer", None).unwrap();
+    clock.fetch_add(1000, Ordering::SeqCst);
+    // Then a spoken thread still waiting for its answer, on the open card.
+    let q = speak(&mut store, 60_000);
+    let (waiting, waiting_turn) = store.ask(None, "Waiting question", Some(q)).unwrap();
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let middle = dictate(&mut store, "Middle dictation.", 60_000);
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let newest = dictate(&mut store, "Newest dictation.", 60_000);
+
+    // The limit holds two minutes: the oldest dictation went, the threads stayed.
+    let ids: Vec<i64> = store.items().unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(ids, vec![newest]);
+    assert_ne!(middle, newest);
+    let threads: Vec<i64> = store
+        .threads(None, 50)
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(threads.contains(&typed) && threads.contains(&waiting));
+    store.answered(waiting_turn, "Late answer", None).unwrap();
+}
+
+/// R-20 (review of PR 323): with Keep chats off and history off, a failed question's audio
+/// still goes after 24 hours, while its card is open.
+#[test]
+fn keep_chats_off_still_expires_failed_audio_with_history_off() {
+    let dir = temp_dir("keep-off-history-off");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(false, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let q = speak(&mut store, 300);
+    let (thread, turn) = store.ask(None, "Will it snow?", Some(q)).unwrap();
+    store.turn_failed(turn, "Took too long").unwrap();
+    assert!(store.question_audio(turn).is_ok(), "kept for Retry");
+    clock.fetch_add(25 * 60 * 60 * 1000, Ordering::SeqCst);
+    store.cleanup().unwrap();
+    assert!(store.question_audio(turn).is_err());
+    assert_eq!(
+        store.turns(thread).unwrap().len(),
+        1,
+        "the card is still open"
+    );
+}

@@ -82,6 +82,10 @@ size_limit_mb = 1024
 # Keep each dictation's timing trace (stage times and provider names, never text), even with
 # history off: 30 days then, or as long as its history item otherwise.
 keep_traces = true
+# Keep Chat's questions and answers after the answer card closes (0.2 preview).
+keep_chats = true
+# Days to keep a chat, or "unlimited". 1 to 3650. Chats count toward the size limit above.
+chats_retention_days = 30
 
 [timing]
 # Write one line of stage timings per dictation, numbers only, never text.
