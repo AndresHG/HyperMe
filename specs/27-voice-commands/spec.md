@@ -66,6 +66,17 @@ EARS form. "The app" is HyperMe on macOS.
   keyword table in English and Spanish ("remind", "add", "task", "recuérdame", "apunta", "tarea" →
   task tools; "ticket", "issue" → tracker tools; question words → `answer`). The table lives in
   config, not code. When one row matches, the app shall skip stage 2.
+- R-8b. *Amended 29 November 2026 (spec 271 R-6 and R-15, owner's answer CH-2):* the keyword table
+  shall hold two kinds of **day rows**, in config like the rest:
+  - **Day question** rows, matched against the whole stripped question, ignoring case, accents and
+    the closing "?": "what's on today", "what do I have today", "what's my day", "my day";
+    "qué tengo hoy", "qué hay hoy", "cómo es mi día", "mi día". A match is answered locally with
+    the morning card's content (spec 271, R-6).
+  - **Day word** rows, matched as whole words anywhere in a question: today, tonight, tomorrow,
+    this morning, this afternoon, this evening, this week, after lunch, agenda, calendar,
+    schedule, meeting, meetings, free; hoy, esta noche, mañana, esta mañana, esta tarde, esta
+    semana, después de comer, agenda, calendario, reunión, reuniones, libre. A match offers the
+    `day_context` read tool to the answers model (spec 271, R-15); it does not answer locally.
 - R-8a. **Stage 2, classifier.** When no row matches, or more than one does, the app shall ask the
   classifier model (C-8: the cleanup role's model) to pick one command from the fixed list, with a
   short prompt and an output limited to the command names. Its answer narrows the tools for
@@ -144,7 +155,12 @@ EARS form. "The app" is HyperMe on macOS.
 
 - R-28. While history is on, every command shall be kept in history with its audio, transcript,
   route, the tool and fields chosen, the class, and the outcome (done, confirmed, dropped, undone,
-  failed). This feeds the Home Commands page (#231) and Insights (#235).
+  failed, took too long). This feeds the Home Commands page (#231) and Insights (#235).
+  *Amended 29 November 2026 (spec 271, CH-5):* questions are not kept in history. A question's
+  text and audio belong to its Chat thread alone, under Chat's own **Keep chats** setting (spec
+  271, R-19 to R-21), so Clear history, Clear chats and Keep chats each act on one store. The
+  outcome "took too long" is the deadline of R-20, kept apart from "failed" so the Commands page
+  and Insights show the same six outcomes.
 - R-29. The trace (spec 182) shall record for each command: router time, pre-filter result, tools
   offered, time to first token, time to the tool call, release to card, and the outcome.
 - R-30. A command shall send to the Commands model only the transcript, the narrowed tool list, the
@@ -207,7 +223,8 @@ EARS form. "The app" is HyperMe on macOS.
 - AC-12. The Commands row lists only tool-calling models, defaults to the cleanup pair, and a change
   is used by the next command. (R-25)
 - AC-13. History and the trace hold the R-28 and R-29 fields for a done, a dropped and an undone
-  command; with history off, nothing is written. (R-28, R-29)
+  command; with history off, nothing is written. A question leaves no history item, only its
+  Chat thread (amended 29 November 2026). (R-28, R-29)
 - AC-14. On the owner's command samples in the quality harness (at least 40, Spanish and English,
   covering each shipped command and 10 that should stay dictation), the right route for every one,
   the right tool for at least 95%, and fields judged right by the owner for at least 90%. (R-2, R-8,

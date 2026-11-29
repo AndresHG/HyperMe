@@ -66,8 +66,9 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 
 ### "What's on today?"
 
-- R-6. When the question asks for the day ("what's on today?", "¿qué tengo hoy?", and the
-  keyword table's day rows), the app shall answer from local data without a model call: the card
+- R-6. When the question matches a **day question** row of the keyword table (spec 27, R-8b:
+  "what's on today?", "what do I have today?", "¿qué tengo hoy?", "¿qué hay hoy?" and the others
+  listed there), the app shall answer from local data without a model call: the card
   shows the same content as the morning card at that moment (spec 92, R-20), within 150 ms, and
   the thread in Chat holds it. A follow-up ("and tomorrow?", "move the dentist to Friday") goes
   to the model with the day context (CH-2).
@@ -79,7 +80,9 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - R-8. Chat shall show threads newest first, grouped by day as History is (spec 98, R-10), each a
   row with the question's first line and the time; a click or ↵ opens the thread on the right.
 - R-9. Every question asked by voice shall be kept as a thread in Chat, whether or not ⌘O was
-  pressed (CH-1).
+  pressed (CH-1), while Keep chats is on (R-19). The thread is the only place a question's text
+  and audio are kept: questions make no history item (spec 27, R-28 as amended 29 November 2026),
+  so History and the Commands page do not list them.
 - R-10. An open thread shall have a field at the bottom, "Ask a follow-up", which also takes a
   dictation (hold Fn while the field has focus: the words go in the field, not pasted elsewhere),
   and ↵ sends it. A new thread starts from **New question** (⌘N).
@@ -97,8 +100,9 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   question uses it (spec 27, R-17), and the day context only under R-15.
 - R-15. The answers model shall get the day context only by calling a read tool `day_context`
   (date range: today, tomorrow or this week; at most 7 days). The app shall offer the tool only
-  when the question's words match the day rows of the keyword table or the thread already used
-  it (CH-2). The tool returns titles, times and states; never task notes, mail content, attendee
+  when the question holds a **day word** of the keyword table (spec 27, R-8b: today, tomorrow,
+  this week, after lunch, calendar, meeting; hoy, mañana, esta semana, reunión and the others
+  listed there) or the thread already used it (CH-2). The tool returns titles, times and states; never task notes, mail content, attendee
   addresses or event descriptions.
 - R-16. Web search shall be used only through a search connector the user added (an MCP server
   marked read). With none, the model answers from what it knows and says when a question needs
@@ -116,11 +120,14 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   unlimited, beside the history settings (Settings → History). The defaults match dictation
   history's (on, 30 days). A change to history's setting does not change Chat's.
 - R-19a. Threads shall count toward the history's size limit (default 1 GB); when it is reached,
-  the oldest items go first, dictations and threads alike. **Clear chats** deletes every thread;
-  **Clear history** leaves threads alone.
-- R-20. While history is off and Keep chats is on, threads shall still be kept with their text,
-  but the audio of a spoken question shall not be kept once its answer arrives (audio follows the
-  history switch, PRD section 9). While Keep chats is off, the answer card shall work as above,
+  the oldest items go first, dictations and threads alike. Each button acts on one store, as each
+  switch does: **Clear chats** deletes every thread with its audio; **Clear history** deletes
+  dictations and commands and leaves threads alone, and says so under the button ("Chats are kept.
+  Clear chats removes them.").
+- R-20. A thread shall keep the audio of a spoken question until its answer arrives (so a dropped
+  connection can retry it), and afterwards only while dictation history is on: audio on disk
+  follows the history switch (PRD section 9). So while history is off and Keep chats is on,
+  threads keep their text and drop each question's audio once it is answered. While Keep chats is off, the answer card shall work as above,
   no thread shall be kept after the card closes, and Chat shall say "Chats are not kept" with a
   link to the setting (CH-5).
 - R-21. Deleting a thread shall delete its turns and any audio of its spoken questions.
@@ -132,9 +139,13 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - R-23. Each question shall leave a trace (spec 182) of kind `question` with: route time, whether
   `day_context` was offered and called, time to first token, time to last token, tokens in and
   out, the model name, and the outcome (`answered`, `failed`, `cancelled`). No text.
-- R-24. When the answers model fails or passes the deadline (default 6 s to first token), the card
-  shall say what failed with Retry and Paste as text, as spec 27, R-20 and R-21 do; the thread
-  keeps the question and the failure.
+- R-24. When the answers model fails or passes the deadline (default 6 s from release to first
+  token), the card shall say what failed with Retry and Paste as text, as spec 27, R-20 and R-21
+  do; the thread keeps the question and the failure. The deadline differs from a command's 4 s
+  (spec 27, R-20) on purpose: a command's deadline ends at a finished card from a small, fast
+  model, while a question's card is already showing "Question" (spec 27, R-18) and its deadline
+  ends at the first streamed word from the answers model, usually a larger one (PRD 7.2). Both
+  live in config.
 
 ### Budgets
 
@@ -154,14 +165,16 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   (R-2)
 - AC-3 *(fake)*: "Hyper, …" while the card is open adds a turn to the same thread; a dictation
   without the name pastes and closes the card. (R-5)
-- AC-4 *(fake)*: "What's on today?" and "¿Qué tengo hoy?" show the day card with no request to
-  the fake server (it fails the test if called), from a fixture of 10 000 tasks in under 150 ms.
-  (R-6)
+- AC-4 *(fake)*: Every day question row of spec 27 R-8b, in English and Spanish, with and without
+  "¿" and "?", shows the day card with no request to the fake server (it fails the test if
+  called), from a fixture of 10 000 tasks in under 150 ms; "what's on tomorrow?" (a day word, not a
+  day question) goes to the server. (R-6)
 - AC-5 *(fake)*: Ten questions make ten threads, newest first, grouped by day; search
   "dentista manana" finds the thread holding "dentista" and "mañana". (R-8, R-9, R-13)
 - AC-6 *(fake)*: The 21st turn is refused with the line of R-11. (R-11)
 - AC-7 *(fake)*: Against a test server, a question with no day words carries only the R-14 fields
-  and no `day_context` tool; "what do I have after lunch?" offers it, and its result holds titles
+  and no `day_context` tool; "what do I have after lunch?" and "¿tengo reuniones mañana?" offer
+  it, and its result holds titles
   and times but no task note, mail text or attendee address from the fixture. (R-14, R-15)
 - AC-8 *(fake)*: With no search connector, no search tool is offered; with a fake read connector,
   it is. (R-16)
@@ -170,10 +183,11 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   `<img src=x onerror=…>` renders as text. (R-17, R-18)
 - AC-10 *(fake)*: Threads follow Chat's retention: a thread past its days is removed with its
   audio, and the size limit removes the oldest items whether dictations or threads; changing
-  history's days leaves Chat's unchanged; Clear chats removes threads and Clear history does not.
-  With history off and Keep chats on, threads keep their text and no question audio remains; with
+  history's days leaves Chat's unchanged; Clear chats removes threads and their audio, and Clear
+  history removes neither; a question adds no row to the history items. With history off and Keep
+  chats on, threads keep their text and no question audio remains after the answer; with
   Keep chats off, nothing is in the tables after the card closes and Chat shows the line linking
-  to the setting. (R-19 to R-21)
+  to the setting. (R-9, R-19 to R-21)
 - AC-11 *(fake)*: The trace of a question holds the R-23 fields and none of the fixture's texts
   (privacy grep of spec 182, AC-3, extended to questions). (R-23)
 - AC-12 *(fake)*: A slow fake gives the failure card at the deadline with Retry and Paste as text;
@@ -223,6 +237,6 @@ Asked on 29 November 2026 through the 0.2 coordinator; the recommendation is fir
 | --- | --- | --- |
 | D-1 | Questions go to a Chat tab, answered by the answers model, the answer pops up from the pill and continues in Chat | Owner, 28 November 2026, spec 27 C-6 |
 | D-2 | Answers have their own model row, cheap and fast by default, switchable from the card with regenerate | Owner, PRD Q-11 |
-| D-3 | Calendar content may go to the user's own model provider only when a question needs it; task titles leave only as context for a spoken command | Owner, PRD G-3; spec 92 R-40 |
+| D-3 | Calendar content may go to the user's own model provider only when a question needs it (PRD G-3). Task titles and notes may leave the Mac as context for a spoken command or to the user's own language model provider (spec 92, R-40), so `day_context` sending task titles and states to the answers provider is allowed; this spec still sends titles only, never notes (R-15) | Owner, PRD G-3; spec 92 R-40 |
 | D-4 | Short exchanges, not a chat client | PRD section 8 |
 | D-5 | CH-1 to CH-5 as answered above | Owner, 29 November 2026 |

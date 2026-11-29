@@ -85,8 +85,11 @@ EARS form. "The app" is HyperMe on macOS. Behind the 0.2 preview switch.
   page shall delete it.
 - R-4. While history is off, the app shall still keep `usage_day` unless **Keep usage stats** (on
   by default, under Settings → History, beside Keep timing traces) is off (IN-2).
-- R-5. On first run after this ships, the app shall fill `usage_day` once from the history it
-  still holds, so the page is not empty on day one.
+- R-5. On first run after this ships, the app shall fill `usage_day` once from what it still
+  holds, so the page is not empty on day one: dictations, words, speaking time, words per app and
+  commands by outcome from history, and questions from Chat's threads. History does not keep
+  dictionary replacements or words changed by cleanup per item, so those columns start at zero for
+  the filled days and count from then on.
 - R-6. Tasks done shall be read from the task store's `day_log` (spec 92), not copied.
 
 ### The page
@@ -100,9 +103,11 @@ EARS form. "The app" is HyperMe on macOS. Behind the 0.2 preview switch.
   - **Activity**: a grid of the last 26 weeks, one cell per day, Monday first, shaded in five steps
     by words that day; hover or focus shows the date, words, commands and the top app; arrows move
     back 26 weeks at a time as far as `usage_day` goes;
-  - **Commands and questions**: commands this week and all time, a bar split by outcome (done,
-    confirmed, dropped, undone, failed), and questions asked; a click opens Home → Commands or
-    Chat filtered to that outcome;
+  - **Commands and questions**: commands this week and all time, a bar split by the six outcomes of
+    spec 27 R-28 (done, confirmed, dropped, undone, failed, took too long; the same list and labels
+    as the Commands page), and questions asked. A click on the commands opens Home → Commands with
+    no filter; a click on the questions opens Chat. There is no click per outcome: the Commands
+    page filters by group (All, Done, Needs a look), not by outcome;
   - **Tasks**: done this week and all time;
   - **Fixes**: dictionary replacements and words changed by cleanup, this week;
   - **Top apps**: five apps by words in the last 30 days, a bar each.
@@ -154,6 +159,10 @@ EARS form. "The app" is HyperMe on macOS. Behind the 0.2 preview switch.
   ending yesterday counts; a gap breaks it; a week across a daylight-saving change), commands by
   outcome, questions and tasks done all match a hand count; time saved equals the Home page's
   number for the same week. (R-8 to R-11)
+- AC-6a *(fake)*: A fixture with one command of each of the six outcomes draws six bar segments
+  labelled as on the Commands page; a click on the commands opens Commands with All selected, and
+  a click on the questions opens Chat. A history-filled day has zero fixes and right counts
+  otherwise. (R-5, R-8)
 - AC-7 *(fake)*: With 150 words in the window, speaking speed is not shown; with 200, it is.
   Empty blocks show their line; with the preview switch off, the commands block is absent. (R-11,
   R-12)

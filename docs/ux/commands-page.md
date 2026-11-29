@@ -1,7 +1,7 @@
 # Home → Commands: design note (#231)
 
-**Status:** draft, 29 November 2026; its open question (how Steps read) answered by the owner the same day. **Size:** M, so the acceptance criteria live in the issue
-([#231](https://github.com/AndresHG/hyperme/issues/231)); this note is the short design behind them.
+**Status:** draft, 29 November 2026; its open question (how Steps read) answered by the owner the same day. **Size:** M: the acceptance criteria are at the end of this note and copied to the issue
+([#231](https://github.com/AndresHG/hyperme/issues/231)).
 **Version:** 0.2, behind the "0.2 preview" switch. **Traces to:** spec
 [27](../../specs/27-voice-commands/spec.md) R-15a, R-28, R-29 and C-5; spec
 [182](../../specs/182-trace-store/spec.md) (trace store); spec [98](../../specs/98-home-window/spec.md)
@@ -21,13 +21,15 @@ A list in History's shape (day cards, newest first, 50 at a time), one row per c
 | Time | history item `started_ms` |
 | What you said | the history item's transcript, name stripped ("remind me to call the dentist tomorrow at 10") |
 | What Hyper did | the tool's plain-words label and the main field ("Task · Call the dentist · Fri 10:00", "GitHub issue · hyperme#312") |
-| Outcome | a small label: Done, Confirmed, Dropped, Undone, Failed, Took too long |
+| Outcome | a small label, one of the six outcomes of spec 27 R-28: Done, Confirmed, Dropped, Undone, Failed, Took too long (Insights uses the same list and labels) |
 | Action on the right | **Undo** for a local action done today and not undone; **Open** for an outside action with a link; **Retry** for a failed one |
 
 Questions are not listed here: they live in Chat (#271). Voice edits (spec 151) are listed, as
 "Edit · Make this shorter", with no Undo here (the edit was undone with ⌘Z in place or not at all).
 
-Filter at the top: All, Done, Needs a look (failed, took too long, dropped). Search as in History.
+Filter at the top, by group: **All**; **Done** (done, confirmed); **Needs a look** (failed, took
+too long, dropped). Undone rows show under All only. Search as in History. Insights opens this
+page with All selected (spec 235, R-8).
 
 ## The details sheet
 
@@ -74,3 +76,30 @@ A click or Space opens a sheet, as History rows do (spec 98, R-11):
 
 - Re-running a command from the page with changed fields (needs card editing, C-7: after 0.2).
 - Commands from other devices, export, charts (Insights, #235, counts commands).
+
+## Acceptance criteria
+
+*(fake)* runs in CI with fixtures and a paused clock. Each cites what it proves.
+
+- AC-1 *(fake)*: A fixture of commands over three days lists them in day cards, newest first, 50 at
+  a time, with time, what was said (name stripped), what Hyper did and the outcome label; a question
+  in the fixture is not listed, and a voice edit is listed as "Edit · …" with no Undo. (What the
+  page shows; spec 27, R-28)
+- AC-2 *(fake)*: One command of each of the six outcomes shows its label; Done lists done and
+  confirmed, Needs a look lists failed, took too long and dropped, and All lists all six. (Filters)
+- AC-3 *(fake)*: Undo on a local action done today reverses it in the task store and the row turns
+  Undone; at 23:59 the Undo is there, and after local midnight it is gone. (Undo until the end of
+  the day; spec 27, R-15a, C-5)
+- AC-4 *(fake)*: Undo of an `add_tasks` chain of three removes all three tasks in one step. (Chain
+  undo)
+- AC-5 *(fake)*: When the task was edited after the command, Undo asks "Edited since. Undo
+  anyway?" once; Cancel changes nothing, and Undo anyway applies it. (Edited since)
+- AC-6 *(fake)*: An outside action shows Open with its link and no Undo; a failed one shows Retry,
+  which runs the command again only after a new ↵ (spec 27, R-16: no automatic retry). (Actions)
+- AC-7 *(fake)*: The details sheet shows You said, Hyper understood (both dates when the words and
+  the model disagree), Steps in plain words with no tool name or JSON until Show details, and the
+  stage bars. (The details sheet; spec 27, R-11)
+- AC-8 *(fake)*: With history off, rows come from traces only, "What you said" is hidden with the
+  History-is-off line, and Undo still works on today's local actions. (Where the data comes from)
+- AC-9 *(fake)*: With 1 000 commands in the fixture, the first rows arrive in under 100 ms on CI's
+  machine as a guard; with the 0.2 preview switch off, the section is absent. (Budgets)
