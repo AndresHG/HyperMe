@@ -98,7 +98,7 @@ impl Drop for Checking {
 
 /// One account's client for one remote server, with its keychain sign-in and request counter;
 /// `None` for a server that is not remote.
-fn remote_server(
+pub(super) fn remote_server(
     connector: &hyperme_core::registry::Connector,
     server: &hyperme_core::registry::Server,
     account: &str,
@@ -170,6 +170,10 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
                     let held = u32::try_from(report.held_back).unwrap_or(u32::MAX);
                     (report.threads, held)
                 }),
+            // GitHub's open issues assigned to the account (spec 92 slice 11).
+            "issues" => sync::pull_issues(caller, &**store, account, pull, now, &MacClock)
+                .await
+                .map(|report| (report.issues, 0)),
             _ => Ok((0, 0)),
         };
         if let Err(sync::SyncError::SignInAgain) = &result {

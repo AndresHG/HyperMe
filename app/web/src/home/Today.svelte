@@ -1,7 +1,7 @@
 <script lang="ts">
   // Today (#92): tasks on the left in Things' style, the schedule on the right. Rolled over too
   // often, a task asks once below the list (R-14); tasks waiting on another sit under it (R-10).
-  import { commands, type TaskAction, type TodayPage } from '../lib/ipc';
+  import { commands, type CloseOfferView, type TaskAction, type TodayPage } from '../lib/ipc';
   import { duration } from './format';
   import TaskRow from './TaskRow.svelte';
 
@@ -10,6 +10,10 @@
   let failed = $state('');
   let draft = $state('');
   let adder = $state<HTMLInputElement>();
+  // "Close … in GitHub too?" after a mirrored issue is ticked done (D-5): ↵ closes, Esc not now.
+  let offer = $state<CloseOfferView | null>(null);
+  let closing = $state(false);
+  let closed = $state('');
 
   /** Reads the day again. */
   export async function load() {
@@ -23,11 +27,41 @@
 
   async function act(id: number, action: TaskAction, value: string | null = null) {
     try {
-      await commands.tasksAct(id, action, value);
+      const asked = await commands.tasksAct(id, action, value);
+      if (asked) {
+        if (offer) commands.tasksCloseAtSource(offer.task, false).catch(() => {});
+        offer = asked;
+        closed = '';
+      }
     } catch (e) {
       error = String(e);
     }
     await load();
+  }
+
+  async function answer(close: boolean) {
+    if (!offer || closing) return;
+    const task = offer.task;
+    closing = close;
+    try {
+      closed = await commands.tasksCloseAtSource(task, close);
+    } catch (e) {
+      error = String(e);
+    }
+    closing = false;
+    offer = null;
+  }
+
+  function offerKeys(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      answer(false);
+    }
+  }
+
+  // The offer's ↵ button takes focus, so Enter closes and Esc leaves it open at GitHub.
+  function focus(node: HTMLElement) {
+    node.focus();
   }
 
   async function add(e: KeyboardEvent) {
@@ -63,6 +97,15 @@
             <input class="add" bind:this={adder} bind:value={draft} placeholder="New task" aria-label="New task for today" onkeydown={add} />
           </div>
         </div>
+        {#if offer}
+          <div class="stale">
+            <span class="what">{offer.question}</span>
+            <button onkeydown={offerKeys} onclick={() => answer(false)}>Not now <kbd>esc</kbd></button>
+            <button class="main" disabled={closing} use:focus onkeydown={offerKeys} onclick={() => answer(true)}>Close <kbd>↵</kbd></button>
+          </div>
+        {:else if closed}
+          <p class="closed">{closed}</p>
+        {/if}
         {#each page.lines.filter((l) => l.stale) as line (line.id)}
           <div class="stale">
             <span class="what"><b>{line.title}</b> has rolled over {line.rolled} times.</span>
@@ -125,6 +168,7 @@
   .stale .what { flex: 1; min-width: 0; }
   .stale > button, .stale > input { flex: none; }
   .stale b { color: var(--color-label); }
+  .closed { margin: var(--space-3) var(--space-2) 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
   .stale button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .stale button:hover { border-color: var(--color-accent); }
   .stale input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); color: inherit; }

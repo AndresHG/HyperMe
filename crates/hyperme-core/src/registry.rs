@@ -138,6 +138,11 @@ pub struct Pull {
     pub body_tool: Option<String>,
     pub body_arg: Option<String>,
     pub body_path: Option<String>,
+    /// Issues: the "ask before" tool that closes an item at its source when its task is ticked
+    /// done, and the arguments always sent with it (spec 92 slice 11, D-5).
+    pub close_tool: Option<String>,
+    #[serde(default)]
+    pub close_args: BTreeMap<String, String>,
     pub into: String,
 }
 
@@ -698,6 +703,20 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                     return Err(fail(format!("a pull into mail needs fields.{field}")));
                 }
             }
+        }
+        if pull.into == "issues" {
+            for field in ["id", "title"] {
+                if !pull.fields.contains_key(field) {
+                    return Err(fail(format!("a pull into issues needs fields.{field}")));
+                }
+            }
+        }
+        if let Some(tool) = &pull.close_tool
+            && file.tools.access(tool) != ToolAccess::Ask
+        {
+            return Err(fail(format!(
+                "close_tool {tool} must ask before it runs: it changes the source"
+            )));
         }
         if pull.into == "events" {
             for field in ["id", "title", "start", "end"] {

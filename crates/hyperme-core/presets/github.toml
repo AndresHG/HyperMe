@@ -49,6 +49,23 @@ enter = "Create issue"
 fixed = { method = "create" }
 fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
 
+# Spec 92 slice 11: the open issues assigned to the account, mirrored as tasks (D-6); an issue
+# no longer in a complete answer closed at GitHub, and its task is done (R-12). search_issues
+# answers {total_count, incomplete_results, items: [{number, title, state, html_url}]} (checked
+# 29 November 2026). Ticking a mirrored issue done offers to close it with close_tool, behind ↵
+# (D-5).
+[[pull]]
+server = "issues"
+tool = "search_issues"
+args = { query = "is:open is:issue assignee:@me archived:false" }
+keep = ["number", "title", "html_url"]
+list = "items"
+fields = { id = "html_url", title = "title", number = "number", url = "html_url" }
+mirror = true
+close_tool = "issue_write"
+close_args = { method = "update", state = "closed", state_reason = "completed" }
+into = "issues"
+
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask".
 [tools]
 read = ["issue_read", "list_issues", "search_issues", "get_label", "list_issue_types",

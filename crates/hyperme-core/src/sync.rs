@@ -723,3 +723,168 @@ pub async fn fetch_body<C: ToolCaller>(
         .ok_or_else(|| format!("{tool}: no body text in the answer"))?;
     Ok(untrusted(text))
 }
+
+/// What one issues pull did (spec 92 slice 11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IssueReport {
+    /// Open issues seen.
+    pub issues: usize,
+    /// Mirrored tasks done because their issue is no longer open.
+    pub closed: usize,
+    pub skipped: usize,
+}
+
+/// `owner/name#123` from an issue link `https://github.com/owner/name/issues/123`.
+fn issue_ref(url: &str) -> Option<(String, String, u64)> {
+    let path = url.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    let (owner, repo, kind, number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (kind == "issues" && parts.next().is_none())
+        .then(|| Some((owner.to_owned(), repo.to_owned(), number.parse().ok()?)))
+        .flatten()
+}
+
+/// Runs an issues pull for one account (spec 92 slice 11): each open issue becomes or updates
+/// its mirrored task, and when the answer holds every issue, a mirrored task of this account
+/// whose issue is gone is marked done, which frees what it blocks (R-12, AC-6). A partial
+/// answer closes nothing.
+pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
+    caller: &C,
+    tasks: &T,
+    account: &str,
+    pull: &Pull,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<IssueReport, SyncError> {
+    let args = expand_args(&pull.args, now, zone);
+    let answer = caller.call(&pull.server, &pull.tool, args).await?;
+    let mut report = IssueReport::default();
+    let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+    let mut seen = Vec::new();
+    let listed = items(&answer, pull)?;
+    for item in listed {
+        let field = |name: &str| text_at(item, &pull.fields, name);
+        let (Some(id), Some(title)) = (field("id"), field("title")) else {
+            report.skipped += 1;
+            continue;
+        };
+        let notes = issue_ref(&id).map(|(owner, repo, number)| format!("{owner}/{repo}#{number}"));
+        let task = NewTask {
+            title,
+            notes,
+            day: None,
+            due: None,
+            source: Source::Mirror {
+                name: pull.server.clone(),
+                account: Some(account.to_owned()),
+                reference: id.clone(),
+                url: field("url").or_else(|| Some(id.clone())),
+            },
+            blocked_by: Vec::new(),
+            created_at: at_ms,
+            arrived_day: local_day(now, zone),
+            check_date: false,
+        };
+        tasks
+            .upsert_mirror(task, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        seen.push(id);
+        report.issues += 1;
+    }
+    let complete = answer["incomplete_results"] != Value::Bool(true)
+        && answer["total_count"]
+            .as_u64()
+            .is_none_or(|total| total as usize <= listed.len());
+    if !complete {
+        return Ok(report);
+    }
+    for task in tasks.open().await.map_err(|e| e.to_string())? {
+        let Source::Mirror {
+            name,
+            account: owner,
+            reference,
+            ..
+        } = &task.source
+        else {
+            continue;
+        };
+        if *name != pull.server || owner.as_deref() != Some(account) || seen.contains(reference) {
+            continue;
+        }
+        let gone = NewTask {
+            title: task.title.clone(),
+            notes: task.notes.clone(),
+            day: task.day,
+            due: task.due,
+            source: task.source.clone(),
+            blocked_by: Vec::new(),
+            created_at: at_ms,
+            arrived_day: local_day(now, zone),
+            check_date: false,
+        };
+        tasks
+            .upsert_mirror(gone, Some(at_ms))
+            .await
+            .map_err(|e| e.to_string())?;
+        report.closed += 1;
+    }
+    Ok(report)
+}
+
+/// "Close #123 in GitHub too?" after a mirrored issue is ticked done (D-5): the question, and
+/// the one write ↵ sends. Nothing is sent here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloseOffer {
+    pub question: String,
+    pub account: String,
+    pub server: String,
+    pub tool: String,
+    pub arguments: Value,
+}
+
+/// The offer for `task`, when it mirrors an issue from a connected account whose pull can
+/// close it; `None` for any other task.
+pub fn close_offer(
+    task: &crate::tasks::Task,
+    registry: &Registry,
+    connectors: &Connectors,
+) -> Option<CloseOffer> {
+    let Source::Mirror {
+        name,
+        account: Some(account),
+        reference,
+        ..
+    } = &task.source
+    else {
+        return None;
+    };
+    let entry = connectors
+        .accounts
+        .iter()
+        .find(|a| a.enabled && a.id() == *account)?;
+    let connector = registry.get(&entry.connector)?;
+    let pull = connector
+        .pulls
+        .iter()
+        .find(|p| p.server == *name && p.into == "issues")?;
+    let tool = pull.close_tool.clone()?;
+    if connector.access(&tool) != crate::registry::ToolAccess::Ask {
+        return None;
+    }
+    let (owner, repo, number) = issue_ref(reference)?;
+    let mut arguments = Map::new();
+    for (key, value) in &pull.close_args {
+        arguments.insert(key.clone(), Value::String(value.clone()));
+    }
+    arguments.insert("owner".to_owned(), Value::String(owner.clone()));
+    arguments.insert("repo".to_owned(), Value::String(repo.clone()));
+    arguments.insert("issue_number".to_owned(), Value::from(number));
+    Some(CloseOffer {
+        question: format!("Close {owner}/{repo}#{number} in {} too?", connector.name),
+        account: account.clone(),
+        server: pull.server.clone(),
+        tool,
+        arguments: Value::Object(arguments),
+    })
+}

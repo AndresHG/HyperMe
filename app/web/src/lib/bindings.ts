@@ -255,6 +255,11 @@ export const commands = {
 	 *  the others the user may name.
 	 */
 	connectorsSetRepos: (account: string, defaultRepo: string, repos: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_repos", { account, defaultRepo, repos }, options),
+	/**
+	 *  ↵ on "Close … in GitHub too?" (D-5): sends the one close, never retried (spec 27 R-16).
+	 *  Not now forgets the offer. Returns what the row says after.
+	 */
+	tasksCloseAtSource: (task: number, close: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string>("tasks_close_at_source", { task, close }, options),
 	/**  Adds a custom server and returns its id; its bearer token, if any, is entered next. */
 	connectorsAddCustom: (form: CustomForm, options?: InvokeOptions) => __TAURI_INVOKE<string>("connectors_add_custom", { form }, options),
 	/**  A custom server's bearer token goes straight to the keychain; it is never sent back. */
@@ -308,9 +313,10 @@ export const commands = {
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
 	/**
 	 *  A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-	 *  or `rename` with `value` the new title.
+	 *  or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+	 *  close it there too.
 	 */
-	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_act", { id, action, value }, options),
+	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
@@ -585,6 +591,13 @@ export type ChoiceView = {
 	value: string,
 	label: string,
 	deny: boolean,
+};
+
+/**  What Today asks after a mirrored issue is ticked done (spec 92 slice 11, D-5). */
+export type CloseOfferView = {
+	task: number,
+	/**  "Close AndresHG/HyperMe#350 in GitHub too?" */
+	question: string,
 };
 
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
