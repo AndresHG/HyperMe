@@ -12,6 +12,10 @@ fn show_while_idle() -> bool {
 pub struct Dictation {
     /// R-8.
     pub hotkey: Hotkey,
+    /// Spec 27, R-1 and R-26: held, it makes the dictation a command without saying the name.
+    /// Optional and unset by default; Settings offers it in slice 5.
+    #[serde(default, deserialize_with = "command_hotkey")]
+    pub command_hotkey: Option<Hotkey>,
     /// R-5: a shorter hold pastes nothing.
     pub min_hold_ms: u64,
     /// R-7.
@@ -349,9 +353,25 @@ impl TryFrom<String> for Hotkey {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, String> {
+        Hotkey::parse(&value, "dictation.hotkey")
+    }
+}
+
+/// `dictation.command_hotkey`: a hotkey whose errors name its own key. Not `command_key`:
+/// a name ending in `_key` reads as a secret to the config check.
+fn command_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|value| Hotkey::parse(&value, "dictation.command_hotkey"))
+        .transpose()
+        .map_err(serde::de::Error::custom)
+}
+
+impl Hotkey {
+    /// Reads a hotkey written as in the config; errors name `field`.
+    fn parse(value: &str, field: &str) -> Result<Self, String> {
         let invalid = |why: &str| {
             format!(
-                "dictation.hotkey is {value:?}: {why}. Write \"fn\", \"right_option\" or a chord \
+                "{field} is {value:?}: {why}. Write \"fn\", \"right_option\" or a chord \
                  such as \"ctrl+option+space\""
             )
         };

@@ -315,6 +315,42 @@ fn hotkeys_fn_right_option_and_chords() {
     }
 }
 
+/// Spec 27, R-26 (AC-1, R-1): the command key is optional and unset by default; it takes the
+/// same values as the hotkey, must differ from it, and an error names its own key.
+#[test]
+fn the_command_key_is_optional_and_unset_by_default() {
+    assert_eq!(Config::default().dictation.command_hotkey, None);
+    let without = default_with("# command_hotkey = \"right_option\"\n", "");
+    assert_eq!(parse(&without).unwrap().dictation.command_hotkey, None);
+    let with_key = |value: &str| {
+        parse(&default_with(
+            "# command_hotkey = \"right_option\"",
+            &format!("command_hotkey = \"{value}\""),
+        ))
+    };
+    assert_eq!(
+        with_key("right_option").unwrap().dictation.command_hotkey,
+        Some(Hotkey::RightOption)
+    );
+    assert_eq!(
+        with_key("ctrl+option+space")
+            .unwrap()
+            .dictation
+            .command_hotkey,
+        Some(Hotkey::Chord {
+            modifiers: vec![Modifier::Ctrl, Modifier::Option],
+            key: "space".into()
+        })
+    );
+    for bad in ["", "space", "ctrl+"] {
+        let msg = with_key(bad).unwrap_err().to_string();
+        assert!(msg.contains("dictation.command_hotkey"), "{bad:?}: {msg}");
+        assert!(!msg.contains("dictation.hotkey"), "{bad:?}: {msg}");
+    }
+    let msg = with_key("fn").unwrap_err().to_string();
+    assert!(msg.contains("dictation.command_hotkey"), "{msg}");
+}
+
 /// R-18: history keeps 30 days or unlimited.
 #[test]
 fn retention_can_be_unlimited() {

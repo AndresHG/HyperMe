@@ -44,6 +44,13 @@ impl Config {
         };
 
         let d = &self.dictation;
+        if d.command_hotkey.as_ref() == Some(&d.hotkey) {
+            invalid(
+                "dictation.command_hotkey",
+                "is the same key as dictation.hotkey: choose another key or leave it out"
+                    .to_owned(),
+            )?;
+        }
         range("dictation.min_hold_ms", d.min_hold_ms, 50, 2000)?;
         range("dictation.max_length_s", d.max_length_s, 5, 600)?;
         range("dictation.double_tap_ms", d.double_tap_ms, 100, 1000)?;
