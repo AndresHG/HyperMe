@@ -664,9 +664,11 @@ impl hyperme_core::commands::handler::CommandHandler for FakeCommands {
 }
 
 /// A question handler that logs what it is asked and answers `answer`; `None` never answers.
+/// `holds` sets the question's kept flag first, as Chat does once its thread holds it.
 pub struct FakeQuestions {
     pub log: Log,
     pub answer: Option<hyperme_core::commands::questions::Asked>,
+    pub holds: bool,
 }
 
 impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
@@ -680,6 +682,9 @@ impl hyperme_core::commands::questions::QuestionHandler for FakeQuestions {
             "question: {} | id {:?} | selection {:?} | app {:?}",
             question.text, question.dictation, question.selection, question.app
         ));
+        if self.holds {
+            question.kept.set();
+        }
         let answer = self.answer.clone();
         Box::pin(async move {
             match answer {

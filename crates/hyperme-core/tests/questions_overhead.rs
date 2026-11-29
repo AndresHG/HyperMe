@@ -44,6 +44,7 @@ fn engine(questions: bool, log: &Log) -> Harness {
     edits.questions = Some(FakeQuestions {
         log: log.clone(),
         answer: Some(Asked::Answered),
+        holds: false,
     });
     Harness::with_edits_settings(log, speech, cleanup, fast_settings(), edits)
 }

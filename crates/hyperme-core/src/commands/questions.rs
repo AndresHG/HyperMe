@@ -8,11 +8,37 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::keywords::{KeywordTable, Stage1};
 use super::tools::{ToolClass, ToolRegistry};
 use crate::config::Config;
 use crate::traits::DictationId;
+
+/// Set by the handler once its thread holds the question (words and audio), so the engine
+/// knows it even when it drops the handler's future on Esc or at the [`BACKSTOP`]: it then
+/// discards the history entry instead of keeping a second copy for Retry (review of PR 338).
+#[derive(Debug, Clone, Default)]
+pub struct Kept(Arc<AtomicBool>);
+
+impl Kept {
+    /// The handler holds the question now.
+    pub fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Eq for Kept {}
 
 /// What the handler is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +55,8 @@ pub struct Question {
     pub selection: Option<String>,
     /// The frontmost app's name.
     pub app: Option<String>,
+    /// The handler sets it once its thread holds the question.
+    pub kept: Kept,
 }
 
 /// How the question ended, for the pill, and whether the handler kept it.
@@ -61,7 +89,7 @@ pub const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Answers a question. Implemented in the app; tests use fakes. Esc on the pill drops the
 /// future, which cancels the question; so does the engine's [`BACKSTOP`]. A dropped question
-/// counts as not kept.
+/// counts as kept only if the handler set [`Question::kept`] before it was dropped.
 pub trait QuestionHandler: Send + Sync {
     fn ask(&self, question: Question) -> Pin<Box<dyn Future<Output = Asked> + Send + '_>>;
 }
