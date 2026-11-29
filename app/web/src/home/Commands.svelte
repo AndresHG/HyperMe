@@ -67,6 +67,16 @@
     }
   }
 
+  /** Retry (AC-6): the words worked out again; the card asks for ↵ before anything is saved. */
+  async function retry(row: CommandRow) {
+    try {
+      await commands.commandRetry(row.id);
+      error = '';
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function open(row: CommandRow) {
     details = row;
     raw = false;
@@ -158,6 +168,8 @@
               <Button size="small" variant="borderless" onclick={(e: MouseEvent) => { e.stopPropagation(); editedSince = null; }}>Cancel</Button>
             {:else if r.can_undo && r.class === 'local'}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); undo(r); }}>Undo</Button>
+            {:else if ['failed', 'took_too_long', 'dropped'].includes(r.outcome) && r.said}
+              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); retry(r); }}>Retry</Button>
             {:else if r.link && /^https?:\/\/[^\s/]/.test(r.link)}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '').catch((why: unknown) => (error = String(why))); }}>Open</Button>
             {/if}

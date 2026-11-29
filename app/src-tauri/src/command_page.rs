@@ -184,6 +184,28 @@ pub fn start_undo_expiry(app: &AppHandle) {
     });
 }
 
+/// Retry on a row that failed, took too long or was dropped (#231, AC-6): what was said is
+/// worked out again and shown behind the card's ↵; it never saves at once. Needs the words, so
+/// not with history off.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
+    preview_on(&app)?;
+    let row = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
+        .ok_or("This command is no longer in the list")?;
+    let retryable = matches!(
+        row.outcome,
+        Some(CommandOutcome::Failed | CommandOutcome::TookTooLong | CommandOutcome::Dropped)
+    );
+    if !retryable {
+        return Err("Only a command that did not go through can be retried".into());
+    }
+    let words = row
+        .said
+        .ok_or("History is off, so the words were not kept")?;
+    crate::voice_commands::retry(&app, words).await
+}
+
 /// Deletes a command's row.
 #[tauri::command(async)]
 #[specta::specta]

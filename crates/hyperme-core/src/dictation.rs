@@ -1609,10 +1609,11 @@ async fn hand_over<I: Inserter, H: History>(
         command.app.clone(),
         command.words.clone(),
     );
+    // The handler's stages open their spans inside this one (R-29).
     let ran = wait(
         pin!(tokio::time::timeout(
             questions::BACKSTOP,
-            commands.handler.run(command)
+            tracing::Instrument::instrument(commands.handler.run(command), trace.command())
         )),
         events,
         warm,

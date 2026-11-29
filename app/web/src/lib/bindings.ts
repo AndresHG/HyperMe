@@ -111,6 +111,12 @@ export const commands = {
 	/**  Deletes a command's row. */
 	commandDelete: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("command_delete", { id }, options),
 	/**
+	 *  Retry on a row that failed, took too long or was dropped (#231, AC-6): what was said is
+	 *  worked out again and shown behind the card's ↵; it never saves at once. Needs the words, so
+	 *  not with history off.
+	 */
+	commandRetry: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("command_retry", { id }, options),
+	/**
 	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
 	 *  thread (R-10, R-11). The answer streams as `chat://progress`.
 	 */

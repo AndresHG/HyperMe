@@ -461,6 +461,7 @@ test('home-commands', async ({ page }) => {
         : filter === 'needs_look' ? ['failed', 'took_too_long', 'dropped'].includes(r.outcome) : true),
       command_undo: () => ['edited_since', 'undone', 'nothing_left'][undos++] ?? 'undone',
       command_delete: null,
+      command_retry: null,
       history_trace: { bars: [{ stage: 'router', start_ms: 0, duration_ms: 1 }, { stage: 'fields', start_ms: 1, duration_ms: 420 }], speech: '', cleanup: '', outcome: 'acted' },
     };
   });
@@ -477,6 +478,16 @@ test('home-commands', async ({ page }) => {
   await expect(page.locator('#commands-history-off')).toBeVisible();
   await expect(page).toHaveScreenshot('home-commands.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // AC-6: Retry on a command that did not go through (#284).
+  await rows.nth(3).getByRole('button', { name: 'Retry' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_retry').map((c) => c.args.id))).toEqual([1]);
+  // A refresh for another section leaves this page as it is; one for Commands reloads it (#284).
+  const loads = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'commands_page').length);
+  const before = await loads();
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'history'));
+  expect(await loads()).toBe(before);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'commands'));
+  await expect.poll(loads).toBeGreaterThan(before);
   // AC-6: an outside action opens its link.
   await rows.nth(1).getByRole('button', { name: 'Open' }).click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://github.com/x/hyperme/issues/312']);

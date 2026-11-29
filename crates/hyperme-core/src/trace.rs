@@ -99,6 +99,16 @@ pub const QUESTION: &str = "question";
 pub const ROUTE: &str = "route";
 /// The answers request, with a [`FIRST_TOKEN`] event; it ends with the last token.
 pub const ANSWER: &str = "answer";
+/// A command handed to the command handler (spec 27, R-29): from the hand-over to the
+/// handler's decision, with the tool it called.
+pub const COMMAND: &str = "command";
+/// Stage 1, the keyword table (R-8), with whether it matched.
+pub const ROUTER: &str = "router";
+/// Stage 2, the classifier (R-8a).
+pub const CLASSIFIER: &str = "classifier";
+/// Stage 3, the tool call (R-9): the tools offered, the attempts and whether the fallback
+/// answered.
+pub const FIELDS: &str = "fields";
 
 /// What a declared field may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +179,17 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
     (
         ANSWER,
         &[("tokens_in", Kind::U64), ("tokens_out", Kind::U64)],
+    ),
+    (COMMAND, &[("tool", Kind::Name)]),
+    (ROUTER, &[("stage1", Kind::Name)]),
+    (CLASSIFIER, &[]),
+    (
+        FIELDS,
+        &[
+            ("tools_offered", Kind::U64),
+            ("attempts", Kind::U64),
+            ("fallback", Kind::Bool),
+        ],
     ),
 ];
 
@@ -642,6 +663,12 @@ impl DictationTrace {
 
     pub fn history_id(&self, id: i64) {
         self.root.record("history_id", id);
+    }
+
+    /// The span a command's handler runs in (spec 27, R-29): the stages it runs open their own
+    /// spans inside it, and it records the tool called.
+    pub fn command(&self) -> Span {
+        tracing::info_span!(parent: &self.root, "command", tool = tracing::field::Empty)
     }
 
     /// The first captured sample.

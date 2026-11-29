@@ -448,7 +448,11 @@ impl StoredTrace {
             .spans
             .iter()
             .skip(1)
-            .filter(|s| hyperme_core::diagnostics::STAGES.contains(&s.name.as_str()))
+            .filter(|s| {
+                let name = s.name.as_str();
+                hyperme_core::diagnostics::STAGES.contains(&name)
+                    || hyperme_core::diagnostics::COMMAND_STAGES.contains(&name)
+            })
             .map(|s| StageBar {
                 stage: s.name.clone(),
                 start_us: s.start_us.saturating_sub(origin),

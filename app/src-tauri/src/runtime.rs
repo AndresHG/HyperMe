@@ -1243,6 +1243,15 @@ fn next_command_card(
     }
 }
 
+/// Shows a command's card now, outside a dictation: Retry on the Commands page (#231, AC-6).
+pub fn show_command_card(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    view: pill::CommandView,
+) {
+    arm_command_card(app, step, view);
+}
+
 /// Shows a card that waits on nothing, while a step runs ("Creating…").
 pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) {
     show_card(app, pill::Card::Command(view), false);

@@ -54,7 +54,11 @@
 
   // ---- Events from the app (R-16, R-22) ----
   on('home://attention', (on) => (attention = on));
-  on('home://refresh', () => generation++);
+  // Only the section it names redraws: a command ending refreshes Commands, not the page you
+  // are reading (#284).
+  on('home://refresh', (target) => {
+    if (target === route.id) generation++;
+  });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
     const row = stateOf(id);
