@@ -692,10 +692,25 @@ pub fn link_target(url: &str) -> Option<LinkTarget> {
     cs::parse_link(url).map(|link| LinkTarget::Settings(link.hash()))
 }
 
+/// The Home targets 0.1 has: its sections. Any other Home target belongs to 0.2.
+const V0_1_HOME_TARGETS: [&str; 3] = ["home", "history", "dictionary"];
+
+/// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): with the switch off, a link to a
+/// 0.2-only Home target such as Today opens plain Home, as 0.1 would.
+pub fn gate_v0_2(target: Option<LinkTarget>, v0_2: bool) -> Option<LinkTarget> {
+    match target {
+        Some(LinkTarget::Home(t)) if !v0_2 && !V0_1_HOME_TARGETS.contains(&t.as_str()) => {
+            Some(LinkTarget::Home("home".into()))
+        }
+        other => other,
+    }
+}
+
 /// Opens a `hyperme://` link: an expired account's alert, a Setup check row (UX rule 5, R-6),
 /// or a link from outside the app through the URL scheme (#140). Anything else is refused.
 pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
-    match link_target(url).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
+    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
+    match gate_v0_2(link_target(url), v0_2).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
         LinkTarget::Home(target) => crate::home::open(app, &target),
         LinkTarget::Settings(hash) => crate::settings::open(app, &hash),
     }
@@ -779,6 +794,29 @@ mod tests {
             links.opened(vec!["hyperme://home/history".into()]),
             ["hyperme://home/history"]
         );
+    }
+
+    /// #140 and the 0.2 plan: with the 0.2 preview off, a link to a 0.2-only Home target such as
+    /// Today opens plain Home; 0.1 sections and settings links are unchanged. With it on, the
+    /// target stands.
+    #[test]
+    fn links_to_v0_2_targets_open_plain_home_with_the_preview_off() {
+        let today = link_target(crate::tasks::TODAY_LINK);
+        assert_eq!(
+            gate_v0_2(today.clone(), false),
+            Some(LinkTarget::Home("home".into()))
+        );
+        assert_eq!(gate_v0_2(today.clone(), true), today);
+        for kept in [
+            "hyperme://home/history",
+            "hyperme://home/dictionary",
+            "hyperme://home/home",
+            "hyperme://settings/connectors/google:work",
+        ] {
+            let target = link_target(kept);
+            assert_eq!(gate_v0_2(target.clone(), false), target, "{kept}");
+        }
+        assert_eq!(gate_v0_2(None, false), None);
     }
 
     /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.
