@@ -232,6 +232,18 @@ pub trait History {
     fn edited(&mut self, id: DictationId, edit: &EditRecord<'_>) -> Result<(), Error> {
         self.done(id, edit.result, edit.transcript, edit.language)
     }
+    /// A voice edit failed and is offered for Retry (spec 151, R-27, R-28): the row is marked
+    /// failed, with its instruction and original, so it is never left recording. A successful
+    /// Retry then calls [`edited`](Self::edited) on the same row.
+    fn edit_failed(
+        &mut self,
+        id: DictationId,
+        message: &str,
+        edit: &EditRecord<'_>,
+    ) -> Result<(), Error> {
+        let _ = edit;
+        self.failed(id, message)
+    }
     /// The dictation failed; its audio stays for a retry.
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error>;
     /// Cancelled, or nothing was heard: the dictation and its audio are deleted.

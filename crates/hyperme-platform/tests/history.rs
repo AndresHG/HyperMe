@@ -711,3 +711,32 @@ fn edits_do_not_count_in_the_stats() {
     let stats = store.stats(MONDAY + 2 * HOUR_MS, 0).unwrap();
     assert_eq!(stats.words_this_week, 0);
 }
+
+/// Spec 151, R-27, R-28 (review of PR 326): a failed edit's row is marked failed, as an edit,
+/// never left recording; a successful Retry makes the same row done.
+#[test]
+fn a_failed_edit_is_marked_failed_and_retry_completes_it() {
+    let dir = temp_dir("edit-failed");
+    let (mut store, _) = open_store(&dir, on(Retention::Days(30), 1024));
+    let id = store.begin(Some("Notes")).unwrap();
+    store.append(id, &tone(500)).unwrap();
+    let edit = |result| hyperme_core::traits::EditRecord {
+        instruction: "make this shorter",
+        original: "A long and winding sentence.",
+        result,
+        transcript: "hyper make this shorter",
+        language: Some("en"),
+    };
+    store
+        .edit_failed(id, "Edit took too long", &edit(""))
+        .unwrap();
+    let item = store.item(id).unwrap().unwrap();
+    assert_eq!(item.state, "failed");
+    assert_eq!(item.message.as_deref(), Some("Edit took too long"));
+    assert!(item.edit.is_some());
+    store.edited(id, &edit("A short sentence.")).unwrap();
+    let item = store.item(id).unwrap().unwrap();
+    assert_eq!(item.state, "done");
+    assert_eq!(item.text.as_deref(), Some("A short sentence."));
+    assert_eq!(item.message, None);
+}

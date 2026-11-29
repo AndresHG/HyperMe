@@ -216,8 +216,9 @@ enum EditEnd {
     Pasted(String),
     /// The edited text was shown with Copy (R-18, R-19).
     Shown(String),
-    /// It failed and is offered for Retry, which keeps its history row (R-27).
-    Retry,
+    /// It failed, with this message, and is offered for Retry, which keeps its history row
+    /// (R-27).
+    Retry(String),
     /// Nothing to keep: cancelled, too long, not an edit, or a paste that failed.
     Dropped,
 }
@@ -1420,7 +1421,20 @@ async fn run_edit<C: CleanupProvider + TextEditor, I: Inserter, H: History>(
                 )
             });
         }
-        EditEnd::Retry => {}
+        // R-27: kept for Retry, marked failed so it is never left recording.
+        EditEnd::Retry(message) => {
+            let _ = history.edit_failed(
+                id,
+                &message,
+                &EditRecord {
+                    instruction: &job.instruction,
+                    original: &job.selection,
+                    result: "",
+                    transcript: &job.transcript,
+                    language: job.language.as_deref(),
+                },
+            );
+        }
         EditEnd::Dropped => {
             let _ = history.discard(id);
         }
@@ -1481,9 +1495,10 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
         trace.fail("edit");
         *failed_edit = Some(job.clone());
         emit(Status::Failed {
-            message,
+            message: message.clone(),
             retry: true,
         });
+        message
     };
     let text = match outcome {
         Waited::Done(Ok(Ok(()))) => match edit::fit(&answer, &job.selection) {
@@ -1493,19 +1508,19 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
                 return (Flow::Ended, EditEnd::Dropped);
             }
             Answer::Empty => {
-                fail("Edit: the model gave no text".to_owned());
-                return (Flow::Ended, EditEnd::Retry);
+                let message = fail("Edit: the model gave no text".to_owned());
+                return (Flow::Ended, EditEnd::Retry(message));
             }
         },
         // R-24.
         Waited::Done(Err(_)) => {
-            fail("Edit took too long".to_owned());
-            return (Flow::Ended, EditEnd::Retry);
+            let message = fail("Edit took too long".to_owned());
+            return (Flow::Ended, EditEnd::Retry(message));
         }
         // R-25: the selection stays as it is; the message names the provider.
         Waited::Done(Ok(Err(error))) => {
-            fail(format!("Edit: {error}"));
-            return (Flow::Ended, EditEnd::Retry);
+            let message = fail(format!("Edit: {error}"));
+            return (Flow::Ended, EditEnd::Retry(message));
         }
         // R-23.
         Waited::Cancelled => {

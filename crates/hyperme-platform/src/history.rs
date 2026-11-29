@@ -668,6 +668,22 @@ impl History for SqliteHistory {
         Ok(())
     }
 
+    /// Spec 151, R-27, R-28: a failed edit's row, marked as an edit so Home offers no
+    /// dictation steps on it.
+    fn edit_failed(
+        &mut self,
+        id: DictationId,
+        message: &str,
+        edit: &EditRecord<'_>,
+    ) -> Result<(), Error> {
+        self.failed(id, message)?;
+        Self::sql(self.db.execute(
+            "UPDATE dictations SET kind = 'edit', instruction = ?2, original = ?3 WHERE id = ?1",
+            params![id, edit.instruction, edit.original],
+        ))?;
+        Ok(())
+    }
+
     fn failed(&mut self, id: DictationId, message: &str) -> Result<(), Error> {
         self.finalize(id)?;
         let now = (self.now)();

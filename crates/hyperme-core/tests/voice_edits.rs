@@ -798,6 +798,8 @@ async fn ac15_a_failed_edit_keeps_its_row_until_retry_or_the_next_dictation() {
     })
     .await;
     assert!(!log.has("history discard 1"));
+    // R-27 (review of PR 326): the row is marked as a failed edit, never left recording.
+    assert!(log.has("history edit failed 1: make this shorter | Edit: groq: could not reach it"));
     // The next dictation starts: the failed edit is no longer offered, and its row goes.
     dictate(&h).await;
     h.until(&Status::Failed {
