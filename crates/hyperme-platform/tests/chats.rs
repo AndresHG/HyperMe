@@ -189,6 +189,7 @@ fn the_size_limit_removes_the_oldest_items_of_either_kind() {
     let q = speak(&mut store, 60_000);
     let (oldest_thread, turn) = store.ask(None, "Oldest question", Some(q)).unwrap();
     store.answered(turn, "Answer", None).unwrap();
+    store.card_closed(oldest_thread).unwrap();
     clock.fetch_add(1000, Ordering::SeqCst);
     let middle = dictate(&mut store, "Middle dictation.", 60_000);
     clock.fetch_add(1000, Ordering::SeqCst);
@@ -285,4 +286,83 @@ fn threads_page_newest_first_and_search_folds_accents() {
     let found = store.search_threads("DENTISTA manana", None, 50).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, dentist);
+}
+
+/// R-9 (review of PR 323): `ask` is all or nothing. When the audio cannot move, no thread is
+/// left behind and the dictation keeps its row and its audio.
+#[test]
+fn a_failed_audio_move_leaves_the_dictation_as_it_was() {
+    let dir = temp_dir("failed-move");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 400);
+    // The first turn's audio file name is taken by a folder, so the move fails.
+    std::fs::create_dir_all(dir.join("audio").join("q-1.wav").join("blocker")).unwrap();
+    assert!(store.ask(None, "Lost?", Some(dictation)).is_err());
+    assert!(store.threads(None, 50).unwrap().is_empty());
+    assert_eq!(store.items().unwrap()[0].id, dictation);
+    assert_eq!(store.audio(dictation).unwrap(), tone(400));
+}
+
+/// R-19a (review of PR 323): the size limit removes only threads that free audio, never one
+/// still waiting for its answer or on the open card.
+#[test]
+fn the_size_limit_spares_text_only_waiting_and_open_threads() {
+    let dir = temp_dir("size-spares");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Unlimited, 6),
+        chats(true, Retention::Unlimited),
+    );
+    // Oldest: a typed thread, text only.
+    let (typed, t0) = store.ask(None, "Typed question", None).unwrap();
+    store.answered(t0, "Typed answer", None).unwrap();
+    clock.fetch_add(1000, Ordering::SeqCst);
+    // Then a spoken thread still waiting for its answer, on the open card.
+    let q = speak(&mut store, 60_000);
+    let (waiting, waiting_turn) = store.ask(None, "Waiting question", Some(q)).unwrap();
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let middle = dictate(&mut store, "Middle dictation.", 60_000);
+    clock.fetch_add(1000, Ordering::SeqCst);
+    let newest = dictate(&mut store, "Newest dictation.", 60_000);
+
+    // The limit holds two minutes: the oldest dictation went, the threads stayed.
+    let ids: Vec<i64> = store.items().unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(ids, vec![newest]);
+    assert_ne!(middle, newest);
+    let threads: Vec<i64> = store
+        .threads(None, 50)
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(threads.contains(&typed) && threads.contains(&waiting));
+    store.answered(waiting_turn, "Late answer", None).unwrap();
+}
+
+/// R-20 (review of PR 323): with Keep chats off and history off, a failed question's audio
+/// still goes after 24 hours, while its card is open.
+#[test]
+fn keep_chats_off_still_expires_failed_audio_with_history_off() {
+    let dir = temp_dir("keep-off-history-off");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(false, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let q = speak(&mut store, 300);
+    let (thread, turn) = store.ask(None, "Will it snow?", Some(q)).unwrap();
+    store.turn_failed(turn, "Took too long").unwrap();
+    assert!(store.question_audio(turn).is_ok(), "kept for Retry");
+    clock.fetch_add(25 * 60 * 60 * 1000, Ordering::SeqCst);
+    store.cleanup().unwrap();
+    assert!(store.question_audio(turn).is_err());
+    assert_eq!(
+        store.turns(thread).unwrap().len(),
+        1,
+        "the card is still open"
+    );
 }

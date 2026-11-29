@@ -140,7 +140,9 @@ impl SqliteHistory {
     }
 
     /// Adds a question to `thread`, or to a new thread. `from` is the dictation the question was
-    /// spoken in: its audio moves to the turn and its history item goes (R-9).
+    /// spoken in: its audio moves to the turn and its history item goes (R-9). All or nothing:
+    /// the rows change in one transaction and the audio file moves last, so a failure leaves the
+    /// dictation as it was and no thread behind.
     pub fn ask(
         &mut self,
         thread: Option<ThreadId>,
@@ -148,9 +150,13 @@ impl SqliteHistory {
         from: Option<DictationId>,
     ) -> Result<(ThreadId, TurnId), Error> {
         let now = (self.now)();
+        if let Some(dictation) = from {
+            self.finalize(dictation)?;
+        }
+        let tx = Self::sql(self.db.unchecked_transaction())?;
         let thread = match thread {
             Some(id) => {
-                let changed = Self::sql(self.db.execute(
+                let changed = Self::sql(tx.execute(
                     "UPDATE chat_threads SET updated_ms = ?2 WHERE id = ?1",
                     params![id, now],
                 ))?;
@@ -160,32 +166,51 @@ impl SqliteHistory {
                 id
             }
             None => {
-                Self::sql(self.db.execute(
+                Self::sql(tx.execute(
                     "INSERT INTO chat_threads (started_ms, updated_ms) VALUES (?1, ?1)",
                     params![now],
                 ))?;
-                self.db.last_insert_rowid()
+                tx.last_insert_rowid()
             }
         };
-        Self::sql(self.db.execute(
+        Self::sql(tx.execute(
             "INSERT INTO chat_turns (thread_id, asked_ms, question, state) VALUES (?1, ?2, ?3, 'asking')",
             params![thread, now, question],
         ))?;
-        let turn = self.db.last_insert_rowid();
-        self.open_thread = Some(thread);
+        let turn = tx.last_insert_rowid();
+        let mut moved = None;
         if let Some(dictation) = from {
-            self.finalize(dictation)?;
-            let bytes = std::fs::metadata(self.audio_path(dictation)).map_or(0, |m| m.len());
+            let source = self.audio_path(dictation);
+            let bytes = std::fs::metadata(&source).map_or(0, |m| m.len());
             if bytes > 0 {
-                std::fs::rename(self.audio_path(dictation), self.turn_audio_path(turn))
-                    .map_err(|e| error(format!("moving the question's audio: {e}")))?;
-                Self::sql(self.db.execute(
+                Self::sql(tx.execute(
                     "UPDATE chat_turns SET audio_bytes = ?2 WHERE id = ?1",
                     params![turn, bytes as i64],
                 ))?;
             }
-            self.delete(dictation)?;
+            Self::sql(tx.execute("DELETE FROM dictations WHERE id = ?1", params![dictation]))?;
+            if bytes > 0 {
+                let target = self.turn_audio_path(turn);
+                // Dropping `tx` on this error rolls the rows back.
+                std::fs::rename(&source, &target)
+                    .map_err(|e| error(format!("moving the question's audio: {e}")))?;
+                moved = Some((target, source));
+            }
         }
+        if let Err(e) = tx.commit() {
+            if let Some((target, source)) = moved {
+                let _ = std::fs::rename(target, source);
+            }
+            return Err(error(format!("index: {e}")));
+        }
+        if let Some(dictation) = from {
+            self.writers.remove(&dictation);
+            // A dictation with no audio left a header-only file, if any.
+            if moved.is_none() {
+                self.remove_audio_file(self.audio_path(dictation))?;
+            }
+        }
+        self.open_thread = Some(thread);
         Ok((thread, turn))
     }
 
@@ -396,13 +421,18 @@ impl SqliteHistory {
         Ok(total as u64)
     }
 
-    /// Threads by when they were last used, oldest first, for the size limit.
+    /// Threads the size limit may remove, oldest first: those holding audio, not waiting for
+    /// an answer and not on the open card (R-19a). A thread of text alone frees nothing.
     pub(super) fn threads_by_age(&self) -> Result<Vec<(i64, ThreadId)>, Error> {
-        let mut query = Self::sql(
-            self.db
-                .prepare("SELECT updated_ms, id FROM chat_threads ORDER BY updated_ms, id"),
-        )?;
-        let rows = Self::sql(query.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?;
+        let mut query = Self::sql(self.db.prepare(
+            "SELECT t.updated_ms, t.id FROM chat_threads t
+             WHERE t.id != ?1
+               AND (SELECT COALESCE(SUM(audio_bytes), 0) FROM chat_turns WHERE thread_id = t.id) > 0
+               AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE thread_id = t.id AND state = 'asking')
+             ORDER BY t.updated_ms, t.id",
+        ))?;
+        let open = self.open_thread.unwrap_or(-1);
+        let rows = Self::sql(query.query_map(params![open], |r| Ok((r.get(0)?, r.get(1)?))))?;
         Self::sql(rows.collect())
     }
 
@@ -417,9 +447,7 @@ impl SqliteHistory {
             )? {
                 self.delete_thread(thread)?;
             }
-            return Ok(());
-        }
-        if let Retention::Days(days) = self.chat.retention {
+        } else if let Retention::Days(days) = self.chat.retention {
             let cutoff = now - i64::from(days) * DAY_MS;
             for thread in self.ids("SELECT id FROM chat_threads WHERE updated_ms < ?1", cutoff)? {
                 self.delete_thread(thread)?;

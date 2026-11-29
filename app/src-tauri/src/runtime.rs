@@ -257,8 +257,11 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
             HistorySettings::from_config(&config.history),
         )
         .ok();
-        if let Some(store) = inner.store.as_mut() {
-            // Chat's own retention (spec 271, R-19); a failure here only delays its cleanup.
+        // Chat's own retention (spec 271, R-19), with the 0.2 preview only; a failure here only
+        // delays its cleanup.
+        if let Some(store) = inner.store.as_mut()
+            && hyperme_core::preview::v0_2(config)
+        {
             let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
         }
     }
@@ -421,6 +424,9 @@ pub fn refresh_traces(app: &AppHandle) {
 /// Applies Keep chats and Chat's days now (spec 271, R-19, R-20).
 pub fn refresh_chats(app: &AppHandle) {
     let config = config(app).unwrap_or_default();
+    if !hyperme_core::preview::v0_2(&config) {
+        return;
+    }
     let _ = with_history_mut(app, |h| {
         h.set_chat_settings(ChatSettings::from_config(&config.history))
     });
