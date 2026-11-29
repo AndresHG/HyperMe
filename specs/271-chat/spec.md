@@ -1,7 +1,7 @@
 # Chat: where spoken questions and their answers go
 
-**Status:** draft, 29 November 2026. Open questions CH-1 to CH-5 answered by the owner the same day
-(Decisions); the spec itself is not yet approved.
+**Status:** approved by the owner, 29 November 2026 ("Approve all three"). Open questions CH-1 to
+CH-5 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md).
 **Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
 a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch

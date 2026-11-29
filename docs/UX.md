@@ -433,16 +433,16 @@ sections. Sections are added by phase:
 | **Home** | 2 | The page you land on. A greeting and three numbers: words this week, time saved against typing, median time from key release to text. Then **Recent**: your dictations grouped by day, each one copied, pasted again or retried on hover. From Phase 4 two blocks go on top: **Waiting for you**, every proposal that needs a yes (mail drafts, proposed tickets, agent results), one queue; and **Today**, the day's calendar with a Day and Week toggle and what is running |
 | **History** | 2 | Everything you said, searchable and filtered by kind: dictations and commands. Questions live in Chat only (spec 27 R-28, amended 29 November 2026). Fix a word into the dictionary from here |
 | **Dictionary** | 2 | Your words and sound-alike replacements, suggestions learned from your edits, with import and export ([spec](../specs/93-personal-dictionary/spec.md), [mockup](ux/dictionary.svg)) |
-| Style (not a section) | 2 | Cleanup level and a style per kind of app (personal chat, work chat, email, other). Not a sidebar section: a **Style** page in Settings (proposed 29 November 2026 with the six-section rule, owner to confirm; a tab inside Dictionary would break spec 98 R-5, "not a tab inside a page") |
-| **Chat** | 0.2 | Spoken questions and their answers as short threads, continued by typing or voice ([draft spec](../specs/271-chat/spec.md), [mockup](ux/chat.svg)) |
+| Style (not a section) | 2 | Cleanup level and a style per kind of app (personal chat, work chat, email, other). Not a sidebar section: a **Style** page in Settings (owner, 29 November 2026; a tab inside Dictionary would break spec 98 R-5, "not a tab inside a page") |
+| **Chat** | 0.2 | Spoken questions and their answers as short threads, continued by typing or voice ([spec](../specs/271-chat/spec.md), [mockup](ux/chat.svg)) |
 | **Commands** | 0.2 | Every command Hyper ran, what it understood and did, with Undo until midnight ([design note](ux/commands-page.md), [mockup](ux/commands-page.svg); #231) |
-| **Insights** | 0.2 | Usage stats counted on the Mac: words, time saved, speaking speed, streaks, commands, tasks ([draft spec](../specs/235-insights/spec.md), [mockup](ux/insights.svg)) |
+| **Insights** | 0.2 | Usage stats counted on the Mac: words, time saved, speaking speed, streaks, commands, tasks ([spec](../specs/235-insights/spec.md), [mockup](ux/insights.svg)) |
 | Meetings (0.4) | 5 | Past and upcoming meetings, each with notes, action points and proposed tickets. Not yet placed: the 0.4 spec decides whether it is an eighth section or lives in Calendar, and asks the owner, since the rule below stops at seven |
 | Settings, Help | 1 | At the bottom of the sidebar. Settings opens the Settings window (⌘,) |
 
 The Dictionary moves out of Settings into Home, as in Wispr Flow: you tune it while you use the
 app, so it is not setup. Style was planned there too; with the sidebar held to the list in "Home
-sections", it is proposed as a page in Settings instead (29 November 2026, owner to confirm). The Dictionary also keeps a section in Settings, at the owner's
+sections", it is a page in Settings instead (owner, 29 November 2026). The Dictionary also keeps a section in Settings, at the owner's
 request (26 November 2026), and ships there first, before Home exists
 ([spec](../specs/93-personal-dictionary/spec.md)). Settings keeps only setup and rarely changed preferences.
 

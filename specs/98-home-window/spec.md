@@ -17,7 +17,7 @@ with both on 26 November 2026.
 Phase 1 keeps every dictation on the Mac (audio and text, R-18), but the only ways back to it are
 "Paste last dictation" and "Retry last dictation" in the menu. Nobody can find what they said an
 hour ago, fix a word the speech model keeps getting wrong, or retry an older dictation. Phase 2
-also needs a place for the Dictionary and Style pages (Style since proposed for Settings, R-5), and phase 4 for Today. UX.md puts all of
+also needs a place for the Dictionary and Style pages (Style since moved to Settings, R-5), and phase 4 for Today. UX.md puts all of
 that in one window, Home, in the style of Wispr Flow's main window.
 
 The risk is memory. The app idles at 57 to 58 MB with the pill's web view
@@ -46,8 +46,8 @@ EARS form. "The app" is HyperMe on macOS. "Home" is the Home window.
   by position, and ⌘, shall open Settings.
   *Amended 29 November 2026 (owner, spec 271 CH-4):* the order is Home, Chat, History, Commands,
   Dictionary, Insights, then Calendar in 0.3, with ⌘1 to ⌘7 by position among the sections shown
-  (docs/UX.md, "Home sections", holds the list). Style is not a section: it is proposed as a page
-  in Settings (owner to confirm), which keeps this rule's "not a tab inside a page".
+  (docs/UX.md, "Home sections", holds the list). Style is not a section: it is a page in Settings
+  (owner, 29 November 2026), which keeps this rule's "not a tab inside a page".
 - R-6. The app shall open Home at a target: a section id (`history`) or the id of a block on the
   Home page, which opens the Home page scrolled to that block. Other parts of the app call it with
   the target (the morning card's "Open Today" opens `today`, the Home page). An unknown target
@@ -174,7 +174,7 @@ and recorded in `docs/results/`.
 ## Non-goals
 
 - The Dictionary and Style sections and their pages: #93 and P2-3. This change only gives them a
-  place. (Since 29 November 2026 Style is proposed as a Settings page, not a section; see the R-5
+  place. (Since 29 November 2026 Style is a Settings page, not a section (owner); see the R-5
   amendment.)
 - The Waiting for you and Today blocks, and the tasks behind them: #92.
 - The ⌘K command bar across Home (UX.md, "The command bar"). ⌘K here lists only the selected

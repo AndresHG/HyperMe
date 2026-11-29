@@ -1,7 +1,7 @@
 # Insights: usage stats, computed on the Mac
 
-**Status:** draft, 29 November 2026. Open questions IN-1 to IN-3 answered by the owner the same
-day (Decisions); the spec itself is not yet approved.
+**Status:** approved by the owner, 29 November 2026 ("Approve all three"). Open questions IN-1 to
+IN-3 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md).
 **Issue:** [#235](https://github.com/AndresHG/hyperme/issues/235). **Size:** L (a new Home section
 and a new store of daily totals that outlives the history's retention).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch

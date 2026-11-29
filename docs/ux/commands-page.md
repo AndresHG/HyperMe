@@ -1,6 +1,6 @@
 # Home → Commands: design note (#231)
 
-**Status:** draft, 29 November 2026; its open question (how Steps read) answered by the owner the same day. **Size:** M: the acceptance criteria are at the end of this note and copied to the issue
+**Status:** approved by the owner, 29 November 2026 ("Approve all three"); its open question (how Steps read) answered by the owner the same day. **Size:** M: the acceptance criteria are at the end of this note and copied to the issue
 ([#231](https://github.com/AndresHG/hyperme/issues/231)).
 **Version:** 0.2, behind the "0.2 preview" switch. **Traces to:** spec
 [27](../../specs/27-voice-commands/spec.md) R-15a, R-28, R-29 and C-5; spec
