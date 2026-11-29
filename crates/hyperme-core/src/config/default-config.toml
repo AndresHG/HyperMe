@@ -87,6 +87,9 @@ keep_traces = true
 keep_chats = true
 # Days to keep a chat, or "unlimited". 1 to 3650. Chats count toward the size limit above.
 chats_retention_days = 30
+# Keep daily usage totals for Insights (counts and app names, never text), even with history
+# off, until Reset stats or Clear history (0.2 preview).
+keep_usage = true
 
 [timing]
 # Write one line of stage timings per dictation, numbers only, never text.

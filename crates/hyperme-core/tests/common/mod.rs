@@ -321,6 +321,8 @@ pub struct FakeHistory {
     /// The speech transcript each `done` was given (spec 267, R-1).
     pub transcripts: Arc<Mutex<BTreeMap<DictationId, String>>>,
     next: Arc<Mutex<DictationId>>,
+    /// Every write fails, as with a full disk (spec 235, AC-2).
+    broken: bool,
 }
 
 impl FakeHistory {
@@ -331,6 +333,15 @@ impl FakeHistory {
             apps: Arc::default(),
             transcripts: Arc::default(),
             next: Arc::default(),
+            broken: false,
+        }
+    }
+
+    /// A history whose every write fails (spec 235, AC-2).
+    pub fn broken(log: &Log) -> Self {
+        FakeHistory {
+            broken: true,
+            ..Self::new(log)
         }
     }
 
@@ -341,6 +352,10 @@ impl FakeHistory {
 
 impl History for FakeHistory {
     fn begin(&mut self, app: Option<&str>) -> Result<DictationId, Error> {
+        if self.broken {
+            self.log.push("history begin failed".to_owned());
+            return Err(err(ErrorKind::Device, "history: disk full"));
+        }
         let mut next = self.next.lock().unwrap();
         *next += 1;
         self.audio.lock().unwrap().insert(*next, Vec::new());

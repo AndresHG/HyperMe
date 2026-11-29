@@ -7,7 +7,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | Where | Remove | There if you… |
 | --- | --- | --- |
 | `[dictation]` | the line `command_hotkey = …` | added a command key by hand (no Settings row yet) |
-| `[history]` | the lines `keep_chats = …` and `chats_retention_days = …` | changed Keep chats or how long chats are kept (Settings → Privacy) |
+| `[history]` | the lines `keep_chats = …`, `chats_retention_days = …` and `keep_usage = …` | changed Keep chats, how long chats are kept, or Keep usage stats (Settings → Privacy) |
 | `[preview]` | the whole section: the `[preview]` line and `v0_2 = …` | turned on the 0.2 preview (Settings → Advanced) |
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it | added command settings by hand (no Settings row yet) |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |

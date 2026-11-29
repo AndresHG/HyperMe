@@ -14,8 +14,11 @@
 //! limit (spec 271, R-19, R-19a).
 
 mod chats;
+mod usage;
 
 pub use chats::{ChatSettings, Thread, ThreadId, Turn, TurnId, TurnState};
+pub use hyperme_core::usage::UsageDay;
+pub use usage::DictationUsage;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -167,6 +170,10 @@ pub struct SqliteHistory {
     /// Open audio files of dictations still recording.
     writers: HashMap<DictationId, File>,
     now: Box<dyn Fn() -> i64 + Send>,
+    /// The zone Insights' days start in (spec 235, R-1).
+    zone: Box<dyn hyperme_core::schedule::Zone + Send>,
+    /// Keep usage stats (spec 235, R-4).
+    keep_usage: bool,
 }
 
 impl fmt::Debug for SqliteHistory {
@@ -273,6 +280,7 @@ impl SqliteHistory {
         .map_err(|e| error(format!("creating the index: {e}")))?;
         add_benchmark_columns(&db)?;
         chats::create(&db)?;
+        usage::create(&db)?;
         let mut store = SqliteHistory {
             dir: dir.to_owned(),
             db,
@@ -281,6 +289,8 @@ impl SqliteHistory {
             open_thread: None,
             writers: HashMap::new(),
             now: Box::new(now),
+            zone: Box::new(usage::Utc),
+            keep_usage: true,
         };
         store.recover()?;
         store.cleanup()?;

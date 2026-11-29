@@ -740,3 +740,18 @@ fn microphone_settings_load_from_an_older_file_and_save_into_it() {
     assert!(!config.dictation.mute_while_dictating);
     assert_eq!(config.speech, parse(DEFAULT_CONFIG).unwrap().speech);
 }
+
+/// Spec 235, R-4 (IN-2): Keep usage stats is on by default, and a file written before Insights
+/// reads as on.
+#[test]
+fn keep_usage_is_on_by_default_and_for_older_files() {
+    assert!(parse(DEFAULT_CONFIG).unwrap().history.keep_usage);
+    let before = DEFAULT_CONFIG
+        .lines()
+        .filter(|l| !l.starts_with("keep_usage"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(parse(&before).unwrap().history.keep_usage);
+    let off = default_with("keep_usage = true", "keep_usage = false");
+    assert!(!parse(&off).unwrap().history.keep_usage);
+}

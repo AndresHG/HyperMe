@@ -245,6 +245,9 @@ impl SqliteHistory {
             }
         }
         self.open_thread = Some(thread);
+        // Spec 235, R-1: a question asked counts in today's totals; a failure to count never
+        // fails the question.
+        let _ = self.record_question();
         Ok((thread, turn))
     }
 

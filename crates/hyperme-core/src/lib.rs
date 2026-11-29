@@ -35,4 +35,5 @@ pub mod tasks;
 pub mod tone;
 pub mod trace;
 pub mod traits;
+pub mod usage;
 pub mod warnings;

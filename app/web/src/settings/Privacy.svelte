@@ -134,6 +134,12 @@
     <div class="what">Keep timing traces<small>Stage timings of each dictation for 30 days, even with history off. Numbers only, never text.</small></div>
     <Setting section="history" key="keep_traces" field="keep_traces" />
   </div>
+  {#if preview}
+    <div class="row" data-words="usage stats insights keep counts">
+      <div class="what">Keep usage stats<small>Daily counts for Insights, even with history off. Numbers and app names only, never text.</small></div>
+      <Setting section="history" key="keep_usage" field="keep_usage" />
+    </div>
+  {/if}
   <div class="row" data-words="timing log measure">
     <div class="what">Timing log<small>One line of stage timings per dictation, numbers only.</small></div>
     <Setting section="timing" key="log" field="timing_log" />
