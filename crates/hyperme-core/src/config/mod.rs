@@ -60,6 +60,10 @@ pub struct Config {
     /// Early features behind one switch (`crate::preview`). Optional: an older file is off.
     #[serde(default)]
     pub preview: Preview,
+    /// Voice commands: the keyword table of stage 1 (specs/27-voice-commands, R-8). Optional:
+    /// an older file takes the defaults.
+    #[serde(default = "default_commands")]
+    pub commands: Commands,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,

@@ -2,6 +2,7 @@
 //! defaults and the values that take more than a plain type (hotkeys, retention, clock times).
 
 use super::*;
+use crate::commands::keywords::KeywordRow;
 
 fn show_while_idle() -> bool {
     true
@@ -216,6 +217,14 @@ pub struct Tasks {
     pub morning_latest: String,
 }
 
+/// `[commands]`: voice commands (specs/27-voice-commands).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Commands {
+    /// Stage 1's keyword table (R-8), in English and Spanish.
+    pub keywords: Vec<KeywordRow>,
+}
+
 fn default_double_tap_ms() -> u64 {
     defaults().dictation.double_tap_ms
 }
@@ -247,6 +256,10 @@ fn default_prompt_cap() -> u32 {
 
 pub(super) fn default_tasks() -> Tasks {
     defaults().tasks.clone()
+}
+
+pub(super) fn default_commands() -> Commands {
+    defaults().commands.clone()
 }
 
 /// "HH:MM", 00:00 to 23:59.

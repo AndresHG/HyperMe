@@ -104,6 +104,35 @@ morning_latest = "09:30"
 # Off by default; Settings → Advanced → 0.2 preview turns it on. Takes effect after a restart.
 v0_2 = false
 
+# Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when
+# exactly one row matches, its tools go straight to the model that fills the fields. Case and
+# punctuation never matter. A keyword written without accents matches with or without them; one
+# written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
+# with * for connector tools, which are named <connector>__<tool>.
+[commands]
+
+[[commands.keywords]]
+command = "tasks"
+words = [
+  "remind", "add", "task", "todo", "done with", "finished", "mark", "move", "rename",
+  "drop", "recuérdame", "recuerdame", "apunta", "añade", "anota", "tarea", "pendiente",
+  "terminé", "termine", "he terminado", "mueve", "cambia", "renombra", "quita",
+]
+tools = ["add_tasks", "update_task", "finish_task"]
+
+[[commands.keywords]]
+command = "ticket"
+words = ["ticket", "issue", "bug", "incidencia"]
+tools = ["*__create_issue", "*__issue_write"]
+
+[[commands.keywords]]
+command = "question"
+words = [
+  "what", "when", "where", "who", "why", "how", "which",
+  "qué", "cuándo", "dónde", "quién", "por qué", "cómo", "cuál", "cuánto", "cuántos",
+]
+tools = ["answer", "today"]
+
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.
 # Tools ask before running unless you list them under read; list destructive ones under off.

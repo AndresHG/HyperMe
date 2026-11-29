@@ -25,6 +25,10 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # TypeScript types for the views the app sends to its pages (spec 257, R-9), only when the app
 # asks for them. Pinned exactly like the app's while it is a release candidate.
 specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+# Checks a voice command's tool call against the tool's JSON schema (specs/27-voice-commands,
+# R-10): built-in tools and the schemas connector servers list. No HTTP or file resolvers, so
+# a schema's remote $ref is never fetched.
+jsonschema = { version = "0.63", default-features = false }
 
 [features]
 specta = ["dep:specta"]

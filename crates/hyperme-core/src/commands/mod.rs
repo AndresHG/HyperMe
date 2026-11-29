@@ -1,4 +1,6 @@
-//! Voice commands (specs/27-voice-commands): what a dictation is routed to, and what a command
-//! can do.
+//! Voice commands (specs/27-voice-commands): what a dictation is routed to, the tools a command
+//! can call, and how a command is understood. Nothing here is wired to the dictation path yet.
 
+pub mod keywords;
 pub mod route;
+pub mod tools;
