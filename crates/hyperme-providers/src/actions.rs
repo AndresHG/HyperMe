@@ -30,6 +30,9 @@ pub enum ActionError {
     /// Never runs, switched off, or needs a switch the account does not have.
     Refused(String),
     Connector(ConnectorError),
+    /// A write sent after ↵ got no answer in time. It may still have been made, so it is not
+    /// sent again; the message says to check (coordinator's review of PR 345).
+    TimedOut(String),
 }
 
 impl fmt::Display for ActionError {
@@ -37,6 +40,7 @@ impl fmt::Display for ActionError {
         match self {
             ActionError::Refused(reason) => write!(f, "{reason}"),
             ActionError::Connector(error) => write!(f, "{error}"),
+            ActionError::TimedOut(what) => write!(f, "{what}"),
         }
     }
 }
@@ -94,6 +98,19 @@ pub async fn run_ticket<C: Confirmer + Sync>(
     plan: &hyperme_core::commands::ticket::TicketPlan,
     confirmer: &C,
 ) -> Result<TicketEnd, ActionError> {
+    run_ticket_within(server, plan, confirmer, WRITE_LIMIT).await
+}
+
+/// How long a ticket's write may take after ↵ before the card says so.
+pub const WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`run_ticket`] with its own limit on the write, for tests.
+pub async fn run_ticket_within<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    plan: &hyperme_core::commands::ticket::TicketPlan,
+    confirmer: &C,
+    limit: std::time::Duration,
+) -> Result<TicketEnd, ActionError> {
     if confirmer.confirm(&plan.preview).await == Decision::Esc {
         return Ok(TicketEnd::Dropped);
     }
@@ -102,13 +119,19 @@ pub async fn run_ticket<C: Confirmer + Sync>(
             "a ticket's arguments must be an object".to_owned(),
         ));
     };
-    let result = server
-        .call_tool(
-            &plan.tool,
-            Some(arguments),
-            std::slice::from_ref(&plan.tool),
-        )
+    let call = server.call_tool(
+        &plan.tool,
+        Some(arguments),
+        std::slice::from_ref(&plan.tool),
+    );
+    let result = tokio::time::timeout(limit, call)
         .await
+        .map_err(|_| {
+            ActionError::TimedOut(format!(
+                "No answer in {} s; check the repository before you ask again: it may have been made",
+                limit.as_secs().max(1)
+            ))
+        })?
         .map_err(ActionError::Connector)?;
     let answer = serde_json::to_value(&result).unwrap_or_default();
     if answer["isError"] == Value::Bool(true) {

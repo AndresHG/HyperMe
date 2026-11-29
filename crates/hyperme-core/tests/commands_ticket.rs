@@ -192,3 +192,54 @@ fn settings_save_the_repositories() {
     );
     assert!(cs::set_repos(&mut work, "github:home", "a/b", &[]).is_err());
 }
+
+/// Coordinator's review of PR 345: a name two repositories share is refused with both, never
+/// the first taken.
+#[test]
+fn a_name_two_repositories_share_is_refused() {
+    let work = connectors(
+        "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\ndefault_repo = \"a/app\"\nrepos = [\"b/app\"]\n",
+    );
+    let error = ticket::plan(
+        &json!({"title": "X", "repo": "app"}),
+        &registry(&work),
+        &work,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        TicketError::Ambiguous(
+            "app".to_owned(),
+            vec!["a/app".to_owned(), "b/app".to_owned()]
+        )
+    );
+    assert!(error.to_string().contains("a/app or b/app"), "{error}");
+    // The full name still picks one.
+    let plan = ticket::plan(
+        &json!({"title": "X", "repo": "b/app"}),
+        &registry(&work),
+        &work,
+    )
+    .unwrap();
+    assert_eq!(plan.arguments["owner"], "b");
+}
+
+/// Review of PR 345: with two GitHub accounts, a repository said picks the account that lists
+/// it, and with none said the first account that has a default is used.
+#[test]
+fn every_tracker_account_is_searched() {
+    let two = connectors(
+        "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\ndefault_repo = \"acme/api\"\nrepos = [\"acme/mobile-app\"]\n",
+    );
+    let plan = ticket::plan(&json!({"title": "X"}), &registry(&two), &two).unwrap();
+    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.arguments["repo"], "api");
+    let plan = ticket::plan(
+        &json!({"title": "X", "repo": "mobile app"}),
+        &registry(&two),
+        &two,
+    )
+    .unwrap();
+    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.title, "New issue in GitHub · work");
+}

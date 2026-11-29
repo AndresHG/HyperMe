@@ -31,6 +31,8 @@ pub enum TicketError {
     NoDefault,
     /// The repository said is not among the account's repositories.
     UnknownRepo(String),
+    /// The name said fits more than one repository: the name, and the repositories.
+    Ambiguous(String, Vec<String>),
     /// The tool is switched off, or the account lacks what it needs.
     Refused(String),
 }
@@ -51,6 +53,11 @@ impl fmt::Display for TicketError {
             TicketError::UnknownRepo(said) => write!(
                 f,
                 "No repository called \"{said}\": add it in Settings → Connectors → GitHub"
+            ),
+            TicketError::Ambiguous(said, repos) => write!(
+                f,
+                "\"{said}\" could be {}: say the owner too",
+                repos.join(" or ")
             ),
             TicketError::Refused(reason) => write!(f, "{reason}"),
         }
@@ -145,25 +152,45 @@ fn squash(text: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// The repository said, matched against the account's: by `owner/name`, or by the name alone,
-/// with a leading "the" and any spacing or case ignored.
-fn pick_repo(account: &AccountEntry, said: Option<&str>) -> Result<String, TicketError> {
-    let known: Vec<&String> = account.default_repo.iter().chain(&account.repos).collect();
+/// Where the ticket goes (D-3): with no repository said, the first tracker account's default;
+/// with one said, the account repository it names, by `owner/name` or by the name alone, with a
+/// leading "the" and any spacing or case ignored. A name two repositories share is refused
+/// rather than guessed (coordinator's review of PR 345).
+fn pick<'a>(
+    trackers: &[(&'a AccountEntry, &'a Connector, &'a Action)],
+    said: Option<&str>,
+) -> Result<(usize, String), TicketError> {
     let Some(said) = said.map(str::trim).filter(|s| !s.is_empty()) else {
-        return account.default_repo.clone().ok_or(TicketError::NoDefault);
+        return trackers
+            .iter()
+            .enumerate()
+            .find_map(|(i, (account, _, _))| Some((i, account.default_repo.clone()?)))
+            .ok_or(TicketError::NoDefault);
     };
     let words = said.strip_prefix("the ").unwrap_or(said);
     let wanted = squash(words);
-    known
-        .iter()
-        .find(|repo| {
-            squash(repo) == wanted
-                || repo
-                    .split_once('/')
-                    .is_some_and(|(_, name)| squash(name) == wanted)
-        })
-        .map(|repo| (*repo).clone())
-        .ok_or_else(|| TicketError::UnknownRepo(said.to_owned()))
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for (i, (account, _, _)) in trackers.iter().enumerate() {
+        for repo in account.default_repo.iter().chain(&account.repos) {
+            if squash(repo) == wanted {
+                return Ok((i, repo.clone()));
+            }
+            let by_name = repo
+                .split_once('/')
+                .is_some_and(|(_, name)| squash(name) == wanted);
+            if by_name && !found.iter().any(|(_, r)| r == repo) {
+                found.push((i, repo.clone()));
+            }
+        }
+    }
+    match found.len() {
+        0 => Err(TicketError::UnknownRepo(said.to_owned())),
+        1 => Ok(found.remove(0)),
+        _ => Err(TicketError::Ambiguous(
+            said.to_owned(),
+            found.into_iter().map(|(_, r)| r).collect(),
+        )),
+    }
 }
 
 /// The plan for a valid `create_ticket` call (AC-8). Nothing is sent: the card shows
@@ -173,9 +200,12 @@ pub fn plan(
     registry: &Registry,
     connectors: &Connectors,
 ) -> Result<TicketPlan, TicketError> {
-    let (account, connector, action) = trackers(registry, connectors)
-        .next()
-        .ok_or(TicketError::NoTracker)?;
+    let all: Vec<_> = trackers(registry, connectors).collect();
+    if all.is_empty() {
+        return Err(TicketError::NoTracker);
+    }
+    let (at, repo) = pick(&all, args["repo"].as_str())?;
+    let (account, connector, action) = all[at];
     if gate(connector, account, &action.tool).map_err(TicketError::Refused)? != Gate::Confirm {
         // R-14: a write is never run without the card, even if a switch says read.
         return Err(TicketError::Refused(format!(
@@ -183,7 +213,6 @@ pub fn plan(
             action.tool
         )));
     }
-    let repo = pick_repo(account, args["repo"].as_str())?;
     let (owner, name) = repo.split_once('/').unwrap_or_default();
 
     let mut call = Map::new();

@@ -14,7 +14,9 @@ use hyperme_core::config::Config;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
-use hyperme_providers::actions::{ActionError, Confirmer, Decision, TicketEnd, run_ticket};
+use hyperme_providers::actions::{
+    ActionError, Confirmer, Decision, TicketEnd, run_ticket, run_ticket_within,
+};
 use hyperme_providers::mcp::{AccountAuth, RemoteServer};
 use serde_json::json;
 
@@ -105,4 +107,41 @@ async fn a_failed_write_is_not_retried() {
         mcp.tool_calls().is_empty(),
         "the failed write was sent again"
     );
+}
+
+/// Coordinator's review of PR 345: a server that never answers ends the write with a clear
+/// message after the limit, and nothing is sent again.
+#[tokio::test]
+async fn a_hung_write_ends_after_the_limit() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let accepted = Arc::new(Mutex::new(0usize));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            *count.lock().unwrap() += 1;
+            held.push(stream); // Never answers.
+        }
+    });
+    let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());
+    store.set("github:work", "fake-gh-token").unwrap();
+    let server = RemoteServer::new(
+        "issues",
+        &url,
+        Arc::new(AccountAuth::stored(store, "github:work", None)),
+        Arc::new(MemoryRequestLog::default()),
+        Arc::new(|| time::Date::from_calendar_date(2026, time::Month::November, 29).unwrap()),
+    );
+    let error = run_ticket_within(
+        &server,
+        &plan(),
+        &card(Decision::Enter),
+        std::time::Duration::from_millis(300),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, ActionError::TimedOut(_)), "{error:?}");
+    assert!(error.to_string().contains("check"), "{error}");
+    assert_eq!(*accepted.lock().unwrap(), 1, "the write was sent again");
 }
