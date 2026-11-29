@@ -296,3 +296,21 @@ fn reset_stats_does_not_refill() {
     assert!(!store.fill_usage().unwrap());
     assert!(store.usage_days().unwrap().is_empty());
 }
+
+/// R-2 (amended): the write that holds the history store is one small transaction. Measured
+/// on a real file over 200 dictations; the guard is loose for CI's shared machines.
+#[test]
+fn recording_a_dictation_is_a_short_write() {
+    let dir = temp_dir("write-cost");
+    let (mut store, _) = open_store(&dir, settings(true, Retention::Days(30)));
+    let mut times = Vec::new();
+    for _ in 0..200 {
+        let started = std::time::Instant::now();
+        store.record_dictation(&usage(40, Some("Mail"))).unwrap();
+        times.push(started.elapsed());
+    }
+    times.sort();
+    let (median, p99, max) = (times[100], times[198], times[199]);
+    eprintln!("record_dictation: median {median:?}, p99 {p99:?}, max {max:?}");
+    assert!(median.as_millis() < 20, "median {median:?}");
+}

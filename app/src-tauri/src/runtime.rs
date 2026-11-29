@@ -278,8 +278,13 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
             store.set_keep_usage(keep_usage(config));
             let _ = store.fill_usage();
         }
+        USAGE_ON.store(keep_usage(config), Ordering::Relaxed);
     }
 }
+
+/// Whether pasted dictations are counted (spec 235, R-4): read before any work, so with the
+/// preview or Keep usage stats off a dictation costs nothing more than in 0.1.
+static USAGE_ON: AtomicBool = AtomicBool::new(false);
 
 /// Keep usage stats, with the 0.2 preview only: with it off nothing is counted, as in 0.1.
 fn keep_usage(config: &Config) -> bool {
@@ -289,6 +294,7 @@ fn keep_usage(config: &Config) -> bool {
 /// Applies Keep usage stats now (spec 235, R-4).
 pub fn refresh_usage(app: &AppHandle) {
     let config = config(app).unwrap_or_default();
+    USAGE_ON.store(keep_usage(&config), Ordering::Relaxed);
     let _ = with_history_mut(app, |h| {
         h.set_keep_usage(keep_usage(&config));
         h.fill_usage().map(|_| ())
@@ -572,23 +578,36 @@ async fn after_paste(
     }
 }
 
-/// Adds a pasted dictation to today's totals (spec 235, R-1, R-2): after the paste, off the
-/// dictation's path; a failure is dropped and never reaches the user.
+/// Adds a pasted dictation to today's totals (spec 235, R-1, R-2): after the paste, on a
+/// blocking thread, never on the after-paste task or the dictation's path; a failure is dropped
+/// and never reaches the user. With counting off it returns before doing anything.
 fn count_usage(app: &AppHandle, dictation: &hyperme_core::dictation::Pasted) {
-    use hyperme_core::usage::{speaking_ms, words_changed};
-    let usage = hyperme_platform::history::DictationUsage {
-        words: dictation.text.split_whitespace().count() as u64,
-        speaking_ms: speaking_ms(dictation.audio_samples, SAMPLE_RATE),
-        replacements: dictation.replacements as u64,
-        cleanup_words: words_changed(&dictation.transcript, &dictation.text),
-        app: dictation.app.as_deref(),
-    };
-    // Not `with_history_mut`: nothing is deleted here, so the traces need no cleanup.
-    let history = lock(app).history.clone();
-    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(store) = inner.store.as_mut() {
-        let _ = store.record_dictation(&usage);
+    if !USAGE_ON.load(Ordering::Relaxed) {
+        return;
     }
+    let history = lock(app).history.clone();
+    let (text, transcript, app_name) = (
+        dictation.text.clone(),
+        dictation.transcript.clone(),
+        dictation.app.clone(),
+    );
+    let (samples, replacements) = (dictation.audio_samples, dictation.replacements as u64);
+    tauri::async_runtime::spawn_blocking(move || {
+        use hyperme_core::usage::{speaking_ms, words_changed};
+        // The word diff runs before the store is locked, so only the write holds it.
+        let usage = hyperme_platform::history::DictationUsage {
+            words: text.split_whitespace().count() as u64,
+            speaking_ms: speaking_ms(samples, SAMPLE_RATE),
+            replacements,
+            cleanup_words: words_changed(&transcript, &text),
+            app: app_name.as_deref(),
+        };
+        // Not `with_history_mut`: nothing is deleted here, so the traces need no cleanup.
+        let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(store) = inner.store.as_mut() {
+            let _ = store.record_dictation(&usage);
+        }
+    });
 }
 
 /// The one field watcher (spec 93, D7): it runs only during the 60 s after a paste.
