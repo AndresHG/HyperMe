@@ -366,3 +366,31 @@ fn keep_chats_off_still_expires_failed_audio_with_history_off() {
         "the card is still open"
     );
 }
+
+/// Spec 271, R-6, R-20 (review of PR 325): a question answered on the Mac is kept in one step,
+/// question and answer together, so no turn is left waiting; with history off its audio goes
+/// at once.
+#[test]
+fn a_local_answer_is_kept_in_one_step() {
+    let dir = temp_dir("local-answer");
+    let (mut store, _) = open_store(
+        &dir,
+        history(false, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let dictation = speak(&mut store, 300);
+    let (thread, turn) = store
+        .ask_answered(
+            None,
+            "what's on today?",
+            Some(dictation),
+            "Today · Friday 27",
+        )
+        .unwrap();
+    let turns = store.turns(thread).unwrap();
+    assert_eq!(turns[0].id, turn);
+    assert_eq!(turns[0].state, TurnState::Answered);
+    assert_eq!(turns[0].answer.as_deref(), Some("Today · Friday 27"));
+    assert!(!turns[0].has_audio);
+    assert!(store.items().unwrap().is_empty());
+}

@@ -142,8 +142,9 @@ tools = ["answer", "today"]
 # anywhere in a question, lets the answers model ask for the day's titles and times.
 [commands.day]
 questions = [
-  "what's on today", "what do I have today", "what's my day", "my day",
-  "qué tengo hoy", "qué hay hoy", "cómo es mi día", "mi día",
+  "what's on today", "what is on today", "what's on for today", "what do I have today",
+  "what do I have on today", "what's my day", "my day",
+  "qué tengo hoy", "qué tengo para hoy", "qué hay hoy", "cómo es mi día", "mi día",
 ]
 words = [
   "today", "tonight", "tomorrow", "this morning", "this afternoon", "this evening",

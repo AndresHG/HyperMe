@@ -18,6 +18,29 @@ pub struct DayConfig {
     pub words: Vec<String>,
 }
 
+impl DayConfig {
+    /// Refuses an empty list, a blank row, or a row twice once case, accents and punctuation
+    /// are set aside.
+    pub fn check(&self) -> Result<(), String> {
+        for (name, list) in [("questions", &self.questions), ("words", &self.words)] {
+            if list.is_empty() {
+                return Err(format!("{name} is empty"));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for row in list {
+                let folded = folded_words(row);
+                if folded.is_empty() {
+                    return Err(format!("{name} has a blank row"));
+                }
+                if !seen.insert(folded) {
+                    return Err(format!("{name} has {row:?} twice"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The day rows, prepared once from config.
 #[derive(Debug, Clone)]
 pub struct DayRows {

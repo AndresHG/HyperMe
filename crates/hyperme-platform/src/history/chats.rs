@@ -149,6 +149,34 @@ impl SqliteHistory {
         question: &str,
         from: Option<DictationId>,
     ) -> Result<(ThreadId, TurnId), Error> {
+        self.add_turn(thread, question, from, None)
+    }
+
+    /// As [`ask`](Self::ask), with the answer already known: a question answered on the Mac,
+    /// such as "what's on today?" (R-6). Question and answer are kept in the same step, so no
+    /// turn is ever left waiting; with history off the audio goes at once (R-20).
+    pub fn ask_answered(
+        &mut self,
+        thread: Option<ThreadId>,
+        question: &str,
+        from: Option<DictationId>,
+        answer: &str,
+    ) -> Result<(ThreadId, TurnId), Error> {
+        let (thread, turn) = self.add_turn(thread, question, from, Some(answer))?;
+        if !self.settings.enabled {
+            self.drop_turn_audio(turn)?;
+        }
+        self.cleanup()?;
+        Ok((thread, turn))
+    }
+
+    fn add_turn(
+        &mut self,
+        thread: Option<ThreadId>,
+        question: &str,
+        from: Option<DictationId>,
+        answer: Option<&str>,
+    ) -> Result<(ThreadId, TurnId), Error> {
         let now = (self.now)();
         if let Some(dictation) = from {
             self.finalize(dictation)?;
@@ -173,9 +201,15 @@ impl SqliteHistory {
                 tx.last_insert_rowid()
             }
         };
+        let state = if answer.is_some() {
+            TurnState::Answered
+        } else {
+            TurnState::Asking
+        };
         Self::sql(tx.execute(
-            "INSERT INTO chat_turns (thread_id, asked_ms, question, state) VALUES (?1, ?2, ?3, 'asking')",
-            params![thread, now, question],
+            "INSERT INTO chat_turns (thread_id, asked_ms, question, state, answer, finished_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?5 IS NULL THEN NULL ELSE ?2 END)",
+            params![thread, now, question, state.as_str(), answer],
         ))?;
         let turn = tx.last_insert_rowid();
         let mut moved = None;

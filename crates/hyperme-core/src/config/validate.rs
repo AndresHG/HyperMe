@@ -186,6 +186,9 @@ impl Config {
         }
         range("tasks.stale_after", t.stale_after.into(), 1, 30)?;
 
+        if let Err(message) = self.commands.day.check() {
+            invalid("commands.day", message)?;
+        }
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
             let name = row.command.trim();

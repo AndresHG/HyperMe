@@ -778,8 +778,8 @@ mod level_tests {
         );
     }
 
-    /// Spec 271, R-6 (spec 92, R-20): "what's on today?" shows the same content as the morning
-    /// card, titled for any hour, and the thread keeps it as plain lines.
+    /// Spec 271, AC-4 (R-6; spec 92, R-20): "what's on today?" shows the same content as the
+    /// morning card, titled for any hour, and the thread keeps it as plain lines.
     #[test]
     fn the_day_answer_is_the_morning_card_as_text() {
         let mut c = card();

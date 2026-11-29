@@ -94,3 +94,46 @@ fn a_config_without_day_rows_gets_the_defaults() {
     let config = Config::parse(&before, Path::new("config.toml")).unwrap();
     assert!(DayRows::new(&config.commands.day).is_day_question("what's on today?"));
 }
+
+/// R-8b (review of PR 325): an empty list, a blank row or the same row twice is refused, and
+/// the message names `commands.day`.
+#[test]
+fn bad_day_rows_are_refused() {
+    let questions = "questions = [\n  \"what's on today\"";
+    let words = "words = [\n  \"today\"";
+    assert!(DEFAULT_CONFIG.contains(questions) && DEFAULT_CONFIG.contains(words));
+    let start = DEFAULT_CONFIG.find(questions).unwrap();
+    let end = start + DEFAULT_CONFIG[start..].find("]\n").unwrap() + 2;
+    for text in [
+        DEFAULT_CONFIG.replacen(words, "words = [\n  \"\", \"today\"", 1),
+        DEFAULT_CONFIG.replacen(
+            questions,
+            "questions = [\n  \"What's on today?\", \"what's on today\"",
+            1,
+        ),
+        format!(
+            "{}questions = []\n{}",
+            &DEFAULT_CONFIG[..start],
+            &DEFAULT_CONFIG[end..]
+        ),
+    ] {
+        let message = Config::parse(&text, Path::new("config.toml"))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("commands.day"), "{message}");
+    }
+}
+
+/// R-6: the common ways of asking for the day are day questions.
+#[test]
+fn common_phrasings_of_the_day_question() {
+    let rows = rows();
+    for said in [
+        "What is on today?",
+        "What's on for today?",
+        "What do I have on today?",
+        "¿Qué tengo para hoy?",
+    ] {
+        assert!(rows.is_day_question(said), "{said:?}");
+    }
+}
