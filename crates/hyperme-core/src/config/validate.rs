@@ -208,6 +208,22 @@ impl Config {
                 invalid("commands.keywords", format!("{name:?} has no tools"))?;
             }
         }
+        let e = &self.edit;
+        range("edit.max_words", e.max_words, 1, 20_000)?;
+        range("edit.deadline_ms", e.deadline_ms, 500, 60_000)?;
+        range(
+            "edit.deadline_ms_per_100_words",
+            e.deadline_ms_per_100_words,
+            0,
+            60_000,
+        )?;
+        range(
+            "edit.deadline_max_ms",
+            e.deadline_max_ms,
+            e.deadline_ms,
+            120_000,
+        )?;
+        range("edit.copy_wait_ms", e.copy_wait_ms, 20, 1000)?;
 
         for server in &self.connectors.custom {
             if let Err(message) = server.check() {

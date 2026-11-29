@@ -98,6 +98,22 @@ pub trait CleanupProvider {
     }
 }
 
+/// A language model that rewrites the selected text as a spoken instruction asks (specs/151,
+/// R-11 to R-15). Its own trait, so [`CleanupProvider`] and its fakes stay as they are; the
+/// cleanup provider implements both, and the fallback wrapper forwards both (R-26). Which
+/// fallback answered is read through [`CleanupProvider::fallback_used`], as for a cleanup.
+pub trait TextEditor {
+    /// Streams the replacement for `selection`, calling `on_text` with each piece. The answer
+    /// is raw: [`crate::edit::fit`] makes it ready to paste. `app` is the frontmost app's name.
+    fn edit(
+        &self,
+        instruction: &str,
+        selection: &str,
+        app: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+}
+
 /// Microphone capture. While started, the platform glue sends each captured frame to the
 /// state machine as `Event::Audio`.
 pub trait Microphone {

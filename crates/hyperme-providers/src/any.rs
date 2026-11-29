@@ -13,7 +13,7 @@ use hyperme_core::dictation::Providers;
 use hyperme_core::fallback::Fallback;
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::{
-    CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, Transcript, Via,
+    CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
 };
 
 use crate::cleanup::ChatCleanup;
@@ -89,6 +89,20 @@ impl CleanupProvider for AnyCleanup {
     ) -> Result<(), Error> {
         match self {
             AnyCleanup::Chat(p) => p.clean(raw, app, on_text).await,
+        }
+    }
+}
+
+impl TextEditor for AnyCleanup {
+    async fn edit(
+        &self,
+        instruction: &str,
+        selection: &str,
+        app: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        match self {
+            AnyCleanup::Chat(p) => p.edit(instruction, selection, app, on_text).await,
         }
     }
 }
@@ -235,7 +249,8 @@ fn cleanup_for(
 ) -> Result<AnyCleanup, Error> {
     let key = key_for(config, &c.provider, keys)?;
     match protocol(config, &c.provider)? {
-        Protocol::OpenaiChat => ChatCleanup::new(c, &key).map(AnyCleanup::Chat),
+        Protocol::OpenaiChat => ChatCleanup::new(c, &key)
+            .map(|p| AnyCleanup::Chat(p.with_edit_prompt(&config.edit.prompt))),
         other => Err(wrong_role(&c.provider, other, "cleanup")),
     }
 }

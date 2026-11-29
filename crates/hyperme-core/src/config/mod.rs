@@ -64,6 +64,9 @@ pub struct Config {
     /// an older file takes the defaults.
     #[serde(default = "default_commands")]
     pub commands: Commands,
+    /// Voice edits (specs/151-voice-edits). Optional: an older file takes the defaults.
+    #[serde(default = "default_edit")]
+    pub edit: Edit,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,

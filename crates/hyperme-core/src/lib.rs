@@ -15,6 +15,7 @@ pub mod cost;
 pub mod diagnostics;
 pub mod dictation;
 pub mod dictionary;
+pub mod edit;
 pub mod fallback;
 pub mod field_watch;
 pub mod health;

@@ -4,7 +4,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::traits::{CleanupProvider, Error, LiveSession, SpeechProvider, Transcript, Via};
+use crate::traits::{
+    CleanupProvider, Error, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
+};
 
 /// The main provider, and a fallback with its name if one is set and ready (R-24a: a fallback
 /// whose key is missing is never built, so it can neither block nor slow a dictation).
@@ -99,6 +101,40 @@ impl<C: CleanupProvider + Sync> CleanupProvider for Fallback<C> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+}
+
+/// Spec 151, R-26: an edit falls back on the same terms as a cleanup, before the first piece of
+/// text, and is reported through [`CleanupProvider::fallback_used`]. The engine's edit deadline
+/// wraps the whole call.
+impl<C: TextEditor + Sync> TextEditor for Fallback<C> {
+    async fn edit(
+        &self,
+        instruction: &str,
+        selection: &str,
+        app: Option<&str>,
+        on_text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), Error> {
+        self.mark(None);
+        let mut started = false;
+        let result = {
+            let mut first = |piece: &str| {
+                if !piece.is_empty() {
+                    started = true;
+                }
+                on_text(piece);
+            };
+            self.main
+                .edit(instruction, selection, app, &mut first)
+                .await
+        };
+        match (result, &self.fallback) {
+            (Err(_), Some((fallback, via))) if !started => {
+                self.mark(Some(via.clone()));
+                fallback.edit(instruction, selection, app, on_text).await
+            }
+            (result, _) => result,
+        }
     }
 }
 
