@@ -38,3 +38,56 @@ fn the_custom_protocol_feature_turns_on_tauris() {
         "app/src-tauri/Cargo.toml lost its custom-protocol feature"
     );
 }
+
+/// The Info.plist bundle-macos.sh would write, with `args` and `HOME` set to `home`.
+fn plist(home: &Path, args: &[&str]) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new("sh")
+        .arg(root.join("scripts/bundle-macos.sh"))
+        .arg("--print-plist")
+        .args(args)
+        .env("HOME", home)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// #140: only the installed app (or a release, which asks with --register-scheme) declares
+/// `hyperme://`. A test bundle built into a temporary folder must not, or Launch Services could
+/// send the owner's links to that copy instead of ~/Applications/HyperMe.app.
+#[test]
+fn only_the_installed_or_released_app_registers_the_url_scheme() {
+    let home = std::env::temp_dir().join("hyperme-bundle-plist-test");
+    let scheme = "<string>hyperme</string>";
+
+    let installed = plist(&home, &[]);
+    assert!(installed.contains("CFBundleURLTypes") && installed.contains(scheme));
+    let explicit = home.join("Applications");
+    let installed = plist(&home, &["--dest", explicit.to_str().unwrap()]);
+    assert!(installed.contains("CFBundleURLTypes"), "{installed}");
+
+    let test_copy = plist(&home, &["--dest", "/tmp/somewhere"]);
+    assert!(
+        test_copy.contains("<key>CFBundleIdentifier</key>"),
+        "{test_copy}"
+    );
+    assert!(!test_copy.contains("CFBundleURLTypes"), "{test_copy}");
+
+    let release = plist(&home, &["--dest", "/tmp/somewhere", "--register-scheme"]);
+    assert!(release.contains("CFBundleURLTypes") && release.contains(scheme));
+}
+
+/// #140: the release script asks for the scheme, since it bundles into a temporary folder.
+#[test]
+fn the_release_script_registers_the_url_scheme() {
+    let script = read("scripts/release-macos.sh");
+    let calls: Vec<&str> = script
+        .lines()
+        .filter(|l| l.trim_start().starts_with("scripts/bundle-macos.sh"))
+        .collect();
+    assert!(!calls.is_empty());
+    for call in calls {
+        assert!(call.contains("--register-scheme"), "{call}");
+    }
+}

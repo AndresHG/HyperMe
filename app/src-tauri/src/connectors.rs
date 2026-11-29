@@ -702,6 +702,32 @@ pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `hyperme://` links from outside the app that arrived before setup ran (#140). macOS may hand
+/// over a launch link before `applicationDidFinishLaunching`, and Tauri runs setup only then
+/// (`RunEvent::Ready`), so those links wait and open once setup is done.
+#[derive(Debug, Default)]
+pub struct PendingLinks {
+    ready: bool,
+    waiting: Vec<String>,
+}
+
+impl PendingLinks {
+    /// Links macOS handed over: the ones to open now, none before setup.
+    pub fn opened(&mut self, urls: Vec<String>) -> Vec<String> {
+        if self.ready {
+            return urls;
+        }
+        self.waiting.extend(urls);
+        Vec::new()
+    }
+
+    /// Setup is done: the links that waited, in order.
+    pub fn ready(&mut self) -> Vec<String> {
+        self.ready = true;
+        std::mem::take(&mut self.waiting)
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
@@ -729,6 +755,29 @@ mod tests {
         assert_eq!(
             link_target("hyperme://home/today/"),
             Some(LinkTarget::Home("today".into()))
+        );
+    }
+
+    /// #140: macOS may hand over a launch link before Tauri has run setup (tao sends
+    /// `application:openURLs:` as it comes, and setup runs on `Ready`). Links wait until then,
+    /// in order, and open at once afterwards.
+    #[test]
+    fn links_before_setup_wait_for_it() {
+        let mut links = PendingLinks::default();
+        assert!(links.opened(vec!["hyperme://home/today".into()]).is_empty());
+        assert!(
+            links
+                .opened(vec!["hyperme://settings/general".into()])
+                .is_empty()
+        );
+        assert_eq!(
+            links.ready(),
+            ["hyperme://home/today", "hyperme://settings/general"]
+        );
+        assert!(links.ready().is_empty(), "each link opens once");
+        assert_eq!(
+            links.opened(vec!["hyperme://home/history".into()]),
+            ["hyperme://home/history"]
         );
     }
 
