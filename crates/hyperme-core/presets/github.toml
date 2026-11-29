@@ -58,12 +58,17 @@ fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
 server = "issues"
 tool = "search_issues"
 args = { query = "is:open is:issue assignee:@me archived:false" }
-keep = ["number", "title", "html_url"]
+keep = ["id", "number", "title", "html_url", "updated_at", "assignees[].login"]
 list = "items"
-fields = { id = "html_url", title = "title", number = "number", url = "html_url" }
+# Keyed by GitHub's numeric issue id, which survives a repository rename or transfer.
+fields = { id = "id", title = "title", url = "html_url", updated = "updated_at", assignees = "assignees" }
 mirror = true
 page_arg = "page"
 page_size = { perPage = 100 }
+# An issue missing from the list is read once before its task changes: done if closed,
+# dropped if open but no longer assigned to the account, left alone otherwise.
+check_tool = "issue_read"
+check_args = { method = "get" }
 close_tool = "issue_write"
 close_args = { method = "update", state = "closed", state_reason = "completed" }
 into = "issues"

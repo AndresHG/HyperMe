@@ -61,6 +61,14 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
                     jobs.push(job);
                 }
             }
+            // An issues pull also reads one issue at a time (a read tool, checked by the
+            // registry) before a missing issue's task changes.
+            if let Some(check) = &pull.check_tool
+                && let Some(job) = jobs.iter_mut().find(|job| job.name == name)
+                && !job.allowlist.contains(check)
+            {
+                job.allowlist.push(check.clone());
+            }
         }
     }
     jobs
@@ -733,10 +741,20 @@ const MAX_PAGES: u32 = 10;
 pub struct IssueReport {
     /// Open issues seen.
     pub issues: usize,
-    /// Mirrored tasks done because their issue is no longer open.
+    /// Mirrored tasks done because their issue was read as closed (R-12).
     pub closed: usize,
+    /// Mirrored tasks dropped because their issue is open but no longer the account's.
+    pub dropped: usize,
+    /// Mirrored tasks open again because their issue came back.
+    pub reopened: usize,
+    /// Missing issues left alone: still assigned (the search lagging), or the lookup failed.
+    pub unchecked: usize,
+    /// Items without an id or title; any makes the answer incomplete.
     pub skipped: usize,
 }
+
+/// The most missing issues read in one pull; the rest wait for the next one.
+const MAX_READS: usize = 20;
 
 /// `owner/name#123` from an issue link `https://github.com/owner/name/issues/123`.
 fn issue_ref(url: &str) -> Option<(String, String, u64)> {
@@ -748,10 +766,43 @@ fn issue_ref(url: &str) -> Option<(String, String, u64)> {
         .flatten()
 }
 
-/// Runs an issues pull for one account (spec 92 slice 11): each open issue becomes or updates
-/// its mirrored task, and when the answer holds every issue, a mirrored task of this account
-/// whose issue is gone is marked done, which frees what it blocks (R-12, AC-6). A partial
-/// answer closes nothing.
+/// The logins in an item's assignee list: strings, or objects with a `login`.
+fn logins(item: &Value, path: Option<&String>) -> Option<Vec<String>> {
+    let list = lookup(item, path?)?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|a| a.as_str().or(a["login"].as_str()).map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The account's own login: the one every listed issue is assigned to, when exactly one is.
+fn own_login(listed: &[&Value], pull: &Pull) -> Option<String> {
+    let mut common: Option<Vec<String>> = None;
+    for item in listed {
+        let these = logins(item, pull.fields.get("assignees"))?;
+        common = Some(match common {
+            None => these,
+            Some(before) => before.into_iter().filter(|l| these.contains(l)).collect(),
+        });
+    }
+    match common?.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+}
+
+fn rfc3339_ms(text: &str) -> Option<i64> {
+    let at = OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    i64::try_from((at - OffsetDateTime::UNIX_EPOCH).whole_milliseconds()).ok()
+}
+
+/// Runs an issues pull for one account (spec 92 slice 11). Each open issue becomes or updates
+/// its mirrored task, keyed by the issue's id; one finished before the issue last changed opens
+/// again. When the answer holds every issue, each mirrored task of this account whose issue is
+/// missing is read once with the check tool: done if closed (R-12, AC-6), dropped if open but no
+/// longer the account's, and left alone otherwise. Nothing is marked done from a missing issue
+/// alone, and a partial answer changes nothing (coordinator's review of PR 346).
 pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     caller: &C,
     tasks: &T,
@@ -762,10 +813,10 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
 ) -> Result<IssueReport, SyncError> {
     let mut report = IssueReport::default();
     let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
-    let mut seen = Vec::new();
-    // Every page, up to MAX_PAGES. The answer counts as complete only when each page held its
-    // list and a count, none said it was incomplete, and the pages held every issue counted; a
-    // closed issue is inferred only from a complete answer (review of PR 346).
+    let store = |e: crate::tasks::TaskError| SyncError::Failed(e.to_string());
+
+    // Every page, up to MAX_PAGES. Complete only when each page held its list and a count, none
+    // said it was incomplete, no item was skipped, and the distinct issues cover the count.
     let mut listed: Vec<Value> = Vec::new();
     let mut shaped = true;
     let mut incomplete = false;
@@ -795,13 +846,23 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
             break;
         }
     }
+
+    let mut seen: Vec<String> = Vec::new();
+    let mut kept: Vec<&Value> = Vec::new();
     for item in &listed {
         let field = |name: &str| text_at(item, &pull.fields, name);
         let (Some(id), Some(title)) = (field("id"), field("title")) else {
             report.skipped += 1;
             continue;
         };
-        let notes = issue_ref(&id).map(|(owner, repo, number)| format!("{owner}/{repo}#{number}"));
+        if seen.contains(&id) {
+            continue; // Repeated across pages: counted once.
+        }
+        let url = field("url");
+        let notes = url
+            .as_deref()
+            .and_then(issue_ref)
+            .map(|(owner, repo, number)| format!("{owner}/{repo}#{number}"));
         let task = NewTask {
             title,
             notes,
@@ -811,30 +872,43 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
                 name: pull.server.clone(),
                 account: Some(account.to_owned()),
                 reference: id.clone(),
-                url: field("url").or_else(|| Some(id.clone())),
+                url,
             },
             blocked_by: Vec::new(),
             created_at: at_ms,
             arrived_day: local_day(now, zone),
             check_date: false,
         };
-        tasks
-            .upsert_mirror(task, None)
-            .await
-            .map_err(|e| e.to_string())?;
+        let task_id = tasks.upsert_mirror(task, None).await.map_err(store)?;
+        // Open at GitHub and the account's again: a task finished before the issue last
+        // changed opens again; one the user finished in HyperMe after that stays finished.
+        if let Some(mirror) = tasks.task(task_id).await.map_err(store)?
+            && mirror.status != crate::tasks::Status::Open
+        {
+            let changed = field("updated").as_deref().and_then(rfc3339_ms);
+            if changed.is_some_and(|changed| mirror.finished_at.is_none_or(|f| f < changed)) {
+                tasks.reopen(task_id).await.map_err(store)?;
+                report.reopened += 1;
+            }
+        }
         seen.push(id);
+        kept.push(item);
         report.issues += 1;
     }
-    let complete = shaped && !incomplete && total.is_some_and(|t| t <= listed.len());
-    if !complete {
+
+    let complete =
+        shaped && !incomplete && report.skipped == 0 && total.is_some_and(|t| t <= seen.len());
+    let Some(check) = pull.check_tool.as_ref().filter(|_| complete) else {
         return Ok(report);
-    }
-    for task in tasks.open().await.map_err(|e| e.to_string())? {
+    };
+    let me = own_login(&kept, pull);
+    let mut reads = 0;
+    for task in tasks.open().await.map_err(store)? {
         let Source::Mirror {
             name,
             account: owner,
             reference,
-            ..
+            url,
         } = &task.source
         else {
             continue;
@@ -842,22 +916,58 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         if *name != pull.server || owner.as_deref() != Some(account) || seen.contains(reference) {
             continue;
         }
-        let gone = NewTask {
-            title: task.title.clone(),
-            notes: task.notes.clone(),
-            day: task.day,
-            due: task.due,
-            source: task.source.clone(),
-            blocked_by: Vec::new(),
-            created_at: at_ms,
-            arrived_day: local_day(now, zone),
-            check_date: false,
+        let Some((repo_owner, repo, number)) = url.as_deref().and_then(issue_ref) else {
+            report.unchecked += 1;
+            continue;
         };
-        tasks
-            .upsert_mirror(gone, Some(at_ms))
-            .await
-            .map_err(|e| e.to_string())?;
-        report.closed += 1;
+        if reads == MAX_READS {
+            report.unchecked += 1;
+            continue;
+        }
+        reads += 1;
+        let mut args = serde_json::Map::new();
+        for (key, value) in &pull.check_args {
+            args.insert(key.clone(), Value::String(value.clone()));
+        }
+        args.insert("owner".to_owned(), Value::String(repo_owner));
+        args.insert("repo".to_owned(), Value::String(repo));
+        args.insert("issue_number".to_owned(), Value::from(number));
+        let issue = match caller.call(&pull.server, check, Value::Object(args)).await {
+            Ok(issue) => issue,
+            // A refused sign-in stops the pull; any other failure (a 404 for a deleted issue
+            // looks the same as a token that lost access) leaves the task alone.
+            Err(SyncError::SignInAgain) => return Err(SyncError::SignInAgain),
+            Err(_) => {
+                report.unchecked += 1;
+                continue;
+            }
+        };
+        match issue["state"].as_str() {
+            Some("closed") => {
+                tasks
+                    .finish(task.id, crate::tasks::Finish::Done, at_ms)
+                    .await
+                    .map_err(store)?;
+                report.closed += 1;
+            }
+            Some("open") => {
+                let assignees = logins(&issue, Some(&"assignees".to_owned()));
+                let unassigned = me
+                    .as_ref()
+                    .zip(assignees)
+                    .is_some_and(|(me, assignees)| !assignees.contains(me));
+                if unassigned {
+                    tasks
+                        .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
+                        .await
+                        .map_err(store)?;
+                    report.dropped += 1;
+                } else {
+                    report.unchecked += 1;
+                }
+            }
+            _ => report.unchecked += 1,
+        }
     }
     Ok(report)
 }
@@ -883,7 +993,7 @@ pub fn close_offer(
     let Source::Mirror {
         name,
         account: Some(account),
-        reference,
+        url: Some(url),
         ..
     } = &task.source
     else {
@@ -902,7 +1012,7 @@ pub fn close_offer(
     if connector.access(&tool) != crate::registry::ToolAccess::Ask {
         return None;
     }
-    let (owner, repo, number) = issue_ref(reference)?;
+    let (owner, repo, number) = issue_ref(url)?;
     let mut arguments = Map::new();
     for (key, value) in &pull.close_args {
         arguments.insert(key.clone(), Value::String(value.clone()));

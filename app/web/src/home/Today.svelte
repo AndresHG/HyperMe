@@ -52,20 +52,23 @@
     offer = null;
   }
 
-  // ↵ closes and Esc leaves it open at GitHub, but only a fresh key press outside a text field
-  // and on no other button counts: a held key's repeat, or Enter meant for the New task field,
-  // never closes an issue (review of PR 346). Nothing takes focus by itself.
+  // The offer is a small dialog that takes focus when it appears. Only keys pressed while it
+  // has focus count: ↵ on it closes at GitHub, Esc leaves the issue open, and its two buttons
+  // work as buttons. A held key's repeat never counts, and keys meant for Settings, another
+  // dialog or the New task field never reach it (coordinator's review of PR 346).
   function offerKeys(e: KeyboardEvent) {
     if (!offer || e.repeat || e.isComposing) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, [contenteditable]')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       answer(false);
-    } else if (e.key === 'Enter' && !target?.closest('button')) {
+    } else if (e.key === 'Enter' && e.target === e.currentTarget) {
       e.preventDefault();
       answer(true);
     }
+  }
+
+  function focusOffer(node: HTMLElement) {
+    node.focus();
   }
 
   async function add(e: KeyboardEvent) {
@@ -86,8 +89,6 @@
 
 </script>
 
-<svelte:window onkeydown={offerKeys} />
-
 <div id="today-root">
   {#if failed}
     <p class="error">{failed}</p>
@@ -104,7 +105,14 @@
           </div>
         </div>
         {#if offer}
-          <div class="stale">
+          <div
+            class="stale offer"
+            role="alertdialog"
+            aria-label={offer.question}
+            tabindex="-1"
+            use:focusOffer
+            onkeydown={offerKeys}
+          >
             <span class="what">{offer.question}</span>
             <button onclick={() => answer(false)}>Not now <kbd>esc</kbd></button>
             <button class="main" disabled={closing} onclick={() => answer(true)}>Close <kbd>↵</kbd></button>
@@ -174,6 +182,7 @@
   .stale .what { flex: 1; min-width: 0; }
   .stale > button, .stale > input { flex: none; }
   .stale b { color: var(--color-label); }
+  .offer:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
   .closed { margin: var(--space-3) var(--space-2) 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
   .stale button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .stale button:hover { border-color: var(--color-accent); }

@@ -60,6 +60,9 @@ impl TaskStore for NoTasks {
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         unreachable!()
     }
+    async fn task(&self, _: TaskId) -> Result<Option<Task>, TaskError> {
+        unreachable!()
+    }
     async fn remove(&self, _: TaskId) -> Result<(), TaskError> {
         unreachable!()
     }
@@ -160,6 +163,8 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         body_arg: None,
         body_path: None,
         close_tool: None,
+        check_tool: None,
+        check_args: Default::default(),
         close_args: Default::default(),
         page_arg: None,
         page_size: Default::default(),

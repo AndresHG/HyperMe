@@ -143,6 +143,11 @@ pub struct Pull {
     pub close_tool: Option<String>,
     #[serde(default)]
     pub close_args: BTreeMap<String, String>,
+    /// Issues: the read tool that looks up one issue missing from the list before its task
+    /// changes, and the arguments always sent with it (coordinator's review of PR 346).
+    pub check_tool: Option<String>,
+    #[serde(default)]
+    pub check_args: BTreeMap<String, String>,
     /// Issues: the argument that names the page, when the tool pages its answer, and the page
     /// size asked for, by argument (GitHub: `page`, `perPage = 100`).
     pub page_arg: Option<String>,
@@ -715,6 +720,11 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                     return Err(fail(format!("a pull into issues needs fields.{field}")));
                 }
             }
+        }
+        if let Some(tool) = &pull.check_tool
+            && file.tools.access(tool) != ToolAccess::Read
+        {
+            return Err(fail(format!("check_tool {tool} is not a read tool")));
         }
         if let Some(tool) = &pull.close_tool
             && file.tools.access(tool) != ToolAccess::Ask

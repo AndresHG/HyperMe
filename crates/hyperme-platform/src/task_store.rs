@@ -618,6 +618,18 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    fn task_now(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
+        let db = self.db();
+        let raw: Option<RawTask> = sql(db
+            .query_row(
+                &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
+                [id],
+                RawTask::from_row,
+            )
+            .optional())?;
+        raw.map(RawTask::into_task).transpose()
+    }
+
     fn open_now(&self) -> Result<Vec<Task>, TaskError> {
         let db = self.db();
         let mut query = sql(db.prepare(&format!(
@@ -817,6 +829,10 @@ impl TaskStore for SqliteTaskStore {
 
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         self.open_now()
+    }
+
+    async fn task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
+        self.task_now(id)
     }
 
     async fn remove(&self, id: TaskId) -> Result<(), TaskError> {

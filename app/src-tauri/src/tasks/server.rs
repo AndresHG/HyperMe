@@ -232,7 +232,7 @@ pub async fn review(
         .pulls
         .iter()
         .filter(|p| p.server == server.id)
-        .map(|p| p.tool.clone())
+        .flat_map(|p| std::iter::once(p.tool.clone()).chain(p.check_tool.clone()))
         .collect();
     let caller = McpCaller::new(vec![remote], allowlist).with_approver(approver);
     let now = UtcDateTime::now();

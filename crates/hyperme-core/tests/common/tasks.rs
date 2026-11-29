@@ -113,6 +113,10 @@ impl TaskStore for MemoryTaskStore {
         }))
     }
 
+    async fn task(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
+        Ok(self.with(|tasks| tasks.iter().find(|t| t.id == id).cloned()))
+    }
+
     async fn remove(&self, id: TaskId) -> Result<(), TaskError> {
         self.with(|tasks| {
             find(tasks, id)?;
