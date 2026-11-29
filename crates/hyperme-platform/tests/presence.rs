@@ -16,7 +16,7 @@ use hyperme_platform::presence::{MacClock, MacPresence, seconds_since_input};
 fn the_first_event_is_launched() {
     let (mut presence, _observers) = MacPresence::start();
     assert_eq!(presence.try_event(), Some(PresenceEvent::Launched));
-    // #117: a launch at low power says so at once; at normal power nothing follows.
+    // AC-19 (#117): a launch at low power says so at once; at normal power nothing follows.
     let next = presence.try_event();
     assert_eq!(
         next.filter(|e| *e != PresenceEvent::PowerChanged { low: true }),
@@ -26,7 +26,7 @@ fn the_first_event_is_launched() {
     assert_eq!(presence.try_event(), None);
 }
 
-/// #117, R-33a: the battery IOKit reports is the one `pmset -g batt` shows: same charge (give or
+/// AC-19, R-33a: the battery IOKit reports is the one `pmset -g batt` shows: same charge (give or
 /// take a percent while it moves) and same charger state. A Mac with no battery reads `None`.
 #[test]
 fn the_battery_matches_pmset() {

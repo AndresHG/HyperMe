@@ -245,6 +245,10 @@ Each is checked by a test with fakes, unless it says it is measured.
 - AC-18. Today and morning built from 10 000 synthetic tasks in under 20 ms each;
   idle memory growth under 5 MB and no idle wake-ups beyond the timer, measured on the owner's
   Mac and written to `docs/results/`. (R-38, R-39)
+- AC-19 (added 29 November 2026, #117). With a fake power source: on battery at 19% power is
+  low and at 20% it is not; plugged in at 5% it is not; Low Power Mode alone is low; a Mac with
+  no battery is never low. The scheduler hears one `PowerChanged` per change of that answer, one
+  at launch when it starts low, and none while the charge only moves. (R-33a)
 
 ## Non-goals
 

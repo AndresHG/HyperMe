@@ -1,4 +1,4 @@
-//! #117: the battery half of R-33a (`specs/92-daily-tasks/spec.md`): "While the Mac runs on
+//! #117: the battery half of R-33a, proved by AC-19 (`specs/92-daily-tasks/spec.md`): "While the Mac runs on
 //! battery under 20% or in Low Power Mode, the scheduler shall skip 'every n minutes' jobs". The
 //! rule and the change detection run on a fake power source, so no test needs a battery.
 
@@ -31,21 +31,21 @@ fn on_battery(percent: u8) -> Fake {
     }
 }
 
-/// R-33a: on battery under 20% counts as low power.
+/// AC-19 (R-33a): on battery under 20% counts as low power.
 #[test]
 fn on_battery_under_twenty_percent_is_low() {
     assert!(is_low(&on_battery(19)));
     assert!(is_low(&on_battery(0)));
 }
 
-/// R-33a: "under 20%", so 20% itself is not low.
+/// AC-19 (R-33a): "under 20%", so 20% itself is not low.
 #[test]
 fn twenty_percent_and_above_is_not_low() {
     assert!(!is_low(&on_battery(20)));
     assert!(!is_low(&on_battery(100)));
 }
 
-/// R-33a: "runs on battery". Plugged in at 5% the Mac is charging, so jobs run.
+/// AC-19 (R-33a): "runs on battery". Plugged in at 5% the Mac is charging, so jobs run.
 #[test]
 fn a_low_battery_on_the_charger_is_not_low() {
     let plugged = Fake {
@@ -58,7 +58,7 @@ fn a_low_battery_on_the_charger_is_not_low() {
     assert!(!is_low(&plugged));
 }
 
-/// R-33a: Low Power Mode alone is low, with or without a battery.
+/// AC-19 (R-33a): Low Power Mode alone is low, with or without a battery.
 #[test]
 fn low_power_mode_is_low() {
     let mut desktop = Fake {
@@ -70,7 +70,7 @@ fn low_power_mode_is_low() {
     assert!(!is_low(&desktop), "a Mac with no battery is never low");
 }
 
-/// The scheduler starts with power not low, so a launch at 15% sends one event and a launch
+/// AC-19: the scheduler starts with power not low, so a launch at 15% sends one event and a launch
 /// at 80% sends none.
 #[test]
 fn the_watch_reports_low_power_at_launch() {
@@ -81,7 +81,7 @@ fn the_watch_reports_low_power_at_launch() {
     assert_eq!(PowerWatch::new(on_battery(80)).check(), None);
 }
 
-/// IOKit's notification fires on every percent while discharging; the watch sends an event
+/// AC-19: IOKit's notification fires on every percent while discharging; the watch sends an event
 /// only when the answer changes, so the scheduler is not woken for nothing (R-33).
 #[test]
 fn the_watch_sends_only_changes() {
