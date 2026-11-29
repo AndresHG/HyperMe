@@ -6,7 +6,7 @@
 
 ## Before you start
 
-1. **The build.** HyperMe from `master` at commit `ba28874` (PR 355, commands by voice) or later, installed with `scripts/bundle-macos.sh`. Part E also needs PRs 360 and 361 (the Voice commands row, the command key and the tools list). Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
+1. **The build.** HyperMe from `master` at commit `aee6abc` (PR 365, the command log) or later, installed with `scripts/bundle-macos.sh`: it has commands by voice (PR 355), the Settings rows (PRs 360, 361) and the Commands page with real rows (PRs 358, 365). Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
 2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe.
 3. **Timing traces:** Settings → Privacy → **Keep timing traces** stays on (it is by default).
 4. **For the ticket:** GitHub connected in Settings → Connectors, with a default repository you can make a test issue in.
@@ -67,7 +67,21 @@ scripts/measure-pill.sh
 
 Idle memory and CPU should be the same as before within 1 MB, and key-down to recording still under 50 ms. Run them once more with the preview off, for the "before" numbers.
 
-## Part E (needs PRs 360 and 361): Settings
+## Part D2: the Commands page (#231, #284)
+
+Open Home (⌘↑ from the quick sheet), then **Commands** (⌘4). The commands from Part A are there, newest first, by day.
+
+| # | Do | You should see | What happened |
+| --- | --- | --- | --- |
+| 1 | Look at Part A's rows | Each with what you said, what Hyper did (**Task · Call the dentist**, **Ticket · …**) and how it ended: **Done**, **Confirmed** (the ticket), **Undone** (line 2), **Dropped** (line 7's Esc). Line 8's ticket has **Open**, which opens the issue. | |
+| 2 | **Done** / **Needs a look** at the top, then search for "dentist" | The filter and the search narrow the list; search ignores accents. | |
+| 3 | Click line 1's row | The details sheet: what you said, what Hyper understood, the steps in plain words, **Show details** for the raw call, and timing bars named **Keywords**, **Classifier** (only if no keyword decided) and **Tool call**. | |
+| 4 | Change line 1's task in Home → Today (rename it), then **Undo** on its row | **Edited since. Undo anyway?** Press **Undo anyway**: the task is gone and the row says **Undone**. | |
+| 5 | Say "Hyper, remind me to buy stamps", wait for the card to go, then **Undo** on its row | The task is gone, the row says **Undone**, and Undo is not offered again. | |
+| 6 | Say "Hyper, remind me to post the letter" and press **Esc** while the pill says **Action** | A **Dropped** row, with **Retry**. Press **Retry**: a card asks before anything is saved (**Save**); press **Esc**. The new row says it is a retry. | |
+| 7 | Turn **History** off in Settings → Privacy, give one command, then look at the page | The page says nothing you said is kept; the new row has only its label and outcome. Undo works on it until midnight or until HyperMe quits. Turn History back on. | |
+
+## Part E: Settings
 
 1. Settings → AI models → **Voice commands**: Groq and `openai/gpt-oss-20b` are chosen. **Test** passes. Pick OpenAI `gpt-6-luna`, Test, then give one command: it uses Luna (Part C's numbers will be slower). Put Groq back.
 2. Under **Tools**, turn off **Change an open task**. "Hyper, move the dentist to Friday" no longer changes it. Turn it back on.
@@ -83,4 +97,4 @@ The installed 0.1 build stops at launch if `config.toml` holds a setting it does
 
 ## What to send back
 
-The two filled tables, the outputs of Part C and Part D (with the preview on and off), what you saw in Part E, and anything that surprised you. The session turns them into `docs/results/`, with the date, this Mac and the network.
+The filled tables (Parts A, B and D2), the outputs of Part C and Part D (with the preview on and off), what you saw in Part E, and anything that surprised you. The session turns them into `docs/results/`, with the date, this Mac and the network.

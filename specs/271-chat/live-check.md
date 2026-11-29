@@ -6,8 +6,8 @@ your Mac: traces hold numbers and model names only, never your questions or the 
 
 ## Before you start
 
-1. **The build.** HyperMe from `master` with PRs 334 (card keys), 338 (the answer card) and 348
-   (the Chat page) merged, installed with `scripts/bundle-macos.sh`. Quit the running HyperMe
+1. **The build.** HyperMe from `master` at commit `aee6abc` or later (it has card keys, the answer
+   card, the Chat page, and PR 363's ⌘R and Esc fixes), installed with `scripts/bundle-macos.sh`. Quit the running HyperMe
    first. When it opens, macOS asks for your login password once to let it read its keys: click
    **Always Allow**.
 2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced →
