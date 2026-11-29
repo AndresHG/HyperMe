@@ -440,7 +440,16 @@ impl Config {
                     .map(|c| (c.provider, c.model, c.endpoint)),
             ),
         ];
-        for (role, provider, model, endpoint, fallback) in roles {
+        // Spec 27 (R-30): with the 0.2 preview on, commands send to their own model too; a failing
+        // one falls back to the cleanup fallback, listed above.
+        let commands = crate::preview::v0_2(self).then_some((
+            Role::Commands,
+            &self.commands.provider,
+            &self.commands.model,
+            &self.commands.endpoint,
+            None,
+        ));
+        for (role, provider, model, endpoint, fallback) in roles.into_iter().chain(commands) {
             out.push(Destination {
                 role,
                 name: name(provider),
@@ -493,6 +502,7 @@ impl Config {
         match role {
             Role::Speech => (&d.speech.provider, &d.speech.model),
             Role::Cleanup => (&d.cleanup.provider, &d.cleanup.model),
+            Role::Commands => (&d.commands.provider, &d.commands.model),
         }
     }
 

@@ -155,6 +155,8 @@ struct ModelView {
 #[derive(Debug, Serialize, specta::Type)]
 struct ConfigView {
     hotkey: String,
+    /// The optional command key, as the config writes it; `None` when unset (spec 27, R-26).
+    command_hotkey: Option<String>,
     min_hold_ms: u64,
     max_length_s: u64,
     short_dictation_words: u32,
@@ -213,6 +215,7 @@ fn hotkey_text(hotkey: &Hotkey) -> String {
 fn config_view(config: &Config) -> ConfigView {
     ConfigView {
         hotkey: hotkey_text(&config.dictation.hotkey),
+        command_hotkey: config.dictation.command_hotkey.as_ref().map(hotkey_text),
         min_hold_ms: config.dictation.min_hold_ms,
         max_length_s: config.dictation.max_length_s,
         short_dictation_words: config.dictation.short_dictation_words,
@@ -246,11 +249,15 @@ fn config_view(config: &Config) -> ConfigView {
 }
 
 fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
+    // Spec 27, R-25: the Commands row, a 0.2 surface, only with the preview on.
+    let commands =
+        hyperme_core::preview::v0_2(config).then_some((Role::Commands, "Voice commands"));
     [
         (Role::Speech, "Dictation speech"),
         (Role::Cleanup, "Dictation cleanup"),
     ]
     .into_iter()
+    .chain(commands)
     .map(|(role, label)| {
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
@@ -259,11 +266,18 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                 &config.cleanup.model,
                 Some(config.cleanup.reasoning_effort.clone()),
             ),
+            Role::Commands => (
+                &config.commands.provider,
+                &config.commands.model,
+                Some(config.commands.reasoning_effort.clone()),
+            ),
         };
         let recommended = Config::recommended(role).0;
         let fallback = match role {
             Role::Cleanup => config.cleanup.fallback.as_ref(),
             Role::Speech => config.speech.fallback.as_ref(),
+            // Commands use the cleanup fallback (R-21): no row of their own.
+            Role::Commands => None,
         }
         .map(|f| FallbackView {
             provider: f.provider.clone(),
@@ -290,9 +304,11 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                     has_key: matches!(keys.get(config.key_account(id)), Ok(Some(_))),
                     has_key_page: entry.key_url.is_some(),
                     key_note: entry.key_note.clone(),
+                    // The Commands row offers only the models that call tools (R-25, AC-12).
                     models: entry
                         .models
                         .iter()
+                        .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
                             reasoning_effort: m.reasoning_effort.clone(),
@@ -382,9 +398,14 @@ pub fn settings_set(
     key: String,
     value: Value,
 ) -> Result<(), String> {
+    // The command key is optional: an empty value turns it off (spec 27, R-26).
+    if section == "dictation" && key == "command_hotkey" && value.as_str() == Some("") {
+        return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
+    }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
-    if section == "speech" || section == "cleanup" {
+    // A change to a model row reaches the next dictation or command (AC-12).
+    if section == "speech" || section == "cleanup" || section == "commands" {
         use_new_providers(&app);
     }
     if section == "dictation" && key == "mute_while_dictating" {
@@ -495,6 +516,7 @@ fn role_named(role: &str) -> Result<Role, String> {
     match role {
         "speech" => Ok(Role::Speech),
         "cleanup" => Ok(Role::Cleanup),
+        "commands" => Ok(Role::Commands),
         other => Err(format!("{other} is not a provider role")),
     }
 }
@@ -533,6 +555,9 @@ pub async fn fallback_set(
     model: String,
 ) -> Result<u64, String> {
     let role = role_named(&role)?;
+    if role == Role::Commands {
+        return Err("Commands use the language model's fallback".to_owned());
+    }
     let path = config_path(&app);
     let (text, _) = crate::runtime::config_file(&app)
         .load_with_text()
@@ -548,6 +573,7 @@ pub async fn fallback_set(
             .check()
             .await
             .map_err(|e| e.message)?,
+        Role::Commands => return Err("Commands use the language model's fallback".to_owned()),
         Role::Speech => {
             // As Test does for speech: a session with the model opens, and no audio is sent.
             let session = any::speech_fallback(&config, &keys)
@@ -715,12 +741,16 @@ pub fn provider_hint(
     let config = load(&app)?;
     let own = if config.timing.log {
         let column = match role {
-            Role::Speech => "speech_provider",
-            Role::Cleanup => "cleanup_provider",
+            Role::Speech => Some("speech_provider"),
+            Role::Cleanup => Some("cleanup_provider"),
+            // The timing log has no commands column yet.
+            Role::Commands => None,
         };
-        std::fs::read_to_string(crate::runtime::timing_path())
-            .ok()
-            .and_then(|text| hyperme_platform::timing::own_median(&text, column, &provider, 50))
+        column.and_then(|column| {
+            std::fs::read_to_string(crate::runtime::timing_path())
+                .ok()
+                .and_then(|text| hyperme_platform::timing::own_median(&text, column, &provider, 50))
+        })
     } else {
         None
     };
@@ -791,6 +821,7 @@ fn provider_for(app: &AppHandle, role: &str) -> Result<(Config, String), String>
     let provider = match role {
         "speech" => config.speech.provider.clone(),
         "cleanup" => config.cleanup.provider.clone(),
+        "commands" => config.commands.provider.clone(),
         other => return Err(format!("{other} is not a provider role")),
     };
     Ok((config, provider))
@@ -874,6 +905,10 @@ pub async fn key_test(
             .await
             .map_err(|e| e.message)?;
         drop(session);
+    } else if role == "commands" {
+        // Spec 27, R-25: the model must call a tool, not only answer.
+        let check = any::check_commands(&config, &keys).map_err(|e| e.message)?;
+        check.await.map_err(|e| e.message)?;
     } else {
         // R-13: a completion from the chosen model, so a wrong model fails here.
         any::cleanup(&config, &keys)
@@ -883,6 +918,84 @@ pub async fn key_test(
             .map_err(|e| e.message)?;
     }
     Ok(start.elapsed().as_millis() as u64)
+}
+
+/// One tool voice commands can use, for Settings (spec 27, R-27).
+#[derive(Debug, Serialize, PartialEq, specta::Type)]
+pub struct CommandToolView {
+    name: String,
+    /// One line on what it does.
+    description: String,
+    /// `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`.
+    class: &'static str,
+    /// The connector a tool works through, such as "GitHub" for the ticket tool.
+    connector: Option<String>,
+    on: bool,
+}
+
+/// The tools voice commands can use, with each one's class and switch (R-27): the built-in ones,
+/// and a ticket tool while a tracker is connected. `just_dictation` is always on and not listed.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
+    use hyperme_core::commands::tools::{SWITCHABLE, ToolClass, ToolRegistry};
+    let config = load(&app)?;
+    let connectors = crate::tasks::connector_registry(&app)?;
+    let registry = ToolRegistry::built_in().with_tickets(&connectors, &config.connectors);
+    // The ticket tool works through the tracker connected: its name (review of PR 361).
+    let tracker = config
+        .connectors
+        .accounts
+        .iter()
+        .filter(|account| account.enabled)
+        .filter_map(|account| connectors.get(&account.connector))
+        .find(|connector| connector.actions.iter().any(|a| a.ticket))
+        .map(|connector| connector.name.clone());
+    Ok(registry
+        .tools()
+        .iter()
+        .filter(|tool| SWITCHABLE.contains(&tool.name.as_str()))
+        .map(|tool| CommandToolView {
+            name: tool.name.clone(),
+            description: tool.description.clone(),
+            class: match tool.class {
+                ToolClass::Local => "local",
+                ToolClass::Outside => "outside",
+                ToolClass::Read => "read",
+            },
+            connector: (tool.name == hyperme_core::commands::ticket::CREATE_TICKET)
+                .then(|| tracker.clone())
+                .flatten(),
+            on: !config.commands.off.contains(&tool.name),
+        })
+        .collect())
+}
+
+/// Turns a tool voice commands can use on or off (R-27), in `commands.off`.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_tool_set(app: AppHandle, name: String, on: bool) -> Result<(), String> {
+    let config = load(&app)?;
+    let mut off: Vec<String> = config
+        .commands
+        .off
+        .iter()
+        .filter(|n| **n != name)
+        .cloned()
+        .collect();
+    if !on {
+        off.push(name);
+    }
+    let list = format!(
+        "[{}]",
+        off.iter()
+            .map(|n| format!("{n:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    rewrite_config(&app, |text| {
+        config::set_value(text, "commands", "off", &list)
+    })
 }
 
 /// Opens a System Settings page or the config file.

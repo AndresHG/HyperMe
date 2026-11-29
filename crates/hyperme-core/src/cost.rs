@@ -119,6 +119,7 @@ pub fn other_key_notes(config: &Config, role: Role) -> Vec<String> {
     let in_use = match role {
         Role::Speech => &config.speech.provider,
         Role::Cleanup => &config.cleanup.provider,
+        Role::Commands => &config.commands.provider,
     };
     config
         .providers_for(role)

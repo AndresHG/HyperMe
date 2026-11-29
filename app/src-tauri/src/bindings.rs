@@ -74,6 +74,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::runtime::card_command_second,
         crate::runtime::card_command_pick,
         crate::settings::settings_view,
+        crate::settings::commands_tools,
+        crate::settings::commands_tool_set,
         crate::settings::settings_set,
         crate::settings::microphones_list,
         crate::settings::microphones_set,

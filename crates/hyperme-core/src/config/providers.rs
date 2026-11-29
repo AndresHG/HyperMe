@@ -41,7 +41,7 @@ impl Protocol {
     pub fn roles(self) -> &'static [Role] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
-            Protocol::OpenaiChat => &[Role::Cleanup],
+            Protocol::OpenaiChat => &[Role::Cleanup, Role::Commands],
         }
     }
 
@@ -61,6 +61,10 @@ impl Protocol {
 pub enum Role {
     Speech,
     Cleanup,
+    /// Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
+    /// tools. A provider lists it when its chat endpoint takes tools; its models that can are
+    /// marked `tools`.
+    Commands,
 }
 
 impl Role {
@@ -69,6 +73,7 @@ impl Role {
         match self {
             Role::Speech => "speech",
             Role::Cleanup => "cleanup",
+            Role::Commands => "commands",
         }
     }
 }
@@ -160,6 +165,10 @@ pub struct ModelEntry {
     pub reasoning_effort: Vec<String>,
     #[serde(default)]
     pub measured: Option<Measured>,
+    /// The model calls tools through its chat endpoint, so the Commands row offers it
+    /// (specs/27-voice-commands, R-25).
+    #[serde(default)]
+    pub tools: bool,
 }
 
 impl ModelEntry {

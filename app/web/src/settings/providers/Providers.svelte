@@ -27,3 +27,12 @@
   sub="The model that cleans up your words."
   on={shown('language')}
 />
+{#if s.view?.roles.some((r) => r.role === 'commands')}
+  <ModelPage
+    role="commands"
+    id="commands"
+    title="Voice commands"
+    sub="The model that understands “Hyper, …” and fills in a command's details. Only models that call tools are offered."
+    on={shown('commands')}
+  />
+{/if}

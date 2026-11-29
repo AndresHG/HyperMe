@@ -210,6 +210,13 @@ export const commands = {
 	cardCommandPick: (serial: number, n: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_pick", { serial, n }, options),
 	settingsView: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("settings_view", undefined, options),
 	/**
+	 *  The tools voice commands can use, with each one's class and switch (R-27): the built-in ones,
+	 *  and a ticket tool while a tracker is connected. `just_dictation` is always on and not listed.
+	 */
+	commandsTools: (options?: InvokeOptions) => __TAURI_INVOKE<CommandToolView_Serialize[]>("commands_tools", undefined, options),
+	/**  Turns a tool voice commands can use on or off (R-27), in `commands.off`. */
+	commandsToolSet: (name: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("commands_tool_set", { name, on }, options),
+	/**
 	 *  Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
 	 *  provider-settings, R-8); other changes take effect after a restart, which the page offers.
 	 */
@@ -831,10 +838,39 @@ export type CommandStep =
 /**  A line to read. */
 "notice";
 
+/**  One tool voice commands can use, for Settings (spec 27, R-27). */
+export type CommandToolView = CommandToolView_Serialize | CommandToolView_Deserialize;
+
+/**  One tool voice commands can use, for Settings (spec 27, R-27). */
+export type CommandToolView_Deserialize = {
+	name: string,
+	/**  One line on what it does. */
+	description: string,
+	/**  `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`. */
+	class: string,
+	/**  The connector a tool works through, such as "GitHub" for the ticket tool. */
+	connector?: string | null,
+	on: boolean,
+};
+
+/**  One tool voice commands can use, for Settings (spec 27, R-27). */
+export type CommandToolView_Serialize = {
+	name: string,
+	/**  One line on what it does. */
+	description: string,
+	/**  `local` (runs at once, ⌘Z), `outside` (a preview first) or `read`. */
+	class: string,
+	/**  The connector a tool works through, such as "GitHub" for the ticket tool. */
+	connector: string | null,
+	on: boolean,
+};
+
 export type ConfigView = ConfigView_Serialize | ConfigView_Deserialize;
 
 export type ConfigView_Deserialize = {
 	hotkey: string,
+	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
+	command_hotkey?: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -863,6 +899,8 @@ export type ConfigView_Deserialize = {
 
 export type ConfigView_Serialize = {
 	hotkey: string,
+	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
+	command_hotkey: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -1785,7 +1823,13 @@ export type RetryEvent_Serialize = {
 };
 
 /**  One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later. */
-export type Role = "speech" | "cleanup";
+export type Role = "speech" | "cleanup" | 
+/**
+ *  Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
+ *  tools. A provider lists it when its chat endpoint takes tools; its models that can are
+ *  marked `tools`.
+ */
+"commands";
 
 /**  One row of the providers table: a role, what it uses, and what it could use. */
 export type RoleView = RoleView_Serialize | RoleView_Deserialize;

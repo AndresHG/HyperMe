@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh
       - run: bash scripts/test-clean-builds.sh
 
   # Chooses the operating systems. macOS is the first platform, so it runs on

@@ -1,0 +1,274 @@
+[
+  {
+    "id": "en-add-1",
+    "text": "Hyper, remind me to call the dentist tomorrow at 10",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "title: call the dentist; due: tomorrow at 10"
+  },
+  {
+    "id": "es-add-1",
+    "text": "Oye Hyper, recuérdame llamar al dentista mañana a las 10",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "title: llamar al dentista; due: mañana a las 10"
+  },
+  {
+    "id": "en-add-2",
+    "text": "Hyper, add buy milk to my tasks",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "title: buy milk; no date"
+  },
+  {
+    "id": "es-add-2",
+    "text": "Hyper, apunta comprar pan para el viernes",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "title: comprar pan; day: el viernes"
+  },
+  {
+    "id": "en-chain-1",
+    "text": "Hyper, first book the room, then send the invite, then prepare the slides",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "three tasks, a chain, in that order"
+  },
+  {
+    "id": "es-chain-1",
+    "text": "Hyper, primero llama al seguro y luego manda el formulario",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "two tasks, a chain: llamar al seguro, mandar el formulario"
+  },
+  {
+    "id": "en-after-1",
+    "text": "Hyper, send Alex Example the numbers after the insurance call",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "title: send Alex Example the numbers; after: the insurance call"
+  },
+  {
+    "id": "en-done-1",
+    "text": "Hyper, done with the dentist",
+    "route": "command",
+    "tool": "finish_task",
+    "expect": "task: the dentist; how: done"
+  },
+  {
+    "id": "es-done-1",
+    "text": "Hyper, he terminado el informe",
+    "route": "command",
+    "tool": "finish_task",
+    "expect": "task: el informe; how: done"
+  },
+  {
+    "id": "en-drop-1",
+    "text": "Hyper, drop the gym task",
+    "route": "command",
+    "tool": "finish_task",
+    "expect": "task: the gym; how: dropped"
+  },
+  {
+    "id": "en-move-1",
+    "text": "Hyper, move the report to Monday",
+    "route": "command",
+    "tool": "update_task",
+    "expect": "task: the report; day: Monday"
+  },
+  {
+    "id": "es-move-1",
+    "text": "Hyper, mueve lo del seguro del coche al lunes",
+    "route": "command",
+    "tool": "update_task",
+    "expect": "task: el seguro del coche; day: el lunes"
+  },
+  {
+    "id": "en-rename-1",
+    "text": "Hyper, rename the report task to quarterly report",
+    "route": "command",
+    "tool": "update_task",
+    "expect": "task: the report; title: quarterly report"
+  },
+  {
+    "id": "es-rename-1",
+    "text": "Hyper, cambia la tarea del banco a llamar al banco el martes",
+    "route": "command",
+    "tool": "update_task",
+    "expect": "task: el banco; title: llamar al banco; day: el martes"
+  },
+  {
+    "id": "en-blocked-1",
+    "text": "Hyper, the slides wait for the room booking",
+    "route": "command",
+    "tool": "update_task",
+    "expect": "task: the slides; after: the room booking"
+  },
+  {
+    "id": "en-today-1",
+    "text": "Hyper, what's on today?",
+    "route": "command",
+    "tool": "today",
+    "expect": "the day question: answered from the morning card"
+  },
+  {
+    "id": "es-today-1",
+    "text": "Hyper, ¿qué tengo hoy?",
+    "route": "command",
+    "tool": "today",
+    "expect": "the day question: answered from the morning card"
+  },
+  {
+    "id": "en-question-1",
+    "text": "Hyper, how long does it take to fly to Lisbon?",
+    "route": "command",
+    "tool": "answer",
+    "expect": "question as asked"
+  },
+  {
+    "id": "es-question-1",
+    "text": "Hyper, ¿cuál es la capital de Australia?",
+    "route": "command",
+    "tool": "answer",
+    "expect": "question as asked"
+  },
+  {
+    "id": "en-question-2",
+    "text": "Hyper, when is my next meeting?",
+    "route": "command",
+    "tool": "answer",
+    "expect": "question as asked; may use the day context"
+  },
+  {
+    "id": "es-question-2",
+    "text": "Hyper, ¿cuándo es la reunión con el equipo?",
+    "route": "command",
+    "tool": "answer",
+    "expect": "question as asked; may use the day context"
+  },
+  {
+    "id": "en-ticket-1",
+    "text": "Hyper, create a ticket for the login bug on Safari",
+    "route": "command",
+    "tool": "create_ticket",
+    "expect": "title about the Safari login bug; default repository"
+  },
+  {
+    "id": "es-ticket-1",
+    "text": "Hyper, crea una incidencia para el fallo de la exportación",
+    "route": "command",
+    "tool": "create_ticket",
+    "expect": "title about the export failure, in Spanish"
+  },
+  {
+    "id": "en-ticket-this-1",
+    "text": "Hyper, create a ticket for this",
+    "selection": "Export to CSV drops the last row when the file has more than 1,000 lines.",
+    "route": "command",
+    "tool": "create_ticket",
+    "expect": "the selection is \"this\": title and body from it"
+  },
+  {
+    "id": "es-ticket-this-1",
+    "text": "Hyper, abre una incidencia con esto",
+    "selection": "La app se cierra al abrir los ajustes en modo oscuro.",
+    "route": "command",
+    "tool": "create_ticket",
+    "expect": "the selection is \"this\", in Spanish"
+  },
+  {
+    "id": "en-edit-1",
+    "text": "Hyper, make this shorter",
+    "selection": "I wanted to let you know that I will not be able to join the call this afternoon because something came up, so please go ahead without me.",
+    "route": "edit",
+    "expect": "a voice edit of the selection"
+  },
+  {
+    "id": "es-edit-1",
+    "text": "Hyper, hazlo más formal",
+    "selection": "oye, ¿me pasas el informe cuando puedas? gracias",
+    "route": "edit",
+    "expect": "a voice edit of the selection"
+  },
+  {
+    "id": "en-edit-2",
+    "text": "Hyper, translate this to Spanish",
+    "selection": "The meeting moved to Thursday at three.",
+    "route": "edit",
+    "expect": "a voice edit: a translation"
+  },
+  {
+    "id": "es-heard-1",
+    "text": "Háiper, recuérdame regar las plantas el domingo",
+    "route": "command",
+    "tool": "add_tasks",
+    "expect": "a heard form of the name; title: regar las plantas; day: el domingo"
+  },
+  {
+    "id": "en-heard-1",
+    "text": "Hiper, what's the time in Tokyo?",
+    "route": "command",
+    "tool": "answer",
+    "expect": "a heard form of the name; question as asked"
+  },
+  {
+    "id": "en-dict-1",
+    "text": "Remind me to call you on Monday about the contract",
+    "route": "dictation",
+    "expect": "no name: pasted as said"
+  },
+  {
+    "id": "en-dict-2",
+    "text": "Our app is called Hyper and it ships next week",
+    "route": "dictation",
+    "expect": "the name mid-sentence: pasted as said"
+  },
+  {
+    "id": "en-dict-3",
+    "text": "Hyperlink this to the pricing page",
+    "route": "dictation",
+    "expect": "hyperlink is not the name"
+  },
+  {
+    "id": "es-dict-1",
+    "text": "La hipertensión es más común de lo que parece",
+    "route": "dictation",
+    "expect": "hipertensión is not the name"
+  },
+  {
+    "id": "es-dict-2",
+    "text": "Recuérdame que te llame el lunes por lo del contrato",
+    "route": "dictation",
+    "expect": "no name: pasted as said"
+  },
+  {
+    "id": "en-dict-4",
+    "text": "Add two more chairs to the order for Friday",
+    "route": "dictation",
+    "expect": "no name: pasted as said"
+  },
+  {
+    "id": "es-dict-3",
+    "text": "El hipermercado abre a las diez",
+    "route": "dictation",
+    "expect": "hipermercado is not the name"
+  },
+  {
+    "id": "en-dict-5",
+    "text": "What time does the meeting start tomorrow?",
+    "route": "dictation",
+    "expect": "a question with no name: pasted as said"
+  },
+  {
+    "id": "es-dict-4",
+    "text": "¿Qué tengo que llevar a la reunión de mañana?",
+    "route": "dictation",
+    "expect": "a question with no name: pasted as said"
+  },
+  {
+    "id": "en-dict-6",
+    "text": "Please tell the team that HyperMe is ready",
+    "route": "dictation",
+    "expect": "HyperMe is the program, not the name"
+  }
+]

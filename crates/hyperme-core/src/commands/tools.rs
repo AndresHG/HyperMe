@@ -235,7 +235,23 @@ fn built_ins() -> Vec<(&'static str, &'static str, Value, ToolClass)> {
     ]
 }
 
+/// The built-in tools Settings can turn off (R-27): every one but `just_dictation`.
+pub const SWITCHABLE: [&str; 6] = [
+    "answer",
+    "today",
+    "add_tasks",
+    "update_task",
+    "finish_task",
+    "create_ticket",
+];
+
 impl ToolRegistry {
+    /// The registry without the tools named in `off` (`commands.off`, R-27).
+    pub fn without(mut self, off: &[String]) -> ToolRegistry {
+        self.tools.retain(|tool| !off.contains(&tool.name));
+        self
+    }
+
     /// The built-in tools: `just_dictation`, `answer` and the task tools (R-7, R-30a).
     pub fn built_in() -> ToolRegistry {
         let tools = built_ins()

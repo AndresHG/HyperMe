@@ -95,6 +95,9 @@ pub enum Event {
     KeyDown,
     /// The dictation hotkey went up.
     KeyUp,
+    /// The optional command key went down (spec 27, R-1, R-26): a dictation like `KeyDown`'s,
+    /// routed as a command without the name. Its key-up is a plain `KeyUp`.
+    CommandKeyDown,
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
     /// The pill's stop button: stop a locked dictation and process it (#167 AC-4). Ignored
@@ -469,17 +472,21 @@ where
     /// Runs until the event channel closes.
     pub async fn run(mut self, mut events: mpsc::Receiver<Event>) {
         while let Some(event) = events.recv().await {
-            if matches!(event, Event::KeyDown | Event::Retry(_)) {
+            if matches!(
+                event,
+                Event::KeyDown | Event::CommandKeyDown | Event::Retry(_)
+            ) {
                 self.apply_dictionary_update();
             }
             // Spec 151, R-27: Retry offers the last edit only until the next dictation starts.
-            if event == Event::KeyDown
+            if matches!(event, Event::KeyDown | Event::CommandKeyDown)
                 && let Some(id) = self.failed_edit.take().and_then(|f| f.history)
             {
                 let _ = self.parts.history.discard(id);
             }
             let flow = match event {
-                Event::KeyDown => self.dictate(&mut events).await,
+                Event::KeyDown => self.dictate(&mut events, false).await,
+                Event::CommandKeyDown => self.dictate(&mut events, true).await,
                 Event::Retry(None) if self.failed_edit.is_some() => {
                     self.retry_edit(&mut events).await
                 }
@@ -494,7 +501,9 @@ where
         }
     }
 
-    async fn dictate(&mut self, events: &mut mpsc::Receiver<Event>) -> Flow {
+    /// One dictation; `command_key`: started with the command key, so it is a command whatever
+    /// was said (spec 27, R-1).
+    async fn dictate(&mut self, events: &mut mpsc::Receiver<Event>, command_key: bool) -> Flow {
         let Engine {
             parts,
             settings,
@@ -656,7 +665,7 @@ where
                         // AC-3: the key is not held in hands-free.
                         Hold::Tapped(_) | Hold::Locked => {}
                     },
-                    Some(Event::KeyDown) => match hold {
+                    Some(Event::KeyDown | Event::CommandKeyDown) => match hold {
                         Hold::Tapped(_) => {
                             hold = Hold::Locked;
                             emit(Status::Locked);
@@ -767,7 +776,7 @@ where
                     Waited::Closed => return Flow::Closed,
                 };
             let maybe_selected = matches!(probe, Probe::Text { .. } | Probe::Unknown { .. });
-            let routed = route(&heard.substituted.text, false, maybe_selected);
+            let routed = route(&heard.substituted.text, command_key, maybe_selected);
             // Spec 27, slice 6: a named command that is neither a question (stage 1) nor an
             // edit goes to the command handler, which works out what was meant within its
             // deadline; the engine then ends, and the handler's card follows once the dictation
@@ -1548,7 +1557,7 @@ async fn wait<T>(
             event = events.recv() => match event {
                 None => return Waited::Closed,
                 Some(Event::Esc) => return Waited::Cancelled,
-                Some(Event::KeyDown) => emit(Status::StillWorking),
+                Some(Event::KeyDown | Event::CommandKeyDown) => emit(Status::StillWorking),
                 Some(Event::KeyUp | Event::Stop | Event::Audio(_) | Event::Retry(_)) => {}
             },
         }

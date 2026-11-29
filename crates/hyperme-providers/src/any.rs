@@ -228,6 +228,8 @@ pub fn fallback_ready(config: &Config, role: Role, keys: &dyn SecretStore) -> Op
     let provider = match role {
         Role::Cleanup => &config.cleanup.fallback.as_ref()?.provider,
         Role::Speech => &config.speech.fallback.as_ref()?.provider,
+        // Commands use the cleanup fallback; they set none of their own (spec 27, R-21).
+        Role::Commands => return None,
     };
     Some(key_ready(config, provider, keys))
 }
@@ -329,6 +331,45 @@ pub fn answers_model(
         &a.reasoning_effort,
         keys,
     )
+}
+
+/// Settings' Test for the Commands row (specs/27-voice-commands, R-25): one tool-calling
+/// request to the chosen model, which must call the tool it is offered. A model that answers in
+/// words, or a host that refuses tools, fails here instead of on the next command.
+///
+/// The key is read when this is called; the request runs when the future is awaited.
+pub fn check_commands(
+    config: &Config,
+    keys: &dyn SecretStore,
+) -> Result<impl std::future::Future<Output = Result<(), Error>> + Send + use<>, Error> {
+    use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
+    use hyperme_core::commands::tools::ToolRegistry;
+    let m = config.commands.clone();
+    let model = chat_model(
+        config,
+        &m.provider,
+        &m.endpoint,
+        &m.model,
+        &m.reasoning_effort,
+        keys,
+    )?;
+    Ok(async move {
+        let registry = ToolRegistry::built_in();
+        let tools: Vec<_> = registry.get("just_dictation").into_iter().collect();
+        match model
+            .call_tool("Call just_dictation.", "<command>test</command>", &tools)
+            .await?
+        {
+            ModelAnswer::Calls(calls) if !calls.is_empty() => Ok(()),
+            _ => Err(Error {
+                kind: ErrorKind::Other,
+                message: format!(
+                    "{}: {} did not call a tool; pick a model that can",
+                    m.provider, m.model
+                ),
+            }),
+        }
+    })
 }
 
 fn chat_model(
