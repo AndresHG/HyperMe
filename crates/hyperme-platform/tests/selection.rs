@@ -69,8 +69,6 @@ struct App {
     board: Arc<Board>,
     selection: Option<Vec<Item>>,
     log: Arc<Mutex<Vec<String>>>,
-    /// A slow app copies this long after Cmd+C.
-    late: Option<Duration>,
 }
 
 impl Keystrokes for App {
@@ -85,16 +83,7 @@ impl Keystrokes for App {
     fn copy_shortcut(&self) -> Result<(), Error> {
         self.log.lock().unwrap().push("copy".to_owned());
         if let Some(items) = &self.selection {
-            match self.late {
-                None => self.board.put(items.clone()),
-                Some(after) => {
-                    let (board, items) = (self.board.clone(), items.clone());
-                    std::thread::spawn(move || {
-                        std::thread::sleep(after);
-                        board.put(items);
-                    });
-                }
-            }
+            self.board.put(items.clone());
         }
         Ok(())
     }
@@ -109,7 +98,6 @@ fn inserter(selection: Option<&str>) -> (ClipboardInserter<Board, App>, Arc<Boar
         board: board.clone(),
         selection: selection.map(|s| vec![text_item(s)]),
         log: log.clone(),
-        late: None,
     };
     (
         ClipboardInserter::new(board.clone(), app, Duration::from_millis(20)),
@@ -179,7 +167,6 @@ async fn a_copy_without_text_is_no_selection() {
         board: board.clone(),
         selection: Some(vec![vec![("public.png".to_owned(), vec![1, 2, 3])]]),
         log: Log::default(),
-        late: None,
     };
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_millis(20));
     assert_eq!(inserter.copy_selection(WAIT).await, None);
@@ -187,19 +174,19 @@ async fn a_copy_without_text_is_no_selection() {
 }
 
 /// R-8, R-20 (review of PR 321): a slow app that answers Cmd+C after the wait must not leave
-/// the selection on the user's clipboard: within the grace period the copy is undone.
+/// the selection on the user's clipboard: within the grace period the copy is undone. The late
+/// copy is made by the test right after the timeout, so the check does not hang on how fast a
+/// runner's threads wake.
 #[tokio::test]
 async fn a_late_copy_after_the_wait_is_put_back() {
-    let board = Board::holding(users_items());
-    let app = App {
-        board: board.clone(),
-        selection: Some(vec![text_item("late selection")]),
-        log: Log::default(),
-        late: Some(Duration::from_millis(200)),
-    };
-    let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_millis(20));
+    let (mut inserter, board, _) = inserter(None);
     assert_eq!(inserter.copy_selection(WAIT).await, None);
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    // The app's copy lands now, inside the grace period.
+    board.put(vec![text_item("late selection")]);
+    let until = Instant::now() + Duration::from_secs(2);
+    while board.items() != users_items() && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(board.items(), users_items());
 }
 
@@ -212,7 +199,6 @@ async fn a_paste_after_the_timeout_is_not_undone() {
         board: board.clone(),
         selection: None,
         log: Log::default(),
-        late: None,
     };
     // The paste's own restore waits a second, past the check below.
     let mut inserter = ClipboardInserter::new(board.clone(), app, Duration::from_secs(1));
