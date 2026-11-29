@@ -111,6 +111,18 @@ export const commands = {
 	 *  earlier answer taken back.
 	 */
 	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
+	/**  Opens a link from an answer in the browser. */
+	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	/**
+	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
+	 *  of PR 348).
+	 */
+	chatCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_cancel", undefined, options),
+	/**
+	 *  The page let go of a thread (another opened, or the page left): with Keep chats off, it
+	 *  goes, as an answer card's thread does (R-20; review of PR 348).
+	 */
+	chatClose: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_close", { thread }, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
 	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.

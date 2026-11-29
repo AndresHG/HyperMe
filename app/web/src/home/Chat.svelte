@@ -17,7 +17,11 @@
   let open = $state<number | null>(null);
   let turns = $state<ChatTurn[]>([]);
   let draft = $state('');
-  let asking = $state<{ question: string; text: string } | null>(null);
+  // The answer streaming from this page, and the thread it belongs to (null until a new
+  // question's thread is known): shown only in that thread (review of PR 348).
+  let asking = $state<{ thread: number | null; question: string; text: string } | null>(null);
+  let announce = $state('');
+  let loads = 0;
   let error = $state('');
   let confirmDelete = $state(false);
   let models = $state<MenuItem[]>([]);
@@ -37,15 +41,20 @@
   const full = $derived(turns.length >= MAX_TURNS);
 
   async function load() {
+    // A slower earlier search never overwrites a newer one.
+    const mine = ++loads;
     try {
-      threads = query.trim() ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
+      const found = query.trim() ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
+      if (mine === loads) threads = found;
       error = '';
     } catch (e) {
-      error = String(e);
+      if (mine === loads) error = String(e);
     }
   }
 
   async function show(id: number | null) {
+    // Letting go of a thread: with Keep chats off it goes (R-20).
+    if (open !== null && open !== id) await commands.chatClose(open).catch(() => {});
     open = id;
     confirmDelete = false;
     turns = id === null ? [] : await commands.chatTurns(id).catch(() => []);
@@ -56,11 +65,15 @@
     const question = draft.trim();
     if (!question || asking || full) return;
     draft = '';
-    asking = { question, text: '' };
+    const from = open;
+    asking = { thread: from, question, text: '' };
+    announce = '';
     try {
-      const id = await commands.chatAsk(open, question);
+      const id = await commands.chatAsk(from, question);
+      announce = 'Answer ready';
       await load();
-      await show(id);
+      // Back to the thread only if the user is still there.
+      if (open === from) await show(id);
     } catch (e) {
       error = String(e);
       draft = question;
@@ -72,12 +85,14 @@
   async function regenerate(model: string | null) {
     if (open === null || asking) return;
     const last = turns.at(-1);
-    asking = { question: last?.question ?? '', text: '' };
-    turns = turns.slice(0, -1);
+    const from = open;
+    asking = { thread: from, question: last?.question ?? '', text: '' };
+    announce = '';
     try {
-      const id = await commands.chatRegenerate(open, model);
+      const id = await commands.chatRegenerate(from, model);
+      announce = 'Answer ready';
       await load();
-      await show(id);
+      if (open === from) await show(id);
     } catch (e) {
       error = String(e);
       await show(open);
@@ -97,7 +112,9 @@
 
   async function remove() {
     if (open === null) return;
+    await commands.chatCancel().catch(() => {});
     await commands.chatDelete(open).catch((e) => (error = String(e)));
+    open = null;
     confirmDelete = false;
     await load();
     await show(threads[0]?.id ?? null);
@@ -139,12 +156,18 @@
   onMount(() => {
     commands.chatInfo().then((i) => (info = i)).catch(() => {});
     load().then(() => show(threads[0]?.id ?? null));
-    const off = on('chat://progress', ([, text]) => {
-      if (asking) asking = { ...asking, text };
+    const off = on('chat://progress', ([thread, text]) => {
+      if (!asking) return;
+      if (asking.thread === null) asking = { ...asking, thread };
+      else if (asking.thread !== thread) return;
+      asking = { ...asking, text };
     });
     return () => {
       off.then((u) => u());
       clearTimeout(searchTimer);
+      // Leaving the page stops its answer and lets go of its thread (review of PR 348).
+      if (asking) commands.chatCancel().catch(() => {});
+      if (open !== null) commands.chatClose(open).catch(() => {});
     };
   });
 </script>
@@ -191,7 +214,7 @@
             {#if t.state === 'failed'}
               <p class="answer failed">{t.message ?? 'The answer failed'}</p>
             {:else}
-              <p class="answer">{#each pieces(t.answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); commands.connectorsOpenLink(p.href ?? ''); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
+              <p class="answer">{#each pieces(t.answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); commands.chatOpenLink(p.href ?? '').catch((why) => (error = String(why))); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
             {/if}
             <div class="actions">
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
@@ -202,13 +225,14 @@
             </div>
           </div>
         {/each}
-        {#if asking}
-          <div class="turn pending">
+        {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
+          <div class="turn pending" aria-busy={!asking.text || undefined}>
             <p class="question">{asking.question}</p>
             <p class="answer" class:thinking={!asking.text}>{asking.text || 'Thinking…'}</p>
           </div>
         {/if}
       </div>
+      <p class="sr" aria-live="polite">{announce}</p>
       <div class="ask">
         {#if full}
           <p class="note">Start a new question to keep going</p>
@@ -266,4 +290,5 @@
   textarea { flex: 1; resize: none; font: inherit; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-content-bg); color: var(--color-label); }
   textarea:focus { outline: none; border-color: var(--color-accent); }
   .delete { display: flex; gap: var(--space-1); flex: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 </style>

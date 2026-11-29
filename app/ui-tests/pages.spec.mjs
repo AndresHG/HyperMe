@@ -392,6 +392,11 @@ test('home-chat', async ({ page }) => {
       chat_delete: null,
     };
   });
+  // Review of PR 348: opening Chat asks nothing of the network; only the local test server.
+  const outside = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+  });
   await open(page, 'home.html#chat');
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
   const list = page.locator('#chat nav.threads');
@@ -403,6 +408,9 @@ test('home-chat', async ({ page }) => {
   await expect(answer.locator('img')).toHaveCount(0);
   await expect(answer.locator('a')).toHaveText('https://example.com/cita');
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  // Review of PR 348: a link opens through Chat's own command (web links only).
+  await answer.locator('a').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://example.com/cita']);
   await expect(page.locator('#chat-not-kept')).toContainText('Chats are not kept');
   // Search folds case and accents.
   await page.locator('#chat-search input').fill('DENTISTA manana');
@@ -414,6 +422,10 @@ test('home-chat', async ({ page }) => {
   await expect(page.locator('#chat textarea')).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-chat.png');
   expect(await layoutProblems(page)).toEqual([]);
+  expect(outside).toEqual([]);
+  // Leaving the page lets go of the open thread (with Keep chats off it goes, R-20).
+  await page.locator('nav a[data-id="history"]').click();
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
 // Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its

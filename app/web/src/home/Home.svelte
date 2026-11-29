@@ -5,7 +5,6 @@
   import { commands, on, type HomeInfo, type Section } from '../lib/ipc';
   import { v0_2 } from '../lib/preview';
   import { Sheet } from '../lib/ui';
-  import Chat from './Chat.svelte';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
   import { stateOf, say } from './rows.svelte';
@@ -99,7 +98,10 @@
       {#if route.id === 'history'}
         <History {info} {scroller} />
       {:else if route.id === 'chat'}
-        <Chat />
+        <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
+        {#await import('./Chat.svelte') then { default: Chat }}
+          <Chat />
+        {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
         {#await import('./Insights.svelte') then { default: Insights }}

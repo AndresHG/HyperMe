@@ -11,7 +11,8 @@
 # word for answered questions, and how many failed. AC-13's target: under 1.5 s at the median.
 #
 # Release is the end of the capture of the dictation that asked (its trace's outcome is
-# `answered`); the first word is the `first_token` event of the question trace's `answer` span.
+# `answered`, within 30 s before the question); the first word is the `first_token` event of the
+# question trace's `answer` span. Questions typed in Chat have no such dictation and are left out.
 # Needs "Keep timing traces" (Settings → Privacy, on by default) and sqlite3 (part of macOS).
 set -eu
 
@@ -36,6 +37,8 @@ done
 if [ -z "$since" ]; then
   if [ -f "$mark" ]; then since=$(cat "$mark"); else since=0; fi
 fi
+# It goes into SQL below: digits only.
+case "$since" in ''|*[!0-9]*) echo "--since must be a Unix time in ms (digits only)" >&2; exit 2 ;; esac
 
 rows=$(sqlite3 -readonly -separator ' ' "$db" "
 WITH d AS (
@@ -50,13 +53,18 @@ q AS (
   FROM trace t LEFT JOIN span a ON a.trace_id = t.id AND a.name = 'answer'
   WHERE t.kind = 'question' AND t.started_ms >= $since
 )
+-- Only spoken questions: a typed one (in Chat) has no dictation just before it.
 SELECT q.outcome,
        CASE WHEN q.first_us IS NULL THEN -1
-            ELSE q.started + q.first_us / 1000
-                 - coalesce((SELECT max(released) FROM d WHERE d.released <= q.started), q.started)
+            ELSE q.started + q.first_us / 1000 - r.released
        END,
        q.tokens
-FROM q ORDER BY q.started;")
+FROM q JOIN (
+  SELECT q2.id, (SELECT max(released) FROM d
+                 WHERE d.released <= q2.started AND d.released >= q2.started - 30000) AS released
+  FROM q q2
+) r ON r.id = q.id AND r.released IS NOT NULL
+ORDER BY q.started;")
 
 if [ "$each" = 1 ]; then
   echo "$rows" | awk 'NF { n++; if ($2 < 0) printf "%2d  %-9s  no first word\n", n, $1; else printf "%2d  %-9s  first word %5d ms  %4d tokens out\n", n, $1, $2, $3 } END { if (!n) print "no questions since the start mark" }'

@@ -116,21 +116,31 @@ pub(crate) trait Threads {
         question: &str,
         from: Option<hyperme_core::traits::DictationId>,
     ) -> Result<(i64, i64), String>;
-    fn earlier(&self, thread: i64) -> Result<Vec<hyperme_core::chat::Earlier>, String>;
+    /// The thread's answered turns, oldest first, leaving out `except` (a turn being
+    /// regenerated), and at most the last `MAX_TURNS - 1` (R-11, R-14).
+    fn earlier(
+        &self,
+        thread: i64,
+        except: Option<i64>,
+    ) -> Result<Vec<hyperme_core::chat::Earlier>, String>;
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String>;
     fn failed(&self, turn: i64, message: &str) -> Result<(), String>;
 }
 
-fn earlier_of(turns: Vec<Turn>) -> Vec<hyperme_core::chat::Earlier> {
-    turns
+fn earlier_of(turns: Vec<Turn>, except: Option<i64>) -> Vec<hyperme_core::chat::Earlier> {
+    let earlier: Vec<hyperme_core::chat::Earlier> = turns
         .into_iter()
+        .filter(|t| Some(t.id) != except)
         .filter_map(|t| {
             t.answer.map(|answer| hyperme_core::chat::Earlier {
                 question: t.question,
                 answer,
             })
         })
-        .collect()
+        .collect();
+    // Bounded like the thread itself (R-11), so a request never carries more (R-14).
+    let skip = earlier.len().saturating_sub(MAX_TURNS - 1);
+    earlier.into_iter().skip(skip).collect()
 }
 
 impl Threads for AppHandle {
@@ -142,8 +152,12 @@ impl Threads for AppHandle {
     ) -> Result<(i64, i64), String> {
         crate::runtime::with_history_mut(self, |h| h.ask(thread, question, from))
     }
-    fn earlier(&self, thread: i64) -> Result<Vec<hyperme_core::chat::Earlier>, String> {
-        crate::runtime::with_history(self, |h| h.turns(thread)).map(earlier_of)
+    fn earlier(
+        &self,
+        thread: i64,
+        except: Option<i64>,
+    ) -> Result<Vec<hyperme_core::chat::Earlier>, String> {
+        crate::runtime::with_history(self, |h| h.turns(thread)).map(|t| earlier_of(t, except))
     }
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))
@@ -218,7 +232,7 @@ pub async fn answer(
     on_thread: impl FnOnce(i64),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    answer_with(app, thread, question, from, None, on_thread, on_text).await
+    answer_with(app, thread, None, question, from, None, on_thread, on_text).await
 }
 
 /// As [`answer`], with another model of the answers provider (Switch model, R-12).
@@ -226,6 +240,7 @@ pub async fn answer(
 pub async fn answer_with(
     app: &AppHandle,
     thread: Option<i64>,
+    except: Option<i64>,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     model: Option<&str>,
@@ -238,6 +253,7 @@ pub async fn answer_with(
         app,
         || setup(app, model),
         thread,
+        except,
         question,
         from,
         &tools,
@@ -287,6 +303,7 @@ pub(crate) async fn run_question<T, M, R>(
     threads: &T,
     setup: impl FnOnce() -> Result<Setup<M>, String>,
     thread: Option<i64>,
+    except: Option<i64>,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
     runner: &R,
@@ -303,7 +320,7 @@ where
     use hyperme_core::traits::{Error, ErrorKind};
 
     let earlier = match thread {
-        Some(id) => threads.earlier(id)?,
+        Some(id) => threads.earlier(id, except)?,
         None => Vec::new(),
     };
     let (thread, turn) = threads.ask(thread, question, from)?;
@@ -651,9 +668,10 @@ fn turn_limit(turns: usize) -> Result<(), String> {
 async fn ask_in_page(
     app: &AppHandle,
     thread: Option<i64>,
+    except: Option<i64>,
     question: &str,
     model: Option<&str>,
-) -> Result<i64, String> {
+) -> Result<(i64, bool), String> {
     use tauri_specta::Event as _;
     // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
     // still streaming, and the other way round.
@@ -663,6 +681,7 @@ async fn ask_in_page(
     let answering = answer_with(
         app,
         thread,
+        except,
         question,
         None,
         model,
@@ -681,8 +700,9 @@ async fn ask_in_page(
         () = cancel.notified() => return Err("Stopped: another answer started".to_owned()),
     };
     slot().done(&cancel);
-    let (thread, _) = result?;
-    Ok(thread)
+    let (thread, outcome) = result?;
+    let answered = matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. });
+    Ok((thread, answered))
 }
 
 /// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
@@ -699,7 +719,9 @@ pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Resu
         let turns = crate::runtime::with_history(&app, |h| h.turns(id))?;
         turn_limit(turns.len())?;
     }
-    ask_in_page(&app, thread, question, None).await
+    ask_in_page(&app, thread, None, question, None)
+        .await
+        .map(|(thread, _)| thread)
 }
 
 /// Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
@@ -712,13 +734,86 @@ pub async fn chat_regenerate(
     model: Option<String>,
 ) -> Result<i64, String> {
     preview_on(&app)?;
+    if let Some(model) = &model {
+        valid_model(model)?;
+    }
     let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
     let last = turns.last().ok_or("This chat has no question")?.clone();
-    // Nothing else may stream into the thread while its last turn is replaced.
+    // The old answer stays until the new one has come, and the model does not see it (review
+    // of PR 348); then it is taken back.
+    let (thread, answered) = ask_in_page(
+        &app,
+        Some(thread),
+        Some(last.id),
+        &last.question,
+        model.as_deref(),
+    )
+    .await?;
+    if answered {
+        crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
+    }
+    Ok(thread)
+}
+
+/// A model name for Switch model (R-12): a plain name from the catalogue, never empty or with
+/// control characters (review of PR 348).
+fn valid_model(model: &str) -> Result<(), String> {
+    let ok = !model.trim().is_empty()
+        && model.len() <= 200
+        && !model.chars().any(|c| c.is_control() || c.is_whitespace());
+    if ok {
+        Ok(())
+    } else {
+        Err("Pick a model from the list".to_owned())
+    }
+}
+
+/// A link in an answer, to open in the browser: http or https only, no control characters
+/// or spaces (R-18; review of PR 348).
+fn web_link(url: &str) -> Result<&str, String> {
+    let url = url.trim();
+    let scheme = url.starts_with("https://") || url.starts_with("http://");
+    let host = url.split_once("://").map_or("", |(_, rest)| rest);
+    if !scheme
+        || host.is_empty()
+        || host.starts_with('/')
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("Only web links open from Chat".to_owned());
+    }
+    Ok(url)
+}
+
+/// Opens a link from an answer in the browser.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_open_link(app: AppHandle, url: String) -> Result<(), String> {
+    preview_on(&app)?;
+    let url = web_link(&url)?;
+    std::process::Command::new("open")
+        .arg(url)
+        .status()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Stops the answer streaming, if any: the page left, or its thread is being deleted (review
+/// of PR 348).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_cancel(app: AppHandle) -> Result<(), String> {
+    preview_on(&app)?;
     cancel_answer();
-    crate::runtime::with_history_mut(&app, |h| h.delete_turn(last.id))?;
-    let keep = if turns.len() > 1 { Some(thread) } else { None };
-    ask_in_page(&app, keep, &last.question, model.as_deref()).await
+    Ok(())
+}
+
+/// The page let go of a thread (another opened, or the page left): with Keep chats off, it
+/// goes, as an answer card's thread does (R-20; review of PR 348).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn chat_close(app: AppHandle, thread: i64) -> Result<(), String> {
+    preview_on(&app)?;
+    crate::runtime::with_history_mut(&app, |h| h.card_closed(thread))
 }
 
 /// The answer card on screen.
@@ -872,11 +967,11 @@ mod tests {
                 .ask(thread, question, from)
                 .map_err(|e| e.message)
         }
-        fn earlier(&self, thread: i64) -> Result<Vec<Earlier>, String> {
+        fn earlier(&self, thread: i64, except: Option<i64>) -> Result<Vec<Earlier>, String> {
             self.lock()
                 .unwrap()
                 .turns(thread)
-                .map(super::earlier_of)
+                .map(|t| super::earlier_of(t, except))
                 .map_err(|e| e.message)
         }
         fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
@@ -978,6 +1073,7 @@ mod tests {
             &threads,
             || -> Result<Setup<Fake>, String> { Err(failure.to_owned()) },
             None,
+            None,
             "What is the capital of Peru?",
             None,
             &NoTools,
@@ -999,6 +1095,7 @@ mod tests {
         let running = run_question(
             &threads,
             || setup(Fake::Hangs),
+            None,
             None,
             "Tell me a story",
             None,
@@ -1023,6 +1120,7 @@ mod tests {
         tauri::async_runtime::block_on(run_question(
             &threads,
             || setup(Fake::Fails),
+            None,
             None,
             "Anything?",
             None,
@@ -1069,6 +1167,61 @@ mod tests {
         assert!(!paste_allowed(Some(42), Some(7), false));
         assert!(!paste_allowed(Some(42), Some(42), true));
         assert!(!paste_allowed(None, Some(42), false));
+    }
+
+    /// Review of PR 348: links open only when they are http or https, with a host and no
+    /// control characters or spaces; Switch model takes a plain model name only.
+    #[test]
+    fn only_web_links_open_and_model_names_are_plain() {
+        use super::{valid_model, web_link};
+        assert_eq!(
+            web_link("https://example.com/cita").unwrap(),
+            "https://example.com/cita"
+        );
+        assert!(web_link("http://example.com").is_ok());
+        for bad in [
+            "hyperme://settings",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https:///x",
+            "https://a b.com",
+            "https://x.com/\u{0}",
+        ] {
+            assert!(web_link(bad).is_err(), "{bad}");
+        }
+        assert!(valid_model("openai/gpt-oss-120b").is_ok());
+        for bad in ["", " ", "gpt oss", "x\ny"] {
+            assert!(valid_model(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// Review of PR 348 (R-11, R-14): what a request carries of the thread leaves out the turn
+    /// being regenerated and is bounded by the turn limit.
+    #[test]
+    fn earlier_turns_skip_the_regenerated_one_and_are_bounded() {
+        use hyperme_platform::history::Turn;
+        let turn = |id: i64| Turn {
+            id,
+            asked_ms: 0,
+            question: format!("Q{id}"),
+            answer: Some(format!("A{id}")),
+            state: TurnState::Answered,
+            message: None,
+            model: None,
+            has_audio: false,
+        };
+        let earlier = super::earlier_of((1..=3).map(turn).collect(), Some(3));
+        assert_eq!(
+            earlier
+                .iter()
+                .map(|e| e.question.as_str())
+                .collect::<Vec<_>>(),
+            ["Q1", "Q2"]
+        );
+        let many = super::earlier_of((1..=40).map(turn).collect(), None);
+        assert_eq!(many.len(), super::MAX_TURNS - 1);
+        assert_eq!(many[0].question, "Q22");
     }
 
     /// Spec 271, AC-6 (R-11): a thread takes up to 20 turns; the 21st is refused with the line.
@@ -1139,6 +1292,8 @@ pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> 
 #[specta::specta]
 pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
     preview_on(&app)?;
+    // An answer streaming into it stops first, so it never writes into a deleted thread.
+    cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))
 }
 
@@ -1147,5 +1302,6 @@ pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
 #[specta::specta]
 pub fn chat_clear(app: AppHandle) -> Result<(), String> {
     preview_on(&app)?;
+    cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.clear_chats())
 }
