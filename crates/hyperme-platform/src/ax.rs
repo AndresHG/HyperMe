@@ -52,12 +52,37 @@ pub(crate) mod ffi {
         pub fn CFGetTypeID(object: *const c_void) -> usize;
         pub fn CFStringGetTypeID() -> usize;
         pub fn CFHash(object: *const c_void) -> usize;
+        pub fn CFBooleanGetValue(boolean: *const c_void) -> u8;
     }
 
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
         /// True while any process has secure input on.
         pub safe fn IsSecureEventInputEnabled() -> u8;
+        /// The keyboard input source in use, +1 retained; null if none.
+        pub fn TISCopyCurrentKeyboardInputSource() -> *const c_void;
+        /// A property of an input source, not retained.
+        pub fn TISGetInputSourceProperty(source: *const c_void, key: CFStringRef) -> *const c_void;
+        /// `CFBoolean`: the source can type ASCII (false while an input method composes kana
+        /// or hanzi, for example).
+        pub static kTISPropertyInputSourceIsASCIICapable: CFStringRef;
+    }
+}
+
+/// Whether the keyboard input source in use types ASCII. Not while an input method such as
+/// Japanese kana or Chinese pinyin is on, whose ↵ may confirm a candidate: cards then take no
+/// keys (card keys, second review of PR 334). True when it cannot be told.
+pub(crate) fn input_is_ascii() -> bool {
+    // SAFETY: the source is copied with a +1 count and released once below; the property is
+    // read while the source is alive and is a CFBoolean per TextInputSources.h, or null.
+    unsafe {
+        let source = Owned(ffi::TISCopyCurrentKeyboardInputSource());
+        if source.0.is_null() {
+            return true;
+        }
+        let ascii =
+            ffi::TISGetInputSourceProperty(source.0, ffi::kTISPropertyInputSourceIsASCIICapable);
+        ascii.is_null() || ffi::CFBooleanGetValue(ascii) != 0
     }
 }
 

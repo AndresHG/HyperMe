@@ -10,6 +10,8 @@
   let kind = $state('hidden');
   let label = $state('');
   let card = $state<Card | null>(null);
+  // Card keys: whether the card on screen answers to its keys, or to a click only.
+  let keys = $state<string | null>(null);
   let canvas: HTMLCanvasElement;
   let voice: Voice;
 
@@ -49,6 +51,7 @@
     hide();
     kind = 'card';
     card = view;
+    keys = null;
   }
 
   function handsFree(event: MouseEvent, stop: boolean) {
@@ -78,6 +81,7 @@
         heard = true;
         showCard(view);
       }),
+      on('card-keys', (state) => (keys = state)),
       on('level', (level) => voice.level(level ?? 0)),
     ])
       .then(() => commands.pillView())
@@ -98,7 +102,7 @@
   <button class="hf cancel" aria-label="Cancel dictation" title="Cancel (Esc)" onclick={(e) => handsFree(e, false)}>✕</button>
   <button class="hf stop" aria-label="Done, paste" title="Done, paste" onclick={(e) => handsFree(e, true)}>✓</button>
 </div>
-<CardView {card} />
+<CardView {card} {keys} />
 
 <style>
   /* Tokens and states from docs/UX.md, "Visual language", "The pill" and "The voice while you

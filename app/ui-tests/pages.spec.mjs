@@ -364,6 +364,29 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
   });
 }
 
+// Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its
+// buttons show them; once the user types, or when keys cannot be held, it says to click.
+test('pill-card-keys', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  const morning = { kind: 'morning', title: 'Good morning · Friday 27', yesterday: null, meetings: null,
+    tasks: [{ title: 'Send the weekly update', tone: '', mark: '' }], footer: null, mail: null, stale: null };
+  await page.evaluate((c) => window.__mockEmit('card', c), morning);
+  const main = page.locator('#card button.main');
+  await expect(main).toHaveText('Open Today');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(main).toHaveText('Open Today↵');
+  await expect(page.locator('#card .hint')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(main).toHaveText('Open Today');
+  await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(page.locator('#card .hint')).toHaveText('Keys need Accessibility · click');
+  // A new card starts unknown again until Rust says.
+  await page.evaluate((c) => window.__mockEmit('card', c), morning);
+  await expect(page.locator('#card .hint')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {
