@@ -110,3 +110,10 @@ for the owner to choose (not decided here):
 - The owner's own spoken commands: AC-14 and AC-15 proper need 30 to 40 of them on the owner's
   Mac (slice 10). These are synthetic texts, so the speech part comes from dictation traces.
 - How often stage 1 keywords decide without the classifier. That table is slice 3.
+
+## Decision
+
+The owner chose option 1 (owner, 29 November 2026). Groq `openai/gpt-oss-20b` is the default
+Commands model for stage 3. When it returns an invalid tool call, HyperMe retries the model call
+once on its own; that is a model retry and never repeats a write. Luna- and Haiku-class models
+stay selectable in Settings. Spec 27 (C-3, R-25) is amended in slice 4.
