@@ -422,6 +422,9 @@ sections. Sections are added by phase:
 | **History** | 2 | Everything you said, searchable and filtered by kind: dictations, questions, actions. Fix a word into the dictionary from here |
 | **Dictionary** | 2 | Your words and sound-alike replacements, suggestions learned from your edits, with import and export ([spec](../specs/93-personal-dictionary/spec.md), [mockup](ux/dictionary.svg)) |
 | **Style** | 2 | Cleanup level and a style per kind of app (personal chat, work chat, email, other) |
+| **Chat** | 0.2 | Spoken questions and their answers as short threads, continued by typing or voice ([draft spec](../specs/271-chat/spec.md), [mockup](ux/chat.svg)) |
+| **Commands** | 0.2 | Every command Hyper ran, what it understood and did, with Undo until midnight ([design note](ux/commands-page.md), [mockup](ux/commands-page.svg); #231) |
+| **Insights** | 0.2 | Usage stats counted on the Mac: words, time saved, speaking speed, streaks, commands, tasks ([draft spec](../specs/235-insights/spec.md), [mockup](ux/insights.svg)) |
 | **Meetings** | 5 | Past and upcoming meetings, each with notes, action points and proposed tickets |
 | Settings, Help | 1 | At the bottom of the sidebar. Settings opens the Settings window (⌘,) |
 

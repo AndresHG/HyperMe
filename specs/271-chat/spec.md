@@ -1,0 +1,216 @@
+# Chat: where spoken questions and their answers go
+
+**Status:** draft, 29 November 2026. Not approved: the open questions CH-1 to CH-5 wait for the
+owner.
+**Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
+a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
+**Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
+([plan](../../docs/plans/2026-11-29-v0-2.md)).
+**Traces to:** [PRD](../../docs/PRD.md) 7.2 (answers in a card from the pill, their own model,
+switch model and regenerate), Q-11, section 8 ("A chat app" is a non-goal), section 9 (privacy);
+spec [27](../27-voice-commands/spec.md) R-13 (read class), R-28, R-30, C-6 and slice 8; spec
+[92](../92-daily-tasks/spec.md) R-20 and R-40; spec [96](../96-provider-settings/spec.md) (the
+answers role); spec [98](../98-home-window/spec.md) (Home sections, R-5, R-22);
+[UX.md](../../docs/UX.md), "The pill grows into cards" (answer card).
+**Mockup:** [docs/ux/chat.svg](../../docs/ux/chat.svg).
+
+## Problem
+
+The owner decided on 28 November 2026 (spec 27, C-6) that "Hyper, what's on today?" and every other
+spoken question are not commands of their own: they go to a **Chat** tab in Home, answered by the
+answers model, and the answer pops up from the pill so it can be read without opening Home. Nothing
+defines yet what that card shows, how it hands over to Chat, what Chat keeps and for how long, or
+which of the user's own data (today's tasks and calendar) the answer may use and send to the
+answers provider.
+
+There is a tension to hold: the PRD lists "a chat app" as a non-goal ("HyperMe answers briefly and
+acts; long conversations belong in a chat client"). Chat here is the record of short spoken
+questions and a place to ask one or two follow-ups, not a general chat client.
+
+## Goal
+
+"Hyper, when is the dentist?" → within about a second and a half the pill grows into an answer
+card with a few lines; ↵ copies, Esc closes, ⌘O opens the same exchange in Home → Chat, where it
+can be continued by typing or by voice. Every question and answer is kept on the Mac under the
+same retention as dictation history, and nothing about today's tasks or calendar leaves the Mac
+unless the question needs it.
+
+## Words used here
+
+- **Question:** a command routed to the `answer` tool (spec 27, R-7, R-8).
+- **Answer card:** the card that grows from the pill with the answer (UX.md).
+- **Thread:** one question, its answer and any follow-ups, shown together in Chat.
+- **Day context:** today's open and done tasks (titles, times, state) and today's calendar events
+  (title, start, end), read from the local task store and calendar mirror (spec 92 slice 11).
+- **Answers model:** the model in the Answers row of AI models (spec 96; PRD Q-11).
+
+## Requirements
+
+EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 preview switch.
+
+### The answer card
+
+- R-1. When a command routes to `answer`, the pill shall name the route "Question" (spec 27, R-18)
+  and then grow into the answer card, streaming the answer as it arrives.
+- R-2. The answer card shall show up to four lines of the answer; a longer answer ends with "…
+  More in Chat ⌘O". It shall show the model's name in small text, and the sources when a tool
+  searched (PRD 7.2).
+- R-3. The answer card shall take keys without taking focus from the app in front, as the other
+  cards do: ↵ copies the answer, ⌘↵ pastes it at the cursor, ⌘O opens the thread in Home → Chat,
+  ⌘R regenerates it, ⌘K lists these and **Switch model…** (PRD 7.2, Q-11), Esc closes the card.
+- R-4. The answer card shall stay until Esc, a click elsewhere, or 30 s without a key or the
+  pointer over it; it then shrinks back into the dot. The thread stays in Chat (R-9).
+- R-5. While the answer card is open, a new dictation that starts with the name shall continue
+  the same thread as a follow-up (CH-1). A dictation without the name pastes as usual and closes
+  the card.
+
+### "What's on today?"
+
+- R-6. When the question asks for the day ("what's on today?", "¿qué tengo hoy?", and the
+  keyword table's day rows), the app shall answer from local data without a model call: the card
+  shows the same content as the morning card at that moment (spec 92, R-20), within 150 ms, and
+  the thread in Chat holds it. A follow-up ("and tomorrow?", "move the dentist to Friday") goes
+  to the model with the day context (CH-2).
+
+### Chat in Home
+
+- R-7. Home shall have a **Chat** section in the sidebar, after Home (CH-4 sets the final order).
+- R-8. Chat shall show threads newest first, grouped by day as History is (spec 98, R-10), each a
+  row with the question's first line and the time; a click or ↵ opens the thread on the right.
+- R-9. Every question asked by voice shall be kept as a thread in Chat, whether or not ⌘O was
+  pressed (CH-1).
+- R-10. An open thread shall have a field at the bottom, "Ask a follow-up", which also takes a
+  dictation (hold Fn while the field has focus: the words go in the field, not pasted elsewhere),
+  and ↵ sends it. A new thread starts from **New question** (⌘N).
+- R-11. A thread shall carry at most 20 turns; at the limit the field says "Start a new question
+  to keep going" (PRD section 8: short exchanges, not a chat client).
+- R-12. Each answer in a thread shall offer Copy, Regenerate and Switch model (PRD 7.2), and the
+  thread offers Delete (⌘⌫, asks once as History does).
+- R-13. A search field shall find threads whose question or answer holds every word typed,
+  ignoring case and accents, as History search does (spec 98, R-12).
+
+### What the answer may use and send
+
+- R-14. A question shall send to the answers provider only: the question, the earlier turns of
+  the same thread, today's date and time zone, the dictionary line, the selection when the
+  question uses it (spec 27, R-17), and the day context only under R-15.
+- R-15. The answers model shall get the day context only by calling a read tool `day_context`
+  (date range: today, tomorrow or this week; at most 7 days). The app shall offer the tool only
+  when the question's words match the day rows of the keyword table or the thread already used
+  it (CH-2). The tool returns titles, times and states; never task notes, mail content, attendee
+  addresses or event descriptions.
+- R-16. Web search shall be used only through a search connector the user added (an MCP server
+  marked read). With none, the model answers from what it knows and says when a question needs
+  current facts (CH-3).
+- R-17. A question shall never run an outside or local write. A follow-up that asks for an
+  action ("move the dentist to Friday") shall be routed again through the command router as if
+  spoken alone, and its done or preview card shows in place of an answer.
+- R-18. The answer text shall be treated as data: Chat renders it as plain text with line breaks
+  and links, never as HTML (SPEC.md section 4).
+
+### Storage and retention
+
+- R-19. Threads shall be kept in the history database (`history.sqlite3`), in their own tables,
+  under the history's retention and size limit (PRD section 9), and deleted with it (CH-5).
+- R-20. While history is off, the answer card shall work as above, but no thread shall be kept
+  after the card closes and Chat shall say "History is off" with a link to Settings → Privacy,
+  as History does (spec 98, R-19) (CH-5).
+- R-21. Deleting a thread shall delete its turns and the audio of its spoken questions.
+- R-22. Chat shall read and write threads only through the app's commands; no thread text in the
+  web view's storage (spec 98, R-24).
+
+### Traces and failure
+
+- R-23. Each question shall leave a trace (spec 182) of kind `question` with: route time, whether
+  `day_context` was offered and called, time to first token, time to last token, tokens in and
+  out, the model name, and the outcome (`answered`, `failed`, `cancelled`). No text.
+- R-24. When the answers model fails or passes the deadline (default 6 s to first token), the card
+  shall say what failed with Retry and Paste as text, as spec 27, R-20 and R-21 do; the thread
+  keeps the question and the failure.
+
+### Budgets
+
+- R-25. Release to first answer word on the card under 1.5 s at the median with the default
+  answers model; "what's on today?" under 150 ms from release to card (R-6).
+- R-26. Chat adds nothing to idle memory or CPU: the store is the history database, the section
+  costs nothing while Home is closed (spec 98, R-2).
+
+## Acceptance criteria
+
+*(fake)* runs in CI with local fakes; *(live)* is measured on the owner's Mac, numbers to
+`docs/results/`.
+
+- AC-1 *(fake)*: A question against a fake answers server streams into the card; ↵ copies, ⌘↵
+  sends the text to the fake inserter, Esc closes, ⌘O opens Home at the thread. (R-1 to R-3)
+- AC-2 *(fake)*: An answer of 12 lines shows 4 lines and "More in Chat ⌘O"; Chat shows all 12.
+  (R-2)
+- AC-3 *(fake)*: "Hyper, …" while the card is open adds a turn to the same thread; a dictation
+  without the name pastes and closes the card. (R-5)
+- AC-4 *(fake)*: "What's on today?" and "¿Qué tengo hoy?" show the day card with no request to
+  the fake server (it fails the test if called), from a fixture of 10 000 tasks in under 150 ms.
+  (R-6)
+- AC-5 *(fake)*: Ten questions make ten threads, newest first, grouped by day; search
+  "dentista manana" finds the thread holding "dentista" and "mañana". (R-8, R-9, R-13)
+- AC-6 *(fake)*: The 21st turn is refused with the line of R-11. (R-11)
+- AC-7 *(fake)*: Against a test server, a question with no day words carries only the R-14 fields
+  and no `day_context` tool; "what do I have after lunch?" offers it, and its result holds titles
+  and times but no task note, mail text or attendee address from the fixture. (R-14, R-15)
+- AC-8 *(fake)*: With no search connector, no search tool is offered; with a fake read connector,
+  it is. (R-16)
+- AC-9 *(fake)*: "Move the dentist to Friday" as a follow-up shows the task done card and changes
+  the task through the command path; the answers request offers no write tool. An answer holding
+  `<img src=x onerror=…>` renders as text. (R-17, R-18)
+- AC-10 *(fake)*: Threads follow retention: an item past the days and the size limit is removed
+  with its audio; with history off, nothing is in the tables after the card closes and Chat
+  shows the line linking to Privacy. (R-19 to R-21)
+- AC-11 *(fake)*: The trace of a question holds the R-23 fields and none of the fixture's texts
+  (privacy grep of spec 182, AC-3, extended to questions). (R-23)
+- AC-12 *(fake)*: A slow fake gives the failure card at the deadline with Retry and Paste as text;
+  the thread keeps the question. (R-24)
+- AC-13 *(live)*: 30 spoken questions on the owner's Mac: release to first word under 1.5 s at the
+  median; idle memory unchanged within 1 MB with Chat on. (R-25, R-26)
+
+## Non-goals (0.2)
+
+- A general chat client: no attachments, files, images, projects, system prompts or personas.
+- Answering over the user's files or documents (PRD section 8).
+- Mail content in answers: email is 0.3 (spec 97); the day context holds no mail text.
+- Spoken answers (PRD Q-14).
+- Memory ("Hyper, remember …") or facts learned from chats (after 1.0).
+- Sharing or exporting a thread.
+- The quick sheet's Ask field (UX.md): it may later open a thread here; not part of this spec.
+
+## Pre-mortem
+
+It is three months later and Chat failed. Why?
+
+| Why it failed | What prevents it |
+| --- | --- |
+| Every question sent the whole task list and calendar to the provider | Day context only through a tool offered on day words, titles and times only (R-15), AC-7 |
+| "What's on today?" took two seconds and cost money, worse than the morning card | Answered locally with no model (R-6), AC-4 |
+| Chat grew into a slow chat client nobody opens | 20-turn threads, no attachments (R-11, non-goals); the card is the main surface |
+| An answer card stayed on screen and covered work | 30 s timeout and Esc (R-4) |
+| A follow-up silently moved a task | Actions go through the command router and its done or preview card (R-17), AC-9 |
+| An answer injected markup into Home | Plain-text rendering (R-18), AC-9 |
+| A user with history off found their questions kept | Nothing kept with history off (R-20), AC-10 |
+
+## Open questions for the owner
+
+Short options; the recommendation is first.
+
+| # | Question | Options | Recommendation |
+| --- | --- | --- | --- |
+| CH-1 | How the pop-up card and Chat connect | A: every question is saved as a thread; "Hyper, …" while the card is open is a follow-up; ⌘O opens the thread. B: only saved when you press ⌘O. C: card only, Chat is typed questions only | A |
+| CH-2 | What of today's tasks and calendar an answer may use | A: "what's on today?" answered locally like the morning card (no model); other day questions get titles and times through a tool, only when the words are about the day. B: always send today's summary with every question. C: no day data to the model in 0.2 | A. Note: this settles the clash between spec 92 R-20 (show the morning card again) and spec 27 C-6 (to Chat): both, the card's content shown as the answer and kept in Chat |
+| CH-3 | Web search for answers in 0.2 | A: only through a search connector you add; otherwise answer from the model and say when it needs fresh facts. B: ship a built-in search provider (needs a key). C: none in 0.2 | A |
+| CH-4 | Where Chat sits in the sidebar (with Commands and Insights the sidebar passes UX.md's five sections) | See the shared question in the batch (sidebar order) | Home, Chat, History, Commands, Dictionary, Insights |
+| CH-5 | How long threads are kept | A: same retention and switch as dictation history; nothing kept with history off. B: kept even with history off, 30 days. C: own setting | A |
+
+## Decisions
+
+| # | Decision | Source |
+| --- | --- | --- |
+| D-1 | Questions go to a Chat tab, answered by the answers model, the answer pops up from the pill and continues in Chat | Owner, 28 November 2026, spec 27 C-6 |
+| D-2 | Answers have their own model row, cheap and fast by default, switchable from the card with regenerate | Owner, PRD Q-11 |
+| D-3 | Calendar content may go to the user's own model provider only when a question needs it; task titles leave only as context for a spoken command | Owner, PRD G-3; spec 92 R-40 |
+| D-4 | Short exchanges, not a chat client | PRD section 8 |

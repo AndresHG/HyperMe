@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="600" viewBox="0 0 940 600" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <title>HyperMe Home window, Commands (0.2 draft, #231)</title>
+  <rect width="940" height="600" fill="#2A2D34"/>
+  <rect x="20" y="20" width="900" height="560" rx="12" fill="#FBFAF8"/>
+  <path d="M32 20 h168 v560 h-168 a12 12 0 0 1 -12 -12 v-536 a12 12 0 0 1 12 -12z" fill="#F2F0EC"/>
+  <circle cx="40" cy="38" r="6" fill="#FF5F57"/><circle cx="60" cy="38" r="6" fill="#FEBC2E"/><circle cx="80" cy="38" r="6" fill="#28C840"/>
+  <circle cx="44" cy="76" r="8" fill="#111113" stroke="#7C5CFF" stroke-width="2"/>
+  <text x="60" y="81" fill="#18181B" font-size="15" font-weight="700">HyperMe</text>
+  <g font-size="13">
+    <text x="44" y="121" fill="#52525B">Home</text><text x="160" y="121" fill="#A1A1AA" font-size="11">⌘1</text>
+    <text x="44" y="151" fill="#52525B">Chat</text><text x="160" y="151" fill="#A1A1AA" font-size="11">⌘2</text>
+    <text x="44" y="181" fill="#52525B">History</text><text x="160" y="181" fill="#A1A1AA" font-size="11">⌘3</text>
+    <rect x="30" y="192" width="160" height="28" rx="7" fill="#E7E3FF"/>
+    <text x="44" y="211" fill="#2E1F8F" font-weight="700">Commands</text><text x="160" y="211" fill="#6B5FB5" font-size="11">⌘4</text>
+    <text x="44" y="241" fill="#52525B">Dictionary</text><text x="160" y="241" fill="#A1A1AA" font-size="11">⌘5</text>
+    <text x="44" y="271" fill="#52525B">Insights</text><text x="160" y="271" fill="#A1A1AA" font-size="11">⌘6</text>
+    <line x1="36" y1="500" x2="184" y2="500" stroke="#E4E1DA"/>
+    <text x="44" y="528" fill="#71717A">Settings</text><text x="44" y="556" fill="#71717A">Help</text>
+  </g>
+  <text x="232" y="74" fill="#18181B" font-size="24" font-weight="700">Commands</text>
+  <text x="232" y="98" fill="#71717A" font-size="13">Everything Hyper did for you, and how. Undo today's tasks until midnight.</text>
+  <text x="232" y="570" fill="#B45309" font-size="11">Draft mockup. Sidebar order waits on the owner (shared question); every page sits behind the 0.2 preview switch.</text>
+  <rect x="232" y="114" width="200" height="26" rx="7" fill="#F4F2EE"/><rect x="234" y="116" width="50" height="22" rx="6" fill="#FFFFFF"/><text x="249" y="131" fill="#18181B" font-size="12" font-weight="600">All</text><text x="300" y="131" fill="#52525B" font-size="12">Done</text><text x="346" y="131" fill="#52525B" font-size="12">Needs a look</text>
+  <rect x="700" y="58" width="200" height="28" rx="8" fill="#FFFFFF" stroke="#ECE9E3"/><text x="714" y="77" fill="#A1A1AA" font-size="12">⌕  Search commands</text>
+  <text x="232" y="168" fill="#71717A" font-size="11" font-weight="700" letter-spacing="0.6">TODAY</text>
+  <rect x="232" y="176" width="668" height="168" rx="12" fill="#FFFFFF" stroke="#ECE9E3"/>
+  <rect x="236" y="180" width="660" height="34" rx="8" fill="#F4F2EE"/>
+  <text x="248" y="202" fill="#A1A1AA" font-size="12">10:44</text>
+  <text x="296" y="197" fill="#18181B" font-size="13">remind me to call the dentist tomorrow at 10</text>
+  <text x="296" y="212" fill="#71717A" font-size="11">Task · Call the dentist · Fri 10:00</text>
+  <text x="700" y="202" fill="#15803D" font-size="12" font-weight="600">Done</text>
+  <rect x="820" y="187" width="64" height="22" rx="6" fill="#EDE9FF"/><text x="834" y="202" fill="#2E1F8F" font-size="11" font-weight="700">Undo</text>
+  <line x1="248" y1="218" x2="884" y2="218" stroke="#F0EEE9"/>
+  <text x="248" y="244" fill="#A1A1AA" font-size="12">10:31</text>
+  <text x="296" y="239" fill="#18181B" font-size="13">create a ticket for this in GitHub</text>
+  <text x="296" y="254" fill="#71717A" font-size="11">GitHub issue · hyperme#312</text>
+  <text x="700" y="244" fill="#15803D" font-size="12" font-weight="600">Confirmed</text>
+  <rect x="820" y="229" width="64" height="22" rx="6" fill="#EDE9FF"/><text x="834" y="244" fill="#2E1F8F" font-size="11" font-weight="700">Open</text>
+  <line x1="248" y1="260" x2="884" y2="260" stroke="#F0EEE9"/>
+  <text x="248" y="286" fill="#A1A1AA" font-size="12">09:12</text>
+  <text x="296" y="281" fill="#18181B" font-size="13">add buy milk then pick up the kids</text>
+  <text x="296" y="296" fill="#71717A" font-size="11">2 tasks · chain</text>
+  <text x="700" y="286" fill="#71717A" font-size="12" font-weight="600">Undone</text>
+  <line x1="248" y1="302" x2="884" y2="302" stroke="#F0EEE9"/>
+  <text x="248" y="328" fill="#A1A1AA" font-size="12">08:58</text>
+  <text x="296" y="323" fill="#18181B" font-size="13">file an issue about the login page</text>
+  <text x="296" y="338" fill="#71717A" font-size="11">GitHub issue</text>
+  <text x="700" y="328" fill="#B91C1C" font-size="12" font-weight="600">Failed · 401</text>
+  <rect x="820" y="313" width="64" height="22" rx="6" fill="#EDE9FF"/><text x="834" y="328" fill="#2E1F8F" font-size="11" font-weight="700">Retry</text>
+  <rect x="232" y="362" width="668" height="168" rx="12" fill="#FFFFFF" stroke="#7C5CFF"/>
+  <text x="248" y="386" fill="#18181B" font-size="15" font-weight="700">Details · 10:44</text><text x="830" y="386" fill="#A1A1AA" font-size="11">Esc close</text>
+  <text x="248" y="410" fill="#71717A" font-size="11" font-weight="700">YOU SAID</text><text x="340" y="410" fill="#18181B" font-size="12">▶ "Hyper, remind me to call the dentist tomorrow at 10"</text>
+  <text x="248" y="432" fill="#71717A" font-size="11" font-weight="700">UNDERSTOOD</text><text x="340" y="432" fill="#18181B" font-size="12">add_task · Title: Call the dentist · When: tomorrow at 10 → Fri 27 Nov, 10:00</text>
+  <text x="248" y="454" fill="#71717A" font-size="11" font-weight="700">STEPS</text><text x="340" y="454" fill="#18181B" font-size="12">1 Keywords: task row  2 Fields: one tool call  3 Saved task #88 (local, no preview)</text>
+  <text x="248" y="476" fill="#71717A" font-size="11" font-weight="700">TIMING</text>
+  <rect x="340" y="466" width="4" height="12" rx="3" fill="#C4B5FD"/>
+  <rect x="346" y="466" width="228.0" height="12" rx="3" fill="#7C5CFF"/>
+  <rect x="576.0" y="466" width="36.0" height="12" rx="3" fill="#A78BFA"/>
+  <text x="622.0" y="476" fill="#71717A" font-size="11">release to card 0.71 s</text>
+  <text x="248" y="512" fill="#7C5CFF" font-size="12" font-weight="600">Undo  ·  Paste as text  ·  Copy what you said  ·  Show details  ·  Delete</text>
+</svg>
