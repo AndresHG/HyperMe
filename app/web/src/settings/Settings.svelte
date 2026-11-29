@@ -25,7 +25,7 @@
   /** While searching: the sections with a matching row. */
   let found = $state<string[]>([]);
 
-  const links: ({ id: string; title: string } | string)[] = [
+  const links = $derived<({ id: string; title: string } | string)[]>([
     { id: 'setup', title: 'Setup check' },
     'Everyday',
     { id: 'general', title: 'General' },
@@ -33,13 +33,15 @@
     'AI models',
     { id: 'speech', title: 'Speech to text' },
     { id: 'language', title: 'Language model' },
+    // Spec 27, R-25: the Commands model, a 0.2 surface, only with the preview on.
+    ...(s.view?.roles.some((r) => r.role === 'commands') ? [{ id: 'commands', title: 'Voice commands' }] : []),
     'Setup',
     { id: 'connectors', title: 'Connectors' },
     { id: 'privacy', title: 'Privacy' },
     { id: 'diagnostics', title: 'Diagnostics' },
     { id: 'advanced', title: 'Advanced' },
     { id: 'about', title: 'About' },
-  ];
+  ]);
 
   /** Whether a section shows: the one chosen, or while searching, each with a matching row. */
   const shown = (id: string) => (query.trim() ? found.includes(id) : s.section === id);

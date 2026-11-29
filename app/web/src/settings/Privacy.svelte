@@ -22,9 +22,13 @@
     cleanup: preview
       ? 'The transcript, the app name, your dictionary and the selected text when you ask Hyper to edit it'
       : 'The transcript, the app name and your dictionary',
+    // Spec 27, R-30: what a command sends to the Commands model.
+    commands:
+      'Your command, the date and time zone, the app name, your dictionary, the selected text when you say “this”, and your open task titles when a task command needs them',
   });
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
-  const when = (d: Destination) => (d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : 'Dictation cleanup');
+  const when = (d: Destination) =>
+    d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : d.role === 'commands' ? 'Voice commands' : 'Dictation cleanup';
 
   // Spec 267, R-12: corrected dictations kept as ground truth, outside the history's retention.
   let samples = $state<SamplesView | null>(null);

@@ -170,12 +170,31 @@ fn choose(
     effort: Option<&str>,
 ) -> Result<String, ConfigError> {
     let path = Path::new("config.toml");
+    // A file from before voice commands has no `[commands]` section: choosing the Commands
+    // model adds one, whose other keys take the defaults (spec 27, R-25).
+    let with_section;
+    let text = if role == Role::Commands
+        && section_body(
+            &text.lines().map(str::to_owned).collect::<Vec<_>>(),
+            "commands",
+        )
+        .is_none()
+    {
+        with_section = format!("{}\n\n[commands]\n", text.trim_end());
+        with_section.as_str()
+    } else {
+        text
+    };
     let config = Config::parse(text, path)?;
     let (current, current_effort) = match role {
         Role::Speech => (&config.speech.provider, None),
         Role::Cleanup => (
             &config.cleanup.provider,
             Some(config.cleanup.reasoning_effort.as_str()),
+        ),
+        Role::Commands => (
+            &config.commands.provider,
+            Some(config.commands.reasoning_effort.as_str()),
         ),
     };
     let same_provider = current == provider;
@@ -264,7 +283,15 @@ pub fn reset_to_recommended(text: &str) -> Result<String, ConfigError> {
     let text = choose(text, Role::Speech, provider, model, true, None)?;
     let (provider, model) = Config::recommended(Role::Cleanup);
     let effort = defaults().cleanup.reasoning_effort.as_str();
-    choose(&text, Role::Cleanup, provider, model, true, Some(effort))
+    let text = choose(&text, Role::Cleanup, provider, model, true, Some(effort))?;
+    // The Commands row is a 0.2 surface: with the preview off, Reset writes exactly what 0.1 did
+    // (review of PR 360).
+    if !crate::preview::v0_2(&Config::parse(&text, Path::new("config.toml"))?) {
+        return Ok(text);
+    }
+    let (provider, model) = Config::recommended(Role::Commands);
+    let effort = defaults().commands.reasoning_effort.as_str();
+    choose(&text, Role::Commands, provider, model, true, Some(effort))
 }
 
 /// Adds a cleanup provider at `endpoint` speaking the OpenAI-compatible protocol, as Settings'

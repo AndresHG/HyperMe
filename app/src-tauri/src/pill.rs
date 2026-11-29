@@ -798,6 +798,8 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
     let (main, spare) = match role {
         Role::Speech => (&config.speech.provider, config.speech.fallback.as_ref()),
         Role::Cleanup => (&config.cleanup.provider, config.cleanup.fallback.as_ref()),
+        // Commands fall back to cleanup's fallback (spec 27, R-21).
+        Role::Commands => (&config.commands.provider, config.cleanup.fallback.as_ref()),
     };
     let spare = spare.map_or_else(|| "the fallback".to_owned(), |f| name(&f.provider));
     Card::Alert(AlertView {
@@ -808,6 +810,7 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
             match role {
                 Role::Speech => "dictations",
                 Role::Cleanup => "cleanups",
+                Role::Commands => "commands",
             }
         ),
         action: "Open".to_owned(),

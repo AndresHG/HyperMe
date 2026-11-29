@@ -190,8 +190,21 @@ impl Config {
             invalid("commands.day", message)?;
         }
         let m = &self.commands;
-        let fields = self.role_provider(Role::Cleanup, "commands.provider", &m.provider, path)?;
+        let fields = self.role_provider(Role::Commands, "commands.provider", &m.provider, path)?;
         named("commands.model", &m.model)?;
+        // R-25: a model the catalogue lists as not calling tools cannot run commands. A model it
+        // does not list is the user's to test (Settings says so).
+        if let Some(model) = fields.models.iter().find(|x| x.id == m.model)
+            && !model.tools
+        {
+            invalid(
+                "commands.model",
+                format!(
+                    "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
+                    m.model
+                ),
+            )?;
+        }
         if !m.endpoint.is_empty() {
             scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;
         }
