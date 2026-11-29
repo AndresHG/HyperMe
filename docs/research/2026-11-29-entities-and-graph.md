@@ -4,7 +4,7 @@ Research of 29 November 2026 for issue [#349](https://github.com/AndresHG/HyperM
 Planning only: no code, nothing for 0.2 to 0.4 except the short list in section 8. It builds on
 [the notes, memory and tags research](2026-11-27-notes-memory-tags.md) and does not repeat it.
 
-The owner's ask: tasks are usually about a person or a company ("call my brother", "send the
+The owner's ask: tasks are usually about a person or a company ("call my sister", "send the
 offer to Acme"); one person has several names and roles; far ahead, a task shows who it is for,
 and clicking the person or company opens a card, like a phone contact with more on it (their
 tasks, facts, meetings). He wants to know what is out there, the state of the art, how it works as
@@ -31,11 +31,11 @@ lists what was not checked.
    guess a type the user invented.
 3. **The contexts decision (N-3) should change in one point.** Keep contexts and the two-level
    list on screen. Stop making the group the file's folder and identity: one person is often in
-   two groups (family and business partner), and groups change. Each file gets a stable id and a
+   two groups (a sister who is also the landlord), and groups change. Each file gets a stable id and a
    type; groups and the relation to the user become properties. Section 4 has the detail and
    question E-2 asks the owner.
 4. **Names resolve on the Mac, with no model call, and never on "sounds similar".** An exact
-   match on a name, nickname or relation word ("my brother") links and shows a chip; when several
+   match on a name, nickname or relation word ("my sister") links and shows a chip; when several
    fit and one is clearly the usual one, that one is linked and the chip makes a wrong pick one
    key away; a real tie asks with 1, 2, 3; no match stays plain text. Two people are never merged
    without the user's yes. The careful products never merge on a name alone (Mesh, folk; Zep
@@ -68,7 +68,7 @@ lists what was not checked.
 | Wispr Flow Notetaker | `@` picker: people in the meeting first, then contacts; hover shows a contact card (changelog, 9 October 2026) | From the calendar invite and read-only Google Contacts | — | — |
 | Limitless (bought by Meta, December 2025; being wound down) | "Saved voices", no people list | A voice is labelled by hand; then recognised | — | Its own help: labelling "is not perfect" |
 | Omi (MIT) | Short facts linked to their conversation; voice profiles | Facts extracted, selective; "an unconfirmed profile never receives a name or creates a person" (its ADR-0008, November 2026) | Manual assignment only | — |
-| Apple Siri | Related names on the user's own card ("X is my mom"); nickname and phonetic fields | By voice or by hand | The developer guidance in 5.2 | Forum reports of "call my brother" picking the wrong contact (search result only) |
+| Apple Siri | Related names on the user's own card ("X is my …"); nickname and phonetic fields | By voice or by hand | The developer guidance in 5.2 | Forum reports of a spoken relation picking the wrong contact (search result only) |
 | Zep / Graphiti (Apache-2.0) | Episodes, entity nodes, facts as edges with four timestamps (valid from and until, recorded, expired) | **Always a model**, no approval; several model calls per message | Embedding and text search find candidates, a model decides; deliberately under-merges because a wrong merge is hard to undo | An open issue reports 626 s to ingest one sentence on a slow endpoint; needs a graph database |
 | Mem0 (Apache-2.0) | Version 3 (April 2026): flat facts plus an entity list used for ranking; **graph memory removed** from the open-source version | A model, no approval | Co-occurrence only | Facts are only added, so stale ones pile up |
 | Letta (Apache-2.0) | **Markdown files in a git repository** as the default memory | The model writes prose | No entities | — |
@@ -84,10 +84,10 @@ Sources for the table are in section 12, by product.
   owner's picture. Balog and Kenter (2019) define it as knowledge about things "of personal,
   rather than general, importance", shaped like a spider's web: **every node connects to the
   user**. Entities are sparse (often only a type and a relation to the user are known), relations
-  can be short-lived, and linking is hard because mentions are not proper nouns ("my brother").
+  can be short-lived, and linking is hard because mentions are not proper nouns ("my sister").
   The 2024 survey (Skjæveland, Balog and others) says filling the graph automatically and linking
   personal mentions are **unsolved**, and that the owner must stay in the loop.
-- **No research system was found that resolves "my brother" against a stored graph.** The
+- **No research system was found that resolves "my sister" against a stored graph.** The
   closest work
   (Joko and Hasibi, 2022) finds mentions that start with "my" by rule and links them to something
   said earlier in the same conversation, at modest accuracy. So a table of relation words the user has
@@ -137,7 +137,7 @@ Sources for the table are in section 12, by product.
 
 | Option | For | Against |
 | --- | --- | --- |
-| No types: tagged notes only (Obsidian, Reflect) | Nothing to design | "Call my brother" needs to know a person from a project: only people have kin words, nicknames, an employer and a mail address |
+| No types: tagged notes only (Obsidian, Reflect) | Nothing to design | "Call my sister" needs to know a person from a project: only people have kin words, nicknames, an employer and a mail address |
 | Open, user-defined types (Tana, Capacities, Logseq DB) | Fits anything | Settings and learning cost; voice cannot guess a type the user invented; the Semantic Desktop evidence |
 | **A small fixed set (recommended)** | Predictable by voice; the card layout can be designed per type | A thing that fits no type needs a catch-all |
 
@@ -171,8 +171,8 @@ colleague and so on) as the checklist for HyperMe's own list of relation words.
 
 | Relation | Example | Where it lives |
 | --- | --- | --- |
-| Person to the user | brother, business partner | A list property on the person's file. Because the graph is a web around the user, only this direction is stored: no inverse labels, which is the part Monica could not get right |
-| Entity to entity | works at Acme as CFO; partner in Acme | A dated fact line in the body, which also keeps the history. The current employer may be repeated as a property with a quoted link, so Obsidian's Bases can show a People table; the spec picks one of the two as the truth |
+| Person to the user | sister, landlord | A list property on the person's file. Because the graph is a web around the user, only this direction is stored: no inverse labels, which is the part Monica could not get right |
+| Entity to entity | works at Acme as CFO; advises Acme | A dated fact line in the body, which also keeps the history. The current employer may be repeated as a property with a quoted link, so Obsidian's Bases can show a People table; the spec picks one of the two as the truth |
 | Entity to a task, fact or meeting | "send the offer to Acme" | Facts: the link in the fact's own line. Tasks and meetings live in SQLite, so a join table there, by the entity's id |
 
 ### 4.2 The file
@@ -183,9 +183,9 @@ A person's file, readable and editable in Obsidian. Names are invented.
 ---
 id: 7f3k2m9q
 type: person
-aliases: [Alex, Lex]
-relation: [brother, business partner]
-groups: [Family, Work]
+aliases: [Alex, Lexi]
+relation: [sister, landlord]
+groups: [Family, Home]
 organisation: "[[Acme]]"
 title: CFO
 email: alex@acme.example
@@ -203,7 +203,7 @@ email: alex@acme.example
   must do the same when it renames one.
 - `aliases` is Obsidian's own property, so its link picker and unlinked mentions work. It holds
   names and nicknames.
-- `relation` holds the relation to the user, one word or phrase each, and is what "my brother"
+- `relation` holds the relation to the user, one word or phrase each, and is what "my sister"
   looks up (section 5).
 - A fact line is the format already adopted (one fact, its date, links). An arrow with an end
   date closes a fact; a fact found wrong is struck, not deleted. That is the whole time model:
@@ -229,7 +229,7 @@ SQLite, small, no idle cost. The first three tables are rebuilt from the files a
   silently. PRD 7.5 says SQLite is "only a search index" over the memory files; that stays true
   for memory, and this table belongs to the task list.
 
-The few graph questions the card needs ("people at Acme", "everything for my brother") are one
+The few graph questions the card needs ("people at Acme", "everything for my sister") are one
 join; a walk of two steps is a recursive query.
 
 ### 4.4 Does this replace the two-level contexts?
@@ -240,8 +240,8 @@ No, it extends them, with one change. Said plainly:
   one file per context with facts and aliases, tasks and meetings carrying context ids, matching
   by name and alias with no model.
 - **Changes:** N-3 says "groups are folders" (`family/…`, `customers/…`). That makes the group
-  part of the identity and allows only one group per file. A brother who is also a business
-  partner needs two; a customer who becomes a partner would move folder and break links.
+  part of the identity and allows only one group per file. A sister who is also the landlord
+  needs two; a customer who becomes a supplier would move folder and break links.
   **Recommended:** folders by type (`people/`, `organisations/`, `contexts/`), which never
   changes; groups as a list property; identity from `id`. The screen still shows two levels, and
   one person may show under two groups.
@@ -269,8 +269,8 @@ does not: its hot path stays as it is. The work is a few lookups in memory, with
 
 1. **Fold** what was said the way the dictionary already does (lower case, accents removed).
 2. **Relation words.** "My X" or "mi X" looks X up among the relation words on the user's
-   people: "my brother", "mi hermano", "my accountant". HyperMe ships a short list of family and
-   work words written by us, each in English and Spanish (brother and hermano are one entry), so
+   people: "my sister", "mi hermana", "my accountant". HyperMe ships a short list of family and
+   work words written by us, each in English and Spanish (sister and hermana are one entry), so
    a relation saved in one language is found in the other. A word outside the list ("my
    landlord") is stored as said and matches only as said.
 3. **Names.** Exact match on a full name, a first name or an alias.
@@ -289,7 +289,7 @@ already have the pieces:
 | --- | --- |
 | One match | Linked at once. The chip on the done card is the notice; one key removes it |
 | Several, one clearly likelier (used far more, or named together with a company or meeting it belongs to) | The likelier one is linked, and the chip shows it so a wrong pick is one key away. Apple: pick the favourite and let the user confirm, and do not keep asking about the same thing. "Clearly" needs a rule in the spec; without one this row is a guess |
-| Several, none likelier | The card lists them with 1, 2, 3 (spec 27, R-24 already asks for this). The pick counts as a use, so with two brothers the one named more often becomes the usual one and the other is said by name |
+| Several, none likelier | The card lists them with 1, 2, 3 (spec 27, R-24 already asks for this). The pick counts as a use, so with two sisters the one named more often becomes the usual one and the other is said by name |
 | None | The words stay as plain text. Later, an unlinked name that keeps coming back becomes a proposal (section 6), never a silent new person |
 
 ### 5.3 The dictionary and people
@@ -311,7 +311,7 @@ compete for that room, and a name that is also a common word would be refused.
 
 | Way | How | Cost and risk | Recommendation |
 | --- | --- | --- | --- |
-| By voice or hand | "Hyper, Alex is my brother"; "remember that Alex works at Acme"; editing the file or the card | None. It is Siri's proven pattern | First, and always available |
+| By voice or hand | "Hyper, Alex is my sister"; "remember that Alex works at Acme"; editing the file or the card | None. It is Siri's proven pattern | First, and always available |
 | Proposed from use | A name in several tasks or facts with no entity; a relation word with no match ("my accountant": "Who is your accountant?"); two entries that look like one | No extra model call: counted locally. The risk is asking too often | Through the approval list already planned in PRD 7.5, never as a card that interrupts |
 | Calendar attendees | A meeting's attendees matched to people by mail address; an unknown attendee of a meeting the user transcribes or tags may be proposed | Uses the Google sign-in the user already gave. Attendees are not stored today (section 8) | Second, with meetings. Attio's "selective" rule: only people the user actually deals with |
 | Mail senders | A sender the user answers often | Same sign-in; mail content must not feed facts without approval | Proposals only, later |
@@ -320,7 +320,7 @@ compete for that room, and a name that is also a common word would be refused.
 | A model reading everything said | What Zep and Mem0 do | A model call per dictation, wrong links nobody sees, against "nothing learned silently" | No. Stays in "evaluate again" (N-5) |
 
 **Never without the user's yes:** creating a person or company; merging two; a relation to the
-user (family, partner); anything about health, money, beliefs or private life; any fact taken from
+user (family, a couple); anything about health, money, beliefs or private life; any fact taken from
 mail or meeting content; a voice profile of anyone. A merge must be undoable (4.5).
 
 **Other people's data.** The card holds facts about people who never agreed to it. It stays in the
@@ -352,7 +352,7 @@ How products do it today, from their own help pages:
 
 **For HyperMe, in order of cost:**
 
-1. **A chip on the task.** "Call my brother" shows a chip with his name on the done card and in
+1. **A chip on the task.** "Call my sister" shows a chip with her name on the done card and in
    Today. A click filters the list to that person; one key on the done card removes a wrong chip.
    By voice: "Hyper, what do I have for Acme?". This needs entities and resolution, no card.
 2. **The card, in a side panel of Home.** Name, relation and company on one line; open tasks;
@@ -382,6 +382,9 @@ Checked against master at `c8dddee`. Nothing here adds a feature.
 
 | 8 | **When a table first links tasks to anything by id, delete its rows with the task** (as `task_block` does) | A task id can be reused: the id is a plain SQLite key and ⌘Z deletes the row. A link left behind would attach to the next task that gets the id | `task_store.rs:31`, `task_store.rs:48` |
 
+Hooks 3 and 6 are filed for 0.3 as issue
+[#353](https://github.com/AndresHG/HyperMe/issues/353).
+
 Already fine, no action: Chat's `day_context` sends titles and times only, never attendees
 (`chat.rs:354`). One limit to know: History and Chat are pruned by age and size, so linking people
 to old items later can rely on task titles only, which is why hook 1 matters.
@@ -406,7 +409,7 @@ For the interview before the memory spec. Each has a recommendation.
 
 After 1.0, with the memory spec ([PRD](../PRD.md) Q-16). Each step is useful alone.
 
-1. Entity files, ids and types in the memory folder; the index; "Hyper, X is my brother" and
+1. Entity files, ids and types in the memory folder; the index; "Hyper, X is my sister" and
    "remember that X works at Acme"; the resolver and its outcomes.
 2. Links from tasks, the chip, the filter, "what do I have for X?"; names into the dictionary.
 3. The card and the People and Companies list; rename, alias, merge, unlink.
