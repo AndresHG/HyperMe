@@ -296,6 +296,9 @@ pub struct ValidCall<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     NoCall,
+    /// The call could not be read: the host refused it against the schema, or its arguments
+    /// were not JSON.
+    Malformed,
     /// One command is one tool call in 0.2 (R-12).
     SeveralCalls(usize),
     UnknownTool(String),
@@ -311,6 +314,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::NoCall => write!(f, "the model called no tool"),
+            Refusal::Malformed => write!(f, "the model's tool call could not be read"),
             Refusal::SeveralCalls(n) => write!(f, "the model called {n} tools; one is allowed"),
             Refusal::UnknownTool(name) => write!(f, "there is no tool {name:?}"),
             Refusal::NotOffered(name) => write!(f, "{name} was not offered for this command"),

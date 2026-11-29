@@ -17,6 +17,7 @@ use hyperme_core::traits::{
 };
 
 use crate::cleanup::ChatCleanup;
+use crate::commands::ChatModel;
 use crate::openai_rt::{OpenAiRealtime, OpenAiSession};
 use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
 
@@ -252,6 +253,72 @@ fn cleanup_for(
         Protocol::OpenaiChat => ChatCleanup::new(c, &key)
             .map(|p| AnyCleanup::Chat(p.with_edit_prompt(&config.edit.prompt))),
         other => Err(wrong_role(&c.provider, other, "cleanup")),
+    }
+}
+
+/// The models of a voice command (specs/27-voice-commands): stage 2 on the cleanup provider
+/// itself, sharing its warm host (C-8); stage 3 on the Commands role's provider, sharing that
+/// host too when it is the same provider and endpoint; and the cleanup fallback for stage 3
+/// (R-21), skipped when it cannot be built so it never blocks a command. `cleanup` is the live
+/// cleanup provider, the one warmed on key-down.
+#[derive(Debug)]
+pub struct CommandModels {
+    pub classifier: ChatModel,
+    pub fields: ChatModel,
+    pub fallback: Option<ChatModel>,
+}
+
+pub fn command_models(
+    config: &Config,
+    keys: &dyn SecretStore,
+    cleanup: &Cleanup,
+) -> Result<CommandModels, Error> {
+    let AnyCleanup::Chat(cleanup) = cleanup.main();
+    let m = &config.commands;
+    let host = cleanup.host();
+    let fields =
+        if m.provider == host.provider() && m.endpoint.trim_end_matches('/') == host.endpoint() {
+            ChatModel::on(host.clone(), &m.model, &m.reasoning_effort)
+        } else {
+            chat_model(
+                config,
+                &m.provider,
+                &m.endpoint,
+                &m.model,
+                &m.reasoning_effort,
+                keys,
+            )?
+        };
+    let fallback = config.cleanup_fallback().and_then(|f| {
+        chat_model(
+            config,
+            &f.provider,
+            &f.endpoint,
+            &f.model,
+            &f.reasoning_effort,
+            keys,
+        )
+        .ok()
+    });
+    Ok(CommandModels {
+        classifier: ChatModel::classifier_for(cleanup),
+        fields,
+        fallback,
+    })
+}
+
+fn chat_model(
+    config: &Config,
+    provider: &str,
+    endpoint: &str,
+    model: &str,
+    reasoning_effort: &str,
+    keys: &dyn SecretStore,
+) -> Result<ChatModel, Error> {
+    let key = key_for(config, provider, keys)?;
+    match protocol(config, provider)? {
+        Protocol::OpenaiChat => ChatModel::new(provider, endpoint, model, reasoning_effort, &key),
+        other => Err(wrong_role(provider, other, "commands")),
     }
 }
 

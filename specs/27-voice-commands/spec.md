@@ -131,6 +131,9 @@ EARS form. "The app" is HyperMe on macOS.
 - R-21. When the Commands model fails (network, key, server), the app shall show what failed with
   Retry and Paste as text, and fall back to the cleanup fallback provider if one is set (spec 96,
   R-24), inside the deadline.
+  *As built, 29 November 2026 (slice 4):* only stage 3 falls back; a classifier error shows the
+  failure at once. The fallback stands in for a failing provider, never for a bad answer: two
+  invalid answers from the Commands model are refused (R-23) without reaching the fallback.
 - R-22. When offline, a task command shall still save, with the spoken words as its title and a
   "check the date" mark, since the store is local.
 - R-23. When the model returns no tool, `just_dictation`, or a call that fails validation, the app
@@ -143,8 +146,10 @@ EARS form. "The app" is HyperMe on macOS.
 ### Settings
 
 - R-25. The AI models table (spec 96) shall gain a **Commands** row: any catalogue provider and model
-  that supports tool calls, defaulting to a small, fast model of the Luna or Haiku class (the name
-  lives in config) (C-3). Answers keep their own row (PRD 7.2). The catalogue marks which models can
+  that supports tool calls, defaulting to Groq `openai/gpt-oss-20b` (the name lives in config); Luna-
+  and Haiku-class models stay selectable (C-3, amended 29 November 2026). When the model returns an
+  invalid tool call (the host refuses it against the schema, its arguments are not JSON, or it fails
+  R-10), the app shall ask the model once more; that is a model call, never a write, so R-16 holds. Answers keep their own row (PRD 7.2). The catalogue marks which models can
   call tools. The classifier stage uses the cleanup row, whose connection is already warm, and adds
   no row (C-8).
 - R-26. Settings shall offer the optional command key (PRD Q-3), unset by default.
@@ -281,7 +286,7 @@ For the owner (interview of 28 November 2026):
 | --- | --- | --- | --- |
 | C-1 | A fixed set of commands or open-ended | Open phrasing over a fixed list of tools (built-in plus connectors), one tool call per command; chaining later | Decided 28 November 2026 (owner): A, on the project chat card, confirmed by approving this spec |
 | C-2 | How intent is classified | Keyword pre-filter, then one tool-calling request [rules only; a nano classifier then a second model] | Decided 28 November 2026 (owner): three stages. Keywords first; a tiny classifier only when they do not decide; a small model fills the fields |
-| C-3 | Which model runs commands | A new Commands row in AI models [one row shared with answers; reuse cleanup] | Owner, 28 November 2026: a small model of the Luna or Haiku class fills the fields; the Commands row (A) confirmed by approving this spec |
+| C-3 | Which model runs commands | A new Commands row in AI models [one row shared with answers; reuse cleanup] | Owner, 28 November 2026: a small model of the Luna or Haiku class fills the fields; the Commands row (A) confirmed by approving this spec. **Amended by the owner, 29 November 2026**, after the measurement in [`docs/results/2026-11-29-command-stages.md`](../../docs/results/2026-11-29-command-stages.md) (Luna missed AC-15 at 1134 ms median): Groq `openai/gpt-oss-20b` is the default (585 ms median), an invalid tool call is asked again once automatically, and Luna- and Haiku-class models stay selectable in Settings |
 | C-4 | What Hyper does when it isn't sure | Best guess on a card that waits for ↵, Paste as text [paste as dictation; words only] | Decided 28 November 2026 (owner): as recommended |
 | C-5 | Undo | ⌘Z for 5 s, plus Undo in the Commands page until the end of the day [5 s only] | Decided 28 November 2026 (owner): as recommended |
 | C-6 | Which commands ship in 0.2 | Tasks, task changes, what's on today, questions, voice edits, GitHub tickets | Decided 28 November 2026 (owner): tasks and task changes; questions and "what's on today" go to a Chat tab (#271); GitHub tickets, and Linear after research (#270); calendar events in 0.3 |

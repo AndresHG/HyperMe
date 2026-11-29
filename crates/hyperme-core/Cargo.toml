@@ -34,6 +34,7 @@ jsonschema = { version = "0.63", default-features = false }
 specta = ["dep:specta"]
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 # Tests run the state machine on a runtime with a paused, manually advanced clock.
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

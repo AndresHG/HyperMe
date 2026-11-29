@@ -255,6 +255,17 @@ pub struct Tasks {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Commands {
+    /// The Commands model (R-25, C-3): a provider in the catalogue that can clean (an
+    /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3.
+    pub provider: String,
+    pub model: String,
+    /// Base URL, from the catalogue unless the file sets one.
+    #[serde(default)]
+    pub endpoint: String,
+    /// Sent as `reasoning_effort`; `off` leaves the field out.
+    pub reasoning_effort: String,
+    /// From key release to the card (R-20). 500 to 20000.
+    pub deadline_ms: u64,
     /// Stage 1's keyword table (R-8), in English and Spanish.
     pub keywords: Vec<KeywordRow>,
     /// The day rows (R-8b; spec 271, R-6 and R-15). A file without them gets the defaults.
