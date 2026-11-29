@@ -444,3 +444,30 @@ fn a_question_dropped_mid_answer_is_in_chat_only() {
     assert_eq!(turns[0].question, "Tell me a story");
     assert!(turns[0].has_audio);
 }
+
+/// Spec 271, AC-10 (R-20; review of PR 348): with Keep chats off, threads asked on the Chat page
+/// go too: an earlier one when the next is asked, the open one when the page lets go of it.
+#[test]
+fn keep_chats_off_keeps_no_page_thread() {
+    let dir = temp_dir("keep-off-page");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let (first, t1) = store.ask(None, "Typed first?", None).unwrap();
+    store.answered(t1, "One.", None).unwrap();
+    let (second, t2) = store.ask(None, "Typed second?", None).unwrap();
+    store.answered(t2, "Two.", None).unwrap();
+    assert!(
+        store.turns(first).unwrap().is_empty(),
+        "the earlier thread went"
+    );
+    assert_eq!(
+        store.turns(second).unwrap().len(),
+        1,
+        "the open one stays while open"
+    );
+    store.card_closed(second).unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+}

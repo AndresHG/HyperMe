@@ -100,6 +100,29 @@ export const commands = {
 	chatDelete: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_delete", { thread }, options),
 	/**  **Clear chats**: every thread and its audio; dictations stay (R-19a). */
 	chatClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_clear", undefined, options),
+	chatInfo: (options?: InvokeOptions) => __TAURI_INVOKE<ChatInfo>("chat_info", undefined, options),
+	/**
+	 *  A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
+	 *  thread (R-10, R-11). The answer streams as `chat://progress`.
+	 */
+	chatAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_ask", { thread, text }, options),
+	/**
+	 *  Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
+	 *  earlier answer taken back.
+	 */
+	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
+	/**  Opens a link from an answer in the browser. */
+	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	/**
+	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
+	 *  of PR 348).
+	 */
+	chatCancel: (options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_cancel", undefined, options),
+	/**
+	 *  The page let go of a thread (another opened, or the page left): with Keep chats off, it
+	 *  goes, as an answer card's thread does (R-20; review of PR 348).
+	 */
+	chatClose: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_close", { thread }, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
 	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.
@@ -379,6 +402,7 @@ export const commands = {
 export const events = {
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
 	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
+	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
 	dictationPasted: makeEvent<DictationPasted, DictationPasted>("dictation-pasted"),
@@ -588,6 +612,18 @@ export type Card_Deserialize = PillCard_Deserialize;
 
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card_Serialize = PillCard_Serialize;
+
+/**  What the Chat page needs to know once (R-12, R-20). */
+export type ChatInfo = {
+	/**  Keep chats is on; off, the page says chats are not kept (R-20). */
+	keep_chats: boolean,
+	/**  The answers provider and model, for Switch model. */
+	provider: string,
+	model: string,
+};
+
+/**  An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far. */
+export type ChatProgress = [number, string];
 
 /**  One row of Chat's list. */
 export type ChatThread = {

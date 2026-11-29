@@ -97,6 +97,11 @@
     {#key `${route.id}/${route.block}/${generation}`}
       {#if route.id === 'history'}
         <History {info} {scroller} />
+      {:else if route.id === 'chat'}
+        <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
+        {#await import('./Chat.svelte') then { default: Chat }}
+          <Chat />
+        {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
         {#await import('./Insights.svelte') then { default: Insights }}
