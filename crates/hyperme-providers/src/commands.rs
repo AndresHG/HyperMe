@@ -7,45 +7,40 @@
 //! Groq's tool use docs and OpenAI's function calling docs on 29 November 2026.
 
 use std::fmt;
-use std::time::Duration;
 
 use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
 use hyperme_core::commands::tools::{Tool, ToolCall};
-use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_core::traits::Error;
 use reqwest::StatusCode;
-use reqwest::header::{AUTHORIZATION, HeaderValue};
 use serde_json::{Value, json};
 
-use crate::cleanup::{model_not_found, provider_error};
+use crate::chat::ChatHost;
+use crate::cleanup::ChatCleanup;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The role named in network errors.
+const ROLE: &str = "commands";
 
 /// One provider and model, for either stage.
 pub struct ChatModel {
-    http: reqwest::Client,
-    /// The provider name from the config, used in messages (R-21).
-    provider: String,
-    /// Base URL, without a trailing slash.
-    endpoint: String,
+    /// Shared with cleanup when on the same host, so its warm connection serves the command.
+    host: ChatHost,
     model: String,
     /// `None` leaves `reasoning_effort` out of the request.
     reasoning_effort: Option<String>,
-    /// Marked sensitive; `None` for a server that needs no key.
-    auth: Option<HeaderValue>,
 }
 
 impl fmt::Debug for ChatModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChatModel")
-            .field("endpoint", &self.endpoint)
+            .field("host", &self.host)
             .field("model", &self.model)
             .finish_non_exhaustive()
     }
 }
 
 impl ChatModel {
-    /// `key` comes from the keychain; empty for a server that needs none. `reasoning_effort`
-    /// `off` leaves the field out.
+    /// A model on its own host. `key` comes from the keychain; empty for a server that needs
+    /// none. `reasoning_effort` `off` leaves the field out.
     pub fn new(
         provider: &str,
         endpoint: &str,
@@ -53,41 +48,43 @@ impl ChatModel {
         reasoning_effort: &str,
         key: &str,
     ) -> Result<Self, Error> {
-        let auth = if key.is_empty() {
-            None
-        } else {
-            let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
-                provider_error(
-                    provider,
-                    ErrorKind::Auth,
-                    "the key has characters a header cannot carry. Check it in Settings",
-                )
-            })?;
-            auth.set_sensitive(true);
-            Some(auth)
-        };
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                provider_error(
-                    provider,
-                    ErrorKind::Other,
-                    format!("could not set up HTTP: {e}"),
-                )
-            })?;
-        Ok(ChatModel {
-            http,
-            provider: provider.to_owned(),
-            endpoint: endpoint.trim_end_matches('/').to_owned(),
+        Ok(Self::on(
+            ChatHost::new(provider, endpoint, key)?,
+            model,
+            reasoning_effort,
+        ))
+    }
+
+    /// A model on an existing host, sharing its connections.
+    pub fn on(host: ChatHost, model: &str, reasoning_effort: &str) -> Self {
+        ChatModel {
+            host,
             model: model.to_owned(),
             reasoning_effort: (reasoning_effort != "off").then(|| reasoning_effort.to_owned()),
-            auth,
-        })
+        }
+    }
+
+    /// The classifier (C-8): the cleanup provider's model on its own, warm host.
+    pub fn classifier_for(cleanup: &ChatCleanup) -> Self {
+        Self::on(
+            cleanup.host().clone(),
+            cleanup.model(),
+            cleanup.reasoning_effort(),
+        )
     }
 
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    pub fn host(&self) -> &ChatHost {
+        &self.host
+    }
+
+    /// Opens the connection ahead of time (R-34). Needed only when this host is not cleanup's,
+    /// which the cleanup warm-up on key-down already opens.
+    pub async fn warm(&self) -> Result<(), Error> {
+        self.host.warm(ROLE, &self.model).await
     }
 
     fn body(&self, system: &str, user: &str) -> Value {
@@ -104,66 +101,20 @@ impl ChatModel {
         body
     }
 
-    /// Posts `body`; the status and the text of the answer, or a failure that never shows the
-    /// key.
+    /// Posts `body`; the status and the text of the answer.
     async fn post(&self, body: &Value) -> Result<(StatusCode, String), Error> {
-        let mut request = self
-            .http
-            .post(format!("{}/chat/completions", self.endpoint))
-            .json(body);
-        if let Some(auth) = &self.auth {
-            request = request.header(AUTHORIZATION, auth.clone());
-        }
-        let response = request.send().await.map_err(|e| {
-            // reqwest's message names the URL, which holds no key.
-            provider_error(
-                &self.provider,
-                ErrorKind::Network,
-                format!("could not reach the commands host: {e}"),
-            )
-        })?;
+        let response = self.host.post_chat(ROLE, body).await?;
         let status = response.status();
-        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-            // The body of a 401 can echo part of the key, so it is not read.
-            return Err(provider_error(
-                &self.provider,
-                ErrorKind::Auth,
-                "the key was rejected. Check it in Settings",
-            ));
-        }
-        let text = response.text().await.map_err(|e| {
-            provider_error(
-                &self.provider,
-                ErrorKind::Network,
-                format!("the answer broke off: {e}"),
-            )
-        })?;
+        let text = response
+            .text()
+            .await
+            .map_err(|e| self.host.network(ROLE, &e))?;
         Ok((status, text))
     }
 
-    fn failure(&self, status: StatusCode, body: &str) -> Error {
-        if model_not_found(status, body) {
-            return provider_error(
-                &self.provider,
-                ErrorKind::Other,
-                format!(
-                    "the model {} was not found. Pick another in Settings",
-                    self.model
-                ),
-            );
-        }
-        let body: String = body.chars().take(300).collect();
-        provider_error(
-            &self.provider,
-            ErrorKind::Other,
-            format!("HTTP {status}: {}", body.trim()),
-        )
-    }
-
     fn unreadable(&self) -> Error {
-        provider_error(
-            &self.provider,
-            ErrorKind::Other,
+        self.host.error(
+            hyperme_core::traits::ErrorKind::Other,
             "the answer was not the JSON expected",
         )
     }
@@ -173,7 +124,7 @@ impl CommandModel for ChatModel {
     async fn classify(&self, system: &str, user: &str) -> Result<String, Error> {
         let (status, text) = self.post(&self.body(system, user)).await?;
         if !status.is_success() {
-            return Err(self.failure(status, &text));
+            return Err(self.host.failure(status, &text, &self.model));
         }
         let answer: Value = serde_json::from_str(&text).map_err(|_| self.unreadable())?;
         Ok(answer["choices"][0]["message"]["content"]
@@ -206,7 +157,7 @@ impl CommandModel for ChatModel {
             return Ok(ModelAnswer::Invalid);
         }
         if !status.is_success() {
-            return Err(self.failure(status, &text));
+            return Err(self.host.failure(status, &text, &self.model));
         }
         let answer: Value = serde_json::from_str(&text).map_err(|_| self.unreadable())?;
         let mut calls = Vec::new();

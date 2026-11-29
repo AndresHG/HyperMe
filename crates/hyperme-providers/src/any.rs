@@ -256,9 +256,11 @@ fn cleanup_for(
     }
 }
 
-/// The models of a voice command (specs/27-voice-commands): stage 2 on the cleanup role's
-/// provider (C-8), stage 3 on the Commands role's (C-3), and the cleanup fallback for stage 3
-/// (R-21), skipped when it cannot be built so it never blocks a command.
+/// The models of a voice command (specs/27-voice-commands): stage 2 on the cleanup provider
+/// itself, sharing its warm host (C-8); stage 3 on the Commands role's provider, sharing that
+/// host too when it is the same provider and endpoint; and the cleanup fallback for stage 3
+/// (R-21), skipped when it cannot be built so it never blocks a command. `cleanup` is the live
+/// cleanup provider, the one warmed on key-down.
 #[derive(Debug)]
 pub struct CommandModels {
     pub classifier: ChatModel,
@@ -266,9 +268,27 @@ pub struct CommandModels {
     pub fallback: Option<ChatModel>,
 }
 
-pub fn command_models(config: &Config, keys: &dyn SecretStore) -> Result<CommandModels, Error> {
-    let c = &config.cleanup;
+pub fn command_models(
+    config: &Config,
+    keys: &dyn SecretStore,
+    cleanup: &Cleanup,
+) -> Result<CommandModels, Error> {
+    let AnyCleanup::Chat(cleanup) = cleanup.main();
     let m = &config.commands;
+    let host = cleanup.host();
+    let fields =
+        if m.provider == host.provider() && m.endpoint.trim_end_matches('/') == host.endpoint() {
+            ChatModel::on(host.clone(), &m.model, &m.reasoning_effort)
+        } else {
+            chat_model(
+                config,
+                &m.provider,
+                &m.endpoint,
+                &m.model,
+                &m.reasoning_effort,
+                keys,
+            )?
+        };
     let fallback = config.cleanup_fallback().and_then(|f| {
         chat_model(
             config,
@@ -281,22 +301,8 @@ pub fn command_models(config: &Config, keys: &dyn SecretStore) -> Result<Command
         .ok()
     });
     Ok(CommandModels {
-        classifier: chat_model(
-            config,
-            &c.provider,
-            &c.endpoint,
-            &c.model,
-            &c.reasoning_effort,
-            keys,
-        )?,
-        fields: chat_model(
-            config,
-            &m.provider,
-            &m.endpoint,
-            &m.model,
-            &m.reasoning_effort,
-            keys,
-        )?,
+        classifier: ChatModel::classifier_for(cleanup),
+        fields,
         fallback,
     })
 }

@@ -287,18 +287,47 @@ async fn a_slow_server_takes_too_long() {
 }
 
 /// Config (R-25, owner 29 November 2026): the default Commands model is Groq's gpt-oss-20b,
-/// built from config with its key; the cleanup model is the classifier, and no fallback is
-/// built when none is set.
+/// built from config with its key; the classifier is the cleanup model on cleanup's own host,
+/// and the Commands model shares that host too, so both find the connection the cleanup warm-up
+/// opened (C-8, R-34). No fallback is built when none is set.
 #[test]
-fn the_default_models_come_from_config() {
+fn the_default_models_share_the_cleanup_host() {
     let config = Config::default();
     assert_eq!(config.commands.provider, "groq");
     assert_eq!(config.commands.model, "openai/gpt-oss-20b");
     assert_eq!(config.commands.deadline_ms, 4000);
     let keys = MemorySecretStore::default();
     keys.set("groq", KEY).unwrap();
-    let models = any::command_models(&config, &keys).unwrap();
+    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let any::AnyCleanup::Chat(chat) = cleanup.main();
     assert_eq!(models.fields.model(), "openai/gpt-oss-20b");
     assert_eq!(models.classifier.model(), config.cleanup.model);
+    assert!(
+        models
+            .classifier
+            .host()
+            .shares_connections_with(chat.host())
+    );
+    assert!(models.fields.host().shares_connections_with(chat.host()));
     assert!(models.fallback.is_none());
+}
+
+/// R-34: a Commands model on another provider gets its own host, which `warm` opens ahead.
+#[tokio::test]
+async fn another_provider_gets_its_own_host_and_warms_it() {
+    let (base, requests) = serve(models(), text("unused")).await;
+    let mut config = Config::default();
+    config.commands.provider = "openai".to_owned();
+    config.commands.endpoint = base;
+    config.commands.model = "gpt-6-luna".to_owned();
+    let keys = MemorySecretStore::default();
+    keys.set("groq", KEY).unwrap();
+    keys.set("openai", KEY).unwrap();
+    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    assert!(!models.fields.host().shares_connections_with(chat.host()));
+    models.fields.warm().await.unwrap();
+    assert!(requests.lock().unwrap()[0].starts_with("GET /v1/models"));
 }

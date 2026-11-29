@@ -131,6 +131,9 @@ EARS form. "The app" is HyperMe on macOS.
 - R-21. When the Commands model fails (network, key, server), the app shall show what failed with
   Retry and Paste as text, and fall back to the cleanup fallback provider if one is set (spec 96,
   R-24), inside the deadline.
+  *As built, 29 November 2026 (slice 4):* only stage 3 falls back; a classifier error shows the
+  failure at once. The fallback stands in for a failing provider, never for a bad answer: two
+  invalid answers from the Commands model are refused (R-23) without reaching the fallback.
 - R-22. When offline, a task command shall still save, with the spoken words as its title and a
   "check the date" mark, since the store is local.
 - R-23. When the model returns no tool, `just_dictation`, or a call that fails validation, the app

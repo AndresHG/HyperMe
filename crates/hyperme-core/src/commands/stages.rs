@@ -7,6 +7,13 @@
 //! never a write (owner, 29 November 2026). A provider failure goes to the fallback, if one is
 //! set (R-21). The whole of it runs inside the deadline (R-20).
 //!
+//! The fallback rules as built (R-21, spec 27 amended 29 November 2026):
+//! - Only stage 3 falls back. A classifier error is `Failed` at once: the classifier is the
+//!   cleanup model, and when cleanup is failing a second host is unlikely to make the deadline.
+//! - The fallback is for a failing provider, never for a bad answer. Two invalid answers from
+//!   the Commands model are refused (R-23) and never reach the fallback; an answer from the
+//!   fallback that is invalid is asked again of the fallback, once.
+//!
 //! The models sit behind [`CommandModel`]; the HTTP client lives in `hyperme-providers`.
 
 use std::future::Future;
@@ -270,7 +277,7 @@ fn defuse(text: &str) -> String {
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         let after: String = rest[at + 1..]
-            .trim_start_matches('/')
+            .trim_start_matches(|c: char| c == '/' || c.is_whitespace())
             .chars()
             .take(9)
             .flat_map(char::to_lowercase)

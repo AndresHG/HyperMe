@@ -18,8 +18,10 @@ use hyperme_core::config::{self, CleanupLevel};
 use hyperme_core::tone::AppStyle;
 use hyperme_core::traits::{CleanupProvider, Error, ErrorKind, TextEditor};
 use reqwest::StatusCode;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{AUTHORIZATION, HeaderValue};
 use serde_json::{Value, json};
+
+use crate::chat::ChatHost;
 
 /// The third prompt from flowbench: change as little as possible.
 const PROMPT_V3: &str = "You clean up dictated text in Spanish or English. Change as \
@@ -178,11 +180,9 @@ pub fn prompt_version(config: &config::Cleanup) -> &str {
 
 /// Any host with an OpenAI-compatible `/chat/completions` endpoint.
 pub struct ChatCleanup {
-    http: reqwest::Client,
-    /// The provider name from the config, used in messages (R-21).
-    provider: String,
-    /// Base URL, without a trailing slash.
-    endpoint: String,
+    /// The client, key and error handling, shared with the voice-command models on this host
+    /// (`crate::chat`).
+    host: ChatHost,
     model: String,
     /// `None` leaves `reasoning_effort` out of the request.
     reasoning_effort: Option<String>,
@@ -196,15 +196,12 @@ pub struct ChatCleanup {
     /// The `[edit] prompt` version (spec 151). An unknown one fails the edit, never the
     /// cleanup.
     edit_prompt: String,
-    /// The `Authorization` header, marked sensitive. `None` for a server that needs no key, such
-    /// as one on this Mac (R-14), so no header is sent at all.
-    auth: Option<HeaderValue>,
 }
 
 impl fmt::Debug for ChatCleanup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ChatCleanup")
-            .field("endpoint", &self.endpoint)
+            .field("endpoint", &self.host.endpoint())
             .field("model", &self.model)
             .finish_non_exhaustive()
     }
@@ -224,33 +221,8 @@ impl ChatCleanup {
                 ),
             )
         })?;
-        let auth = if key.is_empty() {
-            None
-        } else {
-            let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
-                provider_error(
-                    &provider,
-                    ErrorKind::Auth,
-                    "the key has characters a header cannot carry. Check it in Settings",
-                )
-            })?;
-            auth.set_sensitive(true);
-            Some(auth)
-        };
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                provider_error(
-                    &provider,
-                    ErrorKind::Other,
-                    format!("could not set up HTTP: {e}"),
-                )
-            })?;
         Ok(ChatCleanup {
-            http,
-            provider,
-            endpoint: config.endpoint.trim_end_matches('/').to_owned(),
+            host: ChatHost::new(&provider, &config.endpoint, key)?,
             model: config.model.clone(),
             reasoning_effort: (config.reasoning_effort != "off")
                 .then(|| config.reasoning_effort.clone()),
@@ -260,8 +232,21 @@ impl ChatCleanup {
             prompt,
             dictionary: std::sync::Mutex::default(),
             edit_prompt: EDIT_DEFAULT.to_owned(),
-            auth,
         })
+    }
+
+    /// The host, to share its connections (specs/27-voice-commands, C-8).
+    pub fn host(&self) -> &ChatHost {
+        &self.host
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// The `reasoning_effort` sent, or `off`.
+    pub fn reasoning_effort(&self) -> &str {
+        self.reasoning_effort.as_deref().unwrap_or("off")
     }
 
     /// Uses the `[edit] prompt` version for voice edits (spec 151).
@@ -324,17 +309,8 @@ impl ChatCleanup {
         body: Value,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        let response = self
-            .authorized(
-                self.http
-                    .post(format!("{}/chat/completions", self.endpoint)),
-            )
-            .header(CONTENT_TYPE, "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| self.network(&e))?;
-        let mut response = self.ensure_ok(response).await?;
+        let response = self.host.post_chat("cleanup", &body).await?;
+        let mut response = self.host.ensure_ok(response, &self.model).await?;
         let mut lines = SseLines::default();
         while let Some(bytes) = response.chunk().await.map_err(|e| self.network(&e))? {
             for data in lines.push(&bytes) {
@@ -354,51 +330,12 @@ impl ChatCleanup {
         Ok(())
     }
 
-    fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match &self.auth {
-            Some(auth) => request.header(AUTHORIZATION, auth.clone()),
-            None => request,
-        }
-    }
-
     fn error(&self, kind: ErrorKind, what: impl fmt::Display) -> Error {
-        provider_error(&self.provider, kind, what)
+        self.host.error(kind, what)
     }
 
     fn network(&self, error: &reqwest::Error) -> Error {
-        // reqwest's message names the URL, which holds no key.
-        self.error(
-            ErrorKind::Network,
-            format!("could not reach the cleanup host: {error}"),
-        )
-    }
-
-    /// Passes a successful response through; turns any other into an error that never shows
-    /// the key (R-21, AC-16).
-    async fn ensure_ok(&self, response: reqwest::Response) -> Result<reqwest::Response, Error> {
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-            // The body of a 401 can echo part of the key, so it is not shown.
-            return Err(self.error(
-                ErrorKind::Auth,
-                "the key was rejected. Check it in Settings",
-            ));
-        }
-        let body = response.text().await.unwrap_or_default();
-        if model_not_found(status, &body) {
-            return Err(self.error(
-                ErrorKind::Other,
-                format!(
-                    "the model {} was not found. Pick another in Settings",
-                    self.model
-                ),
-            ));
-        }
-        let body: String = body.chars().take(300).collect();
-        Err(self.error(ErrorKind::Other, format!("HTTP {status}: {}", body.trim())))
+        self.host.network("cleanup", error)
     }
 
     /// Settings' Test (R-13): asks the chosen model to clean a one-word transcript through the
@@ -561,15 +498,7 @@ impl CleanupProvider for ChatCleanup {
 
     /// R-2: opens the connection on key-down, so the cleanup call finds it ready.
     async fn warm(&self) -> Result<(), Error> {
-        let response = self
-            .authorized(self.http.get(format!("{}/models", self.endpoint)))
-            .send()
-            .await
-            .map_err(|e| self.network(&e))?;
-        let response = self.ensure_ok(response).await?;
-        // Read the body so the connection goes back to the pool, ready for the cleanup call.
-        response.bytes().await.map_err(|e| self.network(&e))?;
-        Ok(())
+        self.host.warm("cleanup", &self.model).await
     }
 
     async fn clean(
