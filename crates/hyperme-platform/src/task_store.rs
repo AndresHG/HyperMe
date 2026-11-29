@@ -435,6 +435,18 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    /// Tasks done from `from` on, and in all, from the day log (spec 235, R-6): Insights'
+    /// tasks done this week and all time.
+    pub fn done_totals(&self, from: Date) -> Result<(u64, u64), TaskError> {
+        let (since, all): (i64, i64) = sql(self.db().query_row(
+            "SELECT COALESCE(SUM(CASE WHEN day >= ?1 THEN done ELSE 0 END), 0),
+                    COALESCE(SUM(done), 0) FROM day_log",
+            [date_text(from)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ))?;
+        Ok((since.max(0) as u64, all.max(0) as u64))
+    }
+
     /// Records when `day`'s morning card showed (Unix ms); a later write that day keeps the
     /// first (R-15).
     pub fn mark_morning(&self, day: Date, at_ms: i64) -> Result<(), TaskError> {

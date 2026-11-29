@@ -24,6 +24,8 @@ mod geometry;
 #[cfg(any(target_os = "macos", test))]
 mod home;
 mod icon;
+#[cfg(target_os = "macos")]
+mod insights;
 #[cfg(any(target_os = "macos", test))]
 mod install;
 #[cfg(any(target_os = "macos", test))]

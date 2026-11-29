@@ -297,6 +297,90 @@ fn reset_stats_does_not_refill() {
     assert!(store.usage_days().unwrap().is_empty());
 }
 
+/// AC-6 (R-10): the week's time saved on Insights is the Home page's number for the same week.
+#[test]
+fn insights_time_saved_equals_the_home_page() {
+    let dir = temp_dir("home-equal");
+    let (mut store, clock) = open_store(&dir, settings(true, Retention::Days(30)));
+    for n in 0..4 {
+        clock.store(START_MS + n * HOUR_MS, Ordering::SeqCst);
+        dictate(&mut store, &"word ".repeat(120), 3000, "Mail");
+        store.record_dictation(&usage(120, Some("Mail"))).unwrap();
+    }
+    let now = clock.load(Ordering::SeqCst);
+    let home = store.stats(now, 60).unwrap();
+    let page = store.insights(0, now, (1, 4)).unwrap();
+    assert!(home.seconds_saved > 0);
+    assert_eq!(page.seconds_saved_week, home.seconds_saved);
+    assert_eq!(page.words_week, home.words_this_week);
+    assert_eq!(page.words_all, 480);
+    assert_eq!((page.tasks_week, page.tasks_all), (1, 4));
+    assert_eq!(page.top_apps, [("Mail".to_owned(), 480)]);
+    let today = page
+        .grid
+        .iter()
+        .find(|c| c.day == date(Month::January, 1))
+        .unwrap();
+    assert_eq!(today.top_app.as_deref(), Some("Mail"));
+}
+
+/// AC-9 (R-15, R-17): with three years of totals (1 100 days, a few apps each), `insights`
+/// returns in under 20 ms; a guard on CI's machine, measured live on the owner's Mac.
+#[test]
+fn insights_over_three_years_is_fast() {
+    let dir = temp_dir("three-years");
+    let (mut store, clock) = open_store(&dir, settings(true, Retention::Unlimited));
+    let apps = ["Mail", "Slack", "Notes", "Safari", "Terminal", "Xcode"];
+    for n in 0..1100i64 {
+        clock.store(START_MS + n * DAY_MS, Ordering::SeqCst);
+        for app in apps.iter().cycle().skip(n as usize % 6).take(3) {
+            store.record_dictation(&usage(40, Some(app))).unwrap();
+        }
+        store.record_command(CommandOutcome::Done).unwrap();
+    }
+    assert_eq!(store.usage_days().unwrap().len(), 1100);
+    // A large history beside the totals: 10 000 dictations, the last 2 000 this week, which
+    // `stats` scans for the week's words and time saved. Written straight into the index, as
+    // the history's own speed checks do, so the fixture costs milliseconds.
+    let end = clock.load(Ordering::SeqCst);
+    drop(store);
+    {
+        let db = rusqlite::Connection::open(dir.join("history.sqlite3")).unwrap();
+        db.execute_batch("BEGIN").unwrap();
+        for i in 0..10_000i64 {
+            let at = if i < 8_000 {
+                end - 1_000 * DAY_MS + i * HOUR_MS
+            } else {
+                end - 2 * DAY_MS + (i - 8_000) * 60_000
+            };
+            db.execute(
+                "INSERT INTO dictations (started_ms, finished_ms, app, language, text, state,
+                 audio_bytes) VALUES (?1, ?1, 'Mail', 'en', 'one two three four five', 'done', 0)",
+                rusqlite::params![at],
+            )
+            .unwrap();
+        }
+        db.execute_batch("COMMIT").unwrap();
+    }
+    let (store, _) = open_store(&dir, settings(true, Retention::Unlimited));
+    let now = end;
+    // The best of five, so one slow tick on a shared runner does not fail the guard.
+    let mut best = std::time::Duration::MAX;
+    let mut page = None;
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        page = Some(store.insights(0, now, (0, 0)).unwrap());
+        best = best.min(started.elapsed());
+    }
+    let page = page.unwrap();
+    assert_eq!(page.words_week, 2_000 * 5, "the week came from the history");
+    assert_eq!(page.words_all, 1100 * 120);
+    assert_eq!(page.streak.longest, 1100);
+    assert!(page.earlier);
+    eprintln!("insights over 1100 days and 10 000 dictations: {best:?}");
+    assert!(best.as_millis() < 20, "insights took {best:?}");
+}
+
 /// R-2 (amended): the write that holds the history store is one small transaction. Measured
 /// on a real file over 200 dictations; the guard is loose for CI's shared machines.
 #[test]
@@ -313,4 +397,59 @@ fn recording_a_dictation_is_a_short_write() {
     let (median, p99, max) = (times[100], times[198], times[199]);
     eprintln!("record_dictation: median {median:?}, p99 {p99:?}, max {max:?}");
     assert!(median.as_millis() < 20, "median {median:?}");
+}
+
+/// Madrid: one hour east of UTC in winter, two in summer; summer time ends on Sunday 25
+/// October 2026 at 01:00 UTC.
+struct Madrid;
+
+impl Zone for Madrid {
+    fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+        let change = UtcDateTime::from_unix_timestamp(1_792_890_000).unwrap();
+        UtcOffset::from_hms(if at < change { 2 } else { 1 }, 0, 0).unwrap()
+    }
+}
+
+/// AC-6 (R-8, R-10), review of PR 337: one week boundary for every number on the page, from the
+/// Mac's zone, even when summer time ends inside the week. Monday 19 October 2026 began at
+/// 22:00 UTC on the 18th (summer time); a dictation at 22:30 UTC that Sunday belongs to the
+/// week, in the history's words as in the daily totals.
+#[test]
+fn one_week_boundary_across_a_dst_change() {
+    let dir = temp_dir("dst-week");
+    let clock = Arc::new(AtomicI64::new(0));
+    let now = clock.clone();
+    let mut store =
+        SqliteHistory::open_with_clock(&dir, settings(true, Retention::Days(30)), move || {
+            now.load(Ordering::SeqCst)
+        })
+        .unwrap();
+    store.set_usage_zone(Box::new(Madrid));
+    // 18 October 2026 22:30 UTC: Monday 19 October 00:30 in Madrid.
+    let monday_early = 1_792_362_600_000;
+    // 18 October 2026 21:30 UTC: still Sunday 18 October in Madrid, the week before.
+    let sunday_late = monday_early - HOUR_MS;
+    for (at, words) in [(sunday_late, 7u64), (monday_early, 3)] {
+        clock.store(at, Ordering::SeqCst);
+        dictate(&mut store, &"word ".repeat(words as usize), 1000, "Mail");
+        store.record_dictation(&usage(words, Some("Mail"))).unwrap();
+        store.record_command(CommandOutcome::Done).unwrap();
+    }
+    // Sunday 25 October 2026 12:00 UTC, after the change: the week of the 19th.
+    let sunday = 1_792_929_600_000;
+    clock.store(sunday, Ordering::SeqCst);
+    let page = store.insights(0, sunday, (0, 0)).unwrap();
+    assert_eq!(
+        page.words_week, 3,
+        "Monday 00:30 counts, Sunday 23:30 does not"
+    );
+    assert_eq!(page.commands_week, [1, 0, 0, 0, 0, 0]);
+    let usage_week: u64 = store
+        .usage_days()
+        .unwrap()
+        .iter()
+        .filter(|d| d.day >= date(Month::October, 19))
+        .map(|d| d.words)
+        .sum();
+    assert_eq!(page.words_week, usage_week);
 }

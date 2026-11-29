@@ -64,6 +64,12 @@ fn tasks_on<R: tauri::Runtime>(
     Ok(tasks)
 }
 
+/// Tasks done from `from` on, and in all, from the day log, for Insights (spec 235, R-6);
+/// `None` while daily tasks are off.
+pub fn done_totals(app: &tauri::AppHandle, from: time::Date) -> Option<(u64, u64)> {
+    tasks_on(app).ok()?.store.done_totals(from).ok()
+}
+
 /// Whether daily tasks run in this app: the store opened and the 0.2 preview is on.
 pub fn daily_tasks_on<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     tasks_on(app).is_ok()
