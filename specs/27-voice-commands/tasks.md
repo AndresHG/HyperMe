@@ -17,6 +17,12 @@ milestone.
 | 9 | History and traces: the command fields in history, feeding the Commands page (#231), and the stage timings in the trace | AC-13 | S | 6 |
 | 10 | Quality and the live check: 40 command samples in `hyperme-quality`, 30 timed commands on the owner's Mac, idle memory and key-down before and after | AC-3, AC-14, AC-15, AC-16 | S | 6, 7 |
 
+Slice 9 notes (PR 358, 29 November 2026): `voice_commands::ended()` writes the command log row
+and the usage totals through the one call `SqliteHistory::log_command`. When it does, a ⌘Z on
+the card must call `command_undone` for that row (mark it Undone, drop its undo record), so the
+Commands page cannot undo the same command again; the card's ⌘Z and the page share
+`task_actions::undo`.
+
 Slices 1, 2 and 3 can run in parallel. Voice edits (spec 151) build on slice 2's router when both
 are in flight; until then spec 151 keeps its own prefix list. Linear tickets wait for the tracker
 research (#270).

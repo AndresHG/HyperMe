@@ -14,9 +14,11 @@
 //! limit (spec 271, R-19, R-19a).
 
 mod chats;
+mod commands;
 mod usage;
 
 pub use chats::{ChatSettings, Thread, ThreadId, Turn, TurnId, TurnState};
+pub use commands::{CommandGroup, CommandOutcome, CommandRow, NewCommand, UndoEnd, UndoTake};
 pub use hyperme_core::usage::UsageDay;
 pub use usage::DictationUsage;
 
@@ -175,6 +177,10 @@ pub struct SqliteHistory {
     zone: Box<dyn hyperme_core::schedule::Zone + Send>,
     /// Keep usage stats (spec 235, R-4).
     keep_usage: bool,
+    /// With history off, the commands' undo records (task titles, notes, values before), held
+    /// in memory only until midnight or until the app quits (spec 27 AC-13, review of PR 358):
+    /// command id → (record, Undo offered until, Unix ms).
+    held_undo: HashMap<i64, (String, i64)>,
 }
 
 impl fmt::Debug for SqliteHistory {
@@ -261,6 +267,11 @@ impl SqliteHistory {
             .map_err(|e| error(format!("creating {}: {e}", dir.display())))?;
         let db = Connection::open(dir.join("history.sqlite3"))
             .map_err(|e| error(format!("opening the index: {e}")))?;
+        // A deleted or cleared row is overwritten, not left in free pages: words removed by
+        // retention, Clear history or an expired undo record do not linger in the file (review
+        // of PR 358). The cost is a page write per deleted page; the audio is in files.
+        db.pragma_update(None, "secure_delete", "ON")
+            .map_err(|e| error(format!("opening the index: {e}")))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS dictations (
                 id INTEGER PRIMARY KEY,
@@ -281,6 +292,7 @@ impl SqliteHistory {
         .map_err(|e| error(format!("creating the index: {e}")))?;
         add_benchmark_columns(&db)?;
         chats::create(&db)?;
+        commands::create(&db)?;
         usage::create(&db)?;
         let mut store = SqliteHistory {
             dir: dir.to_owned(),
@@ -292,6 +304,7 @@ impl SqliteHistory {
             now: Box::new(now),
             zone: Box::new(usage::Utc),
             keep_usage: true,
+            held_undo: HashMap::new(),
         };
         store.recover()?;
         store.cleanup()?;
@@ -376,6 +389,7 @@ impl SqliteHistory {
     pub fn cleanup(&mut self) -> Result<(), Error> {
         let now = (self.now)();
         self.cleanup_chats(now)?;
+        self.cleanup_commands(now)?;
         if !self.settings.enabled {
             let expired = self.ids(
                 "SELECT id FROM dictations WHERE state = 'done'

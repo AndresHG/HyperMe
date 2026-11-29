@@ -444,7 +444,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 .await
                 .ok()
                 .and_then(|open| open.into_iter().find(|t| t.id == id))
-                .map(|task| task_actions::Written::of(&task))
+                .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
                 .into_iter()
                 .collect();
             Some((
@@ -533,6 +533,9 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 ),
                 Err(UndoError::EditedSince) => {
                     stays_done(app, &said, "Edited since: nothing was changed")
+                }
+                Err(UndoError::NothingLeft) => {
+                    stays_done(app, &said, "Nothing left to undo: nothing was changed")
                 }
                 Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string()),
             })

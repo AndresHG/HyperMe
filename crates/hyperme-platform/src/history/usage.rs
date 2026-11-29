@@ -11,15 +11,18 @@ use time::{Date, UtcDateTime, UtcOffset};
 use super::{HEADER_BYTES, SAMPLE_RATE, SqliteHistory, error};
 use hyperme_core::traits::Error;
 
+/// A command outcome's column in `usage_day`.
+fn command_column(outcome: CommandOutcome) -> String {
+    format!("commands_{}", outcome.as_str())
+}
+
 /// The commands' columns, in [`CommandOutcome::ALL`] order.
-const COMMAND_COLUMNS: [&str; 6] = [
-    "commands_done",
-    "commands_confirmed",
-    "commands_dropped",
-    "commands_undone",
-    "commands_failed",
-    "commands_took_too_long",
-];
+fn command_columns() -> Vec<String> {
+    CommandOutcome::ALL
+        .into_iter()
+        .map(command_column)
+        .collect()
+}
 
 /// What one finished dictation adds to its day (R-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +68,7 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         ) WITHOUT ROWID;",
-        COMMAND_COLUMNS.join(" INTEGER NOT NULL DEFAULT 0,\n            ")
+        command_columns().join(" INTEGER NOT NULL DEFAULT 0,\n            ")
     ))
     .map_err(|e| error(format!("creating the usage tables: {e}")))
 }
@@ -157,7 +160,38 @@ impl SqliteHistory {
 
     /// Adds a finished command to today's totals, by outcome (R-1).
     pub fn record_command(&mut self, outcome: CommandOutcome) -> Result<(), Error> {
-        self.add_to_today(COMMAND_COLUMNS[outcome.index()])
+        self.add_to_today(&command_column(outcome))
+    }
+
+    /// Moves one command from `from` to `to` on the local day of `ms` (a command undone after
+    /// it was counted). Nothing changes when that day has no totals (reset since).
+    pub(super) fn move_command_count(
+        &mut self,
+        ms: i64,
+        from: CommandOutcome,
+        to: CommandOutcome,
+    ) -> Result<(), Error> {
+        if !self.keep_usage {
+            return Ok(());
+        }
+        let day = day_key(local_date(self.zone.as_ref(), ms));
+        let (from, to) = (command_column(from), command_column(to));
+        Self::sql(self.db.execute(
+            &format!(
+                "UPDATE usage_day SET {from} = MAX({from} - 1, 0), {to} = {to} + 1
+                 WHERE day = ?1 AND {from} > 0"
+            ),
+            params![day],
+        ))?;
+        Ok(())
+    }
+
+    /// The next local midnight after `ms` in the history's zone, across a daylight-saving
+    /// change: a command's Undo lasts until then (spec 27, R-15a, C-5).
+    pub(super) fn next_local_midnight_ms(&self, ms: i64) -> i64 {
+        let zone = self.zone.as_ref();
+        let day = local_date(zone, ms);
+        local_midnight_ms(zone, day.next_day().unwrap_or(day))
     }
 
     /// Adds a question asked to today's totals (R-1). Called by Chat's store as each turn is
@@ -186,7 +220,7 @@ impl SqliteHistory {
         let mut query = Self::sql(self.db.prepare(&format!(
             "SELECT day, dictations, words, speaking_ms, replacements, cleanup_words, {},
              questions FROM usage_day ORDER BY day",
-            COMMAND_COLUMNS.join(", ")
+            command_columns().join(", ")
         )))?;
         let rows = Self::sql(query.query_map([], |r| {
             let n = |i: usize| r.get::<_, i64>(i).map(|v| v.max(0) as u64);
@@ -298,6 +332,7 @@ impl SqliteHistory {
             self.delete(id)?;
         }
         self.clear_chats()?;
+        self.clear_commands()?;
         self.reset_usage()
     }
 

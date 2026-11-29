@@ -17,8 +17,8 @@ use hyperme_core::schedule::Schedule;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore};
 use hyperme_core::sync::{Event, EventStore, MailMeta, MailStore};
 use hyperme_core::tasks::{
-    Due, Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
-    WeekdaySet,
+    Due, Finish, NewTask, RevertStep, Source, Status, Task, TaskError, TaskId, TaskStore,
+    TaskUpdate, WeekdaySet,
 };
 use hyperme_core::traits::{Error, ErrorKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -382,6 +382,70 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     Ok(id)
 }
 
+/// Changes a task's fields inside a transaction.
+fn update_in(tx: &Connection, id: TaskId, change: &TaskUpdate) -> Result<(), TaskError> {
+    exists(tx, id)?;
+    if let Some(title) = &change.title {
+        sql(tx.execute(
+            "UPDATE task SET title = ?2 WHERE id = ?1",
+            params![id, title],
+        ))?;
+    }
+    if let Some(notes) = &change.notes {
+        sql(tx.execute(
+            "UPDATE task SET notes = ?2 WHERE id = ?1",
+            params![id, notes],
+        ))?;
+    }
+    if let Some(day) = change.day {
+        sql(tx.execute(
+            "UPDATE task SET day = ?2 WHERE id = ?1",
+            params![id, day.map(date_text)],
+        ))?;
+    }
+    if let Some(due) = change.due {
+        sql(tx.execute(
+            "UPDATE task SET due_date = ?2, due_time = ?3 WHERE id = ?1",
+            params![
+                id,
+                due.map(|d| date_text(d.date)),
+                due.and_then(|d| d.time).map(time_text)
+            ],
+        ))?;
+    }
+    Ok(())
+}
+
+/// Deletes a task and its links inside a transaction.
+fn remove_in(tx: &Connection, id: TaskId) -> Result<(), TaskError> {
+    sql(tx.execute(
+        "DELETE FROM task_block WHERE blocked = ?1 OR blocker = ?1",
+        [id],
+    ))?;
+    if sql(tx.execute("DELETE FROM task WHERE id = ?1", [id]))? == 0 {
+        return Err(TaskError::NotFound(id));
+    }
+    Ok(())
+}
+
+/// One task, open or finished, with its blockers (oldest first).
+fn load(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
+    let raw: Option<RawTask> = sql(db
+        .query_row(
+            &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
+            [id],
+            RawTask::from_row,
+        )
+        .optional())?;
+    let Some(mut task) = raw.map(RawTask::into_task).transpose()? else {
+        return Ok(None);
+    };
+    let mut links =
+        sql(db.prepare("SELECT blocker FROM task_block WHERE blocked = ?1 ORDER BY blocker"))?;
+    task.blocked_by = sql(sql(links.query_map([id], |r| r.get(0)))?.collect())?;
+    Ok(Some(task))
+}
+
 impl SqliteTaskStore {
     /// Opens or creates the store at `path`, bringing its schema up to date. A file written by a
     /// newer HyperMe is refused rather than changed.
@@ -560,36 +624,52 @@ impl SqliteTaskStore {
     fn update_now(&self, id: TaskId, change: &TaskUpdate) -> Result<(), TaskError> {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
-        exists(&tx, id)?;
-        if let Some(title) = &change.title {
-            sql(tx.execute(
-                "UPDATE task SET title = ?2 WHERE id = ?1",
-                params![id, title],
-            ))?;
-        }
-        if let Some(notes) = &change.notes {
-            sql(tx.execute(
-                "UPDATE task SET notes = ?2 WHERE id = ?1",
-                params![id, notes],
-            ))?;
-        }
-        if let Some(day) = change.day {
-            sql(tx.execute(
-                "UPDATE task SET day = ?2 WHERE id = ?1",
-                params![id, day.map(date_text)],
-            ))?;
-        }
-        if let Some(due) = change.due {
-            sql(tx.execute(
-                "UPDATE task SET due_date = ?2, due_time = ?3 WHERE id = ?1",
-                params![
-                    id,
-                    due.map(|d| date_text(d.date)),
-                    due.and_then(|d| d.time).map(time_text)
-                ],
-            ))?;
-        }
+        update_in(&tx, id, change)?;
         sql(tx.commit())
+    }
+
+    /// [`TaskStore::revert`]: checks every step against the tasks as this transaction finds
+    /// them, then runs the steps that pass; any failure rolls all of it back.
+    fn revert_now(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
+        let mut db = self.db();
+        let tx = sql(db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate))?;
+        let mut run = Vec::new();
+        for step in steps {
+            let current = load(&tx, step.id())?;
+            if step.check(current.as_ref(), force)? {
+                run.push(step);
+            }
+        }
+        let ran = run.len();
+        for step in run {
+            match step {
+                RevertStep::Remove(g) => remove_in(&tx, g.id)?,
+                RevertStep::Restore {
+                    task,
+                    before,
+                    unblock,
+                } => {
+                    update_in(&tx, task.id, &before)?;
+                    if let Some(b) = unblock {
+                        sql(tx.execute(
+                            "DELETE FROM task_block WHERE blocked = ?1 AND blocker = ?2",
+                            params![task.id, b],
+                        ))?;
+                    }
+                }
+                RevertStep::Reopen { id, .. } => {
+                    if sql(tx.execute(
+                        "UPDATE task SET status = 'open', finished_at = NULL WHERE id = ?1",
+                        [id],
+                    ))? == 0
+                    {
+                        return Err(TaskError::NotFound(id));
+                    }
+                }
+            }
+        }
+        sql(tx.commit())?;
+        Ok(ran)
     }
 
     fn finish_now(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<(), TaskError> {
@@ -854,6 +934,10 @@ impl TaskStore for SqliteTaskStore {
 
     async fn unblock(&self, blocked: TaskId, blocker: TaskId) -> Result<(), TaskError> {
         self.unblock_now(blocked, blocker)
+    }
+
+    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
+        self.revert_now(steps, force)
     }
 
     async fn roll_over(&self, today: Date) -> Result<Vec<TaskId>, TaskError> {

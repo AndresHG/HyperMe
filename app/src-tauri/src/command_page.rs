@@ -1,0 +1,206 @@
+//! Home's Commands page (#231; docs/ux/commands-page.md): every command Hyper ran, what it
+//! understood and did, with Undo until midnight for local actions. Read and written only through
+//! these commands; behind the 0.2 preview switch.
+
+use hyperme_platform::history::{CommandGroup, CommandOutcome, CommandRow, UndoEnd};
+use serde::Serialize;
+use tauri::AppHandle;
+
+const MAX_LIMIT: usize = 200;
+
+/// One row of the page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "CommandRow")]
+pub struct RowView {
+    pub id: i64,
+    pub started_ms: i64,
+    /// The dictation it was spoken in, for its trace's stage bars.
+    pub history_id: Option<i64>,
+    /// What was said (history on only).
+    pub said: Option<String>,
+    pub tool: String,
+    /// "Task", "GitHub issue", "Edit".
+    pub label: String,
+    pub field: Option<String>,
+    /// `local`, `outside`, `read` or `edit`.
+    pub class: String,
+    /// `done`, `confirmed`, `dropped`, `undone`, `failed` or `took_too_long`; `unknown` for an
+    /// outcome a newer build wrote.
+    pub outcome: String,
+    pub link: Option<String>,
+    pub can_undo: bool,
+    /// The tool call's fields as JSON, for Hyper understood and Show details.
+    pub fields: Option<String>,
+    /// The steps in plain words.
+    pub steps: Vec<String>,
+}
+
+impl From<CommandRow> for RowView {
+    fn from(c: CommandRow) -> Self {
+        RowView {
+            id: c.id,
+            started_ms: c.started_ms,
+            history_id: c.history_id,
+            said: c.said,
+            tool: c.tool,
+            label: c.label,
+            field: c.field,
+            class: c.class,
+            outcome: c
+                .outcome
+                .map_or("unknown", CommandOutcome::as_str)
+                .to_owned(),
+            link: c.link,
+            can_undo: c.can_undo,
+            fields: c.fields,
+            steps: c
+                .steps
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// The page's filter by name: `all`, `done` or `needs_look`.
+fn group(name: &str) -> CommandGroup {
+    match name {
+        "done" => CommandGroup::Done,
+        "needs_look" => CommandGroup::NeedsLook,
+        _ => CommandGroup::All,
+    }
+}
+
+fn preview_on(app: &AppHandle) -> Result<(), String> {
+    if hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref()) {
+        Ok(())
+    } else {
+        Err("Commands is part of the 0.2 preview".to_owned())
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// A page of commands, newest first, older than `before` (`[started_ms, id]` of the last row).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn commands_page(
+    app: AppHandle,
+    before: Option<(i64, i64)>,
+    limit: usize,
+    filter: String,
+    query: String,
+) -> Result<Vec<RowView>, String> {
+    preview_on(&app)?;
+    let now = now_ms();
+    crate::runtime::with_history(&app, |h| {
+        h.commands(before, limit.min(MAX_LIMIT), group(&filter), &query, now)
+    })
+    .map(|rows| rows.into_iter().map(RowView::from).collect())
+}
+
+/// What Undo did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UndoOutcome {
+    Undone,
+    /// A task was changed since: the page asks "Edited since. Undo anyway?" (AC-5).
+    EditedSince,
+    /// "Undo anyway" found nothing it may change (every task gone, replaced or finished since):
+    /// nothing was changed and the row offers Undo no more.
+    NothingLeft,
+}
+
+/// Undo on a row (spec 27, R-15a, C-5): the command's undo record, until midnight; `anyway`
+/// after "Edited since. Undo anyway?".
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoOutcome, String> {
+    use hyperme_core::commands::task_actions::{self, Undo, UndoError};
+    preview_on(&app)?;
+    // Mark, then apply, then end: the record stays in the history until the end, so a quit
+    // between the two stores loses nothing, and the next Undo retries it.
+    let take = crate::runtime::with_history_mut(&app, |h| h.begin_command_undo(id, now_ms()))?
+        .ok_or("Undo is not available for this command any more")?;
+    let end = |app: &AppHandle, end: UndoEnd| {
+        crate::runtime::with_history_mut(app, |h| h.end_command_undo(id, end))
+    };
+    let Ok(undo) = serde_json::from_str::<Undo>(&take.record) else {
+        end(&app, UndoEnd::Kept)?;
+        return Err("The undo record is unreadable".into());
+    };
+    let Some(store) = crate::tasks::shared_store(&app) else {
+        end(&app, UndoEnd::Kept)?;
+        return Err("Daily tasks are off".into());
+    };
+    // A retry runs with force: the steps an earlier run already did are skipped.
+    let result = if anyway || take.retry {
+        task_actions::undo_anyway(undo, &*store).await
+    } else {
+        task_actions::undo(undo, &*store).await
+    };
+    let outcome = match result {
+        Ok(()) => UndoOutcome::Undone,
+        Err(UndoError::NothingLeft) if take.retry => UndoOutcome::Undone,
+        Err(UndoError::NothingLeft) => UndoOutcome::NothingLeft,
+        Err(UndoError::EditedSince) => UndoOutcome::EditedSince,
+        Err(UndoError::Store(e)) => {
+            end(&app, UndoEnd::Kept)?;
+            return Err(e.to_string());
+        }
+    };
+    end(
+        &app,
+        match outcome {
+            UndoOutcome::Undone => UndoEnd::Undone,
+            UndoOutcome::NothingLeft => UndoEnd::NothingLeft,
+            UndoOutcome::EditedSince => UndoEnd::Kept,
+        },
+    )?;
+    if outcome == UndoOutcome::Undone {
+        crate::home::refresh(&app, "home");
+    }
+    Ok(outcome)
+}
+
+/// Drops the commands' undo records at each local midnight (spec 27, R-15a), with history on
+/// or off. A light timer rather than a scheduler job: a new job kind would be stored in the
+/// task store's job table, which an older HyperMe refuses to read. It wakes at the next
+/// midnight or every 10 minutes, whichever is first, so a Mac that slept past midnight catches
+/// up within 10 minutes; each wake is one UPDATE that matches nothing on most days.
+pub fn start_undo_expiry(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let next = crate::runtime::with_history(&app, |h| Ok(h.next_undo_expiry_ms()))
+                .unwrap_or_else(|_| now_ms() + 600_000);
+            let wait = (next - now_ms()).clamp(1_000, 600_000);
+            tokio::time::sleep(std::time::Duration::from_millis(wait as u64)).await;
+            let _ = crate::runtime::with_history_mut(&app, |h| h.expire_command_undo());
+        }
+    });
+}
+
+/// Deletes a command's row.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn command_delete(app: AppHandle, id: i64) -> Result<(), String> {
+    preview_on(&app)?;
+    crate::runtime::with_history_mut(&app, |h| h.delete_command(id))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The page's filter names map to the groups (docs/ux/commands-page.md, AC-2).
+    #[test]
+    fn filter_names() {
+        use hyperme_platform::history::CommandGroup;
+        assert_eq!(super::group("done"), CommandGroup::Done);
+        assert_eq!(super::group("needs_look"), CommandGroup::NeedsLook);
+        assert_eq!(super::group("all"), CommandGroup::All);
+        assert_eq!(super::group("anything"), CommandGroup::All);
+    }
+}

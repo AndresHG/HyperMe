@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 # The task list's days, due dates and workdays (specs/92-daily-tasks, design.md).
 # parsing and formatting: event times from connectors are RFC 3339 (sync.rs).
-time = { workspace = true, features = ["parsing", "formatting"] }
+time = { workspace = true, features = ["parsing", "formatting", "serde"] }
 # The connectors' tool answers are JSON (sync.rs). Already in the workspace.
 serde_json.workspace = true
 serde.workspace = true

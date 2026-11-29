@@ -51,6 +51,25 @@ impl CommandOutcome {
         }
     }
 
+    /// The outcome's stored name: in the command log, the usage columns (`commands_<name>`) and
+    /// the page's data. The one list of names.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommandOutcome::Done => "done",
+            CommandOutcome::Confirmed => "confirmed",
+            CommandOutcome::Dropped => "dropped",
+            CommandOutcome::Undone => "undone",
+            CommandOutcome::Failed => "failed",
+            CommandOutcome::TookTooLong => "took_too_long",
+        }
+    }
+
+    /// The outcome a stored name gives; `None` for a name this build does not know (a newer
+    /// build wrote it), which the page shows as unknown under Needs a look.
+    pub fn parse(name: &str) -> Option<CommandOutcome> {
+        CommandOutcome::ALL.into_iter().find(|o| o.as_str() == name)
+    }
+
     /// The outcome's place in [`ALL`](Self::ALL).
     pub fn index(self) -> usize {
         self as usize

@@ -185,6 +185,33 @@ EARS form. "The app" is HyperMe on macOS.
   271, R-19 to R-21), so Clear history, Clear chats and Keep chats each act on one store. The
   outcome "took too long" is the deadline of R-20, kept apart from "failed" so the Commands page
   and Insights show the same six outcomes.
+  *Amended 29 November 2026 (Commands page, #231):* where a command's record lives. Each command
+  is one row of a `command_log` table in the history database (`history.sqlite3`), added by an
+  additive migration (a new table, no change to existing ones). The row keeps when, what was said
+  (the name stripped), the tool and its plain label, the main field, the fields as JSON, the steps
+  in plain words, the class, the outcome, the result link and, for a local action, the undo
+  record until the next local midnight. Its `history_id` points at the dictation the command was
+  spoken in, whose history row keeps the audio and transcript as for any dictation; the trace's
+  stage bars come through it. A voice edit (spec 151) stays a dictation row with `kind = 'edit'`
+  and its `instruction`; it also gets a `command_log` row of class `edit` that points at that
+  dictation, with the instruction as its field and no undo record (⌘Z in the app undoes it).
+  One call at a command's end writes the row and adds the outcome to Insights' daily totals
+  (spec 235, R-1), so the two never disagree; an Undo from the page moves that day's count to
+  Undone. The undo record carries the state the action wrote, so "Edited since" compares against
+  what is stored, after a restart too. An Undo marks the row, runs, then clears the record, so
+  a quit between the two databases loses nothing and the next Undo retries it; a second Undo
+  while one runs finds nothing; "Undo anyway" that finds nothing it may change says "Nothing
+  left to undo" and moves no count. The undo runs in one task-store
+  transaction, so a failure part way changes nothing, and it never touches a task that reused the
+  id (each record keeps the task's creation time) or one finished since. Rows follow history's
+  retention days (30 days with history off). They are exempt from the size limit: that limit
+  counts the audio on disk (dictations and spoken questions), a row holds a few hundred bytes of
+  text and no audio, and retention bounds them; the limit trims the dictations they point at.
+  **Clear history** deletes every row, and the history database overwrites what it deletes
+  (`secure_delete`). An undo record is dropped at local midnight, in every mode. With history
+  off, AC-13 holds: nothing of the words is written. A row keeps only the numbers and the tool's
+  label, and the undo record (it holds task titles) stays in memory only, so the page's Undo
+  works until midnight or until HyperMe quits, whichever comes first, and the page says so.
 - R-29. The trace (spec 182) shall record for each command: router time, pre-filter result, tools
   offered, time to first token, time to the tool call, release to card, and the outcome.
 - R-30. A command shall send to the Commands model only the transcript, the narrowed tool list, the

@@ -4,8 +4,8 @@
 use std::sync::Mutex;
 
 use hyperme_core::tasks::{
-    Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate, cycle,
-    roll_over,
+    Finish, NewTask, RevertStep, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
+    cycle, roll_over,
 };
 use time::Date;
 
@@ -185,6 +185,61 @@ impl TaskStore for MemoryTaskStore {
         self.with(|tasks| {
             find(tasks, blocked)?.blocked_by.retain(|b| *b != blocker);
             Ok(())
+        })
+    }
+
+    async fn revert(&self, steps: Vec<RevertStep>, force: bool) -> Result<usize, TaskError> {
+        self.with(|tasks| {
+            let mut run = Vec::new();
+            for step in steps {
+                let current = tasks.iter().find(|t| t.id == step.id());
+                if step.check(current, force)? {
+                    run.push(step);
+                }
+            }
+            // On a copy, so a failing step leaves the tasks as they were.
+            let ran = run.len();
+            let mut copy = tasks.clone();
+            for step in run {
+                match step {
+                    RevertStep::Remove(g) => {
+                        find(&mut copy, g.id)?;
+                        copy.retain(|t| t.id != g.id);
+                        for t in copy.iter_mut() {
+                            t.blocked_by.retain(|b| *b != g.id);
+                        }
+                    }
+                    RevertStep::Restore {
+                        task,
+                        before,
+                        unblock,
+                    } => {
+                        let t = find(&mut copy, task.id)?;
+                        if let Some(title) = before.title {
+                            t.title = title;
+                        }
+                        if let Some(notes) = before.notes {
+                            t.notes = notes;
+                        }
+                        if let Some(day) = before.day {
+                            t.day = day;
+                        }
+                        if let Some(due) = before.due {
+                            t.due = due;
+                        }
+                        if let Some(b) = unblock {
+                            t.blocked_by.retain(|x| *x != b);
+                        }
+                    }
+                    RevertStep::Reopen { id, .. } => {
+                        let t = find(&mut copy, id)?;
+                        t.status = Status::Open;
+                        t.finished_at = None;
+                    }
+                }
+            }
+            *tasks = copy;
+            Ok(ran)
         })
     }
 
