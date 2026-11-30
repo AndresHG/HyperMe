@@ -24,11 +24,14 @@ Labels:
    and the transcript took 561 ms at the median and 927 ms at the 90th percentile [M].
    Speechmatics streaming takes about 110 ms. OpenAI's streaming model, `gpt-live-transcribe`, is
    fast but much less accurate: 17.7% WER [M].
-3. **The test to run next:** send `gpt-transcribe` audio *while the key is held*, over OpenAI's
-   realtime transcription session, and ask for the text at key release (a "committed turn").
-   OpenAI documents this mode for `gpt-transcribe` [V], but we have not timed it. If the text
-   arrives within about 300 ms, `gpt-transcribe` should become the default. If it doesn't, the
-   options are in "What to do".
+3. **Streaming does not make it faster (measured 30 November).** We sent `gpt-transcribe` audio
+   *while the key was held*, over OpenAI's realtime session, and committed the turn at key
+   release. Its final text then came **752 ms** after release at the median and 1,121 ms at the
+   90th percentile [M]. That is slower than uploading, and about 7 times slower than Speechmatics.
+   Its accuracy lead on the same run: 8.0% WER against 9.8%, and in Spanish only 10.0% against
+   11.1% (see "Rerun of 30 November"). So `gpt-transcribe` cannot replace Speechmatics for
+   push-to-talk. It is still worth considering for long dictations, where accuracy matters more
+   than a second of waiting.
 4. **Cost is not the deciding factor.** At the owner's measured use (about 9 minutes of dictation a
    day), every serious provider costs **under $2 a month**. At a heavy hour a day, every one except
    `gpt-live-transcribe` stays under $12, and most under $8. `gpt-transcribe` costs $0.0045 a minute,
@@ -85,6 +88,34 @@ Limits of this test:
 - **Language detection.** HyperMe's history has four 2-second dictations detected as Galician,
   Turkish, German and Hungarian [M]. OpenAI takes a `languages` list (Spanish and English only),
   which would rule that out [V].
+
+### Rerun of 30 November [M]
+
+Wired network, the same Mac. Speech was `gpt-transcribe` on both pipelines. The cleanup was Groq
+`gpt-oss-20b`, effort low, with prompt `v3`. The set was the 50 clips plus the owner's 4
+"Correct for ground truth" clips from History (3 to 34 s).
+
+Speed, from key release, median / 90th percentile, all 54 clips:
+
+| Mode | Final transcript | Cleaned text |
+| --- | --- | --- |
+| Upload after release | 572 / 895 ms | 946 / 1333 ms |
+| Streamed while speaking, committed at release | 752 / 1121 ms | 1101 / 1579 ms |
+
+Accuracy, WER, the 50 clips:
+
+| Mode | es | en | All | Exact |
+| --- | --- | --- | --- | --- |
+| Upload | 9.0% | 5.3% | 7.2% | 11/50 |
+| Streamed | 10.0% | 5.9% | 8.0% | 11/50 |
+| Speechmatics `melia-1` (run 12, for comparison) | 11.1% | 8.5% | 9.8% | 5/50 |
+
+The upload score is close to 25 November's 6.6%, so the result is stable.
+
+On the 4 ground-truth clips, Speechmatics scores better: 8.3% against 13.4%. That comparison is
+biased, though. In History the owner corrects the app's own Speechmatics text, so those gold texts
+start from Speechmatics' wording. A fair long-clip test needs gold texts written without either
+provider's transcript in front of the owner, or many more clips.
 
 ## The field, 30 November 2026
 
@@ -171,13 +202,12 @@ Steps 1 to 3 are cheap and settle the question. Step 4 depends on their results.
 1. **Replay the `v3` cleanup on run 13's `gpt-transcribe` transcripts.** This needs no new speech
    calls and costs only Groq cleanup. It tells whether `gpt-transcribe` plus `v3` beats the current
    7.6 edits per 100 characters.
-2. **Time `gpt-transcribe` as a committed turn over the realtime session.** Stream audio while the
-   key is held and commit at release. Run it on the same 50 clips, plus 5 to 10 new clips of 1 to
-   3 minutes, because long dictation is what the owner cares about. Speech for the full set costs
-   about $0.30.
-3. **In the same run, measure ElevenLabs `scribe_v3_live` and Soniox `stt-rt-v6`.** Both stream,
-   both claim under 300 ms, both take custom words, and both cost less than Speechmatics. Gemini
-   3.5 Transcribe Live is free to try and could be added.
+2. **Done on 30 November:** `gpt-transcribe` as a committed turn is too slow (752 ms median); see
+   above.
+3. **Measure Soniox `stt-rt-v6` and Gemini 3.5 Transcribe Live on the same 54 clips.** flowbench
+   now has both (`--stt-provider soniox`, `--stt-provider gemini`), and they wait only for keys.
+   ElevenLabs is left out by the owner's choice (30 November). Add 1 to 3 minute clips once the
+   owner has corrected some in History.
 4. **Choose by one rule:** the most accurate provider whose 90th percentile from key release to text
    stays under the budget.
    - If `gpt-transcribe` committed turns pass, it becomes the default.
