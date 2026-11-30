@@ -795,7 +795,9 @@ test('insights-reset', async ({ page }) => {
 });
 
 // #369: the Dictionary page shows one row per word, its misspellings beside it. Saves echo what
-// the page sends, so each check reads the entries `dictionary_save` got.
+// the page sends, so each check reads the entries `dictionary_save` got. `window.__dictStore`
+// changes the stored list behind the page's back (a word learned, or fixed from History), and
+// `slowSave` makes each save take a while, to race two changes.
 async function openDictionary(page, view = {}, overrides = {}) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
@@ -807,9 +809,14 @@ async function openDictionary(page, view = {}, overrides = {}) {
       suggestions: [], learned: [], learning: true, error: null, path: '~/dictionary.toml',
     };
     let current = { ...base, ...view };
+    window.__dictStore = (entries) => (current = { ...current, entries });
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
     window.__mockOverrides = {
       dictionary_view: () => current,
-      dictionary_save: ({ entries }) => (current = { ...current, entries }),
+      dictionary_save: async ({ entries }) => {
+        if (overrides.slowSave) await wait(300);
+        return (current = { ...current, entries });
+      },
       dictionary_is_common: ({ word }) => (overrides.common ?? []).includes(word),
       dictionary_export: '',
     };
@@ -846,7 +853,7 @@ test('dictionary-groups-by-key', async ({ page }) => {
 test('dictionary-more', async ({ page }) => {
   await open(page, 'home.html#dictionary');
   const row = dictRow(page, 'Zentrix');
-  const more = row.getByRole('button', { name: /^Show all 10 misspellings/ });
+  const more = row.getByRole('button', { name: /^\+\d+ more misspellings of Zentrix$/ });
   await expect(more).toBeVisible();
   const n = Number((await more.textContent()).trim().slice(1));
   expect(n).toBeGreaterThan(0);
@@ -856,17 +863,20 @@ test('dictionary-more', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toBeVisible();
   await expect(row.locator('.dict-item:visible')).toHaveCount(10);
-  // Tab walks every misspelling, then Show fewer (Option-Tab: WebKit on a Mac tabs to buttons with
+  // Tab walks every misspelling, then Less (Option-Tab: WebKit on a Mac tabs to buttons with
   // it, or with Tab once Full Keyboard Access is on).
   await row.getByRole('button', { name: 'zen trix', exact: true }).focus();
   for (let i = 1; i < 10; i++) await page.keyboard.press('Alt+Tab');
   await expect(row.getByRole('button', { name: 'centrix', exact: true })).toBeFocused();
   await page.keyboard.press('Alt+Tab');
-  await expect(row.getByRole('button', { name: /^Show fewer/ })).toBeFocused();
+  await expect(row.getByRole('button', { name: 'Less for Zentrix' })).toBeFocused();
   // A misspelling's actions open from the keyboard too.
   await row.getByRole('button', { name: 'centrix', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'centrix', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  // WCAG 2.5.3: the names hold the visible text.
+  await expect(row.getByRole('button', { name: 'Less for Zentrix' })).toHaveText('Less');
   expect(await layoutProblems(page)).toEqual([]);
 });
 
@@ -979,4 +989,112 @@ test('dictionary-suggestions-export', async ({ page }) => {
   const calls = await page.evaluate(() => window.__mockInvokes.map((c) => c.cmd));
   expect(calls).toContain('dictionary_suggestion');
   expect(calls).toContain('dictionary_export');
+});
+
+// Review of #371: the Suggested block's Add and Not now show without hovering (Playwright counts
+// opacity 0 as visible, so the check reads it).
+test('dictionary-suggestion-buttons-show', async ({ page }) => {
+  await openDictionary(page, { suggestions: [{ written: 'Quorbit', heard: 'cuore bit', seen: 2, app: 'Notes' }] });
+  for (const name of ['Add', 'Not now']) {
+    const button = page.locator('.dict-suggestion').getByRole('button', { name, exact: true });
+    expect(await button.evaluate((b) => Number(getComputedStyle(b.parentElement).opacity))).toBe(1);
+  }
+});
+
+// Review of #371: a word learned, or fixed from History, while the page is open is not saved away
+// by the page's next change.
+test('dictionary-keeps-words-added-elsewhere', async ({ page }) => {
+  await openDictionary(page);
+  await page.evaluate(() => window.__dictStore([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+});
+
+// Review of #371: two quick changes both land; the second starts from the first one's result.
+test('dictionary-quick-changes', async ({ page }) => {
+  await openDictionary(page, {}, { slowSave: true });
+  await dictRow(page, 'Ruiz').getByRole('button', { name: 'Remove Ruiz' }).click({ force: true });
+  await dictRow(page, 'Quorbit').getByRole('button', { name: 'Remove Quorbit' }).click({ force: true });
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').length)).toBe(2);
+  await expect.poll(() => saved(page)).toEqual([{ written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] }]);
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Zentrix']);
+});
+
+// Review of #371: a word's only misspelling given a new word renames the word; a new spelling of
+// the same word (case or accents) renames it too.
+test('dictionary-edit-renames-word', async ({ page }) => {
+  await openDictionary(page);
+  await pick(page, 'Quorbit', 'corbit', 'Edit');
+  await page.getByLabel('Correct spelling', { exact: true }).fill('Korbit');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Korbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+  await pick(page, 'Zentrix', 'sun trix', 'Edit');
+  await page.getByLabel('Correct spelling', { exact: true }).fill('ZenTrix');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved(page).then((e) => e?.[0])).toEqual({ written: 'ZenTrix', heard: ['zen trix', 'sun trix', 'sentrix'] });
+});
+
+// Review of #371: a misspelling moved to another word leaves this one and joins that one.
+test('dictionary-move-misspelling', async ({ page }) => {
+  await openDictionary(page);
+  await pick(page, 'Zentrix', 'sentrix', 'Edit');
+  await page.getByLabel('Correct spelling', { exact: true }).fill('quorbit');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix'] },
+    { written: 'Quorbit', heard: ['corbit', 'sentrix'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+});
+
+// Review of #371: acting on a searched list changes the word shown, not the one in its place
+// before the search.
+test('dictionary-act-on-search', async ({ page }) => {
+  await openDictionary(page);
+  await page.getByLabel('Search your words').fill('corb');
+  await pick(page, 'Quorbit', 'corbit', 'Remove');
+  await expect.poll(() => saved(page).then((e) => e?.[1])).toEqual({ written: 'Quorbit', heard: [] });
+  await page.getByLabel('Search your words').fill('ruiz');
+  await dictRow(page, 'Ruiz').getByRole('button', { name: 'Edit Ruiz' }).click({ force: true });
+  await page.getByLabel('Word', { exact: true }).fill('Ruíz');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: [] },
+    { written: 'Ruíz', heard: [] },
+  ]);
+});
+
+// Review of #371 (R-18, R-19): a learned word with no misspellings shows Undo, which removes it.
+test('dictionary-undo-learned-word', async ({ page }) => {
+  await openDictionary(page, { learned: [{ written: 'Ruiz', heard: '' }] });
+  await expect(dictRow(page, 'Ruiz').locator('.dict-learned')).toHaveText('learned');
+  await expect(dictRow(page, 'Ruiz').getByRole('button', { name: 'Remove Ruiz' })).toHaveCount(0);
+  await dictRow(page, 'Ruiz').getByRole('button', { name: 'Undo Ruiz' }).click({ force: true });
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+  ]);
+});
+
+// Review of #371: two words with the same misspelling: removing it from one leaves the other's.
+test('dictionary-shared-misspelling', async ({ page }) => {
+  await openDictionary(page, { entries: [{ written: 'Zentrix', heard: ['zen trix', 'corbit'] }, { written: 'Quorbit', heard: ['corbit'] }] });
+  await pick(page, 'Zentrix', 'corbit', 'Remove');
+  await expect.poll(() => saved(page)).toEqual([{ written: 'Zentrix', heard: ['zen trix'] }, { written: 'Quorbit', heard: ['corbit'] }]);
+  await expect(misspelling(page, 'Quorbit', 'corbit')).toBeVisible();
 });

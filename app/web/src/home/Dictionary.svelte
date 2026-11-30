@@ -45,11 +45,9 @@
   const isLearned = (word: string, heard: string) =>
     learned.some((l) => key(l.written) === key(word) && key(l.heard) === key(heard));
   const q = $derived(key(search || typed));
-  const shown = $derived(rows.map((r, i) => ({ r, i })).filter(({ r }) => !q || key(r.written + ' ' + r.heard.join(' ')).includes(q)));
-  const menuRow = $derived(menuFor ? rows[menuFor.word] : undefined);
-  const menuHeard = $derived(menuFor && menuRow?.heard[menuFor.heard]);
+  const shown = $derived(rows.filter((r) => !q || key(r.written + ' ' + r.heard.join(' ')).includes(q)));
   const menuItems = $derived<MenuItem[]>(
-    menuRow && menuHeard && isLearned(menuRow.written, menuHeard)
+    menuFor?.heard && isLearned(menuFor.word, menuFor.heard)
       ? [{ id: 'edit', label: 'Edit' }, { id: 'undo', label: 'Undo' }]
       : [{ id: 'edit', label: 'Edit' }, { id: 'remove', label: 'Remove', danger: true }],
   );
@@ -88,11 +86,10 @@
   function open(t: Target | null) {
     editing = t;
     confirmedCommon = '';
-    const row = t ? rows[t.word] : undefined;
-    const heard = (t && row?.heard[t.heard]) || '';
+    const heard = t?.heard ?? '';
     misspelling = !!heard;
     wrong = heard;
-    right = row?.written ?? '';
+    right = t?.word ?? '';
     hint = '';
     typed = '';
     submitLabel = t ? 'Save' : 'Add';
@@ -107,15 +104,24 @@
     if (v.error) say(v.error);
   }
 
-  async function save(next: DictionaryEntry[]) {
-    try {
-      show(await commands.dictionarySave(next));
-      say('');
-      return true;
-    } catch (e) {
-      say(String(e));
-      return false;
-    }
+  // Each change is applied to the list as it is stored now, not as the page last showed it, so
+  // a word learned or fixed from History while the page is open is never saved away; and the
+  // changes run one after another, so a quick second one starts from the first one's result.
+  let pending: Promise<boolean> = Promise.resolve(true);
+  function save(change: (entries: DictionaryEntry[]) => DictionaryEntry[]) {
+    pending = pending.then(async () => {
+      try {
+        const stored = await commands.dictionaryView();
+        if (stored.error) throw new Error(stored.error);
+        show(await commands.dictionarySave(change(group(stored.entries))));
+        say('');
+        return true;
+      } catch (e) {
+        say(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    });
+    return pending;
   }
 
   async function submit(e: SubmitEvent) {
@@ -136,17 +142,19 @@
       return;
     }
     // AC-4: a misspelling of a word already listed joins that word's row.
-    if (await save(editing ? replace(rows, editing, word, heard) : add(rows, word, heard))) close();
+    const t = editing;
+    if (await save((entries) => (t ? replace(entries, t, word, heard) : add(entries, word, heard)))) close();
   }
 
   // Removing a misspelling keeps its word. R-18, R-19: undoing a learned one removes it, and it is
   // never learned again; undoing the last learned misspelling of a learned word removes the word.
-  function removeMisspelling(t: Target) {
-    const row = rows[t.word];
-    const heard = row?.heard[t.heard];
-    if (!row || !heard) return;
-    const undo = isLearned(row.written, heard);
-    save(undo && row.heard.length === 1 && isLearned(row.written, '') ? removeWord(rows, t.word) : removeHeard(rows, t));
+  function removeMisspelling(word: string, heard: string) {
+    const undo = isLearned(word, heard) && isLearned(word, '');
+    save((entries) => {
+      const next = removeHeard(entries, word, heard);
+      const left = next.find((e) => key(e.written) === key(word));
+      return undo && left && !left.heard.length ? removeWord(next, word) : next;
+    });
   }
 
   function showMenu(e: MouseEvent, t: Target) {
@@ -159,7 +167,7 @@
   function picked(id: string) {
     if (!menuFor) return;
     if (id === 'edit') open(menuFor);
-    else removeMisspelling(menuFor);
+    else if (menuFor.heard) removeMisspelling(menuFor.word, menuFor.heard);
   }
 
   async function suggestion(s: DictionaryView['suggestions'][number], add: boolean) {
@@ -279,7 +287,7 @@
     <div class="dict-row dict-head"><span>Word</span><span>Often heard as</span><span></span></div>
   {/if}
   <div class="dict-rows">
-    {#each shown as { r, i } (key(r.written))}
+    {#each shown as r (key(r.written))}
       {@const k = key(r.written)}
       {@const all = opened.has(k)}
       {@const n = all ? r.heard.length : (fits[k]?.n ?? r.heard.length)}
@@ -294,27 +302,33 @@
           <div class="dict-heard" class:all {@attach all ? undefined : fit(k, [...r.heard])}>
             {#each r.heard as h, j (j)}
               <span class="dict-item" class:cut={j >= n}>
-                <Button variant="borderless" size="small" aria-haspopup="menu" onclick={(e) => showMenu(e, { word: i, heard: j })}>{h}</Button>
+                <Button
+                  variant="borderless"
+                  size="small"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen && menuFor?.word === r.written && menuFor.heard === h}
+                  onclick={(e) => showMenu(e, { word: r.written, heard: h })}>{h}</Button
+                >
                 {#if isLearned(r.written, h)}<span class="dict-learned">learned</span>{/if}
               </span>
             {/each}
             {#if all}
               <span class="dict-more">
-                <Button variant="borderless" size="small" aria-expanded="true" aria-label="Show fewer misspellings of {r.written}" onclick={() => opened.delete(k)}>Less</Button>
+                <Button variant="borderless" size="small" aria-expanded="true" aria-label="Less for {r.written}" onclick={() => opened.delete(k)}>Less</Button>
               </span>
             {:else}
               <span class="dict-more" class:cut={n >= r.heard.length} style:left="{fits[k]?.left ?? 0}px">
-                <Button variant="borderless" size="small" aria-expanded="false" aria-label="Show all {r.heard.length} misspellings of {r.written}" onclick={() => opened.add(k)}>+{r.heard.length - n}</Button>
+                <Button variant="borderless" size="small" aria-expanded="false" aria-label="+{r.heard.length - n} more misspellings of {r.written}" onclick={() => opened.add(k)}>+{r.heard.length - n}</Button>
               </span>
             {/if}
           </div>
         {/if}
         <span class="dict-actions">
-          <Button variant="borderless" size="small" title="Edit" aria-label="Edit {r.written}" onclick={() => open({ word: i, heard: -1 })}><Icon name="pencil" size={13} stroke={1.5} /></Button>
+          <Button variant="borderless" size="small" title="Edit" aria-label="Edit {r.written}" onclick={() => open({ word: r.written, heard: null })}><Icon name="pencil" size={13} stroke={1.5} /></Button>
           {#if !r.heard.length && isLearned(r.written, '')}
-            <Button variant="borderless" size="small" aria-label="Undo {r.written}" onclick={() => save(removeWord(rows, i))}>Undo</Button>
+            <Button variant="borderless" size="small" aria-label="Undo {r.written}" onclick={() => save((entries) => removeWord(entries, r.written))}>Undo</Button>
           {:else}
-            <Button variant="borderless" size="small" title="Remove" aria-label="Remove {r.written}" onclick={() => save(removeWord(rows, i))}><Icon name="trash" size={13} stroke={1.5} /></Button>
+            <Button variant="borderless" size="small" title="Remove" aria-label="Remove {r.written}" onclick={() => save((entries) => removeWord(entries, r.written))}><Icon name="trash" size={13} stroke={1.5} /></Button>
           {/if}
         </span>
       </div>
@@ -380,7 +394,7 @@
   .dict-suggested { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
   .dict-suggestion { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sheet); background: var(--color-accent-soft); }
   .dict-suggestion .dict-what { flex: 1; flex-wrap: wrap; gap: var(--space-1); }
-  .dict-suggestion .dict-actions { visibility: visible; }
+  .dict-suggestion .dict-actions { opacity: 1; }
   .dict-learned { color: var(--color-accent-text); background: var(--color-accent-soft); font-size: var(--text-subheadline); border-radius: var(--radius-capsule); padding: 0 var(--space-2); font-weight: 500; }
   .dict-learn { margin-top: var(--space-5); }
   .dict-note { margin: var(--space-1) 0 0 var(--space-8); color: var(--color-label-secondary); font-size: var(--text-callout); }

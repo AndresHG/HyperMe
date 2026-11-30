@@ -1,29 +1,32 @@
 // The Dictionary page's rows (spec 93, #369): one row per word, its misspellings beside it, in
-// the stored order. Every change returns the new entries ({written, heard[]}) for
-// `dictionary_save`; none changes the entries it is given.
+// the stored order. Every change names the word and misspelling it acts on by their text, not
+// their place, so the page can apply it to the stored list as it is when it saves (a word learned
+// while the page was open stays). None changes the entries it is given.
 import type { DictionaryEntry } from '../lib/ipc';
 
 // The matcher compares lower case without accents (ñ stays), so the page groups words the same.
 export const key = (s: string) =>
   s.trim().toLowerCase().replace(/[áàéèíìóòúùü]/g, (c) => 'aaeeiioouuu'['áàéèíìóòúùü'.indexOf(c)] ?? c);
 
-/** A word on the page, and one of its misspellings, or -1 for the word itself. */
+/** A word on the page, and one of its misspellings, or null for the word itself. */
 export interface Target {
-  word: number;
-  heard: number;
+  word: string;
+  heard: string | null;
 }
 
 const copy = (entries: DictionaryEntry[]) => entries.map((e) => ({ written: e.written, heard: [...e.heard] }));
+const find = (entries: DictionaryEntry[], word: string) => entries.find((e) => key(e.written) === key(word));
+const at = (entry: DictionaryEntry, heard: string) => entry.heard.findIndex((h) => key(h) === key(heard));
 
-function join(entry: DictionaryEntry, heard: string, at = entry.heard.length) {
-  if (heard && !entry.heard.some((h) => key(h) === key(heard))) entry.heard.splice(at, 0, heard);
+function join(entry: DictionaryEntry, heard: string, place = entry.heard.length) {
+  if (heard && at(entry, heard) < 0) entry.heard.splice(place, 0, heard);
 }
 
 /** One row per word: entries whose words have the same `key` become one, where the first was. */
 export function group(entries: DictionaryEntry[]): DictionaryEntry[] {
   const rows: DictionaryEntry[] = [];
   for (const e of entries) {
-    let row = rows.find((r) => key(r.written) === key(e.written));
+    let row = find(rows, e.written);
     if (!row) {
       row = { written: e.written, heard: [] };
       rows.push(row);
@@ -34,39 +37,53 @@ export function group(entries: DictionaryEntry[]): DictionaryEntry[] {
 }
 
 /** Adds `word`, or `heard` → `word`. A word already there keeps its row and spelling (AC-4). */
-export function add(entries: DictionaryEntry[], word: string, heard: string, at?: number): DictionaryEntry[] {
+export function add(entries: DictionaryEntry[], word: string, heard: string): DictionaryEntry[] {
   const next = copy(entries);
-  const row = next.find((r) => key(r.written) === key(word));
-  if (row) join(row, heard, at);
+  const row = find(next, word);
+  if (row) join(row, heard);
   else next.unshift({ written: word, heard: heard ? [heard] : [] });
   return next;
 }
 
-/** Takes one misspelling out; the word stays, with none left if it was the last. */
-export function removeHeard(entries: DictionaryEntry[], t: Target): DictionaryEntry[] {
+/** Takes one misspelling out of its word; the word stays, with none left if it was the last. */
+export function removeHeard(entries: DictionaryEntry[], word: string, heard: string): DictionaryEntry[] {
   const next = copy(entries);
-  next[t.word]?.heard.splice(t.heard, 1);
+  const row = find(next, word);
+  if (row) row.heard = row.heard.filter((h) => key(h) !== key(heard));
   return next;
 }
 
-export const removeWord = (entries: DictionaryEntry[], word: number) => copy(entries).filter((_, i) => i !== word);
+export const removeWord = (entries: DictionaryEntry[], word: string) => copy(entries).filter((e) => key(e.written) !== key(word));
+
+/** Renames `was` in `entries` (a copy, changed in place) with its misspellings; a name another
+ *  row has joins that row. */
+function rename(entries: DictionaryEntry[], was: DictionaryEntry, word: string): DictionaryEntry[] {
+  const other = entries.find((e) => e !== was && key(e.written) === key(word));
+  if (!other) {
+    was.written = word;
+    return entries;
+  }
+  for (const h of was.heard) join(other, h);
+  return entries.filter((e) => e !== was);
+}
 
 /** Saves an edit of `t` as `heard` → `word` (`heard` empty for a word alone). */
 export function replace(entries: DictionaryEntry[], t: Target, word: string, heard: string): DictionaryEntry[] {
-  const was = entries[t.word];
-  if (!was) return add(entries, word, heard);
-  if (t.heard >= 0) {
-    // A misspelling: in its place when it stays with its word, else it joins the other word.
-    return add(removeHeard(entries, t), word, heard, key(was.written) === key(word) ? t.heard : undefined);
-  }
-  // The word itself: renamed with its misspellings; a name another row has joins that row.
   let next = copy(entries);
-  const other = next.find((r, i) => i !== t.word && key(r.written) === key(word));
-  if (other) {
-    for (const h of was.heard) join(other, h);
-    next = next.filter((_, i) => i !== t.word);
-  } else {
-    next[t.word] = { written: word, heard: [...was.heard] };
+  const row = find(next, t.word);
+  const place = row && t.heard !== null ? at(row, t.heard) : -1;
+  if (!row || (t.heard !== null && place < 0)) return add(next, word, heard);
+  if (t.heard === null || key(row.written) === key(word) || row.heard.length === 1) {
+    // The word itself, a misspelling staying with its word (a new spelling of the word renames
+    // it), or a word's only misspelling with a new word: the word is renamed, the misspelling
+    // keeps its place.
+    if (place >= 0) row.heard.splice(place, 1);
+    next = rename(next, row, word);
+    const renamed = find(next, word) ?? row;
+    if (heard) join(renamed, heard, place >= 0 && renamed === row ? place : undefined);
+    return next;
   }
-  return heard ? add(next, word, heard) : next;
+  // A misspelling moving to another word: it leaves this one and joins (or starts) that one.
+  row.heard.splice(place, 1);
+  return add(next, word, heard);
 }
