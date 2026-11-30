@@ -23,11 +23,15 @@ use serde_json::Value;
 use crate::speechmatics::SAMPLE_RATE;
 use crate::ws::{auth_error, provider_error};
 
-/// The whole request, upload and answer.
+/// The whole request, upload and answer, for a dictation of up to a minute; longer ones get a
+/// second more for each [`BYTES_PER_EXTRA_SECOND`] of audio.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Whisper's prompt holds 224 tokens; names run about three characters a token, so the list
-/// stops at whole names within this many characters.
-pub const PROMPT_MAX_CHARS: usize = 600;
+const BYTES_PER_EXTRA_SECOND: usize = 250_000;
+/// Groq takes files up to 25 MB on the free tier: about 8 minutes at 24 kHz.
+pub const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+/// Whisper's prompt holds 224 tokens. Unusual names can run under two characters a token, so
+/// the list stops at whole names within this many characters.
+pub const PROMPT_MAX_CHARS: usize = 300;
 const BOUNDARY: &str = "hyperme-upload-7d1f0c4b9a";
 
 /// The upload provider: one request per dictation, on key release.
@@ -55,16 +59,13 @@ impl fmt::Debug for Upload {
 impl Upload {
     /// `key` comes from the keychain; it is sent only in the request's header.
     pub fn new(config: &config::Speech, key: String) -> Result<Self, Error> {
-        let http = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                provider_error(
-                    &config.provider,
-                    ErrorKind::Other,
-                    format!("could not start the HTTP client: {e}"),
-                )
-            })?;
+        let http = reqwest::Client::builder().build().map_err(|e| {
+            provider_error(
+                &config.provider,
+                ErrorKind::Other,
+                format!("could not start the HTTP client: {e}"),
+            )
+        })?;
         Ok(Upload {
             provider: config.provider.clone(),
             url: format!(
@@ -224,15 +225,26 @@ impl LiveSession for UploadSession {
             });
         }
         let provider = &self.provider;
+        let audio = wav(&self.pcm);
+        if audio.len() > MAX_UPLOAD_BYTES {
+            return Err(provider_error(
+                provider,
+                ErrorKind::Other,
+                "the dictation is too long to upload (about 8 minutes at most)",
+            ));
+        }
+        let minute = 60 * SAMPLE_RATE as usize * 2;
+        let extra = audio.len().saturating_sub(minute) / BYTES_PER_EXTRA_SECOND;
         let response = self
             .http
             .post(&self.url)
+            .timeout(REQUEST_TIMEOUT + Duration::from_secs(extra as u64))
             .bearer_auth(&self.key)
             .header(
                 "Content-Type",
                 format!("multipart/form-data; boundary={BOUNDARY}"),
             )
-            .body(body(&self.model, &self.prompt, &wav(&self.pcm)))
+            .body(body(&self.model, &self.prompt, &audio))
             .send()
             .await
             .map_err(|e| {

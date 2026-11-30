@@ -66,8 +66,8 @@ prices_checked = "2026-11-27"
 
 # The three speech providers below are a research track (docs/research/2026-11-30-speech-options.md,
 # owner, 30 November 2026): the quality harness benchmarks them against Speechmatics on the
-# owner's samples with --config. None is measured yet. Each passes the dictionary's written forms
-# to the model as custom terms.
+# owner's samples with --config. None is measured yet. In the harness, --dictionary passes the
+# written forms to the model as custom terms; the app does not pass them yet.
 
 # Soniox real-time. Checked on 30 November 2026 against docs.soniox.com/stt/api-reference/websocket-api:
 # the key as a Bearer header, pcm_s16le, one model for Spanish and English, the dictionary as

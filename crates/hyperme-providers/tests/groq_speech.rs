@@ -148,3 +148,19 @@ fn resolve_builds_groq_speech_with_the_groq_key() {
     assert!(matches!(**providers.speech.main(), AnySpeech::Upload(_)));
     assert_eq!(config.key_account("groq-speech"), "groq");
 }
+
+/// AC-6 (review): a dictation past Groq's 25 MB limit fails at once with a clear reason,
+/// without uploading.
+#[tokio::test]
+async fn a_dictation_past_the_size_limit_is_not_uploaded() {
+    let (base, requests) = serve(models(), answer("200 OK", "application/json", "{}")).await;
+    let mut session = speech(&base).open().await.unwrap();
+    // Nine minutes at 24 kHz.
+    session
+        .send_audio(&vec![0i16; 9 * 60 * 24_000])
+        .await
+        .unwrap();
+    let error = session.finish().await.unwrap_err();
+    assert!(error.message.contains("too long"), "{}", error.message);
+    assert!(requests.lock().unwrap().is_empty());
+}

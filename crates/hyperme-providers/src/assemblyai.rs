@@ -391,11 +391,12 @@ enum Step {
     Failed(Value),
 }
 
-/// Keeps the last ended message of each turn until `Termination`.
+/// Keeps the best message of each turn until `Termination`.
 #[derive(Default)]
 struct Collector {
-    /// Each ended turn's transcript by `turn_order`, and whether it was formatted.
-    turns: BTreeMap<u64, (String, bool)>,
+    /// Each turn's transcript by `turn_order`, with its rank: 0 partial, 1 ended, 2 ended and
+    /// formatted.
+    turns: BTreeMap<u64, (String, u8)>,
     language: Option<String>,
 }
 
@@ -405,19 +406,17 @@ impl Collector {
             return Step::Continue;
         };
         match value["type"].as_str().unwrap_or_default() {
-            "Turn" if value["end_of_turn"] == true => {
+            "Turn" => {
                 let order = value["turn_order"].as_u64().unwrap_or_default();
-                let formatted = value["turn_is_formatted"] == true;
+                let ended = value["end_of_turn"] == true;
+                // Partial, ended, ended and formatted: a message never replaces a better one,
+                // and a turn with no ended message by `Termination` keeps its last partial.
+                let rank = u8::from(ended) + u8::from(ended && value["turn_is_formatted"] == true);
                 let text = value["transcript"].as_str().unwrap_or_default().trim();
-                // A formatted turn is never replaced by an unformatted one.
-                if !self
-                    .turns
-                    .get(&order)
-                    .is_some_and(|(_, f)| *f && !formatted)
-                {
-                    self.turns.insert(order, (text.to_owned(), formatted));
+                if !self.turns.get(&order).is_some_and(|(_, r)| *r > rank) {
+                    self.turns.insert(order, (text.to_owned(), rank));
                 }
-                if self.language.is_none() && !text.is_empty() {
+                if ended && self.language.is_none() && !text.is_empty() {
                     self.language = value["language_code"].as_str().map(str::to_owned);
                 }
                 Step::Continue
@@ -452,8 +451,8 @@ mod tests {
         .to_string()
     }
 
-    /// Partials are skipped, each turn keeps its formatted end, the forced empty turn adds
-    /// nothing, and `Termination` joins the turns in order.
+    /// Each turn keeps its formatted end over its partials, the forced empty turn adds nothing,
+    /// a turn that never ended keeps its last partial, and `Termination` joins them in order.
     #[test]
     fn ended_turns_are_joined_at_termination() {
         let mut collector = Collector::default();
@@ -464,13 +463,14 @@ mod tests {
             turn(1, "mañana a las diez", true, false),
             turn(1, "Mañana a las diez.", true, true),
             turn(2, "", true, true),
+            turn(3, "y luego", false, false),
         ] {
             assert_eq!(collector.on_event(&event), Step::Continue);
         }
         assert_eq!(
             collector.on_event(r#"{"type":"Termination","audio_duration_seconds":3}"#),
             Step::Done(Transcript {
-                text: "Hola, equipo. Mañana a las diez.".to_owned(),
+                text: "Hola, equipo. Mañana a las diez. y luego".to_owned(),
                 language: Some("es".to_owned()),
                 via: None,
             })
