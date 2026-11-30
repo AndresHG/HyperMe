@@ -147,6 +147,8 @@
   };
   // Insights' fixture, for a check that wraps it (a slow answer, review of PR 340).
   window.__fixtureInsights = fixtures.insights;
+  // History's first page, for a check that changes it (#370).
+  window.__fixtureHomePage = fixtures.home_page;
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];

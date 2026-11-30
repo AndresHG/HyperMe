@@ -9,7 +9,8 @@ export type Mode =
   | { kind: 'fix-confirm'; heard: string; wanted: string }
   // Spec 267: Correct edits the whole text as it should have been (R-4), in the details sheet
   // (#370); `from` is the text it opened with, so closing with changes asks first.
-  | { kind: 'correct'; text: string; from: string };
+  // `opened`: its text was selected once; a reopened correction keeps the caret instead.
+  | { kind: 'correct'; text: string; from: string; opened?: boolean };
 
 export interface RowState {
   mode: Mode | null;

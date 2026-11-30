@@ -71,7 +71,16 @@ impl SampleStore {
         let path = self.dir.join(file);
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                serde_json::from_str(&text).map_err(|e| error(format!("{}: {e}", path.display())))
+                // Never serde's own words: they can quote the file, which holds dictated text.
+                serde_json::from_str(&text).map_err(|e| {
+                    error(format!(
+                        "{}: {:?} error at line {} column {}",
+                        path.display(),
+                        e.classify(),
+                        e.line(),
+                        e.column()
+                    ))
+                })
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
             Err(e) => Err(error(format!("{}: {e}", path.display()))),

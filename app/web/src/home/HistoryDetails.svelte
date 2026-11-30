@@ -46,10 +46,16 @@
   let editor = $state<HTMLTextAreaElement>();
 
   // Spec 267, R-4: Correct opens the whole text, selected, ready to type over.
+  // Opened again (History came back to it), it only takes the focus (#370).
   $effect(() => {
-    if (row.mode?.kind !== 'correct' || !editor) return;
+    const mode = row.mode;
+    if (mode?.kind !== 'correct' || !editor) return;
     editor.focus();
-    editor.select();
+    untrack(() => {
+      if (mode.opened) return;
+      editor?.select();
+      mode.opened = true;
+    });
   });
 
   /** Back to the editor as it was (WebKit keeps a text area's selection while it is not focused). */

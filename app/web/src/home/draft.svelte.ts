@@ -10,7 +10,9 @@ export const draft = $state<{
   id: number | null;
   /** A close of the window waits for History's Discard question. */
   closing: boolean;
-}>({ id: null, closing: false });
+  /** A save is on its way: a second ⌘↵, even from History opened again, waits. */
+  saving: boolean;
+}>({ id: null, closing: false, saving: false });
 
 /** Whether the open correction differs from the text it opened with. */
 export function changed(): boolean {

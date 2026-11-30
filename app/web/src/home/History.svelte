@@ -12,7 +12,7 @@
   import { changed, closeWindow, draft } from './draft.svelte';
   import { stop as stopAudio } from './player.svelte';
   import { forget, say, stateOf } from './rows.svelte';
-  import { openSettings } from './settings.svelte';
+  import { closeSettings, openSettings } from './settings.svelte';
 
   const PAGE = 50;
 
@@ -45,10 +45,18 @@
   const opening = draft.id;
   if (opening !== null) {
     details = opening;
+    // A dictation deleted meanwhile takes its correction with it: nothing is left open.
+    const gone = () => {
+      if (itemOf(opening)) return;
+      if (stateOf(opening).mode?.kind === 'correct') stateOf(opening).mode = null;
+      if (draft.id === opening) draft.id = null;
+      if (details === opening) details = null;
+      draft.closing = false;
+    };
     commands
       .homeItem(opening)
-      .then((item) => (kept = item))
-      .catch(() => {});
+      .then((item) => (item ? (kept = item) : gone()))
+      .catch(gone);
   }
   let before: [number, number] | null = null;
   let done = false;
@@ -249,13 +257,12 @@
 
   // Correct (spec 267, R-4 to R-7): the whole text as it should have been, kept with the audio as
   // ground truth for benchmarks. The first save explains what is kept, once, in a modal (R-6).
-  let saving = false;
   async function sendCorrect(id: number, agreed: boolean) {
     const state = stateOf(id);
     const mode = state.mode;
     agreeFor = null;
-    if (mode?.kind !== 'correct' || saving) return;
-    saving = true;
+    if (mode?.kind !== 'correct' || draft.saving) return;
+    draft.saving = true;
     try {
       const outcome = await commands.homeCorrect(id, mode.text, agreed);
       if (outcome.outcome === 'needs_agreement') {
@@ -271,11 +278,12 @@
       say(id, outcome.changed ? 'Saved as ground truth. Press ↵ to paste it again' : 'Saved as ground truth');
       await select(id);
       list?.row(id)?.focus();
-    } catch {
-      // The detail is in the log (home_correct); the page says it plainly (spec 267, GT-5).
-      say(id, 'Could not save it as ground truth. Your text is still here.', true);
+    } catch (error) {
+      // home_correct says what the user can act on, or a plain message with the detail in the
+      // log (spec 267, GT-5: the page never says "sample").
+      say(id, String(error), true);
     } finally {
-      saving = false;
+      draft.saving = false;
     }
   }
 
@@ -319,15 +327,21 @@
   }
 
   function discard() {
-    const exit = asking;
+    // A close of the window that came while this question was open is honoured too.
+    const exit = draft.closing ? 'window' : asking;
     asking = null;
     draft.closing = false;
     if (exit) finish(exit);
   }
 
-  // The window asked to close with a changed correction (draft.svelte.ts): ask here.
+  // The window asked to close with a changed correction (draft.svelte.ts): ask here, on top. The
+  // one-time agreement steps aside (nothing written, as Not now) and Settings closes, so the
+  // question is the only one showing.
   $effect(() => {
-    if (draft.closing && details !== null && asking === null) asking = 'window';
+    if (!draft.closing || details === null || asking !== null) return;
+    agreeFor = null;
+    closeSettings();
+    asking = 'window';
   });
 
   // ---- Keys (R-13) ----

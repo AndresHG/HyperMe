@@ -33,6 +33,22 @@ fn named(provider: &str, model: &str) -> Option<String> {
     }
 }
 
+/// What the user can act on is shown as itself (#370); any other failure (the store, the disk)
+/// shows a plain message and goes to the log.
+pub const EMPTY: &str = "Type the text as it should have been";
+pub const NO_AUDIO: &str = "This dictation has no audio to keep";
+pub const GONE: &str = "This dictation is gone";
+pub const FAILED: &str = "Could not save it as ground truth. Your text is still here.";
+
+/// The message the page shows for a failed Correct, and whether the detail goes to the log.
+pub fn shown(why: String) -> (String, bool) {
+    if [EMPTY, NO_AUDIO, GONE].contains(&why.as_str()) {
+        (why, false)
+    } else {
+        (FAILED.to_owned(), true)
+    }
+}
+
 /// Writes the sample of `item` with the user's `corrected` text (R-4 to R-7, R-9, R-10).
 /// `labels` are its trace's provider names, when the trace is still there; `wav` reads the
 /// history's audio file. Never touches the dictionary (R-8).
@@ -47,10 +63,10 @@ pub fn correct(
 ) -> Result<CorrectOutcome, String> {
     let corrected = corrected.trim();
     if corrected.is_empty() {
-        return Err("Type the text as it should have been".to_owned());
+        return Err(EMPTY.to_owned());
     }
     if item.state != "done" || !item.has_audio {
-        return Err("This dictation has no audio to keep".to_owned());
+        return Err(NO_AUDIO.to_owned());
     }
     if !samples.agreed() {
         if !agreed {
@@ -137,12 +153,13 @@ mod commands {
         text: String,
         agreed: bool,
     ) -> Result<CorrectOutcome, String> {
-        // The page shows a plain message; the detail goes to the log (#370).
-        let outcome = correct_row(&app, id, &text, agreed);
-        if let Err(why) = &outcome {
-            tracing::warn!("ground truth for {id}: {why}");
-        }
-        outcome
+        correct_row(&app, id, &text, agreed).map_err(|why| {
+            let (message, log) = super::shown(why.clone());
+            if log {
+                tracing::warn!("ground truth for {id}: {why}");
+            }
+            message
+        })
     }
 
     fn correct_row(
@@ -153,7 +170,7 @@ mod commands {
     ) -> Result<CorrectOutcome, String> {
         let (item, texts) =
             crate::runtime::with_history(app, |h| Ok((h.item(id)?, h.benchmark_texts(id)?)))?;
-        let item = item.ok_or_else(|| "This dictation is gone".to_owned())?;
+        let item = item.ok_or_else(|| super::GONE.to_owned())?;
         let labels = crate::runtime::trace_store(app)
             .and_then(|store| store.trace_for(id).ok().flatten())
             .map(|trace| trace.labels);
@@ -439,5 +456,17 @@ mod tests {
             false,
         );
         assert!(matches!(next, Ok(CorrectOutcome::Saved { .. })));
+    }
+
+    // #370: what the user can act on is shown as itself; a store or disk failure is shown
+    // plainly and its detail goes to the log.
+    #[test]
+    fn a_failed_correct_says_what_the_user_can_act_on() {
+        for why in [super::EMPTY, super::NO_AUDIO, super::GONE] {
+            assert_eq!(super::shown(why.to_owned()), (why.to_owned(), false));
+        }
+        let (message, log) = super::shown("gold.json: Io error at line 3 column 1".to_owned());
+        assert_eq!(message, super::FAILED);
+        assert!(log);
     }
 }

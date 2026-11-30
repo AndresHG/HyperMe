@@ -386,6 +386,9 @@ test('history-correct-leave', async ({ page }) => {
   await page.keyboard.press('Meta+2');
   editor = page.locator('#details textarea');
   await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  // Opened again, it keeps the caret: the text is not selected again for typing over.
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((t) => t.selectionStart === t.selectionEnd)).toBe(true);
   await page.evaluate(() => (location.hash = 'home'));
   await expect(page.locator('#details')).toHaveCount(0);
   await page.evaluate(() => (location.hash = 'history'));
@@ -423,11 +426,70 @@ test('history-correct-close-window', async ({ page }) => {
   expect(await destroyed()).toBe(1);
 });
 
+// #370: a kept correction whose dictation was deleted meanwhile leaves nothing open: History's
+// keys work, and closing the window asks nothing.
+test('history-correct-gone', async ({ page }) => {
+  await startCorrect(page);
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => {
+    const page = window.__fixtureHomePage.filter((i) => i.id !== 3);
+    window.__mockOverrides = { home_page: page, home_item: () => null };
+  });
+  await page.keyboard.press('Meta+2');
+  await expect(page.locator('.row[data-id="4"]')).toBeVisible();
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press(' ');
+  await expect(page.locator('#details')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__mockEmit('tauri://close-requested', null));
+  // Nothing listens any more: the close is the app's own, with no question and no destroy here.
+  await expect(page.locator('#discard')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'plugin:window|destroy').length)).toBe(0);
+});
+
+// #370: the close question is always the one on top. Settings opened over the details closes;
+// the one-time agreement steps aside (nothing kept); a close that comes while the question is
+// already open is honoured by Discard.
+test('history-correct-close-on-top', async ({ page }) => {
+  const destroyed = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'plugin:window|destroy').length);
+  const ask = page.locator('#discard');
+  const close = () => page.evaluate(() => window.__mockEmit('tauri://close-requested', null));
+  const editor = await startCorrect(page);
+  // Settings over the details.
+  await page.keyboard.press('Meta+,');
+  await expect(page.locator('.settings')).toBeVisible();
+  await close();
+  await expect(ask).toBeVisible();
+  await expect(page.locator('.settings')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  expect(await destroyed()).toBe(0);
+  // The one-time agreement.
+  await editor.press('Meta+Enter');
+  await expect(page.locator('#agree')).toBeVisible();
+  await close();
+  await expect(ask).toBeVisible();
+  await expect(page.locator('#agree')).toHaveCount(0);
+  await expect(page.locator('.sheet.alert')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  // Nothing was kept: the agreement was never given.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct' && c.args.agreed).length)).toBe(0);
+  // A close while Cancel's question is open: Discard closes the window.
+  await page.locator('#details').getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toBeVisible();
+  await close();
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  expect(await destroyed()).toBe(1);
+});
+
 // #370, AC-3: a save that fails says so plainly in the sheet (the detail goes to the log), the
 // edit stays, and the message goes once the text changes. A second ⌘↵ while saving is ignored.
 test('history-correct-failed', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockOverrides = { home_correct: () => { throw new Error('sample folder is not writable'); } };
+    // home_correct's plain message for a store or disk failure (its detail goes to the log).
+    window.__mockOverrides = { home_correct: () => { throw 'Could not save it as ground truth. Your text is still here.'; } };
   });
   const editor = await startCorrect(page);
   const sheet = page.locator('#details');
