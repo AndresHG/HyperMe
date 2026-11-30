@@ -14,7 +14,28 @@ Labels:
 - **[V]**: from a vendor page opened on 30 November 2026. This shows what the vendor *says*.
 - **[U]**: from a search snippet or a third party.
 
-## Answer
+## Verdict after measuring, 30 November [M]
+
+All four candidates ran on the same 54 clips, on a wired network, with the same Groq `v3` cleanup.
+WER is on the 50 test clips with fillers removed.
+
+| Provider | Raw text after release, median / p90 | WER es / en / all | $/hour |
+| --- | --- | --- | --- |
+| **Speechmatics `melia-1` (current)** | **~110 / 145 ms** | 11.1% / 8.5% / 9.8% | 0.40 |
+| OpenAI `gpt-transcribe`, streamed | 752 / 1121 ms | **10.0% / 5.9% / 8.0%** | 0.27 |
+| Soniox `stt-rt-v6` | 285 / 331 ms | 11.8% / 12.2% / 12.0% | **0.12** |
+| Google `gemini-3.5-transcribe-live` | ~410 / ~510 ms | 15.5% / 11.7% / 13.7% | ≈0.55 (free tier) |
+
+**Keep Speechmatics.** It is the fastest by far and the second most accurate. It costs about
+$1.35 a month at the owner's use. The two runners-up each fail one condition:
+
+- OpenAI is more accurate but too slow.
+- Soniox is cheaper but less accurate in English.
+
+The open question is long dictations of 1 to 3 minutes, where accuracy may matter more than a
+second of waiting. Settling it needs fair gold texts for long clips.
+
+## Answer (before the measurements of 30 November)
 
 1. **OpenAI `gpt-transcribe` is the most accurate model we have measured on the owner's voice.**
    On the 50 phase 0 clips it scores 6.6% word error rate (WER). Speechmatics `melia-1` scores 9.8%
@@ -141,6 +162,23 @@ What this shows:
 - **It is fast enough and much cheaper,** but not more accurate.
 - **Not tried yet: custom terms** (`context.terms`), which would help with names.
 
+### Gemini 3.5 Transcribe Live, 30 November [M]
+
+The setup was the same, with manual activity detection (`activityStart` and `activityEnd`), audio
+resampled to 16 kHz, automatic language detection and `VERBATIM` mode.
+
+- **Free-tier quota.** The first pass lost 16 of 54 clips to Google's free-tier quota ("You
+  exceeded your current quota") at session setup. A second pass ran those 16 with no failures.
+  The figures below merge the two passes.
+- **Speed.** Final transcript 408 / 507 ms (first pass) and 421 / 509 ms (second pass). Cleaned
+  text about 770 / 900 ms.
+- **Accuracy.** Raw WER on the 50 clips was 16.2% Spanish and 12.2% English, 14.2% overall. With
+  fillers removed: 15.5% / 11.7% / 13.7%. Cleaned, 9.3 edits per 100 characters.
+- **Owner's 4 corrected clips:** 16.6%.
+
+This is the weakest Spanish of the four. It matches the 17.7% that Wispr's Canto-2 post gives for
+Gemini 3.5 Live [V].
+
 ## The field, 30 November 2026
 
 ### Prices and features
@@ -229,8 +267,8 @@ Steps 1 to 3 are cheap and settle the question. Step 4 depends on their results.
 2. **Done on 30 November:** `gpt-transcribe` as a committed turn is too slow (752 ms median); see
    above.
 3. **Soniox, done on 30 November:** fast and the cheapest, but less accurate than Speechmatics,
-   mainly in English (see above). **Gemini 3.5 Transcribe Live** is still to run
-   (`--stt-provider gemini`); it waits for a key.
+   mainly in English (see above). **Gemini 3.5 Transcribe Live, done on 30 November:** the least
+   accurate, and its free tier hits its quota within one test run.
    ElevenLabs is left out by the owner's choice (30 November). Add 1 to 3 minute clips once the
    owner has corrected some in History.
 4. **Choose by one rule:** the most accurate provider whose 90th percentile from key release to text
