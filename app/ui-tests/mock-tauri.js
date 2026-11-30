@@ -173,6 +173,8 @@
   const listeners = new Map();
   let next = 1;
   window.__TAURI_INTERNALS__ = {
+    // The window the page runs in, for @tauri-apps/api/window (Home's close question, #370).
+    metadata: { currentWindow: { label: 'home' }, currentWebview: { windowLabel: 'home', label: 'home' } },
     transformCallback: (callback) => { const id = next++; callbacks.set(id, callback); return id; },
     unregisterCallback: (id) => callbacks.delete(id),
     invoke: async (cmd, args) => {
@@ -184,7 +186,9 @@
       return window.__TAURI__.core.invoke(cmd, args);
     },
   };
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: (event, id) => listeners.set(event, (listeners.get(event) || []).filter((h) => h !== id)),
+  };
   window.__mockEmit = (event, payload) => {
     for (const id of listeners.get(event) || []) callbacks.get(id)?.({ event, id, payload });
   };

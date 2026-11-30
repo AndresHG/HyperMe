@@ -12,6 +12,7 @@
   import { Button } from '../lib/ui';
   import { dayLabel, timeFormat } from './format';
   import Icon from './Icon.svelte';
+  import { untrack } from 'svelte';
   import { player, seek, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
   import { commands } from '../lib/ipc';
@@ -21,6 +22,7 @@
     quiet,
     onrun,
     onclose,
+    oncancel,
     onsave,
   }: {
     item: Item;
@@ -28,6 +30,8 @@
     quiet: boolean;
     onrun: (action: string) => void;
     onclose: () => void;
+    /** Ends the edit: History asks first when the text changed (#370). */
+    oncancel: () => void;
     /** Save as ground truth (spec 267, R-4). */
     onsave: () => void;
   } = $props();
@@ -52,6 +56,21 @@
   export function focusEditor() {
     editor?.focus();
   }
+
+  let correctButton = $state<HTMLButtonElement>();
+  let doneButton = $state<HTMLButtonElement>();
+  /** After an edit ends, the focus stays in the sheet. */
+  export function focusAfterEdit() {
+    (correctButton ?? doneButton)?.focus();
+  }
+
+  // A failed save's message goes once the text changes.
+  $effect(() => {
+    void editing?.text;
+    untrack(() => {
+      if (row.say?.bad) row.say = null;
+    });
+  });
 
   const STEP = 5;
   function play() {
@@ -153,6 +172,7 @@
         rows="4"
         aria-label="The text as it should have been"
         onkeydown={(e) => {
+          if (e.isComposing) return;
           if (e.key === 'Enter' && e.metaKey) {
             e.preventDefault();
             e.stopPropagation();
@@ -161,7 +181,7 @@
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            row.mode = null;
+            oncancel();
           }
         }}
       ></textarea>
@@ -203,14 +223,14 @@
   <div class="buttons">
     {#if editing}
       <span class="grow"></span>
-      <Button onclick={() => (row.mode = null)}>Cancel</Button>
+      <Button onclick={oncancel}>Cancel</Button>
       <Button variant="primary" onclick={onsave}>Save as ground truth</Button>
     {:else}
       <Button onclick={() => onrun('delete')}><span class="danger">Delete</span></Button>
       <span class="grow"></span>
-      {#if has('correct')}<Button onclick={() => onrun('correct')}>Correct for ground truth</Button>{/if}
+      {#if has('correct')}<Button bind:ref={correctButton} onclick={() => onrun('correct')}>Correct for ground truth</Button>{/if}
       {#if has('copy')}<Button onclick={() => onrun('copy')}>Copy</Button>{/if}
-      <Button variant="primary" onclick={onclose}>Done</Button>
+      <Button variant="primary" bind:ref={doneButton} onclick={onclose}>Done</Button>
     {/if}
   </div>
 </div>
@@ -231,7 +251,7 @@
   .edit { display: flex; flex-direction: column; gap: var(--space-1); }
   textarea { font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
   .hint { margin: 0; font-size: var(--text-callout); color: var(--color-label-secondary); }
-  .hint.bad { color: var(--color-red); }
+  .hint.bad { color: var(--color-red-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
   .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); font-size: var(--text-callout); }
   .facts div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

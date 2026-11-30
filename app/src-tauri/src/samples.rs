@@ -137,22 +137,36 @@ mod commands {
         text: String,
         agreed: bool,
     ) -> Result<CorrectOutcome, String> {
+        // The page shows a plain message; the detail goes to the log (#370).
+        let outcome = correct_row(&app, id, &text, agreed);
+        if let Err(why) = &outcome {
+            tracing::warn!("ground truth for {id}: {why}");
+        }
+        outcome
+    }
+
+    fn correct_row(
+        app: &AppHandle,
+        id: DictationId,
+        text: &str,
+        agreed: bool,
+    ) -> Result<CorrectOutcome, String> {
         let (item, texts) =
-            crate::runtime::with_history(&app, |h| Ok((h.item(id)?, h.benchmark_texts(id)?)))?;
+            crate::runtime::with_history(app, |h| Ok((h.item(id)?, h.benchmark_texts(id)?)))?;
         let item = item.ok_or_else(|| "This dictation is gone".to_owned())?;
-        let labels = crate::runtime::trace_store(&app)
+        let labels = crate::runtime::trace_store(app)
             .and_then(|store| store.trace_for(id).ok().flatten())
             .map(|trace| trace.labels);
-        let wav = || crate::runtime::with_history(&app, |h| h.audio_wav(id));
-        let outcome = with_store(&app, |store| {
-            correct(store, &item, texts, labels.as_ref(), wav, &text, agreed)
+        let wav = || crate::runtime::with_history(app, |h| h.audio_wav(id));
+        let outcome = with_store(app, |store| {
+            correct(store, &item, texts, labels.as_ref(), wav, text, agreed)
         })?;
         if let CorrectOutcome::Saved {
             text,
             changed: true,
         } = &outcome
         {
-            crate::runtime::with_history_mut(&app, |h| {
+            crate::runtime::with_history_mut(app, |h| {
                 h.replace_text(id, text, item.language.as_deref())
             })?;
         }

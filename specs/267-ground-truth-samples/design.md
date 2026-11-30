@@ -14,7 +14,9 @@ app/src-tauri/src/samples.rs          correct() over the Samples trait; home_cor
                                       home_delete_sample, home_samples_of, samples_view,
                                       samples_delete_all, samples_reveal
 app/src-tauri/src/home.rs             the Correct action in actions() (slice 4, with the page)
-app/web/src/home/HistoryRow.svelte    the editor, the sample mark (slice 4, after spec 257)
+app/web/src/home/HistoryRow.svelte    the sample mark (slice 4, after spec 257)
+app/web/src/home/HistoryDetails.svelte the editor beside the audio bar (#370, 30 November 2026)
+app/web/src/home/draft.svelte.ts      the open correction, kept across History and the window close
 app/web/src/settings/Privacy.svelte   the samples row (slice 4)
 crates/hyperme-quality                --set samples, the speech-transcript column
 ```
@@ -100,7 +102,7 @@ again, which is the safe side. `home_correct` returns `NeedsAgreement` until it 
 ## 4. Correct, end to end
 
 ```
-page: ⌘E → editor → ⌘↵
+page: ⌘E → details sheet, editor beside the audio bar (#370) → ⌘↵
   └─ home_correct(id, text, agreed)                         app/src-tauri/src/samples.rs
        ├─ not agreed and never agreed → NeedsAgreement
        ├─ history.item(id): done, has audio, else error

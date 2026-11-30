@@ -227,6 +227,7 @@ test('history-correct', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
   await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Correct for ground truth' })).toBeFocused();
   // The details offer the action themselves (#370, AC-1).
   await sheet.getByRole('button', { name: 'Correct for ground truth' }).click();
   await expect(editor).toBeFocused();
@@ -309,64 +310,147 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
-// #370, AC-4: closing the details (Esc, a click outside, ⌘1) with an edited text asks first;
-// Keep editing (Esc) keeps it, Discard drops it. Unchanged text closes without asking.
-test('history-correct-discard', async ({ page }) => {
+// #370, AC-4: a changed correction is only ever dropped by Discard or replaced by a save. Every
+// way out asks first (Keep editing is the default, Esc); unchanged, it goes at once.
+async function startCorrect(page, text = 'Send the weekly update to everyone.') {
   await open(page, 'home.html#history');
-  const row = page.locator('.row[data-id="3"]');
-  const sheet = page.locator('#details');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Meta+e');
-  const editor = sheet.locator('textarea');
-  await editor.fill('Send the weekly update to everyone.');
-  // Esc away from the editor, then a click outside the sheet: both ask.
+  const editor = page.locator('#details textarea');
+  await editor.fill(text);
+  return editor;
+}
+
+test('history-correct-discard', async ({ page }) => {
+  const editor = await startCorrect(page);
+  const row = page.locator('.row[data-id="3"]');
+  const sheet = page.locator('#details');
+  const ask = page.locator('#discard');
+  const keep = async () => {
+    await expect(ask.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(editor).toHaveValue('Send the weekly update to everyone.');
+    await expect(editor).toBeFocused();
+  };
+  // Esc in the editor, and Cancel.
+  await page.keyboard.press('Escape');
+  await expect(ask).toBeVisible();
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  await keep();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toBeVisible();
+  await keep();
+  // Esc away from the editor, and a click outside the sheet.
   await sheet.locator('.player button').focus();
   await page.keyboard.press('Escape');
-  const ask = page.locator('#discard');
   await expect(ask).toBeVisible();
-  await expect(ask.getByRole('button', { name: 'Keep editing' })).toBeFocused();
-  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
-  await page.keyboard.press('Escape');
-  await expect(ask).toHaveCount(0);
-  await expect(sheet).toBeVisible();
-  await expect(editor).toHaveValue('Send the weekly update to everyone.');
-  await expect(editor).toBeFocused();
-  // ⌘1 would leave History: it asks too, and stays.
-  await page.keyboard.press('Meta+1');
-  await expect(ask).toBeVisible();
-  expect(await page.evaluate(() => location.hash)).toBe('#history');
-  await ask.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(editor).toBeFocused();
+  await keep();
   await page.mouse.click(5, 300);
   await expect(ask).toBeVisible();
+  await keep();
+  // Discard after Cancel ends the edit and keeps the sheet, the focus in it.
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Correct for ground truth' })).toBeFocused();
+  // Discard after a click outside closes the sheet.
+  await sheet.getByRole('button', { name: 'Correct for ground truth' }).click();
+  await editor.fill('Send the weekly update to everyone.');
+  await page.mouse.click(5, 300);
   await ask.getByRole('button', { name: 'Discard' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(row.locator('.text')).toHaveText('Send the weekly update to the team before lunch.');
   expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
-  // Unchanged: closes at once.
+  // Unchanged: Esc cancels at once, and a click outside closes at once.
   await page.keyboard.press('Meta+e');
   await expect(editor).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Correct for ground truth' }).click();
   await page.mouse.click(5, 300);
   await expect(sheet).toHaveCount(0);
   await expect(ask).toHaveCount(0);
 });
 
-// #370, AC-3: a save that fails says so in the sheet, and the edit stays.
+// #370, AC-4: leaving History (⌘1, or Rust setting the hash as Open Home does) keeps a changed
+// correction; History opens it again on its dictation.
+test('history-correct-leave', async ({ page }) => {
+  let editor = await startCorrect(page);
+  await editor.evaluate((t) => t.setSelectionRange(4, 4));
+  await page.keyboard.press('Meta+1');
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.keyboard.press('Meta+2');
+  editor = page.locator('#details textarea');
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  await page.evaluate(() => (location.hash = 'home'));
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.evaluate(() => (location.hash = 'history'));
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  // Saving still works on the kept correction.
+  await editor.press('Meta+Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('home_correct');
+});
+
+// #370, AC-4: closing the window with a changed correction asks first, through Tauri's
+// close-requested event; Discard then closes it (destroy), Keep editing keeps it. Unchanged, or
+// with no correction, the window closes as it always has (no listener).
+test('history-correct-close-window', async ({ page }) => {
+  const destroyed = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'plugin:window|destroy').length);
+  const ask = page.locator('#discard');
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('tauri://close-requested', null));
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  expect(await destroyed()).toBe(0);
+  // From another section, the close brings History back to ask.
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => window.__mockEmit('tauri://close-requested', null));
+  await expect(ask).toBeVisible();
+  expect(await page.evaluate(() => location.hash)).toBe('#history');
+  await expect(page.locator('#details textarea')).toHaveValue('Send the weekly update to everyone.');
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  expect(await destroyed()).toBe(1);
+  // No changed correction: nothing listens, so the close is the app's own.
+  await page.evaluate(() => window.__mockEmit('tauri://close-requested', null));
+  await expect(ask).toHaveCount(0);
+  expect(await destroyed()).toBe(1);
+});
+
+// #370, AC-3: a save that fails says so plainly in the sheet (the detail goes to the log), the
+// edit stays, and the message goes once the text changes. A second ⌘↵ while saving is ignored.
 test('history-correct-failed', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockOverrides = { home_correct: () => { throw new Error('The sample folder is not writable'); } };
+    window.__mockOverrides = { home_correct: () => { throw new Error('sample folder is not writable'); } };
   });
-  await open(page, 'home.html#history');
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Meta+e');
+  const editor = await startCorrect(page);
   const sheet = page.locator('#details');
-  const editor = sheet.locator('textarea');
-  await editor.fill('Send the weekly update to everyone.');
   await editor.press('Meta+Enter');
-  await expect(sheet.locator('#correct-error')).toContainText('The sample folder is not writable');
+  const error = sheet.locator('#correct-error');
+  await expect(error).toHaveText('Could not save it as ground truth. Your text is still here.');
   await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  await editor.press('End');
+  await editor.type('!');
+  await expect(error).toHaveCount(0);
+});
+
+test('history-correct-once', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) => new Promise((done) => setTimeout(() => done({ outcome: 'saved', text, changed: true }), 300)),
+    };
+  });
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await editor.press('Meta+Enter');
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
 });
 
 // #370, AC-5 (spec 267, R-3): a dictation without audio is not offered Correct, on the row, in

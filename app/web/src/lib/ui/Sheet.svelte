@@ -53,7 +53,15 @@
 />
 
 {#if open}
-  <div class="dim" role="presentation" onmousedown={close}></div>
+  <!-- A click on the dim moves no focus: a question it opens keeps its default button focused. -->
+  <div
+    class="dim"
+    role="presentation"
+    onmousedown={(e) => {
+      e.preventDefault();
+      close();
+    }}
+  ></div>
   <div class="sheet" class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
 {/if}
 

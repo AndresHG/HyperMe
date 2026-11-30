@@ -9,6 +9,7 @@
   import HistoryDetails from './HistoryDetails.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
+  import { changed, closeWindow, draft } from './draft.svelte';
   import { stop as stopAudio } from './player.svelte';
   import { forget, say, stateOf } from './rows.svelte';
   import { openSettings } from './settings.svelte';
@@ -34,12 +35,21 @@
     if (agreeFor !== null) keepButton?.focus();
   });
   // #370, AC-4: closing the details with an edited correction asks first.
-  let discarding = $state(false);
   let keepEditingButton = $state<HTMLButtonElement>();
   let detailsView = $state<HistoryDetails>();
   $effect(() => {
-    if (discarding) keepEditingButton?.focus();
+    if (asking !== null) keepEditingButton?.focus();
   });
+  // A correction kept while History was away opens again on its dictation (#370).
+  let kept = $state<Item | null>(null);
+  const opening = draft.id;
+  if (opening !== null) {
+    details = opening;
+    commands
+      .homeItem(opening)
+      .then((item) => (kept = item))
+      .catch(() => {});
+  }
   let before: [number, number] | null = null;
   let done = false;
   let loading = false;
@@ -48,7 +58,7 @@
   const itemOf = (id: number) => items.find((i) => i.id === id);
   const has = (id: number, action: string) => (itemOf(id)?.actions ?? []).some((a) => a.id === action);
   const selectedItem = $derived(selected === null ? undefined : itemOf(selected));
-  const detailsItem = $derived(details === null ? undefined : itemOf(details));
+  const detailsItem = $derived(details === null ? undefined : (itemOf(details) ?? (kept?.id === details ? kept : undefined)));
   // Copy is on the row itself, so the ⋯ menu leaves it out (⌘C still copies).
   const menuItems = $derived<MenuItem[]>(
     (selectedItem?.actions ?? []).filter((a) => a.id !== 'copy').map((a) => ({ id: a.id, label: a.label, key: a.key, danger: a.id === 'delete' })),
@@ -171,6 +181,7 @@
         const text = itemOf(id)?.text ?? '';
         state.mode = { kind: 'correct', text, from: text };
         say(id, null);
+        draft.id = id;
         details = id;
       }
       if (action === 'delete-sample') {
@@ -238,11 +249,13 @@
 
   // Correct (spec 267, R-4 to R-7): the whole text as it should have been, kept with the audio as
   // ground truth for benchmarks. The first save explains what is kept, once, in a modal (R-6).
+  let saving = false;
   async function sendCorrect(id: number, agreed: boolean) {
     const state = stateOf(id);
     const mode = state.mode;
     agreeFor = null;
-    if (mode?.kind !== 'correct') return;
+    if (mode?.kind !== 'correct' || saving) return;
+    saving = true;
     try {
       const outcome = await commands.homeCorrect(id, mode.text, agreed);
       if (outcome.outcome === 'needs_agreement') {
@@ -250,56 +263,71 @@
         return;
       }
       state.mode = null;
+      draft.id = null;
       details = null;
+      stopAudio();
       const item = await commands.homeItem(id);
       if (item) replace(item);
       say(id, outcome.changed ? 'Saved as ground truth. Press ↵ to paste it again' : 'Saved as ground truth');
       await select(id);
       list?.row(id)?.focus();
-    } catch (error) {
-      say(id, String(error), true);
+    } catch {
+      // The detail is in the log (home_correct); the page says it plainly (spec 267, GT-5).
+      say(id, 'Could not save it as ground truth. Your text is still here.', true);
+    } finally {
+      saving = false;
     }
   }
 
-  // Closing the details (Done, Esc, a click outside): an edited correction asks first (#370,
-  // AC-4); an unchanged one just goes. While a question is open over the sheet, it has the keys.
-  function closeDetails() {
-    if (details === null || agreeFor !== null || discarding) return;
-    const state = stateOf(details);
-    if (state.mode?.kind === 'correct') {
-      if (state.mode.text !== state.mode.from) {
-        discarding = true;
-        return;
-      }
-      state.mode = null;
+  // #370: a changed correction is only ever dropped by Discard or replaced by a save. Every way
+  // out of it comes here: Cancel and Esc in the editor end the edit and keep the sheet; Done, Esc
+  // and a click outside close the sheet; closing the window closes it. Unchanged, it just goes;
+  // changed, it asks first, and Discard then does what was asked.
+  type Exit = 'edit' | 'sheet' | 'window';
+  let asking = $state<Exit | null>(null);
+
+  function leave(exit: Exit) {
+    if (asking !== null || agreeFor !== null) return;
+    if (exit !== 'window' && details === null) return;
+    if (changed()) {
+      asking = exit;
+      return;
     }
+    finish(exit);
+  }
+
+  async function finish(exit: Exit) {
+    if (draft.id !== null && stateOf(draft.id).mode?.kind === 'correct') stateOf(draft.id).mode = null;
+    draft.id = null;
+    if (exit === 'window') return closeWindow();
+    if (exit === 'edit') {
+      await tick();
+      detailsView?.focusAfterEdit();
+      return;
+    }
+    // A correction never outlives its sheet.
+    if (details !== null && stateOf(details).mode?.kind === 'correct') stateOf(details).mode = null;
     details = null;
+    stopAudio();
   }
 
   async function keepEditing() {
-    discarding = false;
+    asking = null;
+    draft.closing = false;
     await tick();
     detailsView?.focusEditor();
   }
 
   function discard() {
-    discarding = false;
-    if (details !== null) stateOf(details).mode = null;
-    details = null;
+    const exit = asking;
+    asking = null;
+    draft.closing = false;
+    if (exit) finish(exit);
   }
 
-  // ⌘1 to ⌘9 and ⌘, would leave History with the correction in it: ask first instead.
+  // The window asked to close with a changed correction (draft.svelte.ts): ask here.
   $effect(() => {
-    const guard = (e: KeyboardEvent) => {
-      if (details === null || !e.metaKey || e.altKey || e.ctrlKey || !/^[1-9,]$/.test(e.key)) return;
-      const mode = stateOf(details).mode;
-      if (mode?.kind !== 'correct' || mode.text === mode.from) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      closeDetails();
-    };
-    window.addEventListener('keydown', guard, true);
-    return () => window.removeEventListener('keydown', guard, true);
+    if (draft.closing && details !== null && asking === null) asking = 'window';
   });
 
   // ---- Keys (R-13) ----
@@ -407,8 +435,12 @@
     }),
   ];
   onDestroy(() => {
-    // A correction left open (⌘1 with unchanged text) must not leave its row in a step.
-    if (details !== null && stateOf(details).mode?.kind === 'correct') stateOf(details).mode = null;
+    // Leaving History (⌘1, a link, Rust opening another section) keeps a changed correction for
+    // when History opens again; an unchanged one ends here, so its row is not left in a step.
+    if (!changed() && draft.id !== null) {
+      if (stateOf(draft.id).mode?.kind === 'correct') stateOf(draft.id).mode = null;
+      draft.id = null;
+    }
     clearTimeout(searchTimer);
     stopAudio();
     stops.forEach((s) => s.then((off) => off()));
@@ -463,14 +495,15 @@
   <div class="more" id="more">{more}</div>
 </section>
 
-<Sheet bind:open={() => detailsItem !== undefined, (open) => !open && closeDetails()} label="Dictation details" size="medium">
+<Sheet bind:open={() => detailsItem !== undefined, (open) => !open && leave('sheet')} label="Dictation details" size="medium">
   {#if detailsItem}
     <HistoryDetails
       bind:this={detailsView}
       item={detailsItem}
-      quiet={agreeFor !== null || discarding}
+      quiet={agreeFor !== null || asking !== null}
       onrun={(action) => details !== null && run(details, action)}
-      onclose={closeDetails}
+      onclose={() => leave('sheet')}
+      oncancel={() => leave('edit')}
       onsave={() => details !== null && sendCorrect(details, false)}
     />
   {/if}
@@ -491,7 +524,7 @@
   </div>
 </Sheet>
 
-<Sheet bind:open={() => discarding, (open) => !open && keepEditing()} label="Discard correction" size="alert">
+<Sheet bind:open={() => asking !== null, (open) => !open && keepEditing()} label="Discard correction" size="alert">
   <div class="agree" id="discard">
     <h2>Discard your correction?</h2>
     <p>The text you changed is not saved as ground truth.</p>
