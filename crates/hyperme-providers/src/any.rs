@@ -16,16 +16,22 @@ use hyperme_core::traits::{
     CleanupProvider, Error, ErrorKind, LiveSession, SpeechProvider, TextEditor, Transcript, Via,
 };
 
+use crate::assemblyai::{AssemblyAi, AssemblyAiSession};
 use crate::cleanup::ChatCleanup;
 use crate::commands::ChatModel;
 use crate::openai_rt::{OpenAiRealtime, OpenAiSession};
+use crate::soniox::{Soniox, SonioxSession};
 use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
+use crate::transcribe::{Upload, UploadSession};
 
 /// A speech provider of any protocol the app has.
 #[derive(Debug)]
 pub enum AnySpeech {
     Speechmatics(Speechmatics),
     OpenAi(OpenAiRealtime),
+    Soniox(Soniox),
+    AssemblyAi(AssemblyAi),
+    Upload(Upload),
 }
 
 /// A live session of any speech protocol.
@@ -33,6 +39,9 @@ pub enum AnySpeech {
 pub enum AnySession {
     Speechmatics(SpeechmaticsSession),
     OpenAi(OpenAiSession),
+    Soniox(SonioxSession),
+    AssemblyAi(AssemblyAiSession),
+    Upload(UploadSession),
 }
 
 /// A cleanup provider of any protocol the app has. Every cleanup host today speaks the
@@ -49,6 +58,19 @@ impl SpeechProvider for AnySpeech {
         match self {
             AnySpeech::Speechmatics(p) => p.open().await.map(AnySession::Speechmatics),
             AnySpeech::OpenAi(p) => p.open().await.map(AnySession::OpenAi),
+            AnySpeech::Soniox(p) => p.open().await.map(AnySession::Soniox),
+            AnySpeech::AssemblyAi(p) => p.open().await.map(AnySession::AssemblyAi),
+            AnySpeech::Upload(p) => p.open().await.map(AnySession::Upload),
+        }
+    }
+
+    fn set_terms(&self, terms: &[String]) {
+        match self {
+            AnySpeech::Speechmatics(p) => p.set_terms(terms),
+            AnySpeech::OpenAi(p) => p.set_terms(terms),
+            AnySpeech::Soniox(p) => p.set_terms(terms),
+            AnySpeech::AssemblyAi(p) => p.set_terms(terms),
+            AnySpeech::Upload(p) => p.set_terms(terms),
         }
     }
 }
@@ -58,6 +80,9 @@ impl LiveSession for AnySession {
         match self {
             AnySession::Speechmatics(s) => s.send_audio(pcm).await,
             AnySession::OpenAi(s) => s.send_audio(pcm).await,
+            AnySession::Soniox(s) => s.send_audio(pcm).await,
+            AnySession::AssemblyAi(s) => s.send_audio(pcm).await,
+            AnySession::Upload(s) => s.send_audio(pcm).await,
         }
     }
 
@@ -65,6 +90,9 @@ impl LiveSession for AnySession {
         match self {
             AnySession::Speechmatics(s) => s.finish().await,
             AnySession::OpenAi(s) => s.finish().await,
+            AnySession::Soniox(s) => s.finish().await,
+            AnySession::AssemblyAi(s) => s.finish().await,
+            AnySession::Upload(s) => s.finish().await,
         }
     }
 }
@@ -204,6 +232,9 @@ fn speech_for(
     match protocol(config, &s.provider)? {
         Protocol::SpeechmaticsRt => Ok(AnySpeech::Speechmatics(Speechmatics::new(s, key))),
         Protocol::OpenaiRealtime => Ok(AnySpeech::OpenAi(OpenAiRealtime::new(s, key))),
+        Protocol::SonioxRt => Ok(AnySpeech::Soniox(Soniox::new(s, key))),
+        Protocol::AssemblyaiRt => Ok(AnySpeech::AssemblyAi(AssemblyAi::new(s, key))),
+        Protocol::OpenaiTranscribe => Upload::new(s, key).map(AnySpeech::Upload),
         other => Err(wrong_role(&s.provider, other, "speech")),
     }
 }

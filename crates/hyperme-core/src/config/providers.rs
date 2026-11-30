@@ -19,13 +19,23 @@ pub enum Protocol {
     OpenaiChat,
     /// OpenAI's Realtime API in a transcription session (slice 8).
     OpenaiRealtime,
+    /// Soniox's real-time WebSocket API.
+    SonioxRt,
+    /// AssemblyAI's Universal Streaming WebSocket API (v3).
+    AssemblyaiRt,
+    /// An OpenAI-compatible `/audio/transcriptions` upload, sent whole on key release: Groq's
+    /// Whisper. It does not stream.
+    OpenaiTranscribe,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 3] = [
+    pub const ALL: [Protocol; 6] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
+        Protocol::SonioxRt,
+        Protocol::AssemblyaiRt,
+        Protocol::OpenaiTranscribe,
     ];
 
     /// The name written in the catalogue.
@@ -34,13 +44,20 @@ impl Protocol {
             Protocol::SpeechmaticsRt => "speechmatics-rt",
             Protocol::OpenaiChat => "openai-chat",
             Protocol::OpenaiRealtime => "openai-realtime",
+            Protocol::SonioxRt => "soniox-rt",
+            Protocol::AssemblyaiRt => "assemblyai-rt",
+            Protocol::OpenaiTranscribe => "openai-transcribe",
         }
     }
 
     /// The roles a client of this protocol can fill.
     pub fn roles(self) -> &'static [Role] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
+            Protocol::SpeechmaticsRt
+            | Protocol::OpenaiRealtime
+            | Protocol::SonioxRt
+            | Protocol::AssemblyaiRt
+            | Protocol::OpenaiTranscribe => &[Role::Speech],
             Protocol::OpenaiChat => &[Role::Cleanup, Role::Commands],
         }
     }
@@ -48,8 +65,11 @@ impl Protocol {
     /// The URL schemes its endpoint may use.
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
-            Protocol::OpenaiChat => &["https", "http"],
+            Protocol::SpeechmaticsRt
+            | Protocol::OpenaiRealtime
+            | Protocol::SonioxRt
+            | Protocol::AssemblyaiRt => &["wss", "ws"],
+            Protocol::OpenaiChat | Protocol::OpenaiTranscribe => &["https", "http"],
         }
     }
 }
