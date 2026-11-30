@@ -265,7 +265,9 @@ async fn provider_error_mid_session_is_reported() {
         None,
         started_then(|got| match got {
             Got::Binary(_) => {
-                vec![Reply::Json(json!({"message": "Error", "type": "quota_exceeded", "reason": "too many sessions"}))]
+                vec![Reply::Json(
+                    json!({"message": "Error", "type": "job_error", "reason": "the job failed"}),
+                )]
             }
             _ => vec![],
         }),
@@ -275,7 +277,7 @@ async fn provider_error_mid_session_is_reported() {
     session.send_audio(&[0; 480]).await.unwrap();
     let error = session.finish().await.unwrap_err();
     assert!(
-        error.message.contains("quota_exceeded") && error.message.contains("too many sessions"),
+        error.message.contains("job_error") && error.message.contains("the job failed"),
         "{}",
         error.message
     );
