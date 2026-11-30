@@ -100,6 +100,41 @@ async fn ac11_a_refused_main_provider_is_transcribed_by_the_fallback() {
     assert_eq!(appended(&server.await.unwrap().got), bytes(&audio()));
 }
 
+/// AC-11 for a busy Speechmatics (`quota_exceeded`): the fallback opens at once, with no wait
+/// in front of it, since a slot is held about 10 s and a quick retry almost never helps
+/// (review of PR 367).
+#[tokio::test]
+async fn a_busy_main_provider_hands_over_to_the_fallback_at_once() {
+    let (main, _) = serve(None, |got| {
+        if got.is("StartRecognition") {
+            vec![
+                Reply::Json(json!({"message": "Error", "type": "quota_exceeded",
+                    "reason": "Concurrent Quota Exceeded"})),
+                Reply::Close(4005),
+            ]
+        } else {
+            vec![]
+        }
+    })
+    .await;
+    let (spare, server) = serve(None, openai_server).await;
+    let speech =
+        speech_with_fallback(&config(&main, &spare), &keys(&["speechmatics", "spare"])).unwrap();
+    let opened = std::time::Instant::now();
+    let mut session = speech.open().await.unwrap();
+    assert!(
+        opened.elapsed() < std::time::Duration::from_millis(500),
+        "the fallback waited {:?}",
+        opened.elapsed()
+    );
+    for frame in audio() {
+        session.send_audio(&frame).await.unwrap();
+    }
+    let transcript = session.finish().await.unwrap();
+    assert_eq!(transcript.via.unwrap().name, "Spare");
+    assert_eq!(appended(&server.await.unwrap().got), bytes(&audio()));
+}
+
 /// AC-12: the Speechmatics connection drops after the second frame; on release the saved
 /// audio goes to OpenAI and its text comes back.
 #[tokio::test]

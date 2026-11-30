@@ -35,11 +35,6 @@ const FINAL_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_NOT_AUTHORISED: u16 = 4001;
 /// Close code for `quota_exceeded`: the account has as many sessions open as its plan allows.
 const CLOSE_QUOTA_EXCEEDED: u16 = 4005;
-/// How long to wait before the one retry of a session refused with `quota_exceeded`. The docs
-/// advise 5 to 10 s for a client that keeps retrying; one retry while the user is still
-/// speaking costs nothing at key release, and in the owner's speed test of 29 November 2026 the
-/// next attempt, about a second later, usually went through.
-const BUSY_RETRY_WAIT: Duration = Duration::from_secs(1);
 /// How long a finished session may take to send `EndOfTranscript` before it is closed anyway.
 /// Until then Speechmatics still counts it against the sessions the plan allows at once.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
@@ -88,10 +83,14 @@ impl Speechmatics {
         // dictation cancelled while this future is still running.
         let mut sink = Closer(Some(sink));
         let start = start_recognition(&self.model).to_string();
-        sink.get()
-            .send(Message::text(start))
-            .await
-            .map_err(|e| self.error(ErrorKind::Network, format!("the connection dropped: {e}")))?;
+        if let Err(e) = sink.get().send(Message::text(start)).await {
+            // Speechmatics may refuse right after the handshake, before it reads anything: the
+            // reason is then waiting on the stream, and it beats "the connection dropped".
+            let dropped = self.error(ErrorKind::Network, format!("the connection dropped: {e}"));
+            return Err(refusal(&self.provider, &mut stream)
+                .await
+                .unwrap_or(dropped));
+        }
         // Audio sent before the session has started could be refused, so wait for it.
         let started = async {
             while let Some(message) = stream.next().await {
@@ -136,12 +135,37 @@ impl Speechmatics {
     }
 }
 
+/// An Error or Close frame already waiting on the stream, read for at most a moment.
+async fn refusal(provider: &str, stream: &mut Stream) -> Option<Error> {
+    let read = async {
+        while let Some(next) = stream.next().await {
+            let Ok(message) = next else { break };
+            match message {
+                Message::Text(event) => {
+                    let value: Value = serde_json::from_str(event.as_str()).unwrap_or_default();
+                    if value["message"] == "Error" {
+                        return Some(server_error(provider, &value));
+                    }
+                }
+                Message::Close(frame) => return Some(closed_error(provider, frame.as_ref())),
+                _ => {}
+            }
+        }
+        None
+    };
+    timeout(Duration::from_millis(500), read)
+        .await
+        .ok()
+        .flatten()
+}
+
 /// The write half of a session's socket. Dropping it sends a Close frame on a spawned task:
 /// Speechmatics counts a session against the plan's limit of sessions at once until it is
 /// closed, and a socket dropped without one kept its place for seconds (29 November 2026).
 struct Closer(Option<Sink>);
 
 impl Closer {
+    /// Only while opening, before anything can take the sink.
     fn get(&mut self) -> &mut Sink {
         self.0
             .as_mut()
@@ -193,16 +217,11 @@ fn start_recognition(model: &str) -> Value {
 impl SpeechProvider for Speechmatics {
     type Session = SpeechmaticsSession;
 
-    /// A session refused because the plan's sessions at once are all in use (the user's
-    /// other devices, or a session still closing) is tried once more after a moment.
+    /// A refusal for want of a free slot (`quota_exceeded`) is not retried: a slot stays
+    /// taken about 10 s after its connection opens (measured 30 November 2026), so the speech
+    /// fallback opens at once if there is one, and otherwise the dictation ends with Retry.
     async fn open(&self) -> Result<SpeechmaticsSession, Error> {
-        match self.try_open().await {
-            Err(error) if error.kind == ErrorKind::Busy => {
-                tokio::time::sleep(BUSY_RETRY_WAIT).await;
-                self.try_open().await
-            }
-            other => other,
-        }
+        self.try_open().await
     }
 }
 
@@ -265,12 +284,18 @@ impl SpeechmaticsSession {
         }
     }
 
-    /// Sends a Close frame so a failed session does not stay open. Failures are ignored: the
-    /// socket may already be gone.
-    async fn close(&mut self) {
-        if let Some(sink) = self.sink.0.as_mut() {
-            let _ = sink.send(Message::Close(None)).await;
-        }
+    /// Closes a failed session: the Close frame goes out once, on a spawned task with a time
+    /// limit ([`Closer`]), so a stuck socket never delays showing the failure.
+    fn close(&mut self) {
+        drop(std::mem::replace(&mut self.sink, Closer(None)));
+    }
+
+    /// The write half, or the error for a session already closed.
+    fn sink(&mut self) -> Result<&mut Sink, Error> {
+        let provider = &self.provider;
+        self.sink.0.as_mut().ok_or_else(|| {
+            provider_error(provider, ErrorKind::Other, "the session has already ended")
+        })
     }
 
     async fn send_frame(&mut self, pcm: &[i16]) -> Result<(), Error> {
@@ -278,7 +303,7 @@ impl SpeechmaticsSession {
         // stream into a dead session.
         if self.reader.is_none() || self.reader_finished() {
             let (result, _) = self.reader_result().await;
-            self.close().await;
+            self.close();
             return Err(match result {
                 Ok(_) => {
                     provider_error(&self.provider, ErrorKind::Other, "the session ended early")
@@ -287,8 +312,7 @@ impl SpeechmaticsSession {
             });
         }
         let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-        self.sink
-            .get()
+        self.sink()?
             .send(Message::binary(bytes))
             .await
             .map_err(|e| {
@@ -326,7 +350,7 @@ impl LiveSession for SpeechmaticsSession {
         let force = json!({"message": "ForceEndOfUtterance"}).to_string();
         let end = json!({"message": "EndOfStream", "last_seq_no": self.sent}).to_string();
         for message in [force, end] {
-            if let Err(e) = self.sink.get().send(Message::text(message)).await {
+            if let Err(e) = self.sink()?.send(Message::text(message)).await {
                 // If the provider said why it hung up, the reader has the useful message.
                 if !self.reader_finished() {
                     return Err(provider_error(
@@ -340,7 +364,7 @@ impl LiveSession for SpeechmaticsSession {
         }
         let (result, rest) = self.reader_result().await;
         if result.is_err() {
-            self.close().await;
+            self.close();
         } else if let (Some(stream), Some(sink)) = (rest, self.sink.0.take()) {
             // The text goes to cleanup now; the session closes once Speechmatics is done.
             tokio::spawn(close_after_transcript(sink, stream));
