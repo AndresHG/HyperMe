@@ -117,6 +117,30 @@ biased, though. In History the owner corrects the app's own Speechmatics text, s
 start from Speechmatics' wording. A fair long-clip test needs gold texts written without either
 provider's transcript in front of the owner, or many more clips.
 
+### Soniox `stt-rt-v6`, 30 November [M]
+
+The setup was the same: wired network, 54 clips, Groq `v3` cleanup, language hints es and en, no
+custom terms. At key release the session sends 200 ms of silence, then `finalize`, as Soniox's
+docs ask.
+
+| Measure | Soniox | Speechmatics `melia-1` | `gpt-transcribe` streamed |
+| --- | --- | --- | --- |
+| Final transcript after release, median / p90 | 285 / 331 ms | ~110 / 145 ms (run 12) | 752 / 1121 ms |
+| Cleaned text after release, median / p90 | 617 / 803 ms | 444 / 570 ms (26 Nov) | 1101 / 1579 ms |
+| Raw WER, 50 clips (es / en / all) | 12.8% / 15.1% / 13.9% | 11.1% / 8.5% / 9.8% | 10.0% / 5.9% / 8.0% |
+| Raw WER with fillers ("uh", "eh", "um") removed | 11.8% / 12.2% / 12.0% | 11.1% / 8.5% / 9.8% | |
+| Cleaned, edits per 100 characters | 8.9 | 7.6 (26 Nov, `v3` live) | 6.8 |
+| Price per hour | $0.12 | $0.40 | $0.27 |
+
+What this shows:
+
+- **Fillers explain part of Soniox's raw score.** Soniox writes down fillers that the gold texts
+  leave out and that Speechmatics drops on its own: 21 of its 59 inserted words.
+- **Without fillers it is still behind Speechmatics.** It is close in Spanish (11.8% against 11.1%)
+  and clearly worse in English (12.2% against 8.5%).
+- **It is fast enough and much cheaper,** but not more accurate.
+- **Not tried yet: custom terms** (`context.terms`), which would help with names.
+
 ## The field, 30 November 2026
 
 ### Prices and features
@@ -204,8 +228,9 @@ Steps 1 to 3 are cheap and settle the question. Step 4 depends on their results.
    7.6 edits per 100 characters.
 2. **Done on 30 November:** `gpt-transcribe` as a committed turn is too slow (752 ms median); see
    above.
-3. **Measure Soniox `stt-rt-v6` and Gemini 3.5 Transcribe Live on the same 54 clips.** flowbench
-   now has both (`--stt-provider soniox`, `--stt-provider gemini`), and they wait only for keys.
+3. **Soniox, done on 30 November:** fast and the cheapest, but less accurate than Speechmatics,
+   mainly in English (see above). **Gemini 3.5 Transcribe Live** is still to run
+   (`--stt-provider gemini`); it waits for a key.
    ElevenLabs is left out by the owner's choice (30 November). Add 1 to 3 minute clips once the
    owner has corrected some in History.
 4. **Choose by one rule:** the most accurate provider whose 90th percentile from key release to text
