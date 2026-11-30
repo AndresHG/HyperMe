@@ -1,8 +1,8 @@
 <script lang="ts">
   // One dictation in History (R-8, R-11, R-13 to R-18), a row of its day's card: the time, the
   // whole text with the search's marks, the app, and on hover Play, Copy, Correct and ⋯, as in
-  // Wispr Flow. A click opens its details sheet. Under the text, the bar shows the step in
-  // progress (Correct, Fix a word, Delete) or a notice. The flag icon is kept for Send feedback
+  // Wispr Flow. A click opens its details sheet, where Correct edits the text beside the audio
+  // (#370). Under the text, the bar shows the step in progress (Fix a word, Delete) or a notice. The flag icon is kept for Send feedback
   // (#295).
   import type { Item } from '../lib/ipc';
   import { marks, timeFormat } from './format';
@@ -25,7 +25,6 @@
     onmenu,
     onfixtext,
     onsendfix,
-    onsendcorrect,
   }: {
     item: Item;
     words: string[];
@@ -43,18 +42,17 @@
     /** A selection in the text, maybe the word to fix (R-17). */
     onfixtext: () => void;
     onsendfix: () => void;
-    /** Save as ground truth (spec 267, R-4). */
-    onsendcorrect: () => void;
   } = $props();
 
   const row = $derived(stateOf(item.id));
   const failed = $derived(item.state === 'failed');
-  const open = $derived(Boolean(row.mode || row.working || row.say || failed));
+  // Correct is edited in the details sheet (#370), never here.
+  const step = $derived(row.mode?.kind === 'correct' ? null : row.mode);
+  const open = $derived(Boolean(step || row.working || row.say || failed));
   const playing = $derived(player.id === item.id && player.playing);
   const has = (id: string) => item.actions.some((a) => a.id === id);
   let node = $state<HTMLDivElement>();
   let fixInput = $state<HTMLInputElement>();
-  let correctInput = $state<HTMLTextAreaElement>();
 
   // Every row is measured, so the rows under it sit right: the text is never cut.
   $effect(() => {
@@ -67,13 +65,6 @@
 
   $effect(() => {
     if (row.mode?.kind === 'fix-type') fixInput?.focus();
-  });
-
-  // Spec 267, R-4: Correct opens the whole text, selected, ready to type over.
-  $effect(() => {
-    if (row.mode?.kind !== 'correct' || !correctInput) return;
-    correctInput.focus();
-    correctInput.select();
   });
 
   /** Focuses the row, for the arrow keys. */
@@ -154,27 +145,6 @@
         <span class="ask"
           >Delete this dictation and its audio?{#if item.sample} Its ground truth stays.{/if} <kbd>↵</kbd> Delete · <kbd>Esc</kbd> Keep</span
         >
-      {:else if row.mode?.kind === 'correct'}
-        {@const mode = row.mode}
-        <textarea
-          bind:this={correctInput}
-          bind:value={mode.text}
-          rows="3"
-          aria-label="The text as it should have been"
-          onkeydown={(e) => {
-            if (e.key === 'Enter' && e.metaKey) {
-              e.preventDefault();
-              e.stopPropagation();
-              onsendcorrect();
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              row.mode = null;
-            }
-          }}
-        ></textarea>
-        <span class="say">Type it as it should have been. <kbd>⌘↵</kbd> Save as ground truth · <kbd>Esc</kbd> Cancel</span>
       {:else if row.mode?.kind === 'fix-select'}
         <span class="say">Select the wrong word in the text, or double-click it. <kbd>Esc</kbd> Cancel</span>
       {:else if row.mode?.kind === 'fix-type'}
@@ -238,7 +208,6 @@
   .ask { color: var(--color-label); }
   .ask.warn { color: var(--color-orange-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
-  textarea { flex: 1 1 100%; font: inherit; font-size: var(--text-body); line-height: 1.45; padding: var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; resize: vertical; }
   /* A quiet tag after the app: Ground truth, and a voice edit's instruction (spec 151, R-28). */
   .tag { margin-left: var(--space-2); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
   input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; width: 200px; }

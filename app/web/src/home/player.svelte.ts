@@ -45,7 +45,11 @@ export function toggle(id: number, seconds = 0) {
 
 /** Jumps to a point of the dictation playing or paused. */
 export function seek(seconds: number) {
-  if (audio && player.id !== null) audio.currentTime = seconds;
+  if (!audio || player.id === null) return;
+  // Just short of the end, so a step forward does not end and reset the player.
+  const to = Math.max(0, player.length ? Math.min(player.length - 0.05, seconds) : seconds);
+  audio.currentTime = to;
+  player.at = to;
 }
 
 /** Stops and frees the audio. */

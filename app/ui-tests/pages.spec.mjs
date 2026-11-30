@@ -206,38 +206,195 @@ for (const on of [false, true]) {
   });
 }
 
-// Spec 267, AC-10 (R-4, R-6): Correct opens the whole text selected; Esc cancels; ⌘↵ saves, and
-// the first save asks once, in a modal, before anything is kept; the row then shows its mark.
+// Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
+// dictation's details with the whole text selected in an editor, never in the list row; Esc
+// cancels; ⌘↵ saves, the first save asks once, in a modal, before anything is kept; the details
+// then close and the row shows the corrected text and its mark.
 test('history-correct', async ({ page }) => {
   await open(page, 'home.html#history');
   const row = page.locator('.row[data-id="3"]');
-  // A click opens the details sheet (below); the arrows select without it.
+  const sheet = page.locator('#details');
+  // A click opens the details sheet; the arrows select without it.
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Meta+e');
-  const editor = row.locator('textarea');
+  await expect(sheet).toBeVisible();
+  const editor = sheet.locator('textarea');
   await expect(editor).toBeFocused();
   expect(await editor.evaluate((t) => t.selectionEnd - t.selectionStart)).toBe('Send the weekly update to the team before lunch.'.length);
+  await expect(row.locator('textarea')).toHaveCount(0);
+  // Esc in the editor cancels the edit and leaves the details open.
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
-
-  await page.keyboard.press('Meta+e');
+  await expect(sheet).toBeVisible();
+  // The details offer the action themselves (#370, AC-1).
+  await sheet.getByRole('button', { name: 'Correct for ground truth' }).click();
+  await expect(editor).toBeFocused();
   await editor.fill('Send the weekly update to the whole team before lunch.');
   await page.keyboard.press('Meta+Enter');
   // The one-time modal (R-6): Esc closes it and keeps nothing; the next save asks again.
   const modal = page.locator('#agree');
   await expect(modal).toBeVisible();
-  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(modal).toHaveCount(0);
   await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue('Send the weekly update to the whole team before lunch.');
   await editor.press('Meta+Enter');
   await expect(modal).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(modal).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
   await expect(row.locator('.say')).toHaveText('Saved as ground truth. Press ↵ to paste it again');
   await expect(row.locator('.truth')).toHaveText('Ground truth');
   await expect(row.locator('.text')).toHaveText('Send the weekly update to the whole team before lunch.');
+  // The row's own Correct button also opens the details (#370, AC-1).
+  await row.hover();
+  await row.locator('button[aria-label="Correct for ground truth"]').click();
+  await expect(sheet.locator('textarea')).toBeFocused();
+});
+
+// #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
+// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
+test('history-correct-audio', async ({ page }) => {
+  // No audio is served here: a stand-in element plays silently from wherever it is told.
+  await page.addInitScript(() => {
+    const P = HTMLMediaElement.prototype;
+    Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
+    P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
+    P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
+  });
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const sheet = page.locator('#details');
+  const editor = sheet.locator('textarea');
+  const play = sheet.locator('.player button');
+  const clock = sheet.locator('.clock');
+  await expect(sheet.locator('.player')).toBeVisible();
+  await expect(sheet.locator('.hint')).toContainText('⌥Space');
+  await expect(sheet.locator('.hint')).toContainText('⌥⌘←');
+  await editor.fill('Send the weekly update to the team before lunch, please.');
+  await editor.evaluate((t) => t.setSelectionRange(9, 15));
+  const kept = async () => {
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue('Send the weekly update to the team before lunch, please.');
+    expect(await editor.evaluate((t) => [t.selectionStart, t.selectionEnd])).toEqual([9, 15]);
+  };
+
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Pause');
+  await kept();
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await expect(clock).toHaveText('0:05 / 0:12');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
+  await expect(clock).toHaveText('0:10 / 0:12');
+  await page.keyboard.press('Alt+Meta+ArrowLeft');
+  await expect(clock).toHaveText('0:05 / 0:12');
+  await kept();
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await kept();
+
+  // The mouse: the play button and a click on the bar leave the editor as it was.
+  await play.click();
+  await expect(play).toHaveAttribute('aria-label', 'Pause');
+  await kept();
+  const bar = await sheet.locator('input[type="range"]').boundingBox();
+  await page.mouse.click(bar.x + bar.width * 0.25, bar.y + bar.height / 2);
+  await expect(clock).toHaveText(/^0:0[2-4] \/ 0:12$/);
+  await kept();
+  await expect(page).toHaveScreenshot('history-correct.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+});
+
+// #370, AC-4: closing the details (Esc, a click outside, ⌘1) with an edited text asks first;
+// Keep editing (Esc) keeps it, Discard drops it. Unchanged text closes without asking.
+test('history-correct-discard', async ({ page }) => {
+  await open(page, 'home.html#history');
+  const row = page.locator('.row[data-id="3"]');
+  const sheet = page.locator('#details');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const editor = sheet.locator('textarea');
+  await editor.fill('Send the weekly update to everyone.');
+  // Esc away from the editor, then a click outside the sheet: both ask.
+  await sheet.locator('.player button').focus();
+  await page.keyboard.press('Escape');
+  const ask = page.locator('#discard');
+  await expect(ask).toBeVisible();
+  await expect(ask.getByRole('button', { name: 'Keep editing' })).toBeFocused();
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+  await expect(editor).toBeFocused();
+  // ⌘1 would leave History: it asks too, and stays.
+  await page.keyboard.press('Meta+1');
+  await expect(ask).toBeVisible();
+  expect(await page.evaluate(() => location.hash)).toBe('#history');
+  await ask.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(editor).toBeFocused();
+  await page.mouse.click(5, 300);
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'Discard' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(row.locator('.text')).toHaveText('Send the weekly update to the team before lunch.');
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_correct');
+  // Unchanged: closes at once.
+  await page.keyboard.press('Meta+e');
+  await expect(editor).toBeFocused();
+  await page.mouse.click(5, 300);
+  await expect(sheet).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+});
+
+// #370, AC-3: a save that fails says so in the sheet, and the edit stays.
+test('history-correct-failed', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: () => { throw new Error('The sample folder is not writable'); } };
+  });
+  await open(page, 'home.html#history');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+e');
+  const sheet = page.locator('#details');
+  const editor = sheet.locator('textarea');
+  await editor.fill('Send the weekly update to everyone.');
+  await editor.press('Meta+Enter');
+  await expect(sheet.locator('#correct-error')).toContainText('The sample folder is not writable');
+  await expect(editor).toHaveValue('Send the weekly update to everyone.');
+});
+
+// #370, AC-5 (spec 267, R-3): a dictation without audio is not offered Correct, on the row, in
+// the details or by ⌘E.
+test('history-correct-no-audio', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const actions = [
+      { id: 'details', label: 'Details', key: 'Space' },
+      { id: 'copy', label: 'Copy', key: '⌘C' },
+      { id: 'paste', label: 'Paste again', key: '↵' },
+      { id: 'delete', label: 'Delete', key: '⌘⌫' },
+    ];
+    const quiet = { id: 8, started_ms: now - 60000, app: 'Notes', language: 'en', text: 'A dictation whose audio is gone.', state: 'done', message: null, has_audio: false, sample: false, audio_ms: 0, heard: null, actions };
+    window.__mockOverrides = { home_page: [quiet], home_item: () => quiet };
+  });
+  await open(page, 'home.html#history');
+  const row = page.locator('.row[data-id="8"]');
+  await page.keyboard.press('ArrowDown');
+  await expect(row.locator('button[aria-label="Correct for ground truth"]')).toHaveCount(0);
+  await page.keyboard.press('Meta+e');
+  await expect(page.locator('textarea')).toHaveCount(0);
+  await page.keyboard.press(' ');
+  const sheet = page.locator('#details');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Correct for ground truth' })).toHaveCount(0);
+  await page.keyboard.press('Meta+e');
+  await expect(sheet.locator('textarea')).toHaveCount(0);
 });
 
 // History as Wispr Flow lays it out (owner, 28 November 2026): on hover a row shows Play, Copy,

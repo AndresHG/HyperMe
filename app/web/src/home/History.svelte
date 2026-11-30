@@ -33,6 +33,13 @@
   $effect(() => {
     if (agreeFor !== null) keepButton?.focus();
   });
+  // #370, AC-4: closing the details with an edited correction asks first.
+  let discarding = $state(false);
+  let keepEditingButton = $state<HTMLButtonElement>();
+  let detailsView = $state<HistoryDetails>();
+  $effect(() => {
+    if (discarding) keepEditingButton?.focus();
+  });
   let before: [number, number] | null = null;
   let done = false;
   let loading = false;
@@ -122,8 +129,8 @@
   async function run(id: number, action: string) {
     if (!has(id, action)) return;
     const state = stateOf(id);
-    // A step that happens on the row closes the details sheet first.
-    if (details !== null && ['correct', 'fix', 'delete'].includes(action)) {
+    // A step that happens on the row closes the details sheet first; Correct happens in it.
+    if (details !== null && ['fix', 'delete'].includes(action)) {
       details = null;
       await select(id);
     }
@@ -159,7 +166,13 @@
         state.mode = { kind: 'fix-select' };
         offerFix(id);
       }
-      if (action === 'correct') state.mode = { kind: 'correct', text: itemOf(id)?.text ?? '' };
+      // #370: Correct edits the text in the details sheet, beside the audio bar.
+      if (action === 'correct') {
+        const text = itemOf(id)?.text ?? '';
+        state.mode = { kind: 'correct', text, from: text };
+        say(id, null);
+        details = id;
+      }
       if (action === 'delete-sample') {
         await commands.homeDeleteSample(id);
         const item = await commands.homeItem(id);
@@ -237,13 +250,57 @@
         return;
       }
       state.mode = null;
+      details = null;
       const item = await commands.homeItem(id);
       if (item) replace(item);
       say(id, outcome.changed ? 'Saved as ground truth. Press ↵ to paste it again' : 'Saved as ground truth');
+      await select(id);
+      list?.row(id)?.focus();
     } catch (error) {
       say(id, String(error), true);
     }
   }
+
+  // Closing the details (Done, Esc, a click outside): an edited correction asks first (#370,
+  // AC-4); an unchanged one just goes. While a question is open over the sheet, it has the keys.
+  function closeDetails() {
+    if (details === null || agreeFor !== null || discarding) return;
+    const state = stateOf(details);
+    if (state.mode?.kind === 'correct') {
+      if (state.mode.text !== state.mode.from) {
+        discarding = true;
+        return;
+      }
+      state.mode = null;
+    }
+    details = null;
+  }
+
+  async function keepEditing() {
+    discarding = false;
+    await tick();
+    detailsView?.focusEditor();
+  }
+
+  function discard() {
+    discarding = false;
+    if (details !== null) stateOf(details).mode = null;
+    details = null;
+  }
+
+  // ⌘1 to ⌘9 and ⌘, would leave History with the correction in it: ask first instead.
+  $effect(() => {
+    const guard = (e: KeyboardEvent) => {
+      if (details === null || !e.metaKey || e.altKey || e.ctrlKey || !/^[1-9,]$/.test(e.key)) return;
+      const mode = stateOf(details).mode;
+      if (mode?.kind !== 'correct' || mode.text === mode.from) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeDetails();
+    };
+    window.addEventListener('keydown', guard, true);
+    return () => window.removeEventListener('keydown', guard, true);
+  });
 
   // ---- Keys (R-13) ----
   function onkeydown(e: KeyboardEvent) {
@@ -350,6 +407,8 @@
     }),
   ];
   onDestroy(() => {
+    // A correction left open (⌘1 with unchanged text) must not leave its row in a step.
+    if (details !== null && stateOf(details).mode?.kind === 'correct') stateOf(details).mode = null;
     clearTimeout(searchTimer);
     stopAudio();
     stops.forEach((s) => s.then((off) => off()));
@@ -400,18 +459,24 @@
     onmenu={openMenu}
     onfixtext={offerFix}
     onsendfix={(id) => sendFix(id, false)}
-    onsendcorrect={(id) => sendCorrect(id, false)}
   />
   <div class="more" id="more">{more}</div>
 </section>
 
-<Sheet bind:open={() => detailsItem !== undefined, (open) => !open && (details = null)} label="Dictation details" size="medium">
+<Sheet bind:open={() => detailsItem !== undefined, (open) => !open && closeDetails()} label="Dictation details" size="medium">
   {#if detailsItem}
-    <HistoryDetails item={detailsItem} onrun={(action) => details !== null && run(details, action)} onclose={() => (details = null)} />
+    <HistoryDetails
+      bind:this={detailsView}
+      item={detailsItem}
+      quiet={agreeFor !== null || discarding}
+      onrun={(action) => details !== null && run(details, action)}
+      onclose={closeDetails}
+      onsave={() => details !== null && sendCorrect(details, false)}
+    />
   {/if}
 </Sheet>
 
-<Sheet bind:open={() => agreeFor !== null, (open) => !open && (agreeFor = null)} label="Keep ground truth" size="alert">
+<Sheet bind:open={() => agreeFor !== null, (open) => !open && ((agreeFor = null), keepEditing())} label="Keep ground truth" size="alert">
   <div class="agree" id="agree">
     <h2>Keep this as ground truth?</h2>
     <p>
@@ -420,8 +485,19 @@
       providers.
     </p>
     <div class="buttons">
-      <Button onclick={() => (agreeFor = null)}>Not now</Button>
+      <Button onclick={() => ((agreeFor = null), keepEditing())}>Not now</Button>
       <Button variant="primary" bind:ref={keepButton} onclick={() => agreeFor !== null && sendCorrect(agreeFor, true)}>Keep ground truth</Button>
+    </div>
+  </div>
+</Sheet>
+
+<Sheet bind:open={() => discarding, (open) => !open && keepEditing()} label="Discard correction" size="alert">
+  <div class="agree" id="discard">
+    <h2>Discard your correction?</h2>
+    <p>The text you changed is not saved as ground truth.</p>
+    <div class="buttons">
+      <Button onclick={discard}>Discard</Button>
+      <Button variant="primary" bind:ref={keepEditingButton} onclick={keepEditing}>Keep editing</Button>
     </div>
   </div>
 </Sheet>
