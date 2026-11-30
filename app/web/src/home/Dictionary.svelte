@@ -2,22 +2,24 @@
   // The Dictionary page (spec 93, R-10 to R-13, R-15 to R-19), in Home only, in Wispr Flow's
   // layout (V0.1 redesign, owner, 27 November 2026). One add row, always open: type the word and
   // press Add or ↵; the "Correct a misspelling" switch turns it into misspelling → word, and Edit
-  // loads a row into it. The whole list is saved on each change through `dictionary_save`.
+  // loads a word or a misspelling into it. The whole list is saved on each change through
+  // `dictionary_save`. One row per word, its misspellings beside it: what fits on one line, then
+  // +N, which shows the rest (#369). A misspelling's actions are in a menu on it.
   // Learning: a Suggested block on top while fixes wait, a "learned" mark with Undo in place of
   // Remove, and the "Learn from my edits" switch at the bottom.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { commands, type DictionaryView } from '../lib/ipc';
-  import { Switch } from '../lib/ui';
-  import { key, toEntries, toRows, type Row } from './dictionary';
+  import { commands, type DictionaryEntry, type DictionaryView } from '../lib/ipc';
+  import { Button, Menu, Switch, type MenuItem } from '../lib/ui';
+  import { add, group, key, removeHeard, removeWord, replace, type Target } from './dictionary';
   import Icon from './Icon.svelte';
 
   let { say }: { say: (message: string) => void } = $props();
 
-  let rows = $state<Row[]>([]);
+  let rows = $state<DictionaryEntry[]>([]);
   let view = $state<DictionaryView | null>(null);
   let learning = $state(true);
-  let editing = $state(-1);
+  let editing = $state<Target | null>(null);
   let misspelling = $state(false);
   let wrong = $state('');
   let right = $state('');
@@ -31,48 +33,101 @@
   let wrongInput = $state<HTMLInputElement>();
   let rightInput = $state<HTMLInputElement>();
   let file = $state<HTMLInputElement>();
+  // Rows showing all their misspellings, by word; and how many fit on one line in the others,
+  // with where +N goes.
+  const opened = new SvelteSet<string>();
+  let fits = $state<Record<string, { n: number; left: number }>>({});
+  let menuOpen = $state(false);
+  let menuAt = $state({ x: 0, y: 0 });
+  let menuFor = $state<Target | null>(null);
 
   const learned = $derived(view?.learned ?? []);
-  const isLearned = (r: Row) => learned.some((l) => key(l.written) === key(r.word) && key(l.heard) === key(r.wrong));
+  const isLearned = (word: string, heard: string) =>
+    learned.some((l) => key(l.written) === key(word) && key(l.heard) === key(heard));
   const q = $derived(key(search || typed));
-  const shown = $derived(rows.map((r, i) => ({ r, i })).filter(({ r }) => !q || key(r.word + ' ' + r.wrong).includes(q)));
+  const shown = $derived(rows.filter((r) => !q || key(r.written + ' ' + r.heard.join(' ')).includes(q)));
+  const menuItems = $derived<MenuItem[]>(
+    menuFor?.heard && isLearned(menuFor.word, menuFor.heard)
+      ? [{ id: 'edit', label: 'Edit' }, { id: 'undo', label: 'Undo' }]
+      : [{ id: 'edit', label: 'Edit' }, { id: 'remove', label: 'Remove', danger: true }],
+  );
+
+  // What fits on one line of a row's misspellings (AC-2): the rest are hidden, not removed from
+  // the layout, so each keeps its width to measure; +N sits after the last one shown. `heard` is
+  // read so that a change to the misspellings measures again.
+  function fit(word: string, heard: string[]) {
+    void heard.length;
+    return (node: HTMLElement) => {
+      const measure = () => {
+        const items = [...node.querySelectorAll<HTMLElement>(':scope > .dict-item')];
+        const more = node.querySelector<HTMLElement>(':scope > .dict-more');
+        const end = (i: number) => (items[i]?.offsetLeft ?? 0) + (items[i]?.offsetWidth ?? 0);
+        let n = items.length;
+        if (n && end(n - 1) > node.clientWidth) {
+          const room = node.clientWidth - (more ? more.offsetWidth + parseFloat(getComputedStyle(more).marginLeft) : 0);
+          n = 0;
+          while (n < items.length && end(n) <= room) n++;
+        }
+        const left = n ? end(n - 1) : 0;
+        if (fits[word]?.n !== n || fits[word]?.left !== left) fits[word] = { n, left };
+      };
+      untrack(measure);
+      const watch = new ResizeObserver(measure);
+      watch.observe(node);
+      return () => watch.disconnect();
+    };
+  }
 
   async function focusField() {
     await tick();
     (misspelling ? wrongInput : rightInput)?.focus();
   }
 
-  function open(i: number) {
-    editing = i;
+  function open(t: Target | null) {
+    editing = t;
     confirmedCommon = '';
-    const row = rows[i] ?? { word: '', wrong: '' };
-    misspelling = !!row.wrong;
-    wrong = row.wrong;
-    right = row.word;
+    const heard = t?.heard ?? '';
+    misspelling = !!heard;
+    wrong = heard;
+    right = t?.word ?? '';
     hint = '';
     typed = '';
-    submitLabel = i >= 0 ? 'Save' : 'Add';
+    submitLabel = t ? 'Save' : 'Add';
     focusField();
   }
-  const close = () => open(-1);
+  const close = () => open(null);
 
   function show(v: DictionaryView) {
     view = v;
     learning = v.learning !== false;
-    rows = toRows(v.entries);
+    rows = group(v.entries);
     if (v.error) say(v.error);
   }
 
-  async function save(next: Row[]) {
-    try {
-      show(await commands.dictionarySave(toEntries(next)));
-      say('');
-      return true;
-    } catch (e) {
-      say(String(e));
-      return false;
-    }
+  // Each change is applied to the list as it is stored now, not as the page last showed it, so
+  // a word learned or fixed from History while the page is open is never saved away; and the
+  // changes run one after another, so a quick second one starts from the first one's result.
+  // Suggestions and imports wait in the same line.
+  let pending: Promise<boolean> = Promise.resolve(true);
+  function inTurn(step: () => Promise<DictionaryView>) {
+    pending = pending.then(async () => {
+      try {
+        show(await step());
+        say('');
+        return true;
+      } catch (e) {
+        say(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+    });
+    return pending;
   }
+  const save = (change: (entries: DictionaryEntry[]) => DictionaryEntry[]) =>
+    inTurn(async () => {
+      const stored = await commands.dictionaryView();
+      if (stored.error) throw new Error(stored.error);
+      return commands.dictionarySave(change(group(stored.entries)));
+    });
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -81,7 +136,7 @@
     if (misspelling && !heard) return wrongInput?.focus();
     if (!word) return rightInput?.focus();
     if (heard.includes(',')) {
-      hint = 'One misspelling at a time: add each as its own row.';
+      hint = 'One misspelling at a time: add each on its own.';
       return;
     }
     // R-17: a common misspelling would be replaced everywhere, so it needs a second press.
@@ -91,24 +146,34 @@
       submitLabel = 'Add anyway';
       return;
     }
-    const next = rows.slice();
-    const row = { word, wrong: heard };
-    if (editing >= 0) next[editing] = row;
-    else next.unshift(row);
-    if (await save(next)) close();
+    // AC-4: a misspelling of a word already listed joins that word's row.
+    const t = editing;
+    // A new edit opened while this one saved stays open.
+    if ((await save((entries) => (t ? replace(entries, t, word, heard) : add(entries, word, heard)))) && editing === t) close();
   }
 
-  // R-18, R-19: undoing a learned row removes it, and it is never learned again.
-  function remove(i: number, r: Row) {
-    const mine = isLearned(r);
-    // Undoing the last learned misspelling of a word the user added keeps the word.
-    const last = !rows.some((o, j) => j !== i && key(o.word) === key(r.word));
-    const wordLearned = learned.some((l) => key(l.written) === key(r.word) && !l.heard);
-    save(
-      mine && r.wrong && last && !wordLearned
-        ? rows.map((o, j) => (j === i ? { word: r.word, wrong: '' } : o))
-        : rows.filter((_, j) => j !== i),
-    );
+  // Removing a misspelling keeps its word. R-18, R-19: undoing a learned one removes it, and it is
+  // never learned again; undoing the last learned misspelling of a learned word removes the word.
+  function removeMisspelling(word: string, heard: string) {
+    const undo = isLearned(word, heard) && isLearned(word, '');
+    save((entries) => {
+      const next = removeHeard(entries, word, heard);
+      const left = next.find((e) => key(e.written) === key(word));
+      return undo && left && !left.heard.length ? removeWord(next, word) : next;
+    });
+  }
+
+  function showMenu(e: MouseEvent, t: Target) {
+    const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menuFor = t;
+    menuAt = { x: at.left, y: at.bottom + 4 };
+    menuOpen = true;
+  }
+
+  function picked(id: string) {
+    if (!menuFor) return;
+    if (id === 'edit') open(menuFor);
+    else if (menuFor.heard) removeMisspelling(menuFor.word, menuFor.heard);
   }
 
   async function suggestion(s: DictionaryView['suggestions'][number], add: boolean) {
@@ -118,12 +183,7 @@
       say(`“${s.heard}” is a common word. HyperMe will replace it everywhere.`);
       return;
     }
-    try {
-      show(await commands.dictionarySuggestion(s.written, s.heard, add));
-      say('');
-    } catch (e) {
-      say(String(e));
-    }
+    inTurn(() => commands.dictionarySuggestion(s.written, s.heard, add));
   }
 
   async function setLearning(on: boolean) {
@@ -139,12 +199,8 @@
     const chosen = file?.files?.[0];
     if (file) file.value = '';
     if (!chosen) return;
-    try {
-      show(await commands.dictionaryImport(chosen.name, await chosen.text()));
-      say('');
-    } catch (e) {
-      say(String(e));
-    }
+    const text = await chosen.text();
+    inTurn(() => commands.dictionaryImport(chosen.name, text));
   }
 
   async function exportAs(format: 'csv' | 'text') {
@@ -182,7 +238,7 @@
 
   <!-- Esc anywhere in the add row leaves an edit. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <form class="dict-sheet" class:editing={editing >= 0} onsubmit={submit} onkeydown={(e) => e.key === 'Escape' && close()}>
+  <form class="dict-sheet" class:editing={!!editing} onsubmit={submit} onkeydown={(e) => e.key === 'Escape' && close()}>
     <div class="dict-fields">
       <input
         class="dict-wrong"
@@ -197,7 +253,7 @@
           if (confirmedCommon) {
             confirmedCommon = '';
             hint = '';
-            submitLabel = editing >= 0 ? 'Save' : 'Add';
+            submitLabel = editing ? 'Save' : 'Add';
           }
         }}
       />
@@ -212,10 +268,10 @@
         placeholder={misspelling ? 'Correct spelling' : 'Word, as it should be written'}
         aria-label={misspelling ? 'Correct spelling' : 'Word'}
         oninput={() => {
-          if (editing < 0 && !misspelling) typed = right;
+          if (!editing && !misspelling) typed = right;
         }}
       />
-      <button type="button" class:hidden={editing < 0} onclick={close}>Cancel</button>
+      <button type="button" class:hidden={!editing} onclick={close}>Cancel</button>
       <button type="submit" class="main">{submitLabel}</button>
     </div>
     <label class="dict-switch"><Switch bind:checked={misspelling} onchange={focusField} /><span>Correct a misspelling</span></label>
@@ -228,27 +284,54 @@
     <div class="dict-row dict-head"><span>Word</span><span>Often heard as</span><span></span></div>
   {/if}
   <div class="dict-rows">
-    {#each shown as { r, i } (i)}
-      {@const mine = isLearned(r)}
-      <div class="dict-row">
+    {#each shown as r (key(r.written))}
+      {@const k = key(r.written)}
+      {@const all = opened.has(k)}
+      {@const n = all ? r.heard.length : (fits[k]?.n ?? r.heard.length)}
+      <div class="dict-row" class:open={all}>
         <div class="dict-what">
-          <span class="dict-word">{r.word}</span>
-          {#if mine}<span class="dict-learned">learned</span>{/if}
+          <span class="dict-word">{r.written}</span>
+          {#if isLearned(r.written, '')}<span class="dict-learned">learned</span>{/if}
         </div>
-        <span class="dict-heard">{r.wrong || '—'}</span>
+        {#if !r.heard.length}
+          <span class="dict-heard">—</span>
+        {:else}
+          <div class="dict-heard" class:all {@attach all ? undefined : fit(k, [...r.heard])}>
+            {#each r.heard as h, j (j)}
+              <span class="dict-item" class:cut={j >= n}>
+                <Button
+                  variant="borderless"
+                  size="small"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen && menuFor?.word === r.written && menuFor.heard === h}
+                  onclick={(e) => showMenu(e, { word: r.written, heard: h })}>{h}</Button
+                >
+                {#if isLearned(r.written, h)}<span class="dict-learned">learned</span>{/if}
+              </span>
+            {/each}
+            {#if all}
+              <span class="dict-more">
+                <Button variant="borderless" size="small" aria-expanded="true" aria-label="Less for {r.written}" onclick={() => opened.delete(k)}>Less</Button>
+              </span>
+            {:else}
+              <span class="dict-more" class:cut={n >= r.heard.length} style:left="{fits[k]?.left ?? 0}px">
+                <Button variant="borderless" size="small" aria-expanded="false" aria-label="+{r.heard.length - n} more misspellings of {r.written}" onclick={() => opened.add(k)}>+{r.heard.length - n}</Button>
+              </span>
+            {/if}
+          </div>
+        {/if}
         <span class="dict-actions">
-          <button type="button" class="dict-icon" title="Edit" aria-label="Edit" onclick={() => open(i)}><Icon name="pencil" size={13} stroke={1.5} /></button>
-          {#if mine}
-            <button class="dict-undo" onclick={() => remove(i, r)}>Undo</button>
+          <Button variant="borderless" size="small" title="Edit" aria-label="Edit {r.written}" onclick={() => open({ word: r.written, heard: null })}><Icon name="pencil" size={13} stroke={1.5} /></Button>
+          {#if !r.heard.length && isLearned(r.written, '')}
+            <Button variant="borderless" size="small" aria-label="Undo {r.written}" onclick={() => save((entries) => removeWord(entries, r.written))}>Undo</Button>
           {:else}
-            <button type="button" class="dict-icon" title="Remove" aria-label="Remove" onclick={() => remove(i, r)}
-              ><Icon name="trash" size={13} stroke={1.5} /></button
-            >
+            <Button variant="borderless" size="small" title="Remove" aria-label="Remove {r.written}" onclick={() => save((entries) => removeWord(entries, r.written))}><Icon name="trash" size={13} stroke={1.5} /></Button>
           {/if}
         </span>
       </div>
     {/each}
   </div>
+  <Menu items={menuItems} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} label="Misspelling" onpick={picked} />
   {#if view && !rows.length}
     <p class="dict-empty">No words yet. Add names, products and jargon, or fix a word from a dictation on Home.</p>
   {/if}
@@ -284,22 +367,31 @@
   .dict-hint:empty { display: none; }
   .dict-search { width: 100%; margin: var(--space-4) 0 var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: transparent; color: inherit; font: inherit; outline: none; }
   .dict-search:focus { border-color: var(--color-accent); }
-  .dict-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 72px; gap: var(--space-3); align-items: center; min-height: 42px; padding: 0 var(--space-3); border-bottom: 1px solid var(--color-separator); }
+  .dict-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 72px; gap: var(--space-3); align-items: center; min-height: 42px; padding: 0 var(--space-3); border-bottom: 1px solid var(--color-separator); }
   .dict-row:hover { background: var(--color-hover); }
   .dict-head, .dict-head:hover { min-height: 30px; background: none; font-size: var(--text-subheadline); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-label-secondary); }
   .dict-what { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .dict-word { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dict-heard { color: var(--color-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* — lines up with the misspellings' text, inside their buttons. */
+  span.dict-heard { padding-left: var(--control-padding-x); }
+  div.dict-heard { position: relative; display: flex; align-items: center; }
+  div.dict-heard.all { flex-wrap: wrap; overflow: visible; white-space: normal; padding: var(--space-2) 0; }
+  .dict-row.open { align-items: start; }
+  .dict-row.open .dict-what, .dict-row.open .dict-actions { min-height: 42px; }
+  .dict-item { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+  .dict-item + .dict-item::before { content: '·'; color: var(--color-label-tertiary); }
+  .dict-item.cut, .dict-more.cut { visibility: hidden; }
+  div.dict-heard:not(.all) .dict-more { position: absolute; top: 50%; transform: translateY(-50%); margin-left: var(--space-1); }
   .dict-wrong-word { color: var(--color-label-secondary); text-decoration: line-through; }
-  .dict-actions { display: flex; gap: var(--space-1); justify-content: flex-end; visibility: hidden; }
-  .dict-row:hover .dict-actions, .dict-row:focus-within .dict-actions { visibility: visible; }
-  .dict .dict-icon { width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; }
-  .dict .dict-undo { padding: var(--space-1) var(--space-2); font-size: var(--text-callout); }
+  /* Shown on hover, and to the keyboard: hidden buttons could not take focus. */
+  .dict-actions { display: flex; align-items: center; gap: var(--space-1); justify-content: flex-end; opacity: 0; }
+  .dict-row:hover .dict-actions, .dict-row:focus-within .dict-actions { opacity: 1; }
   .dict-empty { color: var(--color-label-secondary); padding: var(--space-3) var(--space-3); }
   .dict-suggested { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
   .dict-suggestion { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sheet); background: var(--color-accent-soft); }
   .dict-suggestion .dict-what { flex: 1; flex-wrap: wrap; gap: var(--space-1); }
-  .dict-suggestion .dict-actions { visibility: visible; }
+  .dict-suggestion .dict-actions { opacity: 1; }
   .dict-learned { color: var(--color-accent-text); background: var(--color-accent-soft); font-size: var(--text-subheadline); border-radius: var(--radius-capsule); padding: 0 var(--space-2); font-weight: 500; }
   .dict-learn { margin-top: var(--space-5); }
   .dict-note { margin: var(--space-1) 0 0 var(--space-8); color: var(--color-label-secondary); font-size: var(--text-callout); }
