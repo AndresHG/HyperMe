@@ -49,3 +49,40 @@ close instead of dropping the socket, so cleanup does not wait for it. Budgets: 
 A refused session is retried once after 1 s. The retry runs while the user is still speaking, so
 it adds nothing at release for a dictation longer than about 1.3 s (the 1 s wait plus a 0.3 s
 open). For a shorter one it adds the difference.
+
+## Live, on the owner's key (free plan), 30 November 2026
+
+`crates/hyperme-providers/tests/speechmatics_live.rs`, run by hand with the key from the keychain
+(never printed), silence only.
+
+**Probe** (`probe_how_long_a_closed_session_is_counted`): one 1.5 s session. `EndOfTranscript`
+came 45 ms after the forced end of utterance, and the close handshake finished 1 ms later. Then
+Speechmatics' own counter (`Info` `concurrent_session_usage`, sent after each handshake) was read
+every 0.9 s:
+
+| Time after the close | What the probe got |
+| --- | --- |
+| 0.9 s | usage 2 of 2 (the closed session, plus the probe itself) |
+| 1.8 to 8.1 s | `quota_exceeded` at the handshake, before any StartRecognition |
+| 9.0 s | usage 2 of 2 (a place came free) |
+| then | one place every ~10 s |
+
+So:
+- A bare WebSocket connection takes a place, even without StartRecognition.
+- A place stays taken for about 10 s after its connection opens, however quickly and cleanly it
+  closes. `last_updated` advances on a ~10 s cycle.
+- A refused handshake takes no place.
+
+**Dictations a moment apart** (`dictations_and_cancels_a_moment_apart_all_open_at_once`): 18
+dictations and cancels, ~2.4 to 2.9 s apart, with this branch's client. 9 failed with "Speechmatics
+is busy", in a pattern of two through, two refused. So on the free plan, at most about 2
+dictations get through per 10 s, whatever the client does.
+
+## Reading
+
+- The clean close is right (the session ends at Speechmatics 45 ms after the text), but it does
+  not shorten Speechmatics' ~10 s hold. On the free plan, the cause of the speed test's failures
+  is the plan's 2 places, held about 10 s each.
+- The owner chose to move to a plan with more places (Pro: 50) rather than have the app keep
+  retrying (30 November 2026). The live test above is the check after the upgrade: it should
+  then show 0 failed and no open over 1 s.
