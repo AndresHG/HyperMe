@@ -56,7 +56,7 @@ async fn dictations_and_cancels_a_moment_apart_all_open_at_once() {
                     slow += 1;
                 }
                 let spoke = speak(&mut session, spoken).await;
-                let result = match (what, spoke) {
+                match (what, spoke) {
                     (_, Err(e)) => Err(e),
                     ("cancel", Ok(())) => {
                         drop(session);
@@ -67,8 +67,7 @@ async fn dictations_and_cancels_a_moment_apart_all_open_at_once() {
                         .await
                         .map(|_| open_ms)
                         .map_err(|e| e.message),
-                };
-                result
+                }
             }
         };
         match &outcome {
