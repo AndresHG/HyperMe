@@ -112,7 +112,17 @@
       ],
     },
     dictionary_suggested: 2,
-    dictionary_view: { entries: [{ written: 'HyperMe', heard: ['hyper me', 'hipermi'] }, { written: 'Tauri', heard: [] }, { written: 'Kubernetes', heard: ['cooper netties'] }], suggestions: [], learning: true, path: '~/Library/Application Support/HyperMe/dictionary.toml' },
+    // Invented words only (#369): one word with more misspellings than fit on a line, one with a
+    // learned misspelling, one with none.
+    dictionary_view: {
+      entries: [
+        { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix', 'zentrics', 'send tricks', 'xen trix', 'zen tricks', 'sen trix', 'zentrix group', 'centrix'] },
+        { written: 'Quorbit', heard: ['corbit'] },
+        { written: 'Ruiz', heard: [] },
+      ],
+      suggestions: [], learned: [{ written: 'Quorbit', heard: 'corbit' }], learning: true,
+      path: '~/Library/Application Support/HyperMe/dictionary.toml',
+    },
     settings_pending: null,
     microphones_list: { ordered: false, microphones: [
       { name: 'MacBook Pro Microphone', connected: true, default: true },
