@@ -56,7 +56,7 @@ export function removeHeard(entries: DictionaryEntry[], word: string, heard: str
 export const removeWord = (entries: DictionaryEntry[], word: string) => copy(entries).filter((e) => key(e.written) !== key(word));
 
 /** Renames `was` in `entries` (a copy, changed in place) with its misspellings; a name another
- *  row has joins that row. */
+ *  row has joins that row (only when the user edits the word itself). */
 function rename(entries: DictionaryEntry[], was: DictionaryEntry, word: string): DictionaryEntry[] {
   const other = entries.find((e) => e !== was && key(e.written) === key(word));
   if (!other) {
@@ -73,10 +73,12 @@ export function replace(entries: DictionaryEntry[], t: Target, word: string, hea
   const row = find(next, t.word);
   const place = row && t.heard !== null ? at(row, t.heard) : -1;
   if (!row || (t.heard !== null && place < 0)) return add(next, word, heard);
-  if (t.heard === null || key(row.written) === key(word) || row.heard.length === 1) {
+  const taken = next.some((e) => e !== row && key(e.written) === key(word));
+  if (t.heard === null || key(row.written) === key(word) || (row.heard.length === 1 && !taken)) {
     // The word itself, a misspelling staying with its word (a new spelling of the word renames
-    // it), or a word's only misspelling with a new word: the word is renamed, the misspelling
-    // keeps its place.
+    // it), or a word's only misspelling with a word no other row has: the word is renamed, the
+    // misspelling keeps its place. A word is never removed here: a misspelling moved to a word
+    // another row has leaves its word with none (below).
     if (place >= 0) row.heard.splice(place, 1);
     next = rename(next, row, word);
     const renamed = find(next, word) ?? row;

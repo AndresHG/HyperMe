@@ -811,11 +811,27 @@ async function openDictionary(page, view = {}, overrides = {}) {
     let current = { ...base, ...view };
     window.__dictStore = (entries) => (current = { ...current, entries });
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    // The order saves and the other dictionary commands finish in.
+    window.__dictLog = [];
+    let failures = overrides.failSaves ?? 0;
     window.__mockOverrides = {
       dictionary_view: () => current,
       dictionary_save: async ({ entries }) => {
         if (overrides.slowSave) await wait(300);
+        if (failures > 0) {
+          failures--;
+          throw 'The dictionary could not be saved.';
+        }
+        window.__dictLog.push('save');
         return (current = { ...current, entries });
+      },
+      dictionary_suggestion: () => {
+        window.__dictLog.push('suggestion');
+        return current;
+      },
+      dictionary_import: () => {
+        window.__dictLog.push('import');
+        return current;
       },
       dictionary_is_common: ({ word }) => (overrides.common ?? []).includes(word),
       dictionary_export: '',
@@ -1097,4 +1113,55 @@ test('dictionary-shared-misspelling', async ({ page }) => {
   await pick(page, 'Zentrix', 'corbit', 'Remove');
   await expect.poll(() => saved(page)).toEqual([{ written: 'Zentrix', heard: ['zen trix'] }, { written: 'Quorbit', heard: ['corbit'] }]);
   await expect(misspelling(page, 'Quorbit', 'corbit')).toBeVisible();
+});
+
+// Second review of #371: a word's only misspelling moved to a word another row has joins that
+// row, and its word stays; a word goes only by its own Remove or Undo.
+test('dictionary-move-only-misspelling', async ({ page }) => {
+  await openDictionary(page);
+  await pick(page, 'Quorbit', 'corbit', 'Edit');
+  await page.getByLabel('Correct spelling', { exact: true }).fill('Zentrix');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix', 'corbit'] },
+    { written: 'Quorbit', heard: [] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+});
+
+// Second review of #371: an edit opened while a slow save runs is still open when it ends.
+test('dictionary-edit-during-save', async ({ page }) => {
+  await openDictionary(page, {}, { slowSave: true });
+  await pick(page, 'Zentrix', 'sun trix', 'Edit');
+  await page.getByLabel('Misspelling', { exact: true }).fill('sun tricks');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await dictRow(page, 'Ruiz').getByRole('button', { name: 'Edit Ruiz' }).click({ force: true });
+  await expect.poll(() => page.evaluate(() => window.__dictLog)).toEqual(['save']);
+  await expect(page.getByLabel('Word', { exact: true })).toHaveValue('Ruiz');
+  await expect(page.locator('.dict-sheet')).toHaveClass(/editing/);
+});
+
+// Second review of #371: a suggestion or an import waits for a save in flight.
+test('dictionary-changes-in-order', async ({ page }) => {
+  await openDictionary(page, { suggestions: [{ written: 'Quorbit', heard: 'cuore bit', seen: 2, app: 'Notes' }] }, { slowSave: true });
+  await dictRow(page, 'Ruiz').getByRole('button', { name: 'Remove Ruiz' }).click({ force: true });
+  await page.locator('.dict-suggestion').getByRole('button', { name: 'Not now' }).click();
+  await page.locator('.dict-foot input[type=file]').setInputFiles({ name: 'words.txt', mimeType: 'text/plain', buffer: Buffer.from('Vexor\n') });
+  await expect.poll(() => page.evaluate(() => window.__dictLog)).toEqual(['save', 'suggestion', 'import']);
+});
+
+// Second review of #371: a failed save says why and keeps the form as typed; the next one saves.
+test('dictionary-failed-save', async ({ page }) => {
+  await openDictionary(page, {}, { failSaves: 1 });
+  await page.locator('.dict-switch').first().click();
+  await page.getByLabel('Misspelling', { exact: true }).fill('zen tricks');
+  await page.getByLabel('Correct spelling', { exact: true }).fill('Zentrix');
+  await page.getByRole('button', { name: 'Add' }).click();
+  await expect(page.locator('#dict-error')).toHaveText('The dictionary could not be saved.');
+  await expect(page.getByLabel('Misspelling', { exact: true })).toHaveValue('zen tricks');
+  await expect(page.getByLabel('Correct spelling', { exact: true })).toHaveValue('Zentrix');
+  await page.getByRole('button', { name: 'Add' }).click();
+  await expect.poll(() => saved(page).then((e) => e?.[0])).toEqual({ written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix', 'zen tricks'] });
+  await expect(page.locator('#dict-error')).toHaveText('');
+  await expect(page.getByLabel('Misspelling', { exact: true })).toHaveValue('');
 });

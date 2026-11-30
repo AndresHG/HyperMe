@@ -107,13 +107,12 @@
   // Each change is applied to the list as it is stored now, not as the page last showed it, so
   // a word learned or fixed from History while the page is open is never saved away; and the
   // changes run one after another, so a quick second one starts from the first one's result.
+  // Suggestions and imports wait in the same line.
   let pending: Promise<boolean> = Promise.resolve(true);
-  function save(change: (entries: DictionaryEntry[]) => DictionaryEntry[]) {
+  function inTurn(step: () => Promise<DictionaryView>) {
     pending = pending.then(async () => {
       try {
-        const stored = await commands.dictionaryView();
-        if (stored.error) throw new Error(stored.error);
-        show(await commands.dictionarySave(change(group(stored.entries))));
+        show(await step());
         say('');
         return true;
       } catch (e) {
@@ -123,6 +122,12 @@
     });
     return pending;
   }
+  const save = (change: (entries: DictionaryEntry[]) => DictionaryEntry[]) =>
+    inTurn(async () => {
+      const stored = await commands.dictionaryView();
+      if (stored.error) throw new Error(stored.error);
+      return commands.dictionarySave(change(group(stored.entries)));
+    });
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -143,7 +148,8 @@
     }
     // AC-4: a misspelling of a word already listed joins that word's row.
     const t = editing;
-    if (await save((entries) => (t ? replace(entries, t, word, heard) : add(entries, word, heard)))) close();
+    // A new edit opened while this one saved stays open.
+    if ((await save((entries) => (t ? replace(entries, t, word, heard) : add(entries, word, heard)))) && editing === t) close();
   }
 
   // Removing a misspelling keeps its word. R-18, R-19: undoing a learned one removes it, and it is
@@ -177,12 +183,7 @@
       say(`“${s.heard}” is a common word. HyperMe will replace it everywhere.`);
       return;
     }
-    try {
-      show(await commands.dictionarySuggestion(s.written, s.heard, add));
-      say('');
-    } catch (e) {
-      say(String(e));
-    }
+    inTurn(() => commands.dictionarySuggestion(s.written, s.heard, add));
   }
 
   async function setLearning(on: boolean) {
@@ -198,12 +199,8 @@
     const chosen = file?.files?.[0];
     if (file) file.value = '';
     if (!chosen) return;
-    try {
-      show(await commands.dictionaryImport(chosen.name, await chosen.text()));
-      say('');
-    } catch (e) {
-      say(String(e));
-    }
+    const text = await chosen.text();
+    inTurn(() => commands.dictionaryImport(chosen.name, text));
   }
 
   async function exportAs(format: 'csv' | 'text') {
