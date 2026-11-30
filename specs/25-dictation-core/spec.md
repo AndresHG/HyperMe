@@ -84,6 +84,12 @@ EARS form. "The app" is HyperMe running on macOS.
   "Raw text".
 - R-21. If a provider rejects the key, the app shall say which provider and point to Settings,
   without showing the key.
+- R-21a. If the speech provider refuses a session because the account already has as many open
+  as its plan allows (Speechmatics `quota_exceeded`), the app shall say so in plain words that
+  name the provider ("Speechmatics is busy: too many sessions at once. Try again."; in the pill
+  "Speechmatics busy"), never as a lost connection. It shall not retry on its own: the speech
+  fallback opens at once if one is set (spec 96, R-25), and otherwise R-19 applies. (Added
+  30 November 2026, PR 367.)
 
 ### App, settings and keys
 

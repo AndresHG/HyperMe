@@ -21,7 +21,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 const KEY: &str = "not-a-real-key-for-tests";
 
-/// How long a dropped session keeps its place: longer than the client's one retry.
+/// How long a dropped session keeps its place.
 const LINGER: Duration = Duration::from_secs(5);
 
 /// How long the server takes from a place given to `RecognitionStarted`.
@@ -221,26 +221,8 @@ async fn a_dictation_cancelled_while_opening_frees_its_session() {
     );
 }
 
-/// The place is taken by something else (another device on the same key) for a moment: the
-/// session opens on its one retry, so the dictation goes through.
-#[tokio::test]
-async fn a_busy_provider_is_tried_once_more() {
-    let server = server(1, Refuse::ErrorThenClose).await;
-    server.active.fetch_add(1, Ordering::SeqCst);
-    let active = Arc::clone(&server.active);
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        active.fetch_sub(1, Ordering::SeqCst);
-    });
-    let session = speech(&server.base)
-        .open()
-        .await
-        .expect("opens on the retry");
-    session.finish().await.unwrap();
-    assert_eq!(server.refused.load(Ordering::SeqCst), 1);
-}
-
-/// Still busy after the retry: the error says so in plain words, and is not "connection lost".
+/// Busy: the error says so at once, in plain words, and is not "connection lost". There is no
+/// retry: a slot stays taken about 10 s, so the fallback or Retry is the way on.
 #[tokio::test]
 async fn a_provider_still_busy_says_so() {
     for refuse in [Refuse::ErrorThenClose, Refuse::CloseOnly] {
@@ -252,10 +234,52 @@ async fn a_provider_still_busy_says_so() {
             error.message,
             "Speechmatics is busy: too many sessions at once. Try again."
         );
-        assert_eq!(
-            server.refused.load(Ordering::SeqCst),
-            2,
-            "one retry, no more"
-        );
+        assert_eq!(server.refused.load(Ordering::SeqCst), 1, "no retry");
     }
+}
+
+/// Speechmatics refuses right after the handshake, before it reads `StartRecognition`, and the
+/// socket is reset: sending `StartRecognition` can then fail before the refusal is read. When
+/// the refusal is there to read, the user is told the provider is busy, not that the connection
+/// was lost (review of PR 367).
+#[tokio::test]
+async fn a_refusal_before_start_recognition_is_still_busy() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("ws://{}/v2", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let Ok(mut socket) = accept_async(tcp).await else {
+                    return;
+                };
+                let error = json!({"message": "Error", "type": "quota_exceeded",
+                    "reason": "Concurrent Quota Exceeded"});
+                let _ = socket.send(Message::text(error.to_string())).await;
+                let frame = CloseFrame {
+                    code: CloseCode::from(4005),
+                    reason: "quota_exceeded".into(),
+                };
+                let _ = socket.send(Message::Close(Some(frame))).await;
+                // A reset rather than an orderly close, so the client's next write fails.
+                let tcp = socket.into_inner();
+                let _ = tcp.set_zero_linger();
+                drop(tcp);
+            });
+        }
+    });
+    let speech = speech(&base);
+    let mut kinds = Vec::new();
+    for _ in 0..200 {
+        kinds.push(speech.open().await.unwrap_err().kind);
+    }
+    // A reset can make the kernel discard the refusal before it is read; then nothing better
+    // than "the connection dropped" is known. Whenever the refusal arrived, it is Busy: 145 to
+    // 186 of 200 on an M1 Pro (30 November 2026); 0 of 200 before the fix.
+    let busy = kinds.iter().filter(|k| **k == ErrorKind::Busy).count();
+    assert!(busy >= 20, "only {busy} of 200 refusals read as busy");
+    assert!(
+        kinds
+            .iter()
+            .all(|k| matches!(k, ErrorKind::Busy | ErrorKind::Network))
+    );
 }

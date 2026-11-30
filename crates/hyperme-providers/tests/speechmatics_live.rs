@@ -1,6 +1,6 @@
 //! A live check against the real Speechmatics service, run by hand only: dictations and cancels
 //! a moment apart, as in the owner's speed test of 29 November 2026, on one key. Every session
-//! must open at once (under a second, so without the busy retry) and none may be refused. On
+//! must open at once (under a second) and none may be refused. On
 //! the free plan (2 places, each held ~10 s after its connection opens) this fails by design;
 //! it is the check after a plan upgrade.
 //!
@@ -85,7 +85,7 @@ async fn dictations_and_cancels_a_moment_apart_all_open_at_once() {
         }
         tokio::time::sleep(Duration::from_millis(gap)).await;
     }
-    println!("failed: {refused}, opens over 1 s (a retry was needed): {slow}");
+    println!("failed: {refused}, opens over 1 s: {slow}");
     assert_eq!((refused, slow), (0, 0));
 }
 

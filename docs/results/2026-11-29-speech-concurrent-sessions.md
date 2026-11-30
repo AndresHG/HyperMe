@@ -27,8 +27,10 @@ allows 2 realtime sessions at once (docs.speechmatics.com/speech-to-text/realtim
 
 `cargo test --release -p hyperme-providers --test speechmatics_latency -- --ignored --nocapture`:
 the engine with the real Speechmatics client against a loopback server that answers at once, 300
-dictations per run. Before is master at 4f442b4; after is this branch. Runs alternated, three
-rounds each, plus one earlier run each.
+dictations per run. Before is master at 4f442b4; after is this branch (the first version of the
+fix, with the 1 s busy retry since removed; the retry is not on this path). The two builds stand
+on different base commits, and the Mac was loaded, so these runs show only that nothing got
+worse, not a precise difference. Runs alternated, three rounds each, plus one earlier run each.
 
 | Run | Key-down to recording p50 / p90 / p99 | Release to text p50 / p90 / p99 |
 | --- | --- | --- |
@@ -44,11 +46,14 @@ rounds each, plus one earlier run each.
 Medians are the same within noise. The fix does not touch key-down. At release it spawns the
 close instead of dropping the socket, so cleanup does not wait for it. Budgets: 50 ms and 800 ms.
 
-## Retry cost
+## Tests that fail before the fix
 
-A refused session is retried once after 1 s. The retry runs while the user is still speaking, so
-it adds nothing at release for a dictation longer than about 1.3 s (the 1 s wait plus a 0.3 s
-open). For a shorter one it adds the difference.
+`tests/speechmatics_quota.rs` was first run against master's client (4f442b4), with only the
+new `ErrorKind::Busy` variant added so it compiles: all five tests failed (busy reported as
+`Other`, finished, cancelled and half-open sessions all still holding their place). The busy
+fallback test failed with the 1 s retry in place (the fallback waited 1 s). The early-refusal
+test read 0 of 200 refusals as busy on master's client, and 145 to 186 of 200 with the fix; the
+rest are resets where the kernel threw the refusal away unread.
 
 ## Live, on the owner's key (free plan), 30 November 2026
 
@@ -86,3 +91,14 @@ dictations get through per 10 s, whatever the client does.
 - The owner chose to move to a plan with more places (Pro: 50) rather than have the app keep
   retrying (30 November 2026). The live test above is the check after the upgrade: it should
   then show 0 failed and no open over 1 s.
+- The 1 s retry of the first version is gone (review of PR 367): with a place held ~10 s, a
+  retry a second later almost never helps (the live run above had it, and still lost 9 of 18),
+  and it only delayed the speech fallback. A busy refusal now goes to the fallback at once, or
+  ends the dictation with Retry, the audio kept.
+
+## Not solved
+
+- A tap or Esc still takes one of the free plan's 2 places for about 10 s. The connection opens
+  at key-down, so that recording starts within budget, and a bare handshake counts. Delaying the
+  open would cost key-down latency, so it stays. On the free plan, a cancelled dictation followed
+  at once by two more can meet "busy". Issue #368.
