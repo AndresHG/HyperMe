@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "home-close",
+  "description": "Home asks before it closes with an unsaved ground-truth correction (#370): Tauri's close-requested listener keeps the window, and destroys it after Discard.",
+  "windows": ["home"],
+  "permissions": ["core:window:allow-destroy"]
+}

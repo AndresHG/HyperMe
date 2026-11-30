@@ -60,10 +60,21 @@ leaves the Mac.
 
 ### Correcting
 
-- R-3. For a selected done row with audio, History shall offer **Correct for ground truth** (⌘E) next to Fix a word.
-  It is offered whether or not a dictionary exists.
-- R-4. When the user chooses Correct, History shall open the row's text in an editor in place, the
-  whole text selected, with **Save as ground truth** (⌘↵) and **Cancel** (Esc).
+- R-3. For a selected done row with audio, History shall offer **Correct for ground truth** (⌘E) next to Fix a word,
+  and the dictation's details view shall offer it too. It is offered whether or not a dictionary exists.
+- R-4. When the user chooses Correct, History shall open the dictation's details view with its
+  text in an editor, beside the audio bar, the whole text selected, with **Save as ground truth**
+  (⌘↵) and **Cancel** (Esc). While the editor is open, the audio bar shall play, pause and seek by
+  mouse and by keys that never type (⌥Space play or pause, ⌥⌘← and ⌥⌘→ 5 seconds back or forward)
+  without losing the text, the caret or the selection. Closing the details with an edited text
+  shall ask first (**Keep editing** or **Discard**). After a save the details close and the row
+  shows the corrected text.
+
+  > Amended 30 November 2026 (#370): R-3 and R-4 first opened the editor in place in the list row.
+  > The owner asked for the details view instead: "the correction for ground truth should be done
+  > in the details view... not in the general list. So I can see the bar and I can move the bar to
+  > left or to the right for the audio, and I can go to the specific point of the audio where
+  > something happened, and I can correct that part specifically."
 - R-5. When the user saves a text that differs from the row's text (apart from spacing), the app
   shall write a sample and show the corrected text in the row with a sample mark. Saving the same
   text keeps it and still writes a sample (a dictation that was right is a useful sample too).
@@ -133,8 +144,11 @@ leaves the Mac.
   files readable and the sample either fully there or absent. (R-9)
 - AC-9 *(live)*: Save 10 samples from the owner's history; `hyperme-quality run --set samples`
   scores them; saving takes under 200 ms each. Numbers only to `docs/results/`. (R-14, R-17)
-- AC-10 *(fake)*: Page tests (spec 257's harness): Correct opens the editor with the text selected,
-  ⌘↵ saves, Esc cancels, and the first-save ask appears once. (R-4, R-6)
+- AC-10 *(fake)*: Page tests (spec 257's harness): Correct opens the details view with the text
+  selected in an editor, never in the list row; ⌘↵ saves, Esc cancels, and the first-save ask
+  appears once; the audio bar plays and seeks by mouse and keys while the editor keeps its text,
+  caret and selection; closing with an edited text asks first. (R-4, R-6; amended 30 November
+  2026, #370)
 
 ## Non-goals
 

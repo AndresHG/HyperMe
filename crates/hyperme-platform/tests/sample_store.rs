@@ -109,3 +109,23 @@ fn a_left_over_temporary_file_breaks_nothing() {
     assert_eq!(json(&dir, "gold.json").as_object().unwrap().len(), 2);
     assert!(!dir.join("gold.json.tmp").exists());
 }
+
+// #370: a file that does not parse is reported by kind and place, never with its text, which is
+// dictated text (serde's own message quotes it).
+#[test]
+fn a_broken_file_is_reported_without_its_text() {
+    let dir = temp_dir("broken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("gold.json"), r#""an invented private sentence""#).unwrap();
+    let message = match SampleStore::open(&dir) {
+        Err(e) => e.message,
+        Ok(mut store) => {
+            store
+                .save(&facts(2, "en"), b"two", "Two.")
+                .unwrap_err()
+                .message
+        }
+    };
+    assert!(!message.contains("private"), "{message}");
+    assert!(message.contains("Data error at line 1 column"), "{message}");
+}

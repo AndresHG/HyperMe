@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  // The open sheets, in the order they opened: Esc closes only the one on top, and only once, so
+  // a question asked over a sheet (or opened by its Esc) is not closed by the same key.
+  const stack: symbol[] = [];
+</script>
+
 <script lang="ts">
   // Sheet: a dialog inside the window, over a dimmed page (Settings in Home). It is part of the
   // page, inside the window's native frame, so macOS never draws a square shadow around it
@@ -25,12 +31,37 @@
     open = false;
     onclose?.();
   }
+
+  const me = Symbol();
+  $effect(() => {
+    if (!open) return;
+    stack.push(me);
+    return () => {
+      const at = stack.indexOf(me);
+      if (at !== -1) stack.splice(at, 1);
+    };
+  });
 </script>
 
-<svelte:window onkeydown={(e) => open && e.key === 'Escape' && !e.defaultPrevented && close()} />
+<svelte:window
+  onkeydown={(e) => {
+    if (!open || e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== me) return;
+    // Handled here, even when the page keeps the sheet open to ask first.
+    e.preventDefault();
+    close();
+  }}
+/>
 
 {#if open}
-  <div class="dim" role="presentation" onmousedown={close}></div>
+  <!-- A click on the dim moves no focus: a question it opens keeps its default button focused. -->
+  <div
+    class="dim"
+    role="presentation"
+    onmousedown={(e) => {
+      e.preventDefault();
+      close();
+    }}
+  ></div>
   <div class="sheet" class:alert={size === 'alert'} class:medium={size === 'medium'} role="dialog" aria-modal="true" aria-label={label}>{@render children()}</div>
 {/if}
 

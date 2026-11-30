@@ -10,6 +10,8 @@ export const player = $state<{ id: number | null; playing: boolean; at: number; 
 });
 
 let audio: HTMLAudioElement | null = null;
+// A seek asked for before the audio's length is known: WebKit may drop it, so it waits.
+let pending: number | null = null;
 
 /** Where a dictation's audio is served (macOS WebKit's form of a custom scheme). */
 export const audioUrl = (id: number) => `hyperme-audio://localhost/${id}`;
@@ -19,7 +21,11 @@ function element(): HTMLAudioElement {
   const a = new Audio();
   a.preload = 'none';
   a.ontimeupdate = () => (player.at = a.currentTime);
-  a.onloadedmetadata = () => (player.length = Number.isFinite(a.duration) ? a.duration : player.length);
+  a.onloadedmetadata = () => {
+    player.length = Number.isFinite(a.duration) ? a.duration : player.length;
+    if (pending !== null) a.currentTime = pending;
+    pending = null;
+  };
   a.onpause = () => (player.playing = false);
   a.onplay = () => (player.playing = true);
   a.onended = () => stop();
@@ -38,6 +44,7 @@ export function toggle(id: number, seconds = 0) {
   }
   player.id = id;
   player.at = 0;
+  pending = null;
   player.length = seconds;
   a.src = audioUrl(id);
   void a.play().catch(() => stop());
@@ -45,7 +52,12 @@ export function toggle(id: number, seconds = 0) {
 
 /** Jumps to a point of the dictation playing or paused. */
 export function seek(seconds: number) {
-  if (audio && player.id !== null) audio.currentTime = seconds;
+  if (!audio || player.id === null) return;
+  // Just short of the end, so a step forward does not end and reset the player.
+  const to = Math.max(0, player.length ? Math.min(player.length - 0.05, seconds) : seconds);
+  if (audio.readyState < HTMLMediaElement.HAVE_METADATA) pending = to;
+  else audio.currentTime = to;
+  player.at = to;
 }
 
 /** Stops and frees the audio. */
