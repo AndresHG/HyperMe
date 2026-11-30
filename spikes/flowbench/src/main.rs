@@ -36,7 +36,9 @@ use crate::lang::Lang;
 use crate::report::RunInfo;
 use crate::stt::SpeechProvider;
 use crate::stt::deepgram::{self, DeepgramSpeech};
+use crate::stt::gemini::{self, GeminiSpeech};
 use crate::stt::openai::{self, OpenAiSpeech};
+use crate::stt::soniox::{self, SonioxSpeech};
 use crate::stt::speechmatics::{self, SpeechmaticsSpeech};
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -46,6 +48,10 @@ enum SttProvider {
     Speechmatics,
     /// Streaming only (pipeline B); EU host by default
     Deepgram,
+    /// Streaming only (pipeline B)
+    Soniox,
+    /// Streaming only (pipeline B); Gemini Live API, 16 kHz
+    Gemini,
     /// Offline: canned text and simulated timings. Needs no key and no samples.
     Fake,
 }
@@ -57,6 +63,8 @@ impl SttProvider {
             SttProvider::Openai | SttProvider::Fake => "gpt-live-transcribe",
             SttProvider::Speechmatics => speechmatics::DEFAULT_MODEL,
             SttProvider::Deepgram => deepgram::DEFAULT_MODEL,
+            SttProvider::Soniox => soniox::DEFAULT_MODEL,
+            SttProvider::Gemini => gemini::DEFAULT_MODEL,
         }
     }
 
@@ -68,6 +76,8 @@ impl SttProvider {
             }
             SttProvider::Speechmatics => speechmatics::DEFAULT_URL,
             SttProvider::Deepgram => deepgram::DEFAULT_URL,
+            SttProvider::Soniox => soniox::DEFAULT_URL,
+            SttProvider::Gemini => gemini::DEFAULT_URL,
         }
     }
 }
@@ -325,6 +335,33 @@ async fn main() -> Result<()> {
                 model: live_model,
                 languages,
                 wait_for_close: !args.deepgram_finalize_only,
+                trace,
+            };
+            run(&args, clips, &stt, &llm).await
+        }
+        SttProvider::Soniox => {
+            if args.stt_delay.is_some() {
+                bail!("--stt-delay has no meaning for Soniox");
+            }
+            let stt = SonioxSpeech {
+                key: http::key_from_env(soniox::KEY_ENV)?,
+                url,
+                model: live_model,
+                languages,
+                terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
+                trace,
+            };
+            run(&args, clips, &stt, &llm).await
+        }
+        SttProvider::Gemini => {
+            if args.stt_delay.is_some() {
+                bail!("--stt-delay has no meaning for Gemini");
+            }
+            let stt = GeminiSpeech {
+                key: http::key_from_env(gemini::KEY_ENV)?,
+                url,
+                model: live_model,
+                terms: vocab_terms(&args)?.into_iter().map(|t| t.written).collect(),
                 trace,
             };
             run(&args, clips, &stt, &llm).await
