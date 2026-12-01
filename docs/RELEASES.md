@@ -93,7 +93,7 @@ recommendation.
 | How Hyper notices facts to remember | Later | PRD Q-16 |
 | "Continue with ChatGPT" in onboarding: latency of answers | 0.2 | PRD Q-17 |
 | HyperMe as an MCP server: what to expose, and how it is added to Claude desktop | 0.2 or 0.3 | ROADMAP phase 3 |
-| Drafting through the user's own Claude or ChatGPT: a smoother hand-off than "Review in Claude, then press Send" ([first look](research/2026-11-28-email-drafts-through-claude.md)); the owner finds the extra Send step weak | 0.3 | Owner, 28 November 2026 |
+| Deep runs: heavy tasks (reply drafts first, then call summaries and Chat) handed to the user's own Claude Code or Codex, read-only in a project, with its questions shown in HyperMe and the result back in the task's card behind Enter ([research](research/2026-12-02-deep-drafts.md); follows the [Claude hand-off first look](research/2026-11-28-email-drafts-through-claude.md), whose extra Send step the owner found weak) | 0.4 proposed, with a one-day spike at the end of 0.3; owner to decide (DD-1 to DD-7) | Owner, 28 November and 2 December 2026 |
 | Microsoft 365 mail and calendar through MCP | Later | PRD Q-7 |
 | Linux and Windows: overlay, hotkey, paste and keychain | Later | ROADMAP Later |
 | Self-hosted providers: your own speech and model server on your network (#261) | Later, with local speech models | Owner, 28 November 2026 |
