@@ -143,8 +143,10 @@ action: GitHub or Linear.
 - R-11. Linear shall be a preset file, `presets/linear.toml`, with no Linear code in Rust: the
   server, pinned issuer, scopes, tool defaults, the ticket action and the mirror pull are data.
 - R-12. Tool defaults: list and get tools read; `save_issue` and `save_comment` ask before; every
-  other write (deletes, shares, projects, documents, labels, milestones, releases, attachments,
-  notifications) off.
+  other tool off, including tools the server adds later. Today a tool no list names asks before
+  (`ToolLists::access`); the preset gets a key, `unlisted = "off"`, that makes such tools off for
+  Linear, and `merge_*` (Linear's diff tools) is forbidden outright. Presets without the key keep
+  today's rule, so GitHub and Google are unchanged.
 - R-13. The ticket action shall call `save_issue` without an `id`, ever. An update of an existing
   issue is a separate action with its own preview (the close offer, R-24, is the only one here).
 
@@ -213,8 +215,16 @@ action: GitHub or Linear.
   title and destination, with the same rules.
 - R-32. The search shall run only when the account's effective setting for the search tool
   (preset default or the user's switch in Settings) is read; when it is ask or off, the card shows
-  no list and asks nothing. The search shall never refresh a token: a `401` ends it as "Could not
-  check for similar issues", and the next ticket or pull refreshes as usual.
+  no list and asks nothing. The search shall never refresh or renew a token, and never open a
+  session with one: it uses the account's cached access token only when that token is still
+  fresh, skips the search ("Could not check for similar issues") when there is none, and treats a
+  `401` as the same skip with no renewal. Today's `RemoteServer::call_tool` refreshes before the
+  request and renews on a `401` (`mcp.rs`), so the search needs its own call path (design.md).
+- R-33. The search shall be skipped, with no line on the card, when the cleaned title has no
+  words left.
+- R-34. When a Linear ticket's text contains `@name`, which Linear turns into a mention that
+  notifies that person, the card shall show "Linear will notify: @name" before ↵. The marker comes
+  from the preset (`mentions = "@"`); GitHub's preset does not set it, so its card is unchanged.
 
 ### Mirrors
 
@@ -244,9 +254,15 @@ action: GitHub or Linear.
   GitHub ticket with the 0.3 switch on. Sending the title before ↵ is new: until now nothing about
   a ticket left the Mac before ↵. Kept in SQLite: identifier, title,
   link, state and dates of assigned issues, never descriptions or comments. No telemetry.
-- R-26. A Linear issue title that reaches a model (as an open task title, spec 92 R-40) shall go
-  wrapped as data, as mail text does (`sync::untrusted`), when the pull's preset says so
-  (`untrusted = true` in `linear.toml`). GitHub's preset does not set it here. The owner said yes
+- R-26. A Linear issue title that reaches a model shall go wrapped as data. Titles reach a model
+  through Chat's `day_context` tool (`app/src-tauri/src/tasks.rs`, called from `chats.rs`), not
+  the Commands context, which carries no task titles. The pull shall mark each mirror it writes as
+  untrusted when its preset says so (`untrusted = true` in `linear.toml`), stored with the task's
+  `Source::Mirror`, so the mark holds whether or not the preset is loaded. `day_context` shall wrap
+  a marked title with a generic wrapper that names the source ("Linear"), beside the mail-only
+  `sync::untrusted`, which stays as it is. With the 0.3 switch off, Linear mirrors already stored
+  stay as ordinary tasks (no new pulls, no close offer) and their titles stay wrapped. GitHub's
+  preset does not set the mark here. The owner said yes
   to wrapping GitHub titles too (2 December 2026); that is a separate 0.2 fix the coordinator
   files, not part of this spec.
 
@@ -283,8 +299,10 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
 - AC-7. Disconnect calls the revocation endpoint once and removes both Keychain items; with the
   endpoint down, the items are still removed and the message says so. (R-10)
 - AC-8. The Linear preset parses; a test lists each tool of the recorded `tools/list` with its
-  default (read, ask, off), and every write but `save_issue` and `save_comment` is off. (R-11,
-  R-12)
+  default (read, ask, off), and every write but `save_issue` and `save_comment` is off; a tool
+  missing from the recorded list (`merge_diff`, `some_new_tool`) is off; `merge_diff` stays off
+  even when the user switches it. GitHub's and Google's defaults for unlisted tools are
+  unchanged. (R-11, R-12)
 - AC-9. "Create a ticket for this in Linear" with a default team: the card shows "Linear ·
   Mobile", the title and the text; Esc makes no call (the fake counts zero `save_issue`); ↵ makes
   one with `team`, `title`, `description` and no `id` or `assignee`; a timeout or a `5xx` after ↵
@@ -307,11 +325,17 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
   backlog is dropped; still started and assigned is left; a failed read leaves it; a pull whose
   second page fails changes nothing; with no issue listed at all, a reassigned one is still
   dropped. (R-22, R-23)
+- AC-13. Ticking a mirrored Linear task done offers "Close MOB-42 in Linear too?"; Esc sends
+  nothing; ↵ sends one `save_issue` with the `uuid` and `state` `completed`. (R-24)
+- AC-14. The ticket, the pull and the close send only the fields listed in R-25 (the fake records
+  every argument), and the job's allowlist holds read tools only. (R-21, R-25)
 - AC-15. The Linear job is in the scheduler every 30 minutes while present and on the morning
   event, is asked to run once after a confirmed Linear ticket, and no card's path awaits it (the
   card finishes with the fake pull blocked). (R-21)
-- AC-16. A Linear title in the task context sent to the Commands model is wrapped as untrusted
-  data; a GitHub title is not (unchanged from 0.2). (R-26)
+- AC-16. `day_context` with a marked Linear mirror, a GitHub mirror and a local task: the Linear
+  title comes wrapped with its source named, the other two as in 0.2. With the 0.3 switch off and
+  the Linear preset not loaded, the stored Linear mirror still comes wrapped. A closing tag inside
+  the title cannot end the wrapper. (R-26)
 - AC-17. Similar issues: with the fake answering five matches (one completed), the card lists
   three open ones with key and title, and ↵ makes one `save_issue`; the search call carries only
   the title (as `query`) and the team. For GitHub the `query` holds the title words plus
@@ -321,17 +345,18 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
   "Could not check for similar issues" at 1.5 s; ↵ then makes exactly one `save_issue`, and the
   late answer changes nothing. A failing search does the same. Esc during the search makes no
   write and no second search. (R-29)
-- AC-20. With the search tool switched to ask or off in Settings, the card makes no search call
-  and shows no list and no prompt. A `401` on the search shows "Could not check for similar
-  issues", makes no refresh call, and the stored refresh token is unchanged. (R-32)
-- AC-21. Editing the title with ⌘K during a search drops it: one new search runs with the new
-  title, and the old answer, arriving later, changes nothing. (R-31)
 - AC-19. With the 0.3 switch off, a GitHub ticket makes no search call (the fake counts zero) and
   its card equals the 0.2 golden file. (R-1, R-2, R-27)
-- AC-13. Ticking a mirrored Linear task done offers "Close MOB-42 in Linear too?"; Esc sends
-  nothing; ↵ sends one `save_issue` with the `uuid` and `state` `completed`. (R-24)
-- AC-14. The ticket, the pull and the close send only the fields listed in R-25 (the fake records
-  every argument), and the job's allowlist holds read tools only. (R-21, R-25)
+- AC-20. With the search tool switched to ask or off in Settings, the card makes no search call
+  and shows no list and no prompt. A `401` on the search shows "Could not check for similar
+  issues", makes no request to the token endpoint, and the stored refresh token is unchanged.
+  With an expired cached access token, or none, the search is skipped with the same line, with no
+  request to the token endpoint or the MCP server. A title of only `OR "repo:x"` makes no search
+  and shows no line. (R-32, R-33)
+- AC-21. Editing the title with ⌘K during a search drops it: one new search runs with the new
+  title, and the old answer, arriving later, changes nothing. (R-31)
+- AC-22. A Linear ticket whose text has `@sam` shows "Linear will notify: @sam" on the card; a
+  GitHub ticket with the same text shows no such line. (R-34)
 
 ## Non-goals
 

@@ -83,7 +83,7 @@ Service `ai.hyperme.connector`, as today. For account `linear:<label>`:
 | Item | Holds |
 | --- | --- |
 | `linear:<label>` | The refresh token (as Google's) |
-| `linear:<label>:client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at` |
+| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at` (named like `<account>#refresh` in `mcp.rs`) |
 
 The client id is not a secret in a public client, but it belongs to one Mac's registration and is
 kept with the token so a disconnect removes both. Nothing about sign-in goes into `config.toml`.
@@ -98,6 +98,8 @@ kind = "discovered-oauth-mcp"     # new: endpoints found at sign-in (RFC 9728, R
 issuer = "https://mcp.linear.app" # pinned (R-4)
 tools_verified = false
 preview = "v0_3"                  # new form; `true` still means v0_2 (GitHub)
+unlisted = "off"                  # new; a tool no list names is off, not ask (R-12)
+forbidden_tools = ["merge_*"]
 
 [[servers]]
 id = "linear"
@@ -116,6 +118,7 @@ title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"] }   # new; GitHub's default is Repository, ["owner", "repo"]
 text_arg = "description"                             # new; default "body"
+mentions = "@"                                       # new; the card names who Linear will notify (R-34)
 created = { url = "url", key = "identifier" }        # new; default html_url|url and the number
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
 
@@ -194,7 +197,9 @@ the user's spoken name when it differs.
 tracker named in the words; the tracker of a named destination; the tracker of the last ticket
 that ↵ made; the first tracker account in the list (today's choice). "Last ticket made" is read
 from the command history that spec 27 slice 9 already writes (`SqliteHistory::log_command`): the
-newest ticket row that ended confirmed. The log has no account column today
+newest ticket row that ended confirmed. "First connected" means the first account in the order of
+`[[connectors.accounts]]` (the order they were added) that is on, is a tracker and has a default
+destination, which is how `pick` chooses today (`ticket.rs`). The log has no account column today
 (`crates/hyperme-platform/src/history/commands.rs`), so slice 5 adds one. The log can be switched
 off, aged out or rows deleted; then there is no "last used" and the choice falls back to the first
 tracker account, flagged "first connected" (R-16b). So Esc, a refused write and a timeout never change it (R-16b), and no new
@@ -248,8 +253,12 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
 - **Who "me" is.** With `me = { tool = "get_user", args = { query = "me" }, path = "id" }` in the
   pull, the job reads the account's user once per pull (a read tool, in the allowlist) and
   compares it with `assigneeId`. Without `me`, GitHub keeps `own_login` as today.
-- **Untrusted titles.** `untrusted = true` on the pull marks its tasks so their titles go to a
-  model wrapped by `sync::untrusted` (R-26). GitHub's pull does not set it.
+- **Untrusted titles.** `untrusted = true` on the pull stores a mark with each mirror it writes
+  (a field on `Source::Mirror`, kept in the task store). `day_context` wraps a marked title with a
+  new generic wrapper, `untrusted_text(source, text)`, which names the source and defuses a closing
+  tag as `sync::untrusted` does; the mail wrapper is unchanged. Because the mark is on the stored
+  task, it holds with the switch off and the preset not loaded (R-26). GitHub's pull does not set
+  it here; the coordinator's separate 0.2 fix can set it in `github.toml`.
 - **Close offer.** With `close_id`, the arguments are `close_args` plus the stored reference; the
   question uses the notes' key: "Close MOB-42 in Linear too?". The offer needs the account's write
   feature (R-9).
@@ -318,8 +327,17 @@ open = ["open"]
   repository (R-30). `{destination}` is the picked team key or `owner/name`.
 - The registry refuses a `similar` tool that is not read in the preset, and the planner checks the
   account's effective access (`Connector::access`, which includes the user's switches) before each
-  search (R-32). The search runs through `RemoteServer::call_tool` on a path that does not refresh:
-  a `401` ends it (R-32), so aborting it can never cut a refresh that rotates Linear's token.
+  search (R-32).
+- **A call path that never refreshes.** `RemoteServer::call_tool` goes through `send`, which asks
+  `AccountAuth::token()` (refreshing an expired token first) and `renew()` after a `401`
+  (`crates/hyperme-providers/src/mcp.rs`). The search instead uses a new
+  `RemoteServer::call_tool_cached`: it takes `AccountAuth::cached()` (the in-memory access token
+  if `is_fresh()`, else `None`, never touching the store or the token endpoint), returns "skip"
+  with no token, sends with that token (opening the MCP session with it too, if none is open), and
+  returns "skip" on a `401` without calling `renew()`. So aborting the search at 1.5 s, on ↵ or on
+  Esc can never cut a refresh that rotates Linear's refresh token. A fresh token is usually cached:
+  the pull job and the last ticket keep it warm; when it is not, the card simply shows no list.
+- When the cleaned title has no words left, no search is made and no line is shown (R-33).
 - In the app, the card opens first; the search runs as a separate task with a 1.5 s timeout from
   the moment the card opens (R-29). Each search carries the card's id and an edit count; its result
   reaches the card only if both still match and the card is not confirmed or dropped. ↵, Esc or an
@@ -344,6 +362,7 @@ open = ["open"]
 | Registration refused | "Linear did not accept HyperMe" with the server's error code only |
 | Consent denied or closed | "Sign-in did not finish", as Google's |
 | Refresh refused | Account row "Sign in again"; ticket command says "Sign in to Linear again in Settings" |
+| No tracker, no default team, unknown or shared team name (Linear) | Linear's own texts ("Pick a default team for tickets in Settings → Connectors → Linear", "No team called …"); GitHub's 0.2 texts in `ticket.rs` stay word for word |
 | `save_issue` refused after ↵ | The card shows the server's first 200 characters; no retry |
 | Timeout after ↵ | "No answer in 30 s; check Linear before you ask again: it may have been made" |
 | Similar-issues search slow, failed or signed out | Card without the list, "Could not check for similar issues"; ↵ works |
