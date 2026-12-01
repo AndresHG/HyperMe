@@ -15,6 +15,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{Date, Duration, OffsetDateTime, Time, UtcDateTime};
 
 use crate::config::Connectors;
+use crate::people::Mailbox;
 use crate::registry::{Pull, Registry};
 use crate::schedule::{Schedule, Zone};
 use crate::scheduler::{Job, JobKind};
@@ -133,6 +134,10 @@ pub struct Event {
     /// The meeting link, or the event's own page.
     pub url: Option<String>,
     pub status: Option<String>,
+    /// Who organises it and who is invited, address and name apart, in the answer's order
+    /// (issue #353). Kept for the people index after 1.0; never sent to a model.
+    pub organizer: Option<Mailbox>,
+    pub attendees: Vec<Mailbox>,
 }
 
 impl Event {
@@ -305,6 +310,46 @@ fn time_at(text: &str, zone: &dyn Zone) -> Option<(UtcDateTime, bool)> {
     Some((local_midnight(day, zone).to_utc(), true))
 }
 
+/// A mailbox from two fields of `item`, or `None` when both are missing.
+fn mailbox_at(
+    item: &Value,
+    fields: &BTreeMap<String, String>,
+    address: &str,
+    name: &str,
+) -> Option<Mailbox> {
+    let mailbox = Mailbox {
+        address: text_at(item, fields, address),
+        name: text_at(item, fields, name),
+    };
+    (mailbox.address.is_some() || mailbox.name.is_some()).then_some(mailbox)
+}
+
+/// An event's organiser, from the `organizer_address` and `organizer_name` fields.
+fn organizer_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<Mailbox> {
+    mailbox_at(item, fields, "organizer_address", "organizer_name")
+}
+
+/// An event's attendees: the list at the `attendees` field, each read with the
+/// `attendee_address` and `attendee_name` paths. One marked true at `attendee_resource` is a
+/// room or other resource, not a person, and is left out.
+fn attendees_at(item: &Value, fields: &BTreeMap<String, String>) -> Vec<Mailbox> {
+    let Some(Value::Array(list)) = fields.get("attendees").and_then(|path| lookup(item, path))
+    else {
+        return Vec::new();
+    };
+    let resource = |attendee: &Value| {
+        fields
+            .get("attendee_resource")
+            .and_then(|path| lookup(attendee, path))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    list.iter()
+        .filter(|attendee| !resource(attendee))
+        .filter_map(|attendee| mailbox_at(attendee, fields, "attendee_address", "attendee_name"))
+        .collect()
+}
+
 /// The items of a tool's answer: the list at `pull.list`, or the answer itself.
 fn items<'a>(answer: &'a Value, pull: &Pull) -> Result<&'a [Value], String> {
     let list = if pull.list.is_empty() {
@@ -369,6 +414,8 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
                 all_day,
                 url: field("url"),
                 status: field("status"),
+                organizer: organizer_at(item, &pull.fields),
+                attendees: attendees_at(item, &pull.fields),
             })
         })();
         match parsed {
@@ -468,7 +515,8 @@ pub struct MailMeta {
     /// The thread id.
     pub id: String,
     pub subject: String,
-    pub sender: String,
+    /// The sender's address and display name, apart (issue #353).
+    pub sender: Mailbox,
     pub snippet: String,
     pub received_at: UtcDateTime,
     pub labels: Vec<String>,
@@ -637,7 +685,9 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             account: account.to_owned(),
             id,
             subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
-            sender: field("sender").unwrap_or_default(),
+            sender: field("sender")
+                .map(|header| Mailbox::parse(&header))
+                .unwrap_or_default(),
             snippet: field("snippet").unwrap_or_default(),
             received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
             labels,

@@ -9,8 +9,11 @@ mod tasks_store;
 use std::path::Path;
 use std::sync::Mutex;
 
+use hyperme_core::brief;
+use hyperme_core::chat::day_context;
 use hyperme_core::config::{Config, Connectors, DEFAULT_CONFIG};
 use hyperme_core::connector_settings as cs;
+use hyperme_core::people::Mailbox;
 use hyperme_core::registry::Pull;
 use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::scheduler::JobKind;
@@ -171,6 +174,91 @@ async fn the_pull_maps_the_answer_into_events() {
         utc(27, 23, 0),
         "all-day starts at local midnight"
     );
+}
+
+/// Issue #353, AC-3: a pull keeps each event's organiser and attendees, address and display name
+/// apart, in the answer's order, without rooms. AC-4: none of them reaches the meetings the
+/// daily rhythm gets or the day context Chat sends to a model.
+#[tokio::test]
+async fn the_pull_keeps_organiser_and_attendees_apart_and_away_from_models() {
+    let calendar = FakeCalendar::default();
+    let mut planning = event(
+        "a1",
+        "Planning",
+        "2026-11-27T10:00:00+01:00",
+        "2026-11-27T10:30:00+01:00",
+    );
+    planning["organizer"] =
+        json!({ "email": "host@example.test", "displayName": "Host Person", "self": false });
+    planning["attendees"] = json!([
+        { "email": "host@example.test", "displayName": "Host Person", "organizer": true },
+        { "email": "guest@example.test", "responseStatus": "accepted" },
+        { "email": "room-4@resource.example.test", "displayName": "Room 4", "resource": true },
+        { "email": "me@example.test", "displayName": "Synthetic Me", "self": true },
+    ]);
+    calendar.set(vec![
+        planning,
+        event(
+            "a2",
+            "Focus",
+            "2026-11-27T12:00:00+01:00",
+            "2026-11-27T13:00:00+01:00",
+        ),
+    ]);
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    sync::pull_events(
+        &calendar,
+        &store,
+        &tasks,
+        "google:personal",
+        &google_pull(),
+        utc(27, 8, 0),
+        &Plus1,
+    )
+    .await
+    .unwrap();
+
+    let stored = store.between(None, utc(26, 0, 0), utc(30, 0, 0)).unwrap();
+    let mailbox = |address: &str, name: Option<&str>| Mailbox {
+        address: Some(address.to_owned()),
+        name: name.map(str::to_owned),
+    };
+    assert_eq!(
+        stored[0].organizer,
+        Some(mailbox("host@example.test", Some("Host Person")))
+    );
+    assert_eq!(
+        stored[0].attendees,
+        [
+            mailbox("host@example.test", Some("Host Person")),
+            mailbox("guest@example.test", None),
+            mailbox("me@example.test", Some("Synthetic Me")),
+        ]
+    );
+    assert_eq!(stored[1].organizer, None);
+    assert!(stored[1].attendees.is_empty());
+
+    let meetings = sync::meetings_on(&store, date(27), &Plus1).unwrap();
+    assert_eq!(meetings.len(), 2);
+    let meetings = meetings
+        .into_iter()
+        .map(|m| brief::Meeting {
+            title: m.title,
+            start: m.start.time(),
+            end: m.end.time(),
+            account: Some(m.account),
+            link: m.url,
+        })
+        .collect();
+    let sent = day_context("today", date(27), &[], &[(date(27), meetings)]).to_string();
+    assert!(sent.contains("Planning"), "{sent}");
+    for private in ["example.test", "Host Person", "Synthetic Me"] {
+        assert!(
+            !sent.contains(private),
+            "{private} reached the model: {sent}"
+        );
+    }
 }
 
 /// R-25: the daily rhythm gets today's meetings as {title, start, end, account, url}, from
@@ -339,6 +427,8 @@ fn retention_keeps_one_day_back_and_seven_ahead() {
         all_day: false,
         url: None,
         status: None,
+        organizer: None,
+        attendees: Vec::new(),
     };
     let now = utc(27, 12, 0);
     store
