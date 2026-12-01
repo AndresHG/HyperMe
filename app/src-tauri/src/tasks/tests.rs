@@ -229,6 +229,40 @@ fn without_connectors_the_card_has_no_updating_parts() {
     assert_eq!(cards[0].0.yesterday, None);
 }
 
+/// 0.3 AC-4, AC-5: with 0.2 on and 0.3 off no mail is pulled, so the card has no mail feed: it
+/// shows no mail count, even with threads still stored from before, and the calendar part
+/// works as before.
+#[test]
+fn without_a_mail_feed_the_card_counts_no_mail() {
+    use hyperme_core::sync::{MailMeta, MailStore};
+    let store = store("morning_no_mail_feed");
+    let at = local(FRI, 7, 40);
+    store
+        .upsert(&[MailMeta {
+            account: "google:personal".into(),
+            id: "t1".into(),
+            subject: "Synthetic".into(),
+            sender: "a@example.test".into(),
+            snippet: "s".into(),
+            received_at: at - SignedDuration::hours(2),
+            labels: vec!["INBOX".into()],
+            to_answer: true,
+        }])
+        .unwrap();
+    let feeds = Feeds {
+        events: vec!["sync:google-calendar".into()],
+        mail: Vec::new(),
+    };
+    let mut s = setup(store, at, feeds, false);
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    assert_eq!(cards[0].0.meetings, Part::Pending);
+    assert_eq!(cards[0].0.mail_to_answer, Part::Ready(0));
+    assert!(matches!(cards[1].0.meetings, Part::Ready(_)));
+    assert_eq!(cards[1].0.mail_to_answer, Part::Ready(0));
+}
+
 /// AC-9, R-18: when the calendar sync returns after the card showed, the card is built
 /// again with today's meetings in local time, as an update; the sync ran with its own
 /// allowlist only.

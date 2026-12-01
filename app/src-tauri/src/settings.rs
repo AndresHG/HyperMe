@@ -181,6 +181,9 @@ struct ConfigView {
     timing_log: bool,
     /// The 0.2 preview switch (`hyperme_core::preview`).
     preview_v0_2: bool,
+    /// The 0.3 preview switch as written in the file; it counts only with 0.2 on
+    /// (`hyperme_core::preview::v0_3`).
+    preview_v0_3: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -245,6 +248,7 @@ fn config_view(config: &Config) -> ConfigView {
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
         preview_v0_2: hyperme_core::preview::v0_2(config),
+        preview_v0_3: config.preview.v0_3,
     }
 }
 

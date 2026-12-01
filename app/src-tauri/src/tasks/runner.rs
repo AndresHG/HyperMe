@@ -128,7 +128,11 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Part::Pending
         };
-        let mail_to_answer = if ready(&feeds.mail) {
+        // No mail feed (no mail account, or mail before the 0.3 preview): no count, even from
+        // threads kept earlier.
+        let mail_to_answer = if feeds.mail.is_empty() {
+            Part::Ready(0)
+        } else if ready(&feeds.mail) {
             Part::Ready(sync::threads_to_answer(&*self.store, now)? as u32)
         } else {
             Part::Pending

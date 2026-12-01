@@ -245,6 +245,10 @@ pub async fn review(
     let server = connector
         .server(server_id)
         .ok_or_else(|| format!("no server {server_id}"))?;
+    // Mail without the 0.3 preview: nothing is pulled, so there is nothing to check.
+    if !connector.pulls.iter().any(|p| p.server == server.id) {
+        return Err(format!("{server_id} is not read in this version"));
+    }
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
@@ -355,6 +359,10 @@ impl Syncer for McpSyncer {
         }) else {
             return Ok(()); // The connector went away; the next rebuild drops the job.
         };
+        // A job stored while its pull was on (mail before the 0.3 preview) reads nothing.
+        if !connector.pulls.iter().any(|p| p.server == server.id) {
+            return Ok(());
+        }
         let today = local_day(now);
         let mut failures = Vec::new();
         for entry in config.connectors.accounts.iter().filter(|a| {

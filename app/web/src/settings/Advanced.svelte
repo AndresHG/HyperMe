@@ -39,6 +39,10 @@
     <div class="what">0.2 preview<small>Early features of the next version: voice commands and the to-do list. Takes effect after a restart.</small></div>
     <Setting section="preview" key="v0_2" field="preview_v0_2" />
   </div>
+  <div class="row" data-words="preview early features 0.3 email mail gmail">
+    <div class="what">0.3 preview<small>Early features of email: mail in the morning card and Reply tasks. Needs the 0.2 preview. Takes effect after a restart.</small></div>
+    <Setting section="preview" key="v0_3" field="preview_v0_3" />
+  </div>
   <div class="row" data-words="config file toml">
     <div class="what">Config file<small>{s.view?.config_path ?? ''}</small></div>
     <button onclick={() => commands.settingsOpen('config')}>Open config file</button>
