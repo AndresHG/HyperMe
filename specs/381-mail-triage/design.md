@@ -127,8 +127,8 @@ Set by the app from the `get_thread` answer (R-17):
 | --- | --- |
 | To | the last message's `sender`; if that is the account itself, the last message's `toRecipients` |
 | Cc | empty (no reply to all in 0.3) |
-| (To) | the account's own address removed |
-| Subject | `Re: ` + the thread's subject, unless it already starts with `Re:` or `Rv:`, any case |
+| (To) | the account's sign-in address and its "send as" aliases removed, any case; addresses parsed from `Name <addr>` or bare by one parser (`people::Mailbox`, PR 388, once merged) |
+| Subject | `Re: ` + the subject from `get_thread`, unless it already starts with `Re:`, any case (`RV:` is a forward and gets `Re: `) |
 | `replyToMessageId` | the last message's `id` |
 | `includeSignature` | `true` (MT-10) |
 | (Reply-To) | used as To when `get_thread` returns it (slice 1 checks) |
@@ -141,6 +141,12 @@ codes against them, as `CLAUDE.md` asks. The same listing has a `reply` tool tha
 Google preset already forbids it (`forbidden_tools`).
 
 ## The card
+
+Order on the draft path: `actions::gate` for `create_draft` (a refusal ends there; `Gate::Run`
+for a user's Read is treated as Confirm), then the `Confirmer` card, then the one write under a
+timeout that pauses while a Gmail approval card is open. `run_ticket` skips the gate, so the
+draft path wraps it rather than calling it bare. A rework after ↵ says "Saves a second draft;
+the first stays in Gmail".
 
 The preset's `[[actions]]` entry for `create_draft` gains the reply fields so the existing
 `actions::preview` builds the card; no new card type. The draft runs like `run_ticket`: the card
@@ -181,6 +187,13 @@ mail" otherwise. A warning, not a block.
   card is open (R-24a). A morning card kept as a Chat thread stores its mail part as the count
   only (R-31a).
 - Questions in a mail thread are offered no tools (no `day_context`, no web search).
+- Every way to ask in a mail thread branches on `mail_ref` (R-23a): `chat_ask` (typed),
+  `chat_regenerate` (Regenerate, Switch model, answers provider only), and the voice follow-up
+  while the answer card is open. Today `chat_ask` and `chat_regenerate`
+  (`app/src-tauri/src/chats.rs`) go straight to `answer_with` and may offer `day_context`; slice
+  5 adds the branch: re-read the mail thread, no tools, and the router for drafts.
+- The router in a mail thread gets only the follow-up's words, also on the cleanup fallback
+  (`pill.rs`); `draft_reply` skips stage 3; any other route runs as if spoken alone (R-23b).
 - A follow-up in a thread with `mail_ref` first goes through the router (spec 271 R-17). If it
   routes to the draft (keyword rows "draft", "borrador", "responde", "reply", "make it shorter",
   and the classifier's `draft_reply` label, offered only in a mail thread; a spec 27 change), the draft request runs
@@ -194,6 +207,8 @@ mail" otherwise. A warning, not a block.
 | --- | --- |
 | Gmail asks for approval | The approval card (spec 166); the deadline pauses |
 | Sign-in expired | "Sign in again" (spec 97 R-10) |
+| `get_thread` switched Off | "Reading mail is off for <account>" |
+| Any provider or connector error | Logged by kind and status only, never its body (R-30) |
 | `get_thread` or the model slow | After 8 s, "Took too long" with Retry |
 | The model refused or answered badly | "Couldn't write the draft" with Retry |
 | `create_draft` times out after ↵ | "May have been saved: check Drafts in Gmail"; no retry |
