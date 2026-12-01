@@ -17,10 +17,12 @@ The numbers behind this:
   stops a dictation at 120 s (`max_length_s`), so no dictation can be much worse than the worst
   one seen.
 - **Length costs about 6 ms per second of speech.** Release to text grows by 6.3 ms for each
-  second of audio, in both the app's traces and Phase 0's run 12. Up to 60 s the length adds at
-  most about 400 ms, and the median of every 10 s band up to 60 s stays under 800 ms.
-- **Over 60 s the budget is missed.** The 4 dictations over 60 s took 796, 1180, 1294 and 1634 ms.
-  That is the whole problem #220 describes, and it is real, but it touches 1 dictation in 25.
+  second of audio in the app's traces, consistent with Phase 0's run 12 (weak fit, r 0.23). Up to
+  60 s the length adds at most about 400 ms, and the median of every band up to 60 s stays under
+  800 ms.
+- **3 of the 4 over 60 s miss the budget (median 1237 ms); most misses (14 of 17) are shorter
+  dictations.** The 4 dictations over 60 s took 796, 1180, 1294 and 1634 ms. That is the problem
+  #220 describes, and it is real, but it touches about 1 dictation in 30.
 - **The tail at short lengths is a bigger problem than length.** Dictations of 10 to 20 s had a
   90th percentile of 1253 ms; 14 of the 17 dictations over 800 ms were shorter than 60 s. Cleanup
   during speech does not help those: their time goes to the network and the model's first token,
@@ -29,7 +31,7 @@ The numbers behind this:
   out of the speech session, a second state machine running while the user still talks, and
   cleanup by pieces, which breaks the `v5` list and paragraph rule and self-corrections across
   sentences (section 5). The saving, about 0.5 to 0.9 s, lands on 4% of dictations.
-- **Money is not the issue.** Cleaning sentence by sentence costs about USD 0.0004 more for a 2 min
+- **Money is not the issue.** Cleaning sentence by sentence costs at most about USD 0.0003 more for a 2 min
   dictation (section 6).
 
 **Do now (each size S):**
@@ -63,7 +65,9 @@ release** (design B in section 4), and only then, if needed, cleanup during spee
 | The app's trace store (spec 182), owner's Mac | Real dictations, 27 to 30 November 2026, Speechmatics `melia-1`, Groq `openai/gpt-oss-20b`, level `light` (`v5`). Read for span times and word counts only; no text left the store | 91 with cleanup (95 pasted, 4 short) | 1 to 120 s, median 7.3 s |
 | Phase 0 run 12 ([full benchmark](../results/2026-11-25-full-benchmark.md)) | flowbench, wired, the 50 samples, prompt `v1` | 50 | 4.6 to 33.1 s |
 
-Release is the end of the `capture` span; text is the end of `insert` (pasted). Machine: MacBook Pro
+Release is the end of the `capture` span; text is the end of `insert` (pasted). That is a few ms
+later than the app's own `total_ms`, which ends at the start of `insert`
+(`crates/hyperme-core/src/trace.rs:524`). Machine: MacBook Pro
 M1 Pro, 16 GB, macOS 26.6.2. The app's dictations were on whatever network the owner had; run 12
 was wired.
 
@@ -90,7 +94,7 @@ The four longest: 120 s (246 words) 1634 ms, 107 s (264 words) 1180 ms, 95 s (22
 | App traces | release to text | 532 ms | 6.3 ms | 2.6 ms | 0.57 |
 | App traces | cleanup | 308 ms | 4.7 ms | 1.95 ms | 0.54 |
 | App traces | speech (final transcript) | 216 ms | 1.6 ms | 0.67 ms | 0.35 |
-| Run 12 | release to text | 382 ms | 6.3 ms | 2.3 ms | 0.23 |
+| Run 12 (stage log, n 50; weak fit) | release to text | 382 ms | 6.3 ms | 2.3 ms | 0.23 |
 
 The owner speaks about 2.6 words a second. Most of the growth is cleanup: the model writes back the
 whole text, about 1.3 output tokens a word, and output time scales with it. Groq states "1000+ t/s"
@@ -99,7 +103,7 @@ August 2025); the fit gives about 500 to 650 tokens a second end to end, which i
 and reasoning tokens. Speech grows a little too, since the final words wait for
 `ForceEndOfUtterance`.
 
-From the fit, the 800 ms budget is met up to about 40 s at the median and missed past about 60 s:
+From the fit, the 800 ms budget is met up to about 40 s on the fit and missed past about 60 s:
 910 ms at 60 s and about 1290 ms at 120 s, close to the 1237 ms median seen.
 
 ### Not measured, and why
@@ -219,11 +223,13 @@ be checked on [groq.com/pricing](https://groq.com/pricing) before any decision).
 | 120 s dictation today | 1 | about 500 prompt + 330 text = 830 | about 330 | USD 0.00016 |
 | Same, 8 pieces with context | 8 | 8 × 500 + 330 + 8 × 60 context = 4,810 | about 330 | USD 0.00046 |
 
-About USD 0.0003 more per long dictation, or a few cents a month at 4% long dictations. Money does
-not decide this. **Rate limits** might: Groq's free tier refused a third of replay calls at 1 s
-spacing on 27 November ([cleanup levels](../results/2026-11-27-cleanup-levels.md)), and B sends 8
-calls in the same second. A user on the free tier could see 429s and a raw paste; B must fall back
-per piece, and cap the pieces at, say, 4.
+About USD 0.0003 more per long dictation with 8 pieces, an upper bound: with the cap of 4 pieces
+below (2,570 input tokens) it is about USD 0.0001 more. Either way it is a few cents a month at 4%
+long dictations, and money does not decide this. **Rate limits** might: on 27 November, replays at
+1000 ms between samples hit Groq's free-tier rate limit, and "about a third of the Spanish samples
+fell back to the raw text" ([cleanup levels](../results/2026-11-27-cleanup-levels.md)). B sends up
+to 4 calls in the same second. A user on the free tier could see 429s and a raw paste; B must fall
+back per piece, and cap the pieces at 4.
 
 ## 7. Risks to the dictation path (design C)
 
