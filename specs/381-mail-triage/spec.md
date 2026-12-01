@@ -1,9 +1,8 @@
 # Mail waiting for you, summaries in Chat, and draft-only replies
 
-**Status:** draft, revised 2 December 2026 after the owner's answers to MT-1 to MT-11 (relayed by
-the 0.3 coordinator, 1 and 2 December 2026, with his words quoted). Not approved: only the
-owner's own words approve this spec. The points he must confirm when approving are listed under
-"To confirm on approval".
+**Status:** approved by the owner, 2 December 2026, in the 0.3 coordinator session ("Approve"),
+after his answers to MT-1 to MT-11, the confirmation points below and the coordinator's
+clean-context review.
 **Issue:** [#381](https://github.com/AndresHG/hyperme/issues/381). **Size:** L (what leaves the
 Mac changes, and the work spans several pull requests). **Version:** 0.3
 ([RELEASES.md](../../docs/RELEASES.md)), behind the 0.3 preview switch.
@@ -491,7 +490,7 @@ Proposed here:
 | P-7 | Each Chat follow-up reads the mail thread again | Mail text in memory only, per turn | Storing the thread in Chat: mail bodies on disk (R-30) |
 | P-8 | No reply to all in 0.3 | To only; the user adds Cc in Gmail | Reply to all needs a spoken or typed choice; the button has none |
 
-## To confirm on approval
+## Confirmed on approval
 
 Points the owner did not answer in his own words, or that follow from his answers:
 

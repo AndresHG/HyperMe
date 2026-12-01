@@ -54,7 +54,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   preview, and the commands that ship in 0.2 (approved 28 November 2026)
 - `specs/381-mail-triage/`: draft 0.3 spec for mail: threads waiting for you newest first with
   Reply (opens Gmail) and Draft (a draft-only reply after a preview), summaries of one thread in
-  Chat, behind the 0.3 preview switch (revised after the owner's answers; not yet approved)
+  Chat, behind the 0.3 preview switch (approved by the owner, 2 December 2026)
 - `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
@@ -122,7 +122,7 @@ passes, update this section and record the evidence in `docs/results/`.
   loses a dictation (owner, 26 November 2026; this replaces "no audio kept on disk").
   The text the user selects may go to their own cleanup provider when they ask Hyper to edit it
   (owner, 27 November 2026, spec 151). Calendar and mail content from a connected account may go to the user's own language-model
-  provider, only when a briefing, summary, triage or question needs it (owner, 26 November 2026).
+  provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
 - Memory ("Hyper, remember …", proposed facts approved by the user, kept in a folder of Markdown
   files on the user's Mac), self-learning facts, the graph and contexts come after 1.0. The near
   versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
