@@ -72,11 +72,9 @@ HyperMe binds `127.0.0.1` on a port the OS picks, so the port differs at each si
 7.3 says the server must allow any port for a loopback redirect; Linear does not document it.
 Slice 1 checks it with a throwaway registration. If Linear compares the port:
 
-- register at each sign-in with the exact redirect, reusing nothing (each sign-in leaves one
-  client entry at Linear), or
-- if L-1 picks (b), the metadata document lists the redirect, with the same question.
-
-Either way the choice is made in slice 1 and recorded in this file before slice 2 starts.
+register at each sign-in with the exact redirect, reusing nothing (each sign-in leaves one client
+entry at Linear; the owner was told this with L-1, which chose registration per Mac). The result
+is recorded in this file before slice 2 starts.
 
 ## Keychain
 
@@ -126,7 +124,7 @@ server = "linear"
 tool = "list_issues"
 args = { assignee = "me", includeArchived = false, limit = 100,
          fields = ["uuid", "id", "title", "url", "updatedAt", "statusType", "assigneeId"] }
-over = { arg = "state", values = ["unstarted", "started"] }   # new; L-3 sets the values
+over = { arg = "state", values = ["unstarted", "started"] }   # new; "to do" and "in progress" (L-3)
 cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }  # new; paths per slice 1
 list = "issues"                                     # slice 1
 fields = { id = "uuid", key = "id", title = "title", url = "url", updated = "updatedAt",
@@ -190,8 +188,19 @@ destinations = [{ id = "MOB", name = "Mobile" }, { id = "WEB", name = "Web", sai
 ```
 
 `id` is the team key Linear accepts as `team`; `name` comes from `list_teams` at setup; `said` is
-the user's spoken name when it differs. `[connectors] default_tracker = "github:personal"` holds
-L-2's default; absent, the first tracker account in the list (today's behaviour).
+the user's spoken name when it differs.
+
+**Which tracker (L-2).** There is no default tracker setting. The planner takes, in order: the
+tracker named in the words; the tracker of a named destination; the tracker of the last ticket
+that ↵ made; the first tracker account in the list (today's choice). "Last ticket made" is read
+from the command history that spec 27 slice 9 already writes (`SqliteHistory::log_command`): the
+newest ticket row that ended confirmed. The log has no account column today
+(`crates/hyperme-platform/src/history/commands.rs`), so slice 5 adds one. The log can be switched
+off, aged out or rows deleted; then there is no "last used" and the choice falls back to the first
+tracker account, flagged "first connected" (R-16b). So Esc, a refused write and a timeout never change it (R-16b), and no new
+store is needed. The last two steps set `TicketPlan.picked`: `Named`, `LastUsed` or `First`.
+With only GitHub connected the planner never reads the history and `picked` is `Named` or
+`First` with no flag, so the 0.2 card is unchanged.
 
 ## The ticket planner
 
@@ -257,8 +266,74 @@ With the 0.3 switch on, the add menu offers Linear:
 3. The account row then shows the label, the default team, "Sign in again" when needed, and
    Disconnect.
 
-When two trackers are connected, the Tickets row in Settings → Connectors shows "Default tracker"
-with both (L-2). The design follows `docs/DESIGN.md` and reuses the GitHub sheet's parts.
+No "default tracker" row (L-2): the card shows the choice instead. The design follows
+`docs/DESIGN.md` and reuses the GitHub sheet's parts.
+
+## The card
+
+```
+┌──────────────────────────────────────────────────────┐
+│ New Linear issue                                     │
+│ Linear · Mobile · last used          (attention ink) │
+│ Title   Crash when the upload sheet closes           │
+│ Text    The sheet closes and the app quits …         │
+│ Similar open issues                                  │
+│   MOB-31  Upload sheet crash on close         ↗      │
+│   MOB-17  Crash after cancelling an upload    ↗      │
+│ ↵ Create issue     Esc Cancel     ⌘K More            │
+└──────────────────────────────────────────────────────┘
+```
+
+The flag ("last used", "first connected") appears only when the tracker was not named (R-16a),
+in the token for attention text from `tokens.css`. The similar list takes the space of up to three
+rows when it arrives; until then nothing is reserved, so a card with no match does not jump.
+Invented example.
+
+## Similar issues (L-4)
+
+A new optional table on the ticket action, data only:
+
+```toml
+# linear.toml
+[actions.similar]
+tool = "list_issues"
+args = { query = "{title}", team = "{destination}", limit = 10,
+         fields = ["id", "title", "url", "statusType"] }
+list = "issues"                         # slice 1
+fields = { key = "id", title = "title", url = "url", state = "statusType" }
+open = ["triage", "backlog", "unstarted", "started"]
+
+# github.toml (read only with the 0.3 switch on)
+[actions.similar]
+tool = "search_issues"
+args = { query = "{title_words} repo:{destination} is:issue is:open", perPage = 10 }
+list = "items"
+fields = { key = "number", title = "title", url = "html_url", state = "state" }
+open = ["open"]
+```
+
+- `{title}` is the title as the card shows it (Linear's `query` is plain text); `{title_words}`
+  keeps only words of letters, digits and inner hyphens and removes `OR`, `AND`, `NOT`, `word:`
+  qualifiers, quotes, brackets and `-` or `+` prefixes, so a dictated title cannot reach another
+  repository (R-30). `{destination}` is the picked team key or `owner/name`.
+- The registry refuses a `similar` tool that is not read in the preset, and the planner checks the
+  account's effective access (`Connector::access`, which includes the user's switches) before each
+  search (R-32). The search runs through `RemoteServer::call_tool` on a path that does not refresh:
+  a `401` ends it (R-32), so aborting it can never cut a refresh that rotates Linear's token.
+- In the app, the card opens first; the search runs as a separate task with a 1.5 s timeout from
+  the moment the card opens (R-29). Each search carries the card's id and an edit count; its result
+  reaches the card only if both still match and the card is not confirmed or dropped. ↵, Esc or an
+  edit (⌘K) aborts the task; an edit starts one new search (R-31). No retry.
+- Items whose `state` is not in `open` are dropped; the first three are shown in the server's
+  order.
+- **Budget.** Spec 27 keeps its release-to-card budget: the search is not on that path. The list
+  has 1.5 s after the card opens; past that the card shows "Could not check for similar issues".
+  Linear's search latency is measured in slice 1 (unknown today); if its median is above 1 s, the
+  slice brings the number to the owner rather than raising the cut-off on its own.
+- **What leaves the Mac.** The title, before ↵, to the tracker the ticket goes to (R-25). Nothing
+  is written.
+- Adding `[actions.similar]` to `github.toml` is gated on the 0.3 switch in code (the planner
+  ignores it with the switch off), so 0.2 builds make no search (AC-19).
 
 ## Failure modes
 
@@ -271,6 +346,7 @@ with both (L-2). The design follows `docs/DESIGN.md` and reuses the GitHub sheet
 | Refresh refused | Account row "Sign in again"; ticket command says "Sign in to Linear again in Settings" |
 | `save_issue` refused after ↵ | The card shows the server's first 200 characters; no retry |
 | Timeout after ↵ | "No answer in 30 s; check Linear before you ask again: it may have been made" |
+| Similar-issues search slow, failed or signed out | Card without the list, "Could not check for similar issues"; ↵ works |
 | Rate limit (`429`) on a pull | The job backs off as spec 97 slice 10 does; cards are not affected |
 
 ## Test plan

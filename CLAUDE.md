@@ -56,7 +56,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   not a Home section (owner, same day)
 - `specs/382-linear/`: 0.3 spec for Linear as a tracker: "Sign in with Linear" (OAuth discovery
   and client registration), the preset, and the ticket command and mirrors made tracker-generic
-  with GitHub unchanged (draft, questions L-1 to L-4 open)
+  with GitHub unchanged (draft; L-1 to L-4 answered 1 December 2026, waiting for approval)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
