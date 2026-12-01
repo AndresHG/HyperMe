@@ -158,16 +158,15 @@ fn approval_lines(
         .and_then(|l| l.split(':').next())
         .unwrap_or(&server.id)
         .to_owned();
-    let noun = match connector
-        .pulls
-        .iter()
-        .find(|p| p.server == server.id)
-        .map(|p| p.into.as_str())
-    {
+    let pull = connector.pulls.iter().find(|p| p.server == server.id);
+    let noun = match pull.map(|p| p.into.as_str()) {
         Some("mail") => "threads",
         Some("events") => "events",
         _ => "items",
     };
+    // A server this version does not read (mail before the 0.3 preview) offers no Review: the
+    // check would have nothing to run.
+    let pulled = pull.is_some();
     let line = |text: String, action: Option<&str>| ApprovalLine {
         server: server.id.clone(),
         text,
@@ -179,11 +178,12 @@ fn approval_lines(
             ServerState::NeedsOk => Some("Review"),
             ServerState::NotAllowed => Some("Ask again"),
             ServerState::Blocked => None,
-        };
+        }
+        .filter(|_| pulled);
         lines.push(line(format!("{what} · {}", state.words()), action));
     }
     if status.held_back > 0 {
-        let action = status.state.is_none().then_some("Review");
+        let action = (pulled && status.state.is_none()).then_some("Review");
         lines.push(line(
             format!(
                 "{what} · {} held back {} {noun}",
@@ -338,7 +338,8 @@ pub fn connectors_view(app: AppHandle) -> View {
         Ok(registry) => match account_data(&app) {
             Ok(data) => build_view(
                 &config.connectors,
-                &registry,
+                // What this version reads: no mail pull before the 0.3 preview.
+                &hyperme_core::preview::gate_pulls(registry, &config),
                 &KeychainStore::with_service(KEYCHAIN_SERVICE),
                 &Local {
                     status: &*data,
@@ -648,8 +649,10 @@ async fn finish_sign_in(
         // A server with a pull is checked by running it, with the approval card answering
         // what the server asks, so background updates work from the start (specs/166, R-14).
         // With the 0.2 preview off the pull into tasks never runs: a plain tool list (AC-7).
-        if crate::tasks::daily_tasks_on(&app) && preset.pulls.iter().any(|p| p.server == server.id)
-        {
+        // Mail before the 0.3 preview has no pull: a plain tool list too.
+        let pulled = crate::tasks::connector_registry(&app)
+            .is_ok_and(|registry| checked_by_pull(&registry, &preset.id, &server.id));
+        if crate::tasks::daily_tasks_on(&app) && pulled {
             let line = match ui_approver(&app, &account, &server.id) {
                 Ok(approver) => crate::tasks::review(&app, &account, &server.id, approver).await,
                 Err(e) => Err(e),
@@ -670,6 +673,14 @@ async fn finish_sign_in(
         });
     }
     Ok(SignInResult { account, checks })
+}
+
+/// Whether the sign-in check runs `server`'s pull (true) or a plain tool list (false), from the
+/// registry this version reads.
+fn checked_by_pull(registry: &Registry, connector: &str, server: &str) -> bool {
+    registry
+        .get(connector)
+        .is_some_and(|c| c.pulls.iter().any(|p| p.server == server))
 }
 
 /// What "Sign in with GitHub" shows while the user approves in the browser (#339, AC-3).
@@ -1357,6 +1368,85 @@ mod tests {
                 ("Mail · Not allowed", Some("Ask again"))
             ]
         );
+    }
+
+    /// A Google account's config with the 0.2 and 0.3 switches as given.
+    fn google_config(v0_2: bool, v0_3: bool) -> Config {
+        let mut config = Config::parse(
+            &format!(
+                "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n"
+            ),
+            std::path::Path::new("c.toml"),
+        )
+        .unwrap();
+        config.preview.v0_2 = v0_2;
+        config.preview.v0_3 = v0_3;
+        config
+    }
+
+    /// 0.3 AC-3: with 0.2 on and 0.3 off, the Google sign-in checks Mail with a plain tool list
+    /// ("works, n tools") instead of the pull, which this version does not run; Calendar still
+    /// runs its pull. With both on, Mail runs its pull again.
+    #[test]
+    fn the_sign_in_check_runs_no_mail_pull_before_0_3() {
+        for (v0_3, mail_pulled) in [(false, false), (true, true)] {
+            let config = google_config(true, v0_3);
+            let registry = hyperme_core::preview::gate_pulls(
+                cs::registry(None, &config.connectors).unwrap(),
+                &config,
+            );
+            assert_eq!(
+                checked_by_pull(&registry, "google", "gmail"),
+                mail_pulled,
+                "0.3 {v0_3}"
+            );
+            assert!(checked_by_pull(&registry, "google", "calendar"));
+        }
+    }
+
+    /// 0.3 AC-3: with 0.2 on and 0.3 off, the account page's Mail lines offer no Review or Ask
+    /// again (the check has nothing to run) and count no threads.
+    #[test]
+    fn the_account_page_offers_no_mail_review_before_0_3() {
+        use hyperme_core::health::{
+            MemoryAccountStatus, MemoryServerStatus, PullEnd, ServerState, after_pull,
+        };
+        let config = google_config(true, false);
+        let registry = hyperme_core::preview::gate_pulls(
+            cs::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let store = MemorySecretStore::default();
+        store.set("google:work", "fake-refresh-token").unwrap();
+        let (status, log, servers) = (
+            MemoryAccountStatus::default(),
+            hyperme_core::connectors::MemoryRequestLog::default(),
+            MemoryServerStatus::default(),
+        );
+        let now = UtcDateTime::now();
+        let held = PullEnd::Done { held_back: 3 };
+        after_pull(&servers, "google:work", "gmail", held, now.date()).unwrap();
+        let local = Local {
+            status: &status,
+            log: &log,
+            servers: &servers,
+        };
+        let lines = |view: View| -> Vec<(String, Option<String>)> {
+            view.pages[0]
+                .approvals
+                .iter()
+                .map(|l| (l.text.clone(), l.action.clone()))
+                .collect()
+        };
+        let view = build_view(&config.connectors, &registry, &store, &local, now, true);
+        assert_eq!(
+            lines(view),
+            [("Mail · Google held back 3 items".to_owned(), None)]
+        );
+        let ask = PullEnd::NeedsUser(ServerState::NeedsOk);
+        after_pull(&servers, "google:work", "gmail", ask, now.date()).unwrap();
+        let view = build_view(&config.connectors, &registry, &store, &local, now, true);
+        assert!(lines(view).iter().all(|(_, action)| action.is_none()));
     }
 
     /// R-10, R-20: an account whose refresh was refused shows "Sign in again"; its page shows

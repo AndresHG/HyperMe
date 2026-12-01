@@ -41,7 +41,8 @@
   </div>
   <div class="row" data-words="preview early features 0.3 email mail gmail">
     <div class="what">0.3 preview<small>Early features of email: mail in the morning card and Reply tasks. Needs the 0.2 preview. Takes effect after a restart.</small></div>
-    <Setting section="preview" key="v0_3" field="preview_v0_3" />
+    <!-- Off and greyed out while the 0.2 preview is off: 0.3 needs it. -->
+    <Setting section="preview" key="v0_3" field="preview_v0_3" disabled={!s.view?.config?.preview_v0_2} />
   </div>
   <div class="row" data-words="config file toml">
     <div class="what">Config file<small>{s.view?.config_path ?? ''}</small></div>

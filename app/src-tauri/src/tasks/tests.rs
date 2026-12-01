@@ -907,3 +907,46 @@ fn daily_tasks_refuse_with_the_preview_off() {
         }
     }
 }
+
+/// The registry this version reads for a Google account, with the 0.2 preview on and the 0.3
+/// preview as given.
+fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_2 = true;
+    config.preview.v0_3 = v0_3;
+    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    hyperme_core::preview::gate_pulls(registry, &config)
+}
+
+/// 0.3 AC-3: a Gmail sync job stored before the 0.3 preview reads nothing (the syncer ends
+/// before reaching any account); Calendar's job still reads. With 0.3 on, Gmail's job reads.
+#[test]
+fn a_stored_mail_job_reads_nothing_before_0_3() {
+    let off = google_registry(false);
+    assert!(server::sync_target(&off, "google-gmail").is_none());
+    let (_, calendar) = server::sync_target(&off, "google-calendar").expect("calendar reads");
+    assert_eq!(calendar.id, "calendar");
+    let on = google_registry(true);
+    let (_, gmail) = server::sync_target(&on, "google-gmail").expect("mail reads with 0.3");
+    assert_eq!(gmail.id, "gmail");
+}
+
+/// 0.3 AC-3: Review on Mail refuses before the 0.3 preview, as there is no pull to run;
+/// Calendar's Review still runs, and Mail's does with 0.3 on.
+#[test]
+fn review_refuses_mail_before_0_3() {
+    let off = google_registry(false);
+    assert_eq!(
+        server::review_target(&off, "google", "gmail").map(|_| ()),
+        Err("gmail is not read in this version".to_owned())
+    );
+    assert!(server::review_target(&off, "google", "calendar").is_ok());
+    assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
+}
