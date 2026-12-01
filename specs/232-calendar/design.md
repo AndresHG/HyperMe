@@ -1,7 +1,8 @@
 # Calendar section and calendar events by voice: design
 
 Draft, 1 December 2026, revised the same day for the owner's answers (Week and Day views copying
-Google Calendar, free movement through time, tasks by day only, the write scope at sign-in), for
+Google Calendar, free movement through time, tasks by day only, the write scope at sign-in), and on
+2 December for D-6 (the Day view is a one-column hour grid) and the coordinator's review, for
 [spec.md](spec.md). Mockup: [docs/ux/calendar.svg](../../docs/ux/calendar.svg) (Week, Day and the
 pill's preview card, light mode; dark mode follows the tokens). Every style comes from
 `app/web/src/lib/ui/tokens.css` and the shared components (DESIGN.md); the page adds layout only.
@@ -11,7 +12,7 @@ pill's preview card, light mode; dark mode follows the tokens). Every style come
 ```
              Home window (Svelte, created on open, destroyed on close; spec 98)
   Sidebar ⌘7 ─► Calendar.svelte ─┬─ CalendarWeek.svelte    (day heads, all-day + task strip, hour grid)
-                                 ├─ CalendarDay.svelte     (the day as a list)
+                                                                  ├─ CalendarDay.svelte     (strip + one-column hour grid)
                                  └─ EventDetails.svelte    (popover)
                 │  typed commands (spec 257 bindings)
                 ▼
@@ -57,13 +58,18 @@ B3 does that instead of copying, and its review checks the ticket tests still pa
 - **View choice:** `home.calendar_view = "day" | "week"` beside the window's size and place.
 - **Default account for events:** `default_events = true` on one Google `AccountEntry`
   (`connector_settings.rs`), set from the account's row.
+  - **Granted scopes:** `granted_scopes` on `AccountEntry`, the `scope` field of Google's token
+  answer at sign-in (space-separated in the answer, a list here). Written at every sign-in; an
+  account signed in before this change has none (R-33). `AccountEntry` is
+  `deny_unknown_fields`, so a build older than this change cannot read a config that holds either
+  field; that only matters when going back to an older build, and the release notes say so.
 
 ## The range model (`hyperme-core::calendar`)
 
 Input: `[from, to)` in local days, events, tasks with `day` in the range, the zone, `now`. Output
-per day: all-day events; tasks with no time; timed items (events, tasks with a due time) with their
-start and end in minutes from midnight, and for overlapping events a column index and a column
-count (greedy: sort by start, then by longer first; place each in the first free column of its
+per day: all-day events; tasks with no time; timed items (events, and tasks with a due time as a
+30-minute item for layout) with their start and end in minutes from midnight, and for overlapping
+items a column index and a column count (greedy: sort by start, then by longer first; place each in the first free column of its
 cluster). Events that cross midnight are cut at the day's edge on each day. Cancelled events are
 dropped. A daylight-saving day has 23 or 25 hours; positions use the local wall clock. Pure and
 portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
@@ -75,13 +81,14 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   **Today**, ‹ ›, the Day | Week segmented control, the account filter when more than one account.
 - Day heads: weekday in `--text-subheadline`, date in `--text-title3`; today's date in a filled
   `--color-accent` circle with `--color-on-accent` text, as Google marks it.
-- Strip: per day, all-day events as small bars, then the day's tasks as compact `TaskRow`s (circle
-  and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
+- Strip: per day, all-day events as small bars, then the day's tasks without a due time as compact
+  `TaskRow`s (circle and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
 - Grid: a 48 pt hour row from 00:00 to 24:00, hour labels at the left in `--text-caption`,
   `--color-separator` lines. Events are blocks with `--radius-small`, `--color-accent-soft` fill and
   a 3 pt left bar in the accent (a second account gets `--color-blue` soft with its label as a word;
-  colour is never the only signal). Title in `--text-callout` semibold, time below when the block is
-  tall enough. Past blocks today in `--color-label-tertiary`.
+    colour is never the only signal). Title in `--text-callout` semibold, time below when the block is
+  tall enough. Past blocks today in `--color-label-tertiary`. A task with a due time is a chip at
+  its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
 - Now line: 2 pt `--color-red` across today's column, a 8 pt dot at its left end (Google uses red;
   red is the system's, `--color-red`). Only in today's column.
 - Scrolling: only the grid scrolls (DESIGN.md: the page never scrolls); it opens at 07:00 or the
@@ -89,10 +96,19 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
 
 ## Day view
 
-- Same header. One day card as History's: all-day events, then events and timed tasks by time
-  (time column 88 pt, title, account word, **Join** on hover and when selected), then **To do**.
-- Now line: the same red line and dot between the last past and the next row, with the time.
-- "Nothing planned" for an empty day.
+Google Calendar's day view (D-6, the owner: "Hour grid like Google"): one Week column, wide.
+
+- Same header. A day head (weekday in `--text-subheadline`, date in `--text-title3`, today's date
+in the accent circle).
+- Strip above the hours: the day's all-day events as bars, then its tasks without a due time as
+`TaskRow`s with their circle (done from the strip, as on Home). Up to six rows, then "+N more"
+expands the strip in place; it never pushes the grid off the page.
+- Grid: the same 48 pt hours, hour labels and blocks as Week, the full width. With the room, a
+block shows its title, time, place and account word on one or two lines, and **Join** at its
+right when it has a meeting link. Overlapping items share the width as in Week. Tasks with a due
+time are chips at their time.
+- Now line: the same red line and dot across the column.
+- An empty day is an empty grid, as Google.
 
 ## Details popover
 
@@ -106,32 +122,43 @@ when there is a meeting link), **Open in Google Calendar**. Esc closes.
 | --- | --- | --- |
 | No Google account | One line above the grid: "Connect Google to see your calendar here" + **Open Connectors**; tasks in the strip | Same line; tasks by day |
 | Sign in again (one account) | Banner; cached events as they are; outside the cache, "work: sign in to see events" | Same |
-| Loading (outside the cache) | Header "Loading…", tasks shown, grid empty but not "free": a faint "Loading…" in each column | Same, in the card |
+| Loading (outside the cache) | Header "Loading…", tasks shown, grid empty but not "free": a faint "Loading…" in each column | Same, in the one column |
 | Fetch failed | One line "Could not reach Google Calendar (work)" + **Try again** | Same |
 | Offline outside the cache | "Offline: events not shown" over the grid | Same |
-| Empty day | Empty column, as Google | "Nothing planned" |
+| Empty day | Empty column, as Google | Empty grid, as Google |
 
 ## The preview card (part B)
 
 The pill's card as tickets use it (`ticket_card`): title "New event", rows **What**, **When**,
 **Calendar** (account label), **Where** when said, the clash line in `--color-orange-text` with a
-warning icon ("Overlaps with Team call 13:15") or "Clashes not checked", then a footnote "Undo: open
+warning icon ("Overlaps with Team call 13:15"), "Checking for clashes…" while the read of R-27 runs
+(the card never waits for it), or "Clashes not checked", then a footnote "Undo: open
 it in Google Calendar". Buttons: ↵ **Add to calendar**, Esc **Drop**. With no time said, **When**
 reads "Say a time" and there is no ↵. For an account without the write scope: "Sign in again to let
-Hyper add events to work" and no ↵. After the write: "Added to your calendar" with **Open**. Copy in
+Hyper add events to work" and no ↵. With two accounts that may add events and no default:
+"Choose a default for events in Settings → Connectors" and no ↵. After the write: "Added to your calendar" with **Open**. Copy in
 Spanish follows the command's language, as other cards do.
 
 ## Google side
 
-- Preset change (data, spec 97 R-2): the calendar server's write scope is listed under a feature
-  `calendar.events_write` that the setup sheet turns on with the calendar while 0.3 is on (no
-  separate switch, CAL-5). The registry adds the 0.3 gate: with the switch off the feature is never
-  added, so the consent URL is the 0.2 one. `[tools]` moves `update_event` and `respond_to_event`
-  from `ask` to `off`, and lists `delete_event` as `off` in case the endpoint changes; a new
-  `[[actions]]` for `create_event` with `needs = "calendar.events_write"`, title "New event", enter
-  "Add to calendar", and its fields.
-- Which accounts can add events comes from the account's `features` at its last sign-in (it records
-  the switches that were on): an older account lacks `calendar.events_write` and gets R-33's line.
+- Preset change (data, spec 97 R-2): the calendar server's write scope is listed under an optional
+  feature `events_write` (`calendar.events_write`), in `off_by_default`, with no label of its own:
+  the setup sheet shows no switch for it and adds it, saved explicitly in the account's
+  `features`, whenever the calendar is on and 0.3 is on (CAL-5). The registry adds the 0.3 gate:
+  with the switch off the feature is never added, so the consent URL is the 0.2 one.
+  - `forbidden_tools` gains `update_event`, `respond_to_event` and `delete_*`; `forbidden_scopes`
+  gains `https://www.googleapis.com/auth/calendar` (R-32, R-34). `[tools]` drops `update_event` and
+  `respond_to_event` from `ask` (a forbidden tool needs no list). `delete_*` stays in `off` too;
+  forbidding it also covers Gmail's `delete_draft`, already off. `actions::gate`'s refusal text
+  becomes "{tool} never runs with this connector". These apply in 0.2 too (R-36).
+  - A new `[[actions]]` for `create_event`: `needs = "calendar.events_write"`, `plan_only = true`,
+  title "New event", enter "Add to calendar", and its fields. `plan_only` is a new preset key:
+  `ToolRegistry::with_connector` skips any tool named by a `plan_only` action, so only the built-in
+  `create_event` of `commands::event` reaches the router (R-24). The event plan calls `gate` and
+  refuses unless it answers `Confirm`, as `commands::ticket` does.
+  - Which accounts can add events (R-33): `features_on` includes `calendar.events_write` (only when
+  saved explicitly, since it is off by default) and `granted_scopes` holds the write scope. An
+  account failing either gets R-33's line. Both cases have a test.
 - Setup sheet and Privacy (R-35a): the calendar line changes from "Calendar: read your events" to
   "Calendar: read your events and add the ones you confirm", and the Privacy page's Google
   paragraph gains the sentence of R-35a. The Google consent screen will itself list the new access
@@ -158,10 +185,12 @@ Spanish follows the command's language, as other cards do.
   end of daylight saving (Europe/Madrid, last Sunday of October), an all-day event spanning two days,
   an event crossing midnight.
 - App: commands against the fake MCP server: no call on open, one call per range stopped on, stale
-  answers dropped, nothing written to SQLite for a fetched range, refresh; the event plan, card, Esc,
+  answers dropped, nothing written to SQLite for a fetched range and no event title in the trace
+  store or log, refresh; the event plan, card, Esc,
   ↵, timeout and retry against the fake server, reusing the ticket tests' harness; the consent URL
-  with the switch on and off.
-- Pages: screenshot checks for Week, Day, the details popover, the no-account, loading and sign-in
+  with the switch on and off; the router's tool list never holding `google__create_event` or a
+  forbidden tool, whatever the switches; both older-account cases of AC-17.
+- Pages: screenshot checks for Week, Day (strip and one-column grid), the details popover, the no-account, loading and sign-in
   states, light and dark, with invented events in `mock-tauri.js` ("Team call", "Lunch with Sam",
   "Dentist"); the design-token test covers the new files.
 
@@ -174,4 +203,7 @@ Spanish follows the command's language, as other cards do.
 | Sync runs while the shown range is in the cache | Rows change under the page | Push event reloads the range (R-19) |
 | Event added, answer lost (timeout) | Unknown whether it exists | "May have been added", no second write; the next sync or fetch shows it if it was (R-28) |
 | Account lacks the write scope | Write refused | The card says so before ↵ (R-33) |
+| Google grants fewer scopes than asked (the user unticks one on the consent screen) | No write scope | `granted_scopes` records what was granted; the account is in R-33's "Sign in again" state |
+| User switches `delete_event` to "ask" in Settings | Would allow a delete | Forbidden by the preset: `access` and `gate` refuse first (R-34) |
+| Clash read slow | Card late | The card shows at once; the line says "Checking for clashes…", then "Clashes not checked" after 2 s (R-27) |
 | Zone changes while Home is open | Days shift | Presence's zone-change event reloads the range |
