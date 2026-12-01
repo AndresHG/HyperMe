@@ -145,7 +145,7 @@ switch is on (R-1).
   - reply: To is the last message's sender; when the last message is from the account itself, To
     is that message's To instead;
   - reply to all: as reply, and Cc is the last message's To and Cc;
-  - in both, the account's own address is removed;
+  - in both, the account's own address is removed, and Cc holds no address already in To;
   - the subject is "Re: <subject>" unless it already starts with "Re:";
   - the reply is linked to the last message (`replyToMessageId`).
   Nothing the model writes shall add, remove or change a recipient.
@@ -208,8 +208,8 @@ switch is on (R-1).
   role, for triage) and the provider of the draft model (the answers role, for a reply, a new
   mail or a summary) (MT-2 A), under the user's own keys, and only for triage (R-3), a reply
   (R-17b), a new mail (R-26) or a summary (R-27). The draft goes to Gmail only after ↵.
-  *Amends spec 97 R-21 and the privacy rule in `CLAUDE.md`, which name "a briefing, a summary,
-  triage or a question": a reply draft the user asks for joins the list. G-3's reason already
+  *Amends spec 97 R-21 and the privacy rule in `CLAUDE.md`, which name "a briefing, a summary, a
+  pull job or a question" (`CLAUDE.md`: "briefing, summary, triage or question"): a reply draft the user asks for joins the list. G-3's reason already
   names reply drafts; MT-11 asks the owner to confirm.*
 - R-32. Mail bodies shall never be written to disk: not in the store, the history, the command
   log, traces or crash files.
@@ -322,8 +322,10 @@ runs with the 0.3 switch off and on.
   send no mail text. The Privacy section shows the R-35 line with the switch on, and not with it
   off. No network request other than the configured providers and Gmail is made (fake network
   that fails the test on any other host). (R-31, R-35, R-36)
-- AC-25. Where MT-7 or MT-9 is switched on, their own ACs are added here before their slice
-  starts. (R-26, R-27)
+- AC-25. "Hyper, summarize the mail from Alex" with one match shows a summary from the fake model
+  on the answer card and keeps it in a Chat thread, with Draft reply under ⌘K; the request holds
+  only that thread's last three messages, wrapped, with no tools. (R-27)
+- AC-26. Where MT-7 is switched on, its own ACs are added here before its slice starts. (R-26)
 
 ## Non-goals
 
@@ -399,6 +401,6 @@ Plain words, recommendation first. None is answered yet. Also listed in PRD sect
 | MT-6 | Where does sorted mail show? | **A.** The morning card and the Reply tasks in Today only: nothing new to learn. **B.** Also a "Mail" section in Home's sidebar listing every thread with its verdict. **C.** Also a "Waiting for you" block at the top of Home |
 | MT-7 | Can you write a new mail by voice ("Hyper, write to the plumber asking for a quote"), or only reply? | **A.** Only replies in 0.3: a reply knows who to write to, a new mail needs an address HyperMe cannot look up yet. **B.** New mail too, but only to people already in your recent mail. **C.** New mail to anyone, typing the address on the card when HyperMe does not know it |
 | MT-8 | When you press Draft reply on a task, how do you say what to answer? | **A.** The pill opens listening: "Say your reply". You stay in charge of what is said, and no mail is sent to a model until you speak. **B.** HyperMe first suggests a short reply from the thread, and you change it with Edit. **C.** Both |
-| MT-9 | Should "Hyper, summarize the mail from the school" be in 0.3? | **A.** Yes, one thread at a time, on the answer card and in Chat. **B.** Later, with questions over the whole inbox |
+| MT-9 | Should "Hyper, summarize the mail from the school" be in 0.3? | **A.** Yes, one thread at a time, on the answer card and in Chat: it reuses the reply's reading, so it is cheap to add. **B.** Later, with questions over the whole inbox |
 | MT-10 | Should a draft carry your Gmail signature? | **A.** Yes, the signature you set in Gmail, added by Gmail: the draft looks like your other mail. **B.** No signature; you add it in Gmail |
 | MT-11 | You agreed mail may go to your own model for briefings, summaries, sorting and questions. May it also go there to write a reply you asked for? | **A.** Yes, only for a reply you ask for, only the last three messages of that thread. **B.** No: replies are written from your words alone, without the thread (weaker drafts) |
