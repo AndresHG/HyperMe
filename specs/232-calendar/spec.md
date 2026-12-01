@@ -1,9 +1,6 @@
 # Calendar section of Home, and calendar events by voice
 
-**Status:** draft, 1 December 2026, revised the same day with the owner's answers to CAL-1 to
-CAL-8, and on 2 December with his answer to D-6 and the coordinator's clean-context review (both
-relayed by the 0.3 coordinator, his words quoted where given). Not approved: only the owner's own
-words approve the revised spec.
+**Status:** approved by the owner, 2 December 2026, in the 0.3 coordinator session ("Approve"), after his answers to CAL-1 to CAL-8 and D-6 and the coordinator's clean-context review.
 **Issue:** [#232](https://github.com/AndresHG/hyperme/issues/232). **Size:** L (more than one pull
 request, and part B asks Google for a calendar write scope).
 **Changed from #232's wording:** the issue asked for "list and board views". The owner chose to
