@@ -244,7 +244,7 @@ fn without_a_mail_feed_the_card_counts_no_mail() {
             account: "google:personal".into(),
             id: "t1".into(),
             subject: "Synthetic".into(),
-            sender: "a@example.test".into(),
+            sender: hyperme_core::people::Mailbox::parse("a@example.test"),
             snippet: "s".into(),
             received_at: at - SignedDuration::hours(2),
             labels: vec!["INBOX".into()],
