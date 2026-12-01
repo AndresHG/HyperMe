@@ -409,6 +409,16 @@ look are HyperMe's own.
 
 ![Quick sheet: what matters right now, and the way into the full app](ux/quick-sheet.svg)
 
+**0.2 (draft, not approved):** [specs/391-dot-quick-sheet](../specs/391-dot-quick-sheet/spec.md)
+brings the bubble (the dot) and the quick sheet into 0.2, behind the 0.2 preview switch: hover,
+click, right-click, a shortcut, the ring, a medium sheet with four tabs (Today, Waiting, Chat,
+Dictations) and one ask box, and Open in Chat on every answer card. It follows the owner's
+reference of 2 December 2026 (an idea of how to interact, not a look) and asks him, rather than
+decides, where it would change U-8 or U-10: dragging the bubble anywhere (QS-3) and the sheet's
+size (QS-2). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
+[ux/answer-to-thread.svg](ux/answer-to-thread.svg). The table below is the Phase 3 plan it starts
+from.
+
 Two ways into HyperMe, for two moments (owner, 26 November 2026). The **quick sheet** is for
 the things you want to do right now. The **Home window** is the full app, for looking back,
 tuning and longer work. The quick sheet holds, top to bottom, only what is there:
