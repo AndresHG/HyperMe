@@ -1,0 +1,21 @@
+# Calendar section and calendar events by voice: slices
+
+Each slice is one pull request into `master`, test first, citing the `AC-n` it proves, behind the
+0.3 preview switch with a test for each state. No slice starts before the owner approves the spec;
+slices change if the owner picks another answer to CAL-1 to CAL-8. Part A (A1 to A5) and part B
+(B1 to B4) are independent once A1 has merged; B2 needs only the cache read of A1.
+
+Reviews (0.3 plan, "Review and merge"): one clean-context review for part A slices; **two
+independent reviews for B3 and B4**, which write outside the app.
+
+| # | Slice | Proves | Touches | Size | Needs |
+| --- | --- | --- | --- | --- | --- |
+| A1 | **Range model and queries.** `hyperme-core::calendar`: merge events and tasks by local day, order, linked tasks, now line position, week maths, the 4-week bound. Task store: the `event_account`, `event_id` link (migration, index), range queries, unlink after a pull. Pure Rust, portable | AC-2, AC-3 (data), AC-7, AC-9, AC-13 | `crates/hyperme-core/src/calendar.rs`, `crates/hyperme-core/src/sync.rs` (unlink), `crates/hyperme-platform/src/task_store.rs` | M | 0.3 switch (preview-v0-3); rebase on #353's `task_store.rs` changes |
+| A2 | **App commands and the section.** `calendar.rs` commands (`calendar_range`, `calendar_view_get/set`, `task_link_event`), the seventh sidebar item behind `v0_3`, the List view with day cards, rows, the now line, the details popover, task actions reused from Today, the empty, no-account and sign-in states; typed bindings; screenshot checks light and dark with invented data | AC-1, AC-2 (UI), AC-4, AC-5, AC-11, AC-12 | `app/src-tauri/src/{calendar,home}.rs`, `app/web/src/home/Calendar*.svelte`, `Sidebar.svelte`, `lib/bindings.ts`, `app/ui-tests` | M | A1 |
+| A3 | **Board view.** Day columns, event and task cards, linked tasks in cards, drag and ⌥← ⌥→ to move a task's day with ⌘Z, keyboard between columns; screenshots | AC-3 (UI), AC-6 | `app/web/src/home/CalendarBoard.svelte`, `calendar.rs` | M | A2 |
+| A4 | **Paging and freshness.** ⌘[ ⌘] T, weeks fetched on demand into Home's in-memory state and dropped on close, ⌘R running `sync:google-calendar`, "Updating…", "as of", the push reload, per-account errors | AC-8, AC-10 | `app/src-tauri/src/calendar.rs`, `crates/hyperme-core/src/sync.rs` (a week window for `expand_args`) | M | A2 |
+| A5 | **Measure.** Footprint before, open on Calendar with four weeks paged, after close, five cycles; ⌘7 to rows; range query numbers. Into `docs/results/` (numbers only) | AC-13 (Mac), AC-14 | `docs/results/` | S | A3, A4 |
+| B1 | **Live check (no production code).** On the owner's account, by hand: which calendar write scope `create_event` on `/mcp/v1self` accepts (`calendar.events.owned` first, then `calendar.events`), its input schema, its answer (id, link), behaviour with a time zone. Names and shapes only into `docs/results/` | informs R-34 | `docs/results/` | S | owner's yes to CAL-5 |
+| B2 | **Preset and Settings.** The optional `events_write` scope and its switch per account behind `v0_3`; `update_event`, `respond_to_event`, `delete_event` to `off`; the `create_event` action with `needs`; default account for events (CAL-8); Privacy wording | AC-19 | `crates/hyperme-core/presets/google.toml`, `connector_settings.rs`, Settings → Connectors and Privacy pages | M | B1 |
+| B3 | **The event plan.** `commands::event`: the built-in `create_event` tool, keywords in English and Spanish, fields from the model, dates resolved by `dates.rs` with the disagreement line, 30-minute default (CAL-7), account from label or default, no guests, clashes read from the cache; the `Preview` | AC-15, AC-16, AC-20 (plan half) | `crates/hyperme-core/src/commands/{event,keywords,tools,route}.rs` | M | B2, A1 (cache read) |
+| B4 | **Card and write.** `Step::Event` in `voice_commands.rs` on the ticket path (gate, `Confirmer`, `WRITE_LIMIT`, never retried), the done card with Open, the event put in the cache from the answer, retry from Commands with its warning, offline line; generalise `run_ticket` only if the ticket tests pass untouched. Then the live check of AC-21 | AC-17, AC-18, AC-20, AC-21 | `app/src-tauri/src/voice_commands.rs`, `crates/hyperme-providers/src/actions.rs`, pill card | M | B3 |

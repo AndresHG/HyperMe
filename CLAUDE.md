@@ -54,6 +54,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
   not a Home section (owner, same day)
+- `specs/232-calendar/`: 0.3 draft spec for the Calendar section of Home (list and board views) and
+  calendar events by voice behind the preview card, with the owner's questions CAL-1 to CAL-8
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
