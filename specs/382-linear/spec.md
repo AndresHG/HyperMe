@@ -1,0 +1,322 @@
+# Linear as a tracker, with "Sign in with Linear"
+
+**Status:** draft, not approved. Waits for the owner's answers to L-1 to L-4 below.
+**Issue:** [#382](https://github.com/AndresHG/hyperme/issues/382). **Size:** L (a new way to sign
+in, and the ticket command and issue mirrors made tracker-generic). **Version:** 0.3, behind the
+0.3 preview switch ([0.3 plan](../../docs/plans/2026-12-01-v0-3.md)).
+**Design:** [design.md](design.md). **Slices:** [tasks.md](tasks.md).
+**Builds on:** [spec 97](../97-google-connectors/spec.md) (presets, OAuth, Settings → Connectors),
+[spec 27](../27-voice-commands/spec.md) slice 7 (GitHub tickets), [spec 92](../92-daily-tasks/spec.md)
+slice 11 (issue mirrors), and the [trackers research](../../docs/research/2026-11-29-trackers.md).
+
+## Problem
+
+0.2 ships "Hyper, create a ticket for this" for GitHub. Many people in tech companies, the first
+users (PRD), keep their work in Linear instead. On 29 November 2026 the owner decided that Linear
+comes in 0.3 with a real sign-in, not a pasted API key (trackers research, D-2). Three things stand
+in the way:
+
+1. **Sign-in.** Linear's MCP server finds its sign-in pages through discovery and expects each app
+   to register itself. HyperMe's OAuth code does neither: it takes fixed endpoints and the user's
+   own client from a preset, as Google needs.
+2. **The ticket command is GitHub-shaped.** `commands/ticket.rs` builds `owner` and `repo` from an
+   `owner/name` string, and reads the created issue's number from a GitHub link. Linear needs a
+   team, a `description` instead of a `body`, and an identifier such as `MOB-42`.
+3. **The mirrors are GitHub-shaped.** `sync.rs` pages with `page` and `total_count`, reads
+   `owner/name#123` from `github.com` links (`issue_ref`), and closes an issue with `owner`, `repo`
+   and `issue_number`. Linear pages with a cursor and names an issue by its id.
+
+GitHub's behaviour is 0.2 and must not change.
+
+## What Linear offers (checked 1 December 2026)
+
+- **Server.** `https://mcp.linear.app/mcp`, streamable HTTP; `/mcp/readonly` offers read tools
+  only; `/sse` is deprecated ([Linear docs: MCP server](https://linear.app/docs/mcp), read
+  1 December 2026).
+- **Sign-in, as the server publishes it** (read live with plain `GET` requests, 1 December 2026,
+  no account involved):
+  - An unsigned `initialize` answers `401` with `WWW-Authenticate: Bearer realm="OAuth",
+    resource_metadata="https://mcp.linear.app/.well-known/oauth-protected-resource/mcp",
+    scope="read write"`.
+  - That document ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) names the resource
+    `https://mcp.linear.app/mcp`, the authorization server `https://mcp.linear.app` and the
+    scopes `read` and `write`.
+  - The server's metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)) at
+    `/.well-known/oauth-authorization-server`: `authorize`, `token` and `register` endpoints, all
+    on `mcp.linear.app`; PKCE `S256` only; `token_endpoint_auth_methods_supported` includes
+    `none` (a public client, no secret); `authorization_response_iss_parameter_supported: true`
+    ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)); `client_id_metadata_document_supported:
+    true`; `revocation_endpoint` is `https://mcp.linear.app/token` (as published; unusual, checked
+    in slice 1).
+- **Registration.** "The interactive setup flow uses OAuth 2.1 with dynamic client registration"
+  ([Linear docs: MCP](https://linear.app/docs/mcp)), at the `register` endpoint
+  ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)). Whether it accepts a loopback redirect on
+  any port (RFC 8252, 7.3) is not documented: slice 1 checks it.
+- **Token life.** Linear's OAuth access tokens last 24 hours; "All OAuth2 applications were
+  migrated to the new refresh token system on April 1, 2026"
+  ([Linear developers: OAuth 2.0](https://linear.app/developers/oauth-2-0-authentication)). The MCP
+  page says MCP connections "start with a 25-day refresh window" that renews when the client
+  refreshes; the developers page says 30 days for a refresh token. HyperMe designs for 25.
+- **Consent.** The user may limit the connection to some teams; one connection per workspace
+  ([Linear docs: MCP](https://linear.app/docs/mcp)).
+- **Tools** (the server's `tools/list` as seen through a connected session, 1 December 2026; only
+  the schemas were read, no data):
+  - `save_issue` creates when no `id` is given: `team` required, `title` required, `description`
+    (Markdown), `labels`, `assignee`, `state` ("State type, name, or ID"), and more. With an `id`
+    it updates.
+  - `list_issues`: `assignee` (`"me"`), `state`, `team`, `updatedAt`, `includeArchived`, `limit`
+    (up to 250), `cursor` ("pass the previous response's cursor when hasNextPage is true") and a
+    `fields` list (`id`, `uuid`, `title`, `url`, `updatedAt`, `statusType`, `assigneeId`, `team` …).
+  - `get_issue` (`id`: an id or an identifier such as `MOB-42`), `list_teams`, `get_user`
+    (`"me"`), `list_issue_statuses`, `list_issue_labels`.
+  - Answer shapes of `save_issue`, `list_issues` and `get_issue` are not checked yet (slice 1).
+- **Limits.** OAuth apps get 5,000 requests an hour per user
+  ([Linear developers: rate limiting](https://linear.app/developers/rate-limiting)); whether MCP
+  calls count against it is not stated.
+
+## Goal and gate
+
+- **Goal:** with the 0.3 preview switch on, the user signs in to Linear with one button, picks a
+  default team, says "Hyper, create a ticket for this in Linear", sees the preview card, and ↵
+  makes exactly one issue. Their own open Linear issues appear as tasks and close when they close
+  in Linear.
+- **Gate:** part of the 0.3 gate. For this spec alone: a week of the owner's use, in the owner's
+  own Linear workspace or a test one (never an employer's, per `CLAUDE.md`), with no
+  unexpected "Sign in again", no ticket made without ↵, and GitHub tickets and mirrors working as
+  in 0.2.
+
+## Requirements
+
+EARS form. "The app" is HyperMe on macOS. "Tracker" means a connector whose preset has a ticket
+action: GitHub or Linear.
+
+### The switch and what does not change
+
+- R-1. The Linear preset, its setup sheet, its sync job, its close offer and every Linear path of
+  the ticket command shall exist only while `preview::v0_3` is true. With it off, the app shall
+  behave exactly as it does without this spec, even when a Linear account is already in the
+  config: that account is not a tracker, has no job and no close offer, and changes no schema.
+- R-2. GitHub tickets and mirrors shall keep their 0.2 behaviour whatever the switches: the same
+  tool schema offered to the model when GitHub is the only tracker, the same tool arguments, the
+  same preview lines, the same mirror keys and the same close offer.
+
+### Signing in
+
+- R-3. When the user signs in to Linear, the app shall find the sign-in pages through the
+  server's protected resource metadata (RFC 9728) and the authorization server's metadata
+  (RFC 8414), not from fixed URLs in the preset.
+- R-4. The app shall accept discovered metadata only when: the `resource_metadata` link is
+  `https://` on the MCP server's host; the protected resource metadata's `resource` equals the
+  preset's server URL; the authorization server's `issuer` equals the one the preset pins; every
+  endpoint is `https://` on that issuer's host; and `S256` is offered. Otherwise the sign-in shall
+  stop, before the browser opens, and say the server's sign-in details look wrong.
+- R-5. The app shall register itself as a public client (RFC 7591, no client secret, as L-1
+  decides) and keep the registered client id with the account in the Keychain. It shall reuse
+  that registration at the next sign-in when slice 1 shows Linear accepts a loopback redirect on
+  any port; otherwise it registers at each sign-in (design.md, "Loopback port"). A registration
+  is only ever made as part of a sign-in in the browser: when the server refuses the client
+  (`invalid_client`) on a refresh or a request, the account shows "Sign in again", and that
+  sign-in registers anew.
+- R-6. The sign-in shall use the authorization code flow with PKCE `S256`, a random `state`, a
+  loopback redirect on `127.0.0.1`, and the `resource` parameter
+  ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) naming the MCP server, on both the consent
+  URL and the token requests. When the metadata says the server sends `iss` with the code
+  (RFC 9207), as Linear's does, the redirect's `iss` shall equal the pinned issuer; a missing or
+  different `iss` fails the sign-in.
+- R-7. The app shall keep each Linear account's refresh token and registered client in the
+  Keychain (`ai.hyperme.connector`), and access tokens in memory only. No token, code, verifier or
+  client id shall appear in a log, trace, error or the config file.
+- R-8. When an access token expires, the app shall refresh it without asking. When the refresh
+  token is refused, the account shall show "Sign in again", as Google's does (spec 97 R-10).
+- R-9. The setup sheet shall have a switch "Create issues, and close them when you tick them done"
+  (scope `write`), on by default. With it off, the app shall ask for `read` only and offer no
+  Linear ticket and no close offer.
+- R-10. When the user disconnects a Linear account, the app shall revoke its token at the
+  revocation endpoint the metadata gives, then delete its Keychain items even when revoking fails,
+  and say that access may still be listed in Linear's settings when it did.
+
+### The Linear preset
+
+- R-11. Linear shall be a preset file, `presets/linear.toml`, with no Linear code in Rust: the
+  server, pinned issuer, scopes, tool defaults, the ticket action and the mirror pull are data.
+- R-12. Tool defaults: list and get tools read; `save_issue` and `save_comment` ask before; every
+  other write (deletes, shares, projects, documents, labels, milestones, releases, attachments,
+  notifications) off.
+- R-13. The ticket action shall call `save_issue` without an `id`, ever. An update of an existing
+  issue is a separate action with its own preview (the close offer, R-24, is the only one here).
+
+### The ticket command
+
+- R-14. The ticket planner shall build a tool call from the preset's action: which arguments the
+  destination fills (GitHub `owner` and `repo` from `owner/name`; Linear `team`), the argument for
+  the text (`body`; `description`), and the label of the card's first line ("Repository"; "Team").
+  GitHub's values shall reproduce today's call.
+- R-15. Each Linear account shall keep a default team and other teams a ticket may go to, picked
+  in Settings from the teams the account can see (`list_teams`), each with the name the user says
+  ("the mobile team"). Matching ignores case, spacing, a leading "the" and a trailing "team" or
+  "repo" ("equipo", "repositorio" in Spanish), so "the Mobile team" matches `Mobile`.
+- R-16. When the user names a tracker ("in Linear", "en Linear", "in GitHub"), the ticket shall
+  go to that tracker's default destination unless a destination of that tracker was also named.
+  When the user names only a destination, its tracker shall follow. When the user names neither,
+  the ticket shall go to the default tracker (L-2).
+- R-17. A destination name that fits more than one team or repository shall be refused with the
+  candidates, never guessed (as GitHub's planner does today).
+- R-18. The model shall fill only what the user said: title, text, labels, and the tracker and
+  destination when named. Nobody is assigned (D-4). Team, assignee and state never come from the
+  model unless the user named the team.
+- R-19. A Linear ticket shall show its preview card, with "Linear · <team>" on its first line,
+  and create nothing until ↵. Esc shall create nothing. ↵ shall send exactly one `save_issue`,
+  never retried after a failure or a timeout (spec 27 R-16). The one resend allowed is the MCP
+  client's existing one after a `401`: the server refused the request before acting on it, the
+  token is refreshed, and the same call goes once more.
+- R-20. After ↵, the done card shall show the new issue's identifier (`MOB-42`) and open its link
+  on click, read from the answer as the preset says; an answer with no link shall say the issue
+  was made without one.
+
+### Mirrors
+
+- R-21. A Linear pull shall run as the scheduler job `sync:linear-linear`, every 30 minutes while
+  present, on the morning presence event and right after a Linear ticket is made; never on a
+  card's path. Its allowlist shall hold read tools only.
+- R-22. The pull shall mirror the account's assigned issues in the states L-3 picks, keyed by
+  Linear's issue `uuid` (stable when an issue moves team and its identifier changes), with its
+  identifier in the task's notes and a link back.
+- R-23. When the pull got every page of every state it asks for, each mirrored Linear task
+  missing from it shall be read once with `get_issue`: completed → done; canceled → dropped;
+  no longer assigned to the account → dropped; open but in a state the pull does not ask for
+  (moved back to backlog, with L-3 (a)) → dropped; still in a pulled state and assigned (the list
+  lagging) or a failed read → left alone. The account's own Linear user is read once per pull with
+  `get_user("me")`, never guessed from the list. A partial answer shall change nothing. A dropped
+  task comes back on the next pull that lists its issue again.
+- R-24. When the user ticks a mirrored Linear task done, the app shall offer "Close MOB-42 in
+  Linear too?" (D-5); ↵ sends one `save_issue` with the issue's id and `state` `completed`; Esc
+  sends nothing.
+
+### Privacy and safety
+
+- R-25. What leaves the Mac for Linear: the ticket's title, text and labels after ↵; the pull's
+  query; the close after ↵; tokens only to `mcp.linear.app`. Kept in SQLite: identifier, title,
+  link, state and dates of assigned issues, never descriptions or comments. No telemetry.
+- R-26. A Linear issue title that reaches a model (as an open task title, spec 92 R-40) shall go
+  wrapped as data, as mail text does (`sync::untrusted`), when the pull's preset says so
+  (`untrusted = true` in `linear.toml`). GitHub's preset does not set it, so 0.2 is unchanged;
+  wrapping GitHub titles too is a 0.2 change for the coordinator to bring to the owner.
+
+## Acceptance criteria
+
+Every test runs offline against fakes: the fake OAuth server and the fake MCP server in
+`crates/hyperme-providers/tests/`, extended. No test calls Linear or needs a key.
+
+- AC-1. With the 0.3 switch off, the Linear preset is not offered, no Linear job is scheduled,
+  and the ticket tool's schema and plans are byte-identical to today's (golden files). The same
+  holds with a Linear account already in the config: no Linear tracker, job, close offer or schema
+  change. (R-1, R-2)
+- AC-2. With GitHub the only tracker and the 0.3 switch on, `create_ticket`'s schema, the
+  `issue_write` arguments, the preview lines, the mirror tasks and the close offer equal today's
+  (the existing GitHub tests pass unchanged, plus golden files). (R-2, R-14)
+- AC-3. Sign-in against the fake server: one `401` with `resource_metadata`, the two metadata
+  documents, one registration, the consent URL carrying `resource`, `code_challenge_method=S256`
+  and the registered client id; the code exchange; the refresh token and client in the fake
+  Keychain; with fake tokens of known text, none of them appears in any `Debug` output, error,
+  captured log or trace line, or in the saved `config.toml`. (R-3, R-5, R-6, R-7)
+- AC-4. The sign-in stops, with no browser opened and no request to the token endpoint, when the
+  `resource_metadata` link is on another host, the resource metadata's `resource` differs from
+  the server URL, the issuer differs from the pinned one, an endpoint is on another host or plain
+  `http://`, or `S256` is missing; and with no code exchanged when the redirect's `iss` is
+  missing or differs. (R-4, R-6)
+- AC-5. An expired access token is refreshed without a prompt and the call succeeds; a refused
+  refresh token, or `invalid_client` on a refresh, shows "Sign in again" and makes no
+  registration; the sign-in after it registers once and asks for consent in the browser. (R-5,
+  R-8)
+- AC-6. With the write switch off, the consent URL asks for `read` only and no Linear ticket or
+  close offer is made. (R-9)
+- AC-7. Disconnect calls the revocation endpoint once and removes both Keychain items; with the
+  endpoint down, the items are still removed and the message says so. (R-10)
+- AC-8. The Linear preset parses; a test lists each tool of the recorded `tools/list` with its
+  default (read, ask, off), and every write but `save_issue` and `save_comment` is off. (R-11,
+  R-12)
+- AC-9. "Create a ticket for this in Linear" with a default team: the card shows "Linear ·
+  Mobile", the title and the text; Esc makes no call (the fake counts zero `save_issue`); ↵ makes
+  one with `team`, `title`, `description` and no `id` or `assignee`; a timeout or a `5xx` after ↵
+  makes no second call; a `401` after ↵ refreshes the token and makes exactly one more. (R-13,
+  R-18, R-19)
+- AC-10. Routing: "in Linear" picks Linear's default team with GitHub as the default tracker;
+  "in the Mobile team" and "mobile" pick that Linear team; "in GitHub" picks GitHub's default
+  repository; a name two teams share is refused with both; nothing named goes to the default
+  tracker. The Settings sheet lists the fake's `list_teams` answer and saves the default and a
+  spoken name. (R-15, R-16, R-17)
+- AC-11. The done card shows `MOB-42` and its link from a recorded `save_issue` answer; an
+  answer with no link says the issue was made without one. (R-20)
+- AC-12. A pull of two cursor pages makes tasks keyed by `uuid` with `MOB-42` in the notes; an
+  issue missing from a complete answer and completed in `get_issue` is done; canceled is dropped;
+  assigned to another user (the fake's `get_user("me")` names the account) is dropped; moved to
+  backlog is dropped; still started and assigned is left; a failed read leaves it; a pull whose
+  second page fails changes nothing; with no issue listed at all, a reassigned one is still
+  dropped. (R-22, R-23)
+- AC-15. The Linear job is in the scheduler every 30 minutes while present and on the morning
+  event, is asked to run once after a confirmed Linear ticket, and no card's path awaits it (the
+  card finishes with the fake pull blocked). (R-21)
+- AC-16. A Linear title in the task context sent to the Commands model is wrapped as untrusted
+  data; a GitHub title is not (unchanged from 0.2). (R-26)
+- AC-13. Ticking a mirrored Linear task done offers "Close MOB-42 in Linear too?"; Esc sends
+  nothing; ↵ sends one `save_issue` with the `uuid` and `state` `completed`. (R-24)
+- AC-14. The ticket, the pull and the close send only the fields listed in R-25 (the fake records
+  every argument), and the job's allowlist holds read tools only. (R-21, R-25)
+
+## Non-goals
+
+- A Linear API key or pasted token (D-2: sign-in only). A custom MCP server with a bearer token
+  still works as today for anyone who wants that.
+- Updating existing issues by voice, comments by voice, projects, cycles, estimates, priorities,
+  sub-issues, templates.
+- Several Linear workspaces in one account (each workspace is its own account, with its own label).
+- Discovery and registration for Google or GitHub: their sign-ins stay as they are.
+- Jira and Todoist.
+
+## Pre-mortem
+
+| What went wrong | What prevents it |
+| --- | --- |
+| A change for Linear altered GitHub tickets in 0.2 | R-2; golden files of the schema, the call and the card (AC-1, AC-2) |
+| A spoofed metadata document sent the user's code or token to another host | Pinned issuer, same-host `https://` endpoints (R-4, AC-4) |
+| A code from another server's sign-in was taken as Linear's (mix-up) | `iss` check (R-6, AC-4) |
+| The access token died after a day and every ticket failed | Refresh before use, "Sign in again" only on a refused refresh (R-8, AC-5) |
+| Linear refused a loopback redirect on a new port, so sign-in failed on the second Mac | Slice 1 checks it live before the build; the design has a fallback (design.md) |
+| Each sign-in registered a new client and the user's Linear settings filled with HyperMe entries | Registration reused when Linear allows any loopback port (R-5, slice 1); otherwise one entry per sign-in, which L-1 tells the owner |
+| A Linear account set up with the switch on changed GitHub tickets after the switch went off | Every tracker path asks the switch (R-1, AC-1) |
+| A ticket went to the wrong team because the model picked one | Team comes from Settings or a spoken name, refused when ambiguous (R-16 to R-18) |
+| A mirror closed a task because an issue moved team and its identifier changed | Key by `uuid` (R-22) |
+| A ticket was made twice after a timeout | No retry of the write (R-19, AC-9) |
+
+## Decisions
+
+From the owner, 29 November 2026 ([trackers research](../../docs/research/2026-11-29-trackers.md)):
+D-2 Linear in 0.3 with sign-in; D-3 a default destination in Settings, changed by voice; D-4
+nobody assigned; D-5 offer to close behind ↵; D-6 open issues assigned to me.
+
+## Questions for the owner
+
+Plain product words; the first option is the recommendation.
+
+- **L-1. How HyperMe introduces itself to Linear when you sign in.**
+  (a) Each Mac registers HyperMe with Linear at the first sign-in; nothing to set up or host
+  (recommended). Linear's consent page shows the name HyperMe sends.
+  (b) A small page on the project's website describes HyperMe once, and Linear reads it at each
+  sign-in. Same consent page, no registration per Mac, but the project must keep that page online
+  for as long as anyone uses that version.
+  With either, if Linear turns out to need a fresh registration at every sign-in (checked before
+  the build), each sign-in may add one more "HyperMe" entry to your Linear settings.
+- **L-2. Both GitHub and Linear connected, and you don't say which.**
+  (a) A default tracker you pick in Settings; the first one you connect starts as the default
+  (recommended).
+  (b) The card asks which one, every time.
+  (c) Whichever you used last.
+- **L-3. Which of your Linear issues become tasks.**
+  (a) Assigned to you and in a "to do" or "in progress" state (recommended: backlog and triage are
+  usually not today's work).
+  (b) Also the ones in backlog and triage.
+  (c) Only "in progress".
+- **L-4. Look for a similar issue before creating one.**
+  (a) No: the card shows the title and team, and you decide (recommended for 0.3; Linear suggests
+  a check, but it adds a round trip before the card).
+  (b) Yes: the card lists up to three open issues with a similar title, and ↵ still creates.
