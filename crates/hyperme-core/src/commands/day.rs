@@ -49,7 +49,7 @@ pub struct DayRows {
 
 /// The words of `text`, lower case and without accents, split at anything that is not a letter
 /// or a digit.
-fn folded_words(text: &str) -> Vec<String> {
+pub(crate) fn folded_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| dictionary::key(&w.to_lowercase()))

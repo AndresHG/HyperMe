@@ -70,15 +70,19 @@ off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "c
 
 # G-5: declarative pulls, run without a model, by the sync jobs of #92 (slices 7 and 8).
 # list_events takes startTime and endTime and answers {events: [Event], nextPageToken, ...};
-# an Event has id, summary, start/end (dateTime or date), conferenceUrl, htmlLink and status.
+# an Event has id, summary, start/end (dateTime or date), conferenceUrl, htmlLink and status,
+# organizer {email, displayName, self} and attendees [{email, displayName, resource, ...}]
+# (Google's list_events reference, read 1 December 2026). Organiser and attendees are kept with
+# address and name apart for the people index after 1.0 (#353); they never go to a model.
 # {today_start} is this morning at 00:00 local time; {today_plus_7} the end of the 7th day after.
 [[pull]]
 server = "calendar"
 tool = "list_events"
 args = { startTime = "{today_start}", endTime = "{today_plus_7}" }
-keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email"]
+keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email",
+        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource" }
 into = "events"
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are
