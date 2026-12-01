@@ -9,13 +9,13 @@ open, this follows the recommended option and says so.
 sync:google-gmail (spec 97, exists) ──► mail_meta (exists) ──► Reply tasks (exists)
           │ new or changed threads to answer
           ▼
-triage:gmail (new job) ──► mail model, no tools ──► mail_triage (new table)
+triage:gmail (new job) ──► Commands model, no tools ──► mail_triage (new table)
                                                          │
              morning card mail part, Today rows ◄────────┘
 
 "Hyper, reply to …" ─► router (spec 27) ─► keyword row ─► draft_reply (new built-in tool)
      │ find thread locally (mail_meta + resolver of #353)
-     │ fetch_body / get_thread (exists, engine only) ─► mail model, no tools ─► text
+     │ thread reader on get_thread (new) ─► answers model, no tools ─► text
      ▼
  app sets To, Cc, Subject, replyToMessageId ─► actions::gate + Preview + Confirmer card
      (exists for GitHub tickets) ─► ↵ ─► create_draft once ─► done card
@@ -31,14 +31,15 @@ runs after the pull; the reply is one more built-in tool in the registry of spec
 - Name `triage:gmail`, kind "after pull", per account. The pull's runner calls it when its
   report has at least one thread to answer whose `(id, last message date)` is not in
   `mail_triage`. No schedule of its own, so no idle wake-up (R-37).
-- Model allowlist: empty. App-side read allowlist: `get_thread` only, used only under MT-1 B or C.
-  The allowlist check of spec 166 R-4 refuses anything else before the call.
-- Unattended approver (spec 166 R-6): a read that needs approval ends the job for that account
-  with "approval needed"; the triage already stored stays.
+- Model allowlist: empty. MCP allowlist: empty under MT-1 A (the cache has every field); only
+  `get_thread` if the owner picks MT-1 B or C. The allowlist check of spec 166 R-4 refuses
+  anything else before the call.
+- A schedule of a fourth kind, "after a pull" (amends spec 92 R-31 and R-32), and its retry
+  after the next pull (amends spec 92 R-36).
 
 ### The request
 
-One request per batch of at most 20 threads, to the mail model's provider (MT-2 A: the Commands
+One request per batch of at most 20 threads, to the triage model's provider (MT-2 A: the Commands
 role). System prompt in config, versioned like the cleanup prompt (`triage_v1`). Each thread:
 
 ```
@@ -53,8 +54,10 @@ preview: Hi, could you confirm the payment date for invoice 1042? We close the m
 </untrusted_mail>
 ```
 
-(Invented example. The wrapper is `sync::untrusted`; per thread, so one thread cannot close
-another's.) The answer is JSON with a schema the provider enforces where it can (structured
+(Invented example. One wrapper per thread. Today `sync::untrusted` defuses only the exact
+lowercase closing tag, so `</UNTRUSTED_MAIL>` or `</untrusted_mail >` would close it; slice 2
+makes the tag carry a random part per request (`<untrusted_mail_k3f9>`), checked absent from
+the text, and uses the same for the user's words in a reply (R-28).) The answer is JSON with a schema the provider enforces where it can (structured
 output), and the app checks it again in every case:
 
 ```json
@@ -110,7 +113,10 @@ Local, in Rust, under 5 ms over 14 days of `mail_meta` (a few hundred rows):
 
 - While the user still sees "Action" on the pill, the app calls `get_thread` with
   `messageFormat = PLAIN_TEXT` and the drafting request's connection is opened, so the two
-  overlap (R-40).
+  overlap (R-40). A new thread reader (next to `fetch_body`, which stays as it is) maps the
+  answer to the last three messages' `id`, `sender`, `toRecipients`, `ccRecipients`, `date` and
+  `plaintextBody`; nothing else is read and nothing is kept. If the server asks for approval,
+  the interactive approver of spec 166 shows its card and the deadline pauses (R-17a).
 - The request (MT-2 A: the answers role) holds: a system prompt in config (`reply_v1`) that says
   to write only the reply's body, in plain text, in the language rule's language, short, in the
   user's register, with no subject, greeting rules from the thread's own tone, and no signature;
@@ -126,8 +132,9 @@ Set by the app from the `get_thread` answer (R-18):
 
 | Field | From |
 | --- | --- |
-| To | the last message's `sender` (reply) |
-| Cc | the last message's `toRecipients` and `ccRecipients` minus the account itself (reply to all only) |
+| To | the last message's `sender`; if that is the account itself, the last message's `toRecipients` |
+| Cc | reply to all only: the last message's `toRecipients` and `ccRecipients` |
+| (both) | the account's own address removed |
 | Subject | `Re: ` + the thread's subject, unless it already starts with `Re:` or `RE:` |
 | `replyToMessageId` | the last message's `id` |
 | `includeSignature` | MT-10 |
@@ -141,7 +148,10 @@ Google preset already forbids it (`forbidden_tools`).
 ### The card
 
 The preset's `[[actions]]` entry for `create_draft` gains the reply fields so the existing
-`actions::preview` builds the card; no new card type:
+`actions::preview` builds the card; no new card type. The reply runs like `run_ticket`: the card
+always shows and waits for ↵, even if the user set `create_draft` to Read (`run_action` would
+skip the card for a Read tool, so the reply does not use it). The card is built from the exact
+arguments ↵ sends, and again after Edit:
 
 ```
 +--------------------------------------------------+
@@ -154,9 +164,9 @@ The preset's `[[actions]]` entry for `create_draft` gains the reply fields so th
 +--------------------------------------------------+
 ```
 
-Unknown links, addresses and phone numbers (R-20) are found by a plain scan of the draft for
-URLs, addresses and digit runs, compared with the user's words and the last message; each one
-not found in either gets the mark. It is a warning, not a block.
+Links, addresses and phone numbers (R-20) are found by a plain scan of the draft for URLs,
+addresses and digit runs. Each one not in the user's words is marked: "from the mail" when the
+thread holds it, "not from you or the mail" otherwise. A warning, not a block.
 
 ## From a Reply task or the morning card
 
@@ -180,11 +190,12 @@ skipping routing and the finder.
 
 | What | Where it goes | When | Kept |
 | --- | --- | --- | --- |
-| Subject, sender name, preview line, date | Mail model's provider | Triage of a new or changed thread (MT-1 A) | Already in `mail_meta`, 14 days |
+| Subject, sender name, preview line, date | Commands model's provider (MT-2 A) | Triage of a new or changed thread (MT-1 A) | Already in `mail_meta`, 14 days |
 | Verdict, summary, next step | Nowhere | Made by triage | `mail_triage`, 14 days (MT-3 A) |
-| Last three messages of one thread | Mail model's provider | A reply or summary the user asked for | Memory only, dropped when the card closes |
+| Last three messages of one thread | Answers model's provider (MT-2 A) | A reply or summary the user asked for | Memory only, dropped when the card closes |
 | What the user said | Speech, cleanup and Commands providers, as for any command | Each command | History as today (spec 27 R-28) |
 | The draft | Gmail | Only after ↵ | In Gmail; not on the Mac (R-33) |
+| Anything with mail text | Never the fallback provider (P-5) | | |
 
 ## Budgets and how they are checked
 
