@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
+use hyperme_core::people::Mailbox;
 use hyperme_core::registry::Pull;
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{self, MailStore, MemoryMail, SyncError, ToolCaller};
@@ -223,7 +224,14 @@ async fn the_cache_keeps_metadata_for_fourteen_days() {
     let cached = store.all(None).unwrap();
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].subject, "Hello");
-    assert_eq!(cached[0].sender, "Synthetic Sender <sender@example.test>");
+    // Issue #353, AC-1: the sender's address and display name are kept apart.
+    assert_eq!(
+        cached[0].sender,
+        Mailbox {
+            address: Some("sender@example.test".to_owned()),
+            name: Some("Synthetic Sender".to_owned()),
+        }
+    );
     assert_eq!(cached[0].snippet, "snippet of t1");
     assert_eq!(cached[0].labels, ["INBOX"]);
 

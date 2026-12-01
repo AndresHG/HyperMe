@@ -75,6 +75,8 @@ impl Syncer for FakeSyncer {
             all_day: false,
             url: Some("https://meet.example/abc".into()),
             status: None,
+            organizer: None,
+            attendees: Vec::new(),
         };
         self.store.replace(
             "google:personal",
