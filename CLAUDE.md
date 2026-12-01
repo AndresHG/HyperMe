@@ -27,6 +27,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
 - `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch, waves of
   sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
+- `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
+  spec, the proposed 0.3 preview switch, the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
 - `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (not yet approved)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
