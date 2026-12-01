@@ -100,9 +100,7 @@ action: GitHub or Linear.
 - R-2. GitHub tickets and mirrors shall keep their 0.2 behaviour with the 0.3 switch off: the
   same tool schema offered to the model, the same tool arguments, the same preview lines, the same
   mirror keys and the same close offer. With the 0.3 switch on, the only changes to a GitHub
-  ticket are the similar open issues on the card (L-4, R-27; for GitHub pending the owner's
-  confirmation) and,
-  when Linear is also connected, the tracker choice and its flag (L-2, R-16 to R-16b). Its
+  ticket are the similar open issues on the card (L-4, R-27) and, when Linear is also connected, the tracker choice and its flag (L-2, R-16 to R-16b). Its
   arguments, mirrors and close offer stay as in 0.2.
 
 ### Signing in
@@ -191,8 +189,7 @@ action: GitHub or Linear.
 
 ### Similar issues on the card (L-4)
 
-- R-27. With the 0.3 switch on, when a ticket's card opens (Linear; GitHub too if the owner
-  confirms, see Decisions), the app shall search the chosen
+- R-27. With the 0.3 switch on, when a ticket's card opens (Linear and GitHub alike), the app shall search the chosen
   destination for open issues similar to the title, through the tracker's own read tool named in
   its preset (Linear `list_issues` with `query` and `team`; GitHub `search_issues` with the title
   words, `repo:owner/name is:issue is:open`). No integration code: the tool, its arguments and
@@ -249,8 +246,9 @@ action: GitHub or Linear.
   link, state and dates of assigned issues, never descriptions or comments. No telemetry.
 - R-26. A Linear issue title that reaches a model (as an open task title, spec 92 R-40) shall go
   wrapped as data, as mail text does (`sync::untrusted`), when the pull's preset says so
-  (`untrusted = true` in `linear.toml`). GitHub's preset does not set it, so 0.2 is unchanged;
-  wrapping GitHub titles too is a 0.2 change for the coordinator to bring to the owner.
+  (`untrusted = true` in `linear.toml`). GitHub's preset does not set it here. The owner said yes
+  to wrapping GitHub titles too (2 December 2026); that is a separate 0.2 fix the coordinator
+  files, not part of this spec.
 
 ## Acceptance criteria
 
@@ -376,7 +374,7 @@ From the owner, 1 December 2026, relayed by the 0.3 coordinator session:
 | L-1 | (a) Each Mac registers HyperMe at its first sign-in (R-5) |
 | L-2 | None of the options. In his words: "ofc, use first the one mentioned in the message. otherwise used the last one used and flag it in the message/alert that is shown so I verify visually". The tracker named wins; otherwise the last one used, flagged on the card (R-16 to R-16b). No Settings default. With only GitHub connected, 0.2 is unchanged |
 | L-3 | (a) Assigned to me, "to do" or "in progress" (R-22) |
-| L-4 | (b) The card lists up to three similar open issues before ↵, found with the tracker's own search, never holding the card (R-27 to R-32). The question was asked about Linear; whether GitHub tickets get the list too (with the 0.3 switch on) is sent back to the owner to confirm. Until then the spec includes it as one removable table in `github.toml` |
+| L-4 | (b) The card lists up to three similar open issues before ↵, found with the tracker's own search, never holding the card (R-27 to R-32). Asked again for GitHub, the owner on 2 December 2026: "Yes, both". GitHub tickets show the list too, behind the 0.3 switch; with it off, GitHub stays as in 0.2 |
 
 D-3's default destination stays: it picks the repository or team within a tracker; L-2 picks the
 tracker.

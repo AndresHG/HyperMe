@@ -303,7 +303,7 @@ list = "issues"                         # slice 1
 fields = { key = "id", title = "title", url = "url", state = "statusType" }
 open = ["triage", "backlog", "unstarted", "started"]
 
-# github.toml (read only with the 0.3 switch on)
+# github.toml (used only with the 0.3 switch on; owner, 2 December 2026: "Yes, both")
 [actions.similar]
 tool = "search_issues"
 args = { query = "{title_words} repo:{destination} is:issue is:open", perPage = 10 }
