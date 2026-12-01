@@ -40,10 +40,11 @@ fn unquote(name: &str) -> String {
 
 impl Mailbox {
     /// Splits a sender header: `Name <a@b>`, `"Last, First" <a@b>`, `<a@b>`, a bare `a@b`, or a
-    /// name alone. The store's migration of old rows (schema 10) follows the same rules.
+    /// name alone. The address is in the last `<…>`, so a `<` inside a quoted name stays in the
+    /// name. The store's migration of old rows (schema 10) calls this too.
     pub fn parse(header: &str) -> Mailbox {
         let text = header.trim();
-        if let Some(open) = text.find('<')
+        if let Some(open) = text.rfind('<')
             && let Some(inside) = text[open + 1..].strip_suffix('>')
         {
             return Mailbox {
@@ -74,52 +75,57 @@ pub struct Candidate {
 }
 
 /// The words a name is matched on: those of its display name and of its address before the @.
-fn words_of(mailbox: &Mailbox, address: &str) -> Vec<String> {
+fn words_of(name: Option<&str>, address: &str) -> Vec<String> {
     let local = address.split('@').next().unwrap_or_default();
-    let mut words = mailbox
-        .name
-        .as_deref()
-        .map(folded_words)
-        .unwrap_or_default();
+    let mut words = name.map(folded_words).unwrap_or_default();
     words.extend(folded_words(local));
     words
 }
 
 /// The people a spoken name may mean (said words in, candidates out). Text is folded as the
-/// dictionary folds it, so case and accents do not matter; every spoken word must equal a word
-/// of the name or of the address before the @. One candidate per address (compared without
-/// case), the most seen first, then by address. People without an address are left out.
+/// dictionary folds it, so case and accents do not matter. Sightings are grouped by address
+/// (compared without case) first; every spoken word must equal a word of a name seen with that
+/// address or of the address before the @. The most seen first, counting every sighting, then by
+/// address; the name is the first one seen with the address. People without an address are left
+/// out. The caches hold the user too (a sender who replied last, an attendee marked `self`): the
+/// caller, which knows the account's own address, leaves it out.
 pub fn candidates(said: &str, known: &[Mailbox]) -> Vec<Candidate> {
     let said = folded_words(said);
     if said.is_empty() {
         return Vec::new();
     }
-    let mut found: Vec<Candidate> = Vec::new();
+    let mut people: Vec<(Candidate, Vec<String>)> = Vec::new();
     for mailbox in known {
         let Some(address) = mailbox.address.as_deref() else {
             continue;
         };
-        let words = words_of(mailbox, address);
-        if !said.iter().all(|w| words.contains(w)) {
-            continue;
-        }
-        match found
+        let words = words_of(mailbox.name.as_deref(), address);
+        match people
             .iter_mut()
-            .find(|c| c.address.eq_ignore_ascii_case(address))
+            .find(|(c, _)| c.address.eq_ignore_ascii_case(address))
         {
-            Some(candidate) => {
+            Some((candidate, all)) => {
                 candidate.seen += 1;
                 if candidate.name.is_none() {
                     candidate.name.clone_from(&mailbox.name);
                 }
+                all.extend(words);
             }
-            None => found.push(Candidate {
-                address: address.to_owned(),
-                name: mailbox.name.clone(),
-                seen: 1,
-            }),
+            None => people.push((
+                Candidate {
+                    address: address.to_owned(),
+                    name: mailbox.name.clone(),
+                    seen: 1,
+                },
+                words,
+            )),
         }
     }
+    let mut found: Vec<Candidate> = people
+        .into_iter()
+        .filter(|(_, words)| said.iter().all(|w| words.contains(w)))
+        .map(|(candidate, _)| candidate)
+        .collect();
     found.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.address.cmp(&b.address)));
     found
 }

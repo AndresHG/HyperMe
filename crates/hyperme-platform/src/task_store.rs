@@ -133,9 +133,10 @@ const MIGRATIONS: &[&str] = &[
     // 9: a task saved by voice while offline, to check its date (specs/27-voice-commands, R-22).
     "ALTER TABLE task ADD COLUMN check_date INTEGER NOT NULL DEFAULT 0;",
     // 10: people data for the people index after 1.0 (#353). A mail sender's address and display
-    // name apart: old rows are split by the rules of `Mailbox::parse` (`Name <a@b>`, a bare
-    // `a@b`, else a name). An event's organiser and attendees, address and name apart, in the
-    // answer's order, gone with their event.
+    // name apart: old rows are copied with their sender text in `sender_name`, then split by
+    // `Mailbox::parse` in the same transaction (`split_old_senders`), so there is one parser. An
+    // event's organiser and attendees, address and name apart, in the answer's order, gone with
+    // their event.
     "CREATE TABLE mail_meta_new (
         account        TEXT    NOT NULL,
         id             TEXT    NOT NULL,
@@ -148,25 +149,10 @@ const MIGRATIONS: &[&str] = &[
         to_answer      INTEGER NOT NULL,
         PRIMARY KEY (account, id)
     ) WITHOUT ROWID;
-    WITH trimmed AS (
-        SELECT *, trim(sender) AS t, instr(trim(sender), '<') AS lt FROM mail_meta
-    ),
-    split AS (
-        SELECT *,
-            CASE WHEN lt > 0 AND substr(t, -1) = '>' THEN trim(substr(t, lt + 1, length(t) - lt - 1))
-                 WHEN instr(t, '@') > 0 AND instr(t, ' ') = 0 THEN t END AS address,
-            CASE WHEN lt > 0 AND substr(t, -1) = '>' THEN trim(substr(t, 1, lt - 1))
-                 WHEN instr(t, '@') > 0 AND instr(t, ' ') = 0 THEN NULL
-                 ELSE t END AS name
-        FROM trimmed
-    )
     INSERT INTO mail_meta_new
         (account, id, subject, sender_address, sender_name, snippet, received_at, labels, to_answer)
-    SELECT account, id, subject, nullif(address, ''),
-        nullif(trim(CASE WHEN length(name) >= 2 AND substr(name, 1, 1) = '\"' AND substr(name, -1) = '\"'
-                         THEN substr(name, 2, length(name) - 2) ELSE name END), ''),
-        snippet, received_at, labels, to_answer
-    FROM split;
+    SELECT account, id, subject, NULL, sender, snippet, received_at, labels, to_answer
+    FROM mail_meta;
     DROP TABLE mail_meta;
     ALTER TABLE mail_meta_new RENAME TO mail_meta;
     CREATE TABLE event_people (
@@ -180,6 +166,26 @@ const MIGRATIONS: &[&str] = &[
         FOREIGN KEY (account, event_id) REFERENCES events (account, id) ON DELETE CASCADE
     ) WITHOUT ROWID;",
 ];
+
+/// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
+const SPLIT_SENDERS_AT: usize = 10;
+
+/// Splits each old sender text, left whole in `sender_name` by migration 10, into address and
+/// display name with the same parser the mail pull uses (#353).
+fn split_old_senders(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let rows: Vec<(String, String, Option<String>)> = tx
+        .prepare("SELECT account, id, sender_name FROM mail_meta")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update = tx.prepare(
+        "UPDATE mail_meta SET sender_address = ?3, sender_name = ?4 WHERE account = ?1 AND id = ?2",
+    )?;
+    for (account, id, sender) in rows {
+        let mailbox = Mailbox::parse(sender.as_deref().unwrap_or_default());
+        update.execute(params![account, id, mailbox.address, mailbox.name])?;
+    }
+    Ok(())
+}
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
      source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
@@ -515,6 +521,9 @@ impl SqliteTaskStore {
         for (n, migration) in MIGRATIONS.iter().enumerate().skip(version) {
             let tx = sql(db.transaction())?;
             sql(tx.execute_batch(migration))?;
+            if n + 1 == SPLIT_SENDERS_AT {
+                sql(split_old_senders(&tx))?;
+            }
             sql(tx.execute_batch(&format!("PRAGMA user_version = {}", n + 1)))?;
             sql(tx.commit())?;
         }

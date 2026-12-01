@@ -36,6 +36,17 @@ fn a_sender_header_splits_into_address_and_name() {
         ("  bare@example.test  ", Some("bare@example.test"), None),
         ("Just A Name", None, Some("Just A Name")),
         ("Name <>", None, Some("Name")),
+        (
+            "\"Ops <alerts>\" <ops@example.test>",
+            Some("ops@example.test"),
+            Some("Ops <alerts>"),
+        ),
+        (
+            "Tab\tName\t<tab@example.test>\r\n",
+            Some("tab@example.test"),
+            Some("Tab\tName"),
+        ),
+        ("odd@example.test\tx", None, Some("odd@example.test\tx")),
         ("", None, None),
         ("   ", None, None),
     ];
@@ -150,4 +161,23 @@ fn known_people_come_from_the_caches() {
             mailbox(Some("guest@example.test"), None),
         ]
     );
+}
+
+/// AC-5: an address is matched on every name it was seen with and ranked by all its sightings,
+/// named or not; its name is the first one seen with it.
+#[test]
+fn candidates_count_every_sighting_of_an_address() {
+    let mut known = vec![mailbox(Some("rgarcia@example.test"), Some("Rosa García"))];
+    known.extend((0..9).map(|_| mailbox(Some("RGarcia@example.test"), None)));
+    known.extend((0..2).map(|_| mailbox(Some("rosa@other.example"), None)));
+    known.push(mailbox(Some("rgarcia@example.test"), Some("R. García")));
+
+    let found = people::candidates("rosa", &known);
+    assert_eq!(
+        addresses(&found),
+        ["rgarcia@example.test", "rosa@other.example"]
+    );
+    assert_eq!(found[0].seen, 11);
+    assert_eq!(found[0].name.as_deref(), Some("Rosa García"));
+    assert_eq!(found[1].seen, 2);
 }

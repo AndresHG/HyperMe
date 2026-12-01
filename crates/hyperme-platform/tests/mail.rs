@@ -157,6 +157,9 @@ fn an_old_sender_column_migrates_into_address_and_name() {
         ("t4", " bare@example.test "),
         ("t5", "Just A Name"),
         ("t6", ""),
+        ("t7", "Tab\tName\t<tab@example.test>\r\n"),
+        ("t8", "\"John \\\"JJ\\\" Doe\" <jj@example.test>"),
+        ("t9", "\"Ops <alerts>\" <ops@example.test>"),
     ];
     for (id, sender) in senders {
         db.execute(
@@ -178,6 +181,11 @@ fn an_old_sender_column_migrates_into_address_and_name() {
         assert!(thread.to_answer);
     }
     assert_eq!(threads[1].sender.name.as_deref(), Some("Doe, Alex"));
+    assert_eq!(threads[7].sender.name.as_deref(), Some("John \"JJ\" Doe"));
+    assert_eq!(
+        threads[8].sender.address.as_deref(),
+        Some("ops@example.test")
+    );
 }
 
 /// Issue #353, AC-1: a stored sender comes back with its address and display name apart.
