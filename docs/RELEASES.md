@@ -88,7 +88,7 @@ recommendation.
 | --- | --- | --- |
 | A second speech provider as fallback: latency and accuracy on the owner's samples | 0.1 | ROADMAP phase 2 |
 | Tone per app: how others pick it, and what it costs in latency | 0.1 | ROADMAP phase 2 |
-| Cleaning text while the user speaks (#220; current speed is good, so not needed for 0.1) | 0.3 | ROADMAP phase 2 |
+| Cleaning text while the user speaks (#220; current speed is good, so not needed for 0.1; [findings](research/2026-12-01-streaming-cleanup.md): not yet) | 0.3 | ROADMAP phase 2 |
 | Quick notes: memory folder, task list or both | 0.2 (task side), Later (memory) | PRD Q-15 |
 | How Hyper notices facts to remember | Later | PRD Q-16 |
 | "Continue with ChatGPT" in onboarding: latency of answers | 0.2 | PRD Q-17 |
