@@ -1,7 +1,6 @@
 # Linear as a tracker, with "Sign in with Linear"
 
-**Status:** draft, not approved. L-1 to L-4 answered by the owner on 1 December 2026 and written
-in; waits for the owner's approval of this revised spec.
+**Status:** approved by the owner, 2 December 2026, in the 0.3 coordinator session ("Approve"), after his answers to L-1 to L-4, the GitHub similar-issues answer and the coordinator's clean-context review.
 **Issue:** [#382](https://github.com/AndresHG/hyperme/issues/382). **Size:** L (a new way to sign
 in, and the ticket command and issue mirrors made tracker-generic). **Version:** 0.3, behind the
 0.3 preview switch ([0.3 plan](../../docs/plans/2026-12-01-v0-3.md)).
