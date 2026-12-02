@@ -104,6 +104,73 @@ struct Shared {
 
 type State = Mutex<Shared>;
 
+/// The kind of view on the pill's panel, if any (spec 391: the bubble's hooks act only on the bead).
+pub(crate) fn view_kind(app: &AppHandle) -> Option<&'static str> {
+    lock(app).view.as_ref().map(|v| v.kind)
+}
+
+/// Spec 391, R-3: the bead grows into its hover label, only while it is at rest (R-7). The lock
+/// is held until the label is sent, so a dictation starting now sends its pill after it and is
+/// never covered by the label.
+pub(crate) fn show_hint(app: &AppHandle, label: &str) {
+    let view = View {
+        kind: crate::bubble::HINT,
+        label: label.to_owned(),
+        hide_after_ms: None,
+        retry: false,
+    };
+    let mut shared = lock(app);
+    if shared.view.as_ref().map(|v| v.kind) != Some("idle") {
+        return;
+    }
+    shared.generation += 1;
+    shared.view = Some(view.clone());
+    shadow(app, pill::wants_shadow(view.kind));
+    place(app, pill::width_for(&view));
+    let _ = events::Pill(view).emit_to(app, PILL);
+    drop(shared);
+}
+
+/// Spec 391, R-3: the label goes back into the bead when the pointer leaves. Checked and changed
+/// under one lock, like `show_hint`: a dictation that started since the label showed is never
+/// settled away (review of PR 405).
+pub(crate) fn end_hint(app: &AppHandle) {
+    let mut shared = lock(app);
+    let kind = shared.view.as_ref().map(|v| v.kind);
+    let Some(change) = crate::bubble::after_hint(kind, shared.show_while_idle) else {
+        return;
+    };
+    shared.generation += 1;
+    let generation = shared.generation;
+    match change {
+        Change::Show(view) => {
+            shared.view = Some(view.clone());
+            shadow(app, pill::wants_shadow(view.kind));
+            let _ = events::Pill(view.clone()).emit_to(app, PILL);
+            drop(shared);
+            // As in `show`: the page shrinks the capsule into the bead, then the panel follows.
+            let width = pill::width_for(&view);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if lock(&app).generation == generation {
+                    place(&app, width);
+                }
+            });
+        }
+        _ => {
+            shared.view = None;
+            let _ = events::PillHidden.emit_to(app, PILL);
+            on_panel(app, |panel| panel.hide());
+        }
+    }
+}
+
+/// The menu-bar menu, which the bubble's right-click shows too (spec 391, R-5).
+pub(crate) fn tray_menu(app: &AppHandle) -> tauri::menu::Menu<tauri::Wry> {
+    lock(app).menu.menu.clone()
+}
+
 fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Shared> {
     app.state::<State>()
         .inner()
@@ -253,6 +320,11 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
     let dir = data_dir(app);
     if let Ok(config) = self::config(app) {
         open_history(&history, &dir, &config);
+    }
+    // The spike listens to no key and records nothing (spike391.rs).
+    #[cfg(debug_assertions)]
+    if crate::spike391::on() {
+        return;
     }
     match wire(app, history) {
         Ok(()) => set_status(app, "Ready"),
@@ -1452,7 +1524,8 @@ pub fn pill_clicked(app: AppHandle) {
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
-            kind == Some("idle"),
+            // The bead, or its hover label (spec 391, R-3; only with the 0.2 preview).
+            crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
             shared.events.clone(),
         )

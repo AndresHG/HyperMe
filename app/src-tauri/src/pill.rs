@@ -10,8 +10,9 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "PillView")]
 pub struct View {
-    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`;
-    /// the page picks the icon and colour from it.
+    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+    /// `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
+    /// and colour from it.
     pub kind: &'static str,
     /// The few words shown, or empty.
     pub label: String,
