@@ -1,6 +1,12 @@
 //! The bubble's hover label and right-click menu (spec 391, R-3, R-5), with the 0.2 preview only
-//! (R-37). The native hooks are `hyperme_platform::bubble`; this module decides what they do, so
-//! the decisions are tested without a window.
+//! (R-37). This module decides what hover, the hover timer and a right-click do, so the decisions
+//! are tested without a window; the effects run after the lock is released.
+//!
+//! Spec 391 moved the bubble to a native Swift panel (tasks.md, "PR 405"): slice 1b feeds these
+//! decisions the native bubble's events. Until then nothing calls them outside the tests (hence
+//! the module's `dead_code` allowance, which goes with slice 1b), and the pill's panel only gets
+//! its non-resizable style with the preview on.
+#![allow(dead_code)]
 
 use hyperme_core::config::{Hotkey, Modifier};
 
@@ -10,9 +16,16 @@ pub const HOVER_MS: u64 = 400;
 /// The pill view kind of the bubble's label (the bead grown into a capsule with the label).
 pub const HINT: &str = "hint";
 
-/// R-37: with the preview off, no hooks at all, so the bubble is exactly 0.1's.
+/// R-37: with the preview off, the pill's panel is left exactly as 0.1 builds it.
 pub fn hooks_wanted(preview: bool) -> bool {
     preview
+}
+
+/// What the panel shows when the label goes: the bead at rest, or nothing when "Show while idle"
+/// was turned off meanwhile. `None` when the label is not showing (a dictation took its place),
+/// so a late exit never settles a dictation away (review of PR 405).
+pub fn after_hint(kind: Option<&str>, show_while_idle: bool) -> Option<crate::pill::Change> {
+    (kind == Some(HINT)).then(|| crate::pill::rest(show_while_idle))
 }
 
 /// The user's dictation key as the label names it.
@@ -196,14 +209,14 @@ pub fn enter(bubble: &std::sync::Mutex<Option<Bubble>>) -> u64 {
         .map_or(0, Bubble::pointer_entered)
 }
 
-/// The hooks on the real panel (macOS).
+/// The bubble's side in the app (macOS): the effects, and the entry points the native bubble's
+/// events come in through (slice 1b).
 #[cfg(target_os = "macos")]
 pub mod mac {
-    use std::cell::RefCell;
     use std::sync::Mutex;
     use std::time::Duration;
 
-    use hyperme_platform::bubble::{Hooks, Mouse, Panel, Pointer, Press, Tracking, Verdict};
+    use hyperme_platform::bubble::Panel;
     use tauri::{AppHandle, LogicalPosition, Manager};
     use tauri_nspanel::ManagerExt;
 
@@ -223,33 +236,38 @@ pub mod mac {
         }
 
         fn show_menu(&self) {
-            // Not inline: on the main thread `run_on_main_thread` runs its closure at once,
-            // inside the event monitor. From another thread it is queued, so the menu's own
-            // loop starts after the monitor has returned.
-            let app = self.0.clone();
-            std::thread::spawn(move || {
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || popup(&handle));
+            queue_menu(&self.0, |app| {
+                let kind = runtime::view_kind(app);
+                step(&BUBBLE, &AppEffects(app.clone()), |b| b.menu_closed(kind));
             });
         }
     }
 
-    /// Shows the menu-bar menu beside the bubble; AppKit keeps it on screen, and its items go to
-    /// the tray's own handler, as from the menu bar. Blocks until the menu closes.
-    fn popup(app: &AppHandle) {
-        if let Some(window) = app.get_webview_window(PILL) {
-            let _ = window.popup_menu_at(&runtime::tray_menu(app), LogicalPosition::new(0.0, 0.0));
-        }
-        let kind = runtime::view_kind(app);
-        step(&BUBBLE, &AppEffects(app.clone()), |b| b.menu_closed(kind));
+    /// Shows the menu-bar menu beside the bubble without activating the app; its items go to the
+    /// tray's own handler, as from the menu bar. `closed` runs on the main thread once the menu
+    /// has closed.
+    ///
+    /// Queued from another thread, never run in place: on the main thread `run_on_main_thread`
+    /// runs its closure at once, so a menu asked for inside an event handler would run its own
+    /// loop there, with whatever that handler holds still held (review of PR 405).
+    pub fn queue_menu(app: &AppHandle, closed: impl FnOnce(&AppHandle) + Send + 'static) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window(PILL) {
+                    // Blocks until the menu closes (muda's popUpMenuPositioningItem).
+                    let _ = window.popup_menu_at(
+                        &runtime::tray_menu(&handle),
+                        LogicalPosition::new(0.0, 0.0),
+                    );
+                }
+                closed(&handle);
+            });
+        });
     }
 
     static BUBBLE: Mutex<Option<Bubble>> = Mutex::new(None);
-
-    thread_local! {
-        /// The native hooks live on the main thread for the app's lifetime.
-        static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
-    }
 
     /// The label for the user's own key (R-3). The waiting count comes with the waiting sources
     /// (slice 5); until then nothing counts as waiting.
@@ -260,58 +278,27 @@ pub mod mac {
         hover_label(&key, 0)
     }
 
-    /// Installs the hover and right-click hooks on the pill's panel, with the 0.2 preview only
-    /// (R-37). Runs on the main thread during setup. Like every preview change, turning the
-    /// switch off takes effect after a restart (`hyperme_core::preview`).
+    /// With the 0.2 preview only (R-37): the pill's panel made non-resizable and the bubble's
+    /// decisions ready for the native bubble's events. Runs on the main thread during setup. Like
+    /// every preview change, turning the switch off takes effect after a restart
+    /// (`hyperme_core::preview`).
     pub fn install(app: &AppHandle, preview: bool) {
         if !super::hooks_wanted(preview) {
             return;
         }
-        let Ok(handle) = app.get_webview_panel(PILL) else {
-            return;
-        };
         // macOS tiles a resizable window dragged to a screen edge; the spike saw the panel tiled
         // to two thirds of the screen (docs/results/2026-12-02-bubble-spike.md). HyperMe sets the
         // panel's size itself, so the window server never needs to resize it.
-        if let Some(window) = app.get_webview_window(PILL) {
-            let _ = window.set_resizable(false);
+        if let Ok(handle) = app.get_webview_panel(PILL) {
+            Panel::new(handle.as_panel()).make_non_resizable();
         }
-        let panel = Panel::new(handle.as_panel());
         *BUBBLE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Bubble::new(label(app)));
-        let on_pointer = {
-            let app = app.clone();
-            move |pointer: Pointer| match pointer {
-                Pointer::Entered => entered(&app),
-                Pointer::Exited => {
-                    let kind = runtime::view_kind(&app);
-                    step(&BUBBLE, &AppEffects(app.clone()), |b| {
-                        b.pointer_exited(kind)
-                    });
-                }
-                _ => {}
-            }
-        };
-        let on_press = {
-            let app = app.clone();
-            move |press: &Press| {
-                let kind = runtime::view_kind(&app);
-                let pressed = press_kind(press);
-                if step(&BUBBLE, &AppEffects(app.clone()), |b| {
-                    b.press(pressed, kind)
-                }) {
-                    Verdict::Take
-                } else {
-                    Verdict::Pass
-                }
-            }
-        };
-        let hooks = Hooks::install(&panel, Tracking::default(), on_pointer, on_press);
-        HOOKS.with(|h| *h.borrow_mut() = hooks);
     }
 
-    fn entered(app: &AppHandle) {
+    /// The pointer came onto the bubble: the label shows after [`HOVER_MS`] if it stays (R-3).
+    pub fn pointer_entered(app: &AppHandle) {
         let serial = enter(&BUBBLE);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -328,14 +315,18 @@ pub mod mac {
         });
     }
 
-    fn press_kind(press: &Press) -> PressKind {
-        match press.mouse {
-            Mouse::LeftDown => PressKind::Left {
-                control: press.control,
-            },
-            Mouse::RightDown => PressKind::Right,
-            _ => PressKind::Other,
-        }
+    /// The pointer left the bubble: the label goes.
+    pub fn pointer_exited(app: &AppHandle) {
+        let kind = runtime::view_kind(app);
+        step(&BUBBLE, &AppEffects(app.clone()), |b| {
+            b.pointer_exited(kind)
+        });
+    }
+
+    /// A press on the bubble; true when the bubble took it (the menu shows, R-5).
+    pub fn pressed(app: &AppHandle, press: PressKind) -> bool {
+        let kind = runtime::view_kind(app);
+        step(&BUBBLE, &AppEffects(app.clone()), |b| b.press(press, kind))
     }
 }
 
@@ -386,11 +377,24 @@ mod tests {
         step(b, p, |b| b.press(press, kind))
     }
 
-    /// AC-1 (preview off): no hooks are installed, so no hover label and no menu.
+    /// AC-1 (preview off): nothing is installed, so no hover label, no menu and the panel as in 0.1.
     #[test]
     fn preview_off_installs_no_hooks() {
         assert!(!hooks_wanted(false));
         assert!(hooks_wanted(true));
+    }
+
+    /// Review of PR 405 (code, 1): the label settles back into the bead only while it is the
+    /// label that shows; a dictation that took its place stays.
+    #[test]
+    fn the_label_goes_only_while_it_shows() {
+        use crate::pill::{Change, rest};
+        assert_eq!(after_hint(Some(HINT), true), Some(rest(true)));
+        assert!(matches!(after_hint(Some(HINT), true), Some(Change::Show(v)) if v.kind == "idle"));
+        assert_eq!(after_hint(Some(HINT), false), Some(Change::Hide));
+        for kind in [Some("recording"), Some("working"), Some("idle"), None] {
+            assert_eq!(after_hint(kind, true), None, "{kind:?}");
+        }
     }
 
     /// AC-1 (preview off): a click on the bead opens Settings as in 0.1; the label is the bead too.

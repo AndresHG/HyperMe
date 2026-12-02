@@ -3,7 +3,10 @@
 - Machine: MacBookPro18,3, Apple M1 Pro, macOS 26.6.2, built-in display 1512 × 982 pt
 - Build: branch `feat/391-bubble-hooks`, debug, a test copy (`HyperMe Dev` data folder)
 - Tool: `HYPERME_SPIKE_391=<log>` (`app/src-tauri/src/spike391.rs`): the bead with no dictation,
-  native hooks from `crates/hyperme-platform/src/bubble.rs`, one JSON line per observation
+  native hooks from `crates/hyperme-platform/src/bubble.rs`, one JSON line per observation. The
+  run used the tool as it was at commit 5b5c697; when spec 391 moved the bubble to a native panel,
+  the bead's hover, click, drag and cursor probes were taken out and the sheet's grip, menu and
+  focus probes kept
 - Run: one copy, about 7 minutes, stopped by its pid; the owner made the gestures with the
   pointer while TextEdit or the Claude app was frontmost (computer use cannot press on a
   menu-bar-only app's window)
@@ -75,6 +78,7 @@ updater of another app.
 
 - Page reflow during a resize: the owner chose "Live redraw, as tested" on 2 December 2026, so
   the sheet's resize (slice 3b) keeps the live reflow measured above, with no stretch fallback.
-- Tiling: with the 0.2 preview the bubble's panel is made non-resizable when its hooks are
-  installed, so macOS does not tile it; the panel's size is only ever set by HyperMe.
+- Tiling: with the 0.2 preview the pill's panel is made non-resizable at launch (only its
+  Resizable bit is cleared), so macOS does not tile it; the panel's size is only ever set by
+  HyperMe. The native bubble's panel is non-resizable too (spec 391, R-45).
 - Resize cursor: R-42's fallback as written (the visible grip resizes, the cursor stays an arrow).

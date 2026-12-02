@@ -1,8 +1,14 @@
-//! Spec 391, slice 1: the spike that decides whether the bubble can stay in the pill's panel and
-//! page (design.md, "Native Swift or the current panel and page"). Developer builds only (debug
-//! assertions on; release builds do not contain it): it runs when `HYPERME_SPIKE_391=<log file>`
-//! is set, shows the bead with no dictation, jobs or windows, and writes one JSON line per
-//! observation to that file, which must not exist yet. Nothing here runs otherwise.
+//! Spec 391, slice 1: the spike that decided whether the bubble could stay in the pill's panel
+//! and page (design.md, "Native Swift or the current panel and page"; numbers in
+//! docs/results/2026-12-02-bubble-spike.md). Developer builds only (debug assertions on; release
+//! builds do not contain it): it runs when `HYPERME_SPIKE_391=<log file>` is set, shows the bead
+//! with no dictation, jobs or windows, and writes one JSON line per observation to that file,
+//! which must not exist yet. Nothing here runs otherwise.
+//!
+//! What stays after spec 391 moved the bubble to a native panel is what the sheet still uses on
+//! the pill's panel: the grip's press monitor and resize loop, the menu without activation, and
+//! the focus probes. The bead's hover, click and window-drag probes of the first run are in
+//! commit 5b5c697 (PR 405's history).
 //!
 //! Phases are switched by writing a word to `<log file>.cmd` (polled every 250 ms):
 //! - `sheet`: the panel grows to 420 × 520 above the bead, with a page of reflowing items and a
@@ -11,10 +17,9 @@
 //! - `report`: the page reports its pointer counts and reflow times.
 //! - `focus`: one line with who is frontmost.
 //!
-//! In the bead phase a press is a click below 4 pt of movement and a window drag past it, started
-//! with the kept mouse-down; a right-click or Control-click shows the menu-bar menu. Every press,
-//! hover, menu and resize is followed 300 ms later by a line saying whether HyperMe became active,
-//! the panel became key, or the frontmost app changed.
+//! A right-click or Control-click on the panel shows the menu-bar menu. Every menu and resize is
+//! followed 300 ms later by a line saying whether HyperMe became active, the panel became key, or
+//! the frontmost app changed.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -22,22 +27,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hyperme_platform::bubble::{
-    self, Focus, FocusWatch, Hooks, Mouse, Panel, Pointer, Press, Tracking, Verdict,
-};
-use tauri::{AppHandle, Listener, LogicalPosition, Manager};
+use hyperme_platform::bubble::probe::{self, Focus, FocusWatch};
+use hyperme_platform::bubble::{self, Monitor, Mouse, Panel, Press, Verdict};
+use tauri::{AppHandle, Listener, Manager};
 use tauri_nspanel::ManagerExt;
 
 use crate::PILL;
 
 const ENV: &str = "HYPERME_SPIKE_391";
-/// `production`: instead of the spike's own hooks, the bubble's real ones (bubble.rs) with the
-/// preview on, watched for focus, menus and the label (review of PR 405, finding 2).
-const MODE: &str = "HYPERME_SPIKE_391_MODE";
 /// The grip's square in the sheet's top-right corner, in points.
 const GRIP: f64 = 20.0;
-/// Below this much movement a press is a click (R-8).
-const SLOP: f64 = 4.0;
 const SHEET: (f64, f64) = (420.0, 520.0);
 
 /// Whether the spike runs instead of the dictation.
@@ -59,7 +58,7 @@ fn wall_ms() -> u128 {
 
 /// One JSON line: `{"t": uptime seconds, "wall": ms, "ev": name, ...fields}`.
 fn log(ev: &str, fields: serde_json::Value) {
-    let mut line = serde_json::json!({ "t": bubble::uptime(), "wall": wall_ms(), "ev": ev });
+    let mut line = serde_json::json!({ "t": probe::uptime(), "wall": wall_ms(), "ev": ev });
     if let (Some(line), Some(fields)) = (line.as_object_mut(), fields.as_object()) {
         for (k, v) in fields {
             line.insert(k.clone(), v.clone());
@@ -85,13 +84,9 @@ struct Spike {
     phase: Phase,
     /// The bead's frame, to come back to.
     bead_frame: (f64, f64, f64, f64),
-    /// The kept mouse-down of a press on the bead, and whether it became a drag.
-    down: Option<Press>,
-    dragging: bool,
     /// A grip press whose mouse-up the loop did not consume (a quick press and release).
     grip_open: bool,
-    in_grip: bool,
-    _hooks: Option<Hooks>,
+    _monitor: Option<Monitor>,
     _focus: Option<FocusWatch>,
 }
 
@@ -133,18 +128,7 @@ pub fn start(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(3));
         let h = handle.clone();
-        let production = std::env::var(MODE).is_ok_and(|m| m == "production");
-        let _ = handle.run_on_main_thread(move || {
-            if production {
-                install_production(&h);
-            } else {
-                install(&h);
-            }
-        });
-        if production {
-            let h = handle.clone();
-            std::thread::spawn(move || watch_production(&h));
-        }
+        let _ = handle.run_on_main_thread(move || install(&h));
         poll_commands(&handle, path);
     });
 }
@@ -155,13 +139,10 @@ fn install(app: &AppHandle) {
         return;
     };
     let ns = Panel::new(handle.as_panel());
-    let hooks = Hooks::install(
+    // The mouse-up only for a quick grip press the loop did not consume; drags never.
+    let monitor = Monitor::install(
         &ns,
-        Tracking {
-            moved: true,
-            cursor: true,
-        },
-        on_pointer,
+        &[Mouse::LeftDown, Mouse::LeftUp, Mouse::RightDown],
         on_press,
     );
     let focus = FocusWatch::start(&ns, |focus| {
@@ -180,7 +161,7 @@ fn install(app: &AppHandle) {
     let bead_frame = ns.frame();
     log(
         "installed",
-        serde_json::json!({ "hooks": hooks.is_some(), "frame": bead_frame, "front": bubble::frontmost() }),
+        serde_json::json!({ "monitor": monitor.is_some(), "frame": bead_frame, "front": probe::frontmost() }),
     );
     SPIKE.with(|s| {
         *s.borrow_mut() = Some(Spike {
@@ -188,74 +169,11 @@ fn install(app: &AppHandle) {
             window: ns,
             phase: Phase::Bead,
             bead_frame,
-            down: None,
-            dragging: false,
             grip_open: false,
-            in_grip: false,
-            _hooks: hooks,
+            _monitor: monitor,
             _focus: Some(focus),
         });
     });
-}
-
-thread_local! {
-    static WATCH: RefCell<Option<FocusWatch>> = const { RefCell::new(None) };
-}
-
-/// The production check: the bubble's own hooks, exactly as with the 0.2 preview on (the panel
-/// made non-resizable, the hover label, the right-click menu), and a focus watch beside them.
-fn install_production(app: &AppHandle) {
-    crate::bubble::mac::install(app, true);
-    let Ok(handle) = app.get_webview_panel(PILL) else {
-        log("error", serde_json::json!({ "why": "no pill panel" }));
-        return;
-    };
-    let panel = Panel::new(handle.as_panel());
-    let watch = FocusWatch::start(&panel, |focus| {
-        let (what, app) = match focus {
-            Focus::AppActivated(id) => ("app_activated", id),
-            Focus::HyperMeActive => ("hyperme_active", String::new()),
-            Focus::PanelKey => ("panel_key", String::new()),
-            Focus::MenuOpened => ("menu_opened", String::new()),
-            Focus::MenuClosed => ("menu_closed", String::new()),
-        };
-        log(
-            "focus_change",
-            serde_json::json!({ "what": what, "app": app }),
-        );
-    });
-    WATCH.with(|w| *w.borrow_mut() = Some(watch));
-    log(
-        "installed",
-        serde_json::json!({ "mode": "production", "frame": panel.frame(), "front": bubble::frontmost() }),
-    );
-}
-
-/// Every 100 ms, one line whenever who is frontmost, HyperMe's activity, the panel's key state
-/// or the pill's view changes (the hover label shows as the view `hint`).
-fn watch_production(app: &AppHandle) {
-    let mut last = String::new();
-    loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let (tx, rx) = std::sync::mpsc::channel();
-        let h = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let key = h
-                .get_webview_panel(PILL)
-                .is_ok_and(|p| Panel::new(p.as_panel()).is_key());
-            let _ = tx.send(serde_json::json!({
-                "front": bubble::frontmost(), "hyperme_active": bubble::app_is_active(),
-                "panel_key": key, "view": crate::runtime::view_kind(&h),
-            }));
-        });
-        if let Ok(state) = rx.recv_timeout(Duration::from_secs(2)) {
-            let text = state.to_string();
-            if text != last {
-                log("state", state);
-                last = text;
-            }
-        }
-    }
 }
 
 /// Who is frontmost, whether HyperMe is active and the panel key, now and 300 ms later.
@@ -265,8 +183,8 @@ fn focus_check(app: &AppHandle, after: &'static str) {
         log(
             "focus",
             serde_json::json!({
-                "after": after, "when": when, "front": bubble::frontmost(),
-                "hyperme_active": bubble::app_is_active(), "panel_key": key,
+                "after": after, "when": when, "front": probe::frontmost(),
+                "hyperme_active": probe::app_is_active(), "panel_key": key,
             }),
         );
     };
@@ -284,69 +202,6 @@ fn focus_check(app: &AppHandle, after: &'static str) {
     });
 }
 
-fn on_pointer(pointer: Pointer) {
-    let Some((app, phase, window)) = with(|s| (s.app.clone(), s.phase, s.window.clone())) else {
-        return;
-    };
-    match pointer {
-        Pointer::Entered | Pointer::Exited => {
-            let ev = if pointer == Pointer::Entered {
-                "hover_enter"
-            } else {
-                "hover_exit"
-            };
-            log(ev, serde_json::json!({ "phase": phase_name(phase) }));
-            focus_check(&app, ev);
-        }
-        Pointer::Moved { x, y } | Pointer::CursorUpdate { x, y } => {
-            if phase != Phase::Sheet {
-                return;
-            }
-            let (_, _, w, _) = window.frame();
-            let in_grip = x >= w - GRIP && y <= GRIP;
-            let was = with(|s| std::mem::replace(&mut s.in_grip, in_grip)).unwrap_or(false);
-            if in_grip {
-                bubble::set_resize_cursor();
-            }
-            if in_grip != was {
-                if !in_grip {
-                    bubble::set_arrow_cursor();
-                }
-                let kind = if matches!(pointer, Pointer::CursorUpdate { .. }) {
-                    "cursor_update"
-                } else {
-                    "moved"
-                };
-                log(
-                    "grip_hover",
-                    serde_json::json!({ "in": in_grip, "via": kind }),
-                );
-                let app = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(150));
-                    let _ = app.run_on_main_thread(move || {
-                        log(
-                            "cursor_shown",
-                            serde_json::json!({
-                                "in_grip": in_grip,
-                                "system_cursor_is_resize": bubble::system_cursor_is_resize(),
-                                "front": bubble::frontmost(),
-                            }),
-                        );
-                    });
-                });
-            }
-        }
-    }
-}
-
-fn phase_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Bead => "bead",
-        Phase::Sheet => "sheet",
-    }
-}
-
 fn on_press(press: &Press) -> Verdict {
     let Some((app, phase, window)) = with(|s| (s.app.clone(), s.phase, s.window.clone())) else {
         return Verdict::Pass;
@@ -361,103 +216,32 @@ fn on_press(press: &Press) -> Verdict {
         return Verdict::Take;
     }
     match phase {
-        Phase::Bead => bead_press(&app, window, press),
+        Phase::Bead => Verdict::Pass,
         Phase::Sheet => sheet_press(&app, window, press),
     }
 }
 
 fn show_menu(app: &AppHandle) {
-    let app = app.clone();
-    // After the monitor returns, so the menu's own tracking loop is not nested in it.
-    let _ = app.clone().run_on_main_thread(move || {
-        let Some(window) = app.get_webview_window(PILL) else {
-            return;
-        };
-        let menu = crate::runtime::tray_menu(&app);
-        log(
-            "menu_open",
-            serde_json::json!({ "front": bubble::frontmost() }),
-        );
-        // Blocks until the menu closes (muda's popUpMenuPositioningItem).
-        let shown = window.popup_menu_at(&menu, LogicalPosition::new(0.0, 0.0));
+    log(
+        "menu_queued",
+        serde_json::json!({ "front": probe::frontmost() }),
+    );
+    // The production path: queued from another thread, so the menu's loop never runs inside the
+    // monitor that saw the press.
+    crate::bubble::mac::queue_menu(app, |app| {
         log(
             "menu_closed",
-            serde_json::json!({ "ok": shown.is_ok(), "front": bubble::frontmost() }),
+            serde_json::json!({ "front": probe::frontmost() }),
         );
-        focus_check(&app, "menu");
+        focus_check(app, "menu");
     });
-}
-
-fn bead_press(app: &AppHandle, window: Panel, press: &Press) -> Verdict {
-    match press.mouse {
-        Mouse::LeftDown => {
-            log("down", serde_json::json!({ "x": press.x, "y": press.y }));
-            with(|s| {
-                s.down = Some(press.clone());
-                s.dragging = false;
-            });
-            Verdict::Take
-        }
-        Mouse::LeftDragged => {
-            let start = with(|s| (s.down.clone(), s.dragging)).unwrap_or((None, false));
-            if let (Some(down), false) = start {
-                let moved = ((press.x - down.x).powi(2) + (press.y - down.y).powi(2)).sqrt();
-                if moved > SLOP {
-                    let before = window.frame();
-                    down.start_window_drag(&window);
-                    with(|s| s.dragging = true);
-                    log(
-                        "drag_start",
-                        serde_json::json!({
-                            "moved": moved, "since_down_ms": (press.timestamp - down.timestamp) * 1000.0,
-                            "frame_before": before,
-                        }),
-                    );
-                    focus_check(app, "drag_start");
-                }
-            }
-            Verdict::Take
-        }
-        Mouse::LeftUp => {
-            let (down, dragging) =
-                with(|s| (s.down.take(), std::mem::take(&mut s.dragging))).unwrap_or((None, false));
-            let frame = window.frame();
-            match down {
-                Some(down) if dragging => log(
-                    "drag_up",
-                    serde_json::json!({ "held_ms": (press.timestamp - down.timestamp) * 1000.0, "frame": frame }),
-                ),
-                Some(down) => log(
-                    "click",
-                    serde_json::json!({ "held_ms": (press.timestamp - down.timestamp) * 1000.0 }),
-                ),
-                None => log("up_without_down", serde_json::json!({})),
-            }
-            focus_check(app, if dragging { "drag" } else { "click" });
-            // The window server may keep the up of a drag; the frame says where it ended.
-            let app = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
-                let _ = app.run_on_main_thread(move || {
-                    if let Some(window) = with(|s| s.window.clone()) {
-                        log(
-                            "frame_after",
-                            serde_json::json!({ "frame": window.frame() }),
-                        );
-                    }
-                });
-            });
-            Verdict::Take
-        }
-        Mouse::RightDown => Verdict::Pass,
-    }
 }
 
 fn sheet_press(app: &AppHandle, window: Panel, press: &Press) -> Verdict {
     let (fx, fy, fw, fh) = window.frame();
     match press.mouse {
         Mouse::LeftDown if press.x >= fw - GRIP && press.y <= GRIP => {
-            let started = bubble::uptime();
+            let started = probe::uptime();
             log(
                 "grip_down",
                 serde_json::json!({ "x": press.x, "y": press.y, "event_age_ms": (started - press.timestamp) * 1000.0 }),
@@ -472,7 +256,7 @@ fn sheet_press(app: &AppHandle, window: Panel, press: &Press) -> Verdict {
                 let w = (step.x + dx - fx).max(200.0);
                 let h = (step.y + dy - fy).max(200.0);
                 window.set_frame((fx, fy, w, h));
-                let done = bubble::uptime();
+                let done = probe::uptime();
                 let took = (done - step.timestamp) * 1000.0;
                 worst_ms = worst_ms.max(took);
                 // How far the grip's corner is from the pointer right after the frame is set.

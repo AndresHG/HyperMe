@@ -458,4 +458,32 @@ mod tests {
     fn launch_does_not_take_focus() {
         assert!(!super::activate_at_launch());
     }
+
+    /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
+    /// activates the app, and with the 0.2 preview the bubble only clears its Resizable bit
+    /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
+    /// AppKit window made on the main thread, so its flags are checked where they are set.
+    #[test]
+    fn the_pill_panel_is_never_key_and_never_activates() {
+        let main = include_str!("main.rs");
+        let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
+        let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
+        assert!(pill.contains("can_become_key_window: false"));
+        assert!(pill.contains("can_become_main_window: false"));
+        assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
+        assert!(pill.contains(".no_activate(true)"));
+        let bubble = include_str!("bubble.rs");
+        let install = &bubble[bubble.find("pub fn install(").expect("install")..];
+        let install = &install[..install.find("\n    }\n").expect("end of install")];
+        assert!(install.contains(".make_non_resizable()"));
+        for call in [
+            "set_resizable",
+            "setStyleMask",
+            "style_mask",
+            "make_key",
+            "activate",
+        ] {
+            assert!(!install.contains(call), "install calls {call}");
+        }
+    }
 }

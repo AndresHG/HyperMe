@@ -131,10 +131,38 @@ pub(crate) fn show_hint(app: &AppHandle, label: &str) {
     drop(shared);
 }
 
-/// Spec 391, R-3: the label goes back into the bead when the pointer leaves.
+/// Spec 391, R-3: the label goes back into the bead when the pointer leaves. Checked and changed
+/// under one lock, like `show_hint`: a dictation that started since the label showed is never
+/// settled away (review of PR 405).
 pub(crate) fn end_hint(app: &AppHandle) {
-    if view_kind(app) == Some(crate::bubble::HINT) {
-        settle(app);
+    let mut shared = lock(app);
+    let kind = shared.view.as_ref().map(|v| v.kind);
+    let Some(change) = crate::bubble::after_hint(kind, shared.show_while_idle) else {
+        return;
+    };
+    shared.generation += 1;
+    let generation = shared.generation;
+    match change {
+        Change::Show(view) => {
+            shared.view = Some(view.clone());
+            shadow(app, pill::wants_shadow(view.kind));
+            let _ = events::Pill(view.clone()).emit_to(app, PILL);
+            drop(shared);
+            // As in `show`: the page shrinks the capsule into the bead, then the panel follows.
+            let width = pill::width_for(&view);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if lock(&app).generation == generation {
+                    place(&app, width);
+                }
+            });
+        }
+        _ => {
+            shared.view = None;
+            let _ = events::PillHidden.emit_to(app, PILL);
+            on_panel(app, |panel| panel.hide());
+        }
     }
 }
 

@@ -145,9 +145,6 @@
     background: var(--pill-bead-highlight);
   }
   .pill.idle > * { display: none !important; }
-  /* The bead's hover label (spec 391, R-3): the bead grown into a quiet capsule that says how to
-     use it; it shrinks back when the pointer leaves. */
-  .pill.hint .label { color: var(--color-pill-label-secondary); }
   /* Until the first view arrives, and whenever the panel is hidden or shows a card, nothing is
      drawn. */
   .pill.hidden, .pill.card { display: none; }
