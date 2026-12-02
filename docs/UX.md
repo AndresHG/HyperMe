@@ -662,7 +662,7 @@ Design details, answered by the owner on 26 November 2026 ("I like B, for the pi
 
 | # | Question | Decided |
 | --- | --- | --- |
-| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner). On the Mac the bubble becomes a native Swift piece, a little bigger, with the HyperMe logo (owner, 2 December 2026, spec 391 D-8); its look is open (spec 391 QS-11), and U-13 stands until he answers |
+| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner). On the Mac the bubble becomes a native Swift piece, bigger, maybe with the HyperMe logo (owner, 2 December 2026, spec 391 D-8); its look is open (spec 391 QS-11), and U-13 stands until he answers |
 | U-14 | The motion while you talk | 1, level bars in the style of Wispr Flow (owner). Our own drawing, not its code or assets |
 | U-15 | The pill while working | The bars settle into a line and a light runs along it (owner) |
 | U-16 | Pill and card colour; language on the pill | Always dark (owner). No language label: the owner found it unneeded, so the pill just says "Pasted" |
