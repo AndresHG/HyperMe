@@ -231,6 +231,40 @@ fn without_connectors_the_card_has_no_updating_parts() {
     assert_eq!(cards[0].0.yesterday, None);
 }
 
+/// 0.3 AC-4, AC-5: with 0.2 on and 0.3 off no mail is pulled, so the card has no mail feed: it
+/// shows no mail count, even with threads still stored from before, and the calendar part
+/// works as before.
+#[test]
+fn without_a_mail_feed_the_card_counts_no_mail() {
+    use hyperme_core::sync::{MailMeta, MailStore};
+    let store = store("morning_no_mail_feed");
+    let at = local(FRI, 7, 40);
+    store
+        .upsert(&[MailMeta {
+            account: "google:personal".into(),
+            id: "t1".into(),
+            subject: "Synthetic".into(),
+            sender: hyperme_core::people::Mailbox::parse("a@example.test"),
+            snippet: "s".into(),
+            received_at: at - SignedDuration::hours(2),
+            labels: vec!["INBOX".into()],
+            to_answer: true,
+        }])
+        .unwrap();
+    let feeds = Feeds {
+        events: vec!["sync:google-calendar".into()],
+        mail: Vec::new(),
+    };
+    let mut s = setup(store, at, feeds, false);
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    assert_eq!(cards[0].0.meetings, Part::Pending);
+    assert_eq!(cards[0].0.mail_to_answer, Part::Ready(0));
+    assert!(matches!(cards[1].0.meetings, Part::Ready(_)));
+    assert_eq!(cards[1].0.mail_to_answer, Part::Ready(0));
+}
+
 /// AC-9, R-18: when the calendar sync returns after the card showed, the card is built
 /// again with today's meetings in local time, as an update; the sync ran with its own
 /// allowlist only.
@@ -874,4 +908,47 @@ fn daily_tasks_refuse_with_the_preview_off() {
             }
         }
     }
+}
+
+/// The registry this version reads for a Google account, with the 0.2 preview on and the 0.3
+/// preview as given.
+fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_2 = true;
+    config.preview.v0_3 = v0_3;
+    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    hyperme_core::preview::gate_pulls(registry, &config)
+}
+
+/// 0.3 AC-3: a Gmail sync job stored before the 0.3 preview reads nothing (the syncer ends
+/// before reaching any account); Calendar's job still reads. With 0.3 on, Gmail's job reads.
+#[test]
+fn a_stored_mail_job_reads_nothing_before_0_3() {
+    let off = google_registry(false);
+    assert!(server::sync_target(&off, "google-gmail").is_none());
+    let (_, calendar) = server::sync_target(&off, "google-calendar").expect("calendar reads");
+    assert_eq!(calendar.id, "calendar");
+    let on = google_registry(true);
+    let (_, gmail) = server::sync_target(&on, "google-gmail").expect("mail reads with 0.3");
+    assert_eq!(gmail.id, "gmail");
+}
+
+/// 0.3 AC-3: Review on Mail refuses before the 0.3 preview, as there is no pull to run;
+/// Calendar's Review still runs, and Mail's does with 0.3 on.
+#[test]
+fn review_refuses_mail_before_0_3() {
+    let off = google_registry(false);
+    assert_eq!(
+        server::review_target(&off, "google", "gmail").map(|_| ()),
+        Err("gmail is not read in this version".to_owned())
+    );
+    assert!(server::review_target(&off, "google", "calendar").is_ok());
+    assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }

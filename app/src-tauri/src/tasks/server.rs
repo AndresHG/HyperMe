@@ -218,6 +218,50 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
     pulled
 }
 
+/// The connector and server Review checks, from the registry this version reads. Mail before
+/// the 0.3 preview has no pull, so there is nothing to check.
+pub(super) fn review_target<'a>(
+    registry: &'a hyperme_core::registry::Registry,
+    connector: &str,
+    server_id: &str,
+) -> Result<
+    (
+        &'a hyperme_core::registry::Connector,
+        &'a hyperme_core::registry::Server,
+    ),
+    String,
+> {
+    let connector = registry
+        .get(connector)
+        .ok_or_else(|| format!("no connector {connector}"))?;
+    let server = connector
+        .server(server_id)
+        .ok_or_else(|| format!("no server {server_id}"))?;
+    if !connector.pulls.iter().any(|p| p.server == server.id) {
+        return Err(format!("{server_id} is not read in this version"));
+    }
+    Ok((connector, server))
+}
+
+/// The connector and server sync job `id` (`<connector>-<server>`) reads, from the registry
+/// this version reads; none when the connector went away, or when the job was stored while its
+/// pull was on (mail before the 0.3 preview).
+pub(super) fn sync_target<'a>(
+    registry: &'a hyperme_core::registry::Registry,
+    id: &str,
+) -> Option<(
+    &'a hyperme_core::registry::Connector,
+    &'a hyperme_core::registry::Server,
+)> {
+    registry.connectors().iter().find_map(|c| {
+        c.servers
+            .iter()
+            .find(|s| format!("{}-{}", c.id, s.id) == id)
+            .filter(|s| c.pulls.iter().any(|p| p.server == s.id))
+            .map(|s| (c, s))
+    })
+}
+
 /// Runs one account's server pulls now with `approver` answering what the server asks: the
 /// setup sheet's check, and Review or Ask again on the account page (specs/166, R-8, R-14,
 /// A-3). It runs whatever the server's state, and records how it ended; returns the check line.
@@ -239,12 +283,7 @@ pub async fn review(
         .iter()
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("no account {account}"))?;
-    let connector = registry
-        .get(&entry.connector)
-        .ok_or_else(|| format!("no connector {}", entry.connector))?;
-    let server = connector
-        .server(server_id)
-        .ok_or_else(|| format!("no server {server_id}"))?;
+    let (connector, server) = review_target(&registry, &entry.connector, server_id)?;
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
@@ -347,13 +386,8 @@ impl Syncer for McpSyncer {
 
         let config = config(&self.app)?;
         let registry = registry(&self.app, &config)?;
-        let Some((connector, server)) = registry.connectors().iter().find_map(|c| {
-            c.servers
-                .iter()
-                .find(|s| format!("{}-{}", c.id, s.id) == id)
-                .map(|s| (c, s))
-        }) else {
-            return Ok(()); // The connector went away; the next rebuild drops the job.
+        let Some((connector, server)) = sync_target(&registry, id) else {
+            return Ok(()); // Nothing to read now; the next rebuild drops the job.
         };
         let today = local_day(now);
         let mut failures = Vec::new();
