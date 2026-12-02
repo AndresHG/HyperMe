@@ -127,7 +127,8 @@ question (2 December 2026).
   remember that place and its edge (bottom, top, left or right) for that screen arrangement and use
   it after a restart. In a corner it snaps to the nearer of the two edges (bottom on a tie with a
   side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
-  bottom centre.
+  bottom centre. Distances to the bubble in this spec are to its 22 pt panel cell, which holds the
+  14 pt bead.
 - R-10. The pill, every card and the sheet shall grow from the bubble, away from the edge it is on:
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
   edge; centred on the bubble along that edge and slid along it only as far as needed to stay 12 pt
@@ -365,8 +366,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
-  by 520. With the bubble at the bottom centre, a saved 1400 by 850 opens at the largest fitting
-  size on the smaller area and at 1400 by 850 on the larger, and stays saved as 1400 by 850. After
+  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 859 (all the
+  room above the bubble) on the smaller area and at 1600 by 900 on the larger, and stays saved as
+  1600 by 900. After
   the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with
   the grip in the new corner. A drag of the bubble with the sheet open closes the sheet.
   (R-26, R-38 to R-41)

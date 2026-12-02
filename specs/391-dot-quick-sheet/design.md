@@ -124,7 +124,8 @@ How it is built (slice 1 spike, then the resize slice):
   the loop consumed the mouse-up the page would otherwise get.
 - **Bubble drag.** On a bubble mouse-down Rust keeps the event; a mouse-up within 4 pt is a click
   (sent to the page), and the first mouse-dragged past 4 pt calls `performWindowDragWithEvent`
-  with that event, so the window server moves the panel.
+  with the kept mouse-down, as AppKit documents, so the window server moves the panel (the spike
+  checks that a late call with that event still drags).
 - **Focus.** A non-activating panel gets these events without being key, so the app in front
   keeps focus; the loop never calls anything that makes the panel key (R-42).
 - **Cursor.** Cursor rects apply only in the key window. A tracking area with
