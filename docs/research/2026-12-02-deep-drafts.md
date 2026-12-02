@@ -389,19 +389,19 @@ it is on the list; everything else is refused. The list is built from:
 
 1. **A built-in table** for well-known servers and the claude.ai connectors (Gmail, Google Calendar,
    GitHub, Linear, common log and database servers): each tool by exact name, read or write.
-2. **The user's own marks** in Settings ("Treat as read-only", point 5).
+2. **The user's own marks** in Settings ("Treat as read-only", point 6).
 3. **The server's marks only as a pre-filter.** A tool marked destructive or not read-only is a
    write and can never be put on the list, by the table or by the user. A tool marked read-only is
    only *suggested* in Settings; the mark alone never lets it run.
-**Names, only to refuse.** A tool with no table row whose name holds a write verb
+4. **Names, only to refuse.** A tool with no table row whose name holds a write verb
    (send, reply, forward, create, update, delete, trash, archive, label, move, post, comment, write,
    edit, set, add, remove, assign, close, merge, publish, upload, share, execute) is a write. A name
    never makes a tool a read on its own.
-**Web: search and fetch yes, browsing no** (owner, 2 December 2026). Built-in web search and
-fetch are allowed; MCP fetch and web-search tools may go on the list by the table or the user;
-browser-automation tools (click, type, fill, submit) are writes. Every search query and fetched
-address is shown on the running card as it happens and listed under Sources.
-**Everything else is unknown**, and unknown is refused. Settings → Projects lists unknown tools
+5. **Web: search and fetch yes, browsing no** (owner, 2 December 2026). Built-in web search and
+   fetch are allowed; MCP fetch and web-search tools may go on the list by the table or the user;
+   browser-automation tools (click, type, fill, submit) are writes. Every search query and fetched
+   address is shown on the running card as it happens and listed under Sources.
+6. **Everything else is unknown**, and unknown is refused. Settings → Projects lists unknown tools
    with "Treat as read-only", for the user to decide after a run, never during it.
 
 A database "query" tool can still write if its server allows it; Settings recommends a read-only
@@ -685,7 +685,7 @@ to this session the same day.
 | --- | --- | --- |
 | DD-1, when | (a) 0.4, with a one-day trial at the end of 0.3 | Section 9 as recommended |
 | DD-2, sending one thread to the agent | (a) Yes, each time, after a start card | Privacy wording, section 4 |
-| DD-3, what the agent may use | None of the three as written (closest to (c), plus read-only). The owner: Claude Code "already has access to my email, to my whole setup … they can connect to [a log service], they can connect to email, they can do anything. But I think like sending the relevant [context] is also good anyway." Chosen: **everything, read-only** — every tool and folder the agent's own setup already has, to look things up; it never sends mail, posts or changes data; HyperMe still sends the relevant thread; the draft lands on HyperMe's card and reaches Gmail only after Enter | Sections 2, 3, 4 and 8 rewritten: the user's own MCP servers start, a read-only classifier refuses writes, refusals are shown, web fetch and shell stay out |
+| DD-3, what the agent may use | None of the three as written (closest to (c), plus read-only). The owner: Claude Code "already has access to my email, to my whole setup … they can connect to [a log service], they can connect to email, they can do anything. But I think like sending the relevant [context] is also good anyway." Chosen: **everything, read-only** — every tool and folder the agent's own setup already has, to look things up; it never sends mail, posts or changes data; HyperMe still sends the relevant thread; the draft lands on HyperMe's card and reaches Gmail only after Enter | Sections 2, 3, 4 and 8 rewritten: the user's own MCP servers start, a read-only classifier refuses writes, refusals are shown, web search and fetch allowed and shown on the run card; shell stays out |
 | DD-4, how the user picks | (a) Settings default per task with the model per task, a second key on the card, and cue words | Section 1 as recommended |
 | DD-5, keeping a thread | (a) Kept by default, said on every start card | Section 5 |
 | DD-6, which account pays | (a) Whatever the agent is signed in with, cost shown on every run; the `--bare` risk stays noted | Sections 6 and 7 |
