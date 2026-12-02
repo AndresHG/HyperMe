@@ -416,8 +416,9 @@ click, right-click, a shortcut, the ring, a bubble you drag anywhere, a sheet wi
 grip, and Open in Chat on every answer card. It follows the owner's reference of 2 December 2026
 (an idea of how to interact, not a look). The owner answered its questions QS-1 to QS-10 the same
 day; dragging the bubble anywhere changes U-8's "bottom centre" (below). Later that day he chose a
-native Swift bubble on the Mac (spec 391, D-8); its look is open (QS-11) and may change U-13 on the
-Mac ([ux/native-bubble-looks.svg](ux/native-bubble-looks.svg)). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
+native Swift bubble on the Mac (spec 391, D-8): the logo pill (QS-11), which stays on screen while
+the pill and its cards open beside it (QS-12) ([ux/native-bubble-looks.svg](ux/native-bubble-looks.svg),
+[ux/native-bubble-and-pill.svg](ux/native-bubble-and-pill.svg)). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
 [ux/answer-to-thread.svg](ux/answer-to-thread.svg). The table below is the Phase 3 plan it starts
 from.
 
@@ -662,7 +663,7 @@ Design details, answered by the owner on 26 November 2026 ("I like B, for the pi
 
 | # | Question | Decided |
 | --- | --- | --- |
-| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner). On the Mac the bubble becomes a native Swift piece, bigger, maybe with the HyperMe logo (owner, 2 December 2026, spec 391 D-8); its look is open (spec 391 QS-11), and U-13 stands until he answers |
+| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner). On the Mac, with the 0.2 preview, the bubble becomes a native Swift piece: the HyperMe logo pill, 36 by 22 pt, still at rest, with the violet halo as a ring round it; it stays on screen while you dictate (owner, 2 December 2026, spec 391 D-8, D-9) |
 | U-14 | The motion while you talk | 1, level bars in the style of Wispr Flow (owner). Our own drawing, not its code or assets |
 | U-15 | The pill while working | The bars settle into a line and a light runs along it (owner) |
 | U-16 | Pill and card colour; language on the pill | Always dark (owner). No language label: the owner found it unneeded, so the pill just says "Pasted" |

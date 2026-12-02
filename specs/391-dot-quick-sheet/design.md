@@ -276,7 +276,8 @@ From docs read on 2 December 2026 and this repository's measurements:
 The first recommendation was A, with B as the fallback. The owner chose B in Swift: "Whenever it's
 built on Swift, it's super nice", most users and he himself will be on macOS for a while, and the
 bubble is "just a visual component", with everything else staying in Rust and Tauri (D-8). B's main
-risk, the hand-off flicker between two windows, is handled by R-48 and AC-22; its cost on Linux
+risk, the hand-off flicker between two windows, went away with his answer to QS-12: the bubble
+stays and the pill opens beside it (R-48), so nothing hands over; its cost on Linux
 and Windows is answered by R-49 (they keep today's fixed bead).
 
 ## The native bubble on the Mac (D-8)
@@ -286,10 +287,10 @@ and Windows is answered by R-49 (they keep today's fixed bead).
 | In Swift (the bubble only) | In Rust and the web page (unchanged) |
 | --- | --- |
 | The bubble's `NSPanel`: non-activating, never key or main, status level, on every space and over full-screen apps, not resizable (PR 405 found macOS tiles a resizable panel when dragged to an edge) | Every decision: what a click does, the 400 ms hover timer, the label's words, the ring's state, when to hide for the pill (PR 405's decision module, `app/src-tauri/src/bubble.rs`) |
-| Drawing the bubble and its effects with Core Animation layers (hover, the halo's breaths, appearing, the hand-off fade) | Geometry: snapping, the saved place per screen arrangement, growth of pill, cards and sheet (`hyperme_core::geometry`, PR 397) |
+| Drawing the bubble and its effects with Core Animation layers (hover, the halo's breaths, appearing, listening and working) | Geometry: snapping, the saved place per screen arrangement, growth of pill, cards and sheet (`hyperme_core::geometry`, PR 397) |
 | The drag: from its own mouse-down, past 4 pt, a tracking loop (`nextEvent(matching:)` until mouse-up, `setFrameOrigin` per event), which gives one definite drag start and drag end; under 4 pt it is a click. If slice 1 measures lag over R-33, the fallback is the window-server drag (`performDrag(with:)`) with its end found from `windowDidMove` plus a left-mouse-up monitor and `pressedMouseButtons` | The pill, cards and the sheet: the existing web page in the pill's panel, the sheet built from Home's pieces (D-7), its grip and resize loop (PR 405's pieces) |
 | The hover label, drawn beside the bubble on the side away from its edge, with the text Rust sends | The right-click menu: Rust shows the tray's own menu at the point the bubble reports (PR 405's menu code, re-anchored) |
-| Reporting screens changing (`NSApplication.didChangeScreenParametersNotification`) | Dictation, the hotkey and recording: untouched; the pill's first-frame message is widened (QS-12 below) |
+| Reporting screens changing (`NSApplication.didChangeScreenParametersNotification`) | Dictation, the hotkey and recording: untouched; the pill's frame now comes from the beside rule (QS-12 below) |
 
 Core Animation over SwiftUI: a few layers draw the looks in the mockups, their animations are
 committed to the system's render server rather than run by the app's own timers (Apple's Core
@@ -351,15 +352,14 @@ Commands in (Rust to Swift, always on the main thread):
 | `hm_bubble_set_label(ptr, len)` | Shows the hover label with that text; a null pointer hides it |
 | `hm_bubble_set_ring(on, breathe)` | The still ring, with or without its three breaths first |
 | `hm_bubble_set_sheet_open(bool)` | The bubble's look while the sheet is open |
-| `hm_bubble_set_hidden_for_pill(bool)` | The hand-off fade (R-48) |
+| `hm_bubble_set_activity(u8)` | Idle, listening or working (R-51) |
 
 Events out (Swift to Rust, through the callback): `entered`, `left`, `click`, `right_click(x, y)`,
 `drag_started`, `drag_ended(x, y, w, h, screen)`, `screens_changed`. Coordinates are in AppKit
 screen points; Rust converts them where `geometry` needs top-left ones.
 
 Rust's wrappers for these functions take a `MainThreadMarker`, so a call from another thread does
-not compile. `set_label` copies the bytes before it returns. The bubble is visible only while
-`show` is true and `hidden_for_pill` is false. The hover effect starts on a non-null
+not compile. `set_label` copies the bytes before it returns. The hover effect starts on a non-null
 `set_label`, never on `entered` alone, so it shares Rust's 400 ms timer. Commands that arrive
 during Swift's drag loop (Tauri's main-thread work can run inside it) are kept and applied when the
 drag ends.
@@ -381,37 +381,51 @@ Details slice 1 settles and records in its pull request:
   exit flap; the label grows away from the pointer.
 - A screen is named by its display id (`NSScreenNumber`), matched to Tauri's monitor; AppKit's
   bottom-left coordinates are flipped to the geometry's top-left with the primary screen's height.
-- During the hand-off fade the pill's panel is ordered above the bubble's panel.
+- The pill's panel and the bubble's panel never overlap (R-48); both sit at the same window level.
 
-### Dictation states (QS-12)
+### Dictation states (QS-12, decided: the bubble stays)
 
 | Option | For | Against |
 | --- | --- | --- |
-| **A. Hand over to today's pill** (recommended) | One shape on screen, as today; pill, words, waveform and cards stay as built; key-down to recording untouched; with look B the shapes match | Two windows must hand over without a gap: the bubble hides on the first frame of every pill state and card, and shows when the page has shrunk back (R-48) |
-| B. The native bubble shows recording and working itself, beside the pill | The bubble can glow with the voice | Two shapes on screen at once, against "one shape"; the voice level must cross to Swift many times a second |
+| A. Hand over to today's pill (recommended at first) | One shape on screen | Two windows must hand over without a gap |
+| **B. The bubble stays, the pill opens beside it** (chosen by the owner, 2 December 2026) | The bubble the owner likes never leaves; no hand-off to get right; the pill, its words and cards stay as built | Two shapes on screen while dictating, so they must sit well together (R-48) |
 | C. The pill in Swift too | One native renderer | Rewrites the pill and its cards; a second pill for Linux and Windows; stalls 0.2 |
 
-How A works: the hotkey path is unchanged; Rust shows the pill's panel at the bubble's place as
-today. Whenever the panel shows a pill state or a card, never the sheet (a dictation's pill, its
-done, error or retry state, or a card raised by `show_card` with no dictation, such as the morning
-card or a nudge), the page draws its
-first frame growing from a bubble-sized shape and calls `pill_drawn(kind)`. Today the page calls
-it only for `recording` (`Pill.svelte:39`), and the command only writes a timing mark
-(`runtime.rs:1407`, async, no `AppHandle`); it is extended to every pill and card kind (not
-`sheet`, which keeps the bubble showing, R-43) and gains the
-app handle to tell the runtime, still writing the mark while measuring. Rust then sends
-`hidden_for_pill(true)`, or after 300 ms without the message; the bubble fades out over about
-80 ms. When the pill and cards go, the page shrinks to the bubble's size and says so, Rust sends
-`hidden_for_pill(false)`, and then orders the pill's panel out. With the native bubble the pill's
-page no longer draws a bead at rest, so its panel is ordered out at rest. Today it stays ordered in
-with the bead while "Show while idle" is on (`runtime.rs:1351`), so whether the pill's first frame
-stays as fast from an ordered-out panel (WebKit may throttle it) is not known; AC-23 measures it
-with `scripts/measure-pill.sh`.
+The owner's words: "the floating bubble should stay and we add the pill or something similar with
+a good look por positioning in the side". How it works
+([mockup](../../docs/ux/native-bubble-and-pill.svg)):
+
+- **Where the pill and cards go.** A new growth in `hyperme_core::geometry`, `Growth::Alongside`,
+  next to the merged `InPlace` and `Beside`, built from the same pieces (`MARGIN`, `GAP`, `slide`,
+  the shrink-to-room rule). On the left and right edges it is the same as `Beside`: away from the
+  edge, centred on the bubble, slid to stay inside. On the bottom and top edges it goes to the side
+  of the bubble with more room along the edge (right on a tie), 8 pt from the cell, centred across
+  on the bubble and slid to stay 12 pt inside, so on the bottom edge the bottoms line up and a card
+  grows upward. A bubble in a corner has snapped to the bottom or top edge (R-9), so its pill goes
+  toward the screen. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
+- **The pill's page** slides the pill out from the bubble's side rather than growing it from the
+  bubble's place, and back in at the end. The pill's panel takes the pill's or card's frame from
+  `grow_from(place, area, size, Growth::Alongside)`, once, as today's cards do (`runtime.rs:919`).
+- **The bubble listens.** On the Recording status Rust sends `activity(listening)`: with look B the
+  two trails come out, the violet dot glows and a thin violet line runs round the capsule. On
+  Transcribing, `activity(working)`: the dot breathes slowly until the dictation ends. On Done,
+  Idle, a cancel or an error, `activity(idle)`. These are three states, not a voice level sent
+  many times a second; the pill shows the voice.
+- **Key-down to recording stays under 50 ms (R-52).** The recorder starts on the hotkey; the engine
+  then sends the Recording status, and `show_statuses` (`runtime.rs:708`) shows the pill and, with
+  this change, tells the bubble. Neither is on the recorder's path, and the pill's frame is computed
+  from the place Rust already holds, so nothing waits on Swift. AC-22 checks the order with fakes;
+  AC-23 measures key-down to recording and to the pill's first frame on the owner's Mac.
+- **The pill's panel at rest.** With the native bubble the pill's page draws no bead at rest, so its
+  panel is ordered out at rest. Today it stays ordered in with the bead while "Show while idle" is
+  on (`runtime.rs:1351`), so whether the pill's first frame stays as fast from an ordered-out panel
+  (WebKit may throttle it) is not known; AC-23 measures it with `scripts/measure-pill.sh`.
+- **No first-frame hand-off.** `pill_drawn` stays a timing mark only; nothing waits for it.
 
 ### Linux and Windows
 
-`hyperme-platform` gets a small `Bubble` trait (show, place, label, ring, sheet open, hidden for
-pill, plus an event channel) with two implementations: the native one behind
+`hyperme-platform` gets a small `Bubble` trait (show, place, label, ring, sheet open, activity,
+plus an event channel) with two implementations: the native one behind
 `cfg(target_os = "macos")`, and the web bead (today's bead in the pill's page) for other systems
 and for the Mac with the preview off. On Linux and Windows the web bead is fixed at the bottom
 centre and a click opens Home whatever the preview switch (R-49); on the Mac with the preview off
@@ -420,16 +434,16 @@ a compile check in the Linux CI job.
 
 ### The look (QS-11)
 
-Three looks are drawn in [native-bubble-looks.svg](../../docs/ux/native-bubble-looks.svg), at rest,
+**Decided by the owner, 2 December 2026: B, "the logo pill".** Three looks are drawn in [native-bubble-looks.svg](../../docs/ux/native-bubble-looks.svg), at rest,
 on hover, when something waits and when Fn is held (a fourth, D, is today's bead made bigger with
 no logo, not drawn), using the brand rules in `docs/brand/README.md`
 (white pill, violet dot `#8F74FF` on the dark tile `#26262B` to `#111113`, Hyper violet `#7C5CFF`)
-and `docs/DESIGN.md`'s rule that nothing moves at rest. Recommended: **B, the speed pill**, the logo
-itself on its dark tile at 36 by 22 pt. It turns the thing on screen all day into the brand, and
-because it is already the pill's shape, the hand-over of QS-12 A reads as the pill widening rather
-than one shape replacing another. Its hover effect is the logo's own: the pill moves forward and
+and `docs/DESIGN.md`'s rule that nothing moves at rest. B, the speed pill, is the logo itself on
+its dark tile at 36 by 22 pt. It turns the thing on screen all day into the brand, and it shares
+the recording pill's shape, so the two sit together as one family when the pill opens beside it. Its hover effect is the logo's own: the pill moves forward and
 its two trails appear. The halo of U-13 stays, as a ring around the capsule, with the violet dot
-glowing on each breath. The owner decides (QS-11); this changes U-13's 14 pt bead on the Mac only. The answer sets
+glowing on each breath. Listening and working are R-51. This changes U-13's 14 pt bead on the Mac
+only. The answer sets
 `geometry::CELL` (the look plus room for its ring; 22 pt today) in slice 9, and the figures in R-39
 and AC-18 are recomputed from it. Look B is wider than tall and stays horizontal on side edges.
 
@@ -486,7 +500,7 @@ These still hold and bind the native bubble and the sheet
    events ─► entered | left | click | right_click(x,y) | drag_started | drag_ended(frame,screen)
              | screens_changed            (callback: queue and return, no lock, no effect)
    commands ◄ show | place(x,y,glide) | label(text|none) | ring(on,breathe) | sheet_open
-             | hidden_for_pill
+             | activity(idle | listening | working)
 
  Rust (app/src-tauri)                                       Page (app/web/src/pill)
  ─────────────────────                                      ───────────────────────
@@ -494,8 +508,8 @@ These still hold and bind the native bubble and the sheet
    Bubble trait: native (macOS, preview on) | web bead (preview off, Linux, Windows)
    bubble decisions (PR 405's module): hover 400 ms → label; click → sheet; right-click → menu
    drag_ended → geometry::snap → save per screen arrangement → place(glide 180 ms)
-   pill shown at the bubble's place (unchanged path) ─────►  first frame → pill_drawn
-     pill_drawn ─► hidden_for_pill(true); pill gone ─► hidden_for_pill(false)
+   status Recording (after the recorder started) ─► pill beside the bubble (Growth::Alongside)
+     and activity(listening); Transcribing ─► working; Done | Idle | error ─► idle
    open_sheet(tab): the tab's data through Home's existing reads, with a limit ► event "sheet" (R-28)
      pill panel: size once (saved size, fitted, R-41) beside the bubble, show ► CSS spring
      grip press (local event monitor on the pill panel): tracking loop, setFrame per event;
@@ -508,6 +522,7 @@ These still hold and bind the native bubble and the sheet
  core (hyperme-core)
    sheet view: which tab opens, counts, empty lines (pure, tested); rows come from Home's reads
    geometry (PR 397): snap, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
+             + Growth::Alongside for the pill and cards beside the native bubble (slice 6b)
 ```
 
 - **Pure first.** The opening tab, counts, snapping and "grow from the bubble" are pure functions in
@@ -564,7 +579,7 @@ by the window server. With the preview off, the 0.1 bead as before.
 | Xcode 27 keeps the `@_cdecl` symbols internal and `llvm-tools` is missing | `build.rs` fails with a message naming `rustup component add llvm-tools`, instead of `swift-rs`'s warning and a link error later |
 | The Swift build path proves unworkable in slice 1 | The same bubble and interface in Rust with `objc2-app-kit`; the question goes back to the owner |
 | The native bubble misses R-34 or R-35 | It does not merge; the numbers go to the owner (R-50) |
-| The pill's first frame never arrives (page busy) | The bubble hides after 300 ms anyway, so the two never stay on screen together |
+| There is not enough room beside the bubble for a card (a small screen, the bubble near a side) | The card shrinks to the room on that side, as the sheet does; it never covers the bubble |
 
 ## Test plan
 
@@ -577,6 +592,6 @@ by the window server. With the preview off, the 0.1 bead as before.
   run by `swift test` in the macOS job (AC-20); the `Bubble` trait's web bead (AC-22).
 - `app/ui-tests`: the sheet's tabs, bubble states and the answer card (AC-15).
 - `app/src-tauri`, with a fake bubble: events to actions and commands, the callback's no-lock rule
-  (AC-21), the hand-off order and the hotkey timing (AC-22).
+  (AC-21), the pill beside the bubble, the activity states and the key-down order (AC-22).
 - Live on the owner's Mac (AC-3, AC-16, AC-23), test copies stopped by pid; AC-23 before the native
   bubble merges.
