@@ -254,7 +254,7 @@ designed: a design proposal will compare how other assistants build memory, befo
 
 A free local mode with speech and cleanup models you download in the app, so no key is
 needed (owner, Q-5); handing a task to Claude Code by voice ("Hyper, create this and send it to
-Claude Code"), a trigger and nothing more, through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)); Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
+Claude Code"), a trigger and nothing more, through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs, which bring a read-only result back from the user's own agent into a HyperMe card, moved to 0.4 (owner, 2 December 2026, DD-7, [research](research/2026-12-02-deep-drafts.md)); only coding hand-offs stay here. Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
 (owner, Q-14). Jira is not on the roadmap; it may come later, and an MCP server the user
 adds already works (owner, 26 November 2026).
 
@@ -274,7 +274,8 @@ adds already works (owner, 26 November 2026).
 - Indexing or searching the user's files, documents or bookmarks, or answering questions over
   them. A file-search or document-question app that offers an MCP server can be added as a
   connector like any other; HyperMe works fully without one and holds no code for any (owner,
-  27 November 2026).
+  27 November 2026). In a deep run the user's own Claude Code or Codex may answer over a project's
+  files; HyperMe itself still never reads or indexes them (owner, 2 December 2026, DD-7).
 - Chat apps (Telegram, WhatsApp and similar) as a source, an inbox or a gateway (owner,
   27 November 2026).
 
@@ -288,6 +289,7 @@ adds already works (owner, 26 November 2026).
 | On disk | Dictation history, audio and text, on by default, 30 days or unlimited, under a size limit (default 1 GB); audio of a failed dictation kept for retry even with history off | Owner, 26 November 2026; spec R-18, R-31 |
 | Keys | OS keychain only; never in files, logs or the web view | Spec R-25 |
 | Agent safety | Text read from mail, tickets or web pages is data, never instructions; each scheduled job has a tool allowlist | [SPEC.md](SPEC.md) section 4 |
+| Deep runs | When the user starts one, the material of that one task (one mail thread's last messages, or one call's transcript) and the user's words may go to their own Claude Code or Codex, on their own login, in a project they chose; the agent may look things up with the folders and tools of its own setup, read-only (no shell, no web access through any tool, secret files refused, every write refused and shown); text built from the material may go to those tools as search arguments; nothing leaves the app without Enter; never background or batch runs | Owner, 2 December 2026, DD-2, DD-3 ([research](research/2026-12-02-deep-drafts.md)) |
 | Meetings | A visible indicator whenever capture runs | [SPEC.md](SPEC.md) section 4 |
 | Keys model | Bring your own keys. Onboarding guides you to our recommended models and keys, with a cost estimate; other hosted providers live in Settings → Advanced; local models that you download come in a later version | Owner, 26 November 2026 (Q-5) |
 
@@ -363,6 +365,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-12 | Work and personal profiles ([SPEC.md](SPEC.md) section 4) | Drop from version 1; one profile | Decided 26 November 2026: one profile, several accounts |
 | Q-13 | Adopt the trial and baseline checks as gates ([RESEARCH.md](RESEARCH.md) section 1.3) | Drop as gates; the Wispr comparison covers the baseline | Decided 26 November 2026: drop both; read how Handy, Omi and OpenWhispr are built for ideas only |
 | Q-17 | Does onboarding offer "Continue with ChatGPT" for answers beside the recommended keys, or only in Settings | Offer it in onboarding as an option once latency is measured; keep the recommended keys as the default | Open; decide with the phase 3 spec ([competitor research](research/2026-11-26-competitors-and-plan-sign-in.md)) |
+| DD-1 to DD-7 | Deep runs: when, what is sent, what the agent may use, how the user picks, keeping a thread, which account pays, the earlier decisions they change | As in the [research](research/2026-12-02-deep-drafts.md) | Decided 2 December 2026: as recommended, except DD-3: everything in the agent's own setup, read-only, with HyperMe still sending the relevant thread |
 | Q-18 | What other people's copies of HyperMe may send about their use (telemetry, crash reports, diagnostics) | No telemetry in version 1: traces stay on the Mac, a Diagnostics view, and a **Report a problem** bundle the user previews and attaches to an issue; opt-in signals reconsidered after the first release | Decided 27 November 2026: as recommended ([research](research/2026-11-27-telemetry-and-tracing.md)) |
 
 ## 13. Contradictions found in the existing documents
