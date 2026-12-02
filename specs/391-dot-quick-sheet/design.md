@@ -149,7 +149,7 @@ How it is built (slice 1 spike, then the resize slice):
 
 ### The panel while the sheet is open
 
-The pill and cards take the bubble's place, as today. The sheet is different: the bubble stays
+With the 0.1 bead the pill and cards take the bubble's place, as today; beside the native bubble they open next to it (R-48). The sheet is different: the bubble stays
 visible so a click on it can close the sheet (R-4). With the native bubble (D-8) the bubble has its
 own panel, so the pill's panel while the sheet is open is the sheet alone, 8 pt beyond the bubble.
 The transparent strip beside the bubble that one shared panel needed (tauri#6164 has no
@@ -401,8 +401,9 @@ a good look por positioning in the side". How it works
   edge, centred on the bubble, slid to stay inside. On the bottom and top edges it goes to the side
   of the bubble with more room along the edge (right on a tie), 8 pt from the cell, centred across
   on the bubble and slid to stay 12 pt inside, so on the bottom edge the bottoms line up and a card
-  grows upward. A bubble in a corner has snapped to the bottom or top edge (R-9), so its pill goes
-  toward the screen. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
+  grows upward (on the top edge the tops line up). A bubble in a corner has snapped to the nearer
+  edge (R-9); either way its pill goes toward the screen: away from a side edge, or toward the
+  larger side along the bottom or top edge. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
 - **The pill's page** slides the pill out from the bubble's side rather than growing it from the
   bubble's place, and back in at the end. The pill's panel takes the pill's or card's frame from
   `grow_from(place, area, size, Growth::Alongside)`, once, as today's cards do (`runtime.rs:919`).
@@ -444,8 +445,9 @@ the recording pill's shape, so the two sit together as one family when the pill 
 its two trails appear. The halo of U-13 stays, as a ring around the capsule, with the violet dot
 glowing on each breath. Listening and working are R-51. This changes U-13's 14 pt bead on the Mac
 only. The answer sets
-`geometry::CELL` (the look plus room for its ring; 22 pt today) in slice 9, and the figures in R-39
-and AC-18 are recomputed from it. Look B is wider than tall and stays horizontal on side edges.
+`geometry::CELL` in slice 9: a width and a height (36 by 22 pt plus room for the ring and for the
+listening trails, which reach past the capsule; 22 pt square today), and the figures in R-39,
+AC-18 and AC-4's beside frames are recomputed from it. Look B is wider than tall and stays horizontal on side edges.
 
 ### What happens to PR 405
 

@@ -6,7 +6,7 @@ app's own pieces (D-7, R-44; [research](../../docs/research/2026-12-02-bubble-an
 Later still that day he chose that on the Mac the bubble is a native Swift piece, and everything
 else stays in Rust and the current interface (D-8, replacing QS-8's outcome and D-2). This
 amendment records that choice; he answered its two new questions the same day: the logo pill for
-the look (QS-11) and a bubble that stays while the pill opens beside it (QS-12). R-45 to R-52, AC-20 to AC-23 and the rewritten slices follow from his
+the look (QS-11) and a bubble that stays while the pill opens beside it (QS-12). R-45 to R-53, AC-20 to AC-23 and the rewritten slices follow from his
 decision but have not been read by him yet.
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
@@ -93,7 +93,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
   the Mac with the preview on it is the **native bubble** (R-45); with the preview off, and on Linux
   and Windows, it is today's 14 pt glass bead drawn by the pill's page (U-13 option B).
 - **Native bubble:** the bubble drawn by a small Swift component in its own panel, inside
-  HyperMe's own process (R-45 to R-52, D-8).
+  HyperMe's own process (R-45 to R-53, D-8).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
   slow breaths when something new arrives (U-13).
@@ -217,7 +217,7 @@ proposal yet). 0.3 adds mail drafts.
   front releases them; the sheet then answers clicks and says "Click to choose".
 - R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, holding the
   dictation hotkey while the ask box does not have the cursor (the pill takes its place), popping
-  out, the start of a drag of the bubble, or 2 minutes with neither a key, a resize nor the pointer
+  out, the start of a drag of the bubble, a command card from the ask box (R-53), or 2 minutes with neither a key, a resize nor the pointer
   over it. It shrinks back into the bubble.
 - R-27. **Open in HyperMe ⌘↑** shall open the Home window on the matching place: Today → the Home
   page, Waiting → the Home page, Chat → the thread shown, Dictations → History (Home's targets,
@@ -271,7 +271,7 @@ proposal yet). 0.3 adds mail drafts.
   this replaces the strip that one shared panel needed).
 
 *Note:* R-38 to R-43 sit here by topic, and AC-17 and AC-18 were added after AC-11 and AC-16;
-numbers are kept stable rather than in order. R-45 to R-52 and AC-20 to AC-23 came with D-8 and
+numbers are kept stable rather than in order. R-45 to R-53 and AC-20 to AC-23 came with D-8 and
 its answers.
 
 ### The native bubble on the Mac *(D-8)*
@@ -305,7 +305,8 @@ its answers.
   from its cell, never over it: on a side edge, away from the edge; on the bottom or top edge, to
   the side of the bubble with more room along that edge (to the right on a tie), so in a corner it
   goes toward the screen. Across, it is centred on the bubble and slid only as far as needed to stay
-  12 pt inside the usable area, so on the bottom edge the bottoms line up and a taller card grows
+  12 pt inside the usable area, so on the top edge the tops line up, and on the bottom edge the
+  bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
@@ -348,8 +349,13 @@ its answers.
   failed twice (spec 92, R-36), and the "Needs your OK" alert of a connector, at most once a day per
   account (spec 166, R-8). Every other new thing only rings the bubble (R-12) and waits in the
   sheet and Home, as spec 92 R-22 already asks ("no card or sound").
-- R-31. A card that rose on its own and was not answered shall shrink back into the bubble as its
-  ring, and its item stays in the sheet (UX.md, "Alerts").
+- R-31. A card that rose on its own and was not answered shall shrink back into the bubble (beside
+  the native bubble, slide back into its side) as its ring, and its item stays in the sheet (UX.md,
+  "Alerts").
+- R-53. While the sheet is open, a card that would rise on its own (R-30) shall not show: it rings
+  the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
+  (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the
+  sheet and opens beside the bubble, as R-48 places it.
 
 ### Budgets
 
@@ -435,7 +441,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;
   a task arriving and a dictionary suggestion only set the ring; an unanswered morning card or nudge leaves the ring and its
-  item in the sheet. (R-30, R-31)
+  item in the sheet; with the sheet open, a morning card only rings and rises after the sheet closes,
+  a nudge whose time has passed does not rise, and a command card from the ask box closes the sheet
+  and opens beside the bubble. (R-26, R-30, R-31, R-53)
 - AC-15 *(page)*: Screenshots of each tab with content and empty, the 0.1 bead with the preview
   off, the sheet opening downward from a top-edge bubble, and the answer card (the native bubble's
   images are AC-20's);
