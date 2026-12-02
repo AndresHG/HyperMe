@@ -11,6 +11,10 @@
 //! disconnects. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
 //! never a token, an event, a mail, an address or any other content.
 //!
+//! `SCHEMAS=1` also prints the input and output schemas of `list_events`, `search_threads`,
+//! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and disconnects,
+//! reading no mail and no event (specs/381-mail-triage, slice 1).
+//!
 //! Approvals (specs/166-gmail-approvals, slice 1, AC-15), with `KEEP=1` between runs:
 //!
 //! - `APPROVE=ask` runs the mail pull's list call on Gmail's `/mcp/v1` (or `URL=...`) and, when
@@ -430,8 +434,13 @@ async fn main() {
                             })
                             .unwrap_or_default();
                         if std::env::var("SCHEMAS").is_ok_and(|v| v == "1")
-                            && ["list_events", "search_threads", "get_thread"]
-                                .contains(&tool.name.as_ref())
+                            && [
+                                "list_events",
+                                "search_threads",
+                                "get_thread",
+                                "create_draft",
+                            ]
+                            .contains(&tool.name.as_ref())
                         {
                             println!(
                                 "    input schema: {}",
@@ -477,6 +486,19 @@ async fn main() {
                 ),
             }
         }
+    }
+
+    // LIST_ONLY=1 stops after the tool lists: no pull, no mail or event read (spec 381, slice 1).
+    if std::env::var("LIST_ONLY").is_ok_and(|v| v == "1") {
+        if keep {
+            println!("\nsign-in kept for the next run (KEEP=1)");
+        } else {
+            match setup::disconnect(&oauth, &*store, &MemoryMail::default(), ACCOUNT).await {
+                Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
+                Err(e) => println!("\ndisconnect: {e}"),
+            }
+        }
+        return;
     }
 
     // The preset's pulls, on /mcp/v1self, shapes and counts only.
