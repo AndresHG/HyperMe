@@ -2,6 +2,10 @@
 //! R-39, R-41). Pure geometry in logical points, origin top-left and y growing down, as Tauri
 //! reports monitors. No window, no platform code: the app asks these functions for frames and
 //! applies them.
+//!
+//! For slice 3b, which saves the size: save it only after a real drag of the grip (`is_drag`),
+//! so a click on the grip, on a screen where `fitted` shrank the sheet, never overwrites the
+//! remembered size (R-41).
 
 /// The bubble's panel cell, which holds the 14 pt bead; distances in spec 391 are to this cell.
 pub const CELL: f64 = 22.0;
@@ -240,13 +244,25 @@ fn place_on(area: Rect, edge: Edge, c: Point) -> Place {
 
 /// Puts a remembered place back on screen (R-9): on its own screen if that usable area is still
 /// there, else at the bottom centre of `screens[main]` (or the first screen if `main` is out of
-/// range). `None` when `screens` is empty.
-pub fn restore(saved: Place, saved_area: Rect, screens: &[Rect], main: usize) -> Option<Place> {
-    if screens.contains(&saved_area) {
-        return Some(saved);
+/// range). Returns the index of the screen with the place, as `snap` does, so the place is always
+/// used with its own area. `None` when `screens` is empty.
+pub fn restore(
+    saved: Place,
+    saved_area: Rect,
+    screens: &[Rect],
+    main: usize,
+) -> Option<(usize, Place)> {
+    if let Some(i) = screens.iter().position(|a| *a == saved_area) {
+        return Some((i, saved));
     }
-    let area = screens.get(main).or_else(|| screens.first())?;
-    Some(Place::bottom_centre(*area))
+    let i = if main < screens.len() {
+        main
+    } else if screens.is_empty() {
+        return None;
+    } else {
+        0
+    };
+    Some((i, Place::bottom_centre(screens[i])))
 }
 
 /// Where a `len` long shape starts along an axis: centred on `centre`, slid only as far as needed
@@ -255,8 +271,51 @@ fn slide(centre: f64, len: f64, lo: f64, hi: f64) -> f64 {
     (centre - len / 2.0).min(hi - MARGIN - len).max(lo + MARGIN)
 }
 
-/// The frame of a `size` shape grown from the bubble at `place` in `area` (R-10).
+/// The largest shape that fits when grown from the bubble at `place` in `area`, 12 pt inside on
+/// every side (R-10, R-39). Never negative.
+fn room(place: Place, area: Rect, growth: Growth) -> Size {
+    let cell = place.cell();
+    // Where the shape's edge facing the bubble sits across the edge.
+    let near = match (growth, place.edge) {
+        (Growth::Beside, _) => near_side(place),
+        (Growth::InPlace, Edge::Bottom) => cell.bottom(),
+        (Growth::InPlace, Edge::Top) => cell.y,
+        (Growth::InPlace, Edge::Left) => cell.x,
+        (Growth::InPlace, Edge::Right) => cell.right(),
+    };
+    let room = match place.edge {
+        Edge::Bottom => Size {
+            width: area.width - 2.0 * MARGIN,
+            height: near - (area.y + MARGIN),
+        },
+        Edge::Top => Size {
+            width: area.width - 2.0 * MARGIN,
+            height: (area.bottom() - MARGIN) - near,
+        },
+        Edge::Left => Size {
+            width: (area.right() - MARGIN) - near,
+            height: area.height - 2.0 * MARGIN,
+        },
+        Edge::Right => Size {
+            width: near - (area.x + MARGIN),
+            height: area.height - 2.0 * MARGIN,
+        },
+    };
+    Size {
+        width: room.width.max(0.0),
+        height: room.height.max(0.0),
+    }
+}
+
+/// The frame of a `size` shape grown from the bubble at `place` in `area` (R-10). A shape larger
+/// than the room there is shrinks to fit it, so it never leaves the usable area or covers the
+/// bubble (for the sheet).
 pub fn grow_from(place: Place, area: Rect, size: Size, growth: Growth) -> Rect {
+    let max = room(place, area, growth);
+    let size = Size {
+        width: size.width.min(max.width),
+        height: size.height.min(max.height),
+    };
     let cell = place.cell();
     let cc = cell.centre();
     let gap = match growth {
@@ -291,17 +350,23 @@ pub fn grow_from(place: Place, area: Rect, size: Size, growth: Growth) -> Rect {
 
 /// The corner of the sheet the grip goes in for a bubble at `place` (R-38): on the far side, and
 /// of its two corners the one toward the larger part of the screen.
+///
+/// "At the centre" allows a small tolerance, so rounding on fractional areas never moves the grip
+/// of a bubble at the bottom centre.
 pub fn grip_corner(place: Place, area: Rect) -> Corner {
+    const EPS: f64 = 1e-6;
     let cc = place.cell().centre();
     let ac = area.centre();
+    let right_half = cc.x >= ac.x - EPS;
+    let lower_half = cc.y >= ac.y - EPS;
     match place.edge {
-        Edge::Bottom if cc.x >= ac.x => Corner::TopLeft,
+        Edge::Bottom if right_half => Corner::TopLeft,
         Edge::Bottom => Corner::TopRight,
-        Edge::Top if cc.x >= ac.x => Corner::BottomLeft,
+        Edge::Top if right_half => Corner::BottomLeft,
         Edge::Top => Corner::BottomRight,
-        Edge::Left if cc.y >= ac.y => Corner::TopRight,
+        Edge::Left if lower_half => Corner::TopRight,
         Edge::Left => Corner::BottomRight,
-        Edge::Right if cc.y >= ac.y => Corner::TopLeft,
+        Edge::Right if lower_half => Corner::TopLeft,
         Edge::Right => Corner::BottomLeft,
     }
 }
@@ -320,29 +385,7 @@ fn near_side(place: Place) -> f64 {
 /// The smallest and largest sheet beside a bubble at `place` (R-39). Where even the smallest does
 /// not fit, the minimum gives way to the room there is.
 pub fn limits(place: Place, area: Rect) -> Limits {
-    let near = near_side(place);
-    let max = match place.edge {
-        Edge::Bottom => Size {
-            width: area.width - 2.0 * MARGIN,
-            height: near - (area.y + MARGIN),
-        },
-        Edge::Top => Size {
-            width: area.width - 2.0 * MARGIN,
-            height: (area.bottom() - MARGIN) - near,
-        },
-        Edge::Left => Size {
-            width: (area.right() - MARGIN) - near,
-            height: area.height - 2.0 * MARGIN,
-        },
-        Edge::Right => Size {
-            width: near - (area.x + MARGIN),
-            height: area.height - 2.0 * MARGIN,
-        },
-    };
-    let max = Size {
-        width: max.width.max(0.0),
-        height: max.height.max(0.0),
-    };
+    let max = room(place, area, Growth::Beside);
     let min = Size {
         width: SHEET_MIN.width.min(max.width),
         height: SHEET_MIN.height.min(max.height),
@@ -350,15 +393,24 @@ pub fn limits(place: Place, area: Rect) -> Limits {
     Limits { min, max }
 }
 
+/// `s` within `lim`; a side that is not a number (a NaN pointer, say) takes the minimum.
 fn clamp_size(s: Size, lim: Limits) -> Size {
+    let side = |v: f64, lo: f64, hi: f64| if v.is_nan() { lo } else { v.clamp(lo, hi) };
     Size {
-        width: s.width.clamp(lim.min.width, lim.max.width),
-        height: s.height.clamp(lim.min.height, lim.max.height),
+        width: side(s.width, lim.min.width, lim.max.width),
+        height: side(s.height, lim.min.height, lim.max.height),
     }
 }
 
-/// The remembered size fitted into the room beside the bubble, without changing it (R-41).
+/// The remembered size fitted into the room beside the bubble, without changing it (R-41). A
+/// remembered size that is not a finite number (a damaged settings file) counts as the default;
+/// a negative or too-small one gives the minimum.
 pub fn fitted(saved: Size, place: Place, area: Rect) -> Size {
+    let saved = if saved.width.is_finite() && saved.height.is_finite() {
+        saved
+    } else {
+        SHEET_DEFAULT
+    };
     clamp_size(saved, limits(place, area))
 }
 
@@ -434,6 +486,15 @@ mod tests {
         height: 1050.0,
     };
     const AREAS: [Rect; 2] = [LAPTOP, DESK];
+    /// A screen left of and above the main one, so its origin is negative.
+    const UPPER_LEFT: Rect = Rect {
+        x: -1920.0,
+        y: -300.0,
+        width: 1920.0,
+        height: 1055.0,
+    };
+    /// AC-4's loops also run on a negative origin.
+    const AC4_AREAS: [Rect; 3] = [LAPTOP, DESK, UPPER_LEFT];
 
     const PILL: Size = Size {
         width: 120.0,
@@ -524,7 +585,7 @@ mod tests {
     /// AC-4: let go near the middle of each edge, the bubble snaps to that edge, 12 pt in.
     #[test]
     fn the_bubble_snaps_to_the_nearest_edge() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             let c = area.centre();
             let cases = [
                 (pt(c.x + 40.0, area.bottom() - 60.0), Edge::Bottom),
@@ -549,7 +610,7 @@ mod tests {
     /// AC-4: in a corner the nearer edge wins; on a tie with a side, bottom or top wins (R-9).
     #[test]
     fn corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
             let cases = [
                 // Exact ties with a side.
@@ -578,7 +639,7 @@ mod tests {
     /// goes to the bottom, where it started).
     #[test]
     fn the_centre_snaps_to_the_bottom() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             let place = snap_on(area, area.centre());
             assert_eq!(place, Place::bottom_centre(area));
         }
@@ -625,10 +686,15 @@ mod tests {
     #[test]
     fn a_saved_place_for_a_missing_screen_falls_back_to_the_bottom_centre() {
         let saved = snap_on(DESK, pt(DESK.right() - 5.0, 300.0));
-        assert_eq!(restore(saved, DESK, &AREAS, 0), Some(saved));
+        assert_eq!(restore(saved, DESK, &AREAS, 0), Some((1, saved)));
         assert_eq!(
             restore(saved, DESK, &[LAPTOP], 0),
-            Some(Place::bottom_centre(LAPTOP))
+            Some((0, Place::bottom_centre(LAPTOP)))
+        );
+        // A main index out of range falls back to the first screen.
+        assert_eq!(
+            restore(saved, DESK, &[LAPTOP], 3),
+            Some((0, Place::bottom_centre(LAPTOP)))
         );
         // The same screen at another size is another arrangement.
         let resized = Rect {
@@ -637,7 +703,7 @@ mod tests {
         };
         assert_eq!(
             restore(saved, DESK, &[LAPTOP, resized], 0),
-            Some(Place::bottom_centre(LAPTOP))
+            Some((0, Place::bottom_centre(LAPTOP)))
         );
         assert_eq!(restore(saved, DESK, &[], 0), None);
     }
@@ -648,7 +714,7 @@ mod tests {
     /// centred on it and slid only to stay 12 pt inside the usable area.
     #[test]
     fn the_pill_and_cards_grow_away_from_the_edge_and_stay_inside() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             for place in places(area) {
                 let cell = place.cell();
                 let cc = cell.centre();
@@ -685,7 +751,7 @@ mod tests {
     /// the usable area.
     #[test]
     fn the_sheet_opens_eight_points_from_the_bubble() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             for place in places(area) {
                 let cell = place.cell();
                 let s = sheet(place, area, SHEET_DEFAULT).frame;
@@ -727,22 +793,28 @@ mod tests {
         for area in AREAS {
             let c = area.centre();
             let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
+            // Corner points tie with the side, so they snap to the bottom or top edge.
             let cases = [
-                (pt(c.x, b - 1.0), Corner::TopLeft),             // bottom centre
-                (pt(r - 1.0, b - 3.0), Corner::TopLeft),         // bottom-right corner
-                (pt(l + 1.0, b - 3.0), Corner::TopRight),        // bottom-left corner
-                (pt(c.x, t + 1.0), Corner::BottomLeft),          // top centre
-                (pt(r - 1.0, t + 3.0), Corner::BottomLeft),      // top-right corner
-                (pt(l + 1.0, t + 3.0), Corner::BottomRight),     // top-left corner
-                (pt(l + 1.0, c.y), Corner::TopRight),            // left edge, middle
-                (pt(l + 1.0, c.y + 100.0), Corner::TopRight),    // left edge, below
-                (pt(l + 1.0, c.y - 100.0), Corner::BottomRight), // left edge, above
-                (pt(r - 1.0, c.y), Corner::TopLeft),             // right edge, middle
-                (pt(r - 1.0, c.y + 100.0), Corner::TopLeft),     // right edge, below
-                (pt(r - 1.0, c.y - 100.0), Corner::BottomLeft),  // right edge, above
+                (pt(c.x, b - 1.0), Edge::Bottom, Corner::TopLeft), // bottom centre
+                (pt(r - 1.0, b - 1.0), Edge::Bottom, Corner::TopLeft), // bottom-right corner
+                (pt(l + 1.0, b - 1.0), Edge::Bottom, Corner::TopRight), // bottom-left corner
+                (pt(c.x, t + 1.0), Edge::Top, Corner::BottomLeft), // top centre
+                (pt(r - 1.0, t + 1.0), Edge::Top, Corner::BottomLeft), // top-right corner
+                (pt(l + 1.0, t + 1.0), Edge::Top, Corner::BottomRight), // top-left corner
+                (pt(l + 3.0, b - 9.0), Edge::Left, Corner::TopRight), // left edge, near bottom
+                (pt(l + 1.0, c.y), Edge::Left, Corner::TopRight),  // left edge, middle
+                (pt(l + 1.0, c.y + 100.0), Edge::Left, Corner::TopRight), // left edge, below
+                (pt(l + 1.0, c.y - 100.0), Edge::Left, Corner::BottomRight), // left edge, above
+                (pt(l + 3.0, t + 9.0), Edge::Left, Corner::BottomRight), // left edge, near top
+                (pt(r - 3.0, b - 9.0), Edge::Right, Corner::TopLeft), // right edge, near bottom
+                (pt(r - 1.0, c.y), Edge::Right, Corner::TopLeft),  // right edge, middle
+                (pt(r - 1.0, c.y + 100.0), Edge::Right, Corner::TopLeft), // right edge, below
+                (pt(r - 1.0, c.y - 100.0), Edge::Right, Corner::BottomLeft), // right edge, above
+                (pt(r - 3.0, t + 9.0), Edge::Right, Corner::BottomLeft), // right edge, near top
             ];
-            for (p, corner) in cases {
+            for (p, edge, corner) in cases {
                 let place = snap_on(area, p);
+                assert_eq!(place.edge, edge, "{p:?} on {area:?}");
                 assert_eq!(grip_corner(place, area), corner, "{p:?} -> {place:?}");
                 assert_eq!(sheet(place, area, SHEET_DEFAULT).grip, corner);
             }
@@ -950,5 +1022,68 @@ mod tests {
             let high = snap_on(area, pt(area.right() - 1.0, area.y + 100.0));
             assert_eq!(sheet(high, area, saved).grip, Corner::BottomLeft);
         }
+    }
+
+    /// AC-4: a card larger than the room shrinks to fit, so it never leaves the usable area (R-10).
+    #[test]
+    fn a_card_larger_than_the_room_shrinks_to_fit() {
+        let small = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 420.0,
+            height: 420.0,
+        };
+        let card = size(480.0, 360.0);
+        for place in places(small) {
+            let f = grow_from(place, small, card, Growth::InPlace);
+            assert!(small.holds(&f, MARGIN), "{f:?} for {place:?}");
+            let s = grow_from(place, small, card, Growth::Beside);
+            assert!(small.holds(&s, MARGIN), "{s:?} for {place:?}");
+            assert!(!s.overlaps(&place.cell()), "{s:?} for {place:?}");
+        }
+        let right = snap_on(small, pt(419.0, 210.0));
+        let f = grow_from(right, small, card, Growth::InPlace);
+        assert_eq!(f.size(), size(396.0, 360.0));
+        assert_close(f.right(), right.cell().right(), "right");
+    }
+
+    /// AC-18: on a fractional area with a negative origin, a bubble at the bottom centre still
+    /// gets the top-left grip (R-38).
+    #[test]
+    fn a_fractional_area_keeps_the_bottom_centre_grip() {
+        let area = Rect {
+            x: -1860.0,
+            y: 0.0,
+            width: 1676.32,
+            height: 1000.0,
+        };
+        let place = Place::bottom_centre(area);
+        assert_eq!(grip_corner(place, area), Corner::TopLeft);
+        let top = Place {
+            edge: Edge::Top,
+            origin: Point {
+                x: place.origin.x,
+                y: area.y + MARGIN,
+            },
+        };
+        assert_eq!(grip_corner(top, area), Corner::BottomLeft);
+    }
+
+    /// AC-18: a remembered size that is not a number counts as the default; a negative one gives
+    /// the minimum; a NaN pointer while resizing gives the minimum (R-39, R-41).
+    #[test]
+    fn a_damaged_saved_size_falls_back() {
+        let place = Place::bottom_centre(LAPTOP);
+        for bad in [
+            size(f64::NAN, 500.0),
+            size(400.0, f64::NAN),
+            size(f64::INFINITY, 500.0),
+        ] {
+            assert_eq!(fitted(bad, place, LAPTOP), SHEET_DEFAULT, "{bad:?}");
+        }
+        assert_eq!(fitted(size(-50.0, -1.0), place, LAPTOP), SHEET_MIN);
+        let s = resize(place, LAPTOP, pt(f64::NAN, f64::NAN));
+        assert_eq!(s.frame.size(), SHEET_MIN);
+        assert!(LAPTOP.holds(&s.frame, MARGIN));
     }
 }
