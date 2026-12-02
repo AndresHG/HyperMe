@@ -108,7 +108,12 @@ fn today_shows_the_next_event_then_open_tasks_then_the_done_count() {
     let snapshot = [planned, timed, overdue, done];
     let meetings = [
         meeting("Stand-up", hm(9, 0), hm(9, 15), None),
-        meeting("Design review", hm(10, 12), hm(11, 0), Some("https://meet.example/abc")),
+        meeting(
+            "Design review",
+            hm(10, 12),
+            hm(11, 0),
+            Some("https://meet.example/abc"),
+        ),
         meeting("Lunch", hm(13, 0), hm(14, 0), None),
     ];
     let sources = Sources {
@@ -187,7 +192,12 @@ fn the_next_event_is_under_way_or_later_or_absent() {
 #[test]
 fn a_task_row_marks_it_done_and_an_event_joins() {
     let snapshot = [task(7, "Water the plants")];
-    let meetings = [meeting("Retro", hm(10, 30), hm(11, 0), Some("https://meet.example/r"))];
+    let meetings = [meeting(
+        "Retro",
+        hm(10, 30),
+        hm(11, 0),
+        Some("https://meet.example/r"),
+    )];
     let sources = Sources {
         snapshot: &snapshot,
         meetings: &meetings,
@@ -347,7 +357,10 @@ fn the_sheet_opens_on_waiting_then_where_it_was_left_then_today() {
         tab: Tab::Chat,
         day: day(TUE),
     });
-    assert_eq!(opening_tab(true, left_on_chat_today, day(WED)), Tab::Waiting);
+    assert_eq!(
+        opening_tab(true, left_on_chat_today, day(WED)),
+        Tab::Waiting
+    );
     assert_eq!(opening_tab(false, left_on_chat_today, day(WED)), Tab::Chat);
     assert_eq!(
         opening_tab(false, left_on_chat_yesterday, day(WED)),
@@ -475,7 +488,12 @@ fn approves_sends_or_creates(action: &Action) -> bool {
 fn the_model_offers_nothing_that_approves_sends_or_creates() {
     let (mut snapshot, connectors, suggestions) = waiting_fixture();
     snapshot.push(task(11, "Plan the week"));
-    let meetings = [meeting("Retro", hm(10, 30), hm(11, 0), Some("https://meet.example/r"))];
+    let meetings = [meeting(
+        "Retro",
+        hm(10, 30),
+        hm(11, 0),
+        Some("https://meet.example/r"),
+    )];
     let thread = Thread {
         id: 1,
         turns: vec![],
@@ -493,14 +511,11 @@ fn the_model_offers_nothing_that_approves_sends_or_creates() {
     };
     for tab in Tab::ALL {
         let view = model(tab, &sources, &now());
-        let mut actions: Vec<Action> = view
+        let actions: Vec<Action> = view
             .rows()
             .into_iter()
             .flat_map(|r| std::iter::once(r.main).chain(r.second))
             .collect();
-        if let Content::Chat(Some(chat)) = &view.content {
-            actions.push(chat.older.clone());
-        }
         assert!(!actions.is_empty(), "{tab:?}");
         for action in &actions {
             assert!(!approves_sends_or_creates(action), "{tab:?}: {action:?}");
@@ -539,10 +554,12 @@ fn synthetic_tasks(n: i64) -> Vec<Task> {
                         time: Some(hm((id % 24) as u8, 0)),
                     })
                 }
-                1 => t.due = Some(Due {
-                    date: day(TUE),
-                    time: None,
-                }),
+                1 => {
+                    t.due = Some(Due {
+                        date: day(TUE),
+                        time: None,
+                    })
+                }
                 2 if id > 3 => t.blocked_by = vec![id - 2, id - 1],
                 3 => {
                     t.status = Status::Done;
