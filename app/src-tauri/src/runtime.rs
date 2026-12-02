@@ -104,6 +104,40 @@ struct Shared {
 
 type State = Mutex<Shared>;
 
+/// The kind of view on the pill's panel, if any (spec 391: the bubble's hooks act only on the bead).
+pub(crate) fn view_kind(app: &AppHandle) -> Option<&'static str> {
+    lock(app).view.as_ref().map(|v| v.kind)
+}
+
+/// Spec 391, R-3: the bead grows into its hover label, only while it is at rest (R-7). The lock
+/// is held until the label is sent, so a dictation starting now sends its pill after it and is
+/// never covered by the label.
+pub(crate) fn show_hint(app: &AppHandle, label: &str) {
+    let view = View {
+        kind: crate::bubble::HINT,
+        label: label.to_owned(),
+        hide_after_ms: None,
+        retry: false,
+    };
+    let mut shared = lock(app);
+    if shared.view.as_ref().map(|v| v.kind) != Some("idle") {
+        return;
+    }
+    shared.generation += 1;
+    shared.view = Some(view.clone());
+    shadow(app, pill::wants_shadow(view.kind));
+    place(app, pill::width_for(&view));
+    let _ = events::Pill(view).emit_to(app, PILL);
+    drop(shared);
+}
+
+/// Spec 391, R-3: the label goes back into the bead when the pointer leaves.
+pub(crate) fn end_hint(app: &AppHandle) {
+    if view_kind(app) == Some(crate::bubble::HINT) {
+        settle(app);
+    }
+}
+
 /// The menu-bar menu, which the bubble's right-click shows too (spec 391, R-5).
 pub(crate) fn tray_menu(app: &AppHandle) -> tauri::menu::Menu<tauri::Wry> {
     lock(app).menu.menu.clone()
@@ -1461,7 +1495,8 @@ pub fn pill_clicked(app: AppHandle) {
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
-            kind == Some("idle"),
+            // The bead, or its hover label (spec 391, R-3; only with the 0.2 preview).
+            crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
             shared.events.clone(),
         )

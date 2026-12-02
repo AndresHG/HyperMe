@@ -8,6 +8,9 @@
 mod approvals;
 #[cfg(target_os = "macos")]
 mod bindings;
+// Spec 391: the bubble's hover label and right-click menu.
+#[cfg(any(target_os = "macos", test))]
+mod bubble;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -189,6 +192,12 @@ fn main() {
                 spike391::start(app.handle());
                 return Ok(());
             }
+            // Spec 391: the bubble's hover label and right-click menu, with the 0.2 preview.
+            #[cfg(target_os = "macos")]
+            bubble::mac::install(
+                app.handle(),
+                hyperme_core::preview::v0_2_or_off(runtime::config(app.handle()).ok().as_deref()),
+            );
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
