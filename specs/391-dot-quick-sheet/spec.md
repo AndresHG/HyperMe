@@ -6,8 +6,9 @@ app's own pieces (D-7, R-44; [research](../../docs/research/2026-12-02-bubble-an
 Later still that day he chose that on the Mac the bubble is a native Swift piece, and everything
 else stays in Rust and the current interface (D-8, replacing QS-8's outcome and D-2). This
 amendment records that choice; he answered its two new questions the same day: the logo pill for
-the look (QS-11) and a bubble that stays while the pill opens beside it (QS-12). R-45 to R-53, AC-20 to AC-23 and the rewritten slices follow from his
-decision but have not been read by him yet.
+the look (QS-11) and a bubble that stays while the pill opens beside it (QS-12). He read and approved the amended spec on 2 December 2026, after seeing
+the bubble-and-pill mockup ("Approve, start building", relayed by the 0.2 coordinator and
+confirmed by him directly): R-45 to R-53, AC-20 to AC-23 and the rewritten slices are approved.
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
