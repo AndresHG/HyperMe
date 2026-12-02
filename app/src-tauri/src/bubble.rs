@@ -232,6 +232,12 @@ pub mod mac {
         let Ok(handle) = app.get_webview_panel(PILL) else {
             return;
         };
+        // macOS tiles a resizable window dragged to a screen edge; the spike saw the panel tiled
+        // to two thirds of the screen (docs/results/2026-12-02-bubble-spike.md). HyperMe sets the
+        // panel's size itself, so the window server never needs to resize it.
+        if let Some(window) = app.get_webview_window(PILL) {
+            let _ = window.set_resizable(false);
+        }
         let panel = Panel::new(handle.as_panel());
         *BUBBLE
             .lock()

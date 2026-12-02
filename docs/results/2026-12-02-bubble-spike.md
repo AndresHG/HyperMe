@@ -70,3 +70,11 @@ updater of another app.
   events are left out of that row.
 - The page's animation frames run at 30 per second while HyperMe is inactive, so the page
   reflows at most 30 times a second during a resize.
+
+## Decisions
+
+- Page reflow during a resize: the owner chose "Live redraw, as tested" on 2 December 2026, so
+  the sheet's resize (slice 3b) keeps the live reflow measured above, with no stretch fallback.
+- Tiling: with the 0.2 preview the bubble's panel is made non-resizable when its hooks are
+  installed, so macOS does not tile it; the panel's size is only ever set by HyperMe.
+- Resize cursor: R-42's fallback as written (the visible grip resizes, the cursor stays an arrow).
