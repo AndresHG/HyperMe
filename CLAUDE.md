@@ -125,6 +125,14 @@ passes, update this section and record the evidence in `docs/results/`.
   versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"). See `docs/RELEASES.md` and
   `docs/PRD.md` section 7.5.
+- Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
+  question) may be handed, when the user starts it, to the user's own Claude Code or Codex on their
+  own login, in a project they chose. The material of that one task and the user's words may go to
+  the agent; the agent may use every folder and tool of its own setup to look things up, read-only,
+  and search and fetch the web (each search and page shown as it happens): no shell, secret files
+  refused, and every write it asks for is refused and shown as refused. The result comes back to
+  the task's own card and leaves the app only after Enter. No background, scheduled or batch runs.
+  See `docs/research/2026-12-02-deep-drafts.md`.
 - This project's own tickets live in GitHub Projects.
 - After dictation comes smart routing and actions; the first tracker connector is GitHub,
   not Linear (owner, 25 November 2026). See `docs/ROADMAP.md`.
@@ -154,7 +162,8 @@ passes, update this section and record the evidence in `docs/results/`.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with ChatGPT"
   is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
   by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude Code or Codex task by
-  voice uses their own command line on the user's login, never an embedded interface; it stays in Later, after the first-wave commands. See
+  voice uses their own command line on the user's login, never an embedded interface; deep runs
+  bring a read-only result back in 0.4 (below), and coding hand-offs stay in Later. See
   `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
 - HyperMe stays standalone (owner, 27 November 2026): it is the one that learns and grows
   (facts, notes, memory, contexts), and other tools may read that memory through its MCP server.

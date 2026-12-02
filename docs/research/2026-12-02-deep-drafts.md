@@ -731,9 +731,8 @@ Sent to the coordinator session on 2 December 2026, in plain words, recommendati
 ## Changes to `CLAUDE.md`, the PRD and the roadmap
 
 Approved by the owner with DD-7 (2 December 2026); the coordinator checks the wording on review.
-The PRD and roadmap changes are made in this pull request. The `CLAUDE.md` change is written here
-and not applied: this session takes no instruction to edit `CLAUDE.md` from another session, so the
-owner or the coordinator applies it.
+The PRD and roadmap changes are made in this pull request. The `CLAUDE.md` change below is applied
+by the coordinator in this pull request.
 
 **`CLAUDE.md`, "Decisions already made"**, after the privacy boundary bullet, add:
 
