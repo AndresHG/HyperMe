@@ -66,9 +66,10 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   with GitHub unchanged (approved by the owner, 2 December 2026)
 - `specs/391-dot-quick-sheet/`: 0.2 spec for reaching HyperMe from the bubble (the dot):
   hover, click, right-click, a shortcut, dragging, the ring, a tabbed quick sheet (Today, Waiting,
-  Chat, Dictations) with an ask box, and the answer card's way into Chat; the Rust bubble
-  is built first and Swift stays open until the owner has tried it (approved by the owner,
-  2 December 2026: a draggable bubble, a resizable sheet)
+  Chat, Dictations) with an ask box, and the answer card's way into Chat (approved by the owner,
+  2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
+  piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
+  pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each

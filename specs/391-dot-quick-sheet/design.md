@@ -1,6 +1,7 @@
 # The bubble and the quick sheet: design
 
-Companion to [spec.md](spec.md). Draft, 2 December 2026.
+Companion to [spec.md](spec.md). 2 December 2026; amended the same day for the owner's choice of a
+native Swift bubble on the Mac (D-8, "The native bubble on the Mac" below).
 
 ## What exists (master at 5d7b6de)
 
@@ -24,6 +25,14 @@ Companion to [spec.md](spec.md). Draft, 2 December 2026.
 | Today | **Built** on Home's Home page, with the preview on | `app/web/src/home/TodayPage.svelte`, `app/web/src/home/Home.svelte:133` |
 | Proposals | **Counted but never made**: the morning card's count is always 0 | `app/src-tauri/src/tasks/runner.rs:158` |
 | Menu-bar menu | **Built**: status, Paste and Copy last dictation, Open HyperMe, Retry, Settings, Dictionary, updates, Quit | `app/src-tauri/src/main.rs:257` to `main.rs:300` |
+
+Since the spec was approved (2 December 2026):
+
+| Piece | State | Where |
+| --- | --- | --- |
+| Geometry (slice 2a) | **Merged**, PR 397: snapping, growth from the bubble, grip corner, limits, fitted size, resize; pure and tested | `crates/hyperme-core/src/geometry.rs` |
+| Bubble spike, hover label and right-click menu (slice 1 of the first plan) | **Open**, PR 405: hooks on the pill's panel (tracking area, a local event monitor for presses, window drag, menu without activation, the grip's resize loop, the panel made non-resizable), a tested decision module, and the spike's numbers | `crates/hyperme-platform/src/bubble.rs`, `app/src-tauri/src/bubble.rs`, `docs/results/2026-12-02-bubble-spike.md` (on PR 405's branch) |
+| Swift in the repository | **None yet**. `swift-rs` 1.0.9 is already in `Cargo.lock`, pulled by Tauri for iOS targets only | `Cargo.lock` |
 
 So today the owner reaches Today through the once-a-day morning card or by opening Home from the
 menu bar, and reaches an answer only while its card is up.
@@ -115,17 +124,15 @@ How it is built (slice 1 spike, then the resize slice):
   drag by message: by the time an IPC message arrives the mouse-down has gone and a quick press may
   already be released (tao says the same of async drags, `window_delegate.rs:872`). The panel
   class overrides `sendEvent:` (or a local `NSEvent` monitor runs while the panel shows) and
-  hit-tests the mouse-down against the bubble's cell and the grip and its two edges, which Rust
-  knows from the pure `grow_from` geometry. Everything else goes to the web view as today.
+  hit-tests the mouse-down against the grip and its two edges (and, before D-8, the bubble's
+  cell), which Rust knows from the pure `grow_from` geometry. Everything else goes to the web view as today.
 - **Resize.** On a grip mouse-down, Rust checks `NSEvent.pressedMouseButtons` and runs a short
   tracking loop (`nextEventMatchingMask` until mouse-up) that sets the panel's frame on each event
   from `resize(frame, grip, pointer, limits)`. The web view only reflows with CSS; no message goes
   to the page per frame. On mouse-up Rust saves the size and tells the page the press ended, since
   the loop consumed the mouse-up the page would otherwise get.
-- **Bubble drag.** On a bubble mouse-down Rust keeps the event; a mouse-up within 4 pt is a click
-  (sent to the page), and the first mouse-dragged past 4 pt calls `performWindowDragWithEvent`
-  with the kept mouse-down, as AppKit documents, so the window server moves the panel (the spike
-  checks that a late call with that event still drags).
+- **Bubble drag.** With the native bubble the drag is Swift's (see "The native bubble on the
+  Mac"); the hit-test in the pill's panel only covers the grip and its edges.
 - **Focus.** A non-activating panel gets these events without being key, so the app in front
   keeps focus; the loop never calls anything that makes the panel key (R-42).
 - **Cursor.** Cursor rects apply only in the key window. A tracking area with
@@ -142,14 +149,13 @@ How it is built (slice 1 spike, then the resize slice):
 
 ### The panel while the sheet is open
 
-The pill and cards take the bubble's place, as today. The sheet is different: the bubble stays
-visible so a click on it can close the sheet (R-4). With one panel and one page, the panel's frame
-while the sheet is open is the sheet, the 8 pt gap and the bubble's 22 pt cell on the bubble's
-side. The part of that strip beside the bubble is transparent but still the panel's, and Tauri has
-no click-through for transparent areas (tauri#6164). So a click there counts as a click outside and
-closes the sheet (R-43); it does not reach the app below. The strip is 30 pt deep next to a sheet
-that is already open, so this is a small, predictable cost. Making that strip pass clicks through
-would need a second panel for the bubble (option B), which is not worth it for 0.2.
+With the 0.1 bead the pill and cards take the bubble's place, as today; beside the native bubble they open next to it (R-48). The sheet is different: the bubble stays
+visible so a click on it can close the sheet (R-4). With the native bubble (D-8) the bubble has its
+own panel, so the pill's panel while the sheet is open is the sheet alone, 8 pt beyond the bubble.
+The transparent strip beside the bubble that one shared panel needed (tauri#6164 has no
+click-through) is gone: a click on the bubble reaches Swift and closes the sheet, and a click
+elsewhere outside reaches what is below and closes the sheet through the click-outside monitor
+(R-43).
 
 ### Where the bubble lives (QS-3)
 
@@ -164,11 +170,9 @@ growing from the bubble wherever it is: the place is the user's, the "one place"
 | B. Fixed bottom centre (U-8 as written) | Built; nothing to learn | Covers what sits there in some apps; not what the owner asked for |
 | C. Along the bottom edge only | Simple | Half of what he asked for |
 
-Smoothness is not a reason to go native here: the drag is done by the window server through
-AppKit's `performWindowDragWithEvent`, which tao already calls for Tauri windows (tao 0.37.3,
-`window.rs:88`), the same call a native app would make. Rust starts it from the real mouse-down
-once the press moves more than 4 pt (R-8; "Resizing the sheet" below says how); a shorter press is
-a click.
+With the native bubble (D-8), the drag starts in Swift from its own mouse-down once the press
+moves more than 4 pt (R-8); a shorter press is a click. On drag end Swift reports the frame, Rust
+snaps it with `hyperme_core::geometry` and sends the place back with the 180 ms glide.
 
 ### The alert mark (QS-6)
 
@@ -181,11 +185,13 @@ Spec 92 R-22 already says items arriving during the day make no card or sound; t
 alerts (job failed, "Needs your OK", at most once a day) and the two nudges stay. Everything else
 rings (R-30).
 
-## Native Swift or the current panel and page (QS-8)
+## Native Swift or the current panel and page (QS-8, decided: B)
 
 The owner's reference bubble is native Swift, draggable and always in front, and he likes how it
-feels. The question is whether HyperMe's bubble should be a small native component that opens the
-web UI, or stay drawn by the pill's existing page.
+feels. The question was whether HyperMe's bubble should be a small native component that opens the
+web UI, or stay drawn by the pill's existing page. **The owner chose B, a native Swift bubble, on
+2 December 2026 (D-8).** The weighing below is kept as the record; "The native bubble on the Mac"
+says how B is built.
 
 ### What the bubble needs
 
@@ -252,7 +258,7 @@ From docs read on 2 December 2026 and this repository's measurements:
 
 ### The three ways
 
-| | **A. Current panel and page** (chosen by the owner, 2 December 2026) | B. Native bubble, web sheet | C. All native |
+| | A. Current panel and page (built first, then replaced) | **B. Native bubble, web sheet** (chosen by the owner, 2 December 2026) | C. All native |
 | --- | --- | --- | --- |
 | How | The bubble stays in the pill's page; Rust adds the window drag, snap, tracking and menu through tauri-nspanel and `objc2-app-kit` (already a dependency of `hyperme-platform`) | A small `NSPanel` with an `NSView` or `CALayer` bead, written in Rust with `objc2-app-kit` (no Swift needed) or in Swift; it opens the existing page's panel for the pill, cards and sheet | Bubble, pill, cards and sheet in AppKit or SwiftUI |
 | Drag smoothness | Window-server drag, same as native | Native | Native |
@@ -265,46 +271,260 @@ From docs read on 2 December 2026 and this repository's measurements:
 | Work for 0.2 | Small to medium | Medium | Large; stalls 0.2 |
 | Main risk | Drag, hover and menu from an inactive panel (slice 1 spike) | The hand-off flicker | The rewrite |
 
-### Recommendation (built first; Swift left open by the owner, 2 December 2026, QS-8)
+### Outcome
 
-**A: keep the bubble in the current panel and page**, with the native pieces done from Rust: the
-window-server drag, snapping, pointer tracking, the click-outside monitor, the context menu.
-That gives the feel the owner liked in the reference (drag anywhere, always in front, click to
-open) without a second UI stack, and keeps the bubble and the pill one shape. Swift adds nothing
-that `objc2` from Rust cannot do here. If slice 1's spike finds that a drag or menu from the page
-activates the app, or AC-16 shows lag or memory over budget, fall back to **B**, a native bubble,
-and keep the sheet in the page.
+The first recommendation was A, with B as the fallback. The owner chose B in Swift: "Whenever it's
+built on Swift, it's super nice", most users and he himself will be on macOS for a while, and the
+bubble is "just a visual component", with everything else staying in Rust and Tauri (D-8). B's main
+risk, the hand-off flicker between two windows, went away with his answer to QS-12: the bubble
+stays and the pill opens beside it (R-48), so nothing hands over; its cost on Linux
+and Windows is answered by R-49 (they keep today's fixed bead).
 
-The owner likes native Swift bubbles he has used and leaves Swift open: once he has used the Rust
-bubble, he decides whether B is written in Swift (best AppKit integration, but macOS only, so
-Linux and Windows need their own bubble) or in Rust with `objc2-app-kit`. Slice 9's live check
-gives him the numbers for that choice.
+## The native bubble on the Mac (D-8)
+
+### What is Swift and what is not
+
+| In Swift (the bubble only) | In Rust and the web page (unchanged) |
+| --- | --- |
+| The bubble's `NSPanel`: non-activating, never key or main, status level, on every space and over full-screen apps, not resizable (PR 405 found macOS tiles a resizable panel when dragged to an edge) | Every decision: what a click does, the 400 ms hover timer, the label's words, the ring's state, when to hide for the pill (PR 405's decision module, `app/src-tauri/src/bubble.rs`) |
+| Drawing the bubble and its effects with Core Animation layers (hover, the halo's breaths, appearing, listening and working) | Geometry: snapping, the saved place per screen arrangement, growth of pill, cards and sheet (`hyperme_core::geometry`, PR 397) |
+| The drag: from its own mouse-down, past 4 pt, a tracking loop (`nextEvent(matching:)` until mouse-up, `setFrameOrigin` per event), which gives one definite drag start and drag end; under 4 pt it is a click. If slice 1 measures lag over R-33, the fallback is the window-server drag (`performDrag(with:)`) with its end found from `windowDidMove` plus a left-mouse-up monitor and `pressedMouseButtons` | The pill, cards and the sheet: the existing web page in the pill's panel, the sheet built from Home's pieces (D-7), its grip and resize loop (PR 405's pieces) |
+| The hover label, drawn beside the bubble on the side away from its edge, with the text Rust sends | The right-click menu: Rust shows the tray's own menu at the point the bubble reports (PR 405's menu code, re-anchored) |
+| Reporting screens changing (`NSApplication.didChangeScreenParametersNotification`) | Dictation, the hotkey and recording: untouched; the pill's frame now comes from the beside rule (QS-12 below) |
+
+Core Animation over SwiftUI: a few layers draw the looks in the mockups, their animations are
+committed to the system's render server rather than run by the app's own timers (Apple's Core
+Animation guide; not re-checked here), and nothing loads that the app does not already use. SwiftUI is allowed if the
+look needs it and slice 1's numbers stay within R-34; its own memory cost was not measured here.
+
+### How it is built and linked
+
+The Swift code is a Swift package, `HyperMeBubble`, of type `.static`, under
+`crates/hyperme-platform/swift/HyperMeBubble/`. `hyperme-platform` gains a `build.rs` that, only when
+the target is macOS (it reads `CARGO_CFG_TARGET_OS`, since `#[cfg]` in a build script names the
+host), builds and links it with `swift-rs`'s `SwiftLinker` (the `build` feature, as a
+build-dependency; slice 1 checks that it compiles on a Linux host or puts it under a
+macOS-host table). The functions are plain C: `@_cdecl` on the Swift side and
+`extern "C"` declarations on the Rust side, with numbers, a UTF-8 pointer and length for the label,
+and one callback function pointer for events. No Swift types cross the boundary, so `swift-rs`'s
+runtime types are not needed.
+
+| Way | For | Against |
+| --- | --- | --- |
+| **`swift-rs` `SwiftLinker` in `build.rs`** (recommended) | Builds the package with `swift build` and links the Swift runtime and compatibility libraries, which is the fiddly part; MIT OR Apache-2.0; version 1.0.9 (10 October 2026) is already in `Cargo.lock` through Tauri, so the lock file gains no new crate | One more build step on macOS; needs Swift on the build Mac (Xcode or the Command Line Tools) and, with Xcode 27, rustup's `llvm-tools` (below) |
+| Plain `build.rs` calling `swift build`, linking by hand | No crate | Re-does `swift-rs`'s search paths for the runtime, the compatibility libraries and `clang_rt`, which change between Xcode versions |
+| `swift-bridge` 0.1.59 (MIT or Apache-2.0) | Generated bindings both ways, Swift types across the boundary | Much more machinery than a dozen C functions need; a new crate |
+| A separate helper app in Swift, talking over a socket or XPC | Swift fully apart | A second process (R-36), its own lifecycle and signing, latency on every event |
+| No Swift: the same bubble in Rust with `objc2-app-kit` | No new toolchain; `objc2-app-kit` is already a dependency | Not what the owner chose; kept as the fallback if the Swift build path fails |
+
+Sources: [swift-rs](https://github.com/Brendonovich/swift-rs) README and `src-rs/build.rs` of
+1.0.9 (licence in its `Cargo.toml`), crates.io for versions and dates, checked 2 December 2026.
+The Swift runtime ships with macOS from 10.14.4 (Apple's Swift ABI stability notes; not re-checked
+here), so nothing is bundled; the package's minimum macOS matches the app's, as `SwiftLinker::new`
+asks, and slice 1 sets the app's minimum explicitly if it is below that.
+
+**Xcode 27 and `@_cdecl`.** `swift-rs` 1.0.9's `build.rs` says Xcode 27's SwiftPM keeps `@_cdecl`
+exports of static products internal, so consumers fail to link with undefined symbols; it
+re-exports them with `llvm-objcopy` from rustup's `llvm-tools`, and without it prints only a
+warning. The owner's Mac has Xcode 27.1 and no `llvm-tools`; CI installs only `rustfmt` and
+`clippy`. So: `rustup component add llvm-tools` is a macOS build requirement (slice 1 adds it to CONTRIBUTING.md), CI
+adds `llvm-tools` to its toolchain components, `build.rs` fails the build (not a warning) when `nm`
+does not show the `hm_bubble_*` symbols as global, and slice 1 starts by proving a clean link on
+Xcode 27.1.
+
+**No Apple Developer account.** The library is linked into HyperMe's own binary, so there is no
+second bundle, helper or entitlement; the app is signed as today with the local identity
+(`docs/RELEASING.md`). **CI.** The macOS job's `cargo build` builds the package, and a step runs
+`swift test` for AC-20 (`if: runner.os == 'macOS' && matrix.crate == '.'`); the Linux job never
+builds Swift. The repository is public, so the CI plan step runs the macOS job on every pull
+request (`.github/workflows/ci.yml`). On macOS every binary that links `hyperme-platform` (tests,
+command-line tools) also links the small Swift archive and AppKit; that is accepted.
+
+### The interface
+
+Commands in (Rust to Swift, always on the main thread):
+
+| Function | Does |
+| --- | --- |
+| `hm_bubble_create(callback)` | Creates the panel and layers, registers the event callback; hidden |
+| `hm_bubble_show(bool)` | Shows or hides it (preview switch, "Show while idle") |
+| `hm_bubble_place(x, y, glide_ms)` | Moves the bubble's cell to a frame origin, with the 180 ms glide or at once |
+| `hm_bubble_set_label(ptr, len)` | Shows the hover label with that text; a null pointer hides it |
+| `hm_bubble_set_ring(on, breathe)` | The still ring, with or without its three breaths first |
+| `hm_bubble_set_sheet_open(bool)` | The bubble's look while the sheet is open |
+| `hm_bubble_set_activity(u8)` | Idle, listening or working (R-51) |
+
+Events out (Swift to Rust, through the callback): `entered`, `left`, `click`, `right_click(x, y)`,
+`drag_started`, `drag_ended(x, y, w, h, screen)`, `screens_changed`. Coordinates are in AppKit
+screen points; Rust converts them where `geometry` needs top-left ones.
+
+Rust's wrappers for these functions take a `MainThreadMarker`, so a call from another thread does
+not compile. `set_label` copies the bytes before it returns. The hover effect starts on a non-null
+`set_label`, never on `entered` alone, so it shares Rust's 400 ms timer. Commands that arrive
+during Swift's drag loop (Tauri's main-thread work can run inside it) are kept and applied when the
+drag ends.
+
+The callback only puts the event on the runtime's queue and returns; it catches any panic, so none
+crosses into Swift. PR 405 found that, on the
+main thread, Tauri's `run_on_main_thread` runs its closure at once, so a menu or any nested loop
+started from inside an event handler re-entered the bubble while its lock was held. The same rule
+holds here: no lock is held and no effect runs inside the callback (AC-21).
+
+Details slice 1 settles and records in its pull request:
+
+- `hm_bubble_create` runs in Tauri's `setup`, on the main thread, after `NSApp` exists.
+- The Swift package's tools version and language mode (Swift 6): `@_cdecl` entry points call AppKit
+  through `MainActor.assumeIsolated`.
+- The bubble's view uses a tracking area with `.activeAlways` and `.mouseEnteredAndExited` and
+  accepts the first mouse, as PR 405 found the pill's panel needs while another app is in front.
+  The tracking area covers the bubble only, so the label growing the panel does not make entry and
+  exit flap; the label grows away from the pointer.
+- A screen is named by its display id (`NSScreenNumber`), matched to Tauri's monitor; AppKit's
+  bottom-left coordinates are flipped to the geometry's top-left with the primary screen's height.
+- The pill's panel and the bubble's panel never overlap (R-48); both sit at the same window level.
+
+### Dictation states (QS-12, decided: the bubble stays)
+
+| Option | For | Against |
+| --- | --- | --- |
+| A. Hand over to today's pill (recommended at first) | One shape on screen | Two windows must hand over without a gap |
+| **B. The bubble stays, the pill opens beside it** (chosen by the owner, 2 December 2026) | The bubble the owner likes never leaves; no hand-off to get right; the pill, its words and cards stay as built | Two shapes on screen while dictating, so they must sit well together (R-48) |
+| C. The pill in Swift too | One native renderer | Rewrites the pill and its cards; a second pill for Linux and Windows; stalls 0.2 |
+
+The owner's words: "the floating bubble should stay and we add the pill or something similar with
+a good look por positioning in the side". How it works
+([mockup](../../docs/ux/native-bubble-and-pill.svg)):
+
+- **Where the pill and cards go.** A new growth in `hyperme_core::geometry`, `Growth::Alongside`,
+  next to the merged `InPlace` and `Beside`, built from the same pieces (`MARGIN`, `GAP`, `slide`,
+  the shrink-to-room rule). On the left and right edges it is the same as `Beside`: away from the
+  edge, centred on the bubble, slid to stay inside. On the bottom and top edges it goes to the side
+  of the bubble with more room along the edge (right on a tie), 8 pt from the cell, centred across
+  on the bubble and slid to stay 12 pt inside, so on the bottom edge the bottoms line up and a card
+  grows upward (on the top edge the tops line up). A bubble in a corner has snapped to the nearer
+  edge (R-9); either way its pill goes toward the screen: away from a side edge, or toward the
+  larger side along the bottom or top edge. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
+- **The pill's page** slides the pill out from the bubble's side rather than growing it from the
+  bubble's place, and back in at the end. The pill's panel takes the pill's or card's frame from
+  `grow_from(place, area, size, Growth::Alongside)`, once, as today's cards do (`runtime.rs:919`).
+- **The bubble listens.** On the Recording status Rust sends `activity(listening)`: with look B the
+  two trails come out, the violet dot glows and a thin violet line runs round the capsule. On
+  Transcribing, `activity(working)`: the dot breathes slowly until the dictation ends. On Done,
+  Idle, a cancel or an error, `activity(idle)`. These are three states, not a voice level sent
+  many times a second; the pill shows the voice.
+- **Key-down to recording stays under 50 ms (R-52).** The recorder starts on the hotkey; the engine
+  then sends the Recording status, and `show_statuses` (`runtime.rs:708`) shows the pill and, with
+  this change, tells the bubble. Neither is on the recorder's path, and the pill's frame is computed
+  from the place Rust already holds, so nothing waits on Swift. AC-22 checks the order with fakes;
+  AC-23 measures key-down to recording and to the pill's first frame on the owner's Mac.
+- **The pill's panel at rest.** With the native bubble the pill's page draws no bead at rest, so its
+  panel is ordered out at rest. Today it stays ordered in with the bead while "Show while idle" is
+  on (`runtime.rs:1351`), so whether the pill's first frame stays as fast from an ordered-out panel
+  (WebKit may throttle it) is not known; AC-23 measures it with `scripts/measure-pill.sh`.
+- **No first-frame hand-off.** `pill_drawn` stays a timing mark only; nothing waits for it.
+
+### Linux and Windows
+
+`hyperme-platform` gets a small `Bubble` trait (show, place, label, ring, sheet open, activity,
+plus an event channel) with two implementations: the native one behind
+`cfg(target_os = "macos")`, and the web bead (today's bead in the pill's page) for other systems
+and for the Mac with the preview off. On Linux and Windows the web bead is fixed at the bottom
+centre and a click opens Home whatever the preview switch (R-49); on the Mac with the preview off
+it keeps the 0.1 click, Settings → General (R-37). The pill is macOS only in 0.2, so for now this is the seam and
+a compile check in the Linux CI job.
+
+### The look (QS-11)
+
+**Decided by the owner, 2 December 2026: B, "the logo pill".** Three looks are drawn in [native-bubble-looks.svg](../../docs/ux/native-bubble-looks.svg), at rest,
+on hover, when something waits and when Fn is held (a fourth, D, is today's bead made bigger with
+no logo, not drawn), using the brand rules in `docs/brand/README.md`
+(white pill, violet dot `#8F74FF` on the dark tile `#26262B` to `#111113`, Hyper violet `#7C5CFF`)
+and `docs/DESIGN.md`'s rule that nothing moves at rest. B, the speed pill, is the logo itself on
+its dark tile at 36 by 22 pt. It turns the thing on screen all day into the brand, and it shares
+the recording pill's shape, so the two sit together as one family when the pill opens beside it. Its hover effect is the logo's own: the pill moves forward and
+its two trails appear. The halo of U-13 stays, as a ring around the capsule, with the violet dot
+glowing on each breath. Listening and working are R-51. This changes U-13's 14 pt bead on the Mac
+only. The answer sets
+`geometry::CELL` in slice 9: a width and a height (36 by 22 pt plus room for the ring and for the
+listening trails, which reach past the capsule; 22 pt square today), and the figures in R-39,
+AC-18 and AC-4's beside frames are recomputed from it. Look B is wider than tall and stays horizontal on side edges.
+
+### What happens to PR 405
+
+| Piece of PR 405 | Fate |
+| --- | --- |
+| The decision module (`app/src-tauri/src/bubble.rs`): hover timer, label text, menu on right-click, effects run after the lock is released | **Kept**, fed by the native bubble's events instead of the panel hooks |
+| The menu shown without activating the app | **Kept**, anchored at the point the native bubble reports |
+| `show_hint` checking and changing the view under one lock (`runtime.rs`) | **Kept** |
+| The local event monitor and resize loop for the grip; the pill's panel made non-resizable | **Kept** for the sheet's grip (slice 3b) |
+| The spike's numbers and harness (debug builds only) | **Kept**: the focus and resize evidence still holds for the pill's panel; the harness gets a mode for the native bubble in slice 1 |
+| The tracking area on the pill's panel for the bead's hover, the bead's press hit-test and window drag from the pill's panel | **Dropped** when PR 405 is cut: the bead is no longer in that panel with the preview on |
+| The hover capsule drawn by the pill's page (`Pill.svelte`) | **Moved** to the native bubble's label; dropped from PR 405 when it is cut |
+
+**Recommendation: cut PR 405 to what the sheet still needs, then merge it** (it is on hold at
+5b5c697). Keep the decision module, the menu without activation, `show_hint`'s single lock, the
+grip's local event monitor and resize loop, the non-resizable pill panel, the spike's numbers and
+its debug-only harness. Take out the bead's tracking area, press hit-test and window drag, and the
+page's hover capsule, which the native bubble replaces. Not merging it whole avoids landing code that
+slice 1b would delete at once. Not closing it keeps the sheet's resize work and the evidence. The
+bead-only code stays on PR 405's branch history as a reference if the Rust fallback for the bubble
+is ever needed; it is not kept in `master` as a live fallback.
+
+### Carried over from the slice 1 spike (PR 405, 2 December 2026)
+
+These still hold and bind the native bubble and the sheet
+([numbers](../../docs/results/2026-12-02-bubble-spike.md), on PR 405's branch until it merges):
+
+- **No activation.** 388 focus checks over hovers, clicks, drags, menus and resizes with another app
+  in front: HyperMe never became active and the panel never became key. Slice 1 repeats the same
+  checks on the native panel (AC-23).
+- **Drag from the kept mouse-down.** 7 of 7 window drags started from the kept mouse-down, 16 to
+  50 ms after it; no quick press was missed. The native drag starts from the bubble's own
+  mouse-down the same way.
+- **Tiling.** macOS tiled the panel once in 7 drags while it was resizable, so every panel that can
+  be dragged to an edge is made non-resizable: the native bubble's panel (R-45) and the pill's panel
+  with the preview on.
+- **Reflow at 30 Hz.** While HyperMe is inactive the page draws at 30 frames a second, so the sheet
+  reflows at up to 30 Hz during a resize while its frame follows the pointer (median 3.3 ms). The
+  owner chose live redraw (slice 3b).
+- **No resize cursor** while another app is in front, so only the visible grip resizes (R-42).
+- **No lock held during a menu or any nested loop.** On the main thread `run_on_main_thread` runs
+  at once; a menu loop run while the bubble's lock was held could deadlock. Effects run after the
+  lock is released and menus are queued from another thread (PR 405's re-entry test). The Swift
+  callback follows the same rule (AC-21).
 
 ## Architecture
 
 ```
+ Swift (crates/hyperme-platform/swift/HyperMeBubble, macOS, preview on)
+ ─────────────────────────────────────────────────────────────────────
+ NSPanel (non-activating, never key, all spaces, not resizable) + Core Animation layers
+   events ─► entered | left | click | right_click(x,y) | drag_started | drag_ended(frame,screen)
+             | screens_changed            (callback: queue and return, no lock, no effect)
+   commands ◄ show | place(x,y,glide) | label(text|none) | ring(on,breathe) | sheet_open
+             | activity(idle | listening | working)
+
  Rust (app/src-tauri)                                       Page (app/web/src/pill)
  ─────────────────────                                      ───────────────────────
  runtime.rs  view: hidden | idle | pill | card | sheet
-   bubble place: saved per screen arrangement; origin for pill, cards, sheet (geometry.rs)
-   tracking enter/leave (tauri-nspanel) ─────────────────►  hover label (R-3)
-   sendEvent: hit-test mouse-down (bubble cell | grip and its edges | rest → web view)
-   bubble press: <4 pt → click; ≥4 pt → performWindowDragWithEvent (real event)
-   drag end → snap to nearest edge, save, place
-   right-click → popup the tray menu
+   Bubble trait: native (macOS, preview on) | web bead (preview off, Linux, Windows)
+   bubble decisions (PR 405's module): hover 400 ms → label; click → sheet; right-click → menu
+   drag_ended → geometry::snap → save per screen arrangement → place(glide 180 ms)
+   status Recording (after the recorder started) ─► pill beside the bubble (Growth::Alongside)
+     and activity(listening); Transcribing ─► working; Done | Idle | error ─► idle
    open_sheet(tab): the tab's data through Home's existing reads, with a limit ► event "sheet" (R-28)
-     panel: size once (saved size, fitted, R-41) on the bubble's side, show ► CSS spring
-     grip press (caught natively): tracking loop, setFrame per event; mouse-up → save size,
-       "press ended" ────────────────────────────────────►  page clears pointer state
+     pill panel: size once (saved size, fitted, R-41) beside the bubble, show ► CSS spring
+     grip press (local event monitor on the pill panel): tracking loop, setFrame per event;
+       mouse-up → save size, "press ended" ──────────────►  page clears pointer state
      card-keys tap (extended: ↑ ↓ ⌘1..⌘4 ⌘↑) while the box has no cursor
-     ask box clicked → panel becomes key (becomesKeyOnlyIfNeeded), app not activated
+     ask box clicked → pill panel becomes key (becomesKeyOnlyIfNeeded), app not activated
      ask text → command router (spec 27) → Chat tab or a card
      global mouse-down monitor (only while open) → close (R-26)
-   ring state: today_new | waiting_new  ─────────────────►  "ring" { breathe: bool }
+   ring state: today_new | waiting_new ─► ring(on, breathe) to the bubble; Home's dot
  core (hyperme-core)
    sheet view: which tab opens, counts, empty lines (pure, tested); rows come from Home's reads
-   geometry: snap(place, screen), grow_from(bubble, size, screen) -> frame + grip corner,
-             resize(frame, grip, pointer, limits)                              pure, tested
+   geometry (PR 397): snap, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
+             + Growth::Alongside for the pill and cards beside the native bubble (slice 6b)
 ```
 
 - **Pure first.** The opening tab, counts, snapping and "grow from the bubble" are pure functions in
@@ -325,21 +545,25 @@ gives him the numbers for that choice.
   dropped on close (costs memory while open only). (a) is preferred; (b) is the fallback.
 - **Sheet keys.** `CardKey` (`card_keys/mod.rs:54`) gains ↑, ↓, ⌘1 to ⌘4 and ⌘↑; Space and letters
   stay out, so they always count as typing and release the keys (R-25).
-- **Ring.** One small state, `today_new` and `waiting_new`, set by today's Today signal
+- **Ring.** One small state, `today_new` and `waiting_new`, sent to the native bubble as
+  `ring(on, breathe)` and to Home's dot, set by today's Today signal
   (`tasks/mod.rs:329`) and by new emitters for each waiting source (connector state change to
   "Needs your OK", new dictionary suggestions, a task reaching the roll-over limit), and cleared as
   R-13 says. `home::set_attention` (`home.rs:580`) reads from it, so Home's dot and the ring agree.
 - **Home targets.** Chat gains a target with a thread id (`chats.rs:905` opens `chat`, which shows
   the newest thread).
-- **Preview off.** `pill_clicked` keeps its 0.1 branch (`runtime.rs:1441`); hover, drag, menu and
-  shortcut handlers return at once; the saved place and size are ignored; no ring event is sent.
+- **Preview off.** The native bubble is never created; the pill's page draws the 0.1 bead;
+  `pill_clicked` keeps its 0.1 branch (`runtime.rs:1441`); hover, drag, menu and shortcut handlers
+  return at once; the saved place and size are ignored; no ring event is sent.
 
 ## Idle cost
 
-At rest the panel is 22 by 22 pt (plus room for the hover label only while hovered), the page
-shows a still bubble, and the only native work is the panel's tracking rectangle, which the window
-server evaluates without waking the app. The click-outside monitor and the card-keys tap exist
-only while the sheet is open. The halo's three breaths are a finite CSS animation.
+With the native bubble, at rest: the bubble's panel is its cell (plus room for the hover label
+only while hovered), its layers are still, and the only native work is its tracking area, which the
+window server evaluates without waking the app. The pill's panel is ordered out with its web view
+loaded, as it is today between dictations. The click-outside monitor and the card-keys tap exist
+only while the sheet is open. The halo's three breaths are a finite Core Animation animation, run
+by the window server. With the preview off, the 0.1 bead as before.
 
 ## Failure modes
 
@@ -352,7 +576,12 @@ only while the sheet is open. The halo's three breaths are a finite CSS animatio
 | The saved size does not fit the room on the bubble's side | The sheet opens at the largest size that fits; the saved size is kept (R-41) |
 | The page reflows slower than the frame (slice 1: up to 30 Hz while inactive) | Live reflow as measured; the owner chose it over a stretch fallback (2 December 2026) |
 | The hotkey goes down while the sheet is open and the box has no cursor | The sheet closes and the pill records (R-26) |
-| A drag or the menu activates the app (slice 1 finds this) | Fall back to option B in Rust for the bubble; the question goes back to the owner |
+| The native bubble's panel activates the app or becomes key | A slice 1 blocker: its flags are wrong; AC-2 and AC-23 catch it before merge |
+| The Swift package fails to build on a contributor's Mac (no Swift toolchain) | `build.rs` fails with a message naming Xcode or the Command Line Tools; Linux builds never need Swift |
+| Xcode 27 keeps the `@_cdecl` symbols internal and `llvm-tools` is missing | `build.rs` fails with a message naming `rustup component add llvm-tools`, instead of `swift-rs`'s warning and a link error later |
+| The Swift build path proves unworkable in slice 1 | The same bubble and interface in Rust with `objc2-app-kit`; the question goes back to the owner |
+| The native bubble misses R-34 or R-35 | It does not merge; the numbers go to the owner (R-50) |
+| There is not enough room beside the bubble for a card (a small screen, the bubble near a side) | The card shrinks to the room on that side, as the sheet does; it never covers the bubble |
 
 ## Test plan
 
@@ -361,6 +590,10 @@ only while the sheet is open. The halo's three breaths are a finite CSS animatio
 - `app/src-tauri`: view transitions with the preview on and off (AC-1, AC-11), panel flags (AC-2),
   mark done (AC-8), the ask box through the router (AC-9), sheet keys (AC-10), ring (AC-12), answer
   card (AC-13), pop-ups (AC-14), shortcut (AC-17).
-- `crates/hyperme-platform`: the extended card-keys tap (AC-10).
+- `crates/hyperme-platform`: the extended card-keys tap (AC-10); the Swift package's own tests,
+  run by `swift test` in the macOS job (AC-20); the `Bubble` trait's web bead (AC-22).
 - `app/ui-tests`: the sheet's tabs, bubble states and the answer card (AC-15).
-- Live on the owner's Mac (AC-3, AC-16), one session, test copies stopped by pid.
+- `app/src-tauri`, with a fake bubble: events to actions and commands, the callback's no-lock rule
+  (AC-21), the pill beside the bubble, the activity states and the key-down order (AC-22).
+- Live on the owner's Mac (AC-3, AC-16, AC-23), test copies stopped by pid; AC-23 before the native
+  bubble merges.
