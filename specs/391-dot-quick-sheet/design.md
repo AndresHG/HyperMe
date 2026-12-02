@@ -134,9 +134,11 @@ How it is built (slice 1 spike, then the resize slice):
   grip resizes (no edge resize) and the cursor stays an arrow (R-42).
 - The panel's own `resizable` style is not used: a borderless panel has no edges for the window
   server to grab, and tao has no drag-resize on macOS (`window_delegate.rs:869`).
-- The spike checks that the loop keeps up at 120 Hz while WebKit reflows. If it does not, the page
-  shows the old layout stretched to the new frame until mouse-up and reflows once (fallback, told
-  to the owner).
+- The spike checks that the loop keeps up at 120 Hz while WebKit reflows. **Result (slice 1
+  spike, 2 December 2026):** the frame follows each pointer event (median 3.3 ms), and the page
+  reflows live at up to 30 Hz while HyperMe is inactive (median 14 ms behind the frame). The owner
+  chose "Live redraw, as tested": slice 3b keeps the live reflow, with no stretch fallback
+  ([numbers](../../docs/results/2026-12-02-bubble-spike.md)).
 
 ### The panel while the sheet is open
 
@@ -348,7 +350,7 @@ only while the sheet is open. The halo's three breaths are a finite CSS animatio
 | Keys cannot be held (no Accessibility) | The sheet answers clicks; footer says "Keys need Accessibility · click", as cards do |
 | A screen is unplugged while the bubble is on it | The bubble goes to the main screen's bottom centre (R-9) |
 | The saved size does not fit the room on the bubble's side | The sheet opens at the largest size that fits; the saved size is kept (R-41) |
-| The resize loop lags behind the pointer (slice 1 finds this) | Scale the old frame until mouse-up, reflow once; tell the owner |
+| The page reflows slower than the frame (slice 1: up to 30 Hz while inactive) | Live reflow as measured; the owner chose it over a stretch fallback (2 December 2026) |
 | The hotkey goes down while the sheet is open and the box has no cursor | The sheet closes and the pill records (R-26) |
 | A drag or the menu activates the app (slice 1 finds this) | Fall back to option B in Rust for the bubble; the question goes back to the owner |
 
