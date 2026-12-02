@@ -14,6 +14,7 @@ use std::time::Duration;
 use hyperme_core::approval::{
     Approval, ApprovalAsk, ApprovalFuture, Approver, Span, default_choice, spans,
 };
+use hyperme_core::sheet::ConnectorWait;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri_specta::Event as _;
@@ -139,6 +140,49 @@ impl Pending {
 
 static PENDING: LazyLock<Pending> = LazyLock::new(Pending::default);
 
+/// The questions whose cards are open now, for the quick sheet's Waiting tab (spec 391, R-17).
+/// In memory only, like the ask itself (R-20): the account, the question and when it asked.
+#[derive(Default)]
+pub struct OpenAsks {
+    next: AtomicU64,
+    open: Mutex<Vec<(u64, ConnectorWait)>>,
+}
+
+impl OpenAsks {
+    /// Notes an open question; the returned token takes it off again.
+    pub fn insert(&self, wait: ConnectorWait) -> u64 {
+        let token = self.next.fetch_add(1, Ordering::Relaxed);
+        self.lock().push((token, wait));
+        token
+    }
+
+    pub fn remove(&self, token: u64) {
+        self.lock().retain(|(t, _)| *t != token);
+    }
+
+    /// The open questions, oldest first.
+    pub fn list(&self) -> Vec<ConnectorWait> {
+        self.lock().iter().map(|(_, w)| w.clone()).collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, ConnectorWait)>> {
+        self.open.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+static OPEN: LazyLock<OpenAsks> = LazyLock::new(OpenAsks::default);
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The connector questions waiting for the owner now (spec 391, R-17).
+pub fn open_asks() -> Vec<ConnectorWait> {
+    OPEN.list()
+}
+
 /// The Settings window closed: its cards can no longer be answered, so they answer nothing.
 pub fn window_closed() {
     PENDING.cancel_all();
@@ -163,7 +207,12 @@ impl Approver for UiApprover {
                 return Approval::NoAnswer;
             }
             let who = format!("{} · {}", self.who, self.what);
-            PENDING
+            let token = OPEN.insert(ConnectorWait {
+                account: ask.account.clone(),
+                summary: ask.title.clone(),
+                at_ms: now_ms(),
+            });
+            let answer = PENDING
                 .ask(
                     |id| card_view(id, &ask, &who, self.read),
                     WAIT,
@@ -175,7 +224,9 @@ impl Approver for UiApprover {
                         let _ = ConnectorApprovalClosed(id).emit_to(&self.app, crate::home::HOME);
                     },
                 )
-                .await
+                .await;
+            OPEN.remove(token);
+            answer
         })
     }
 }
@@ -336,6 +387,25 @@ mod tests {
         }
         pending.cancel_all();
         assert_eq!(second.await.unwrap(), Approval::NoAnswer);
+    }
+
+    /// Spec 391, AC-6 (R-17): an open card's question is listed while it waits and gone once
+    /// answered, so the quick sheet's Waiting tab never shows a question already answered.
+    #[test]
+    fn open_questions_are_listed_until_answered() {
+        let open = OpenAsks::default();
+        let wait = |account: &str| ConnectorWait {
+            account: account.to_owned(),
+            summary: "Allow HyperMe to use search_threads?".to_owned(),
+            at_ms: 1,
+        };
+        let first = open.insert(wait("google:personal"));
+        let second = open.insert(wait("google:work"));
+        assert_eq!(open.list(), [wait("google:personal"), wait("google:work")]);
+        open.remove(first);
+        assert_eq!(open.list(), [wait("google:work")]);
+        open.remove(second);
+        assert!(open.list().is_empty());
     }
 
     use std::sync::Arc;

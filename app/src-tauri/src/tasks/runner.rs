@@ -65,6 +65,17 @@ pub(super) async fn load_today(
     rules: &DayRules,
     now: UtcDateTime,
 ) -> Result<TodayView, String> {
+    let (snapshot, at) = load_snapshot(store, zone, rules, now).await?;
+    Ok(brief::today(&snapshot, &at))
+}
+
+/// The snapshot Today is built from, and the moment it is built for.
+pub(super) async fn load_snapshot(
+    store: &SqliteTaskStore,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+    now: UtcDateTime,
+) -> Result<(Vec<hyperme_core::tasks::Task>, Now), String> {
     let (today, day_began_ms) = today_of(zone, rules, now);
     let snapshot = store
         .snapshot(today, day_began_ms)
@@ -77,7 +88,7 @@ pub(super) async fn load_today(
         morning_shown_ms: store.morning_at(today).map_err(|e| e.to_string())?,
         today_seen_ms: store.seen_at(today).map_err(|e| e.to_string())?,
     };
-    Ok(brief::today(&snapshot, &at))
+    Ok((snapshot, at))
 }
 
 impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {

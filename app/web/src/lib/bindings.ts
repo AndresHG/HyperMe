@@ -405,6 +405,17 @@ export const commands = {
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
+	/**  The sheet as it opens: the tab (R-14), the counts (R-16) and the empty lines (R-22). */
+	sheetOpen: (options?: InvokeOptions) => __TAURI_INVOKE<SheetOpen>("sheet_open", undefined, options),
+	/**  The sheet closed on `tab`: it opens there again today (R-14). */
+	sheetClosed: (tab: SheetTab, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_closed", { tab }, options),
+	/**  The Today tab: Home's Today block with the next event and the first `limit` lines (R-18). */
+	sheetToday: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SheetToday_Serialize>("sheet_today", { limit }, options),
+	/**
+	 *  What waits for the owner, newest first: the sheet's Waiting tab, and Home's Home page
+	 *  (R-17, R-19).
+	 */
+	homeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<WaitingView_Serialize[]>("home_waiting", undefined, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -1775,6 +1786,15 @@ export type Pill_Deserialize = PillView_Deserialize;
 /**  A state of the pill. */
 export type Pill_Serialize = PillView_Serialize;
 
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView = PlaceView_Serialize | PlaceView_Deserialize;
+
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread?: number | null } | { kind: "history" };
+
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
+
 /**  Privacy → Connected accounts (R-24), in plain words. */
 export type Privacy = {
 	accounts: PrivacyAccount[],
@@ -2022,6 +2042,45 @@ export type SetupView_Serialize = {
 	host_app: string | null,
 };
 
+/**  What the sheet needs as it opens: the tab, the numbers on the tabs and each tab's empty line. */
+export type SheetOpen = {
+	tab: SheetTab,
+	/**  Today's open, ready tasks (R-16). */
+	today: number,
+	waiting: number,
+	/**  The line each tab says with nothing to show, in the strip's order (R-22). */
+	empty: string[],
+};
+
+/**  A tab of the sheet (R-16). */
+export type SheetTab = "today" | "waiting" | "chat" | "dictations";
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday = SheetToday_Serialize | SheetToday_Deserialize;
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday_Deserialize = {
+	page: TodayPage_Deserialize,
+	/**  Today's open, ready tasks before the limit: the number on the tab (R-16). */
+	count: number,
+};
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday_Serialize = {
+	page: TodayPage_Serialize,
+	/**  Today's open, ready tasks before the limit: the number on the tab (R-16). */
+	count: number,
+};
+
 /**  Why a sign-in stopped, for the sheet: `testing` shows the fix step. */
 export type SignInError = SignInError_Serialize | SignInError_Deserialize;
 
@@ -2237,12 +2296,41 @@ export type UndoOutcome = "undone" |
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
+/**  Where a waiting item comes from (R-17). */
+export type WaitingFrom = "connector" | "stale_task" | "dictionary" | "proposals";
+
 /**  A task under "Waiting on", with the blocker's title (R-10). */
 export type WaitingRow = {
 	id: number,
 	title: string,
 	on: string,
 	new: boolean,
+};
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView = WaitingView_Serialize | WaitingView_Deserialize;
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView_Deserialize = {
+	from: WaitingFrom,
+	summary: string,
+	review: PlaceView_Deserialize,
+};
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView_Serialize = {
+	from: WaitingFrom,
+	summary: string,
+	review: PlaceView_Serialize,
 };
 
 /**  The percentiles of one window, or why there are none. */

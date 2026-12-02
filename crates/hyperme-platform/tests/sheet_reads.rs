@@ -1,21 +1,21 @@
-//! Spec 391 slice 2: what opening the quick sheet costs on the real stores. Tests cite
+//! Spec 391 slice 2: what reading the quick sheet's tabs costs on the real stores. Tests cite
 //! `specs/391-dot-quick-sheet/spec.md`, AC-7 (R-28, R-32). Every store is a fresh folder under
 //! the target directory; audio is synthetic.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use hyperme_core::brief::{Meeting, Now};
+use std::collections::HashMap;
+
+use hyperme_core::brief::{self, Now};
 use hyperme_core::config::Retention;
 use hyperme_core::schedule::Zone;
-use hyperme_core::sheet::{
-    ChatTurn, Dictation, SheetNow, Sources, SuggestionWait, Tab, Thread, model,
-};
+use hyperme_core::sheet::{StaleWait, SuggestionWait, Tab, waiting_items};
 use hyperme_core::sync::{self, Event, EventStore};
-use hyperme_core::tasks::{DayRules, Due, Finish, NewTask, Source, TaskStore};
+use hyperme_core::tasks::{DayRules, Due, Finish, NewTask, Source, TaskId, TaskStore};
 use hyperme_core::traits::History;
 use hyperme_platform::dictionary_store::DictionaryStore;
-use hyperme_platform::history::{HistorySettings, SqliteHistory, TurnState};
+use hyperme_platform::history::{HistorySettings, SqliteHistory};
 use hyperme_platform::task_store::SqliteTaskStore;
 use time::{Date, Duration, Month, Time, UtcDateTime, UtcOffset};
 
@@ -169,48 +169,35 @@ fn seed_dictionary(dir: &Path) -> DictionaryStore {
     dictionary
 }
 
-/// AC-7, R-28, R-32: opening each tab reads the local stores and builds the model; with 10 000
-/// tasks (200 of them in today), 1 000 dictations and 200 threads on disk the model stays under
-/// 20 ms per tab, and the reads and model together under 50 ms at the median (the tab-switch
-/// budget of R-32). The worst case, all 10 000 tasks in today, is the model's own test in
-/// `hyperme-core` (tests/sheet.rs). Release builds only;
-/// run with `cargo test --release -p hyperme-platform --test sheet_reads -- --nocapture
-/// --include-ignored` and record the numbers in the pull request.
-#[tokio::test]
-#[cfg_attr(debug_assertions, ignore)]
-async fn opening_each_tab_reads_the_stores_and_builds_quickly() {
-    let dir = temp_dir("open");
-    let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
-    seed_tasks(&tasks).await;
-    seed_events(&tasks);
-    let history = seed_history(&dir.join("history"));
-    let dictionary = seed_dictionary(&dir);
-
-    let at = SheetNow {
-        day: Now {
-            today: today(),
-            day_began_ms: began_ms(),
-            rules: DayRules::default(),
-            morning_shown_ms: None,
-            today_seen_ms: None,
-        },
-        time: hm(12, 0),
-    };
-    for tab in Tab::ALL {
-        let mut reads_ms = Vec::new();
-        let mut model_ms = Vec::new();
-        for _ in 0..21 {
-            let t = Instant::now();
+/// One tab's reads, as the app's commands make them, timed. Returns how many rows it got.
+async fn read_tab(
+    tab: Tab,
+    tasks: &SqliteTaskStore,
+    history: &SqliteHistory,
+    dictionary: &DictionaryStore,
+    at: &Now,
+) -> usize {
+    match tab {
+        // `sheet_today`: Home's Today read, the snapshot and today's meetings.
+        Tab::Today => {
             let snapshot = tasks.snapshot(today(), began_ms()).await.unwrap();
-            let meetings: Vec<Meeting> = sync::meetings_on(&tasks, today(), &Utc)
-                .unwrap()
+            let view = brief::today(&snapshot, at);
+            let meetings = sync::meetings_on(tasks, today(), &Utc).unwrap();
+            view.lines.len().min(LIMIT) + meetings.len().min(1)
+        }
+        // `home_waiting`: the stale tasks from the same snapshot, the dictionary's
+        // suggestions, gathered newest first.
+        Tab::Waiting => {
+            let snapshot = tasks.snapshot(today(), began_ms()).await.unwrap();
+            let created: HashMap<TaskId, i64> =
+                snapshot.iter().map(|t| (t.id, t.created_at)).collect();
+            let stale: Vec<StaleWait> = brief::today(&snapshot, at)
+                .stale
                 .into_iter()
-                .map(|m| Meeting {
-                    title: m.title,
-                    start: m.start.time(),
-                    end: m.end.time(),
-                    account: Some(m.account),
-                    link: m.url,
+                .map(|l| StaleWait {
+                    task: l.id,
+                    at_ms: created[&l.id],
+                    title: l.title,
                 })
                 .collect();
             let suggestions: Vec<SuggestionWait> = dictionary
@@ -220,68 +207,57 @@ async fn opening_each_tab_reads_the_stores_and_builds_quickly() {
                 .map(|s| SuggestionWait {
                     written: s.written,
                     heard: s.heard,
-                    at_ms: 0,
+                    at_ms: s.first_seen_ms,
                 })
                 .collect();
-            let thread = history
-                .threads(None, 1)
-                .unwrap()
-                .first()
-                .map(|newest| Thread {
-                    id: newest.id,
-                    turns: history
-                        .turns(newest.id)
-                        .unwrap()
-                        .into_iter()
-                        .map(|turn| ChatTurn {
-                            question: turn.question,
-                            answer: turn.answer,
-                            failed: turn.state == TurnState::Failed,
-                        })
-                        .collect(),
-                });
-            let dictations: Vec<Dictation> = history
-                .page(None, 10)
-                .unwrap()
-                .into_iter()
-                .map(|item| Dictation {
-                    id: item.id,
-                    started_ms: item.started_ms,
-                    failed: item.state == "failed",
-                    has_audio: item.has_audio,
-                    text: item.text,
-                })
-                .collect();
-            reads_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-
-            let sources = Sources {
-                snapshot: &snapshot,
-                meetings: &meetings,
-                connectors: &[],
-                suggestions: &suggestions,
-                proposals: 0,
-                thread: thread.as_ref(),
-                dictations: &dictations,
-            };
-            let t = Instant::now();
-            let view = model(tab, &sources, &at);
-            model_ms.push(t.elapsed().as_secs_f64() * 1000.0);
-            assert!(view.empty.is_none(), "{tab:?}");
+            waiting_items(&[], &stale, &suggestions, 0).len()
         }
-        let stats = |v: &mut Vec<f64>| {
-            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            (v[v.len() / 2], v[v.len() - 1])
-        };
-        let (reads_median, reads_max) = stats(&mut reads_ms);
-        let (model_median, model_max) = stats(&mut model_ms);
-        println!(
-            "{tab:?}, 21 runs: reads median {reads_median:.2} ms max {reads_max:.2} ms; \
-             model median {model_median:.2} ms max {model_max:.2} ms"
-        );
-        assert!(model_max < 20.0, "{tab:?}: model {model_max:.2} ms");
-        assert!(
-            reads_median + model_median < 50.0,
-            "{tab:?}: reads {reads_median:.2} ms + model {model_median:.2} ms"
-        );
+        // Home's `chat_threads` with a limit of 1, then `chat_turns`.
+        Tab::Chat => {
+            let newest = history.threads(None, 1).unwrap();
+            history.turns(newest[0].id).unwrap().len()
+        }
+        // Home's `home_page` with a limit of 10.
+        Tab::Dictations => history.page(None, 10).unwrap().len(),
+    }
+}
+
+/// How many task lines the sheet asks for.
+const LIMIT: usize = 20;
+
+/// AC-7, R-28, R-32: reading each tab's data through Home's reads, with 10 000 tasks (200 of
+/// them in today), 1 000 dictations and 200 threads on disk, takes under 20 ms per tab at the
+/// median. No network: these are the local stores' own queries, and `hyperme-core` and
+/// `hyperme-platform`'s stores have no network code. Release builds only; run with
+/// `cargo test --release -p hyperme-platform --test sheet_reads -- --nocapture
+/// --include-ignored` and record the numbers in the pull request.
+#[tokio::test]
+#[cfg_attr(debug_assertions, ignore)]
+async fn each_tab_reads_its_data_in_under_20_ms() {
+    let dir = temp_dir("open");
+    let tasks = SqliteTaskStore::open(&dir.join("hyperme.sqlite3")).unwrap();
+    seed_tasks(&tasks).await;
+    seed_events(&tasks);
+    let history = seed_history(&dir.join("history"));
+    let dictionary = seed_dictionary(&dir);
+    let at = Now {
+        today: today(),
+        day_began_ms: began_ms(),
+        rules: DayRules::default(),
+        morning_shown_ms: None,
+        today_seen_ms: None,
+    };
+    for tab in Tab::ALL {
+        let mut ms = Vec::new();
+        for _ in 0..21 {
+            let t = Instant::now();
+            let rows = read_tab(tab, &tasks, &history, &dictionary, &at).await;
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            assert!(rows > 0, "{tab:?}");
+        }
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (median, max) = (ms[ms.len() / 2], ms[ms.len() - 1]);
+        println!("{tab:?}, 21 runs: median {median:.2} ms, max {max:.2} ms");
+        assert!(median < 20.0, "{tab:?}: {median:.2} ms");
     }
 }

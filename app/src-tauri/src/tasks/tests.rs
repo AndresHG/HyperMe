@@ -952,3 +952,89 @@ fn review_refuses_mail_before_0_3() {
     assert!(server::review_target(&off, "google", "calendar").is_ok());
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }
+
+// --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
+
+/// Spec 391 AC-5, R-18, R-28: the sheet's Today is Home's Today block, read the same way, cut
+/// to the next event that has not ended and the first `limit` lines in Home's order; the count
+/// is every open, ready task, and "Waiting on" stays in Home.
+#[test]
+fn the_sheets_today_is_homes_today_with_a_limit() {
+    let store = store("sheet_today");
+    for title in [
+        "Pay the invoice",
+        "Call the bank",
+        "Write the report",
+        "Plan the week",
+    ] {
+        block_on(store.add(task(title, day(FRI), day(FRI)))).unwrap();
+    }
+    let blocker = block_on(store.add(task("Get the quote", day(FRI), day(FRI)))).unwrap();
+    let mut blocked = task("Sign the contract", day(FRI), day(FRI));
+    blocked.blocked_by = vec![blocker];
+    block_on(store.add(blocked)).unwrap();
+    let now = local(FRI, 9, 48);
+    let clock = FixedClock(now);
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), now)).unwrap();
+    let meetings = [
+        meeting("Standup", local(FRI, 9, 0), 15),
+        meeting("Review", local(FRI, 9, 40), 30),
+        meeting("Planning", local(FRI, 10, 0), 60),
+    ];
+    let home = today_page(&view, &meetings, now, &clock);
+
+    let sheet = limit_today(home.clone(), 3);
+    assert_eq!(sheet.count, 5, "every ready task, before the limit");
+    assert_eq!(
+        sheet.page.lines,
+        home.lines[..3],
+        "Home's rows, in Home's order"
+    );
+    assert_eq!(
+        sheet
+            .page
+            .meetings
+            .iter()
+            .map(|m| (m.title.as_str(), m.now))
+            .collect::<Vec<_>>(),
+        [("Review", true)],
+        "the next event that has not ended"
+    );
+    assert!(sheet.page.waiting.is_empty());
+    assert_eq!(sheet.page.done_today, home.done_today);
+
+    let evening = local(FRI, 18, 0);
+    let late = today_page(&view, &meetings, evening, &FixedClock(evening));
+    assert!(limit_today(late, 3).page.meetings.is_empty(), "all ended");
+    assert_eq!(limit_today(home, 10).page.lines.len(), 5);
+}
+
+/// Spec 391 AC-6, R-17: stale tasks wait for the owner, from the same snapshot as Today, with
+/// their creation time for the newest-first order.
+#[test]
+fn stale_tasks_wait_from_todays_snapshot() {
+    let store = store("sheet_stale");
+    let mut stale = task("Renew the passport", day(THU), day(THU));
+    stale.created_at = 1_234;
+    let stale = block_on(store.add(stale)).unwrap();
+    block_on(store.add(task("Fresh one", day(FRI), day(FRI)))).unwrap();
+    for d in [FRI, FRI + 1, FRI + 2] {
+        block_on(store.roll_over(day(d))).unwrap();
+    }
+    let now = local(FRI + 2, 10, 0);
+    let (snapshot, at) = block_on(load_snapshot(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(
+        stale_waits(&snapshot, &at),
+        [hyperme_core::sheet::StaleWait {
+            task: stale,
+            title: "Renew the passport".to_owned(),
+            at_ms: 1_234,
+        }]
+    );
+}

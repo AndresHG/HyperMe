@@ -138,6 +138,7 @@ fn view_of(store: &DictionaryStore, path: &Path, dictionary: &Dictionary) -> Vie
                  heard,
                  seen,
                  last_app,
+                 ..
              }| Suggested {
                 written,
                 heard,
@@ -309,6 +310,20 @@ pub fn dictionary_learning(app: AppHandle, on: Option<bool>) -> Result<bool, Str
         }
         store.learning()
     })
+}
+
+/// The suggestions waiting for a yes, for the quick sheet's Waiting tab (spec 391, R-17);
+/// none when the store could not be read.
+pub fn suggestion_waits(app: &AppHandle) -> Vec<hyperme_core::sheet::SuggestionWait> {
+    with_store(app, |store, _| store.suggestions())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| hyperme_core::sheet::SuggestionWait {
+            written: s.written,
+            heard: s.heard,
+            at_ms: s.first_seen_ms,
+        })
+        .collect()
 }
 
 /// How many suggestions wait, for the Home page's line (R-22).
