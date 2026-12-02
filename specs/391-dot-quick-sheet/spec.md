@@ -290,12 +290,13 @@ numbers are kept stable rather than in order. R-45 to R-50 and AC-20 to AC-23 ca
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. The bubble is visible only while shown and not hidden for the pill. A press that
-  moves less than 4 pt is a click; the drag is Swift's own tracking loop, so every drag gives one
-  drag started and one drag ended (design.md). Commands that arrive during a drag are applied when
+  moves less than 4 pt is a click; every drag gives exactly one drag started and one drag ended
+  (design.md says how). Commands that arrive during a drag are applied when
   it ends.
-- R-48. Whenever the pill's panel shows something (a dictation's pill, its done, error or retry
-  states, or any card, including those that rise on their own, R-30), it shall take the bubble's
-  place: the pill's page grows from the bubble's place, and the native bubble hides once that
+- R-48. Whenever the pill's panel shows a pill state or a card, never the sheet (a dictation's
+  pill, its done, error or retry states, or any card, including those that rise on their own,
+  R-30), it shall take the bubble's place, with no bubble command sent before recording has
+  started: the pill's page grows from the bubble's place, and the native bubble hides once that
   first frame is drawn (or after 300 ms if it is late), so neither a gap nor both shapes stay on
   screen. When the page has shrunk back to the bubble's size, the bubble shows again, and then
   the pill's panel is ordered out. *(QS-12, recommended answer; the owner may choose otherwise.)*
@@ -464,7 +465,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   with no dictation each tell the bubble to hide on the page's first-frame message for that kind,
   and after 300 ms when no such message comes; the bubble is told to show when the page reports it
   has shrunk to the bubble's size, before the panel is ordered out. No bubble command is sent
-  between the hotkey's key-down and recording start. The Linux CI job builds without Swift and its
+  between the hotkey's key-down and recording start. Opening the sheet sends no
+  `hidden_for_pill(true)`. The Linux CI job builds without Swift and its
   bubble is the fixed bead whose click opens Home. (R-48 to R-50)
 - AC-23 *(live)*: On the owner's Mac, before the native bubble merges: idle footprint and CPU over
   100 s with the native bubble shown, ringed and not, against the 0.1 bead; a 30 s drag recorded at
@@ -530,7 +532,7 @@ choice of a native Swift bubble; QS-11 and QS-12 came with it and are open.
 | QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
 | QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |
 | QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag. B: a native bubble that opens the current sheet. C: everything native | Decided by the owner, 2 December 2026: B, "Native Swift bubble (Recommended)": on the Mac the bubble is a small native Swift piece, floating, draggable, a bit bigger, the HyperMe logo with live effects; everything else stays in Rust and the current interface; Linux and Windows keep today's fixed bubble that opens the full app; memory and smoothness measured before it merges (D-8). This replaces the earlier "open for later" |
-| QS-11 | What the native bubble looks like ([mockups](../../docs/ux/native-bubble-looks.svg)); this changes U-13's 14 pt bead on the Mac | A: a bigger glass bead (24 pt) with the logo's pill inside; the violet halo as today. D (not drawn): the same bigger glass bead with no logo, today's bead only larger. B: the speed pill itself, the logo on its dark tile (36 by 22 pt); on hover it moves forward and its trails appear; when something waits its violet dot glows with each breath and a ring stays; it widens into the recording pill. C: a violet orb (28 pt) with the logo's pill inside and a glow | **Open.** Recommended: B. It is the logo, so people learn the brand from the thing on screen all day, and it is the same shape as the recording pill, so going from bubble to pill barely shows. A is quieter but the logo is tiny; C is easiest to find but the loudest thing on screen all day |
+| QS-11 | What the native bubble looks like ([mockups](../../docs/ux/native-bubble-looks.svg)); this changes U-13's 14 pt bead on the Mac | A: a bigger glass bead (24 pt) with the logo's pill inside; the violet halo as today. D (not drawn): the same bigger glass bead with no logo, today's bead only larger. B: the speed pill itself, the logo on its dark tile (36 by 22 pt); on hover it moves forward and its trails appear; when something waits its violet dot glows with each breath and a ring stays; it widens into the recording pill. C: a violet orb (28 pt) with the logo's pill inside and a glow | **Open.** Recommended: B. It is the logo, so people learn the brand from the thing on screen all day, and it is the same shape as the recording pill, so going from bubble to pill barely shows. A is quieter but the logo is tiny; C is easiest to find but the loudest thing on screen all day; D is the quietest, but carries no brand mark |
 | QS-12 | While you dictate, what the native bubble does | A: it hands over: the recording pill (today's) takes its place and the bubble hides until the pill has gone. B: it stays on screen beside the pill and shows the recording and working states itself (a glow that follows your voice), while the pill shows the words. C: the pill is rewritten in Swift too, so one native shape does everything | **Open.** Recommended: A. One shape on screen, as today; the pill, its words and its cards stay as built; nothing is written twice; with look B the hand-over barely shows. B puts two shapes on screen; C rewrites the pill and needs a second one for Linux and Windows |
 | QS-9 | Which tab the sheet opens on | A: Waiting when something waits, otherwise where you left it, Today first each day. B: always Today. C: always Chat | Decided by the owner, 2 December 2026: A |
 | QS-10 | The pop-out key | A: ⌘↑ "Open in HyperMe" opens the Home window on the same place. B: a button only | Decided by the owner, 2 December 2026: A |

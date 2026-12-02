@@ -392,11 +392,13 @@ Details slice 1 settles and records in its pull request:
 | C. The pill in Swift too | One native renderer | Rewrites the pill and its cards; a second pill for Linux and Windows; stalls 0.2 |
 
 How A works: the hotkey path is unchanged; Rust shows the pill's panel at the bubble's place as
-today. Whatever the panel shows (a dictation's pill, its done, error or retry state, or a card
-raised by `show_card` with no dictation, such as the morning card or a nudge), the page draws its
+today. Whenever the panel shows a pill state or a card, never the sheet (a dictation's pill, its
+done, error or retry state, or a card raised by `show_card` with no dictation, such as the morning
+card or a nudge), the page draws its
 first frame growing from a bubble-sized shape and calls `pill_drawn(kind)`. Today the page calls
 it only for `recording` (`Pill.svelte:39`), and the command only writes a timing mark
-(`runtime.rs:1407`, async, no `AppHandle`); it is extended to every non-idle kind and gains the
+(`runtime.rs:1407`, async, no `AppHandle`); it is extended to every pill and card kind (not
+`sheet`, which keeps the bubble showing, R-43) and gains the
 app handle to tell the runtime, still writing the mark while measuring. Rust then sends
 `hidden_for_pill(true)`, or after 300 ms without the message; the bubble fades out over about
 80 ms. When the pill and cards go, the page shrinks to the bubble's size and says so, Rust sends
