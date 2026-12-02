@@ -263,15 +263,20 @@ From docs read on 2 December 2026 and this repository's measurements:
 | Work for 0.2 | Small to medium | Medium | Large; stalls 0.2 |
 | Main risk | Drag, hover and menu from an inactive panel (slice 1 spike) | The hand-off flicker | The rewrite |
 
-### Recommendation (chosen by the owner, 2 December 2026, QS-8)
+### Recommendation (built first; Swift left open by the owner, 2 December 2026, QS-8)
 
 **A: keep the bubble in the current panel and page**, with the native pieces done from Rust: the
 window-server drag, snapping, pointer tracking, the click-outside monitor, the context menu.
 That gives the feel the owner liked in the reference (drag anywhere, always in front, click to
 open) without a second UI stack, and keeps the bubble and the pill one shape. Swift adds nothing
 that `objc2` from Rust cannot do here. If slice 1's spike finds that a drag or menu from the page
-activates the app, or AC-16 shows lag or memory over budget, fall back to **B written in Rust with
-`objc2-app-kit`**, never Swift, and keep the sheet in the page.
+activates the app, or AC-16 shows lag or memory over budget, fall back to **B**, a native bubble,
+and keep the sheet in the page.
+
+The owner likes native Swift bubbles he has used and leaves Swift open: once he has used the Rust
+bubble, he decides whether B is written in Swift (best AppKit integration, but macOS only, so
+Linux and Windows need their own bubble) or in Rust with `objc2-app-kit`. Slice 9's live check
+gives him the numbers for that choice.
 
 ## Architecture
 

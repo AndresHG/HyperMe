@@ -276,8 +276,8 @@ numbers are kept stable rather than in order.
 - R-35. Idle CPU with the bubble shown, ringed or not, shall stay at 0.0% over 100 s outside the
   three breaths. At rest nothing animates or ticks, and the only native work is the panel's
   pointer tracking.
-- R-36. The bubble shall add no process at rest: it is drawn in the pill's existing page (design.md,
-  QS-8).
+- R-36. The bubble shall add no process at rest: it is drawn in the pill's existing page (design.md;
+  QS-8 may revisit this after the owner has used it).
 
 ### With the preview switch off
 
@@ -422,7 +422,7 @@ to questions, not approval of the spec.
 | QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
 | QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
 | QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |
-| QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag, so it drags as smoothly; build natively only if the live check fails. B: a native bubble that opens the current sheet. C: everything native | Decided by the owner, 2 December 2026: A; go native only if the live check fails |
+| QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag, so it drags as smoothly; build natively only if the live check fails. B: a native bubble that opens the current sheet. C: everything native | Open for later, owner, 2 December 2026: build A first; whether the bubble moves to Swift is decided after the owner has used the Rust bubble ("I'm happy having this as Swift… it just depends on what the experience is with the Rust version of the bubble"). Swift would need a separate bubble for Linux and Windows |
 | QS-9 | Which tab the sheet opens on | A: Waiting when something waits, otherwise where you left it, Today first each day. B: always Today. C: always Chat | Decided by the owner, 2 December 2026: A |
 | QS-10 | The pop-out key | A: ⌘↑ "Open in HyperMe" opens the Home window on the same place. B: a button only | Decided by the owner, 2 December 2026: A |
 
@@ -433,7 +433,7 @@ The picture the coordinator first lacked was received the same day (described ab
 | # | Decision | Source |
 | --- | --- | --- |
 | D-1 | One shape; the bubble at rest is option B (glass that breathes); a click opens a small quick sheet with a way into Home | Owner, 26 November 2026, U-8, U-10, U-13 |
-| D-2 | The bubble and sheet stay in the existing pill panel and page; native code only for panel hooks (window drag, pointer tracking, click outside, the context menu, the grip's resize); a native bubble in Rust only if the live check fails (QS-8) | Owner, 2 December 2026; design.md |
+| D-2 | The bubble and sheet stay in the existing pill panel and page; native code only for panel hooks (window drag, pointer tracking, click outside, the context menu, the grip's resize); built first; a native bubble (in Swift or in Rust) stays open until the owner has used it (QS-8) | Owner, 2 December 2026; design.md |
 | D-3 | Every new surface behind the 0.2 preview switch; preview off is 0.1 exactly | Owner, 29 November 2026 (0.2 plan) |
 | D-4 | The reference picture is an idea of how to interact, not a look to copy; HyperMe's own look stays, and nothing in the repository shows or names the reference app | Owner, 2 December 2026, relayed by the 0.2 coordinator; U-8 |
 | D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
