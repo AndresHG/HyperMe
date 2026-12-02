@@ -84,11 +84,14 @@ fn registry(
     config: &hyperme_core::config::Config,
 ) -> Result<hyperme_core::registry::Registry, String> {
     let dir = crate::runtime::data_dir(app).join("presets");
-    hyperme_core::connector_settings::registry(
+    let registry = hyperme_core::connector_settings::registry(
         dir.is_dir().then_some(dir.as_path()),
         &config.connectors,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // Mail is a 0.3 feature (owner, 1 December 2026): without the 0.3 preview no mail pull runs,
+    // so no mail is kept, counted or turned into Reply tasks.
+    Ok(hyperme_core::preview::gate_pulls(registry, config))
 }
 
 /// The connectors' registry, from the presets and the config (spec 27: tickets).

@@ -834,6 +834,14 @@ impl Registry {
         self
     }
 
+    /// Drops every pull into `into` ("mail"), keeping the servers and their tools.
+    pub fn without_pulls_into(mut self, into: &str) -> Registry {
+        for connector in &mut self.connectors {
+            connector.pulls.retain(|pull| pull.into != into);
+        }
+        self
+    }
+
     pub fn get(&self, id: &str) -> Option<&Connector> {
         self.connectors.iter().find(|connector| connector.id == id)
     }

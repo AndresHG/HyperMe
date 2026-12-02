@@ -212,6 +212,9 @@ pub struct Preview {
     /// Voice commands and the to-do list (0.2).
     #[serde(default)]
     pub v0_2: bool,
+    /// Email (0.3). Counts only with `v0_2` on: see [`crate::preview::v0_3`].
+    #[serde(default)]
+    pub v0_3: bool,
 }
 
 /// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that

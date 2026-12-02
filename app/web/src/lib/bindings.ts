@@ -46,6 +46,12 @@ export const commands = {
 	 *  `hyperme_core::preview::v0_2`; a config that does not load counts as off.
 	 */
 	previewV02: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_2", undefined, options),
+	/**
+	 *  The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
+	 *  `hyperme_core::preview::v0_3`, on only with 0.2 on too; a config that does not load
+	 *  counts as off.
+	 */
+	previewV03: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_3", undefined, options),
 	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
 	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
 	/**  One item again, after an action changed it. */
@@ -914,6 +920,11 @@ export type ConfigView_Deserialize = {
 	timing_log: boolean,
 	/**  The 0.2 preview switch (`hyperme_core::preview`). */
 	preview_v0_2: boolean,
+	/**
+	 *  The 0.3 preview switch as written in the file; it counts only with 0.2 on
+	 *  (`hyperme_core::preview::v0_3`).
+	 */
+	preview_v0_3: boolean,
 };
 
 export type ConfigView_Serialize = {
@@ -944,6 +955,11 @@ export type ConfigView_Serialize = {
 	timing_log: boolean,
 	/**  The 0.2 preview switch (`hyperme_core::preview`). */
 	preview_v0_2: boolean,
+	/**
+	 *  The 0.3 preview switch as written in the file; it counts only with 0.2 on
+	 *  (`hyperme_core::preview::v0_3`).
+	 */
+	preview_v0_3: boolean,
 };
 
 /**  A connector server asks something (specs/166). */
