@@ -160,7 +160,8 @@ export const commands = {
 	answerPaste: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_paste", undefined, options),
 	/**
 	 *  ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
-	 *  back into the dot (R-3; spec 391, R-29, AC-13).
+	 *  back into the dot; an answer still streaming keeps going into the thread (R-3; spec 391,
+	 *  R-29, AC-13).
 	 */
 	answerOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("answer_open", undefined, options),
 	/**

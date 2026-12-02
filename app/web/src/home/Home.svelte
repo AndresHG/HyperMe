@@ -37,9 +37,20 @@
   }
 
   // Rust reaches the sheet through these.
-  const w = window as Window & { openSettings?: (s: string) => void; closeSettings?: () => void };
+  const w = window as Window & {
+    openSettings?: (s: string) => void;
+    closeSettings?: () => void;
+    openAt?: (target: string) => void;
+  };
   w.openSettings = openSettings;
   w.closeSettings = closeSettings;
+  // ⌘O on an answer card (spec 391, R-29; review of PR 398): the section opens afresh at its
+  // target even when the address already names it, as after the user went to another thread.
+  w.openAt = (target: string) => {
+    location.hash = target;
+    hash = location.hash;
+    generation++;
+  };
 
   function onkeydown(e: KeyboardEvent) {
     // The sheet keeps the keyboard while it is open, as its frame once did.

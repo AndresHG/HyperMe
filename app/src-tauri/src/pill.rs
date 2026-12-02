@@ -1390,9 +1390,9 @@ mod level_tests {
     }
 
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one
-    /// does: the page shows it on every answer that has not failed, with no length test (⌘O
-    /// beside it while the card holds its keys, like every other button), and the card carries
-    /// the thread it opens.
+    /// does, and so does a failed one (it takes ⌘O too; review of PR 398): the page shows it on
+    /// every answer, with no length test (⌘O beside it while the card holds its keys, like every
+    /// other button), and the card carries the thread it opens.
     #[test]
     fn every_answer_card_offers_open_in_chat() {
         use super::{AnswerState, answer_card};
@@ -1405,20 +1405,17 @@ mod level_tests {
         assert!(!page.contains("More in Chat"));
         assert!(!page.contains("card.more"));
         let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>"#;
-        assert_eq!(
-            page.matches(button).count(),
-            1,
-            "one button, in the answer branch"
-        );
-        let answer = page.split("{#if card.failed}").nth(1).unwrap();
-        let (_failed, shown) = answer.split_once("{:else}").unwrap();
-        assert!(
-            shown
-                .split("<div class=\"keys\">")
-                .next()
-                .unwrap()
-                .contains(button)
-        );
+        let answer = page
+            .split("{#if card?.kind === 'answer'}")
+            .nth(1)
+            .and_then(|rest| rest.split("{:else if card?.kind === 'command'}").next())
+            .unwrap();
+        let (failed, shown) = answer.split_once("{:else}").unwrap();
+        for branch in [failed, shown] {
+            let above_keys = branch.split("<div class=\"keys\">").next().unwrap();
+            assert_eq!(above_keys.matches(button).count(), 1, "{branch}");
+        }
+        assert_eq!(page.matches(button).count(), 2, "only on answers");
     }
 
     /// Spec 391, AC-13 (R-29): ⌘O on a one-line answer opens Chat, through the keys the answer

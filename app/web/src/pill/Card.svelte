@@ -18,9 +18,13 @@
 <div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
   {#if card?.kind === 'answer'}
     <h1 class="question">{card.title}</h1>
+    <!-- Spec 391, R-29: Open in Chat on every answer, whatever its length, failed or not; it
+         opens this answer's thread. -->
     {#if card.failed}
       <div class="answer failed">{card.failed}</div>
-      <div class="more-row"></div>
+      <div class="more-row">
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
+      </div>
       <div class="keys">
         <button class="main" onclick={() => commands.answerRetry()}>Retry</button>
         <button onclick={() => commands.answerPaste()}>Paste as text{#if held}<kbd>⌘↵</kbd>{/if}</button>
@@ -30,7 +34,6 @@
     {:else}
       <div class="answer" class:thinking={!card.done && card.text === 'Thinking…'}>{card.text}</div>
       <div class="more-row">
-        <!-- Spec 391, R-29: on every answer, whatever its length; it opens this answer's thread. -->
         <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
         {#if card.note}<span class="note">{card.note}</span>{/if}
       </div>

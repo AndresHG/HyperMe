@@ -106,6 +106,18 @@ pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
     }
 }
 
+/// The script that moves an open Home window to `resolved`. A thread (`chat/42`) opens afresh
+/// through the page's `openAt` even when the address already names it, so ⌘O on a later card
+/// of that thread shows it again after the user went to another (review of PR 398).
+pub fn move_script(resolved: &str) -> String {
+    let target = serde_json::json!(resolved);
+    if resolved.starts_with("chat/") {
+        format!("window.openAt ? window.openAt({target}) : (location.hash = {target})")
+    } else {
+        format!("location.hash = {target}")
+    }
+}
+
 // ---- Row actions (slice 4): the decisions, pure and tested on every platform ----
 
 use hyperme_core::dictation::Status;
@@ -390,8 +402,8 @@ mod window {
 
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, paste_again, resolve,
-        sections, thread_hash,
+        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, move_script,
+        paste_again, resolve, sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -507,7 +519,7 @@ mod window {
             if !window.is_focused().unwrap_or(false) {
                 record_front_app(app);
             }
-            let _ = window.eval(format!("location.hash = {}", serde_json::json!(resolved)));
+            let _ = window.eval(move_script(&resolved));
             let _ = window.show();
             let _ = window.set_focus();
             return;
@@ -1203,15 +1215,17 @@ mod tests {
         assert_eq!(thread_hash(0, &off), "home");
     }
 
-    /// Spec 391, AC-13 (R-29): Home hands Chat the thread in its address (`#chat/42`), and Chat
-    /// opens that thread rather than the newest, so a newer typed thread does not hide it.
+    /// Spec 391, AC-13 (R-29), review of PR 398: an open Home moves to an answer's thread
+    /// afresh, even when its address already names it; other targets move as before. The
+    /// page's half (`openAt`, the thread shown) is in app/ui-tests, `home-chat-thread`.
     #[test]
-    fn chat_opens_the_thread_in_the_address() {
-        let home = include_str!("../../web/src/home/Home.svelte");
-        assert!(home.contains("<Chat thread={chatThread(route.block)} />"));
-        let chat = include_str!("../../web/src/home/Chat.svelte");
-        assert!(chat.contains("let { thread = null }: { thread?: number | null } = $props();"));
-        assert!(chat.contains("load().then(() => show(thread ?? threads[0]?.id ?? null));"));
+    fn an_open_home_reopens_a_thread() {
+        assert_eq!(
+            move_script("chat/42"),
+            r#"window.openAt ? window.openAt("chat/42") : (location.hash = "chat/42")"#
+        );
+        assert_eq!(move_script("chat"), r#"location.hash = "chat""#);
+        assert_eq!(move_script("home/brief"), r#"location.hash = "home/brief""#);
     }
 
     /// The Home page's sources (app/web/src/home, spec 257), by name.

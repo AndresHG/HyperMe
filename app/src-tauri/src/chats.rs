@@ -605,6 +605,9 @@ async fn stream_into_card(
         |t| {
             shown.store(t, Ordering::Relaxed);
             kept.set();
+            // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
+            // 391, R-29). The thread is known before the first word.
+            crate::runtime::show_question_card(app, card(AnswerState::Thinking), true);
         },
         |piece| {
             text.push_str(piece);
@@ -641,6 +644,9 @@ async fn stream_into_card(
         Err(message) => return Err(message),
     };
     crate::runtime::show_question_card(app, card(state), true);
+    // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
+    // thread, reads the finished turn.
+    crate::home::refresh(app, &format!("chat/{}", shown.load(Ordering::Relaxed)));
     Ok(spoken)
 }
 
@@ -900,12 +906,15 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
 }
 
 /// ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
-/// back into the dot (R-3; spec 391, R-29, AC-13).
+/// back into the dot; an answer still streaming keeps going into the thread (R-3; spec 391,
+/// R-29, AC-13).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
-    let thread = answer_on_screen(&app).map_or(0, |view| view.thread);
-    crate::runtime::card_dismiss(app.clone());
+    // Handed to Home, not closed: not cancelled, not deleted with Keep chats off (review of PR
+    // 398). 0 (no answer on screen, or its thread not known yet) opens Chat at its newest
+    // thread, as before: intended.
+    let thread = crate::runtime::answer_to_home(&app);
     crate::home::open_thread(&app, thread);
 }
 
