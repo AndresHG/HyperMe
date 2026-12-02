@@ -83,27 +83,89 @@ tail), red count badges on the bubble (U-13's ring instead, QS-6), side chats an
 
 | Option | For | Against |
 | --- | --- | --- |
-| **A. Medium tabbed sheet, 420 by 520 pt** (recommended) | Big enough to answer, read a thread and type; small enough to sit over work without hiding it; keeps Home as the place for lasting work (U-10) | More to build than one page |
+| **A. Medium tabbed sheet, 420 by 520 pt** (chosen by the owner, 2 December 2026, as the starting size, resizable) | Big enough to answer, read a thread and type; small enough to sit over work without hiding it; keeps Home as the place for lasting work (U-10) | More to build than one page |
 | B. Small one-page sheet (UX.md's plan) | Least to build | No room to read or continue a chat, which is what the owner asked for |
 | C. Large panel, most of the screen (the reference) | Everything in one place | It is Home again, over the work; two big surfaces to keep in step |
 | D. Home straight away | Nothing new | A full window and a focus change for a glance |
 
+### Resizing the sheet (QS-2)
+
+The owner chose the medium sheet as the starting size and asked that it be resizable "to whatever
+you prefer every time", with a corner grip as in his reference. The rule that keeps this simple
+next to a bubble that can sit on any edge: **the sheet stays attached to the bubble, and only the
+sides away from it move.** The grip goes in a far corner, away from the bubble's edge (R-38): top
+for a bubble on the bottom edge, bottom for the top edge, and so on; of the two far corners, the
+one toward the larger part of the screen. The edge facing the bubble stays put during a drag. One size is remembered; each open fits it into the room on the bubble's side
+(R-39, R-41) without overwriting it, so a smaller screen or a cramped edge never shrinks the size
+for good.
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Grip in the far corner, plus the two edges at it** (chosen) | Never covers or leaves the bubble; matches the reference's corner; works on every edge | The grip changes corner when the bubble moves |
+| Every edge and corner resizes | Familiar from ordinary windows | Edges near the bubble would pull the sheet off it or over it |
+| Fixed size choices (small, medium, large) | Simplest | Not what the owner asked for |
+
+Along the bubble's edge the sheet resizes evenly on both sides, so it stays centred on the bubble
+and reopens where it was left; only when one side meets the screen's margin does the other side
+take the rest (R-38). Across, only the far edge moves.
+
+How it is built (slice 1 spike, then the resize slice):
+
+- **Presses are caught natively, on the real mouse-down.** The page does not start a resize or a
+  drag by message: by the time an IPC message arrives the mouse-down has gone and a quick press may
+  already be released (tao says the same of async drags, `window_delegate.rs:872`). The panel
+  class overrides `sendEvent:` (or a local `NSEvent` monitor runs while the panel shows) and
+  hit-tests the mouse-down against the bubble's cell and the grip and its two edges, which Rust
+  knows from the pure `grow_from` geometry. Everything else goes to the web view as today.
+- **Resize.** On a grip mouse-down, Rust checks `NSEvent.pressedMouseButtons` and runs a short
+  tracking loop (`nextEventMatchingMask` until mouse-up) that sets the panel's frame on each event
+  from `resize(frame, grip, pointer, limits)`. The web view only reflows with CSS; no message goes
+  to the page per frame. On mouse-up Rust saves the size and tells the page the press ended, since
+  the loop consumed the mouse-up the page would otherwise get.
+- **Bubble drag.** On a bubble mouse-down Rust keeps the event; a mouse-up within 4 pt is a click
+  (sent to the page), and the first mouse-dragged past 4 pt calls `performWindowDragWithEvent`
+  with that event, so the window server moves the panel.
+- **Focus.** A non-activating panel gets these events without being key, so the app in front
+  keeps focus; the loop never calls anything that makes the panel key (R-42).
+- **Cursor.** Cursor rects apply only in the key window. A tracking area with
+  `NSTrackingActiveAlways` and `cursorUpdate` may set the resize cursor while another app is in
+  front; that is not certain, so the spike checks it. If macOS does not allow it, only the visible
+  grip resizes (no edge resize) and the cursor stays an arrow (R-42).
+- The panel's own `resizable` style is not used: a borderless panel has no edges for the window
+  server to grab, and tao has no drag-resize on macOS (`window_delegate.rs:869`).
+- The spike checks that the loop keeps up at 120 Hz while WebKit reflows. If it does not, the page
+  shows the old layout stretched to the new frame until mouse-up and reflows once (fallback, told
+  to the owner).
+
+### The panel while the sheet is open
+
+The pill and cards take the bubble's place, as today. The sheet is different: the bubble stays
+visible so a click on it can close the sheet (R-4). With one panel and one page, the panel's frame
+while the sheet is open is the sheet, the 8 pt gap and the bubble's 22 pt cell on the bubble's
+side. The part of that strip beside the bubble is transparent but still the panel's, and Tauri has
+no click-through for transparent areas (tauri#6164). So a click there counts as a click outside and
+closes the sheet (R-43); it does not reach the app below. The strip is 30 pt deep next to a sheet
+that is already open, so this is a small, predictable cost. Making that strip pass clicks through
+would need a second panel for the bubble (option B), which is not worth it for 0.2.
+
 ### Where the bubble lives (QS-3)
 
-U-8 put one shape at the bottom centre so there is "only one place to look". The owner now
-leans to a bubble he can drag anywhere, as in his reference. The two fit if everything keeps
+U-8 put one shape at the bottom centre so there is "only one place to look". The owner
+chose on 2 December 2026 a bubble he can drag anywhere, as in his reference (QS-3). The two fit if
+everything keeps
 growing from the bubble wherever it is: the place is the user's, the "one place" rule holds.
 
 | Option | For | Against |
 | --- | --- | --- |
-| **A. Drag anywhere, snap to the nearest edge, remembered** (recommended) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
+| **A. Drag anywhere, snap to the nearest edge, remembered** (chosen by the owner, 2 December 2026) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
 | B. Fixed bottom centre (U-8 as written) | Built; nothing to learn | Covers what sits there in some apps; not what the owner asked for |
 | C. Along the bottom edge only | Simple | Half of what he asked for |
 
 Smoothness is not a reason to go native here: the drag is done by the window server through
 AppKit's `performWindowDragWithEvent`, which tao already calls for Tauri windows (tao 0.37.3,
-`window.rs:88`), the same call a native app would make. The page only starts it on a press that
-moves more than 4 pt (R-8); a shorter press is a click.
+`window.rs:88`), the same call a native app would make. Rust starts it from the real mouse-down
+once the press moves more than 4 pt (R-8; "Resizing the sheet" below says how); a shorter press is
+a click.
 
 ### The alert mark (QS-6)
 
@@ -187,7 +249,7 @@ From docs read on 2 December 2026 and this repository's measurements:
 
 ### The three ways
 
-| | **A. Current panel and page** (recommended) | B. Native bubble, web sheet | C. All native |
+| | **A. Current panel and page** (chosen by the owner, 2 December 2026) | B. Native bubble, web sheet | C. All native |
 | --- | --- | --- | --- |
 | How | The bubble stays in the pill's page; Rust adds the window drag, snap, tracking and menu through tauri-nspanel and `objc2-app-kit` (already a dependency of `hyperme-platform`) | A small `NSPanel` with an `NSView` or `CALayer` bead, written in Rust with `objc2-app-kit` (no Swift needed) or in Swift; it opens the existing page's panel for the pill, cards and sheet | Bubble, pill, cards and sheet in AppKit or SwiftUI |
 | Drag smoothness | Window-server drag, same as native | Native | Native |
@@ -200,7 +262,7 @@ From docs read on 2 December 2026 and this repository's measurements:
 | Work for 0.2 | Small to medium | Medium | Large; stalls 0.2 |
 | Main risk | Drag, hover and menu from an inactive panel (slice 1 spike) | The hand-off flicker | The rewrite |
 
-### Recommendation
+### Recommendation (chosen by the owner, 2 December 2026, QS-8)
 
 **A: keep the bubble in the current panel and page**, with the native pieces done from Rust: the
 window-server drag, snapping, pointer tracking, the click-outside monitor, the context menu.
@@ -218,11 +280,14 @@ activates the app, or AC-16 shows lag or memory over budget, fall back to **B wr
  runtime.rs  view: hidden | idle | pill | card | sheet
    bubble place: saved per screen arrangement; origin for pill, cards, sheet (geometry.rs)
    tracking enter/leave (tauri-nspanel) ─────────────────►  hover label (R-3)
-   press: <4 pt → click; ≥4 pt → window drag (tao)  ◄─────  pointerdown/pointermove on the bead
+   sendEvent: hit-test mouse-down (bubble cell | grip and its edges | rest → web view)
+   bubble press: <4 pt → click; ≥4 pt → performWindowDragWithEvent (real event)
    drag end → snap to nearest edge, save, place
    right-click → popup the tray menu
    open_sheet(tab): SheetView for the tab from local stores ► event "sheet" (one message, R-28)
-     panel: size once (420 × 520) on the bubble's side, show ► CSS spring from the bubble
+     panel: size once (saved size, fitted, R-41) on the bubble's side, show ► CSS spring
+     grip press (caught natively): tracking loop, setFrame per event; mouse-up → save size,
+       "press ended" ────────────────────────────────────►  page clears pointer state
      card-keys tap (extended: ↑ ↓ ⌘1..⌘4 ⌘↑) while the box has no cursor
      ask box clicked → panel becomes key (becomesKeyOnlyIfNeeded), app not activated
      ask text → command router (spec 27) → Chat tab or a card
@@ -230,14 +295,15 @@ activates the app, or AC-16 shows lag or memory over budget, fall back to **B wr
    ring state: today_new | waiting_new  ─────────────────►  "ring" { breathe: bool }
  core (hyperme-core)
    sheet::model(tab, tasks, calendar, history, chats, waiting) -> SheetView   pure, tested
-   geometry: snap(place, screen) and grow_from(bubble, size, screen)          pure, tested
+   geometry: snap(place, screen), grow_from(bubble, size, screen) -> frame + grip corner,
+             resize(frame, grip, pointer, limits)                              pure, tested
 ```
 
 - **Pure first.** `SheetView`, snapping and "grow from the bubble" are pure functions in
-  `hyperme-core` (or `geometry.rs`), so AC-4, AC-5 to AC-7 run without a window.
+  `hyperme-core` (or `geometry.rs`), so AC-4, AC-5 to AC-7 and AC-18 run without a window.
 - **The ask box and key status.** Today's pill panel class says `can_become_key_window: false`
   (`main.rs:364`), set once by tauri-nspanel's macro. The ask box needs a panel that may become
-  key only when the box is clicked. Two ways, decided by slice 3's spike: (a) let the pill panel
+  key only when the box is clicked. Two ways, decided by the ask box slice's spike (slice 4): (a) let the pill panel
   become key only if needed, if a WKWebView's text field is the only view that asks for it; (b) a
   second panel class for the sheet, sharing the page through a second web view created on open and
   dropped on close (costs memory while open only). (a) is preferred; (b) is the fallback.
@@ -250,7 +316,7 @@ activates the app, or AC-16 shows lag or memory over budget, fall back to **B wr
 - **Home targets.** Chat gains a target with a thread id (`chats.rs:905` opens `chat`, which shows
   the newest thread).
 - **Preview off.** `pill_clicked` keeps its 0.1 branch (`runtime.rs:1441`); hover, drag, menu and
-  shortcut handlers return at once; the saved place is ignored; no ring event is sent.
+  shortcut handlers return at once; the saved place and size are ignored; no ring event is sent.
 
 ## Idle cost
 
@@ -267,13 +333,15 @@ only while the sheet is open. The halo's three breaths are a finite CSS animatio
 | No calendar connected | No next event on Today |
 | Keys cannot be held (no Accessibility) | The sheet answers clicks; footer says "Keys need Accessibility · click", as cards do |
 | A screen is unplugged while the bubble is on it | The bubble goes to the main screen's bottom centre (R-9) |
+| The saved size does not fit the room on the bubble's side | The sheet opens at the largest size that fits; the saved size is kept (R-41) |
+| The resize loop lags behind the pointer (slice 1 finds this) | Scale the old frame until mouse-up, reflow once; tell the owner |
 | The hotkey goes down while the sheet is open and the box has no cursor | The sheet closes and the pill records (R-26) |
 | A drag or the menu activates the app (slice 1 finds this) | Fall back to option B in Rust for the bubble; the question goes back to the owner |
 
 ## Test plan
 
-- `hyperme-core` or `geometry.rs`: snapping and growth sides (AC-4), the sheet model and its timing
-  (AC-5 to AC-7).
+- `hyperme-core` or `geometry.rs`: snapping and growth sides (AC-4), the grip corner, anchored
+  edges, limits and fitted size (AC-18), the sheet model and its timing (AC-5 to AC-7).
 - `app/src-tauri`: view transitions with the preview on and off (AC-1, AC-11), panel flags (AC-2),
   mark done (AC-8), the ask box through the router (AC-9), sheet keys (AC-10), ring (AC-12), answer
   card (AC-13), pop-ups (AC-14), shortcut (AC-17).

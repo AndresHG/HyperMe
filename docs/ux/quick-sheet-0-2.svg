@@ -8,11 +8,13 @@
   </defs>
   <rect width="960" height="680" fill="url(#desk)"/>
   <text x="24" y="32" fill="#FFFFFF" font-size="15" font-weight="600">Click the bubble: today, what waits, the last chat and dictations, with one box to ask.</text>
-  <text x="24" y="52" fill="#A1A1AA" font-size="11">Draft, spec 391. 420 by 520 pt (QS-2). Your app keeps focus until you click into the box.</text>
+  <text x="24" y="52" fill="#A1A1AA" font-size="11">Draft, spec 391. Starts at 420 by 520 pt; drag the corner grip to resize (QS-2). Your app keeps focus until you click into the box.</text>
 
   <!-- ===== the sheet: 420 x 520 ===== -->
   <g filter="url(#shadow)"><rect x="32" y="72" width="420" height="520" rx="12" fill="#111113"/></g>
   <rect x="32.5" y="72.5" width="419" height="519" rx="12" fill="none" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <!-- grip: the corner farthest from the bubble (top-left for a bubble at the bottom centre, R-38) -->
+  <g stroke="#71717A" stroke-width="1.2" stroke-linecap="round"><line x1="38" y1="86" x2="46" y2="78"/><line x1="38" y1="81" x2="41" y2="78"/></g>
   <!-- header -->
   <text x="48" y="100" fill="#FFFFFF" font-size="15" font-weight="600">Tuesday 2 December</text>
   <text x="436" y="100" fill="#A1A1AA" font-size="12" text-anchor="end">Open in HyperMe ⌘↑</text>

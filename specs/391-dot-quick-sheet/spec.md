@@ -1,10 +1,11 @@
 # The bubble and the quick sheet: reaching HyperMe from the dot
 
-**Status:** draft, 2 December 2026. Not approved: the owner's questions QS-1 to QS-10 are open
-(below). No production code before approval.
+**Status:** draft, 2 December 2026. Not approved. The owner answered QS-1 to QS-10 the same day
+(below, relayed by the 0.2 coordinator with his words); the spec is updated to those answers and
+waits for his approval of this text. No production code before approval.
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
-new pointer and keyboard behaviour, a change to what a click on the dot does, and a possible
-change to where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
+new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
+where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
 the "0.2 preview" switch ([plan](../../docs/plans/2026-11-29-v0-2.md)).
 **Traces to:** [PRD](../../docs/PRD.md) 7 (the dot and the quick sheet, P0, U-8 and U-10),
 principle 6 (never take focus); [UX.md](../../docs/UX.md) "One shape that grows", "The quick
@@ -65,11 +66,13 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
   same place. The app you were typing in keeps focus until you click into the ask box.
 - After a spoken question the answer card always offers **Open in Chat ⌘O**, and the thread waits
   in the sheet's Chat tab.
+- The sheet starts medium (420 by 520 pt); the owner drags its grip to any size he likes, and it
+  keeps that size (QS-2).
 - When something new needs the owner, the bubble's violet halo breathes three times and stays as
   a still ring (U-13) until he looks. Cards rise on their own only for the few things that cannot
   wait (R-30).
-- If the owner says yes to QS-3, he can drag the bubble anywhere; it snaps to the nearest edge,
-  stays there, and the pill, cards and sheet grow from wherever it is.
+- The owner can drag the bubble anywhere; it snaps to the nearest edge, stays there, and the pill,
+  cards and sheet grow from wherever it is (QS-3). It starts at the bottom centre.
 - With the 0.2 preview switch off, nothing changes from 0.1.
 
 ## Words used here
@@ -83,19 +86,21 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - **Sheet keys:** the sheet answers ↑, ↓, ↵, Esc and its ⌘ keys without taking focus, as cards do
   ("keys until you type", [UX.md](../../docs/UX.md) principle 2).
 - **Ask box:** the one text field at the bottom of the sheet.
+- **Grip:** the small diagonal lines in one corner of the sheet that resize it (R-38).
+- **Usable area:** the screen's visible frame, without the menu bar and the Dock.
 
 ## Requirements
 
 EARS form. "The app" is HyperMe on macOS. Every requirement except R-1 and R-37 applies only while
-the 0.2 preview switch is on. Requirements marked *(QS-n)* follow the recommended answer to that
-question and change with its answer.
+the 0.2 preview switch is on. Requirements marked *(QS-n)* follow the owner's answer to that
+question (2 December 2026).
 
 ### The bubble
 
 - R-1. While "Show while idle" is on and nothing else is shown, the app shall show the bubble, on
   every space and above full-screen apps, at the bottom centre of the main screen's usable area
-  (or where the owner put it, R-9). With the switch off it shows nothing at rest. (Preview on or
-  off.)
+  (with the preview on, where the owner put it, R-9). With the switch off it shows nothing at rest.
+  (Preview on or off.)
 - R-2. The bubble shall never become the key window and never activate the app: a hover, click,
   right-click or drag on it leaves the app in front, its focused field and its selection as they
   were.
@@ -108,7 +113,7 @@ question and change with its answer.
   menu beside it, with the same items, without activating the app.
 - R-6. When the user presses the quick-sheet shortcut, the app shall open the sheet with the
   cursor in the ask box, or close it if open, even while "Show while idle" is off. The shortcut is
-  set in Settings → Shortcuts; default per QS-4.
+  set in Settings → Shortcuts; ⌃⌥Space by default (QS-4).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen in its place.
 
@@ -116,13 +121,19 @@ question and change with its answer.
 
 - R-8. When the user drags the bubble, it shall follow the pointer anywhere on any screen, with no
   lag behind the pointer, and a press shorter than 4 pt of movement counts as a click, not a drag.
-- R-9. When the user lets go, the bubble shall glide (180 ms) to the nearest edge of that screen's
-  usable area, 12 pt in, and the app shall remember that place for that screen arrangement and use
-  it after a restart; with that screen gone, the bubble goes back to the main screen's bottom
-  centre.
-- R-10. The pill, every card and the sheet shall grow from the bubble's place: upward when the
-  bubble is in the lower half of the screen, downward in the upper half, centred on the bubble and
-  kept inside the screen's usable area. There is never a pointer or tail between them (U-8).
+- R-9. When the user lets go, the bubble shall glide (180 ms) to the nearest edge of the usable
+  area of the screen under its centre (or of the nearest screen, if it was let go off every
+  screen), 12 pt in from that edge and at least 12 pt in from the edges beside it, and the app shall
+  remember that place and its edge (bottom, top, left or right) for that screen arrangement and use
+  it after a restart. In a corner it snaps to the nearer of the two edges (bottom on a tie with a
+  side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
+  bottom centre.
+- R-10. The pill, every card and the sheet shall grow from the bubble, away from the edge it is on:
+  up from the bottom edge, down from the top edge, right from the left edge, left from the right
+  edge; centred on the bubble along that edge and slid along it only as far as needed to stay 12 pt
+  inside the usable area. The pill and cards take the bubble's place, as today. The sheet leaves the
+  bubble showing: it opens 8 pt beyond the bubble, never over it. There is never a pointer or tail
+  between them (U-8).
 - R-11. "Reset position" in the right-click menu and in Settings → General shall put the bubble
   back at the bottom centre.
 
@@ -145,7 +156,8 @@ question and change with its answer.
 
 - R-14. The quick sheet shall open on **Waiting** when the ring is on, otherwise on the tab it was
   last closed on, and on **Today** the first time each day.
-- R-15. The sheet shall be 420 pt wide and 520 pt tall *(QS-2)*, dark in both appearances, with
+- R-15. The sheet shall open 420 pt wide and 520 pt tall the first time, then at the size the user
+  left it (R-40) *(QS-2)*, dark in both appearances, with
   the pill's card radius and macOS's own shadow, and rise from the bubble with the one 180 ms
   spring (cross-fade with Reduce motion).
 - R-16. The sheet shall show, top to bottom: a header with the date and **Open in HyperMe ⌘↑**;
@@ -185,7 +197,8 @@ proposal yet). 0.3 adds mail drafts.
   front releases them; the sheet then answers clicks and says "Click to choose".
 - R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, holding the
   dictation hotkey while the ask box does not have the cursor (the pill takes its place), popping
-  out, or 2 minutes with neither a key nor the pointer over it. It shrinks back into the bubble.
+  out, the start of a drag of the bubble, or 2 minutes with neither a key, a resize nor the pointer
+  over it. It shrinks back into the bubble.
 - R-27. **Open in HyperMe ⌘↑** shall open the Home window on the matching place: Today → the Home
   page, Waiting → the Home page, Chat → the thread shown, Dictations → History (Home's targets,
   spec 98 R-6), and close the sheet.
@@ -193,6 +206,45 @@ proposal yet). 0.3 adds mail drafts.
   shown (task store, calendar mirror, history, chats, connector states); nothing leaves the Mac to
   open it or switch tabs. Only a question or command from the ask box goes to a provider, under
   the rules of specs 27 and 271.
+
+### Resizing the sheet *(QS-2)*
+
+- R-38. The sheet shall have a grip in a corner on its far side, away from the bubble's edge (the
+  top for a bubble on the bottom edge, the bottom for the top edge, the right for the left edge, the
+  left for the right edge); of the two far corners, the one toward the larger part of the screen:
+  the left one when the bubble is at or right of the screen's centre along its edge, otherwise the
+  right one (for a side edge: the top one when the bubble is at or below the middle, otherwise the
+  bottom one). A bubble at the bottom centre so gives the top-left grip, as in the owner's
+  reference. Dragging the grip, the far edge, or the side edge at the grip resizes the sheet. The
+  edge facing the bubble never moves. Along the bubble's edge the sheet grows and shrinks evenly on
+  both sides, so it stays centred on the bubble as in R-10; once one side reaches its limit
+  (12 pt inside the usable area), the other side takes the rest. The grip stays under the pointer.
+  The sheet so stays where R-10 puts it, and reopens exactly where it was left.
+- R-39. The sheet shall be at least 360 pt wide and 400 pt tall (the four tabs with their counts,
+  three rows and the ask box fit), and at most the room R-10 gives it: the usable area of the
+  bubble's screen, 12 pt in from every edge, less the bubble and the 8 pt gap on the bubble's side.
+  The grip stops at the limits. The content reflows to the new size (more rows, wider lines);
+  nothing is scaled. Where even the smallest size does not fit in that room (for a bubble on the
+  bottom edge, a usable area under 454 pt tall: 12 + 22 + 8 + 400 + 12), the sheet takes all the
+  room there is: the minimum gives way,
+  never the bubble or the screen's edge.
+- R-40. When the user lets go of the grip, the app shall remember that size (one size for the
+  sheet, not per tab or per screen) and open the sheet at it from then on, also after a restart. A
+  double-click on the grip returns the sheet to 420 by 520 pt and remembers that.
+- R-41. When the remembered size does not fit where the sheet opens (a smaller screen, or the bubble
+  on an edge with less room), the sheet shall open at the largest size within R-39 that fits,
+  without changing the remembered size. When the bubble has moved to another edge or screen, the
+  next sheet opens on the bubble's new side with the grip in its new far corner (R-38).
+- R-42. Resizing shall not change which window is key or activate the app (R-2, R-24); the sheet's
+  edge shall follow the pointer at the display's frame rate. The grip is always drawn; the pointer
+  shows the resize cursor over the grip and those two edges if the slice 1 spike shows macOS allows
+  it while another app is in front, and otherwise only the grip resizes (design.md).
+- R-43. While the sheet is open, the strip of the panel beside the bubble that the sheet does not
+  cover shall take a click as a click outside (R-26): it closes the sheet. Such a click does not
+  reach the app below (design.md, "The panel while the sheet is open").
+
+*Note:* R-38 to R-43 sit here by topic, and AC-17 and AC-18 were added after AC-11 and AC-16;
+numbers are kept stable rather than in order.
 
 ### After a spoken question
 
@@ -230,8 +282,9 @@ proposal yet). 0.3 adds mail drafts.
 ### With the preview switch off
 
 - R-37. While the 0.2 preview switch is off, the bubble shall behave exactly as in 0.1: fixed at
-  the bottom centre, a click opens Settings → General, and no hover label, menu, drag, ring or
-  shortcut; Settings shows no shortcut row and no "Reset position". (Preview off only.)
+  the bottom centre (any saved place ignored), a click opens Settings → General, and no hover label,
+  menu, drag, ring, shortcut or sheet (so no grip, and no saved size read); Settings shows no
+  shortcut row and no "Reset position". (Preview off only.)
 
 ## Acceptance criteria
 
@@ -243,20 +296,21 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   or shortcut, and Settings has no shortcut row or Reset position; the bubble's place is the bottom
   centre whatever was saved. Preview on: a click opens the sheet and a second click closes it; a
   hover of 399 ms shows no label and one of 400 ms does, with the waiting count when something
-  waits. (R-3, R-4, R-37)
+  waits. Preview off: the sheet's saved size is never read and no grip exists. (R-3, R-4, R-37)
 - AC-2 *(fake)*: The bubble's panel keeps `can_become_key_window: false` and the non-activating
-  style; hover, click, right-click, drag and the shortcut call nothing that activates the app (a
-  fake panel records the calls). (R-2, R-5)
+  style; hover, click, right-click, drag, a resize from the grip and the shortcut call nothing that
+  activates the app or makes the panel key (a fake panel records the calls). (R-2, R-5, R-42)
 - AC-3 *(live)*: In TextEdit with text selected and the cursor mid-word: hover the bubble, drag it,
-  open the sheet by click, switch tabs with ⌘1 to ⌘4, move with ↑ ↓, close with Esc, right-click
-  and dismiss the menu. TextEdit stays frontmost, the selection is unchanged, typing goes on in
+  open the sheet by click, resize it from its grip, switch tabs with ⌘1 to ⌘4, move with ↑ ↓,
+  close with Esc, right-click and dismiss the menu. TextEdit stays frontmost, the selection is unchanged, typing goes on in
   TextEdit. Then open with the shortcut, type a question, press Esc: the keyboard is back in
-  TextEdit at the same place. (R-2, R-24, R-25)
-- AC-4 *(fake)*: Placement: for bubble places in each corner, edge and the centre of a 1512 by 913
-  and a 1920 by 1080 screen, the snapped place is 12 pt inside the nearest edge, and the pill,
-  every card size and the sheet open on the side of R-10 and stay inside the usable area; a
-  4 pt press is a click; a saved place for a missing screen falls back to the bottom centre.
-  (R-8 to R-11)
+  TextEdit at the same place. (R-2, R-24, R-25, R-42)
+- AC-4 *(fake)*: Placement, on usable areas of 1512 by 913 and 1920 by 1050 pt: for bubbles let
+  go in each corner, on each edge, at the centre, between two screens and off every screen, the
+  snapped place and edge follow R-9 (the corner and tie rules included); the pill, every card size
+  and the sheet open away from that edge as R-10 says and stay inside the usable area; the sheet
+  is 8 pt from the bubble and never over it; a 4 pt press is a click; a saved place for a missing
+  screen falls back to the bottom centre. (R-8 to R-11)
 - AC-5 *(fake)*: The sheet's model, built from fixture stores, gives each tab its rows in R-18 to
   R-21's order with the right counts, the empty lines of R-22, and the opening tab of R-14.
   (R-14, R-16, R-18 to R-22)
@@ -276,7 +330,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   sheet key is taken. (R-24, R-25)
 - AC-11 *(fake)*: Each close cause of R-26 closes the sheet once and settles the bubble; holding
   the hotkey with the sheet open (cursor not in the box) shows the recording pill; while recording
-  or working, hover, click, drag and the shortcut do nothing. (R-7, R-26)
+  or working, hover, click, drag and the shortcut do nothing; a resize resets the 2-minute timer; a
+  click in the empty strip beside the bubble closes the sheet. (R-7, R-26, R-43)
 - AC-17 *(fake)*: The shortcut opens the sheet with the cursor in the ask box, closes it when
   open, works with "Show while idle" off, and a shortcut that clashes with the dictation hotkey is
   refused in Settings. (R-6, R-24)
@@ -291,11 +346,30 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   item in the sheet. (R-30, R-31)
 - AC-15 *(page)*: Screenshots of each tab with content and empty, the hover label, the bubble with
   and without its ring, the sheet opening downward from a top-edge bubble, and the answer card;
-  the layout check passes and every style uses the tokens. (R-3, R-10, R-15, R-16, R-22, R-29)
+  each tab at the smallest size (360 by 400 pt) and at a large one (900 by 800 pt) with nothing
+  clipped or overlapping, the grip in each of its four corners; the layout check passes and every
+  style uses the tokens. (R-3, R-10, R-15, R-16, R-22, R-29, R-38, R-39)
 - AC-16 *(live)*: On the owner's Mac: 20 clicks for click to first frame; a 30 s drag recorded at
   the display's rate with the bubble's lag behind the pointer measured; idle footprint with the
   bubble, with the ring, with the sheet open and 30 s after it closes; idle CPU over 100 s with the
-  ring on. Numbers to `docs/results/`. (R-32 to R-36)
+  ring on; a 10 s resize from the grip recorded at the display's rate with the edge's lag behind
+  the pointer measured, TextEdit still frontmost. Numbers to `docs/results/`. (R-32 to R-36, R-42)
+- AC-18 *(fake)*: Resize geometry on usable areas of 1512 by 913 and 1920 by 1050 pt. Grip corner:
+  top-left for a bubble at the bottom centre and at the bottom-right corner; top-right at the
+  bottom-left corner; bottom-left at the top centre and the top-right corner; bottom-right at the
+  top-left corner; top-right for the left edge at or below the middle; bottom-right for the left
+  edge above it; top-left for the right edge at or below the middle; bottom-left for the right edge
+  above it. During a grip drag the edge facing the bubble does not move, the sheet stays centred on
+  the bubble along its edge until one side meets its limit and then grows on the other side only,
+  and the grip stays under the pointer. The size stops at 360 by 400 pt and at R-39's largest, and
+  the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
+  the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
+  saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
+  by 520. With the bubble at the bottom centre, a saved 1400 by 850 opens at the largest fitting
+  size on the smaller area and at 1400 by 850 on the larger, and stays saved as 1400 by 850. After
+  the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with
+  the grip in the new corner. A drag of the bubble with the sheet open closes the sheet.
+  (R-26, R-38 to R-41)
 
 ## Non-goals (0.2)
 
@@ -306,7 +380,12 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
 - **Mark done or "not important" on waiting items.** In 0.2 every waiting item is answered where it
   lives (R-19); dismissing from the sheet can come when there are many kinds.
 - **Running work** ("Now"): nothing runs in the background in 0.2.
-- **Resizing the sheet** or a sheet as large as the reference's (most of the screen): QS-2.
+- **A sheet that opens as large as the reference's.** It starts medium; the user may resize it up to
+  the screen (R-39).
+- **Moving the sheet apart from the bubble.** It always grows from the bubble (R-10, R-38).
+- **Updating PRD 7 and UX.md's "One shape that grows" text.** They still say the dot sits at the
+  bottom centre; they change when this spec is approved. UX.md's U-8 row already records the
+  owner's answer.
 - **Linux and Windows.** The pill is macOS only; design.md says what carries over.
 
 ## Pre-mortem
@@ -319,6 +398,7 @@ It is three months later and this failed. Why?
 | The sheet grew into a second Home nobody opens | Four tabs, no settings, Older chats and pop-out lead to Home (R-16, R-20, R-27) |
 | The bubble pulsed all day and the owner turned it off | Three breaths then a still ring, only for things that wait for him (R-12, R-30) |
 | Every task and proposal popped a card over his work | Cards rise only for what he just asked for, the morning card, two nudges and failures (R-30), AC-14 |
+| A resized sheet ended off-screen or over the bubble when the bubble moved, or on a smaller screen | The grip sits in the corner away from the bubble, the near edges stay put, and the size is fitted to each screen without losing the saved one (R-38 to R-41), AC-18 |
 | A dragged bubble ended half off-screen, or its cards opened off the edge | Snap to an edge, cards grow toward the screen, fallback when a screen goes (R-9, R-10), AC-4 |
 | The bubble lagged behind the pointer while dragging | A native window drag by the window server, not position updates from the page (design.md), AC-16 |
 | The bubble cost memory or CPU at rest | Drawn in the existing page, nothing running at rest (R-34 to R-36), AC-16 |
@@ -328,20 +408,22 @@ It is three months later and this failed. Why?
 
 ## Questions for the owner
 
-Open. The recommendation is first; each is in plain product words.
+Decided by the owner, 2 December 2026, through the 0.2 coordinator, who quoted his replies. For
+QS-1, QS-4 to QS-7, QS-9 and QS-10 he said to use the recommendations (option A). These are answers
+to questions, not approval of the spec.
 
 | # | Question | Options | Answer |
 | --- | --- | --- | --- |
-| QS-1 | A box to type to Hyper, at the bottom of the sheet | A: yes, on every tab, as in your picture; it takes the keyboard only when you click into it or use the shortcut. B: no box; hold Fn to ask, type only in Home | Open |
-| QS-2 | How big the sheet is | A: medium, about a third of a laptop screen's width and half its height, with tabs (420 by 520 pt). B: small, one page with no tabs, as planned on 26 November. C: large, most of the screen, as in your picture | Open |
-| QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Open. A changes U-8's "bottom centre" but keeps its "one shape, one place to look" |
-| QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Open |
-| QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Open |
-| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Open |
-| QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Open |
-| QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag, so it drags as smoothly; build natively only if the live check fails. B: a native bubble that opens the current sheet. C: everything native | Open; reasons in design.md |
-| QS-9 | Which tab the sheet opens on | A: Waiting when something waits, otherwise where you left it, Today first each day. B: always Today. C: always Chat | Open |
-| QS-10 | The pop-out key | A: ⌘↑ "Open in HyperMe" opens the Home window on the same place. B: a button only | Open |
+| QS-1 | A box to type to Hyper, at the bottom of the sheet | A: yes, on every tab, as in your picture; it takes the keyboard only when you click into it or use the shortcut. B: no box; hold Fn to ask, type only in Home | Decided by the owner, 2 December 2026: A |
+| QS-2 | How big the sheet is | A: medium, about a third of a laptop screen's width and half its height, with tabs (420 by 520 pt). B: small, one page with no tabs, as planned on 26 November. C: large, most of the screen, as in your picture | Decided by the owner, 2 December 2026: A, and resizable: "the idea of the scenario is that we can resize… You can change the size to whatever you prefer every time." Medium is the starting size; R-38 to R-42 |
+| QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds |
+| QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A |
+| QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
+| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
+| QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |
+| QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag, so it drags as smoothly; build natively only if the live check fails. B: a native bubble that opens the current sheet. C: everything native | Decided by the owner, 2 December 2026: A; go native only if the live check fails |
+| QS-9 | Which tab the sheet opens on | A: Waiting when something waits, otherwise where you left it, Today first each day. B: always Today. C: always Chat | Decided by the owner, 2 December 2026: A |
+| QS-10 | The pop-out key | A: ⌘↑ "Open in HyperMe" opens the Home window on the same place. B: a button only | Decided by the owner, 2 December 2026: A |
 
 The picture the coordinator first lacked was received the same day (described above, not stored).
 
@@ -350,6 +432,8 @@ The picture the coordinator first lacked was received the same day (described ab
 | # | Decision | Source |
 | --- | --- | --- |
 | D-1 | One shape; the bubble at rest is option B (glass that breathes); a click opens a small quick sheet with a way into Home | Owner, 26 November 2026, U-8, U-10, U-13 |
-| D-2 | Recommended, pending QS-8: the bubble and sheet stay in the existing pill panel and page; native code only for panel hooks (window drag, pointer tracking, click outside, the context menu) | This spec; design.md |
+| D-2 | The bubble and sheet stay in the existing pill panel and page; native code only for panel hooks (window drag, pointer tracking, click outside, the context menu, the grip's resize); a native bubble in Rust only if the live check fails (QS-8) | Owner, 2 December 2026; design.md |
 | D-3 | Every new surface behind the 0.2 preview switch; preview off is 0.1 exactly | Owner, 29 November 2026 (0.2 plan) |
 | D-4 | The reference picture is an idea of how to interact, not a look to copy; HyperMe's own look stays, and nothing in the repository shows or names the reference app | Owner, 2 December 2026, relayed by the 0.2 coordinator; U-8 |
+| D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
+| D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |

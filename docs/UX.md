@@ -411,11 +411,11 @@ look are HyperMe's own.
 
 **0.2 (draft, not approved):** [specs/391-dot-quick-sheet](../specs/391-dot-quick-sheet/spec.md)
 brings the bubble (the dot) and the quick sheet into 0.2, behind the 0.2 preview switch: hover,
-click, right-click, a shortcut, the ring, a medium sheet with four tabs (Today, Waiting, Chat,
-Dictations) and one ask box, and Open in Chat on every answer card. It follows the owner's
-reference of 2 December 2026 (an idea of how to interact, not a look) and asks him, rather than
-decides, where it would change U-8 or U-10: dragging the bubble anywhere (QS-3) and the sheet's
-size (QS-2). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
+click, right-click, a shortcut, the ring, a bubble you drag anywhere, a sheet with four tabs
+(Today, Waiting, Chat, Dictations) and one ask box that starts medium and resizes from a corner
+grip, and Open in Chat on every answer card. It follows the owner's reference of 2 December 2026
+(an idea of how to interact, not a look). The owner answered its questions QS-1 to QS-10 the same
+day; dragging the bubble anywhere changes U-8's "bottom centre" (below). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
 [ux/answer-to-thread.svg](ux/answer-to-thread.svg). The table below is the Phase 3 plan it starts
 from.
 
@@ -645,7 +645,7 @@ After the owner asked on 26 November 2026 for a design of our own, with views fr
 | --- | --- | --- |
 | U-6 | Quick answers and previews as cards from the pill, and lasting work in Home (History, Today, Meetings), instead of a tabbed panel? | Yes; views come from the roadmap, not the reference (owner) |
 | U-7 | One "Waiting for you" queue in Today, or separate lists for things that need you and things to do? | One queue, since everything outbound waits for a yes anyway (owner) |
-| U-8 | One shape at the bottom centre (dot, pill, card) instead of a corner bubble with a panel above it, so nobody can recognise another product in it (owner, 26 November 2026: "I don't want anyone to be able to recognize the other product") | Yes: the dot, Hyper violet, keycaps instead of button rows (owner) |
+| U-8 | One shape at the bottom centre (dot, pill, card) instead of a corner bubble with a panel above it, so nobody can recognise another product in it (owner, 26 November 2026: "I don't want anyone to be able to recognize the other product") | Yes: the dot, Hyper violet, keycaps instead of button rows (owner). Changed by the owner, 2 December 2026 (spec 391, QS-3): the bubble starts at the bottom centre and can be dragged anywhere; it snaps to the nearest edge and the pill, cards and sheet grow from wherever it is, so there is still one shape and one place to look. It keeps HyperMe's own glass bead, dark sheet and no tail, so U-8's aim that nobody recognises another product still holds |
 | U-9 | Home's style | Decided by the owner, 26 November 2026: a window in Wispr Flow's style, with a Home page and sections from our roadmap |
 | U-10 | What does clicking the dot open? | Decided by the owner, 26 November 2026: a small quick sheet for in-the-moment things, with a switch to the full Home window |
 

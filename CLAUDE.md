@@ -62,7 +62,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `specs/391-dot-quick-sheet/`: draft 0.2 spec for reaching HyperMe from the bubble (the dot):
   hover, click, right-click, a shortcut, dragging, the ring, a tabbed quick sheet (Today, Waiting,
   Chat, Dictations) with an ask box, and the answer card's way into Chat; answers the native
-  Swift question (draft, not approved; owner questions QS-1 to QS-10 open)
+  Swift question (draft, not approved; the owner answered QS-1 to QS-10 on 2 December 2026: a
+  draggable bubble, a resizable sheet, no Swift)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
