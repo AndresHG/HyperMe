@@ -126,6 +126,10 @@ EARS form. "The app" is HyperMe on macOS. "Home" is the Home window.
 - R-23. Home shall read and write only the local history and the dictionary. It shall make no
   network call except the speech and cleanup calls of a retry, to the providers already
   configured (Phase 1 R-28, R-29).
+  *Amended by spec 232 (draft, behind the 0.3 preview switch):* the Calendar section also reads
+  the user's Google calendars through the configured Google connector, for a shown range outside
+  the local cache (spec 232 R-13) and on ⌘R (R-17). Those events are held in memory only while
+  shown, never written to disk (R-14). Nothing else in Home makes a network call.
 - R-24. Home's page shall get dictation text only through the app's commands, never from a file
   URL, and shall keep none of it in the web view's storage.
 

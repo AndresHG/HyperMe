@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connectors::AccountData;
+use hyperme_core::people::Mailbox;
 use hyperme_core::schedule::Zone;
-use hyperme_core::sync::{self, MailStore, SyncError, ToolCaller};
+use hyperme_core::sync::{self, MailMeta, MailStore, SyncError, ToolCaller};
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde_json::{Value, json};
 use time::{Date, Duration, Month, Time, UtcDateTime, UtcOffset};
@@ -123,4 +124,102 @@ async fn the_mail_pull_keeps_metadata_only() {
     .await
     .unwrap();
     assert_eq!(store.retain(now() + Duration::days(15)).unwrap(), 2);
+}
+
+/// Issue #353, AC-2: a file from before the split (schema 9, one `sender` text) opens; every
+/// thread is kept, its sender split into address and display name by the AC-1 rules.
+#[test]
+fn an_old_sender_column_migrates_into_address_and_name() {
+    let path = temp_db("migrate_sender");
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE event_people;
+         DROP TABLE mail_meta;
+         CREATE TABLE mail_meta (
+            account     TEXT    NOT NULL,
+            id          TEXT    NOT NULL,
+            subject     TEXT    NOT NULL,
+            sender      TEXT    NOT NULL,
+            snippet     TEXT    NOT NULL,
+            received_at INTEGER NOT NULL,
+            labels      TEXT    NOT NULL,
+            to_answer   INTEGER NOT NULL,
+            PRIMARY KEY (account, id)
+         ) WITHOUT ROWID;
+         PRAGMA user_version = 9;",
+    )
+    .unwrap();
+    let senders = [
+        ("t1", "Synthetic Sender <sender@example.test>"),
+        ("t2", "\"Doe, Alex\" <alex.doe@example.test>"),
+        ("t3", "<only@example.test>"),
+        ("t4", " bare@example.test "),
+        ("t5", "Just A Name"),
+        ("t6", ""),
+        ("t7", "Tab\tName\t<tab@example.test>\r\n"),
+        ("t8", "\"John \\\"JJ\\\" Doe\" <jj@example.test>"),
+        ("t9", "\"Ops <alerts>\" <ops@example.test>"),
+    ];
+    for (id, sender) in senders {
+        db.execute(
+            "INSERT INTO mail_meta VALUES ('google:work', ?1, 'Subject', ?2, 'snippet', 1795716000, 'INBOX', 1)",
+            rusqlite::params![id, sender],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut threads = store.all(None).unwrap();
+    threads.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(threads.len(), senders.len(), "no thread lost");
+    for (thread, (id, sender)) in threads.iter().zip(senders) {
+        assert_eq!(thread.id, id);
+        assert_eq!(thread.sender, Mailbox::parse(sender), "sender {sender:?}");
+        assert_eq!(thread.labels, ["INBOX"]);
+        assert!(thread.to_answer);
+    }
+    assert_eq!(threads[1].sender.name.as_deref(), Some("Doe, Alex"));
+    assert_eq!(threads[7].sender.name.as_deref(), Some("John \"JJ\" Doe"));
+    assert_eq!(
+        threads[8].sender.address.as_deref(),
+        Some("ops@example.test")
+    );
+}
+
+/// Issue #353, AC-1: a stored sender comes back with its address and display name apart.
+#[test]
+fn a_sender_round_trips_as_address_and_name() {
+    let store = SqliteTaskStore::open(&temp_db("sender_round_trip")).unwrap();
+    let thread = |id: &str, sender: Mailbox| MailMeta {
+        account: "google:work".to_owned(),
+        id: id.to_owned(),
+        subject: "Subject".to_owned(),
+        sender,
+        snippet: String::new(),
+        received_at: now(),
+        labels: Vec::new(),
+        to_answer: false,
+    };
+    let threads = [
+        thread(
+            "t1",
+            Mailbox {
+                address: Some("sender@example.test".to_owned()),
+                name: Some("Synthetic Sender".to_owned()),
+            },
+        ),
+        thread(
+            "t2",
+            Mailbox {
+                address: None,
+                name: None,
+            },
+        ),
+    ];
+    store.upsert(&threads).unwrap();
+    let mut back = store.all(None).unwrap();
+    back.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(back, threads);
 }
