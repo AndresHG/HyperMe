@@ -1198,6 +1198,42 @@ mod tests {
         assert_eq!(turn.message.as_deref(), Some("Cancelled"));
     }
 
+    /// Spec 391, AC-13 (R-29), review of PR 398: a new question's thread is known before its
+    /// first word, so the "Thinking…" card sent again from that moment carries it, and ⌘O
+    /// during "Thinking…" opens that thread rather than the newest.
+    #[test]
+    fn the_thread_is_known_before_the_first_word() {
+        use crate::pill::{AnswerState, Card, answer_card};
+        let threads = store("thread-first");
+        let log = std::cell::RefCell::new(Vec::new());
+        let (thread, _) = tauri::async_runtime::block_on(run_question(
+            &threads,
+            || setup(Fake::Answers("Lima.")),
+            None,
+            None,
+            "Capital of Peru?",
+            None,
+            &NoTools,
+            |t| log.borrow_mut().push(format!("thread {t}")),
+            |piece| log.borrow_mut().push(format!("text {piece}")),
+        ))
+        .unwrap();
+        assert_eq!(
+            log.into_inner(),
+            [format!("thread {thread}"), "text Lima.".to_owned()]
+        );
+        let Card::Answer(thinking) = answer_card(thread, "Capital of Peru?", AnswerState::Thinking)
+        else {
+            panic!()
+        };
+        assert!(thinking.thread > 0);
+        let sections = crate::home::sections(false, true);
+        assert_eq!(
+            crate::home::thread_hash(thinking.thread, &sections),
+            format!("chat/{thread}")
+        );
+    }
+
     /// Review of PR 328: the thread says what failed and who, never the provider's error body.
     #[test]
     fn the_thread_never_keeps_the_error_body() {
