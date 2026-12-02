@@ -17,7 +17,7 @@ Codex is not installed there, so its facts are from the docs only. Every example
 invented. Where this page says what the vendors' terms allow, it is HyperMe's reading: no page
 read speaks of apps that launch the user's own agent.
 
-**Status:** decided. The owner answered DD-1 to DD-7 on 2 December 2026 (relayed by the 0.3
+**Status:** decided (owner, 2 December 2026). The owner answered DD-1 to DD-7 on 2 December 2026 (relayed by the 0.3
 coordinator session; see [Decisions](#decisions)). DD-3 replaced the recommended scope with
 "everything, read-only": the agent may use every tool and folder its own setup already has, to look
 things up, and never writes. Sections 2 to 4 and 8 are written around that answer. The changes to
@@ -108,7 +108,9 @@ task's existing card and Enter do the rest, as today.
 
 ### What the user sees
 
-1. **Start card** (every run, as every outside action): "Deep draft · Claude Code · Billing · up
+1. **Start card** (every run, as every outside action; a Deep default in Settings never starts a
+   run without this card and Enter, including a summary after a call, since a run the user did not
+   start breaks the terms rules of section 7): "Deep draft · Claude Code · Billing · up
    to $1.00 · 10 min · keeps a thread you can open" — Enter starts, Esc drops, ⌘K changes agent,
    project, model or limits.
 2. **Running card** (or a line in the pill when closed): elapsed time, the last step from the
@@ -212,7 +214,7 @@ part does (`claude --help`; headless, CLI reference and permissions pages):
   search are reads, but a fetched address carries whatever the agent puts in it to any server on
   the internet, the easiest way to leak a secret; they stay out (see section 4). This flag
   "doesn't affect MCP tools"; those are limited below.
-- `--permission-mode manual` (the `-p` default since 2.1.302, set explicitly) with
+- `--permission-mode manual` (set explicitly, whatever the `-p` default) with
   `--permission-prompts host` and scoped allow rules: allowed calls run, and anything else becomes a
   permission request to HyperMe (section 3), which answers by the read-only policy of section 4
   (allow a read, refuse a write, never ask the user to approve a write). (`dontAsk` would refuse
@@ -222,9 +224,17 @@ part does (`claude --help`; headless, CLI reference and permissions pages):
 - `--disallowedTools`: for **each** folder, reads of `.env*`, `.envrc`, `*.pem`, `*.key`, `*.p12`,
   `id_rsa*`, `.npmrc`, `.netrc`, `credentials*`, `secrets*` and `*.kdbx` refused. Deny beats allow
   at every level. HyperMe adds the patterns of the repository's secret scan.
-- `$KNOWN_READ_TOOLS` and `$KNOWN_WRITE_TOOLS`: MCP tool names HyperMe already classified for the
-  user's servers (section 4), as allow and deny rules, so the most common calls never wait on
-  HyperMe and the known writes are refused by Claude Code itself, even if HyperMe's handler failed.
+- `$KNOWN_READ_TOOLS`: the MCP tools on HyperMe's read-only list (section 4), by exact name, so the
+  common lookups never wait on HyperMe.
+- `$KNOWN_WRITE_TOOLS`: **always** passed, every run: the known write tools by exact name, and
+  patterns for the mail, chat and tracker writes of any server, including the claude.ai connectors
+  Claude Code loads as `mcp__claude_ai_<server>__<tool>`: `mcp__*__send*`, `mcp__*__*create_draft*`,
+  `mcp__*__reply*`, `mcp__*__forward*`, `mcp__*__*delete*`, `mcp__*__*trash*`, `mcp__*__post*` and
+  the rest of section 4's write verbs. Deny beats allow at every level, so Claude Code refuses these
+  itself even if HyperMe's handler failed. Whether deny rules accept `*` inside an MCP tool name is
+  a spike check; if not, HyperMe expands the patterns to exact names from the tool list of a
+  previous run's `system/init` event and from `claude mcp list`, and refuses any run whose servers
+  it has never listed.
 - `--input-format stream-json` keeps standard input open, so HyperMe can answer the agent's
   questions and permission requests during the run (section 3).
 - `--model`, `--max-budget-usd`, `--max-turns`: the model chosen for the task, and limits. The docs
@@ -239,12 +249,19 @@ part does (`claude --help`; headless, CLI reference and permissions pages):
 - Not used: `--bare` reads only an API key, "never reads OAuth credentials or the system keychain",
   and skips `CLAUDE.md`.
 
-**To check in the spike:** whether a permission request for an MCP tool carries the server's
-`readOnlyHint` and `destructiveHint` (section 4 depends on it); whether `--restricted` without
+**To check in the spike:** that a fake agent's call to a Gmail send or create-draft tool (a test
+server named like a claude.ai connector) is refused by the deny patterns, and again by the handler
+with the patterns removed; whether deny rules accept `*` inside MCP tool names; whether a
+permission request for an MCP tool carries the server's `readOnlyHint` and `destructiveHint` (a
+pre-filter only, section 4); whether claude.ai connectors also start under `--restricted`, and
+whether `--strict-mcp-config` would skip them; whether `--restricted` without
 `--strict-mcp-config` starts user-scope servers, keeps the sign-in of remote ones, and also starts
 a project's `.mcp.json` servers (if so, they count as the user's setup only once the user approved
 them in their own Claude Code); whether `Grep` and `Glob` honour the `Read` deny rules (a search must
-not return lines of a refused `.env`; if it does, scope or drop them), whether `--restricted` still reads the project's `CLAUDE.md` (it ignores
+not return lines of a refused `.env`; if it does, drop them or always pass a `path` inside a
+folder; until then secret files are refused for Read and only best effort for Grep and Glob),
+that managed settings still apply under `--restricted` (`claude --help` says they do; a managed
+allow rule could widen the policy), whether `--restricted` still reads the project's `CLAUDE.md` (it ignores
 settings files; `CLAUDE.md` is not one, but this is unconfirmed), whether `@imports` in a
 `CLAUDE.md` can pull files from outside the folders, and whether debug logs can hold mail text.
 
@@ -293,12 +310,13 @@ The owner asked for HyperMe to monitor the run "in case they need any answer or 
 
 - **Permission requests:** with `--permission-prompts host` (the default in `-p`), a request is
   sent to the host and the run "waits for that host to answer each permission request". Two ways
-  to be the host: (a) `--permission-prompt-tool mcp__<server>__<tool>`, an MCP tool HyperMe would
-  serve, which returns `{"behavior":"allow"}` or `{"behavior":"deny","message":…}`; (b) the stdio
-  control protocol the Agent SDK uses (`control_request` / `control_response` over
-  `--input-format stream-json`), which needs no server. The protocol is described in the SDK's
-  TypeScript reference, not as a public contract of its own: (b) is simpler, (a) is the documented
-  flag. The spike picks one; the adapter hides the choice.
+  to be the host: (a) `--permission-prompt-tool mcp__<server>__<tool>`, the documented flag: an
+  MCP tool HyperMe serves only to the run it started, over standard input and output, which returns
+  `{"behavior":"allow"}` or `{"behavior":"deny","message":…}`; (b) the stdio control protocol the
+  Agent SDK uses (`control_request` / `control_response` over `--input-format stream-json`), which
+  needs no server but is described only in the SDK's TypeScript reference, not as a public
+  contract of its own. **Recommended: (a)**, with (b) only if (a) cannot carry the questions; the
+  adapter hides the choice.
 - **Questions:** the AskUserQuestion tool reaches the host the same way, with 1 to 4 questions of
   2 to 4 options each; the host answers with the chosen labels or free text (Agent SDK, user
   input page). With `--permission-prompts none` the tool is removed and every request is refused.
@@ -349,8 +367,8 @@ result lands on HyperMe's card and reaches Gmail only after Enter.
 | Allowed | Refused, and shown as refused |
 | --- | --- |
 | Read, search and list files in the project's folders and in the folders the agent's setup already has (Claude Code: `--add-dir`; Codex reads more widely, below) | Shell commands, file edits and writes (not in the run at all) |
-| Every MCP tool of the agent's own setup that only reads: search mail, read a thread, query logs, read a ticket | Every MCP tool that writes: send, reply, forward, draft, label, archive, trash; create, update, comment, close, assign; post; any database write |
-| Questions to the user | Secret files in any folder (Claude Code) |
+| Every MCP tool of the agent's own setup that is on HyperMe's read-only list, by name: search mail, read a thread, query logs, read a ticket | Every MCP tool that writes: send, reply, forward, draft, label, archive, trash; create, update, comment, close, assign; post; any database write |
+| Questions to the user | Secret files in any folder (Claude Code: refused for Read, best effort for Grep and Glob until the spike) |
 | | Web access through any tool: built-in web fetch and web search, and MCP tools that fetch, browse or search the web, or take an address or host to call (reads, but an address can carry data to any server) |
 | | Any tool whose kind HyperMe cannot tell, until the user marks it read-only in Settings |
 
@@ -359,22 +377,25 @@ HyperMe's card (spec 381 R-18), never into Gmail directly.
 
 ### How read-only is enforced
 
-HyperMe classifies each MCP tool once per server, and keeps the list in config:
+The guarantee rests on HyperMe's **read-only list, by exact tool name**, never on a server's own
+label: `readOnlyHint` is the server's claim and Claude Code does not enforce it. A tool runs only if
+it is on the list; everything else is refused. The list is built from:
 
-1. **The server's own marks.** MCP tools may carry `readOnlyHint` and `destructiveHint`. A tool
-   marked read-only and not destructive is a read. A tool marked destructive, or marked not
-   read-only, is a write.
-2. **A built-in table** for well-known servers (Gmail, Google Calendar, GitHub, Linear, common log
-   and database servers), by exact tool name, which overrides the marks: a server's marks are its
-   own claim, and a wrong one would let a write through.
-3. **Names, only to refuse.** A tool with no mark and no table row whose name holds a write verb
+1. **A built-in table** for well-known servers and the claude.ai connectors (Gmail, Google Calendar,
+   GitHub, Linear, common log and database servers): each tool by exact name, read or write.
+2. **The user's own marks** in Settings ("Treat as read-only", point 5).
+3. **The server's marks only as a pre-filter.** A tool marked destructive or not read-only is a
+   write and can never be put on the list, by the table or by the user. A tool marked read-only is
+   only *suggested* in Settings; the mark alone never lets it run.
+**Names, only to refuse.** A tool with no table row whose name holds a write verb
    (send, reply, forward, create, update, delete, trash, archive, label, move, post, comment, write,
    edit, set, add, remove, assign, close, merge, publish, upload, share, execute) is a write. A name
    never makes a tool a read on its own.
-4. **Web access is refused whatever the marks say.** A tool from the built-in table's fetch,
+**Web access is refused whatever the marks say** (pending the owner's answer on web fetch and
+search, which the coordinator is asking him; out until then). A tool from the built-in table's fetch,
    browser and web-search servers, or any tool whose input schema takes a URL, host or address to
    call, is treated as a write: it can carry data to an address the mail chose.
-5. **Everything else is unknown**, and unknown is refused. Settings → Projects lists unknown tools
+**Everything else is unknown**, and unknown is refused. Settings → Projects lists unknown tools
    with "Treat as read-only", for the user to decide after a run, never during it.
 
 A database "query" tool can still write if its server allows it; Settings recommends a read-only
@@ -382,13 +403,16 @@ database user, and marks such tools so.
 
 **Claude Code** enforces it in two layers:
 
-- Before the run, the known reads go in `--allowedTools` and the known writes in
-  `--disallowedTools`. Deny beats allow at every level, and Claude Code refuses those calls itself,
-  so a fault in HyperMe's handler cannot let a known write through. Shell, edits and web fetch are
+- `--restricted`: the user's broad allow rules in their settings files are ignored, so nothing
+  allows a tool except what HyperMe passes.
+- Before the run, the listed reads go in `--allowedTools` and the write patterns of section 2 in
+  `--disallowedTools`, every run. Deny beats allow at every level, and Claude Code refuses those
+  calls itself, so a fault in HyperMe's handler cannot let a known mail, chat or tracker write
+  through. Shell, edits and web fetch are
   not in `--tools`, and `--restricted` refuses `bypassPermissions`.
 - During the run, with `--permission-mode manual --permission-prompts host`, every other MCP call
-  reaches HyperMe as a permission request. HyperMe classifies it as above and answers itself:
-  allow a read; for a write or unknown tool, deny with the message "HyperMe runs are read-only;
+  reaches HyperMe as a permission request. HyperMe answers itself, by name: allow only a tool on
+  the read-only list; for anything else, deny with the message "HyperMe runs are read-only;
   this was refused", which the agent sees and can work around. The user is never offered "Allow"
   for a write.
 - A refused request (by a rule or by HyperMe) is listed on the running card as it happens and under
@@ -400,11 +424,16 @@ database user, and marks such tools so.
 
 - `--sandbox read-only`: no file edits; commands need approval, and with `--ask-for-approval never`
   they fail. That much is enforced by Codex and the macOS sandbox.
-- MCP servers run outside that sandbox, with their own access, and `exec` sends no permission
-  requests, so HyperMe cannot refuse a call during the run. It can only decide which tools exist
-  before the run: `enabled_tools` per server holds the reads from the list above, and a server
-  with no known reads gets `enabled=false`. Unknown tools are therefore absent rather than refused,
-  and a write is impossible only as far as the list is right.
+- `--sandbox read-only` does **not** cover MCP tools: servers run outside the sandbox, with their
+  own access, and `exec` sends no permission requests, so HyperMe cannot refuse a call during the
+  run. It decides before the run, per server: `enabled_tools` holds the reads on the list,
+  `disabled_tools` the known writes, a server with no listed reads gets `enabled=false`, and
+  `default_tools_approval_mode="writes"` asks for approval on tools the server marks as writes,
+  which `--ask-for-approval never` turns into a failure (to confirm in the spike). Unknown tools
+  are absent rather than refused, and a write is impossible only as far as the list is right.
+- Whether Codex also loads ChatGPT connectors from the user's account, outside `[mcp_servers]` in
+  `config.toml`, is unconfirmed; if it does and HyperMe cannot switch them off per tool, the Codex
+  adapter is not offered until it can.
 - Reads are not confined to folders and there are no per-file denies (section 2).
 - Codex refusals show as failed command or tool items in the `--json` stream; HyperMe lists them
   under **Refused** the same way.
@@ -433,7 +462,8 @@ design, so they narrow the way out:
    (the repository's secret-scan patterns), file paths and internal host names, in the body,
    the sources and the open questions; and quoted text that comes from another mail thread than
    the one being answered. A warning, not a block, as R-19.
-3. **Secret files refused** in every folder (Claude Code), so the most valuable thing to steal is
+3. **Secret files refused** in every folder (Claude Code: for Read; best effort for Grep and Glob
+   until the spike confirms or they are scoped), so the most valuable thing to steal is
    not reachable.
 4. **No folder settings run**: `--restricted` ignores the project's settings files, so its hooks
    do not run; whether a project's `.mcp.json` servers start is a spike check (section 2). Codex
@@ -625,7 +655,11 @@ nothing here needs memory, and the owner needs it for daily work.
   marks; recipients still set by the app; keeping and opening the thread; failure modes; privacy
   (the rule change); command log and traces (no material, no result text); terms rules; budgets
   (no process lives between runs, so idle cost is zero).
-- Acceptance criteria per requirement, all testable with a fake agent binary.
+- Acceptance criteria per requirement, all testable with a fake agent binary and fake MCP
+  servers, among them: a fake agent calling a Gmail send or create-draft tool (also under a
+  `mcp__claude_ai_` name) is refused and the refusal shown; a tool not on the read-only list is
+  refused even when its server marks it read-only; a Deep default never starts a run without the
+  start card and Enter, including after a call.
 - Non-goals: background or scheduled runs; any write by the agent, approved or not; web fetch;
   cloud runs; embedding the
   agent's interface; HyperMe indexing project folders.
@@ -639,7 +673,7 @@ to this session the same day.
 | --- | --- | --- |
 | DD-1, when | (a) 0.4, with a one-day trial at the end of 0.3 | Section 9 as recommended |
 | DD-2, sending one thread to the agent | (a) Yes, each time, after a start card | Privacy wording, section 4 |
-| DD-3, what the agent may use | None of the three as written. The owner: Claude Code "already has access to my email, to my whole setup … they can connect to [a log service], they can connect to email, they can do anything. But I think like sending the relevant [context] is also good anyway." Chosen: **everything, read-only** — every tool and folder the agent's own setup already has, to look things up; it never sends mail, posts or changes data; HyperMe still sends the relevant thread; the draft lands on HyperMe's card and reaches Gmail only after Enter | Sections 2, 3, 4 and 8 rewritten: the user's own MCP servers start, a read-only classifier refuses writes, refusals are shown, web fetch and shell stay out |
+| DD-3, what the agent may use | None of the three as written (closest to (c), plus read-only). The owner: Claude Code "already has access to my email, to my whole setup … they can connect to [a log service], they can connect to email, they can do anything. But I think like sending the relevant [context] is also good anyway." Chosen: **everything, read-only** — every tool and folder the agent's own setup already has, to look things up; it never sends mail, posts or changes data; HyperMe still sends the relevant thread; the draft lands on HyperMe's card and reaches Gmail only after Enter | Sections 2, 3, 4 and 8 rewritten: the user's own MCP servers start, a read-only classifier refuses writes, refusals are shown, web fetch and shell stay out |
 | DD-4, how the user picks | (a) Settings default per task with the model per task, a second key on the card, and cue words | Section 1 as recommended |
 | DD-5, keeping a thread | (a) Kept by default, said on every start card | Section 5 |
 | DD-6, which account pays | (a) Whatever the agent is signed in with, cost shown on every run; the `--bare` risk stays noted | Sections 6 and 7 |
@@ -727,6 +761,10 @@ one-day trial at the end of 0.3.
   ignores user settings files; if not, "every tool of its setup" is narrower than the user's own
   sessions, and Settings says so.
 - Whether the Claude Code control protocol is a supported public contract, or only the SDK's.
+- Whether Claude Code deny rules accept `*` inside an MCP tool name.
+- Whether claude.ai connectors start under `--restricted`, and are skipped under `--strict-mcp-config`.
+- Whether a Codex MCP write tool fails under `default_tools_approval_mode="writes"` and
+  `--ask-for-approval never`; whether Codex loads ChatGPT connectors outside `[mcp_servers]`.
 - Whether `codex://threads/<id>` opens a session started by `codex exec`.
 - The exact Claude Code and Codex outputs when a plan limit is hit.
 - Whether OpenAI allows an app to start the user's own Codex CLI on a ChatGPT login.
