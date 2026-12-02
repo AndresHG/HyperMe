@@ -94,6 +94,18 @@ pub fn hash(resolved: (&str, Option<&str>)) -> String {
     }
 }
 
+/// The URL hash for an answer's thread (spec 391, R-29, AC-13): Chat at that thread by its id,
+/// `chat/42`. A thread not known yet opens Chat as before; with the 0.2 preview off there is no
+/// Chat, and it resolves as the plain `chat` target always did.
+pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
+    let chat = hash(resolve("chat", sections, &[]));
+    if thread > 0 && chat == "chat" {
+        format!("chat/{thread}")
+    } else {
+        chat
+    }
+}
+
 // ---- Row actions (slice 4): the decisions, pure and tested on every platform ----
 
 use hyperme_core::dictation::Status;
@@ -379,7 +391,7 @@ mod window {
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
         audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, paste_again, resolve,
-        sections,
+        sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -479,6 +491,17 @@ mod window {
             &sections(has_dictionary(app), preview_on(app)),
             &blocks(),
         ));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at Chat on `thread`, by its id (spec 391, R-29, AC-13).
+    pub fn open_thread(app: &AppHandle, thread: i64) {
+        let resolved = thread_hash(thread, &sections(has_dictionary(app), preview_on(app)));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at a resolved hash, or brings it to the front there.
+    fn open_at(app: &AppHandle, resolved: String) {
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {
@@ -1164,6 +1187,31 @@ mod tests {
         assert_eq!(resolve("", &s, &brief), ("home", None));
         assert_eq!(hash(("home", Some("brief"))), "home/brief");
         assert_eq!(hash(("history", None)), "history");
+    }
+
+    /// Spec 391, AC-13 (R-29): ⌘O on an answer card opens Chat at that answer's thread, by its
+    /// id, not the newest thread; a thread not known yet opens Chat as before. With the 0.2
+    /// preview off there is no Chat, so it opens the Home page, as "chat" always did in 0.1.
+    #[test]
+    fn an_answer_opens_chat_at_its_own_thread() {
+        let on = sections(false, true);
+        assert_eq!(thread_hash(42, &on), "chat/42");
+        assert_eq!(thread_hash(0, &on), "chat");
+        assert_eq!(thread_hash(-3, &on), "chat");
+        let off = sections(false, false);
+        assert_eq!(thread_hash(42, &off), "home");
+        assert_eq!(thread_hash(0, &off), "home");
+    }
+
+    /// Spec 391, AC-13 (R-29): Home hands Chat the thread in its address (`#chat/42`), and Chat
+    /// opens that thread rather than the newest, so a newer typed thread does not hide it.
+    #[test]
+    fn chat_opens_the_thread_in_the_address() {
+        let home = include_str!("../../web/src/home/Home.svelte");
+        assert!(home.contains("<Chat thread={chatThread(route.block)} />"));
+        let chat = include_str!("../../web/src/home/Chat.svelte");
+        assert!(chat.contains("let { thread = null }: { thread?: number | null } = $props();"));
+        assert!(chat.contains("load().then(() => show(thread ?? threads[0]?.id ?? null));"));
     }
 
     /// The Home page's sources (app/web/src/home, spec 257), by name.

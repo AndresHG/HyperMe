@@ -10,6 +10,8 @@
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
+  // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
+  let { thread = null }: { thread?: number | null } = $props();
   const MAX_TURNS = 20;
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
@@ -155,7 +157,7 @@
 
   onMount(() => {
     commands.chatInfo().then((i) => (info = i)).catch(() => {});
-    load().then(() => show(threads[0]?.id ?? null));
+    load().then(() => show(thread ?? threads[0]?.id ?? null));
     const off = on('chat://progress', ([thread, text]) => {
       if (!asking) return;
       if (asking.thread === null) asking = { ...asking, thread };

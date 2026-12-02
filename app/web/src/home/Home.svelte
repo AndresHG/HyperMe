@@ -30,6 +30,12 @@
     return { id, block: block ?? null };
   });
 
+  // Spec 391, R-29: `#chat/42` opens Chat at thread 42, the answer card's own thread.
+  function chatThread(block: string | null): number | null {
+    const id = Number(block);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
   // Rust reaches the sheet through these.
   const w = window as Window & { openSettings?: (s: string) => void; closeSettings?: () => void };
   w.openSettings = openSettings;
@@ -110,7 +116,7 @@
       {:else if route.id === 'chat'}
         <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
         {#await import('./Chat.svelte') then { default: Chat }}
-          <Chat />
+          <Chat thread={chatThread(route.block)} />
         {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->

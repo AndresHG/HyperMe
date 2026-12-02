@@ -899,12 +899,14 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
     inserter().paste(&text).await.map_err(|e| e.message)
 }
 
-/// ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3).
+/// ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
+/// back into the dot (R-3; spec 391, R-29, AC-13).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
+    let thread = answer_on_screen(&app).map_or(0, |view| view.thread);
     crate::runtime::card_dismiss(app.clone());
-    crate::home::open(&app, "chat");
+    crate::home::open_thread(&app, thread);
 }
 
 /// Retry on a failure card (R-24): the same question again, in the same thread, holding the

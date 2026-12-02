@@ -158,7 +158,10 @@ export const commands = {
 	 *  is Paste as text: the question's own words (R-24).
 	 */
 	answerPaste: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_paste", undefined, options),
-	/**  ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3). */
+	/**
+	 *  ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
+	 *  back into the dot (R-3; spec 391, R-29, AC-13).
+	 */
 	answerOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("answer_open", undefined, options),
 	/**
 	 *  Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -510,22 +513,22 @@ export type AlertCard_Serialize = {
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard = AnswerCard_Serialize | AnswerCard_Deserialize;
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard_Deserialize = {
-	/**  The thread the answer is kept in, for "Open in Chat". */
+	/**  The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29). */
 	thread: number,
 	title: string,
 	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
 	text: string,
-	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
-	more: boolean,
 	/**  The whole answer has arrived: copy and paste are on. */
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */
@@ -536,16 +539,15 @@ export type AnswerCard_Deserialize = {
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard_Serialize = {
-	/**  The thread the answer is kept in, for "Open in Chat". */
+	/**  The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29). */
 	thread: number,
 	title: string,
 	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
 	text: string,
-	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
-	more: boolean,
 	/**  The whole answer has arrived: copy and paste are on. */
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */

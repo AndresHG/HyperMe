@@ -30,8 +30,9 @@
     {:else}
       <div class="answer" class:thinking={!card.done && card.text === 'Thinking…'}>{card.text}</div>
       <div class="more-row">
-        {#if card.note}<span class="note">{card.note}</span>
-        {:else if card.more}<button class="more" onclick={() => commands.answerOpen()}>More in Chat ⌘O</button>{/if}
+        <!-- Spec 391, R-29: on every answer, whatever its length; it opens this answer's thread. -->
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
+        {#if card.note}<span class="note">{card.note}</span>{/if}
       </div>
       <div class="keys">
         <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if held}<kbd>↵</kbd>{/if}</button>
@@ -125,8 +126,8 @@
   h1.question { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .answer { height: 80px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
   .answer.thinking, .answer.failed { color: var(--color-pill-label-secondary); }
-  .more-row { height: 20px; }
-  .more-row .note { line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
-  button.more { height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
+  .more-row { height: 20px; display: flex; gap: var(--space-3); }
+  .more-row .note { flex: 1; min-width: 0; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
+  button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
   button:disabled { opacity: 0.5; }
 </style>
