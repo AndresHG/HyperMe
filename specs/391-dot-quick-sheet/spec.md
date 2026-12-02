@@ -1,7 +1,8 @@
 # The bubble and the quick sheet: reaching HyperMe from the dot
 
 **Status:** approved by the owner, 2 December 2026 ("Approve, start building"). He answered QS-1
-to QS-10 the same day (below).
+to QS-10 the same day (below), and later that day chose that the sheet is built from the Home
+app's own pieces (D-7, R-44; [research](../../docs/research/2026-12-02-bubble-and-home.md)).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -202,10 +203,16 @@ proposal yet). 0.3 adds mail drafts.
 - R-27. **Open in HyperMe ⌘↑** shall open the Home window on the matching place: Today → the Home
   page, Waiting → the Home page, Chat → the thread shown, Dictations → History (Home's targets,
   spec 98 R-6), and close the sheet.
-- R-28. The sheet's content shall be read from the local stores when it opens and when a tab is
-  shown (task store, calendar mirror, history, chats, connector states); nothing leaves the Mac to
+- R-28. The sheet's content shall be read through the same data Home's pages already load, limited
+  to what the tab shows, from the local stores, when it opens and when a tab is shown (task store, calendar mirror, history, chats, connector states); nothing leaves the Mac to
   open it or switch tabs. Only a question or command from the ask box goes to a provider, under
   the rules of specs 27 and 271.
+- R-44. The sheet's tabs shall be built from the same pieces as the Home window: Today from Home's
+  task rows and next-event line, Chat from Home's chat thread, Dictations from Home's history rows,
+  Waiting from the same rows Home uses for things that wait for the owner. A tab is a short slice of
+  the matching Home page, laid out compactly when the sheet is small and as in Home when it is large;
+  nothing in the sheet is a second copy of a Home piece. **Open in HyperMe ⌘↑** opens that page at
+  the same place (R-27). *(D-7)*
 
 ### Resizing the sheet *(QS-2)*
 
@@ -311,12 +318,12 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   and the sheet open away from that edge as R-10 says and stay inside the usable area; the sheet
   is 8 pt from the bubble and never over it; a 4 pt press is a click; a saved place for a missing
   screen falls back to the bottom centre. (R-8 to R-11)
-- AC-5 *(fake)*: The sheet's model, built from fixture stores, gives each tab its rows in R-18 to
+- AC-5 *(fake)*: The sheet's data, read through Home's data with fixture stores and a limit, gives each tab its rows in R-18 to
   R-21's order with the right counts, the empty lines of R-22, and the opening tab of R-14.
   (R-14, R-16, R-18 to R-22)
 - AC-6 *(fake)*: Waiting items come from each R-17 source in the fixture; each Review resolves to
   its place; the sheet's model offers no command that approves, sends or creates. (R-17, R-19)
-- AC-7 *(fake)*: Building the model from 10 000 tasks, 1 000 dictations and 200 threads takes under
+- AC-7 *(fake)*: Reading a tab's data from 10 000 tasks, 1 000 dictations and 200 threads takes under
   20 ms per tab, and no network request is made (a test server fails the test if called). (R-28,
   R-32)
 - AC-8 *(fake)*: Marking a task done from the sheet changes it through the command Home uses; ⌘Z
@@ -371,6 +378,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with
   the grip in the new corner. A drag of the bubble with the sheet open closes the sheet.
   (R-26, R-38 to R-41)
+- AC-19 *(page)*: The sheet's Today, Chat, Dictations and Waiting tabs render Home's own row,
+  thread and history pieces (a check fails if the sheet holds its own copy of one), and each piece
+  in the sheet at Home's width matches its screenshot in Home. (R-44)
 
 ## Non-goals (0.2)
 
@@ -438,3 +448,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-4 | The reference picture is an idea of how to interact, not a look to copy; HyperMe's own look stays, and nothing in the repository shows or names the reference app | Owner, 2 December 2026, relayed by the 0.2 coordinator; U-8 |
 | D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
+| D-7 | The sheet and Home stay two surfaces, but the sheet is built from Home's own pieces (rows, thread, history rows) and data, so it looks exactly like the app; one click opens the full app at the same place (shape C). Tabs, sizes, focus rules and resizing are unchanged | Owner, 2 December 2026, relayed by the 0.2 coordinator: "Small panel, app's pieces (Recommended)" |

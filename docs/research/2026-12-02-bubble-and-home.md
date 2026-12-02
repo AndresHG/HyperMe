@@ -4,8 +4,8 @@
 [391](../../specs/391-dot-quick-sheet/spec.md) (approved the same day), asked through the 0.2
 coordinator: should the sheet that opens from the bubble be its own sheet with its own tabs, or
 the HyperMe app itself, tied to the bubble? What is the standard in the industry?
-**Status:** research. It changes nothing in spec 391 until the owner answers the question at the
-end. Slice 2 (the sheet's content model) waits for the answer.
+**Status:** decided by the owner, 2 December 2026: shape C, "Small panel, app's pieces
+(Recommended)" (relayed by the 0.2 coordinator). Spec 391 records it as D-7 and R-44.
 
 Product claims below were checked against the sources linked, fetched on 2 December 2026. Where a
 source did not say, the claim is marked unverified.

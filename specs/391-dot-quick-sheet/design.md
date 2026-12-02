@@ -290,7 +290,7 @@ gives him the numbers for that choice.
    bubble press: <4 pt → click; ≥4 pt → performWindowDragWithEvent (real event)
    drag end → snap to nearest edge, save, place
    right-click → popup the tray menu
-   open_sheet(tab): SheetView for the tab from local stores ► event "sheet" (one message, R-28)
+   open_sheet(tab): the tab's data through Home's existing reads, with a limit ► event "sheet" (R-28)
      panel: size once (saved size, fitted, R-41) on the bubble's side, show ► CSS spring
      grip press (caught natively): tracking loop, setFrame per event; mouse-up → save size,
        "press ended" ────────────────────────────────────►  page clears pointer state
@@ -300,13 +300,21 @@ gives him the numbers for that choice.
      global mouse-down monitor (only while open) → close (R-26)
    ring state: today_new | waiting_new  ─────────────────►  "ring" { breathe: bool }
  core (hyperme-core)
-   sheet::model(tab, tasks, calendar, history, chats, waiting) -> SheetView   pure, tested
+   sheet view: which tab opens, counts, empty lines (pure, tested); rows come from Home's reads
    geometry: snap(place, screen), grow_from(bubble, size, screen) -> frame + grip corner,
              resize(frame, grip, pointer, limits)                              pure, tested
 ```
 
-- **Pure first.** `SheetView`, snapping and "grow from the bubble" are pure functions in
+- **Pure first.** The opening tab, counts, snapping and "grow from the bubble" are pure functions in
   `hyperme-core` (or `geometry.rs`), so AC-4, AC-5 to AC-7 and AC-18 run without a window.
+- **Shared pieces (D-7, owner, 2 December 2026).** The sheet is not a second interface. Home's task
+  row, next-event line, chat thread and history row move from `app/web/src/home/` into shared
+  pieces under `app/web/src/lib/` that both Home and the bubble's page import; the sheet lays them
+  out compactly when small and as Home does when large. Its data comes through the reads Home's
+  pages already call (Today's blocks, the chat thread, History's page), with a limit, plus one small
+  read for waiting items that Home's Home page also uses. Each piece arrives in the bubble's page
+  only with the code it needs, so the page's idle cost holds (R-34): the sheet's code loads when it
+  first opens, not at rest.
 - **The ask box and key status.** Today's pill panel class says `can_become_key_window: false`
   (`main.rs:364`), set once by tauri-nspanel's macro. The ask box needs a panel that may become
   key only when the box is clicked. Two ways, decided by the ask box slice's spike (slice 4): (a) let the pill panel
