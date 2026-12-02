@@ -12,7 +12,10 @@
 
 use std::sync::Mutex;
 
-use hyperme_core::sheet::{self, LastClosed, Place, Tab, WaitingItem, WaitingSource};
+use hyperme_core::sheet::{
+    self, ConnectorWait, LastClosed, Place, StaleWait, SuggestionWait, Tab, WaitingItem,
+    WaitingSource,
+};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -51,13 +54,14 @@ impl From<SheetTab> for Tab {
     }
 }
 
-/// What the sheet needs as it opens: the tab, the numbers on the tabs and each tab's empty line.
+/// What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+/// on the tab), what waits (its length is the other number) and each tab's empty line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct SheetOpen {
     pub tab: SheetTab,
-    /// Today's open, ready tasks (R-16).
-    pub today: usize,
-    pub waiting: usize,
+    /// `None` when the task store could not be read.
+    pub today: Option<crate::tasks::SheetToday>,
+    pub waiting: Vec<WaitingView>,
     /// The line each tab says with nothing to show, in the strip's order (R-22).
     pub empty: Vec<String>,
 }
@@ -141,34 +145,70 @@ fn preview_on(app: &AppHandle) -> Result<(), String> {
     gate(crate::runtime::config(app).ok().as_deref())
 }
 
-/// The waiting items from every 0.2 source, newest first (R-17, R-19).
-async fn waiting_now(app: &AppHandle) -> Result<Vec<WaitingItem>, String> {
-    let stale = crate::tasks::stale_now(app).await?;
-    let suggestions = crate::dictionary::suggestion_waits(app);
-    let connectors = crate::approvals::open_asks();
-    Ok(sheet::waiting_items(
-        &connectors,
-        &stale,
-        &suggestions,
-        PROPOSALS,
-    ))
+/// The waiting items, newest first (R-17, R-19), as the page draws them.
+fn waiting_views(
+    connectors: &[ConnectorWait],
+    stale: &[StaleWait],
+    suggestions: &[SuggestionWait],
+) -> Vec<WaitingView> {
+    sheet::waiting_items(connectors, stale, suggestions, PROPOSALS)
+        .into_iter()
+        .map(WaitingView::from)
+        .collect()
 }
 
-/// The sheet as it opens: the tab (R-14), the counts (R-16) and the empty lines (R-22).
-#[tauri::command]
-#[specta::specta]
-pub async fn sheet_open(app: AppHandle) -> Result<SheetOpen, String> {
-    preview_on(&app)?;
-    let today = crate::tasks::today_now(&app)?;
-    let count = crate::tasks::sheet_today_now(&app, 0).await?.count;
-    let waiting = waiting_now(&app).await?.len();
-    let tab = sheet::opening_tab(crate::home::attention(&app), *last(), today);
-    Ok(SheetOpen {
+/// The sheet as it opens, from what one read returned: Today and the stale tasks from one
+/// snapshot (`None` when the store could not be read), the connector states and the dictionary's
+/// suggestions. Each source that could not be read is simply empty. `day` is today's local day,
+/// `None` when the task rules are not known (the sheet then opens on Today).
+pub fn open_view(
+    tasks: Option<crate::tasks::SheetTasks>,
+    connectors: &[ConnectorWait],
+    suggestions: &[SuggestionWait],
+    ring_on: bool,
+    last: Option<LastClosed>,
+    day: Option<time::Date>,
+) -> SheetOpen {
+    let (today, stale) = match tasks {
+        Some(t) => (Some(t.today), t.stale),
+        None => (None, Vec::new()),
+    };
+    let waiting = waiting_views(connectors, &stale, suggestions);
+    let tab = day.map_or(Tab::Today, |day| {
+        sheet::opening_tab(ring_on, waiting.len(), last, day)
+    });
+    SheetOpen {
         tab: tab.into(),
-        today: count,
+        today,
         waiting,
         empty: Tab::ALL.iter().map(|t| t.empty_line().to_owned()).collect(),
-    })
+    }
+}
+
+/// One snapshot of the task store for an open or a tab: Today and the stale tasks, or nothing
+/// when the store cannot be read (the tab then says its empty line).
+async fn tasks(app: &AppHandle, limit: usize) -> Option<crate::tasks::SheetTasks> {
+    crate::tasks::sheet_tasks_now(app, limit)
+        .await
+        .inspect_err(|e| tracing::warn!("quick sheet: tasks: {e}"))
+        .ok()
+}
+
+/// The sheet as it opens, from one snapshot of the task store: the tab (R-14), Today with
+/// its count, what waits, and the empty lines (R-16, R-22).
+#[tauri::command]
+#[specta::specta]
+pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, String> {
+    preview_on(&app)?;
+    let tasks = tasks(&app, limit).await;
+    Ok(open_view(
+        tasks,
+        &crate::tasks::needs_ok_now(&app),
+        &crate::dictionary::suggestion_waits(&app),
+        crate::home::attention(&app),
+        *last(),
+        crate::tasks::today_now(&app).ok(),
+    ))
 }
 
 /// The sheet closed on `tab`: it opens there again today (R-14).
@@ -184,31 +224,33 @@ pub fn sheet_closed(app: AppHandle, tab: SheetTab) -> Result<(), String> {
     Ok(())
 }
 
-/// The Today tab: Home's Today block with the next event and the first `limit` lines (R-18).
+/// The Today tab when it is shown again: Home's Today block with the next event and the
+/// first `limit` lines (R-18, R-28).
 #[tauri::command]
 #[specta::specta]
 pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::SheetToday, String> {
     preview_on(&app)?;
-    crate::tasks::sheet_today_now(&app, limit).await
+    crate::tasks::sheet_tasks_now(&app, limit)
+        .await
+        .map(|t| t.today)
 }
 
-/// What waits for the owner, newest first: the sheet's Waiting tab, and Home's Home page
-/// (R-17, R-19).
+/// What waits for the owner, newest first: the sheet's Waiting tab when shown again, and Home's
+/// Home page (R-17, R-19).
 #[tauri::command]
 #[specta::specta]
 pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
     preview_on(&app)?;
-    Ok(waiting_now(&app)
-        .await?
-        .into_iter()
-        .map(WaitingView::from)
-        .collect())
+    let stale = tasks(&app, 0).await.map(|t| t.stale).unwrap_or_default();
+    Ok(waiting_views(
+        &crate::tasks::needs_ok_now(&app),
+        &stale,
+        &crate::dictionary::suggestion_waits(&app),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use hyperme_core::sheet::{ConnectorWait, StaleWait, SuggestionWait};
-
     use super::*;
 
     /// AC-5 and the 0.2 rule: every sheet command refuses with the preview off or no config,
@@ -241,6 +283,7 @@ mod tests {
         let items = sheet::waiting_items(
             &[ConnectorWait {
                 account: "google:personal".to_owned(),
+                server: "gmail".to_owned(),
                 summary: "Allow HyperMe to create a draft?".to_owned(),
                 at_ms: 3,
             }],
@@ -273,5 +316,45 @@ mod tests {
                     "review": {"kind": "home"}}),
             ]
         );
+    }
+
+    fn suggestion() -> SuggestionWait {
+        SuggestionWait {
+            written: "Kubernetes".to_owned(),
+            heard: "cooper netties".to_owned(),
+            at_ms: 1,
+        }
+    }
+
+    /// Review item 5, AC-6: a task store that cannot be read leaves Today empty and adds no
+    /// stale tasks, but the other sources still wait; the sheet opens on Today.
+    #[test]
+    fn each_source_degrades_on_its_own() {
+        let day = time::Date::from_calendar_date(2026, time::Month::December, 2).unwrap();
+        let open = open_view(None, &[], &[suggestion()], false, None, Some(day));
+        assert_eq!(open.tab, SheetTab::Today);
+        assert_eq!(open.today, None);
+        assert_eq!(open.waiting.len(), 1);
+        assert_eq!(open.waiting[0].from, WaitingFrom::Dictionary);
+        assert_eq!(open.empty.len(), 4);
+        assert_eq!(
+            open_view(None, &[], &[], true, None, None).tab,
+            SheetTab::Today
+        );
+    }
+
+    /// AC-5, R-14 (QS-9): with the ring on, the sheet opens on Waiting only when something waits;
+    /// a ring from a new Today item alone opens where it was left.
+    #[test]
+    fn the_ring_opens_waiting_only_when_something_waits() {
+        let day = time::Date::from_calendar_date(2026, time::Month::December, 2).unwrap();
+        let chat = Some(LastClosed {
+            tab: Tab::Chat,
+            day,
+        });
+        let waits = open_view(None, &[], &[suggestion()], true, chat, Some(day));
+        assert_eq!(waits.tab, SheetTab::Waiting);
+        let nothing = open_view(None, &[], &[], true, chat, Some(day));
+        assert_eq!(nothing.tab, SheetTab::Chat);
     }
 }

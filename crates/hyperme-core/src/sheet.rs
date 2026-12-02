@@ -9,6 +9,10 @@ use std::cmp::Reverse;
 
 use time::Date;
 
+use crate::config::Connectors;
+use crate::connector_setup::features_on;
+use crate::health::{ServerState, ServerStatusStore};
+use crate::registry::Registry;
 use crate::tasks::TaskId;
 
 /// The sheet's tabs, in the strip's order (R-16).
@@ -65,10 +69,12 @@ pub struct LastClosed {
     pub day: Date,
 }
 
-/// The tab the sheet opens on (R-14, QS-9): Waiting when the ring is on, otherwise the tab it
-/// was last closed on today, and Today the first time each day.
-pub fn opening_tab(ring_on: bool, last: Option<LastClosed>, today: Date) -> Tab {
-    if ring_on {
+/// The tab the sheet opens on (R-14, QS-9): Waiting when the ring is on and something waits,
+/// otherwise the tab it was last closed on today, and Today the first time each day. Until the
+/// ring tells Today's new items from new waiting items (slice 5), a new Today item alone does
+/// not open Waiting: the owner's answer was "Waiting when something waits".
+pub fn opening_tab(ring_on: bool, waiting: usize, last: Option<LastClosed>, today: Date) -> Tab {
+    if ring_on && waiting > 0 {
         return Tab::Waiting;
     }
     match last {
@@ -94,15 +100,67 @@ pub enum Place {
     History,
 }
 
-/// A connector question open now (spec 166): the card waiting for the owner's choice.
+/// A connector server that needs the owner's OK (spec 166, R-8): a pull asked for an approval
+/// and nobody answered, so it is saved as "Needs your OK" until the owner reviews it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorWait {
-    /// The account asked for, such as `google:personal`.
+    /// The account, such as `google:personal`; Review opens its page in Settings.
     pub account: String,
-    /// One line, the card's question.
+    /// The server, such as `gmail`.
+    pub server: String,
+    /// One line, in the words of the daily alert.
     pub summary: String,
-    /// When it asked, Unix ms.
+    /// The start (UTC) of the day it last alerted or was tried, Unix ms: the store keeps days.
     pub at_ms: i64,
+}
+
+/// Every enabled account's server whose saved state is "Needs your OK" (spec 166, R-8), for
+/// the servers this version reads. "Not allowed" and "Blocked" are left out: they wait for
+/// nothing the owner can do from Waiting. A status that cannot be read is skipped.
+pub fn needs_ok_waits(
+    registry: &Registry,
+    connectors: &Connectors,
+    servers: &dyn ServerStatusStore,
+) -> Vec<ConnectorWait> {
+    let mut waits = Vec::new();
+    for entry in connectors.accounts.iter().filter(|a| a.enabled) {
+        let Some(connector) = registry.get(&entry.connector) else {
+            continue;
+        };
+        let on = features_on(connector, entry);
+        let account = entry.id();
+        for server in &connector.servers {
+            let read = connector.pulls.iter().any(|p| p.server == server.id);
+            if !read || !on.contains(&server.id) {
+                continue;
+            }
+            let Ok(status) = servers.status(&account, &server.id) else {
+                continue;
+            };
+            if status.state != Some(ServerState::NeedsOk) {
+                continue;
+            }
+            let what = server
+                .label
+                .as_deref()
+                .and_then(|l| l.split(':').next())
+                .unwrap_or(&server.id)
+                .to_lowercase();
+            let day = status.last_alert.or(status.last_try);
+            waits.push(ConnectorWait {
+                account: account.clone(),
+                server: server.id.clone(),
+                summary: format!(
+                    "{} {what} wants your OK before HyperMe reads it for {}",
+                    connector.name, entry.label
+                ),
+                at_ms: day.map_or(0, |d| {
+                    (d.midnight().as_utc().unix_timestamp_nanos() / 1_000_000) as i64
+                }),
+            });
+        }
+    }
+    waits
 }
 
 /// A task rolled over often enough to ask keep, pick a day or drop (spec 92, R-14).

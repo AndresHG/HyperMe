@@ -405,15 +405,21 @@ export const commands = {
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
-	/**  The sheet as it opens: the tab (R-14), the counts (R-16) and the empty lines (R-22). */
-	sheetOpen: (options?: InvokeOptions) => __TAURI_INVOKE<SheetOpen>("sheet_open", undefined, options),
+	/**
+	 *  The sheet as it opens, from one snapshot of the task store: the tab (R-14), Today with
+	 *  its count, what waits, and the empty lines (R-16, R-22).
+	 */
+	sheetOpen: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SheetOpen_Serialize>("sheet_open", { limit }, options),
 	/**  The sheet closed on `tab`: it opens there again today (R-14). */
 	sheetClosed: (tab: SheetTab, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_closed", { tab }, options),
-	/**  The Today tab: Home's Today block with the next event and the first `limit` lines (R-18). */
+	/**
+	 *  The Today tab when it is shown again: Home's Today block with the next event and the
+	 *  first `limit` lines (R-18, R-28).
+	 */
 	sheetToday: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SheetToday_Serialize>("sheet_today", { limit }, options),
 	/**
-	 *  What waits for the owner, newest first: the sheet's Waiting tab, and Home's Home page
-	 *  (R-17, R-19).
+	 *  What waits for the owner, newest first: the sheet's Waiting tab when shown again, and Home's
+	 *  Home page (R-17, R-19).
 	 */
 	homeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<WaitingView_Serialize[]>("home_waiting", undefined, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
@@ -2042,12 +2048,34 @@ export type SetupView_Serialize = {
 	host_app: string | null,
 };
 
-/**  What the sheet needs as it opens: the tab, the numbers on the tabs and each tab's empty line. */
-export type SheetOpen = {
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen = SheetOpen_Serialize | SheetOpen_Deserialize;
+
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen_Deserialize = {
 	tab: SheetTab,
-	/**  Today's open, ready tasks (R-16). */
-	today: number,
-	waiting: number,
+	/**  `None` when the task store could not be read. */
+	today?: SheetToday_Deserialize | null,
+	waiting: WaitingView_Deserialize[],
+	/**  The line each tab says with nothing to show, in the strip's order (R-22). */
+	empty: string[],
+};
+
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen_Serialize = {
+	tab: SheetTab,
+	/**  `None` when the task store could not be read. */
+	today: SheetToday_Serialize | null,
+	waiting: WaitingView_Serialize[],
 	/**  The line each tab says with nothing to show, in the strip's order (R-22). */
 	empty: string[],
 };
