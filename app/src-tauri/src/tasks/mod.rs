@@ -24,6 +24,7 @@ mod commands;
 mod nudges;
 mod runner;
 mod server;
+mod sheet;
 #[cfg(test)]
 mod tests;
 mod today;
@@ -32,6 +33,7 @@ pub use commands::*;
 pub use nudges::*;
 pub use runner::*;
 pub use server::*;
+pub use sheet::*;
 pub use today::*;
 
 /// The scheduler's control channel and the store, kept while the app runs.

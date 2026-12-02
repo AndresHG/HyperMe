@@ -952,3 +952,276 @@ fn review_refuses_mail_before_0_3() {
     assert!(server::review_target(&off, "google", "calendar").is_ok());
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }
+
+// --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
+
+/// Spec 391 AC-5, R-18, R-28: the sheet's Today is Home's Today block, built the same way from
+/// one snapshot, cut to the next event that has not ended and the first `limit` lines in Home's
+/// order; the count is every open, ready task, and "Waiting on" stays in Home.
+#[test]
+fn the_sheets_today_is_homes_today_with_a_limit() {
+    let store = store("sheet_today");
+    for title in [
+        "Pay the invoice",
+        "Call the bank",
+        "Write the report",
+        "Plan the week",
+    ] {
+        block_on(store.add(task(title, day(FRI), day(FRI)))).unwrap();
+    }
+    let blocker = block_on(store.add(task("Get the quote", day(FRI), day(FRI)))).unwrap();
+    let mut blocked = task("Sign the contract", day(FRI), day(FRI));
+    blocked.blocked_by = vec![blocker];
+    block_on(store.add(blocked)).unwrap();
+    let now = local(FRI, 9, 48);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let meetings = [
+        meeting("Standup", local(FRI, 9, 0), 15),
+        meeting("Review", local(FRI, 9, 40), 30),
+        meeting("Planning", local(FRI, 10, 0), 60),
+    ];
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    let home = today_page(&view, &meetings, now, &clock);
+
+    let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
+    let sheet = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 3).today;
+    assert_eq!(sheet.count, 5, "every ready task, before the limit");
+    assert_eq!(
+        sheet.page.lines,
+        home.lines[..3],
+        "Home's rows, in Home's order"
+    );
+    assert_eq!(
+        sheet
+            .page
+            .meetings
+            .iter()
+            .map(|m| (m.title.as_str(), m.now))
+            .collect::<Vec<_>>(),
+        [("Review", true)],
+        "the next event that has not ended"
+    );
+    assert!(sheet.page.waiting.is_empty());
+    assert_eq!(sheet.page.done_today, home.done_today);
+
+    let evening = local(FRI, 18, 0);
+    let late = sheet_tasks(&snapshot, &at, &meetings, evening, &FixedClock(evening), 3);
+    assert!(late.today.page.meetings.is_empty(), "all ended");
+    assert_eq!(limit_today(home, 10).page.lines.len(), 5);
+}
+
+/// Spec 391 AC-6, R-17: stale tasks wait for the owner, from the same snapshot as the sheet's
+/// Today, with their creation time for the newest-first order.
+#[test]
+fn stale_tasks_wait_from_the_same_snapshot() {
+    let store = store("sheet_stale");
+    let mut stale = task("Renew the passport", day(THU), day(THU));
+    stale.created_at = 1_234;
+    let stale = block_on(store.add(stale)).unwrap();
+    block_on(store.add(task("Fresh one", day(FRI), day(FRI)))).unwrap();
+    for d in [FRI, FRI + 1, FRI + 2] {
+        block_on(store.roll_over(day(d))).unwrap();
+    }
+    let now = local(FRI + 2, 10, 0);
+    let clock = FixedClock(now);
+    let (snapshot, at) =
+        block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
+    let sheet = sheet_tasks(&snapshot, &at, &[], now, &clock, 10);
+    assert_eq!(
+        sheet.stale,
+        [hyperme_core::sheet::StaleWait {
+            task: stale,
+            title: "Renew the passport".to_owned(),
+            at_ms: 1_234,
+        }]
+    );
+    assert_eq!(sheet.today.count, 2, "a stale task is still in Today");
+}
+
+/// A connector registry and config whose one account reads a calendar from `url`, saved as
+/// "Needs your OK": the Google preset under another id, its servers moved to `url`.
+fn needs_ok_registry(
+    store: &SqliteTaskStore,
+    url: &str,
+    name: &str,
+) -> (
+    hyperme_core::registry::Registry,
+    hyperme_core::config::Connectors,
+) {
+    use hyperme_core::health::{ServerState, ServerStatus, ServerStatusStore};
+    let dir = std::env::temp_dir().join(format!("hyperme-sheet-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let preset = include_str!("../../../../crates/hyperme-core/presets/google.toml")
+        .replacen("id = \"google\"", "id = \"testcal\"", 1)
+        .replace("https://calendarmcp.googleapis.com/mcp/v1self", url)
+        .replace("https://gmailmcp.googleapis.com/mcp/v1", url);
+    std::fs::write(dir.join("testcal.toml"), preset).unwrap();
+    let connectors = hyperme_core::config::Connectors {
+        accounts: vec![hyperme_core::connector_settings::AccountEntry {
+            connector: "testcal".to_owned(),
+            label: "personal".to_owned(),
+            enabled: true,
+            features: vec!["calendar".to_owned()],
+            default_repo: None,
+            repos: Vec::new(),
+        }],
+        ..hyperme_core::config::Connectors::default()
+    };
+    let registry = hyperme_core::connector_settings::registry(Some(&dir), &connectors).unwrap();
+    let needs_ok = ServerStatus {
+        state: Some(ServerState::NeedsOk),
+        ..ServerStatus::default()
+    };
+    store
+        .save("testcal:personal", "calendar", &needs_ok)
+        .unwrap();
+    (registry, connectors)
+}
+
+/// Spec 391 AC-7, R-28: opening the sheet reads only the local stores. The connector waiting
+/// on the owner has its server at a local test server, and the test fails if anything connects
+/// to it while the sheet's data are read.
+#[test]
+fn the_sheet_reads_make_no_network_request() {
+    use std::net::TcpListener;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/mcp", server.local_addr().unwrap());
+    let store = store("sheet_network");
+    block_on(store.add(task("Pay the invoice", day(FRI), day(FRI)))).unwrap();
+    let (registry, connectors) = needs_ok_registry(&store, &url, "network");
+
+    let now = local(FRI, 9, 48);
+    let clock = FixedClock(now);
+    let (snapshot, at) =
+        block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
+    let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
+    let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+    let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
+    let open = crate::sheet::open_view(Some(tasks), &waits, &[], true, None, Some(at.today));
+
+    assert_eq!(open.waiting.len(), 1, "the connector waits");
+    assert_eq!(open.tab, crate::sheet::SheetTab::Waiting);
+    match server.accept() {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the sheet's read connected to the server: {other:?}"),
+    }
+}
+
+/// Spec 391 AC-7, R-28, R-32: with 10 000 tasks (200 of them in today), 1 000 dictations,
+/// 200 threads and 50 dictionary suggestions on disk, opening the sheet (one snapshot, today's
+/// meetings, connector states, suggestions, the opening tab) and each tab's own read through
+/// the functions the commands use take under 20 ms at the median in a release build. Debug
+/// builds (CI) run it too, with ten times the bound. Numbers: docs/results/.
+#[test]
+fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
+    use hyperme_core::traits::History;
+    use hyperme_platform::dictionary_store::DictionaryStore;
+    use hyperme_platform::history::{HistorySettings, SqliteHistory};
+    let bound = if cfg!(debug_assertions) { 200.0 } else { 20.0 };
+
+    let store = store("sheet_10k");
+    for i in 0..10_000u32 {
+        let planned = if i % 50 == 0 {
+            day(FRI)
+        } else {
+            Date::from_calendar_date(2026, Month::December, 1 + (i % 28) as u8).unwrap()
+        };
+        block_on(store.add(task(&format!("Task {i}"), planned, day(THU)))).unwrap();
+    }
+    let (registry, connectors) = needs_ok_registry(&store, "https://127.0.0.1:9/mcp", "10k");
+    let dir = std::env::temp_dir().join(format!("hyperme-app-sheet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = HistorySettings {
+        enabled: true,
+        retention: hyperme_core::config::Retention::Unlimited,
+        size_limit_bytes: 1 << 30,
+    };
+    let mut history = SqliteHistory::open(&dir.join("history"), settings).unwrap();
+    let tone: Vec<i16> = (0..240).map(|i| (i * 13 % 800) as i16).collect();
+    for i in 0..1_000 {
+        let id = history.begin(Some("TextEdit")).unwrap();
+        history.append(id, &tone).unwrap();
+        history
+            .done(
+                id,
+                &format!("Dictation {i}: {}", "word ".repeat(40)),
+                "heard",
+                Some("en"),
+            )
+            .unwrap();
+    }
+    for t in 0..200 {
+        let mut thread = None;
+        for q in 0..5 {
+            let answer = "An answer of a few sentences. ".repeat(10);
+            let (id, _) = history
+                .ask_answered(thread, &format!("Question {t}.{q}"), None, &answer)
+                .unwrap();
+            thread = Some(id);
+        }
+    }
+    let mut dictionary = DictionaryStore::open(&dir.join("dictionary.sqlite3")).unwrap();
+    for i in 0..50 {
+        dictionary
+            .note_suggestion(&format!("Word{i}"), &format!("word {i}"), None)
+            .unwrap();
+    }
+
+    let now = local(FRI, 12, 0);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let suggestions = || -> Vec<hyperme_core::sheet::SuggestionWait> {
+        dictionary
+            .suggestions()
+            .unwrap()
+            .into_iter()
+            .map(|s| hyperme_core::sheet::SuggestionWait {
+                written: s.written,
+                heard: s.heard,
+                at_ms: s.first_seen_ms,
+            })
+            .collect()
+    };
+    let open = || {
+        let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
+        let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
+        let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+        let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
+        let view = crate::sheet::open_view(
+            Some(tasks),
+            &waits,
+            &suggestions(),
+            false,
+            None,
+            Some(at.today),
+        );
+        view.today.map_or(0, |t| t.count) + view.waiting.len()
+    };
+    let chat = || {
+        let newest = history.threads(None, 1).unwrap();
+        history.turns(newest[0].id).unwrap().len()
+    };
+    let dictations = || history.page(None, 10).unwrap().len();
+
+    let reads: [(&str, &dyn Fn() -> usize); 3] = [
+        ("open (Today, Waiting)", &open),
+        ("Chat", &chat),
+        ("Dictations", &dictations),
+    ];
+    for (name, read) in reads {
+        let mut runs = Vec::new();
+        for _ in 0..21 {
+            let started = std::time::Instant::now();
+            let rows = read();
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert!(rows > 0, "{name}");
+        }
+        runs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (median, max) = (runs[runs.len() / 2], runs[runs.len() - 1]);
+        println!("Sheet {name}, 21 runs: median {median:.2} ms, max {max:.2} ms");
+        assert!(median < bound, "{name}: {median:.2} ms");
+    }
+}

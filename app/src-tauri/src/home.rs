@@ -617,6 +617,12 @@ mod window {
         let _ = events::HomeAttention(on).emit_to(app, HOME);
     }
 
+    /// Whether the violet dot is on: something arrived that the owner has not seen. The quick
+    /// sheet's ring follows the same state (spec 391, R-13, R-14). For other modules.
+    pub fn attention(app: &AppHandle) -> bool {
+        state(app).attention
+    }
+
     /// Makes the open page reload a block or a section (R-22). For other modules.
     pub fn refresh(app: &AppHandle, target: &str) {
         let _ = events::HomeRefresh(target.to_string()).emit_to(app, HOME);

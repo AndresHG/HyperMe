@@ -32,6 +32,7 @@ pub mod samples;
 pub mod schedule;
 pub mod scheduler;
 pub mod secrets;
+pub mod sheet;
 pub mod sync;
 pub mod tasks;
 pub mod tone;

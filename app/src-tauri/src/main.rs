@@ -46,6 +46,8 @@ mod samples;
 #[cfg(target_os = "macos")]
 mod settings;
 #[cfg(target_os = "macos")]
+mod sheet;
+#[cfg(target_os = "macos")]
 mod tasks;
 #[cfg(any(target_os = "macos", test))]
 mod update;
