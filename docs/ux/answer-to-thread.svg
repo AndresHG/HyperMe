@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="420" viewBox="0 0 920 420" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <title>HyperMe: a spoken question, its answer card, and the way into the thread (spec 391, draft)</title>
+  <defs>
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B4150"/><stop offset="1" stop-color="#2A2D34"/></linearGradient>
+    <radialGradient id="bead" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#4A4A55"/><stop offset="0.6" stop-color="#18181D"/><stop offset="1" stop-color="#0B0B0E"/></radialGradient>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#A1A1AA"/></marker>
+  </defs>
+  <rect width="920" height="420" fill="url(#desk)"/>
+  <text x="24" y="32" fill="#FFFFFF" font-size="15" font-weight="600">After a spoken question: the card always leads to the thread, and the sheet keeps it.</text>
+  <text x="24" y="52" fill="#A1A1AA" font-size="11">Draft, spec 391 (R-20, R-29). The app you were in keeps focus until you open Home.</text>
+
+  <!-- 1 pill -->
+  <text x="24" y="92" fill="#A1A1AA" font-size="11" font-weight="700" letter-spacing="0.6">1 · HOLD FN, ASK</text>
+  <rect x="40" y="300" width="160" height="32" rx="16" fill="#111113" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <text x="120" y="320" fill="#FFFFFF" font-size="13" text-anchor="middle">Question</text>
+  <rect x="64" y="315" width="20" height="2" rx="1" fill="#7C5CFF"/>
+  <text x="24" y="120" fill="#FFFFFF" font-size="12">"Hyper, when is the dentist?"</text>
+  <text x="24" y="138" fill="#A1A1AA" font-size="11">The pill names the route, then grows.</text>
+  <line x1="214" y1="316" x2="250" y2="316" stroke="#A1A1AA" marker-end="url(#arrow)"/>
+
+  <!-- 2 answer card -->
+  <text x="264" y="92" fill="#A1A1AA" font-size="11" font-weight="700" letter-spacing="0.6">2 · THE ANSWER CARD</text>
+  <rect x="264" y="104" width="360" height="228" rx="12" fill="#111113" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <text x="280" y="132" fill="#A1A1AA" font-size="13">When is the dentist?</text>
+  <text x="280" y="160" fill="#FFFFFF" font-size="13">Thursday at 16:00, at the clinic on Main</text>
+  <text x="280" y="178" fill="#FFFFFF" font-size="13">Street. You have nothing else after 15:00.</text>
+  <text x="280" y="206" fill="#6B6B73" font-size="11">answers model · from Today</text>
+  <!-- the new button -->
+  <rect x="280" y="220" width="148" height="24" rx="6" fill="#26262B" stroke="#7C5CFF"/>
+  <text x="354" y="236" fill="#FFFFFF" font-size="12" text-anchor="middle">Open in Chat  ⌘O</text>
+  <text x="440" y="236" fill="#A08CFF" font-size="11">always shown, any length</text>
+  <line x1="280" y1="260" x2="608" y2="260" stroke="#26262B"/>
+  <rect x="280" y="276" width="76" height="26" rx="6" fill="#7C5CFF"/><text x="318" y="293" fill="#FFFFFF" font-size="11" font-weight="600" text-anchor="middle">Copy ↵</text>
+  <rect x="364" y="276" width="84" height="26" rx="6" fill="#26262B"/><text x="406" y="293" fill="#A1A1AA" font-size="11" font-weight="600" text-anchor="middle">Paste ⌘↵</text>
+  <rect x="456" y="276" width="76" height="26" rx="6" fill="#26262B"/><text x="494" y="293" fill="#A1A1AA" font-size="11" font-weight="600" text-anchor="middle">Close esc</text>
+  <text x="280" y="320" fill="#6B6B73" font-size="11">Goes back into the bubble after 30 s, Esc or a click elsewhere.</text>
+  <circle cx="444" cy="356" r="7" fill="url(#bead)" stroke="#FFFFFF" stroke-opacity="0.18"/>
+
+  <!-- arrows to 3a and 3b -->
+  <line x1="632" y1="232" x2="676" y2="160" stroke="#A1A1AA" marker-end="url(#arrow)"/>
+  <text x="664" y="206" fill="#A1A1AA" font-size="11">⌘O</text>
+  <line x1="632" y1="318" x2="676" y2="318" stroke="#A1A1AA" marker-end="url(#arrow)"/>
+  <text x="634" y="308" fill="#A1A1AA" font-size="11">later</text>
+
+  <!-- 3a Home chat -->
+  <text x="684" y="92" fill="#A1A1AA" font-size="11" font-weight="700" letter-spacing="0.6">3a · HOME → CHAT, ON THE THREAD</text>
+  <rect x="684" y="104" width="216" height="140" rx="10" fill="#FFFFFF" stroke="#D1D1D6"/>
+  <rect x="684" y="104" width="64" height="140" rx="10" fill="#F2F2F7"/>
+  <circle cx="696" cy="116" r="4" fill="#FF5F57"/><circle cx="708" cy="116" r="4" fill="#FEBC2E"/><circle cx="720" cy="116" r="4" fill="#28C840"/>
+  <text x="692" y="142" fill="#1D1D1F" font-size="11">Home</text>
+  <rect x="688" y="150" width="56" height="18" rx="5" fill="#E6E0FF"/><text x="692" y="163" fill="#5B3FE0" font-size="11" font-weight="600">Chat</text>
+  <text x="692" y="184" fill="#1D1D1F" font-size="11">History</text>
+  <text x="756" y="142" fill="#1D1D1F" font-size="12" font-weight="600">When is the dentist?</text>
+  <text x="756" y="160" fill="#3C3C43" font-size="11">Thursday at 16:00, at the</text>
+  <text x="756" y="174" fill="#3C3C43" font-size="11">clinic on Main Street…</text>
+  <rect x="756" y="214" width="136" height="22" rx="6" fill="#FFFFFF" stroke="#C7C7CC"/>
+  <text x="764" y="229" fill="#8E8E93" font-size="11">Ask a follow-up</text>
+
+  <!-- 3b quick sheet -->
+  <text x="684" y="276" fill="#A1A1AA" font-size="11" font-weight="700" letter-spacing="0.6">3b · CLICK THE BUBBLE: CHAT TAB</text>
+  <rect x="684" y="288" width="216" height="80" rx="12" fill="#111113" stroke="#FFFFFF" stroke-opacity="0.06"/>
+  <text x="696" y="308" fill="#6B6B73" font-size="10" font-weight="700" letter-spacing="0.6">CHAT · 10:42</text>
+  <rect x="692" y="316" width="200" height="40" rx="6" fill="#26262B" stroke="#7C5CFF"/>
+  <text x="700" y="333" fill="#FFFFFF" font-size="12">When is the dentist?</text>
+  <text x="700" y="348" fill="#A1A1AA" font-size="11">Thursday at 16:00…</text>
+  <text x="884" y="333" fill="#A1A1AA" font-size="11" text-anchor="end">↵</text>
+  <text x="684" y="392" fill="#A1A1AA" font-size="11">Continue here with the ask box, or ⌘↑ to 3a.</text>
+</svg>
