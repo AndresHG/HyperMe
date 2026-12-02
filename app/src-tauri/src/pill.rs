@@ -529,17 +529,16 @@ pub enum CardAnswer {
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
-/// four lines of the answer as it streams, and "More in Chat" when it runs longer.
+/// four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+/// R-29).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "AnswerCard")]
 pub struct AnswerView {
-    /// The thread the answer is kept in, for "Open in Chat".
+    /// The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29).
     pub thread: i64,
     pub title: String,
     /// The answer so far, "Thinking…" before its first word, or empty on a failure.
     pub text: String,
-    /// The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2).
-    pub more: bool,
     /// The whole answer has arrived: copy and paste are on.
     pub done: bool,
     /// What failed (R-24): the card offers Retry and Paste as text.
@@ -570,30 +569,8 @@ pub enum AnswerState {
     Failed(String),
 }
 
-/// About how many characters of callout text fit on one line of a 360 pt card.
-const ANSWER_LINE_CHARS: usize = 46;
 /// Lines of answer the card shows (R-2).
 const ANSWER_LINES: usize = 4;
-
-/// The lines `text` takes on the card, wrapping at word boundaries.
-fn answer_lines(text: &str) -> usize {
-    text.lines()
-        .map(|line| {
-            let mut lines = 1;
-            let mut used = 0;
-            for word in line.split_whitespace() {
-                let n = word.chars().count();
-                if used > 0 && used + 1 + n > ANSWER_LINE_CHARS {
-                    lines += 1;
-                    used = n;
-                } else {
-                    used += n + usize::from(used > 0);
-                }
-            }
-            lines
-        })
-        .sum()
-}
 
 /// The answer card for `question` in `thread`.
 pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
@@ -606,7 +583,6 @@ pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
     Card::Answer(AnswerView {
         thread,
         title: question.trim().to_owned(),
-        more: answer_lines(&text) > ANSWER_LINES,
         text,
         done,
         failed,
@@ -1371,9 +1347,9 @@ mod level_tests {
         assert!(!closing_pill_skipped(true, &Status::Idle));
     }
 
-    /// Spec 271, AC-2 (R-1, R-2): the answer card has one size while it streams, room for four
-    /// lines and the "More in Chat" line; a long answer says there is more, a short one does
-    /// not; a failure says what failed and offers Retry (R-24).
+    /// Spec 271, AC-2 (R-1, R-2), as amended by spec 391 R-29: the answer card has one size
+    /// while it streams, room for four lines and the "Open in Chat" line, whatever the answer's
+    /// length; a failure says what failed and offers Retry (R-24).
     #[test]
     fn the_answer_card_holds_four_lines() {
         use super::{AnswerState, answer_card};
@@ -1394,21 +1370,13 @@ mod level_tests {
             panic!()
         };
         assert_eq!(
-            (view.title.as_str(), view.text.as_str(), view.more),
-            ("What is the capital of Peru?", "Thinking…", false)
+            (view.title.as_str(), view.text.as_str()),
+            ("What is the capital of Peru?", "Thinking…")
         );
         let super::Card::Answer(view) = &short else {
             panic!()
         };
-        assert!(!view.more && view.done);
-        let super::Card::Answer(view) = &long else {
-            panic!()
-        };
-        assert!(view.more);
-        let super::Card::Answer(view) = &wrapped else {
-            panic!()
-        };
-        assert!(view.more, "80 words wrap past four lines");
+        assert!(view.done);
         let failed = answer_card(
             7,
             "Will it rain?",
@@ -1419,6 +1387,57 @@ mod level_tests {
         };
         assert_eq!(view.failed.as_deref(), Some("Took too long"));
         assert_eq!(view.thread, 7);
+    }
+
+    /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one
+    /// does, and so does a failed one (it takes ⌘O too; review of PR 398): the page shows it on
+    /// every answer, with no length test (⌘O beside it while the card holds its keys, like every
+    /// other button), and the card carries the thread it opens.
+    #[test]
+    fn every_answer_card_offers_open_in_chat() {
+        use super::{AnswerState, answer_card};
+        let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
+        let json = serde_json::to_value(&one_line).unwrap();
+        assert_eq!(json["kind"], "answer");
+        assert_eq!(json["thread"], 42);
+        assert!(json.get("more").is_none(), "no length test left: {json}");
+        let page = include_str!("../../web/src/pill/Card.svelte");
+        assert!(!page.contains("More in Chat"));
+        assert!(!page.contains("card.more"));
+        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>"#;
+        let answer = page
+            .split("{#if card?.kind === 'answer'}")
+            .nth(1)
+            .and_then(|rest| rest.split("{:else if card?.kind === 'command'}").next())
+            .unwrap();
+        let (failed, shown) = answer.split_once("{:else}").unwrap();
+        for branch in [failed, shown] {
+            let above_keys = branch.split("<div class=\"keys\">").next().unwrap();
+            assert_eq!(above_keys.matches(button).count(), 1, "{branch}");
+        }
+        assert_eq!(page.matches(button).count(), 2, "only on answers");
+    }
+
+    /// Spec 391, AC-13 (R-29): ⌘O on a one-line answer opens Chat, through the keys the answer
+    /// card already held (no new key is taken); with the 0.2 preview off it holds none.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_o_opens_chat_from_a_one_line_answer() {
+        use super::{AnswerState, CardAnswer, answer_card};
+        use hyperme_platform::card_keys::CardKey;
+        let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
+        assert_eq!(one_line.answer(CardKey::CmdO), Some(CardAnswer::OpenChat));
+        assert_eq!(
+            super::card_keys_for(&one_line, true),
+            [
+                CardKey::Return,
+                CardKey::CmdReturn,
+                CardKey::CmdO,
+                CardKey::CmdR,
+                CardKey::Escape
+            ]
+        );
+        assert!(super::card_keys_for(&one_line, false).is_empty());
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.

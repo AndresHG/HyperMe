@@ -10,6 +10,8 @@
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
+  // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
+  let { thread = null }: { thread?: number | null } = $props();
   const MAX_TURNS = 20;
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
@@ -155,7 +157,16 @@
 
   onMount(() => {
     commands.chatInfo().then((i) => (info = i)).catch(() => {});
-    load().then(() => show(threads[0]?.id ?? null));
+    // An answer card's thread (spec 391, R-29); one no longer listed (deleted, or past the
+    // newest 200) opens the newest, as before.
+    load().then(() => show(threads.some((t) => t.id === thread) ? thread : (threads[0]?.id ?? null)));
+    // An answer opened here from its card while it streamed has finished: read it again.
+    const offDone = on('home://refresh', (target) => {
+      if (open !== null && target === `chat/${open}` && !asking) {
+        load();
+        commands.chatTurns(open).then((t) => (turns = t)).catch(() => {});
+      }
+    });
     const off = on('chat://progress', ([thread, text]) => {
       if (!asking) return;
       if (asking.thread === null) asking = { ...asking, thread };
@@ -164,6 +175,7 @@
     });
     return () => {
       off.then((u) => u());
+      offDone.then((u) => u());
       clearTimeout(searchTimer);
       // Leaving the page stops its answer and lets go of its thread (review of PR 348).
       if (asking) commands.chatCancel().catch(() => {});

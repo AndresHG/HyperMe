@@ -94,6 +94,30 @@ pub fn hash(resolved: (&str, Option<&str>)) -> String {
     }
 }
 
+/// The URL hash for an answer's thread (spec 391, R-29, AC-13): Chat at that thread by its id,
+/// `chat/42`. A thread not known yet opens Chat as before; with the 0.2 preview off there is no
+/// Chat, and it resolves as the plain `chat` target always did.
+pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
+    let chat = hash(resolve("chat", sections, &[]));
+    if thread > 0 && chat == "chat" {
+        format!("chat/{thread}")
+    } else {
+        chat
+    }
+}
+
+/// The script that moves an open Home window to `resolved`. A thread (`chat/42`) opens afresh
+/// through the page's `openAt` even when the address already names it, so ⌘O on a later card
+/// of that thread shows it again after the user went to another (review of PR 398).
+pub fn move_script(resolved: &str) -> String {
+    let target = serde_json::json!(resolved);
+    if resolved.starts_with("chat/") {
+        format!("window.openAt ? window.openAt({target}) : (location.hash = {target})")
+    } else {
+        format!("location.hash = {target}")
+    }
+}
+
 // ---- Row actions (slice 4): the decisions, pure and tested on every platform ----
 
 use hyperme_core::dictation::Status;
@@ -378,8 +402,8 @@ mod window {
 
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, paste_again, resolve,
-        sections,
+        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, move_script,
+        paste_again, resolve, sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -479,12 +503,23 @@ mod window {
             &sections(has_dictionary(app), preview_on(app)),
             &blocks(),
         ));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at Chat on `thread`, by its id (spec 391, R-29, AC-13).
+    pub fn open_thread(app: &AppHandle, thread: i64) {
+        let resolved = thread_hash(thread, &sections(has_dictionary(app), preview_on(app)));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at a resolved hash, or brings it to the front there.
+    fn open_at(app: &AppHandle, resolved: String) {
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {
                 record_front_app(app);
             }
-            let _ = window.eval(format!("location.hash = {}", serde_json::json!(resolved)));
+            let _ = window.eval(move_script(&resolved));
             let _ = window.show();
             let _ = window.set_focus();
             return;
@@ -1173,6 +1208,33 @@ mod tests {
         assert_eq!(resolve("", &s, &brief), ("home", None));
         assert_eq!(hash(("home", Some("brief"))), "home/brief");
         assert_eq!(hash(("history", None)), "history");
+    }
+
+    /// Spec 391, AC-13 (R-29): ⌘O on an answer card opens Chat at that answer's thread, by its
+    /// id, not the newest thread; a thread not known yet opens Chat as before. With the 0.2
+    /// preview off there is no Chat, so it opens the Home page, as "chat" always did in 0.1.
+    #[test]
+    fn an_answer_opens_chat_at_its_own_thread() {
+        let on = sections(false, true);
+        assert_eq!(thread_hash(42, &on), "chat/42");
+        assert_eq!(thread_hash(0, &on), "chat");
+        assert_eq!(thread_hash(-3, &on), "chat");
+        let off = sections(false, false);
+        assert_eq!(thread_hash(42, &off), "home");
+        assert_eq!(thread_hash(0, &off), "home");
+    }
+
+    /// Spec 391, AC-13 (R-29), review of PR 398: an open Home moves to an answer's thread
+    /// afresh, even when its address already names it; other targets move as before. The
+    /// page's half (`openAt`, the thread shown) is in app/ui-tests, `home-chat-thread`.
+    #[test]
+    fn an_open_home_reopens_a_thread() {
+        assert_eq!(
+            move_script("chat/42"),
+            r#"window.openAt ? window.openAt("chat/42") : (location.hash = "chat/42")"#
+        );
+        assert_eq!(move_script("chat"), r#"location.hash = "chat""#);
+        assert_eq!(move_script("home/brief"), r#"location.hash = "home/brief""#);
     }
 
     /// The Home page's sources (app/web/src/home, spec 257), by name.

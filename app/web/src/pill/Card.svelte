@@ -18,9 +18,13 @@
 <div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
   {#if card?.kind === 'answer'}
     <h1 class="question">{card.title}</h1>
+    <!-- Spec 391, R-29: Open in Chat on every answer, whatever its length, failed or not; it
+         opens this answer's thread. -->
     {#if card.failed}
       <div class="answer failed">{card.failed}</div>
-      <div class="more-row"></div>
+      <div class="more-row">
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
+      </div>
       <div class="keys">
         <button class="main" onclick={() => commands.answerRetry()}>Retry</button>
         <button onclick={() => commands.answerPaste()}>Paste as text{#if held}<kbd>⌘↵</kbd>{/if}</button>
@@ -30,8 +34,8 @@
     {:else}
       <div class="answer" class:thinking={!card.done && card.text === 'Thinking…'}>{card.text}</div>
       <div class="more-row">
-        {#if card.note}<span class="note">{card.note}</span>
-        {:else if card.more}<button class="more" onclick={() => commands.answerOpen()}>More in Chat ⌘O</button>{/if}
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
+        {#if card.note}<span class="note">{card.note}</span>{/if}
       </div>
       <div class="keys">
         <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if held}<kbd>↵</kbd>{/if}</button>
@@ -125,8 +129,8 @@
   h1.question { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .answer { height: 80px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
   .answer.thinking, .answer.failed { color: var(--color-pill-label-secondary); }
-  .more-row { height: 20px; }
-  .more-row .note { line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
-  button.more { height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
+  .more-row { height: 20px; display: flex; gap: var(--space-3); }
+  .more-row .note { flex: 1; min-width: 0; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
+  button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
   button:disabled { opacity: 0.5; }
 </style>

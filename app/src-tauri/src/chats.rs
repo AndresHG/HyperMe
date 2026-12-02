@@ -605,6 +605,9 @@ async fn stream_into_card(
         |t| {
             shown.store(t, Ordering::Relaxed);
             kept.set();
+            // The card learns its thread at once, so ⌘O opens it rather than the newest (spec
+            // 391, R-29). The thread is known before the first word.
+            crate::runtime::show_question_card(app, card(AnswerState::Thinking), true);
         },
         |piece| {
             text.push_str(piece);
@@ -641,6 +644,9 @@ async fn stream_into_card(
         Err(message) => return Err(message),
     };
     crate::runtime::show_question_card(app, card(state), true);
+    // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
+    // thread, reads the finished turn.
+    crate::home::refresh(app, &format!("chat/{}", shown.load(Ordering::Relaxed)));
     Ok(spoken)
 }
 
@@ -899,12 +905,17 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
     inserter().paste(&text).await.map_err(|e| e.message)
 }
 
-/// ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3).
+/// ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
+/// back into the dot; an answer still streaming keeps going into the thread (R-3; spec 391,
+/// R-29, AC-13).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
-    crate::runtime::card_dismiss(app.clone());
-    crate::home::open(&app, "chat");
+    // Handed to Home, not closed: not cancelled, not deleted with Keep chats off (review of PR
+    // 398). 0 (no answer on screen, or its thread not known yet) opens Chat at its newest
+    // thread, as before: intended.
+    let thread = crate::runtime::answer_to_home(&app);
+    crate::home::open_thread(&app, thread);
 }
 
 /// Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -1185,6 +1196,42 @@ mod tests {
         let turn = only_turn(&threads);
         assert_eq!(turn.state, TurnState::Failed);
         assert_eq!(turn.message.as_deref(), Some("Cancelled"));
+    }
+
+    /// Spec 391, AC-13 (R-29), review of PR 398: a new question's thread is known before its
+    /// first word, so the "Thinking…" card sent again from that moment carries it, and ⌘O
+    /// during "Thinking…" opens that thread rather than the newest.
+    #[test]
+    fn the_thread_is_known_before_the_first_word() {
+        use crate::pill::{AnswerState, Card, answer_card};
+        let threads = store("thread-first");
+        let log = std::cell::RefCell::new(Vec::new());
+        let (thread, _) = tauri::async_runtime::block_on(run_question(
+            &threads,
+            || setup(Fake::Answers("Lima.")),
+            None,
+            None,
+            "Capital of Peru?",
+            None,
+            &NoTools,
+            |t| log.borrow_mut().push(format!("thread {t}")),
+            |piece| log.borrow_mut().push(format!("text {piece}")),
+        ))
+        .unwrap();
+        assert_eq!(
+            log.into_inner(),
+            [format!("thread {thread}"), "text Lima.".to_owned()]
+        );
+        let Card::Answer(thinking) = answer_card(thread, "Capital of Peru?", AnswerState::Thinking)
+        else {
+            panic!()
+        };
+        assert!(thinking.thread > 0);
+        let sections = crate::home::sections(false, true);
+        assert_eq!(
+            crate::home::thread_hash(thinking.thread, &sections),
+            format!("chat/{thread}")
+        );
     }
 
     /// Review of PR 328: the thread says what failed and who, never the provider's error body.

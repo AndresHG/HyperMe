@@ -30,10 +30,27 @@
     return { id, block: block ?? null };
   });
 
+  // Spec 391, R-29: `#chat/42` opens Chat at thread 42, the answer card's own thread.
+  function chatThread(block: string | null): number | null {
+    const id = Number(block);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
   // Rust reaches the sheet through these.
-  const w = window as Window & { openSettings?: (s: string) => void; closeSettings?: () => void };
+  const w = window as Window & {
+    openSettings?: (s: string) => void;
+    closeSettings?: () => void;
+    openAt?: (target: string) => void;
+  };
   w.openSettings = openSettings;
   w.closeSettings = closeSettings;
+  // ⌘O on an answer card (spec 391, R-29; review of PR 398): the section opens afresh at its
+  // target even when the address already names it, as after the user went to another thread.
+  w.openAt = (target: string) => {
+    location.hash = target;
+    hash = location.hash;
+    generation++;
+  };
 
   function onkeydown(e: KeyboardEvent) {
     // The sheet keeps the keyboard while it is open, as its frame once did.
@@ -110,7 +127,7 @@
       {:else if route.id === 'chat'}
         <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
         {#await import('./Chat.svelte') then { default: Chat }}
-          <Chat />
+          <Chat thread={chatThread(route.block)} />
         {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->

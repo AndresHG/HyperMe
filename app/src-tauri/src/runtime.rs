@@ -1150,6 +1150,29 @@ pub fn card_dismiss(app: AppHandle) {
     settle(&app);
 }
 
+/// "Open in Chat" (spec 391, R-29; review of PR 398): the answer card leaves the screen, but its
+/// thread is handed to Home rather than closed. Taking the card off the slot first means the
+/// settle below finds no answer: nothing is cancelled, the thread is not deleted with Keep chats
+/// off, and no later dictation continues it. The answer keeps streaming into the thread, and
+/// Chat applies R-20 when it lets go of it. Returns the thread: 0 with no answer on screen, or
+/// while its thread is not known yet.
+pub fn answer_to_home(app: &AppHandle) -> i64 {
+    let thread = {
+        let mut shared = lock(app);
+        match shared.card.card() {
+            Some(pill::Card::Answer(view)) => {
+                let thread = view.thread;
+                shared.card.clear();
+                shared.question_card = false;
+                thread
+            }
+            _ => 0,
+        }
+    };
+    settle(app);
+    thread
+}
+
 /// Keeps a voice command's first step and card for when the dictation is idle (spec 27, slice
 /// 6). Replaces any earlier one.
 pub fn set_command(

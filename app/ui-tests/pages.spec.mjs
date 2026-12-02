@@ -731,6 +731,53 @@ test('home-chat', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
+// Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
+// its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
+// already names it; an id no longer listed opens the newest; a card answer that finished after
+// it was opened here is read again.
+test('home-chat-thread', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const threads = [
+      { id: 2, started_ms: now - 60000, updated_ms: now - 60000, question: 'Typed later', turns: 1 },
+      { id: 1, started_ms: now - 120000, updated_ms: now - 120000, question: 'Capital of Peru?', turns: 1 },
+    ];
+    const turn = (id, question, answer) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+      chat_info: { keep_chats: false, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      chat_turns: ({ thread }) => thread === 2 ? [turn(21, 'Typed later', 'Newer.')] : [turn(11, 'Capital of Peru?', 'Lima.')],
+    };
+  });
+  const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
+  await open(page, 'home.html#chat/1');
+  const list = page.locator('#chat nav.threads');
+  await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
+  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  // The user goes to the newer thread; a later card of thread 1 opens it again, with the same
+  // address, and the thread left goes as R-20 says with Keep chats off.
+  await list.locator('.thread', { hasText: 'Typed later' }).click();
+  await expect(page.locator('#chat .answer').first()).toHaveText('Newer.');
+  await page.evaluate(() => window.openAt('chat/1'));
+  await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
+  await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(2);
+  // The card's answer finished after it was opened here: Chat reads the thread again.
+  const before = await turnsAsked(1);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'chat/2'));
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'chat/1'));
+  await expect.poll(() => turnsAsked(1)).toBe(before + 1);
+  // An id no longer listed opens the newest thread.
+  await page.evaluate(() => window.openAt('chat/99'));
+  await expect(list.locator('.thread.on')).toContainText('Typed later');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with
 // what was said, what Hyper did and the outcome, an edit with no Undo; AC-2 the filter; AC-5
 // Edited since. Undo anyway?; AC-6 Open for an outside action; AC-7 the details sheet; AC-8 the
@@ -846,20 +893,21 @@ test('pill-card-keys', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
-// Spec 271, AC-1 and AC-2 (page half): the answer card shows its question and up to four lines,
-// "More in Chat ⌘O" when the answer runs longer, and the keys as buttons; Copy and Paste wait
-// for the whole answer; a failure offers Retry and Paste as text.
+// Spec 271, AC-1 and AC-2 (page half), as amended by spec 391 R-29 and AC-13: the answer card
+// shows its question and up to four lines, "Open in Chat ⌘O" whatever the answer's length, and
+// the keys as buttons; Copy and Paste wait for the whole answer; a failure offers Retry and Paste
+// as text.
 test('pill-answer-card', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 206 });
   const twelve = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer`).join('\n');
-  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: twelve, more: true, done: true, failed: null, ...over });
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: twelve, done: true, failed: null, ...over });
   await page.evaluate((c) => window.__mockEmit('card', c), card({}));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   const answer = page.locator('#card .answer');
   await expect(page.locator('#card h1')).toHaveText('What do I need for the trip?');
   const lines = await answer.evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
   expect(lines).toBe(4);
-  await expect(page.locator('#card .more')).toHaveText('More in Chat ⌘O');
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
   await expect(page).toHaveScreenshot('pill-answer-card.png');
   expect(await layoutProblems(page)).toEqual([]);
   await page.locator('#card button', { hasText: 'Copy' }).click();
@@ -871,13 +919,26 @@ test('pill-answer-card', async ({ page }) => {
   // Review of PR 338: a paste refused because another app is in front says so on the card.
   await page.evaluate((c) => window.__mockEmit('card', c), card({ note: 'Copied, not pasted: another app is in front' }));
   await expect(page.locator('#card .more-row .note')).toHaveText('Copied, not pasted: another app is in front');
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat');
+  expect(await layoutProblems(page)).toEqual([]);
 
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Thinking…', more: false, done: false }));
-  await expect(page.locator('#card .more')).toHaveCount(0);
+  // Spec 391, AC-13: an answer of one line offers Open in Chat too; ⌘O shows only while the card
+  // holds its keys, like every other button.
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Lima.' }));
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
+  await page.locator('#card .more').click();
+  expect((await page.evaluate(() => window.__mockCalls)).filter((c) => c === 'answer_open')).toHaveLength(2);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Thinking…', done: false }));
+  await expect(page.locator('#card .more')).toHaveCount(1);
   await expect(page.locator('#card button', { hasText: 'Copy' })).toBeDisabled();
 
-  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: '', more: false, done: false, failed: 'Took too long' }));
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ text: '', done: false, failed: 'Took too long' }));
   await expect(page.locator('#card .answer')).toHaveText('Took too long');
+  // Review of PR 398: a failed answer takes ⌘O, so it shows Open in Chat too (R-29, "always").
+  await expect(page.locator('#card .more')).toHaveText('Open in Chat');
   await page.locator('#card button', { hasText: 'Retry' }).click();
   await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
