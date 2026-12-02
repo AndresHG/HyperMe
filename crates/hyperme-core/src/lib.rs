@@ -19,6 +19,7 @@ pub mod dictionary;
 pub mod edit;
 pub mod fallback;
 pub mod field_watch;
+pub mod geometry;
 pub mod health;
 pub mod hints;
 pub mod learning;
