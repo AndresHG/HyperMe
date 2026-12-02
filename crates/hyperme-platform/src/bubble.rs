@@ -17,8 +17,9 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification, NSCursor,
     NSCursorFrameResizeDirections, NSCursorFrameResizePosition, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSEventType, NSTrackingArea,
-    NSTrackingAreaOptions, NSWindow, NSWindowDidBecomeKeyNotification, NSWorkspace,
+    NSEventModifierFlags, NSEventTrackingRunLoopMode, NSEventType,
+    NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWindow, NSWindowDidBecomeKeyNotification, NSWorkspace,
     NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
@@ -155,7 +156,8 @@ impl Panel {
 
 /// The hooks on one panel; removed when dropped.
 pub struct Hooks {
-    window: Retained<NSWindow>,
+    /// The view the tracking area was added to, to remove it from that same view.
+    view: Retained<NSView>,
     area: Retained<NSTrackingArea>,
     _tracker: Retained<Tracker>,
     monitor: Option<Retained<AnyObject>>,
@@ -233,7 +235,8 @@ impl Hooks {
                 // SAFETY: a live event, retained for the drag that may follow.
                 event: match unsafe { Retained::retain(event.as_ptr()) } {
                     Some(event) => event,
-                    None => return std::ptr::null_mut(),
+                    // Could not keep it: the event goes on to the page untouched.
+                    None => return event.as_ptr(),
                 },
             };
             match on_press(&press) {
@@ -249,7 +252,7 @@ impl Hooks {
         let monitor =
             unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
         Some(Hooks {
-            window,
+            view,
             area,
             _tracker: tracker,
             monitor,
@@ -259,9 +262,7 @@ impl Hooks {
 
 impl Drop for Hooks {
     fn drop(&mut self) {
-        if let Some(view) = self.window.contentView() {
-            view.removeTrackingArea(&self.area);
-        }
+        self.view.removeTrackingArea(&self.area);
         if let Some(monitor) = self.monitor.take() {
             // SAFETY: the object addLocalMonitor returned.
             unsafe { NSEvent::removeMonitor(&monitor) };
@@ -408,6 +409,9 @@ pub enum Focus {
     HyperMeActive,
     /// The panel became the key window.
     PanelKey,
+    /// A menu of HyperMe's opened or closed (any menu: the bubble's is the only one in a check).
+    MenuOpened,
+    MenuClosed,
 }
 
 impl FocusWatch {
@@ -417,13 +421,27 @@ impl FocusWatch {
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
         let local = NSNotificationCenter::defaultCenter();
         // SAFETY: AppKit's constant strings.
-        let (activated, active, key) = unsafe {
+        let (activated, active, key, menu_open, menu_closed) = unsafe {
             (
                 NSWorkspaceDidActivateApplicationNotification,
                 NSApplicationDidBecomeActiveNotification,
                 NSWindowDidBecomeKeyNotification,
+                NSMenuDidBeginTrackingNotification,
+                NSMenuDidEndTrackingNotification,
             )
         };
+        {
+            let on_focus = on_focus.clone();
+            watch.observe(&local, menu_open, None, move |_| {
+                on_focus(Focus::MenuOpened)
+            });
+        }
+        {
+            let on_focus = on_focus.clone();
+            watch.observe(&local, menu_closed, None, move |_| {
+                on_focus(Focus::MenuClosed)
+            });
+        }
         {
             let on_focus = on_focus.clone();
             watch.observe(&workspace, activated, None, move |_| {

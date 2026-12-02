@@ -50,7 +50,8 @@ mod samples;
 mod settings;
 #[cfg(target_os = "macos")]
 mod sheet;
-#[cfg(target_os = "macos")]
+// Developer builds only: release builds do not contain the spike harness.
+#[cfg(all(target_os = "macos", debug_assertions))]
 mod spike391;
 #[cfg(target_os = "macos")]
 mod tasks;
@@ -187,7 +188,7 @@ fn main() {
             runtime::start(app.handle(), menu);
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
             // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", debug_assertions))]
             if spike391::on() {
                 spike391::start(app.handle());
                 return Ok(());

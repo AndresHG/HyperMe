@@ -1,7 +1,8 @@
 //! Spec 391, slice 1: the spike that decides whether the bubble can stay in the pill's panel and
-//! page (design.md, "Native Swift or the current panel and page"). Developer use only: it runs
-//! when `HYPERME_SPIKE_391=<log file>` is set, shows the bead with no dictation, jobs or windows,
-//! and writes one JSON line per observation to that file. Nothing here runs otherwise.
+//! page (design.md, "Native Swift or the current panel and page"). Developer builds only (debug
+//! assertions on; release builds do not contain it): it runs when `HYPERME_SPIKE_391=<log file>`
+//! is set, shows the bead with no dictation, jobs or windows, and writes one JSON line per
+//! observation to that file, which must not exist yet. Nothing here runs otherwise.
 //!
 //! Phases are switched by writing a word to `<log file>.cmd` (polled every 250 ms):
 //! - `sheet`: the panel grows to 420 × 520 above the bead, with a page of reflowing items and a
@@ -30,6 +31,9 @@ use tauri_nspanel::ManagerExt;
 use crate::PILL;
 
 const ENV: &str = "HYPERME_SPIKE_391";
+/// `production`: instead of the spike's own hooks, the bubble's real ones (bubble.rs) with the
+/// preview on, watched for focus, menus and the label (review of PR 405, finding 2).
+const MODE: &str = "HYPERME_SPIKE_391_MODE";
 /// The grip's square in the sheet's top-right corner, in points.
 const GRIP: f64 = 20.0;
 /// Below this much movement a press is a click (R-8).
@@ -102,9 +106,17 @@ fn with<R>(f: impl FnOnce(&mut Spike) -> R) -> Option<R> {
 /// Starts the spike once the pill's page has loaded.
 pub fn start(app: &AppHandle) {
     let Some(path) = log_path() else { return };
-    if let Ok(file) = std::fs::File::create(&path) {
-        *LOG.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file);
+    // A new file only: never truncates an existing one or follows a link to one.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(file) => {
+            *LOG.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file)
+        }
+        Err(_) => return,
     }
     // The page's reports.
     app.listen("spike391", |event| {
@@ -121,7 +133,18 @@ pub fn start(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(3));
         let h = handle.clone();
-        let _ = handle.run_on_main_thread(move || install(&h));
+        let production = std::env::var(MODE).is_ok_and(|m| m == "production");
+        let _ = handle.run_on_main_thread(move || {
+            if production {
+                install_production(&h);
+            } else {
+                install(&h);
+            }
+        });
+        if production {
+            let h = handle.clone();
+            std::thread::spawn(move || watch_production(&h));
+        }
         poll_commands(&handle, path);
     });
 }
@@ -146,6 +169,8 @@ fn install(app: &AppHandle) {
             Focus::AppActivated(id) => ("app_activated", id),
             Focus::HyperMeActive => ("hyperme_active", String::new()),
             Focus::PanelKey => ("panel_key", String::new()),
+            Focus::MenuOpened => ("menu_opened", String::new()),
+            Focus::MenuClosed => ("menu_closed", String::new()),
         };
         log(
             "focus_change",
@@ -171,6 +196,66 @@ fn install(app: &AppHandle) {
             _focus: Some(focus),
         });
     });
+}
+
+thread_local! {
+    static WATCH: RefCell<Option<FocusWatch>> = const { RefCell::new(None) };
+}
+
+/// The production check: the bubble's own hooks, exactly as with the 0.2 preview on (the panel
+/// made non-resizable, the hover label, the right-click menu), and a focus watch beside them.
+fn install_production(app: &AppHandle) {
+    crate::bubble::mac::install(app, true);
+    let Ok(handle) = app.get_webview_panel(PILL) else {
+        log("error", serde_json::json!({ "why": "no pill panel" }));
+        return;
+    };
+    let panel = Panel::new(handle.as_panel());
+    let watch = FocusWatch::start(&panel, |focus| {
+        let (what, app) = match focus {
+            Focus::AppActivated(id) => ("app_activated", id),
+            Focus::HyperMeActive => ("hyperme_active", String::new()),
+            Focus::PanelKey => ("panel_key", String::new()),
+            Focus::MenuOpened => ("menu_opened", String::new()),
+            Focus::MenuClosed => ("menu_closed", String::new()),
+        };
+        log(
+            "focus_change",
+            serde_json::json!({ "what": what, "app": app }),
+        );
+    });
+    WATCH.with(|w| *w.borrow_mut() = Some(watch));
+    log(
+        "installed",
+        serde_json::json!({ "mode": "production", "frame": panel.frame(), "front": bubble::frontmost() }),
+    );
+}
+
+/// Every 100 ms, one line whenever who is frontmost, HyperMe's activity, the panel's key state
+/// or the pill's view changes (the hover label shows as the view `hint`).
+fn watch_production(app: &AppHandle) {
+    let mut last = String::new();
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let key = h
+                .get_webview_panel(PILL)
+                .is_ok_and(|p| Panel::new(p.as_panel()).is_key());
+            let _ = tx.send(serde_json::json!({
+                "front": bubble::frontmost(), "hyperme_active": bubble::app_is_active(),
+                "panel_key": key, "view": crate::runtime::view_kind(&h),
+            }));
+        });
+        if let Ok(state) = rx.recv_timeout(Duration::from_secs(2)) {
+            let text = state.to_string();
+            if text != last {
+                log("state", state);
+                last = text;
+            }
+        }
+    }
 }
 
 /// Who is frontmost, whether HyperMe is active and the panel key, now and 300 ms later.

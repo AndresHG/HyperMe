@@ -111,19 +111,27 @@ pub trait Effects {
     fn show_menu(&self);
 }
 
-/// Hover and presses, wired to the effects. The timer is the caller's (a 400 ms sleep that ends
-/// in [`Bubble::hover_timer`]).
-pub struct Bubble<E: Effects> {
-    pub hover: Hover,
-    effects: E,
+/// One thing the bubble decided to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    ShowLabel(String),
+    HideLabel,
+    ShowMenu,
+}
+
+/// Hover and presses. It only decides: every method returns what to do, and [`step`] does it
+/// after the lock is released, so an effect can never run while the bubble is held (review of
+/// PR 405: AppKit's menu loop runs other main-thread work, such as the hover timer, inside it).
+#[derive(Debug)]
+pub struct Bubble {
+    hover: Hover,
     label: String,
 }
 
-impl<E: Effects> Bubble<E> {
-    pub fn new(effects: E, label: String) -> Self {
+impl Bubble {
+    pub fn new(label: String) -> Self {
         Bubble {
             hover: Hover::default(),
-            effects,
             label,
         }
     }
@@ -136,26 +144,56 @@ impl<E: Effects> Bubble<E> {
         self.hover.entered()
     }
 
-    pub fn hover_timer(&mut self, serial: u64, kind: Option<&str>) {
-        if self.hover.fire(serial, kind) {
-            self.effects.show_label(&self.label);
-        }
+    pub fn hover_timer(&mut self, serial: u64, kind: Option<&str>) -> Option<Act> {
+        self.hover
+            .fire(serial, kind)
+            .then(|| Act::ShowLabel(self.label.clone()))
     }
 
-    pub fn pointer_exited(&mut self, kind: Option<&str>) {
-        if self.hover.exited(kind) {
-            self.effects.hide_label();
-        }
+    pub fn pointer_exited(&mut self, kind: Option<&str>) -> Option<Act> {
+        self.hover.exited(kind).then_some(Act::HideLabel)
     }
 
-    /// Whether the press is taken from the page.
-    pub fn press(&mut self, press: PressKind, kind: Option<&str>) -> bool {
-        let menu = shows_menu(press, kind);
-        if menu {
-            self.effects.show_menu();
-        }
-        menu
+    /// A press on the panel; an action means the press is taken from the page.
+    pub fn press(&mut self, press: PressKind, kind: Option<&str>) -> Option<Act> {
+        shows_menu(press, kind).then_some(Act::ShowMenu)
     }
+
+    /// The menu closed: if the pointer left while it was open, the label goes too.
+    pub fn menu_closed(&mut self, kind: Option<&str>) -> Option<Act> {
+        (!self.hover.inside && kind == Some(HINT)).then_some(Act::HideLabel)
+    }
+}
+
+/// Runs `decide` under the lock, releases it, then does what was decided. Returns whether
+/// anything was done (for a press: whether it is taken from the page).
+pub fn step<E: Effects>(
+    bubble: &std::sync::Mutex<Option<Bubble>>,
+    effects: &E,
+    decide: impl FnOnce(&mut Bubble) -> Option<Act>,
+) -> bool {
+    let act = {
+        let mut guard = bubble
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_mut().and_then(decide)
+    };
+    match &act {
+        Some(Act::ShowLabel(label)) => effects.show_label(label),
+        Some(Act::HideLabel) => effects.hide_label(),
+        Some(Act::ShowMenu) => effects.show_menu(),
+        None => {}
+    }
+    act.is_some()
+}
+
+/// The serial of a pointer entry, under the lock.
+pub fn enter(bubble: &std::sync::Mutex<Option<Bubble>>) -> u64 {
+    bubble
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+        .map_or(0, Bubble::pointer_entered)
 }
 
 /// The hooks on the real panel (macOS).
@@ -169,7 +207,7 @@ pub mod mac {
     use tauri::{AppHandle, LogicalPosition, Manager};
     use tauri_nspanel::ManagerExt;
 
-    use super::{Bubble, Effects, HOVER_MS, PressKind, hover_label, key_name};
+    use super::{Bubble, Effects, HOVER_MS, PressKind, enter, hover_label, key_name, step};
     use crate::{PILL, runtime};
 
     /// The panel's side of the bubble: the label is a pill view, the menu the menu-bar menu.
@@ -185,33 +223,32 @@ pub mod mac {
         }
 
         fn show_menu(&self) {
+            // Not inline: on the main thread `run_on_main_thread` runs its closure at once,
+            // inside the event monitor. From another thread it is queued, so the menu's own
+            // loop starts after the monitor has returned.
             let app = self.0.clone();
-            // After the monitor has returned, so the menu's tracking loop does not run inside it.
-            let _ = self.0.run_on_main_thread(move || {
-                if let Some(window) = app.get_webview_window(PILL) {
-                    // Beside the bubble; AppKit keeps it on screen. The menu's items go to the
-                    // tray's own handler, as from the menu bar.
-                    let _ = window
-                        .popup_menu_at(&runtime::tray_menu(&app), LogicalPosition::new(0.0, 0.0));
-                }
+            std::thread::spawn(move || {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || popup(&handle));
             });
         }
     }
 
-    static BUBBLE: Mutex<Option<Bubble<AppEffects>>> = Mutex::new(None);
+    /// Shows the menu-bar menu beside the bubble; AppKit keeps it on screen, and its items go to
+    /// the tray's own handler, as from the menu bar. Blocks until the menu closes.
+    fn popup(app: &AppHandle) {
+        if let Some(window) = app.get_webview_window(PILL) {
+            let _ = window.popup_menu_at(&runtime::tray_menu(app), LogicalPosition::new(0.0, 0.0));
+        }
+        let kind = runtime::view_kind(app);
+        step(&BUBBLE, &AppEffects(app.clone()), |b| b.menu_closed(kind));
+    }
+
+    static BUBBLE: Mutex<Option<Bubble>> = Mutex::new(None);
 
     thread_local! {
         /// The native hooks live on the main thread for the app's lifetime.
         static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
-    }
-
-    fn with_bubble(f: impl FnOnce(&mut Bubble<AppEffects>)) {
-        let mut bubble = BUBBLE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(bubble) = bubble.as_mut() {
-            f(bubble);
-        }
     }
 
     /// The label for the user's own key (R-3). The waiting count comes with the waiting sources
@@ -224,7 +261,8 @@ pub mod mac {
     }
 
     /// Installs the hover and right-click hooks on the pill's panel, with the 0.2 preview only
-    /// (R-37). Runs on the main thread during setup.
+    /// (R-37). Runs on the main thread during setup. Like every preview change, turning the
+    /// switch off takes effect after a restart (`hyperme_core::preview`).
     pub fn install(app: &AppHandle, preview: bool) {
         if !super::hooks_wanted(preview) {
             return;
@@ -241,15 +279,16 @@ pub mod mac {
         let panel = Panel::new(handle.as_panel());
         *BUBBLE
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(Bubble::new(AppEffects(app.clone()), label(app)));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Bubble::new(label(app)));
         let on_pointer = {
             let app = app.clone();
             move |pointer: Pointer| match pointer {
                 Pointer::Entered => entered(&app),
                 Pointer::Exited => {
                     let kind = runtime::view_kind(&app);
-                    with_bubble(|b| b.pointer_exited(kind));
+                    step(&BUBBLE, &AppEffects(app.clone()), |b| {
+                        b.pointer_exited(kind)
+                    });
                 }
                 _ => {}
             }
@@ -258,9 +297,14 @@ pub mod mac {
             let app = app.clone();
             move |press: &Press| {
                 let kind = runtime::view_kind(&app);
-                let mut taken = false;
-                with_bubble(|b| taken = b.press(press_kind(press), kind));
-                if taken { Verdict::Take } else { Verdict::Pass }
+                let pressed = press_kind(press);
+                if step(&BUBBLE, &AppEffects(app.clone()), |b| {
+                    b.press(pressed, kind)
+                }) {
+                    Verdict::Take
+                } else {
+                    Verdict::Pass
+                }
             }
         };
         let hooks = Hooks::install(&panel, Tracking::default(), on_pointer, on_press);
@@ -268,8 +312,7 @@ pub mod mac {
     }
 
     fn entered(app: &AppHandle) {
-        let mut serial = 0;
-        with_bubble(|b| serial = b.pointer_entered());
+        let serial = enter(&BUBBLE);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(HOVER_MS)).await;
@@ -277,9 +320,9 @@ pub mod mac {
             let _ = app.run_on_main_thread(move || {
                 let kind = runtime::view_kind(&handle);
                 let label = label(&handle);
-                with_bubble(|b| {
+                step(&BUBBLE, &AppEffects(handle.clone()), |b| {
                     b.set_label(label);
-                    b.hover_timer(serial, kind);
+                    b.hover_timer(serial, kind)
                 });
             });
         });
@@ -300,6 +343,7 @@ pub mod mac {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::sync::Mutex;
     use std::time::Duration;
 
     #[derive(Default)]
@@ -307,7 +351,7 @@ mod tests {
         calls: RefCell<Vec<String>>,
     }
 
-    impl Effects for &FakePanel {
+    impl Effects for FakePanel {
         fn show_label(&self, label: &str) {
             self.calls.borrow_mut().push(format!("label {label}"));
         }
@@ -320,6 +364,27 @@ mod tests {
     }
 
     const IDLE: Option<&str> = Some("idle");
+
+    fn bubble() -> Mutex<Option<Bubble>> {
+        Mutex::new(Some(Bubble::new(hover_label("Fn", 0))))
+    }
+
+    fn timer(b: &Mutex<Option<Bubble>>, p: &FakePanel, serial: u64, kind: Option<&str>) {
+        step(b, p, |b| b.hover_timer(serial, kind));
+    }
+
+    fn exit(b: &Mutex<Option<Bubble>>, p: &FakePanel, kind: Option<&str>) {
+        step(b, p, |b| b.pointer_exited(kind));
+    }
+
+    fn press(
+        b: &Mutex<Option<Bubble>>,
+        p: &FakePanel,
+        press: PressKind,
+        kind: Option<&str>,
+    ) -> bool {
+        step(b, p, |b| b.press(press, kind))
+    }
 
     /// AC-1 (preview off): no hooks are installed, so no hover label and no menu.
     #[test]
@@ -341,13 +406,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_label_shows_after_400_ms_of_hover_not_before() {
         let panel = FakePanel::default();
-        let bubble = std::rc::Rc::new(RefCell::new(Bubble::new(&panel, hover_label("Fn", 0))));
-        let serial = bubble.borrow_mut().pointer_entered();
+        let b = bubble();
+        let serial = enter(&b);
         let start = tokio::time::Instant::now();
         tokio::time::sleep(Duration::from_millis(399)).await;
         assert!(panel.calls.borrow().is_empty(), "nothing at 399 ms");
         tokio::time::sleep_until(start + Duration::from_millis(HOVER_MS)).await;
-        bubble.borrow_mut().hover_timer(serial, IDLE);
+        timer(&b, &panel, serial, IDLE);
         assert_eq!(
             *panel.calls.borrow(),
             ["label Hold Fn to talk · Click to open"]
@@ -358,10 +423,10 @@ mod tests {
     #[test]
     fn the_label_goes_when_the_pointer_leaves() {
         let panel = FakePanel::default();
-        let mut bubble = Bubble::new(&panel, hover_label("Fn", 0));
-        let serial = bubble.pointer_entered();
-        bubble.hover_timer(serial, IDLE);
-        bubble.pointer_exited(Some(HINT));
+        let b = bubble();
+        let serial = enter(&b);
+        timer(&b, &panel, serial, IDLE);
+        exit(&b, &panel, Some(HINT));
         assert_eq!(
             panel.calls.borrow().last().map(String::as_str),
             Some("hide")
@@ -373,14 +438,14 @@ mod tests {
     #[test]
     fn a_timer_from_an_earlier_entry_shows_nothing() {
         let panel = FakePanel::default();
-        let mut bubble = Bubble::new(&panel, hover_label("Fn", 0));
-        let first = bubble.pointer_entered();
-        bubble.pointer_exited(IDLE);
-        bubble.hover_timer(first, IDLE);
-        let second = bubble.pointer_entered();
-        bubble.hover_timer(first, IDLE);
+        let b = bubble();
+        let first = enter(&b);
+        exit(&b, &panel, IDLE);
+        timer(&b, &panel, first, IDLE);
+        let second = enter(&b);
+        timer(&b, &panel, first, IDLE);
         assert!(panel.calls.borrow().is_empty());
-        bubble.hover_timer(second, IDLE);
+        timer(&b, &panel, second, IDLE);
         assert_eq!(panel.calls.borrow().len(), 1);
     }
 
@@ -388,10 +453,10 @@ mod tests {
     #[test]
     fn no_label_while_a_dictation_shows() {
         let panel = FakePanel::default();
-        let mut bubble = Bubble::new(&panel, hover_label("Fn", 0));
-        let serial = bubble.pointer_entered();
-        bubble.hover_timer(serial, Some("recording"));
-        bubble.pointer_exited(Some("recording"));
+        let b = bubble();
+        let serial = enter(&b);
+        timer(&b, &panel, serial, Some("recording"));
+        exit(&b, &panel, Some("recording"));
         assert!(panel.calls.borrow().is_empty());
     }
 
@@ -428,11 +493,16 @@ mod tests {
     #[test]
     fn right_and_control_clicks_show_the_menu() {
         let panel = FakePanel::default();
-        let mut bubble = Bubble::new(&panel, hover_label("Fn", 0));
-        assert!(bubble.press(PressKind::Right, IDLE));
-        assert!(bubble.press(PressKind::Left { control: true }, Some(HINT)));
-        assert!(!bubble.press(PressKind::Left { control: false }, IDLE));
-        assert!(!bubble.press(PressKind::Other, IDLE));
+        let b = bubble();
+        assert!(press(&b, &panel, PressKind::Right, IDLE));
+        assert!(press(
+            &b,
+            &panel,
+            PressKind::Left { control: true },
+            Some(HINT)
+        ));
+        assert!(!press(&b, &panel, PressKind::Left { control: false }, IDLE));
+        assert!(!press(&b, &panel, PressKind::Other, IDLE));
         assert_eq!(*panel.calls.borrow(), ["menu", "menu"]);
     }
 
@@ -444,6 +514,28 @@ mod tests {
         }
     }
 
+    /// Review of PR 405 (security, 7): the pointer left while the menu was open; the label goes
+    /// when the menu closes. With the pointer still on the bubble, it stays.
+    #[test]
+    fn the_label_goes_when_the_menu_closes_with_the_pointer_away() {
+        let panel = FakePanel::default();
+        let b = bubble();
+        let serial = enter(&b);
+        timer(&b, &panel, serial, IDLE);
+        press(&b, &panel, PressKind::Right, Some(HINT));
+        step(&b, &panel, |b| b.menu_closed(Some(HINT)));
+        assert_eq!(
+            panel.calls.borrow().last().map(String::as_str),
+            Some("menu")
+        );
+        exit(&b, &panel, IDLE); // the exit came while the menu held the pointer: nothing to hide
+        step(&b, &panel, |b| b.menu_closed(Some(HINT)));
+        assert_eq!(
+            panel.calls.borrow().last().map(String::as_str),
+            Some("hide")
+        );
+    }
+
     /// AC-2: hover, right-click and Control-click only ever grow the label, settle it and pop up
     /// the menu: the effects have no call that activates the app or makes the panel key, and
     /// these are all that were made (the spike measured the same on the real panel:
@@ -451,13 +543,13 @@ mod tests {
     #[test]
     fn the_bubble_calls_nothing_that_takes_focus() {
         let panel = FakePanel::default();
-        let mut bubble = Bubble::new(&panel, hover_label("Fn", 0));
-        let serial = bubble.pointer_entered();
-        bubble.hover_timer(serial, IDLE);
-        bubble.press(PressKind::Right, Some(HINT));
-        bubble.press(PressKind::Left { control: true }, Some(HINT));
-        bubble.press(PressKind::Left { control: false }, Some(HINT));
-        bubble.pointer_exited(Some(HINT));
+        let b = bubble();
+        let serial = enter(&b);
+        timer(&b, &panel, serial, IDLE);
+        press(&b, &panel, PressKind::Right, Some(HINT));
+        press(&b, &panel, PressKind::Left { control: true }, Some(HINT));
+        press(&b, &panel, PressKind::Left { control: false }, Some(HINT));
+        exit(&b, &panel, Some(HINT));
         assert_eq!(
             *panel.calls.borrow(),
             [
@@ -467,5 +559,46 @@ mod tests {
                 "hide"
             ]
         );
+    }
+
+    /// Review of PR 405 (security, 1): an effect may run anything, including code that comes
+    /// back to the bubble on the same thread (AppKit's menu loop runs the hover timer inside it).
+    /// No effect may run while the bubble's lock is held, or that re-entry deadlocks the app.
+    #[test]
+    fn effects_run_after_the_lock_is_released() {
+        use std::sync::Arc;
+        type Shared = Arc<Mutex<Option<Bubble>>>;
+        #[derive(Default)]
+        struct Reentrant {
+            bubble: Mutex<Option<Shared>>,
+            blocked: Mutex<Vec<&'static str>>,
+        }
+        impl Reentrant {
+            fn reenter(&self, what: &'static str) {
+                let shared = self.bubble.lock().unwrap().clone().unwrap();
+                if shared.try_lock().is_err() {
+                    self.blocked.lock().unwrap().push(what);
+                }
+            }
+        }
+        impl Effects for Reentrant {
+            fn show_label(&self, _: &str) {
+                self.reenter("label");
+            }
+            fn hide_label(&self) {
+                self.reenter("hide");
+            }
+            fn show_menu(&self) {
+                self.reenter("menu");
+            }
+        }
+        let effects = Reentrant::default();
+        let shared: Shared = Arc::new(bubble());
+        *effects.bubble.lock().unwrap() = Some(shared.clone());
+        let serial = enter(&shared);
+        step(&shared, &effects, |b| b.hover_timer(serial, IDLE));
+        step(&shared, &effects, |b| b.press(PressKind::Right, Some(HINT)));
+        step(&shared, &effects, |b| b.pointer_exited(Some(HINT)));
+        assert_eq!(*effects.blocked.lock().unwrap(), Vec::<&str>::new());
     }
 }

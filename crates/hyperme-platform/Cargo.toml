@@ -37,7 +37,7 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 # objc2 crates above; objc2-core-foundation is already in the tree through them.
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFRunLoop", "CFString"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSCursor", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSCursor", "NSEvent", "NSGraphicsContext", "NSImage", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

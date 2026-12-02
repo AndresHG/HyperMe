@@ -294,6 +294,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         open_history(&history, &dir, &config);
     }
     // The spike listens to no key and records nothing (spike391.rs).
+    #[cfg(debug_assertions)]
     if crate::spike391::on() {
         return;
     }
