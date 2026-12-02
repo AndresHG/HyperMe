@@ -113,6 +113,7 @@ optional_labels = { write = "Create issues, and close them when you tick them do
 tool = "save_issue"
 server = "linear"
 ticket = true
+plan_only = true                                     # #390: the router never gets save_issue itself
 needs = "write"
 title = "New Linear issue"
 enter = "Create issue"
