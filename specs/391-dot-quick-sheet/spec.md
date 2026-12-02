@@ -1,8 +1,7 @@
 # The bubble and the quick sheet: reaching HyperMe from the dot
 
-**Status:** draft, 2 December 2026. Not approved. The owner answered QS-1 to QS-10 the same day
-(below, relayed by the 0.2 coordinator with his words); the spec is updated to those answers and
-waits for his approval of this text. No production code before approval.
+**Status:** approved by the owner, 2 December 2026 ("Approve, start building"). He answered QS-1
+to QS-10 the same day (below).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind

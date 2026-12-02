@@ -409,7 +409,7 @@ look are HyperMe's own.
 
 ![Quick sheet: what matters right now, and the way into the full app](ux/quick-sheet.svg)
 
-**0.2 (draft, not approved):** [specs/391-dot-quick-sheet](../specs/391-dot-quick-sheet/spec.md)
+**0.2 (approved by the owner, 2 December 2026):** [specs/391-dot-quick-sheet](../specs/391-dot-quick-sheet/spec.md)
 brings the bubble (the dot) and the quick sheet into 0.2, behind the 0.2 preview switch: hover,
 click, right-click, a shortcut, the ring, a bubble you drag anywhere, a sheet with four tabs
 (Today, Waiting, Chat, Dictations) and one ask box that starts medium and resizes from a corner
