@@ -104,6 +104,11 @@ struct Shared {
 
 type State = Mutex<Shared>;
 
+/// The menu-bar menu, which the bubble's right-click shows too (spec 391, R-5).
+pub(crate) fn tray_menu(app: &AppHandle) -> tauri::menu::Menu<tauri::Wry> {
+    lock(app).menu.menu.clone()
+}
+
 fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Shared> {
     app.state::<State>()
         .inner()
@@ -253,6 +258,10 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
     let dir = data_dir(app);
     if let Ok(config) = self::config(app) {
         open_history(&history, &dir, &config);
+    }
+    // The spike listens to no key and records nothing (spike391.rs).
+    if crate::spike391::on() {
+        return;
     }
     match wire(app, history) {
         Ok(()) => set_status(app, "Ready"),

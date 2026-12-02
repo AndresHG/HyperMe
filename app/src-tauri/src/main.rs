@@ -48,6 +48,8 @@ mod settings;
 #[cfg(target_os = "macos")]
 mod sheet;
 #[cfg(target_os = "macos")]
+mod spike391;
+#[cfg(target_os = "macos")]
 mod tasks;
 #[cfg(any(target_os = "macos", test))]
 mod update;
@@ -180,6 +182,13 @@ fn main() {
             pill(app.handle())?;
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
+            // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
+            #[cfg(target_os = "macos")]
+            if spike391::on() {
+                spike391::start(app.handle());
+                return Ok(());
+            }
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
@@ -249,9 +258,11 @@ fn main() {
     });
 }
 
-/// The menu items whose text or state changes while the app runs.
+/// The menu items whose text or state changes while the app runs, and the whole menu, which the
+/// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
 pub(crate) struct TrayMenu {
+    pub(crate) menu: Menu<tauri::Wry>,
     pub(crate) status: MenuItem<tauri::Wry>,
     pub(crate) retry: MenuItem<tauri::Wry>,
 }
@@ -335,21 +346,33 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             _ => {}
         })
         .build(app)?;
-    Ok(tray_menu(status, retry))
+    Ok(tray_menu(menu, status, retry))
 }
 
 #[cfg(target_os = "macos")]
 type Tray = TrayMenu;
 #[cfg(target_os = "macos")]
-fn tray_menu(status: MenuItem<tauri::Wry>, retry: MenuItem<tauri::Wry>) -> Tray {
-    TrayMenu { status, retry }
+fn tray_menu(
+    menu: Menu<tauri::Wry>,
+    status: MenuItem<tauri::Wry>,
+    retry: MenuItem<tauri::Wry>,
+) -> Tray {
+    TrayMenu {
+        menu,
+        status,
+        retry,
+    }
 }
 
 // Elsewhere nothing updates the menu yet.
 #[cfg(not(target_os = "macos"))]
 struct Tray;
 #[cfg(not(target_os = "macos"))]
-fn tray_menu(_status: MenuItem<tauri::Wry>, _retry: MenuItem<tauri::Wry>) -> Tray {
+fn tray_menu(
+    _menu: Menu<tauri::Wry>,
+    _status: MenuItem<tauri::Wry>,
+    _retry: MenuItem<tauri::Wry>,
+) -> Tray {
     Tray
 }
 
