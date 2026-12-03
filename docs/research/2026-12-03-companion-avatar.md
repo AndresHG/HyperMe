@@ -2,7 +2,8 @@
 
 **Date:** 3 December 2026. **For:** the owner, through the 0.2 coordinator, on spec
 [391](../../specs/391-dot-quick-sheet/spec.md). **Preview:**
-[docs/ux/companion-avatar.html](../ux/companion-avatar.html) (open it in a browser).
+[round two](../ux/companion-avatar-round-2.html), the characters to choose from, and
+[round one](../ux/companion-avatar.html), the first sketch of the states (open them in a browser).
 **Status:** a proposal. Nothing here is decided until the owner answers the questions at the end.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
@@ -34,13 +35,16 @@ and a red mark for news. You click it to open the sheet. Linux and Windows keep 
    they do beside the bubble now (QS-12).
 2. **Later:** speaking aloud, which needs a voice, a setting and privacy rules. Mail news comes in
    0.3 with mail.
-3. **Built with Rive,** an existing library, as the owner asked (question 5). Its player is MIT, it has state machines
+3. **Built with Rive,** an existing library, as the owner asked. Its player is MIT, it has state machines
    that blend one state into the next, and it can follow a live number such as the voice level.
    A designer draws the character in Rive's editor. The C interface stays the same whichever
    library draws it (a state number and a voice level), so the drawing can be swapped inside Swift.
    **Fallback:** Core Animation in code, if a one-day check finds that Rive will not link into our
    Swift package, or that it costs too much at rest.
 4. **Still at rest by default,** with "alive" as a setting once it has been measured.
+5. **The finished character from a Rive designer,** made from our brief and the character the owner
+   picks in round two (about $4,000 and up for our brief, 3 to 4 weeks; published prices, not quotes). A free community
+   character stands in meanwhile ("Routes to a finished character").
 
 ## What changes for the dot, the pill and the sheet
 
@@ -110,6 +114,63 @@ character in code.
 Lottie is not recommended: no state machine, no live morph, and per-frame drawing on the main
 thread for anything its fast engine does not support.
 
+## Routes to a finished character
+
+The previews are an agent's drawing in SVG: they settle the states, the morph and the identity,
+but not the finish of a real character (light, weight, timing, the small motions that make it feel
+alive). Checked on 3 December 2026:
+
+| Route | Cost | Time | Fit for this public repository | How good it can get |
+| --- | --- | --- | --- | --- |
+| (a) Refine it ourselves, in code (Core Animation) or by hand in Rive | Our time; Rive's Cadet plan, about $9 a month per editor | Weeks | Our own work, MIT OR Apache-2.0 | Limited: about the level of round two |
+| (b) Remix a Rive community character | Free; $9 a month to export without the splash screen | Days | Rive's terms put community files under CC BY 4.0, which allows commercial use and changes, with credit to the creator (in `NOTICE.md` and the About box) and a note of what changed. The file stays CC BY, labelled apart from the code | Medium: bound by someone else's design, and not ours to own |
+| (c) Commission a Rive designer from our brief | One Rive Expert's published packages: $2,400 for 6 states without talking, $4,000 and up for 10 states with lip sync and the `.rev` source; another from $1,500 with the source, number of states not stated. Contra's guide gives $3,000 to $15,000 and more for complex interactive work. Our brief (9 states, talking, the source) is about $4,000 and up | 2 to 4 weeks | Good, if the contract assigns the work to the project or licenses it CC BY and delivers the editable `.rev` source. A plain "commercial rights" clause is not enough for a public repository | High: a character of its own |
+| (d) Rive's AI agent or its command line (text files in Git), then polish by hand | Usage limits on the free and Cadet plans; credits on higher plans | 1 to 3 weeks | Our own work | Unverified: no independent review of its characters found |
+| Stock packs (Envato, IconScout) | $15 to $50 | Days | **Does not fit**: their licences forbid passing on the source files | Medium |
+| Lottie with AI generation | Low | Days | A second player, and Lottie's own licence for free files | Low to medium; no rigged characters found |
+
+Community characters close to what we need (all CC BY, with a state machine; fetched today):
+[AI Orb Mascot](https://rive.app/community/files/28088-53050-ai-orb-mascot/) (idle, typing, answer
+received and error, with data binding: the closest to our states),
+[Robot Mascot](https://rive.app/marketplace/27784-52502-robot-mascot/),
+[Robot expressions](https://rive.app/marketplace/18720-35184-robot-expressions) (five expressions,
+the face follows the cursor), [Robo buddy](https://rive.app/community/files/5067-10219-robo-buddy),
+and, for the wave state only,
+[Voice Input Animation](https://rive.app/marketplace/16248-30608-voice-input-animation). Two points
+are unverified: whether a remixed file exported on the free plan also shows the splash screen, and
+whether "Download" gives the editable source or only the playable file.
+
+**Recommendation: (c).** Commission a Rive designer to make the character the owner picks from round
+two, from the brief below, with the work assigned to the project and its source delivered. Use (b)
+meanwhile: a community character with credit, so slice 1a can check linking and measure idle and
+animating cost on the real player before the finished file arrives. Spending money is the owner's
+decision (question 5).
+
+## What a designer gets (the brief)
+
+- **Identity:** HyperMe's logo and colours (`docs/brand/`, `docs/DESIGN.md`): the white speed pill,
+  the violet dot `#8F74FF`, the two trails, the dark tile `#26262B` to `#111113`, Hyper violet
+  `#7C5CFF`. The character the owner picks from round two is the starting point; nothing from any
+  other product's mascot.
+- **States**, as one data-bound enum `state`: waiting, listening, thinking, something new, telling
+  you, done, failed, plus hover (a wave) and dragging. Every state blends into every other.
+- **Live inputs:** a number `level` from 0 to 1 for the voice waves, set up to 30 times a second while
+  listening; a trigger or number for the mouth while it talks; triggers for one-off reactions (hop,
+  spark). Data binding, not the older state-machine inputs (Rive's guidance).
+- **The morph:** on listening, the character turns into the logo's pill with live voice waves inside
+  and the violet dot at its end, within about 300 ms, and turns back at the end. Recording never
+  waits for it.
+- **Layers:** blink and breath, mouth, body and secondary motion on separate layers, so they play
+  together (as in Duolingo's character, with head and body as separate nested artboards).
+- **Sizes:** 72, 96 and 120 pt, crisp at each, readable on dark and light desktops; room for a red
+  mark and an icon by the head.
+- **Motion rules:** still at rest unless "alive" is chosen; every effect finite or lasting only while
+  its state lasts; a Reduce motion version where effects become fades or still poses.
+- **Budgets:** file under 1 MB (Duolingo's is under 1 MB); nothing drawn at rest; idle and animating
+  cost measured on the owner's Mac before it ships.
+- **Delivery:** the `.riv` file, the editable `.rev` source, a list of the bound names, and the
+  licence (assignment to the project or CC BY), recorded in `NOTICE.md`.
+
 ## Budgets
 
 - **Key-down to recording under 50 ms.** Unchanged and untouched. The recorder starts on the
@@ -144,19 +205,21 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 
 ## Questions for the owner
 
-1. **Which character?** A, the logo turned into a little robot that becomes the logo's pill when
-   you dictate; B, the violet orb with a face; or C, the app icon as a little screen-headed robot.
-   The preview shows all three.
+1. **Which character, or which parts of each?** In round two: A, Hyper, the speed pill standing up
+   in glass with the violet dot over its head; B, Nova, the violet dot as a spirit wearing the pill
+   as a cap; or C, Byte, a small robot with the app icon as its head and the pill as its body.
 2. **How big?** 72, 96 or 120 pt.
 3. **Alive or still when nothing happens?** Still costs nothing. Alive blinks and waves now and then,
    at a small, steady battery cost that we would measure on your Mac first. Recommended: still to
    start, and alive as a setting once measured.
 4. **Speaking aloud later?** In 0.2 it tells you things in a bubble. Saying them out loud comes
    after, with a setting. Recommended: yes, later.
-5. **Is the design tool all right?** The character would be drawn in Rive. Its player is free and
-   open source, but the drawing tool costs about $9 a month per designer to export without Rive's
-   logo, and anyone who changes the character needs a Rive account (Rive's Cadet plan). Recommended: yes. The other
-   choice is to draw it in code: free, with a simpler character.
+5. **Who makes the finished character?** (a) We refine it in code: free, but it stays at the
+   level of the preview. (b) We start from a free community character in Rive and change it: days,
+   but it is someone else's design under its own licence. (c) A Rive designer makes it from our
+   brief and the character you pick: about $4,000 and up and 3 to 4 weeks for what we need, with
+   talking and the editable source (published prices, not quotes). Recommended: (c), with (b) as a stand-in while it is made. Either way the tool is
+   Rive, which costs about $9 a month for whoever edits the character.
 6. **Show your words while you talk?** A bubble beside the companion could show the words as you
    speak, which the pill does not do today. It depends on the speech provider. Recommended: not in
    0.2; keep the waves only.
@@ -188,5 +251,16 @@ Fetched 3 December 2026:
   [CAReplicatorLayer](https://developer.apple.com/documentation/quartzcore/careplicatorlayer),
   [SKView.isPaused](https://developer.apple.com/documentation/spritekit/skview/ispaused),
   [RealityView](https://developer.apple.com/documentation/realitykit/realityview)
+- Routes: [Rive terms of service](https://rive.app/docs/legal/terms-of-service.md) (community
+  content under CC BY 4.0), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+  [Contra: Rive animators](https://contra.com/hire/rive-animators),
+  [a Rive Expert's packages](https://contra.com/s/YvUEsmgk-interactive-rive-characters-and-mascots),
+  [another's](https://contra.com/s/2QXrvEmo-interactive-mascot-design-and-rive-animation),
+  [Rive agents](https://rive.app/agents), [Rive AI agent](https://rive.app/docs/editor/ai-agent),
+  [Duolingo's Lily in Rive](https://rive.app/blog/duolingo-s-ai-powered-video-call-brings-lily-to-life),
+  [Rive state machines](https://rive.app/docs/editor/state-machine/state-machine),
+  [ThemeForest licence FAQ](https://themeforest.net/licenses/faq),
+  [IconScout licence](https://help.iconscout.com/iconscout-digital-physical-license-policy),
+  [LottieFiles licensing](https://help.lottiefiles.com/animation-licensing-basics-)
 - Excluded: [spline-ios](https://github.com/splinetool/spline-ios),
   [Spine runtimes licence](https://esotericsoftware.com/spine-runtimes-license)
