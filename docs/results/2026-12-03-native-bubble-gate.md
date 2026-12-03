@@ -73,3 +73,23 @@ therefore not the owner's. The rerun told him when to start and stop in the sess
 Again far fewer gestures than asked (10 hovers, 10 clicks, 10 drags and one of 30 s): no click
 reached the test bubble. Not explained yet; the owner's own HyperMe draws its bubble at the same
 bottom-centre spot, so his gestures may have gone to his copy.
+
+## Pill first frame, cause and fix (R-52), same day
+
+Copies of 20 hotkey taps each (`HYPERME_PERF_TAPS`), ms from the tap:
+
+| Copy | Recording, median / 90th | Pill's first frame, median / 90th | Timed |
+| --- | --- | --- | --- |
+| Native bubble, panel ordered out at rest (before) | 75.6 / 87.3 | 158.0 / 170.5 | 20 |
+| 0.1, "Show while idle" off (panel ordered out) | 77.5 / 86.1 | 162.1 / 173.7 | 20 |
+| Native bubble, empty panel kept on screen (after) | 70.2 / 86.9 | 87.2 / 106.8 | 18 |
+| 0.1 bead, same build | 67.3 / 75.8 | 94.0 / 108.0 | 20 |
+
+The cost was waking WebKit in an ordered-out panel, not the bubble: 0.1 with its panel ordered
+out is as slow. With the empty panel kept on screen (no shadow, letting clicks through) the first
+frame is no slower than the bead's: R-52 passes. Key-down to recording is unchanged, and still
+over R-50's 50 ms for both, as before this work. Two of the 18 taps in the "after" copy fell in
+the keychain prompt that follows each rebuild.
+
+This build also has the window server's drag and the 60 pt cell; its drag and focus are not
+measured yet (the next gesture run waits for the new look).
