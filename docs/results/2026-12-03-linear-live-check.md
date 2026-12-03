@@ -27,7 +27,8 @@ Yes/no, numbers and key names only. No workspace, team, user or issue data is re
 | `state` matches | yes |
 | `iss` present and equal to the issuer | yes |
 | Registered `http://127.0.0.1/` (no port), redirect on a port the OS picked | accepted at consent and at the token exchange |
-| Port probes, 2 December (consent page only, no sign-in) | any port accepted, with or without a port registered; another path refused; `localhost` refused |
+| Token exchange on a new port | checked for the no-port registration only (this run) |
+| Manual consent-page probes, 2 December (`curl` by hand, not committed; no sign-in, no exchange) | 2 registrations, 7 requests: no port registered, ports 50001 and 61234 served (`200`); port 50001 registered, ports 50001 and 61234 served (`200`); path `/other`, host `evil.example` and `localhost` refused (`400`) |
 | A new registration needed per sign-in | no: one registration per Mac can be reused |
 | Code exchange | `200`, 305 ms |
 | Exchange answer keys | `access_token`, `expires_in`, `refresh_token`, `resource`, `scope`, `token_type` |
@@ -45,15 +46,15 @@ Yes/no, numbers and key names only. No workspace, team, user or issue data is re
 | Refresh with `resource` | `200`, 181 ms, same answer keys as the exchange |
 | Refresh token rotated | yes |
 | New access token differs and works | yes, yes |
-| Old refresh token used again after rotation | `200`: accepted, a further token pair issued |
+| Old refresh token used again after rotation | `200`, no error (the answer's keys were not recorded) |
 | Current access token still works after that reuse | yes |
 | Revoke the refresh token at `/token` | `200` |
 | Revoke the access token at `/token` | `200` |
 | Access token 3 s after revocation | `401` |
 | Refresh token after revocation | `400 invalid_grant` |
 
-Two tokens were not revoked in this run: the first access token (superseded by the refresh) and
-the pair the reused refresh token returned. They lived only in the process's memory, which has
+Tokens not revoked in this run: the first access token (superseded by the refresh) and whatever
+the reused refresh token's `200` answer issued. They lived only in the process's memory, which has
 exited. The spike now revokes every superseded token. To be sure, the authorization
 "HyperMe live check" should be revoked in the throwaway workspace's Linear settings.
 

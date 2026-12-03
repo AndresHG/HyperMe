@@ -65,8 +65,8 @@ the points below or corrected them where marked "slice 1".
   page says MCP connections "start with a 25-day refresh window" that renews when the client
   refreshes; the developers page says 30 days for a refresh token. HyperMe designs for 25.
   Slice 1: `expires_in` is 86,100 s; a refresh rotates the refresh token, and the old refresh
-  token was still accepted once right after (it returned a further pair), so a lost refresh answer
-  does not lock the account out at once. The access token is opaque, not a JWT.
+  token was still accepted once right after (`200`); do not rely on it.
+  The access token is opaque, not a JWT.
 - **Consent.** The user may limit the connection to some teams; one connection per workspace
   ([Linear docs: MCP](https://linear.app/docs/mcp)).
 - **Tools** (the server's `tools/list` as seen through a connected session, 1 December 2026; only

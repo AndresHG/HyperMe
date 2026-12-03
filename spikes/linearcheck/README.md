@@ -21,6 +21,8 @@ It prints yes/no, numbers, key names, tool schemas without descriptions, and the
 answer with every value replaced by its type. Tokens, the code, the verifier and the client id
 stay in memory and are never printed or written.
 
+`spikes/linearcheck` has its own workspace: it is outside CI and the `cargo deny` checks.
+
 Use a throwaway Linear workspace, never a real or an employer's one. From this folder:
 
 ```bash

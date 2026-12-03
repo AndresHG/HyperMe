@@ -71,10 +71,15 @@ against Linear. Cost: +403,824 B on a stripped release binary (+7% of the spike)
 increase. But the feature brings `oauth2` 5.0.0 and with it `chrono` 0.4.45 (RUSTSEC-2026-0543,
 unmaintained), which the workspace's `Cargo.toml` avoids on purpose. `cargo deny check` still
 passes, because cargo-deny 0.22.1 flags an unmaintained crate only when it is a direct
-dependency. The reviewer of slice 2 decides between accepting `chrono` back and the ~150-line
-fallback; the fallback needs no new crate.
+dependency.
 
-`cargo deny` runs on slice 2's change; `oauth2` and its tree must pass the licence policy.
+**Decision (coordinator review of slice 1, 3 December 2026):** the root `Cargo.toml` rejects
+`chrono` as unmaintained, so the `rmcp` `auth` feature stays off. Slice 2 builds the fallback by
+default: discovery (RFC 9728, RFC 8414) and registration (RFC 7591) written in the existing OAuth
+module, `oauth.rs`, about 150 lines with their checks, on the `reqwest` and `serde_json` it
+already uses, with no new crate. The proposal above is replaced. Bringing `chrono` back needs the
+owner's yes, asked through the 0.3 coordinator with numbers, and only if the fallback proves
+costly.
 
 ### Loopback port
 
@@ -82,12 +87,21 @@ HyperMe binds `127.0.0.1` on a port the OS picks, so the port differs at each si
 7.3 says the server must allow any port for a loopback redirect; Linear does not document it.
 Slice 1 checked it.
 
-**Result (2 and 3 December 2026):** Linear does not compare the port of a `127.0.0.1` redirect. A
-client registered with `http://127.0.0.1/` (no port), or with another port, was accepted with a
-redirect on a port the OS picked, at consent and at the token exchange. It compares host and path:
-`/other` and `localhost` were refused. So HyperMe registers `http://127.0.0.1/` once per Mac and
-reuses it (R-5), and the redirect stays at the path `/`. The fallback (register at each sign-in)
-is not needed.
+**Result (2 and 3 December 2026):** Linear does not compare the port of a `127.0.0.1` redirect.
+
+- **Token exchange, checked for the no-port registration only** (the live run, 3 December): a
+  client registered with `http://127.0.0.1/` (no port) completed consent and the token exchange
+  with a redirect on a port the OS picked.
+- **Manual probes of the consent page** (2 December, `curl` by hand, not committed; no sign-in, no
+  exchange): two throwaway registrations and seven `GET` requests to `/authorize`, where `200`
+  means the consent page was served and `400` means the redirect was refused. Registered
+  `http://127.0.0.1/callback` (no port): ports 50001 and 61234 gave `200`; path `/other` and
+  host `evil.example` gave `400`. Registered `http://127.0.0.1:50001/callback`: ports 50001 and
+  61234 gave `200`; `localhost:61234` gave `400`.
+
+So Linear compares host and path, not the port. HyperMe registers `http://127.0.0.1/` once per Mac
+and reuses it (R-5), and the redirect stays at the path `/`. The fallback (register at each
+sign-in) is not needed.
 
 ## Keychain
 
@@ -133,8 +147,8 @@ destination = { label = "Team", args = ["team"] }   # new; GitHub's default is R
 text_arg = "description"                             # new; default "body"
 mentions = "@"                                       # new; the card names who Linear will notify (R-34)
 created = { url = "url", key = "id" }                # new; default html_url|url and the number.
-#   Slice 1: list_issues and get_issue carry the key in `id` and have no `identifier`; the
-#   save_issue answer is not checked live, checked later (slice 7, its live ticket).
+#   UNCONFIRMED until slice 7: list_issues and get_issue carry the key in `id` and have no
+#   `identifier`, but the save_issue answer is not checked live (slice 7 records it).
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
 
 [[pull]]
@@ -400,6 +414,6 @@ open = ["open"]
 ## Dependencies
 
 - `rmcp` feature `auth` (proposed): `oauth2` and `async-trait`, both MIT or Apache-2.0. Measured in
-  slice 1: +403,824 B, no idle memory increase, and `chrono` comes back through `oauth2` (see
-  "Library or own code").
+  slice 1: +403,824 B, no idle memory increase, and `chrono` comes back through `oauth2`, so it
+  stays off; slice 2 uses the fallback (see "Library or own code").
 - Nothing else new.

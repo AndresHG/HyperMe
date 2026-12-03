@@ -273,7 +273,7 @@ async fn main() -> Result<()> {
     };
     describe_access_token(&mut facts, &tokens.access);
 
-    // 6. MCP: tools/list and the reads and one write.
+    // 6. MCP: tools/list and the reads (reads only; no write tool is called).
     println!("6. MCP session");
     let mut mcp = Mcp::open(&http, &tokens.access).await?;
     facts.put("mcp_session_id_header", yes(mcp.session.is_some()));
