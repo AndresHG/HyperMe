@@ -43,8 +43,8 @@ pub struct CloseOfferView {
 static CLOSE_OFFERS: std::sync::Mutex<Vec<(TaskId, sync::CloseOffer)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-/// or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+/// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
+/// `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 /// close it there too.
 #[tauri::command]
 #[specta::specta]
@@ -73,6 +73,7 @@ pub async fn tasks_act(
         ("drop", _) => Act::Drop,
         ("tomorrow", _) => Act::Tomorrow,
         ("keep", _) => Act::Keep,
+        ("undone", _) => Act::Undone,
         ("rename", Some(title)) => Act::Rename(title),
         ("move", Some(day)) => Act::Move(parse_day(&day).ok_or(format!("{day} is not a day"))?),
         (other, _) => return Err(format!("{other} is not a task action")),

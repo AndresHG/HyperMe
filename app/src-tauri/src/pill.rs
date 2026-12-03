@@ -11,8 +11,8 @@ use serde::Serialize;
 #[serde(rename = "PillView")]
 pub struct View {
     /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-    /// `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
-    /// and colour from it.
+    /// `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
+    /// 391); the page picks the icon and colour from it.
     pub kind: &'static str,
     /// The few words shown, or empty.
     pub label: String,
@@ -1020,7 +1020,7 @@ mod level_tests {
         let page = include_str!("../../web/src/pill/Pill.svelte");
         assert!(page.contains(".then(() => commands.pillView())"));
         // Hidden means nothing drawn: no capsule, no bars left over from the warm-up.
-        assert!(page.contains(".pill.hidden, .pill.card { display: none; }"));
+        assert!(page.contains(".pill.hidden, .pill.card, .pill.sheet { display: none; }"));
     }
 
     /// scripts/measure-pill.sh times the first frame from the page's mark; without it the

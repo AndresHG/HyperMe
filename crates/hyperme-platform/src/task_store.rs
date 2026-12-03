@@ -581,6 +581,17 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    /// Takes `n` back from one counter of `day`'s line, never below zero: an undone Done
+    /// (spec 391, R-18).
+    pub fn uncount(&self, day: Date, counter: DayCounter, n: u32) -> Result<(), TaskError> {
+        let column = counter.column();
+        sql(self.db().execute(
+            &format!("UPDATE day_log SET {column} = MAX({column} - ?2, 0) WHERE day = ?1"),
+            params![date_text(day), n],
+        ))?;
+        Ok(())
+    }
+
     /// Tasks done from `from` on, and in all, from the day log (spec 235, R-6): Insights'
     /// tasks done this week and all time.
     pub fn done_totals(&self, from: Date) -> Result<(u64, u64), TaskError> {

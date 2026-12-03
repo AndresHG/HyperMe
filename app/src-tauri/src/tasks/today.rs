@@ -159,6 +159,9 @@ pub enum Act {
     Rename(String),
     /// Keep a stale task in today, asking no more (R-14).
     Keep,
+    /// Undo Done (⌘Z in the quick sheet, spec 391 R-18): the task is open again, and the day
+    /// log's done count is taken back.
+    Undone,
 }
 
 /// Adds a task for today from Home's one-line field (R-1, R-4).
@@ -249,6 +252,18 @@ pub async fn act(
                 .map_err(e)?;
         }
         Act::Keep => store.keep(id, today).map_err(e)?,
+        Act::Undone => {
+            let done = store
+                .task(id)
+                .await
+                .map_err(e)?
+                .is_some_and(|t| t.status == hyperme_core::tasks::Status::Done);
+            if !done {
+                return Err("Only a done task can be undone".to_owned());
+            }
+            store.reopen(id).await.map_err(e)?;
+            store.uncount(today, DayCounter::Done, 1).map_err(e)?;
+        }
     }
     Ok(())
 }
