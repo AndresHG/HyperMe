@@ -17,7 +17,11 @@
 # Focus and drag steps come from the gate's own log (app/src-tauri/src/gate391.rs).
 #
 #   cargo build --release -p hyperme-app --features custom-protocol,gate391
-#   scripts/gate-391.sh [--out FILE] [--only bead|native] [path/to/hyperme]
+#   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures] [path/to/hyperme]
+#
+# `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
+# windows, 5 minutes from launch, and prints only the focus and drag tables. It sends no
+# notification: whoever runs it tells the owner when to start and stop.
 #
 # Local only, never in CI: it needs a display and the Microphone permission. Numbers only.
 # It sets `[preview] v0_2` in the test copies' config ("HyperMe Dev") for each run and puts the
@@ -97,8 +101,26 @@ run() {
   sleep 2
 }
 
-[ "$only" = native ] || run bead false
-[ "$only" = bead ] || run native true
+# The owner's gestures alone, for 5 minutes from launch.
+gestures() {
+  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
+  echo "gestures: pid $app_pid, until $(date -r $((started + 300)) +%H:%M:%S)" >&2
+  until_s 300
+  kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
+}
+
+case "$only" in
+  gestures) gestures ;;
+  native) run native true ;;
+  bead) run bead false ;;
+  *) run bead false; run native true ;;
+esac
 
 # Press to "recording" and to "drawn recording", in ms, per run: median, 90th, slowest, timed.
 presses() {
@@ -147,6 +169,12 @@ print(f"| Between moves, median / 95th | {q(gaps, .5):.2f} / {q(gaps, .95):.2f} 
 print(f"| Steps / drags / longest drag | {len(drags)} / {len(runs)} / {max(runs, default=0):.1f} s |")
 PY
 )
+
+if [ "$only" = gestures ]; then
+  printf '%s\n' "$analysis"
+  [ -n "$out" ] && printf '%s\n' "$analysis" > "$out"
+  exit 0
+fi
 
 report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
 

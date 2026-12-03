@@ -49,3 +49,27 @@ Gestures were fewer than planned: 2 drags (the longest 1.5 s, no 30 s drag), 6 h
 clicks. The first attempt the same day failed at launch: tauri-build set the release deployment
 target to 10.13, so the Swift concurrency library was looked up through `@rpath`; fixed by
 `bundle.macOS.minimumSystemVersion` 13.0 before this run.
+
+## Gesture rerun, same day (`scripts/gate-391.sh --only gestures`, same build)
+
+The owner never saw the run's notifications: `display notification` from `osascript` posts as
+Script Editor, which has no entry in this Mac's Notifications settings, so macOS dropped them
+(whether a Focus was on could not be read; its state is protected). The gestures above are
+therefore not the owner's. The rerun told him when to start and stop in the session instead.
+
+| Focus | |
+| --- | --- |
+| Gestures | drag_ended 3, drag_started 3, entered 6, left 6 |
+| Focus checks (at once and 300 ms later) | 35 |
+| HyperMe active, bubble key or any HyperMe window key | 0 |
+| Drags started / ended | 3 / 3 |
+
+| Drag | ms |
+| --- | --- |
+| Pointer event to bubble moved, median / 95th / slowest | 0.57 / 9.47 / 28.17 |
+| Between moves, median / 95th | 8.86 / 10.16 |
+| Steps / drags / longest drag | 301 / 3 / 1.0 s |
+
+Again far fewer gestures than asked (10 hovers, 10 clicks, 10 drags and one of 30 s): no click
+reached the test bubble. Not explained yet; the owner's own HyperMe draws its bubble at the same
+bottom-centre spot, so his gestures may have gone to his copy.
