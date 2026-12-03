@@ -171,8 +171,10 @@ growing from the bubble wherever it is: the place is the user's, the "one place"
 | C. Along the bottom edge only | Simple | Half of what he asked for |
 
 With the native bubble (D-8), the drag starts in Swift from its own mouse-down once the press
-moves more than 4 pt (R-8); a shorter press is a click. On drag end Swift reports the frame, Rust
-snaps it with `hyperme_core::geometry` and sends the place back with the 180 ms glide.
+moves more than 4 pt (R-8), and the window server carries it (amended 3 December 2026); a shorter
+press is a click. On drag end Swift reports the frame, Rust snaps it with `hyperme_core::geometry`
+and sends the place back with the 180 ms glide (slice 6; until then a drag end outside the usable
+area is put back inside it).
 
 ### The alert mark (QS-6)
 
@@ -286,9 +288,9 @@ and Windows is answered by R-49 (they keep today's fixed bead).
 
 | In Swift (the bubble only) | In Rust and the web page (unchanged) |
 | --- | --- |
-| The bubble's `NSPanel`: non-activating, never key or main, status level, on every space and over full-screen apps, not resizable (PR 405 found macOS tiles a resizable panel when dragged to an edge) | Every decision: what a click does, the 400 ms hover timer, the label's words, the ring's state, when to hide for the pill (PR 405's decision module, `app/src-tauri/src/bubble.rs`) |
+| The bubble's `NSPanel`: non-activating, never key or main, just below the Dock's level (status level covered a revealed auto-hide Dock and the menu bar, review of PR 413), on every space and over full-screen apps, not resizable (PR 405 found macOS tiles a resizable panel when dragged to an edge) | Every decision: what a click does, the 400 ms hover timer, the label's words, the ring's state, when to hide for the pill (PR 405's decision module, `app/src-tauri/src/bubble.rs`) |
 | Drawing the bubble and its effects with Core Animation layers (hover, the halo's breaths, appearing, listening and working) | Geometry: snapping, the saved place per screen arrangement, growth of pill, cards and sheet (`hyperme_core::geometry`, PR 397) |
-| The drag: from its own mouse-down, past 4 pt, a tracking loop (`nextEvent(matching:)` until mouse-up, `setFrameOrigin` per event), which gives one definite drag start and drag end; under 4 pt it is a click. If slice 1 measures lag over R-33, the fallback is the window-server drag (`performDrag(with:)`) with its end found from `windowDidMove` plus a left-mouse-up monitor and `pressedMouseButtons` | The pill, cards and the sheet: the existing web page in the pill's panel, the sheet built from Home's pieces (D-7), its grip and resize loop (PR 405's pieces) |
+| The drag: from its own mouse-down a tracking loop until the press moves past 4 pt (under it, a click); then the window server drags the panel (`performDrag(with:)` with the mouse-down) and Swift waits for the button (`nextEvent` until mouse-up, `pressedMouseButtons`), giving one definite drag start and drag end. Amended 3 December 2026: the first loop moved the panel itself (`setFrameOrigin` per event), a frame or two behind the cursor, which the owner felt as slow; its numbers stopped at the call and missed the trip to the screen. The window server moves the panel with the cursor | The pill, cards and the sheet: the existing web page in the pill's panel, the sheet built from Home's pieces (D-7), its grip and resize loop (PR 405's pieces) |
 | The hover label, drawn beside the bubble on the side away from its edge, with the text Rust sends | The right-click menu: Rust shows the tray's own menu at the point the bubble reports (PR 405's menu code, re-anchored) |
 | Reporting screens changing (`NSApplication.didChangeScreenParametersNotification`) | Dictation, the hotkey and recording: untouched; the pill's frame now comes from the beside rule (QS-12 below) |
 
