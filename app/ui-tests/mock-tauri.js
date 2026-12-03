@@ -70,38 +70,79 @@
       };
     },
     insights_reset: null,
-    // Spec 232: the Calendar section's day, with invented events only. Today is Friday
-    // 27 November 2026; the cache holds 26 November to 4 December, so a day outside it is
-    // fetched (`fetch`), and stays loading until then.
+    // Spec 232: the Calendar section's range, with invented events only. Today is Friday
+    // 27 November 2026; the cache holds 23 November to 6 December, so a day outside it is
+    // fetched (`fetch`), and stays loading until then. One day (Day view) shows the same five
+    // events on every day; a week (Week view, slice A3) varies them by weekday, from two
+    // accounts, so each block carries its account word (R-6).
     calendar_range: ({ from, to, fetch }) => {
-      const d = new Date(`${from}T12:00:00`);
-      const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
-      const outside = from < '2026-11-26' || from > '2026-12-04';
-      const today = from === '2026-11-27';
-      const ev = (key, title, time, extra = {}) => ({ key, title, account: null, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
-      const block = (event, start, end, column = 0, columns = 1, past = false) => ({ event, task: null, start, end, column, columns, past });
+      const at = (day) => new Date(`${day}T12:00:00`);
+      const next = (day) => { const d = at(day); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+      const list = [];
+      for (let day = from; day < to && list.length < 7; day = next(day)) list.push(day);
+      const outside = list.some((day) => day < '2026-11-23' || day > '2026-12-06');
+      const week = list.length > 1;
       const showEvents = !outside || fetch;
-      const days = [{
-        day: from, weekday, date: String(d.getDate()), today,
-        all_day: showEvents ? [ev('google:personal/off', 'Offsite planning', 'All day', { google: true })] : [],
-        tasks: [
-          { id: 11, title: 'Book the dentist', marks: [], stale: false, rolled: 0 },
-          { id: 12, title: 'Renew the parking permit', marks: [], stale: false, rolled: 0 },
-        ],
-        timed: [
-          ...(showEvents ? [
-            block(ev('google:personal/a', 'Stand-up', '08:30–08:45'), 510, 525, 0, 1, today),
-            block(ev('google:personal/b', 'Team call', '11:00–12:00', { join: true }), 660, 720, 0, 2),
-            block(ev('google:personal/c', 'Design review', '11:30–12:30', { link_text: 'zoommtg://example/123' }), 690, 750, 1, 2),
-            block(ev('google:personal/d', 'Lunch with Sam', '13:30–14:30'), 810, 870),
-            block(ev('google:personal/e', 'Dentist', '17:00–17:45', { google: true }), 1020, 1065),
+      const block = (event, start, end, column = 0, columns = 1, past = false) => ({ event, task: null, start, end, column, columns, past });
+      const chip = (id, title, start) => ({ event: null, task: { id, title, marks: [], stale: false, rolled: 0 }, start, end: start + 30, column: 0, columns: 1, past: false });
+      const task = (id, title) => ({ id, title, marks: [], stale: false, rolled: 0 });
+      const days = list.map((day) => {
+        const d = at(day);
+        const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
+        const today = day === '2026-11-27';
+        const ev = (key, title, time, extra = {}) => ({ key, title, account: null, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
+        if (!week) {
+          return {
+            day, weekday, date: String(d.getDate()), today,
+            all_day: showEvents ? [ev('google:personal/off', 'Offsite planning', 'All day', { google: true })] : [],
+            tasks: [task(11, 'Book the dentist'), task(12, 'Renew the parking permit')],
+            timed: [
+              ...(showEvents ? [
+                block(ev('google:personal/a', 'Stand-up', '08:30–08:45'), 510, 525, 0, 1, today),
+                block(ev('google:personal/b', 'Team call', '11:00–12:00', { join: true }), 660, 720, 0, 2),
+                block(ev('google:personal/c', 'Design review', '11:30–12:30', { link_text: 'zoommtg://example/123' }), 690, 750, 1, 2),
+                block(ev('google:personal/d', 'Lunch with Sam', '13:30–14:30'), 810, 870),
+                block(ev('google:personal/e', 'Dentist', '17:00–17:45', { google: true }), 1020, 1065),
+              ] : []),
+              chip(13, 'Send the weekly update', 960),
+            ],
+            now: today ? 570 : null,
+          };
+        }
+        const n = d.getDay();
+        const work = (id, title, time, extra) => ev(`google:work/${day}-${id}`, title, time, { account: 'work', ...extra });
+        const home = (id, title, time, extra) => ev(`google:personal/${day}-${id}`, title, time, { account: 'personal', ...extra });
+        const weekend = n === 0 || n === 6;
+        // As Google's events come: an event over several days keeps one key in each of them
+        // (the trip, Wednesday to Friday; the deploy, Thursday 23:00 to Friday 01:00).
+        const trip = ev('google:personal/trip', 'Trip to Lisbon', 'All day', { account: 'personal' });
+        const deploy = (time) => ev('google:work/deploy', 'Night deploy', time, { account: 'work' });
+        const all_day = !showEvents ? [] : [...(n >= 3 && n <= 5 ? [trip] : []), ...(n === 5 ? [work('off', 'Offsite planning', 'All day', { google: true })] : [])];
+        const tasks = n === 1 ? [task(21, 'Pay the electricity bill')] : n === 5 ? [task(11, 'Book the dentist'), task(12, 'Renew the parking permit')] : n === 2 ? [task(22, 'Call the plumber'), task(23, 'Order printer paper'), task(24, 'Water the plants'), task(25, 'Return the library books'), task(26, 'Reply to the school')] : [];
+        const timed = !showEvents ? [] : weekend ? (n === 6 ? [block(home('run', 'Long run', '09:00–10:30'), 540, 630)] : []) : [
+          block(work('standup', 'Stand-up', '08:30–08:45'), 510, 525, 0, 1, today),
+          ...(n === 5 ? [
+            block(work('call', 'Team call', '11:00–12:00', { join: true }), 660, 720, 0, 2),
+            block(work('review', 'Design review', '11:30–12:30'), 690, 750, 1, 2),
+            block(home('lunch', 'Lunch with Sam', '13:30–14:30'), 810, 870),
           ] : []),
-          { event: null, task: { id: 13, title: 'Send the weekly update', marks: [], stale: false, rolled: 0 }, start: 960, end: 990, column: 0, columns: 1, past: false },
-        ],
-        now: today ? 570 : null,
-      }];
+          ...(n === 2 ? [block(work('plan', 'Sprint planning', '10:00–11:30'), 600, 690)] : []),
+          ...(n === 4 ? [block(home('gym', 'Gym', '18:00–19:00'), 1080, 1140), block(work('one', 'One to one', '15:00–15:30', { join: true }), 900, 930)] : []),
+        ];
+        if (showEvents && n === 4) timed.push(block(deploy('23:00–01:00'), 1380, 1440));
+        if (showEvents && n === 5) timed.push(block(deploy('23:00–01:00'), 0, 60));
+        if (n === 5) timed.push(chip(13, 'Send the weekly update', 960));
+        if (n === 1) timed.push(chip(27, 'Submit the expense report', 720));
+        timed.sort((a, b) => a.start - b.start);
+        return { day, weekday, date: String(d.getDate()), today, all_day, tasks, timed, now: today ? 570 : null };
+      });
+      const first = at(list[0]);
+      const last = at(list[list.length - 1]);
+      const title = week
+        ? `${first.getDate()}${first.getMonth() === last.getMonth() ? '' : ` ${first.toLocaleDateString('en-GB', { month: 'long' })}`} – ${last.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`
+        : first.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
       return {
-        from, to, title: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', ''),
+        from, to, title,
         days, opening: 420, outside, fetched: !outside || fetch, stale: false, no_account: false,
         sign_in: [], failed: [], offline: false, freshness: 'Updated 09:12',
       };

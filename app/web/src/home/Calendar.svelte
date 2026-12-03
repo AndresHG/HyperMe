@@ -1,76 +1,129 @@
 <script lang="ts">
-  // Home → Calendar (specs/232-calendar, slice A2): the Day view with its header, the states of
-  // R-16 to R-21, the details popover and the keys of this slice. Week comes in slice A3 on the
-  // same grid. Behind the 0.3 preview switch: listed only with it on (R-1, R-36).
+  // Home → Calendar (specs/232-calendar, slices A2 and A3): the Day and Week views with their
+  // header, the states of R-16 to R-21, the details popover and the keys of R-22a. Behind the
+  // 0.3 preview switch: listed only with it on (R-1, R-36). It opens on today, in the view Rust
+  // remembers (R-2).
   //
-  // Opening reads only the cache and the task store (R-12). A day outside the cache is asked for
-  // after it has been shown for 300 ms, so a held arrow fetches only the day it stops on (R-15);
-  // an answer for a day no longer shown is dropped here and in Rust. The page keeps nothing in
+  // Opening reads only the cache and the task store (R-12). A range outside the cache is asked
+  // for after it has been shown for 300 ms, so a held arrow fetches only the range it stops on
+  // (R-15); an answer for a range no longer shown is dropped here and in Rust. The page keeps nothing in
   // web storage (spec 98, R-24) and its one timer ticks the now line once a minute, only while
   // the page is visible (R-5, R-22).
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type EventRow, type GridItem, type RangeView, type TaskAction } from '../lib/ipc';
-  import { addDays, iso, keyOf, minuteNow } from './calendar';
+  import { Menu, Segmented, type MenuItem } from '../lib/ui';
+  import { addDays, iso, minuteNow, mondayOf, selOf } from './calendar';
   import CalendarDay from './CalendarDay.svelte';
+  import CalendarWeek from './CalendarWeek.svelte';
   import EventDetails from './EventDetails.svelte';
   import { openSettings } from './settings.svelte';
 
   /** How long a day must stay on screen before its fetch starts (R-15). */
   const WAIT_MS = 300;
 
+  type View = 'day' | 'week';
+  const VIEWS: { value: View; label: string }[] = [
+    { value: 'day', label: 'Day' },
+    { value: 'week', label: 'Week' },
+  ];
+
+  /** The day the views are about: Day shows it, Week shows its week. */
   let day = $state(iso(new Date()));
+  /** Unknown until Rust answers, so the first read is already the right range (R-2, R-12). */
+  let view = $state<View | null>(null);
   let range = $state<RangeView | null>(null);
   let fetching = $state(false);
   let error = $state('');
   let selected = $state<string | null>(null);
   let details = $state<EventRow | null>(null);
   let nowMinute = $state(minuteNow());
+  let menu = $state({ open: false, x: 0, y: 0 });
+
+  const from = $derived(view === 'week' ? mondayOf(day) : day);
+  const to = $derived(addDays(from, view === 'week' ? 7 : 1));
+  const shownKey = () => `${from}/${to}`;
 
   let wait: ReturnType<typeof setTimeout> | undefined;
-  // The day whose fetch has answered: a cache-only read that started before it and answers
+  // The range whose fetch has answered: a cache-only read that started before it and answers
   // after it must not take its events away again.
   let fetchedFor: string | null = null;
+  // The latest fetch: only its own answer ends "fetching", never a stale one for an earlier
+  // fetch of the same range (R-15).
+  let fetchToken = 0;
+  // The day it was when the shown answer was read: after midnight, or a long hidden stretch,
+  // today's mark and the now line belong to another day, and the tick reads again (R-3, R-5).
+  let readOn = '';
+  // False once Calendar is gone: an answer that arrives after it starts nothing (R-14, R-22).
+  let alive = true;
+  // The view writes, one after another, so the last one chosen is the one kept (R-2).
+  let viewSaved: Promise<unknown> = Promise.resolve();
 
   async function load(fetch = false) {
-    const from = day;
-    const to = addDays(day, 1);
+    if (!view || !alive) return;
+    const key = shownKey();
+    const mine = fetch ? ++fetchToken : 0;
     if (fetch) fetching = true;
     try {
       const answer = await commands.calendarRange(from, to, fetch);
-      // An answer for a day no longer shown is dropped here, as in Rust (R-15).
-      if (from !== day || answer.stale) return;
-      if (answer.outside && !answer.fetched && fetchedFor === from) return;
-      if (answer.outside && answer.fetched) fetchedFor = from;
+      if (!alive) return;
+      // An answer for a range no longer shown is dropped here, as in Rust (R-15).
+      if (key !== shownKey() || answer.stale) return;
+      if (answer.outside && !answer.fetched && fetchedFor === key) return;
+      if (answer.outside && answer.fetched) fetchedFor = key;
       range = answer;
+      readOn = iso(new Date());
       error = '';
       nowMinute = minuteNow();
       // Not while a fetch for this day runs: that would make a second call to Google.
       if (answer.outside && !answer.fetched && !fetch && !fetching) {
         clearTimeout(wait);
         wait = setTimeout(() => {
-          if (from === day) load(true);
+          if (alive && key === shownKey()) load(true);
         }, WAIT_MS);
       }
     } catch (e) {
-      if (from === day) error = String(e);
+      if (key === shownKey()) error = String(e);
     } finally {
-      if (fetch && from === day) fetching = false;
+      if (fetch && mine === fetchToken) fetching = false;
     }
   }
 
-  function go(to: string) {
+  function reset() {
     clearTimeout(wait);
-    day = to;
     fetchedFor = null;
     selected = null;
     details = null;
+    menu.open = false;
     fetching = false;
+    fetchToken += 1;
     load();
   }
 
+  function go(to: string) {
+    day = to;
+    reset();
+  }
+
+  /** One day back or forward in Day view, one week in Week view (R-11). */
+  function step(n: number) {
+    go(addDays(day, view === 'week' ? 7 * n : n));
+  }
+
+  function setView(to: View, on: string = day) {
+    if (to === view && on === day) return;
+    viewSaved = viewSaved.then(() => commands.calendarViewSet(to)).catch((e) => (error = String(e)));
+    view = to;
+    go(on);
+  }
+
   async function refresh() {
+    const key = shownKey();
     await commands.calendarRefresh().catch((e) => (error = String(e)));
-    await load(range?.outside === true);
+    // Refetch a shown range outside the cache (R-17), once: never beside a running fetch or the
+    // 300 ms wait, and never on an answer for the range before (R-15).
+    const outside = range?.outside === true && `${range.from}/${range.to}` === key;
+    if (outside && !fetching) clearTimeout(wait);
+    await load(outside && !fetching);
   }
 
   async function act(id: number, action: TaskAction, value: string | null = null) {
@@ -83,63 +136,126 @@
       details = event;
       return;
     }
-    await commands.calendarOpen(event.key, day, addDays(day, 1)).catch((e) => (error = String(e)));
+    await commands.calendarOpen(event.key, from, to).catch((e) => (error = String(e)));
   }
 
-  function pick(item: GridItem) {
-    selected = keyOf(item);
+  function pick(item: GridItem, on: string) {
+    selected = selOf(on, item);
     if (item.event) details = item.event;
   }
 
-  function open(item: GridItem) {
-    selected = keyOf(item);
+  function open(item: GridItem, on: string) {
+    selected = selOf(on, item);
     if (item.event) openEvent(item.event);
   }
 
-  // Events and task chips of the shown day, top to bottom, for ↑ and ↓.
-  const items = $derived<GridItem[]>(
-    range
-      ? range.days.flatMap((d) => [
-          ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
-          ...d.timed,
-        ])
+  // The answer for the range shown. Until it comes, an answer for the range before is not drawn
+  // under the new title: the page shows the loading state.
+  const current = $derived(range && range.from === from && range.to === to ? range : null);
+
+  // The range's events and tasks in the order shown, day by day: the strip (all-day events, then
+  // tasks without a due time), then the grid top to bottom, for ↑ and ↓ (R-22a). Each is selected
+  // by its day and key, so each day's copy of an event over several days is its own stop.
+  const items = $derived<{ sel: string; item: GridItem }[]>(
+    current
+      ? current.days.flatMap((d) =>
+          [
+            ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
+            ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
+            ...d.timed,
+          ].map((item) => ({ sel: selOf(d.day, item), item })),
+        )
       : [],
   );
 
-  function typing(target: EventTarget | null): boolean {
-    const el = target as HTMLElement | null;
-    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  const selectedItem = $derived(items.find((i) => i.sel === selected)?.item);
+
+  // ⌘K: the selected item's actions with their keys, as History lists them (R-22a).
+  const menuItems = $derived<MenuItem[]>(
+    selectedItem?.event
+      ? [
+          { id: 'details', label: 'Details', key: 'Space' },
+          ...(selectedItem.event.join
+            ? [{ id: 'open', label: 'Join', key: '↵' }]
+            : selectedItem.event.google
+              ? [{ id: 'open', label: 'Open in Google Calendar', key: '↵' }]
+              : []),
+        ]
+      : selectedItem?.task
+        ? [{ id: 'done', label: 'Done', key: '⌘↵' }]
+        : [],
+  );
+
+  function run(action: string) {
+    const item = selectedItem;
+    if (!item) return;
+    if (action === 'details' && item.event) details = item.event;
+    else if (action === 'open' && item.event) openEvent(item.event);
+    else if (action === 'done' && item.task) act(item.task.id, 'done');
   }
 
+  function openMenu() {
+    if (!menuItems.length || !selected) return;
+    const el = document.querySelector(`[data-sel="${CSS.escape(selected)}"]`);
+    const box = el?.getBoundingClientRect() ?? { left: 40, bottom: 100 };
+    menu = { open: true, x: Math.min(window.innerWidth - 232, Math.max(12, box.left)), y: Math.min(window.innerHeight - 40 * menuItems.length - 12, box.bottom + 4) };
+  }
+
+  /** A field that takes typing. A radio of the view control does not: the letters still work. */
+  function typing(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    if (el instanceof HTMLInputElement) return !['radio', 'checkbox', 'button'].includes(el.type);
+    return el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
+  }
+
+  const onRadio = (target: EventTarget | null) => target instanceof HTMLInputElement && target.type === 'radio';
+
   function onkeydown(e: KeyboardEvent) {
+    // The ⌘K menu takes its own keys first; the page waits until it closes.
+    if (!view || menu.open) return;
+    // ⌘R updates even from a field (a task being renamed); the other keys leave fields alone.
     if (e.metaKey && !e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       refresh();
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    if (typing(e.target)) return;
+    if (e.metaKey && !e.altKey && !e.ctrlKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'k') openMenu();
+      else if (key === 'enter' && selectedItem?.task) act(selectedItem.task.id, 'done');
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // The view control's own arrows move between its choices, and a focused button (a day head,
+    // Today) takes its own ↵ and Space.
+    if (onRadio(e.target) && key.startsWith('Arrow')) return;
+    if ((key === 'Enter' || key === ' ') && e.target instanceof HTMLButtonElement) return;
     if (key === 'Escape' && details) {
       details = null;
     } else if (key === 'ArrowLeft' || key === 'j') {
-      go(addDays(day, -1));
+      step(-1);
     } else if (key === 'ArrowRight' || key === 'k') {
-      go(addDays(day, 1));
+      step(1);
     } else if (key === 't') {
       go(iso(new Date()));
     } else if (key === 'd') {
-      commands.calendarViewSet('day').catch(() => {});
+      setView('day');
+    } else if (key === 'w') {
+      setView('week');
     } else if ((key === 'ArrowDown' || key === 'ArrowUp') && items.length) {
-      const at = items.findIndex((i) => keyOf(i) === selected);
+      const at = items.findIndex((i) => i.sel === selected);
       const next = key === 'ArrowDown' ? Math.min(items.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
       const item = items[next];
-      if (item) selected = keyOf(item);
+      if (item) selected = item.sel;
     } else if (key === ' ' && selected) {
-      const item = items.find((i) => keyOf(i) === selected);
-      if (item?.event) details = item.event;
+      if (selectedItem?.event) details = selectedItem.event;
     } else if (key === 'Enter' && selected) {
-      const item = items.find((i) => keyOf(i) === selected);
-      if (item?.event) openEvent(item.event);
+      if (selectedItem?.event) openEvent(selectedItem.event);
     } else {
       return;
     }
@@ -148,10 +264,14 @@
 
   // The now line moves once a minute, only while the page is visible (R-5, R-22).
   let tick: ReturnType<typeof setInterval> | undefined;
+  function onTick() {
+    nowMinute = minuteNow();
+    if (readOn && iso(new Date()) !== readOn) load();
+  }
   function startTick() {
     stopTick();
-    nowMinute = minuteNow();
-    tick = setInterval(() => (nowMinute = minuteNow()), 60_000);
+    onTick();
+    tick = setInterval(onTick, 60_000);
   }
   function stopTick() {
     clearInterval(tick);
@@ -166,11 +286,15 @@
   const stop = on('home://refresh', (target) => {
     if (target === 'calendar') load();
   });
-  onMount(() => {
+  onMount(async () => {
+    const saved = await commands.calendarViewGet().catch(() => 'week');
+    if (!alive) return;
+    view = saved === 'day' ? 'day' : 'week';
     load();
     if (document.visibilityState === 'visible') startTick();
   });
   onDestroy(() => {
+    alive = false;
     clearTimeout(wait);
     stopTick();
     stop.then((off) => off());
@@ -178,9 +302,10 @@
     commands.calendarLeave().catch(() => {});
   });
 
-  const shown = $derived(range?.days[0] ?? null);
-  const loading = $derived(!!range && range.outside && !range.fetched);
-  const status = $derived(loading ? 'Loading…' : (range?.freshness ?? ''));
+  // The answer for the view shown: Week draws only a whole week's answer, Day one day's.
+  const days = $derived(current?.days ?? null);
+  const loading = $derived(!!view && (!current || (current.outside && !current.fetched)));
+  const status = $derived(loading ? 'Loading…' : (current?.freshness ?? ''));
 </script>
 
 <svelte:window {onkeydown} />
@@ -190,39 +315,56 @@
   <header>
     <div>
       <h1>Calendar</h1>
-      <p class="lead"><span id="calendar-range">{range?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{` · ${status}`}</span>{/if}</p>
+      <p class="lead"><span id="calendar-range">{current?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{` · ${status}`}</span>{/if}</p>
     </div>
     <div class="nav">
       <button id="calendar-today" onclick={() => go(iso(new Date()))} title="Today (T)">Today</button>
-      <button class="step" aria-label="Previous day" title="Previous day (←)" onclick={() => go(addDays(day, -1))}>‹</button>
-      <button class="step" aria-label="Next day" title="Next day (→)" onclick={() => go(addDays(day, 1))}>›</button>
+      <button class="step" aria-label="Previous {view ?? 'day'}" title="Previous {view ?? 'day'} (←)" onclick={() => step(-1)}>‹</button>
+      <button class="step" aria-label="Next {view ?? 'day'}" title="Next {view ?? 'day'} (→)" onclick={() => step(1)}>›</button>
+      {#if view}
+        <div id="calendar-view">
+          <Segmented name="calendar-view" label="View" options={VIEWS} value={view} onchange={(v) => setView(v)} />
+        </div>
+      {/if}
     </div>
   </header>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if range}
-    {#if range.no_account}
+  {#if current}
+    {#if current.no_account}
       <p class="note" id="calendar-connect">Connect Google to see your calendar here <button class="link" onclick={() => openSettings('connectors')}>Open Connectors</button></p>
     {/if}
-    {#each range.sign_in as label (label)}
+    {#each current.sign_in as label (label)}
       <p class="note warn" id="calendar-sign-in">
-        Google asked you to sign in again ({label}){#if range.outside}: events not shown for this day{/if}
+        Google asked you to sign in again ({label}){#if current.outside}: events not shown for this {view ?? 'day'}{/if}
         <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in</button>
       </p>
     {/each}
-    {#each range.failed as label (label)}
+    {#each current.failed as label (label)}
       <p class="note warn" id="calendar-failed">Could not reach Google Calendar ({label}) <button class="link" onclick={() => load(true)}>Try again</button></p>
     {/each}
-    {#if range.offline}
+    {#if current.offline}
       <p class="note" id="calendar-offline">Offline: events not shown</p>
     {/if}
   {/if}
 
   <div class="page">
-    {#if shown}
+    {#if days && view === 'week'}
+      <CalendarWeek
+        {days}
+        opening={current?.opening ?? 420}
+        {nowMinute}
+        {selected}
+        loading={loading || fetching}
+        {pick}
+        {open}
+        act={(id, action, value) => act(id, action, value ?? null)}
+        openDay={(d) => setView('day', d)}
+      />
+    {:else if days?.[0]}
       <CalendarDay
-        day={shown}
-        opening={range?.opening ?? 420}
+        day={days[0]}
+        opening={current?.opening ?? 420}
         {nowMinute}
         {selected}
         loading={loading || fetching}
@@ -237,15 +379,19 @@
   </div>
 </section>
 
+<Menu bind:open={menu.open} x={menu.x} y={menu.y} items={menuItems} onpick={run} />
+
 <style>
   #calendar { max-width: none; height: 100%; display: flex; flex-direction: column; }
   header { margin-bottom: var(--space-3); }
   .status { color: var(--color-label-secondary); }
-  .nav { display: flex; gap: var(--space-1); }
+  .nav { display: flex; align-items: center; gap: var(--space-1); }
+  #calendar-view { margin-left: var(--space-2); }
   .nav button { font-size: var(--text-callout); height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--color-control-border); background: var(--color-control-bg); }
   .nav .step { padding: 0 var(--space-2); }
   .note { margin: 0 0 var(--space-2); font-size: var(--text-callout); color: var(--color-label-secondary); }
   .note.warn { color: var(--color-orange-text); }
   .link { border: 0; background: none; padding: 0 0 0 var(--space-1); font: inherit; color: var(--color-accent-text); }
-  .page { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* The hours' column, shared by the grid and the heads and strips above it. */
+  .page { --hour-gutter: 52px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 </style>

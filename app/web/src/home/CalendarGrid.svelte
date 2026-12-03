@@ -3,9 +3,12 @@
   // hour from 00:00 to 24:00, one column per day given. Day view passes one day; Week (slice
   // A3) passes seven. Events are blocks from start to end, tasks with a due time are chips at
   // their time, overlapping items share the column side by side, and today's column has the red
-  // current-time line (R-5). Only this grid scrolls; the page never does (DESIGN.md).
+  // current-time line (R-5). Only this grid scrolls; the page never does (DESIGN.md). Week puts
+  // its day heads and strip in `head`, which stays at the top as the hours scroll, inside the same
+  // scroller so its columns line up with the grid's.
+  import type { Snippet } from 'svelte';
   import type { DayView, GridItem } from '../lib/ipc';
-  import { keyOf } from './calendar';
+  import { keyOf, selOf } from './calendar';
 
   let {
     days,
@@ -15,6 +18,7 @@
     wide = false,
     scroller = $bindable(),
     loading = false,
+    head,
     pick,
     open,
     done,
@@ -24,15 +28,17 @@
     opening: number;
     /** The current time in minutes, ticked by the page once a minute while visible. */
     nowMinute: number;
-    /** The selected item's key. */
+    /** The selected item's day and key (`selOf`). */
     selected: string | null;
     /** Day view: room for the account word and Join on the block. */
     wide?: boolean;
     scroller?: HTMLElement;
     /** A fetch outside the cache runs: a faint "Loading…" over the columns, never "free" (R-16). */
     loading?: boolean;
-    pick: (item: GridItem) => void;
-    open: (item: GridItem) => void;
+    /** Rows above the hours that stay in view while they scroll (Week's heads and strip). */
+    head?: Snippet;
+    pick: (item: GridItem, day: string) => void;
+    open: (item: GridItem, day: string) => void;
     done: (id: number) => void;
   } = $props();
 
@@ -48,6 +54,7 @@
 </script>
 
 <div class="grid" bind:this={scroller} role="presentation">
+  {#if head}<div class="top">{@render head()}</div>{/if}
   <div class="body" style:height="{HOUR * 24}px">
     <div class="hours" aria-hidden="true">
       {#each hours as h (h)}
@@ -61,6 +68,7 @@
           {#if loading}<span class="loading">Loading…</span>{/if}
           {#each day.timed as item (keyOf(item))}
             {@const key = keyOf(item)}
+            {@const sel = selOf(day.day, item)}
             {@const left = `calc(${(item.column / item.columns) * 100}% + 1px)`}
             {@const width = `calc(${100 / item.columns}% - 3px)`}
             {#if item.event}
@@ -71,24 +79,25 @@
               <div
                 class="block"
                 class:past={item.past}
-                class:on={selected === key}
+                class:on={selected === sel}
                 class:short={height < 36}
                 role="listitem"
                 data-key={key}
+                data-sel={sel}
                 aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
                 style:top="{px(item.start)}px"
                 style:height="{height}px"
                 style:left
                 style:width
-                onclick={() => pick(item)}
-                ondblclick={() => open(item)}
+                onclick={() => pick(item, day.day)}
+                ondblclick={() => open(item, day.day)}
               >
                 <span class="text">
                   <span class="title">{e.title}</span>
                   <span class="meta">{e.time}{#if e.account}<span class="account"> · {e.account}</span>{/if}</span>
                 </span>
                 {#if wide && e.join}
-                  <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item); }}>Join</button>
+                  <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item, day.day); }}>Join</button>
                 {/if}
               </div>
             {:else if item.task}
@@ -97,14 +106,15 @@
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
               <div
                 class="chip"
-                class:on={selected === key}
+                class:on={selected === sel}
                 role="listitem"
                 data-key={key}
+                data-sel={sel}
                 aria-label="Task: {t.title}"
                 style:top="{px(item.start)}px"
                 style:left
                 style:width
-                onclick={() => pick(item)}
+                onclick={() => pick(item, day.day)}
               >
                 <button class="check" aria-label="Done: {t.title}" onclick={(ev) => { ev.stopPropagation(); done(t.id); }}></button>
                 <span class="title">{t.title}</span>
@@ -122,7 +132,8 @@
 
 <style>
   .grid { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--color-separator); }
-  .body { position: relative; display: grid; grid-template-columns: 52px 1fr; }
+  .top { position: sticky; top: 0; z-index: 3; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
+  .body { position: relative; display: grid; grid-template-columns: var(--hour-gutter) 1fr; }
   .hours { position: relative; }
   .hour { position: absolute; right: var(--space-2); transform: translateY(-50%); font-size: var(--text-caption); color: var(--color-label-secondary); }
   .columns { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; }
