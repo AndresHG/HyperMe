@@ -4,7 +4,9 @@
 [391](../../specs/391-dot-quick-sheet/spec.md). **Preview:**
 [round two](../ux/companion-avatar-round-2.html), the characters to choose from, and
 [round one](../ux/companion-avatar.html), the first sketch of the states (open them in a browser).
-**Status:** a proposal. Nothing here is decided until the owner answers the questions at the end.
+**Status:** the owner chose the character and the way to make it on 3 December 2026 ("Decided
+by the owner" below). The rest is still a proposal: questions 2, 3, 4 and 6, and the new
+questions 7 and 8, are open, and spec 391 is amended only after they are answered.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
 published CPU or memory figures were found for any option, so cost claims below come from how each
@@ -27,6 +29,18 @@ So on the Mac there is **one surface**: a HyperMe character that replaces the do
 pill. It waits with small gestures, turns into voice waves while you dictate, and carries icons
 and a red mark for news. You click it to open the sheet. Linux and Windows keep today's dot and pill.
 
+## Decided by the owner, 3 December 2026
+
+Relayed by the 0.2 coordinator, who quoted him:
+
+- **The character:** "A: Hyper", the speed pill standing up in frosted glass, with a visor face,
+  the violet dot over its head and the trails as a scarf (round two, A).
+- **Who makes it:** "By week refine and remix a community" (dictated). The coordinator reads it
+  as "both: we refine and remix a community [character]": no designer for now. We refine Hyper
+  ourselves and take from a CC BY Rive community character where it helps (its state machine,
+  rig or motion), with credit in `NOTICE.md`. That reading is the coordinator's, not the owner's
+  words; this note follows it.
+
 ## Recommendation in short
 
 1. **In 0.2:** the companion on the Mac. It covers every state of today's pill (listening, working,
@@ -37,14 +51,15 @@ and a red mark for news. You click it to open the sheet. Linux and Windows keep 
    0.3 with mail.
 3. **Built with Rive,** an existing library, as the owner asked. Its player is MIT, it has state machines
    that blend one state into the next, and it can follow a live number such as the voice level.
-   A designer draws the character in Rive's editor. The C interface stays the same whichever
+   We build Hyper in Rive ourselves, partly from a remixed community character ("How Hyper gets
+   built"). The C interface stays the same whichever
    library draws it (a state number and a voice level), so the drawing can be swapped inside Swift.
    **Fallback:** Core Animation in code, if a one-day check finds that Rive will not link into our
    Swift package, or that it costs too much at rest.
 4. **Still at rest by default,** with "alive" as a setting once it has been measured.
-5. **The finished character from a Rive designer,** made from our brief and the character the owner
-   picks in round two (about $4,000 and up for our brief, 3 to 4 weeks; published prices, not quotes). A free community
-   character stands in meanwhile ("Routes to a finished character").
+5. **Hyper, refined by us and remixed from a community character,** on the coordinator's reading of the owner's answer (above). A Rive
+   designer stays a later option, if our version falls short (about $4,000 and up for our brief,
+   3 to 4 weeks; published prices, not quotes).
 
 ## What changes for the dot, the pill and the sheet
 
@@ -89,7 +104,7 @@ short word or message (`app/src-tauri/src/pill.rs`, `change_for()`). With the co
 
 | Option | Licence | How it links | Size | At rest | Driving states from Rust | Who draws it |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Rive** (rive-ios) | Player MIT, no runtime fees. The editor is a paid, proprietary web tool: files exported on the free plan show Rive's splash screen; the Cadet plan, about $9 per designer a month, exports without it. The editable source opens only in Rive's editor | Swift Package, shipped as a prebuilt framework (6.31.0); macOS 13.1 and later; AppKit through SwiftUI's hosting view or the older runtime's view (to check) | About 1.7 MB to download, 4.7 MB installed (Rive's figures for iOS; macOS not published) | Draws with Metal inside HyperMe's own process, so its drawing counts against HyperMe's CPU. Whether it stops drawing on its own when nothing moves is unverified (the docs show a manual pause, `isPaused`) | Data binding: set a number (the voice level, every frame is fine) or fire a trigger from Swift; the state machine blends states | A designer in Rive's editor. Marketplace files are CC BY 4.0 |
+| **Rive** (rive-ios) | Player MIT, no runtime fees. The editor is a paid, proprietary web tool: files exported on the free plan show Rive's splash screen; the Cadet plan, about $9 per designer a month, exports without it. The editable source opens only in Rive's editor | Swift Package, shipped as a prebuilt framework (6.31.0); macOS 13.1 and later; AppKit through SwiftUI's hosting view or the older runtime's view (to check) | About 1.7 MB to download, 4.7 MB installed (Rive's figures for iOS; macOS not published) | Draws with Metal inside HyperMe's own process, so its drawing counts against HyperMe's CPU. Whether it stops drawing on its own when nothing moves is unverified (the docs show a manual pause, `isPaused`) | Data binding: set a number (the voice level, every frame is fine) or fire a trigger from Swift; the state machine blends states | Whoever edits in Rive's editor (we do, for now). Marketplace files are CC BY 4.0 |
 | Lottie (lottie-ios) | Apache-2.0 | Prebuilt framework, about 8 MB for all platforms; macOS 10.15 | Not published | Core Animation engine, which falls back to per-frame drawing on the main thread for unsupported features | Markers, progress, values; no state machine and no morph between drawings | After Effects (paid) |
 | dotLottie (dotlottie-ios) | MIT | Swift Package; macOS 11 | Not published | Software renderer by default; Metal renderer experimental | State machine events | LottieFiles tools |
 | SwiftUI | Part of macOS | Built in, inside an `NSHostingView`; keyframe and phase animation need macOS 14 | 0 | A paused timeline stops updating | State values, animatable shapes | Code |
@@ -104,7 +119,7 @@ editor is proprietary and paid, so whoever draws the character needs a Rive acco
 that removes the splash screen. The open-source repository would hold the exported `.riv` file and
 the `.rev` backup, and changing the character needs Rive's editor.
 
-**The check before choosing (one day, added to slice 1a's measurements):** link rive-ios into the
+**The check before choosing (the Rive spike, which joins slice 1a's measured gate):** link rive-ios into the
 `HyperMeBubble` package that swift-rs links statically. Whether Rive's framework is static or
 dynamic is not known; a dynamic one has to sit inside the app bundle. Then measure idle and
 animating CPU and memory on the owner's Mac, in HyperMe's own process (Rive draws there), and
@@ -140,18 +155,16 @@ and, for the wave state only,
 are unverified: whether a remixed file exported on the free plan also shows the splash screen, and
 whether "Download" gives the editable source or only the playable file.
 
-**Recommendation: (c).** Commission a Rive designer to make the character the owner picks from round
-two, from the brief below, with the work assigned to the project and its source delivered. Use (b)
-meanwhile: a community character with credit, so slice 1a can check linking and measure idle and
-animating cost on the real player before the finished file arrives. Spending money is the owner's
-decision (question 5).
+**Taken: (a) and (b),** on the coordinator's reading of the owner's answer ("Decided by the owner"
+above). This note had recommended (c), a designer; that stays the option
+for later if our version falls short.
 
-## What a designer gets (the brief)
+## The brief (for us now, and for a designer later)
 
 - **Identity:** HyperMe's logo and colours (`docs/brand/`, `docs/DESIGN.md`): the white speed pill,
   the violet dot `#8F74FF`, the two trails, the dark tile `#26262B` to `#111113`, Hyper violet
-  `#7C5CFF`. The character the owner picks from round two is the starting point; nothing from any
-  other product's mascot.
+  `#7C5CFF`. Hyper, from round two, is the starting point; a remixed community file lends its
+  state machine, rig or motion, never its look.
 - **States**, as one data-bound enum `state`: waiting, listening, thinking, something new, telling
   you, done, failed, plus hover (a wave) and dragging. Every state blends into every other.
 - **Live inputs:** a number `level` from 0 to 1 for the voice waves, set up to 30 times a second while
@@ -171,6 +184,87 @@ decision (question 5).
 - **Delivery:** the `.riv` file, the editable `.rev` source, a list of the bound names, and the
   licence (assignment to the project or CC BY), recorded in `NOTICE.md`.
 
+## How Hyper gets built
+
+Checked on 3 December 2026 against Rive's pages (Sources).
+
+**The community files to remix.** All are CC BY 4.0 on Rive's pages, and Rive's terms let any user
+remix, change and use community files. What each holds inside (view model names, properties,
+whether a number drives the waves) is not on the pages; it is checked when the file is opened.
+
+| Use | File | What the page shows |
+| --- | --- | --- |
+| The state machine (first choice) | [AI Orb Mascot](https://rive.app/community/files/28088-53050-ai-orb-mascot/) by aln.omrv, 26 June 2026 | One state machine; it blinks and breathes at rest, leans in while you type, jumps when an answer arrives and winces on an error, all driven by data binding: the closest to waiting, listening, thinking, telling and failed |
+| The voice waves | [Voice Input Animation](https://rive.app/marketplace/16248-30608-voice-input-animation) by jillianw, 22 January 2025 | Idle, listening and processing states; whether a number drives the waves is unverified (if not, we add one) |
+| Expressive eyes (only if needed) | [Robot - expressions](https://rive.app/marketplace/18720-35184-robot-expressions) by deborah.n.oliveira, 1 April 2025 | Five expressions; the face follows the cursor |
+
+**Credit.** CC BY 4.0 asks for the title, the author, a link to the source, a link to the licence,
+a note of what changed, and any copyright or disclaimer notice the creator supplied, kept as given.
+It goes in a new "Artwork" section of `NOTICE.md` and in Settings → About
+(`app/web/src/settings/About.svelte`). Draft for `NOTICE.md`:
+
+> **Hyper, the companion animation** (`hyper.riv`) is adapted from:
+> - "AI Orb Mascot" by aln.omrv, https://rive.app/community/files/28088-53050-ai-orb-mascot/,
+>   licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: redrawn as
+>   HyperMe's speed-pill character (frosted glass, visor face, violet dot, trail scarf); the state
+>   machine and view model renamed and extended for HyperMe's states.
+> - "Voice Input Animation" by jillianw,
+>   https://rive.app/marketplace/16248-30608-voice-input-animation,
+>   licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: wave motion
+>   reused, recoloured and driven by a number for the microphone level.
+> - If used: "Robot - expressions" by deborah.n.oliveira,
+>   https://rive.app/marketplace/18720-35184-robot-expressions, licensed under CC BY 4.0
+>   (https://creativecommons.org/licenses/by/4.0/). Changes: eye shapes and timing adapted to the visor.
+>
+> HyperMe's own changes are under MIT OR Apache-2.0; the original parts stay under CC BY 4.0.
+
+**Who does what, with which tools.**
+
+- **The owner, in Rive's editor (a few clicks):** a free Rive account; Remix on each chosen file;
+  "Download Backup" in the file browser, which gives the editable `.rev`; a look at the result and
+  small fixes to curves where text is clumsy; and the plan decision (question 7).
+- **Agents, as text:** Rive's command line turns a `.rev` into Rive Markup Language, an XML text format
+  (`rive create --from-rev`). The RML lives in Git. In it agents draw Hyper's shapes, set its fills,
+  animations, state machine and view model (an enum for the state, a number for the voice level),
+  and check it without a window: `--verify`, `--screenshot` to a PNG, `--data` to set values,
+  `--advance` to step time and `--test` for test scripts. Gradients and bones are not documented
+  in RML yet (unverified); where text cannot do them, the owner does them in the editor.
+- **Swift and the web page, as code:** the panel, the rive-ios view, and the C interface that sets
+  the view model's values stay in Swift. The red mark, the icon by the head, the speech bubbles and
+  the cards stay outside Rive, in Swift or the existing web page.
+
+**Limits to know.**
+
+- **The command line is Rive's own tool.** No licence is published for it, so it is treated as
+  proprietary. It is a build tool, like the editor, and never ships in HyperMe; the player that ships
+  (rive-ios) is MIT. `rive create` writes its own `AGENTS.md` and `CLAUDE.md`, so it runs in a
+  separate folder and never over the repository's files.
+- **Publishing needs an account.** Making, previewing and testing need no sign-in. Exporting the
+  `.riv` the app plays needs `rive login`. On the free plan that `.riv` carries Rive's watermark and
+  splash screen, and the plan allows 50 publishes a month. The Cadet plan (about $9 a month) removes
+  both and allows 500 (question 7). So the `.riv` is published by hand and committed. The RML is checked locally before each commit; running Rive's command line in CI (a
+  download, maybe a login) is a separate decision, not taken here.
+- **Editable source:** the `.rev` and the RML are kept in the repository next to the `.riv`, so
+  anyone can rebuild it with a Rive account.
+
+## Next slices
+
+These come after the spec 391 amendment. The Rive spike joins slice 1a's measured gate (which
+merges with slice 1); Hyper's states replace the look work in slices 6b (look B's states) and 9:
+
+1. **Rive spike inside the Swift bubble.** Link rive-ios into the `HyperMeBubble` package (static or
+   dynamic is unknown; a dynamic framework must be embedded in the app bundle), play a first Hyper
+   (the remixed state machine with Hyper's body), and measure on the owner's Mac, by pid, with one
+   test copy: idle CPU and memory still, against R-34 (idle memory within 2 MB of the 0.1 bead) and
+   R-35 (0.0% idle CPU, nothing animates at rest); alive, measured and recorded against `CLAUDE.md`'s
+   "near 0%" (R-35 changes only if the owner picks alive, question 3); whether every part bundled
+   in rive-ios is MIT, Apache-2.0 or BSD; CPU while listening with the level at 30 a
+   second; key-down to recording and to the first listening frame against 0.1; and the drag on the
+   real-size character. If Rive fails the link or the budgets, Core Animation in code is the fallback.
+2. **Hyper's states.** The state enum and the voice level wired from Rust after the Recording status
+   (R-52), the morph into the pill, the mark and icon, the speech bubbles and cards beside it, Reduce
+   motion, and still or alive per the owner's answer.
+
 ## Budgets
 
 - **Key-down to recording under 50 ms.** Unchanged and untouched. The recorder starts on the
@@ -187,17 +281,19 @@ decision (question 5).
   the drawing runs in HyperMe's own process, so it counts against HyperMe's idle budget. Either
   way it costs a little CPU, GPU and battery all day. **Estimate:** under 1% of one core;
   not measured. A middle way is to play a gesture every so often and stop drawing in between.
-- **Idle memory under 100 MB.** Rive's player and one small character should add a few MB;
-  measured in the same check.
+- **Idle memory.** Spec 391's R-34 holds the bubble to within 2 MB of today's bead (R-50 holds the
+  native one to it), inside the app's 100 MB budget. Rive's player and one character may add a few
+  MB, which would break R-34: the spike measures it, and either it fits or R-34 is amended with the
+  owner's yes.
 
 ## What follows in spec 391
 
-If the owner says yes, spec 391 is amended in a new pull request, with his words and date:
+Once questions 2, 3, 4, 6, 7 and 8 are answered, spec 391 is amended in a new pull request, with his words and date:
 
 - the bubble becomes the companion, and the pill and ring become its states (D-9 and the logo-pill
   look replaced);
 - R-46, R-51 and R-53 are rewritten;
-- slices 1a, 6b and 9 change, and slice 1a gains the Rive check;
+- the Rive spike joins slice 1a's gate, and Hyper's states replace the look work in slices 6b and 9;
 - the cell grows to the companion's size;
 - the words move into the bubble beside it.
 
@@ -205,24 +301,27 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 
 ## Questions for the owner
 
-1. **Which character, or which parts of each?** In round two: A, Hyper, the speed pill standing up
-   in glass with the violet dot over its head; B, Nova, the violet dot as a spirit wearing the pill
-   as a cap; or C, Byte, a small robot with the app icon as its head and the pill as its body.
+1. **Which character?** *Answered, 3 December 2026: "A: Hyper".*
 2. **How big?** 72, 96 or 120 pt.
 3. **Alive or still when nothing happens?** Still costs nothing. Alive blinks and waves now and then,
    at a small, steady battery cost that we would measure on your Mac first. Recommended: still to
    start, and alive as a setting once measured.
 4. **Speaking aloud later?** In 0.2 it tells you things in a bubble. Saying them out loud comes
    after, with a setting. Recommended: yes, later.
-5. **Who makes the finished character?** (a) We refine it in code: free, but it stays at the
-   level of the preview. (b) We start from a free community character in Rive and change it: days,
-   but it is someone else's design under its own licence. (c) A Rive designer makes it from our
-   brief and the character you pick: about $4,000 and up and 3 to 4 weeks for what we need, with
-   talking and the editable source (published prices, not quotes). Recommended: (c), with (b) as a stand-in while it is made. Either way the tool is
-   Rive, which costs about $9 a month for whoever edits the character.
+5. **Who makes the finished character?** *Answered, 3 December 2026: "By week refine and remix a
+   community" (the coordinator's reading: we refine Hyper and remix a community character; no
+   designer for now).*
 6. **Show your words while you talk?** A bubble beside the companion could show the words as you
    speak, which the pill does not do today. It depends on the speech provider. Recommended: not in
    0.2; keep the waves only.
+7. **Rive's paid plan when it ships?** On the free plan the file the app plays carries Rive's logo
+   (a watermark and a short splash screen). The Cadet plan, about $9 a month for one person,
+   removes it. Recommended: free while we build and measure, Cadet before the first release that
+   shows Hyper.
+8. **May the repository hold CC BY artwork?** The remixed Rive files would stay under CC BY 4.0 (free
+   to use and change, with credit), next to code that is MIT OR Apache-2.0. Like the few other
+   licences you allowed by name, this would be a named exception for these files only, credited in
+   `NOTICE.md` and Settings → About. Recommended: yes.
 
 ## Sources
 
@@ -262,5 +361,14 @@ Fetched 3 December 2026:
   [ThemeForest licence FAQ](https://themeforest.net/licenses/faq),
   [IconScout licence](https://help.iconscout.com/iconscout-digital-physical-license-policy),
   [LottieFiles licensing](https://help.lottiefiles.com/animation-licensing-basics-)
+- Remix and command line: [remixing community files](https://rive.app/blog/remixing-files-in-the-rive-community),
+  [file browser](https://rive.app/docs/editor/interface-overview/file-browser),
+  [CLI overview](https://rive.app/docs/cli/overview.md),
+  [CLI getting started](https://rive.app/docs/cli/getting-started.md),
+  [CLI commands](https://rive.app/docs/cli/reference/commands.md),
+  [CLI for agents](https://rive.app/docs/cli/agents), [RML](https://rive.app/docs/runtimes/advanced-topic/rml.md),
+  [agent or CLI](https://rive.app/docs/editor/ai/agent-vs-cli.md),
+  [CC attribution practice](https://wiki.creativecommons.org/Recommended_practices_for_attribution),
+  [Voice Input Animation](https://rive.app/marketplace/16248-30608-voice-input-animation)
 - Excluded: [spline-ios](https://github.com/splinetool/spline-ios),
   [Spine runtimes licence](https://esotericsoftware.com/spine-runtimes-license)
