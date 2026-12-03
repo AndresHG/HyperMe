@@ -59,6 +59,7 @@ args = { query = "{title}", team = "{destination}", limit = 10, fields = ["id", 
 list = "issues"
 fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
 open = ["triage", "backlog", "unstarted", "started"]
+hosts = ["linear.app"]
 
 # The account's own issues in a "to do" or "in progress" state (L-3), mirrored as tasks keyed by
 # Linear's uuid, which survives a move to another team (R-22). list_issues answers

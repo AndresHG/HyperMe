@@ -1301,7 +1301,7 @@ fn arm_command_card(
     mut view: pill::CommandView,
 ) {
     // Spec 382 R-27: a ticket's card looks for similar open issues beside itself.
-    let similar = crate::voice_commands::similar_search(app, &step);
+    let ticket = crate::voice_commands::ticket_of(&step);
     let replaced = {
         let mut shared = lock(app);
         if shared.busy {
@@ -1323,10 +1323,10 @@ fn arm_command_card(
     }
     let done = view.step == pill::CommandStep::Done;
     let serial = view.serial;
-    let base = similar.as_ref().map(|_| view.clone());
+    let base = ticket.as_ref().map(|_| view.clone());
     show_card(app, pill::Card::Command(view), false);
-    if let (Some(search), Some(base)) = (similar, base) {
-        crate::voice_commands::spawn_similar(app, serial, base, search);
+    if let (Some(plan), Some(base)) = (ticket, base) {
+        crate::voice_commands::spawn_similar(app, serial, base, plan);
     }
     if done {
         // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has

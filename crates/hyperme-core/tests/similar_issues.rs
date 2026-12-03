@@ -224,3 +224,35 @@ fn shown_titles_are_plain_and_destinations_cannot_widen() {
     };
     assert!(similar::search(&plan, &registry(&wide), true).is_none());
 }
+
+/// Review of PR 437: a link is offered only on the tracker's own host (`linear.app`,
+/// `github.com`), never with a user part; long titles are capped, and the GitHub query keeps
+/// whole words up to 200 characters.
+#[test]
+fn links_stay_on_the_trackers_host_and_text_is_capped() {
+    let config = config(true, LINEAR);
+    let search = search(&config, "Crash").unwrap();
+    let with_url = |url: &str| {
+        let answer = text_answer(json!({"issues": [
+            {"id": "MOB-7", "title": "X", "url": url, "statusType": "started"},
+        ]}));
+        search.issues(&answer)[0].url.clone()
+    };
+    assert!(with_url("https://linear.app/example/issue/MOB-7/x").is_some());
+    assert!(with_url("https://evil.example/linear.app/MOB-7").is_none());
+    assert!(with_url("https://linear.app@evil.example/x").is_none());
+    assert!(with_url("https://linear.app.evil.example/x").is_none());
+    assert!(with_url("http://linear.app/x").is_none());
+
+    let long = "word ".repeat(100);
+    let answer = text_answer(json!({"issues": [issue("MOB-8", &long, "started")]}));
+    let title = &search.issues(&answer)[0].title;
+    assert!(
+        title.chars().count() <= 120 && title.ends_with('…'),
+        "{title}"
+    );
+
+    let words = similar::title_words(&"overflow ".repeat(60));
+    assert!(words.chars().count() <= 200, "{}", words.len());
+    assert!(words.split(' ').all(|w| w == "overflow"));
+}

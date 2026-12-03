@@ -548,3 +548,38 @@ impl Syncer for McpSyncer {
         feeds
     }
 }
+
+#[cfg(test)]
+mod shared_auth_tests {
+    use super::*;
+    use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+
+    /// Review of PR 437: an account's shared sign-in is reused until it is forgotten (a sign-in
+    /// or a disconnect) or its registered client changes; then a new one is built, which holds
+    /// no token of the old one.
+    #[test]
+    fn a_shared_sign_in_is_rebuilt_after_a_new_sign_in() {
+        let registry = hyperme_core::registry::Registry::load(None, &[]).unwrap();
+        let github = registry.get("github").unwrap();
+        let store = Arc::new(MemorySecretStore::default());
+        let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> = store.clone();
+        let account = "github:shared-auth-test";
+        store.set(&format!("{account}#client"), "client-1").unwrap();
+        let first = shared_auth(github, keychain.clone(), account).unwrap();
+        let again = shared_auth(github, keychain.clone(), account).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+
+        forget_auth(account);
+        let signed_in = shared_auth(github, keychain.clone(), account).unwrap();
+        assert!(!Arc::ptr_eq(&first, &signed_in));
+        assert!(
+            signed_in.cached().is_none(),
+            "nothing of the old token is kept"
+        );
+
+        store.set(&format!("{account}#client"), "client-2").unwrap();
+        let registered = shared_auth(github, keychain, account).unwrap();
+        assert!(!Arc::ptr_eq(&signed_in, &registered));
+        forget_auth(account);
+    }
+}

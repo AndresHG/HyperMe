@@ -122,7 +122,7 @@
   .text { max-height: 120px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-pill-label); }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .line.strong.attention { color: var(--color-orange); }
-  .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--color-pill-label); cursor: pointer; }
+  .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--color-pill-label); cursor: pointer; }
   .line.similar:disabled { cursor: default; }
   .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
   .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

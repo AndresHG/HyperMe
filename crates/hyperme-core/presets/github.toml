@@ -61,6 +61,7 @@ args = { query = "{title_words} repo:{destination} is:issue is:open", perPage = 
 list = "items"
 fields = { identifier = "number", title = "title", url = "html_url", state = "state" }
 open = ["open"]
+hosts = ["github.com"]
 
 # Spec 92 slice 11: the open issues assigned to the account, mirrored as tasks (D-6); an issue
 # no longer in a complete answer closed at GitHub, and its task is done (R-12). search_issues

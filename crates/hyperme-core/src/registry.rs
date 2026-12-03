@@ -468,6 +468,10 @@ pub struct Similar {
     pub fields: SimilarFields,
     /// The states an open issue may have; others (completed, canceled, closed) are left out.
     pub open: Vec<String>,
+    /// The hosts an issue's link may be on (`github.com`, `linear.app`): a link anywhere else
+    /// is not offered on the card. None listed, no links.
+    #[serde(default)]
+    pub hosts: Vec<String>,
 }
 
 /// Paths of a similar issue's fields. Not `key`: the preset check refuses it as a likely

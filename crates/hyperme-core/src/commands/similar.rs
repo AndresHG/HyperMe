@@ -43,6 +43,13 @@ pub struct SimilarIssue {
     pub url: Option<String>,
 }
 
+/// The longest query the title's words make: GitHub's search allows 256 characters, and the
+/// preset adds the repository and `is:issue is:open`.
+const MAX_WORDS_LEN: usize = 200;
+
+/// The longest title shown for a similar issue.
+const MAX_TITLE: usize = 120;
+
 /// GitHub's search operators, removed from a title (R-30).
 const OPERATORS: [&str; 3] = ["OR", "AND", "NOT"];
 
@@ -61,8 +68,17 @@ pub fn title_words(title: &str) -> String {
                 .to_owned()
         })
         .filter(|word| !word.is_empty() && !OPERATORS.contains(&word.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .fold(String::new(), |mut kept, word| {
+            // Whole words only, up to MAX_WORDS_LEN characters.
+            let more = usize::from(!kept.is_empty()) + word.chars().count();
+            if kept.chars().count() + more <= MAX_WORDS_LEN {
+                if !kept.is_empty() {
+                    kept.push(' ');
+                }
+                kept.push_str(&word);
+            }
+            kept
+        })
 }
 
 /// `template` with each placeholder replaced in one pass, so text put in (a title holding
@@ -157,6 +173,19 @@ pub fn search(plan: &TicketPlan, registry: &Registry, v0_3: bool) -> Option<Simi
     })
 }
 
+/// `url` is `https://` on one of `hosts`, with no user part (`https://github.com@evil.example`).
+fn on_hosts(url: &str, hosts: &[String]) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or_default();
+    hosts.iter().any(|h| h.eq_ignore_ascii_case(host))
+}
+
 /// The value at a dotted `path` in `item`.
 fn at<'v>(item: &'v Value, path: &str) -> Option<&'v Value> {
     if path.is_empty() {
@@ -171,7 +200,14 @@ fn text(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(s) => {
             let shown: String = s.chars().filter(|c| !is_hidden(*c)).collect();
-            Some(shown.trim().to_owned()).filter(|t| !t.is_empty())
+            let shown = shown.trim();
+            let capped = if shown.chars().count() > MAX_TITLE {
+                let cut: String = shown.chars().take(MAX_TITLE - 1).collect();
+                format!("{}…", cut.trim_end())
+            } else {
+                shown.to_owned()
+            };
+            Some(capped).filter(|t| !t.is_empty())
         }
         Value::Number(n) => Some(format!("#{n}")),
         _ => None,
@@ -222,7 +258,7 @@ impl SimilarSearch {
                         .as_deref()
                         .and_then(|path| at(item, path))
                         .and_then(Value::as_str)
-                        .filter(|u| u.starts_with("https://"))
+                        .filter(|u| on_hosts(u, &self.similar.hosts))
                         .map(str::to_owned),
                 })
             })

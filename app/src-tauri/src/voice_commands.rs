@@ -1079,19 +1079,21 @@ fn pull_after_ticket(app: &AppHandle, plan: &TicketPlan) {
     let Ok(registry) = crate::tasks::connector_registry(app) else {
         return;
     };
-    let on_0_3 = registry
-        .get(&plan.connector)
-        .is_some_and(|c| c.preview == hyperme_core::registry::Preview::V0_3);
-    if !on_0_3 {
-        return;
-    }
-    if let Some(job) =
-        hyperme_core::sync::job_after_ticket(&registry, &plan.connector, &plan.server)
+    if let Some(job) = job_after(&registry, plan)
         && let Err(why) = crate::tasks::run_job(app, &job)
     {
         // The message only: it never holds the ticket's words.
         tracing::warn!("after a ticket: {why}");
     }
+}
+
+/// The mirror job a confirmed ticket asks to run once: only on a 0.3 tracker (Linear), whose
+/// connector the registry shows only with the switch on; none after a GitHub ticket.
+fn job_after(registry: &hyperme_core::registry::Registry, plan: &TicketPlan) -> Option<String> {
+    registry
+        .get(&plan.connector)
+        .filter(|c| c.preview == hyperme_core::registry::Preview::V0_3)?;
+    hyperme_core::sync::job_after_ticket(registry, &plan.connector, &plan.server)
 }
 
 // --- Similar open issues on a ticket's card (spec 382, L-4) -------------------------------
@@ -1101,24 +1103,37 @@ fn pull_after_ticket(app: &AppHandle, plan: &TicketPlan) {
 static SIMILAR_LINKS: std::sync::Mutex<Option<(u64, Vec<Option<String>>)>> =
     std::sync::Mutex::new(None);
 
+/// The ticket a step's card shows, for its similar-issues search.
+pub fn ticket_of(step: &Step) -> Option<TicketPlan> {
+    match step {
+        Step::Ticket { plan, .. } => Some(plan.clone()),
+        _ => None,
+    }
+}
+
 /// The similar-issues search for a ticket's card, if one is made (R-27, R-32, R-33): the 0.3
 /// switch on, the search tool read for the account, a word left in the title.
-pub fn similar_search(app: &AppHandle, step: &Step) -> Option<SimilarSearch> {
-    let Step::Ticket { plan, .. } = step else {
-        return None;
-    };
+fn similar_search(app: &AppHandle, plan: &TicketPlan) -> Option<SimilarSearch> {
     let config = crate::runtime::config(app).ok()?;
     let registry = crate::tasks::connector_registry(app).ok()?;
     similar::search(plan, &registry, hyperme_core::preview::v0_3(&config))
 }
 
-/// Runs `search` beside the card `serial` shows (R-29, R-31): never holding it, cut off
+/// Looks for open issues like `plan`'s beside the card `serial` shows (R-29, R-31): never holding it, cut off
 /// [`similar::CUT_OFF`] after it opened, dropped as soon as the card no longer holds its step
 /// (↵, Esc, another card, an edit that shows a new card and a new search), never retried. Its
 /// list, or the quiet line, reaches only that card, while it is still on screen.
-pub fn spawn_similar(app: &AppHandle, serial: u64, view: CommandView, search: SimilarSearch) {
+pub fn spawn_similar(app: &AppHandle, serial: u64, view: CommandView, plan: TicketPlan) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        // Built here, off the card's path (reading the config and the presets).
+        let search = {
+            let app = app.clone();
+            tokio::task::spawn_blocking(move || similar_search(&app, &plan)).await
+        };
+        let Ok(Some(search)) = search else {
+            return;
+        };
         let gone = {
             let app = app.clone();
             async move {
@@ -1225,9 +1240,10 @@ pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), 
         .and_then(|(_, links)| links.get(index as usize).cloned().flatten())
         .filter(|url| url.starts_with("https://"))
         .ok_or("that issue has no link")?;
+    // Not waited for: the browser opens on its own (review of PR 437).
     std::process::Command::new("open")
         .arg(url)
-        .status()
+        .spawn()
         .map(drop)
         .map_err(|e| e.to_string())
 }
@@ -1537,6 +1553,41 @@ mod tests {
             created: Default::default(),
             check_in: "the repository".to_owned(),
         }
+    }
+
+    /// Spec 382 AC-15, R-21: a Linear ticket asks its mirror job to run once; a GitHub ticket
+    /// asks for nothing, as in 0.2.
+    #[test]
+    fn only_a_linear_ticket_asks_for_a_pull() {
+        let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml")
+            .replace("v0_2 = false", "v0_2 = true")
+            .replace("v0_3 = false", "v0_3 = true");
+        let text = format!(
+            "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+             default_repo = \"octo-org/rocket\"\n\n[[connectors.accounts]]\nconnector = \"linear\"\n\
+             label = \"test\"\nfeatures = [\"linear\", \"linear.write\"]\n\
+             default_destination = \"MOB\"\ndestinations = [{{ id = \"MOB\", name = \"Mobile\" }}]\n"
+        );
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        let registry = hyperme_core::preview::gate_pulls(
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let plan = |tracker: &str| {
+            ticket::plan(
+                &serde_json::json!({"title": "X", "tracker": tracker}),
+                &registry,
+                &config.connectors,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            job_after(&registry, &plan("Linear")).as_deref(),
+            Some("sync:linear-linear")
+        );
+        assert_eq!(job_after(&registry, &plan("GitHub")), None);
     }
 
     fn issue(identifier: &str, url: Option<&str>) -> SimilarIssue {
