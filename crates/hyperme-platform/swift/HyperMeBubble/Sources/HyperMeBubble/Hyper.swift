@@ -1,0 +1,424 @@
+// Hyper, the HyperMe companion, as Core Animation layers (spec 391; the look agreed by the owner on
+// 3 December 2026 in docs/ux/hyper.html, the route in docs/research/2026-12-03-companion-avatar.md).
+// This is the spike: the body, face, dot, scarf, hands and waves, and three modes to measure:
+// still (nothing attached, nothing drawn), alive (repeating animations that Core Animation runs on
+// its own, so this process does no work per frame) and listening (the morph into the recording
+// pill, with the waves following a voice level set up to 30 times a second).
+//
+// Every part is laid out in the preview's 120-unit space, y down, and scaled to the layer's size.
+import AppKit
+import QuartzCore
+
+enum HyperMode: Equatable, Sendable {
+    case still
+    case alive
+    case listening
+}
+
+private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(
+        srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+        blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+}
+
+/// Standing up and lying down, as in the preview's `G` table.
+private enum Pose {
+    static let body = (stand: CGRect(x: 32, y: 28, width: 56, height: 74), lie: CGRect(x: 8, y: 40, width: 104, height: 40))
+    static let dot = (stand: CGPoint(x: 60, y: 13), lie: CGPoint(x: 27, y: 60))
+    static let dotScale = (stand: CGFloat(1), lie: CGFloat(1.25))
+    static let gloss = (stand: CGRect(x: 38, y: 33, width: 22, height: 10), lie: CGRect(x: 26, y: 42.3, width: 52, height: 6.4))
+    static let ground = (stand: CGRect(x: 30, y: 104.5, width: 60, height: 9), lie: CGRect(x: 10, y: 84, width: 100, height: 8))
+    /// The waves' span inside the pill, right of the dot.
+    static let waveSpan: ClosedRange<CGFloat> = 42...102
+}
+
+@MainActor
+final class HyperLayer: CALayer {
+    private(set) var mode = HyperMode.still
+    let pose = CALayer()
+    let ground = CAGradientLayer()
+    let trails = CALayer()
+    let hands = CALayer()
+    let body = CAGradientLayer()
+    let gloss = CAGradientLayer()
+    let face = CALayer()
+    let eyes = CALayer()
+    let dotGroup = CALayer()
+    let waves = CALayer()
+    private(set) var waveLayers: [CAShapeLayer] = []
+    private var trailLayers: [CALayer] = []
+    private var handLayers: [CALayer] = []
+    private var levelTimer: Timer?
+    private var level: CGFloat = 0
+    private var phase: CGFloat = 0
+    private var fakeClock: Double = 0
+
+    var levelTimerRunning: Bool { levelTimer != nil }
+
+    init(size: CGFloat) {
+        super.init()
+        isGeometryFlipped = true
+        sublayerTransform = CATransform3DMakeScale(size / 120, size / 120, 1)
+        build()
+        place(lie: false)
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: Parts
+
+    private func build() {
+        contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        pose.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
+        addSublayer(pose)
+
+        ground.type = .radial
+        ground.colors = [rgb(0x000000, 0.38), rgb(0x000000, 0)]
+        ground.startPoint = CGPoint(x: 0.5, y: 0.5)
+        ground.endPoint = CGPoint(x: 1, y: 1)
+        pose.addSublayer(ground)
+
+        // The scarf: the logo's two trails.
+        for (frame, alpha) in [
+            (CGRect(x: 7, y: 52, width: 23, height: 9), 0.5), (CGRect(x: 15, y: 66, width: 16, height: 9), 0.3),
+        ] {
+            let trail = CALayer()
+            trail.frame = frame
+            trail.cornerRadius = 4.5
+            trail.backgroundColor = rgb(0xffffff, alpha)
+            trails.addSublayer(trail)
+            trailLayers.append(trail)
+        }
+        trails.frame = pose.bounds
+        pose.addSublayer(trails)
+
+        for x in [CGFloat(19), 101] {
+            let hand = glass()
+            hand.frame = CGRect(x: x - 7, y: 73, width: 14, height: 14)
+            hand.cornerRadius = 7
+            hands.addSublayer(hand)
+            handLayers.append(hand)
+        }
+        hands.frame = pose.bounds
+        pose.addSublayer(hands)
+
+        // The frosted-glass body: a gradient, a rim and a soft violet shadow.
+        body.colors = [rgb(0xffffff), rgb(0xf1eeff), rgb(0xcfc4ff)]
+        body.locations = [0, 0.5, 1]
+        body.borderColor = rgb(0xffffff, 0.75)
+        body.borderWidth = 1
+        body.shadowColor = rgb(0x1a0f4d)
+        body.shadowOpacity = 0.38
+        body.shadowRadius = 3
+        body.shadowOffset = CGSize(width: 0, height: 3)
+        pose.addSublayer(body)
+
+        gloss.type = .radial
+        gloss.colors = [rgb(0xffffff, 0.9), rgb(0xffffff, 0)]
+        gloss.startPoint = CGPoint(x: 0.5, y: 0.5)
+        gloss.endPoint = CGPoint(x: 1, y: 1)
+        pose.addSublayer(gloss)
+
+        buildFace()
+        pose.addSublayer(face)
+
+        for (color, width) in [(rgb(0xc9bbff, 0.9), 2.2), (rgb(0xa58fff, 0.9), 2.2), (rgb(0x7c5cff), 2.6)] {
+            let wave = CAShapeLayer()
+            wave.fillColor = nil
+            wave.strokeColor = color
+            wave.lineWidth = width
+            wave.lineCap = .round
+            waves.addSublayer(wave)
+            waveLayers.append(wave)
+        }
+        waves.frame = pose.bounds
+        waves.opacity = 0
+        pose.addSublayer(waves)
+
+        // The violet dot and its glow, centred on the group's position.
+        dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
+        let glow = CAGradientLayer()
+        glow.type = .radial
+        glow.colors = [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.frame = CGRect(x: -11, y: -11, width: 22, height: 22)
+        dotGroup.addSublayer(glow)
+        let dot = CAGradientLayer()
+        dot.type = .radial
+        dot.colors = [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)]
+        dot.locations = [0, 0.22, 0.68, 1]
+        dot.startPoint = CGPoint(x: 0.35, y: 0.3)
+        dot.endPoint = CGPoint(x: 1.1, y: 1.05)
+        dot.frame = CGRect(x: -6, y: -6, width: 12, height: 12)
+        dot.cornerRadius = 6
+        dot.masksToBounds = true
+        dotGroup.addSublayer(dot)
+        pose.addSublayer(dotGroup)
+    }
+
+    private func glass() -> CAGradientLayer {
+        let layer = CAGradientLayer()
+        layer.colors = [rgb(0xffffff), rgb(0xf1eeff), rgb(0xcfc4ff)]
+        layer.borderColor = rgb(0xffffff, 0.75)
+        layer.borderWidth = 1
+        layer.shadowColor = rgb(0x1a0f4d)
+        layer.shadowOpacity = 0.3
+        layer.shadowRadius = 2
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+        return layer
+    }
+
+    /// The dark visor, two violet eyes with catchlights, cheeks and a smile.
+    private func buildFace() {
+        face.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
+        let visor = CAGradientLayer()
+        visor.colors = [rgb(0x2c2c36), rgb(0x08080b)]
+        visor.frame = CGRect(x: 38, y: 44, width: 44, height: 30)
+        visor.cornerRadius = 15
+        face.addSublayer(visor)
+        let visorGloss = CAGradientLayer()
+        visorGloss.colors = [rgb(0xffffff, 0.2), rgb(0xffffff, 0)]
+        visorGloss.frame = CGRect(x: 38, y: 44, width: 44, height: 15)
+        visorGloss.cornerRadius = 7.5
+        visorGloss.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        face.addSublayer(visorGloss)
+
+        // The eyes share a layer centred on their middle line, so one scale blinks both.
+        eyes.frame = CGRect(x: 44, y: 52.5, width: 32, height: 11)
+        for x in [CGFloat(3.5), 21.5] {
+            let eye = CAGradientLayer()
+            eye.colors = [rgb(0xece6ff), rgb(0xad96ff), rgb(0x7c5cff)]
+            eye.locations = [0, 0.5, 1]
+            eye.frame = CGRect(x: x, y: 0, width: 7, height: 11)
+            eye.cornerRadius = 3.5
+            let catchlight = CALayer()
+            catchlight.backgroundColor = rgb(0xffffff, 0.95)
+            catchlight.frame = CGRect(x: 0.75, y: 1.65, width: 2.9, height: 2.9)
+            catchlight.cornerRadius = 1.45
+            eye.addSublayer(catchlight)
+            eyes.addSublayer(eye)
+        }
+        face.addSublayer(eyes)
+
+        for x in [CGFloat(39.5), 80.5] {
+            let cheek = CALayer()
+            cheek.backgroundColor = rgb(0xc9bbff, 0.5)
+            cheek.frame = CGRect(x: x - 3.3, y: 77.7, width: 6.6, height: 6.6)
+            cheek.cornerRadius = 3.3
+            face.addSublayer(cheek)
+        }
+
+        let smile = CAShapeLayer()
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 55, y: 66.5))
+        path.addQuadCurve(to: CGPoint(x: 65, y: 66.5), control: CGPoint(x: 60, y: 71))
+        smile.path = path
+        smile.fillColor = nil
+        smile.strokeColor = rgb(0xc9bbff)
+        smile.lineWidth = 2.2
+        smile.lineCap = .round
+        face.addSublayer(smile)
+    }
+
+    // MARK: Modes
+
+    /// Moves every part to standing or lying. Inside an animated transaction the change blends.
+    private func place(lie: Bool) {
+        let frame = lie ? Pose.body.lie : Pose.body.stand
+        body.frame = frame
+        body.cornerRadius = lie ? 20 : 28
+        body.shadowPath = CGPath(
+            roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: body.cornerRadius,
+            cornerHeight: body.cornerRadius, transform: nil)
+        gloss.frame = lie ? Pose.gloss.lie : Pose.gloss.stand
+        ground.frame = lie ? Pose.ground.lie : Pose.ground.stand
+        dotGroup.position = lie ? Pose.dot.lie : Pose.dot.stand
+        let scale = lie ? Pose.dotScale.lie : Pose.dotScale.stand
+        dotGroup.transform = CATransform3DMakeScale(scale, scale, 1)
+        face.opacity = lie ? 0 : 1
+        trails.opacity = lie ? 0 : 1
+        hands.opacity = lie ? 0 : 1
+        waves.opacity = lie ? 1 : 0
+    }
+
+    /// Switches mode. Recording never waits on this: Rust tells the bubble after it has started.
+    func setMode(_ next: HyperMode, animated: Bool = true) {
+        let wasLying = mode == .listening
+        mode = next
+        stopAlive()
+        stopLevel()
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.35)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.3, 1.2, 0.5, 1))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        place(lie: next == .listening)
+        if animated, wasLying != (next == .listening) {
+            // The shadow's path does not blend on its own.
+            let shadow = CABasicAnimation(keyPath: "shadowPath")
+            shadow.fromValue = body.presentation()?.shadowPath
+            body.add(shadow, forKey: "shadowPath")
+        }
+        if next == .listening { setLevel(level) }
+        CATransaction.commit()
+        if next == .alive { startAlive() }
+    }
+
+    /// Alive when waiting: a breath, a blink, the dot floating a beat behind, the scarf swaying,
+    /// the hands floating. All repeat forever inside Core Animation; nothing here runs per frame.
+    private func startAlive() {
+        func loop(_ keyPath: String, _ values: [CGFloat], _ duration: Double, offset: Double = 0)
+            -> CAKeyframeAnimation
+        {
+            let a = CAKeyframeAnimation(keyPath: keyPath)
+            a.values = values
+            a.duration = duration
+            a.repeatCount = .infinity
+            a.calculationMode = .cubic
+            a.timeOffset = offset
+            a.isRemovedOnCompletion = false
+            return a
+        }
+        pose.add(loop("transform.translation.y", [0, -1.1, 0], 3.6), forKey: "breath")
+        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        blink.values = [1, 1, 0.08, 1]
+        blink.keyTimes = [0, 0.93, 0.96, 1]
+        blink.duration = 5.2
+        blink.repeatCount = .infinity
+        blink.isRemovedOnCompletion = false
+        eyes.add(blink, forKey: "blink")
+        dotGroup.add(loop("transform.translation.y", [0, -2.4, 0], 3.6, offset: 0.5), forKey: "float")
+        trails.add(loop("transform.translation.x", [0, -1.5, 0], 3.6, offset: 0.9), forKey: "sway")
+        hands.add(loop("transform.translation.y", [0, 1.6, 0], 3.6, offset: 0.7), forKey: "hands")
+    }
+
+    private func stopAlive() {
+        [pose, eyes, dotGroup, trails, hands].forEach { $0.removeAllAnimations() }
+    }
+
+    // MARK: Voice level
+
+    /// The voice level, 0 to 1 (Rust sends it at most 30 times a second while recording). Each call
+    /// redraws the three waves once, without implicit animation; nothing runs between calls.
+    func setLevel(_ value: CGFloat) {
+        level = min(max(value, 0), 1)
+        guard mode == .listening else { return }
+        phase += 0.42
+        let amplitude = 2 + level * 13
+        let specs: [(freq: CGFloat, speed: CGFloat, amp: CGFloat)] = [(1.6, 1.3, 0.55), (2.3, -1.9, 0.75), (1.9, 2.6, 1)]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, wave) in waveLayers.enumerated() {
+            let spec = specs[i]
+            let path = CGMutablePath()
+            let steps = 44
+            for k in 0...steps {
+                let u = CGFloat(k) / CGFloat(steps)
+                let x = Pose.waveSpan.lowerBound + (Pose.waveSpan.upperBound - Pose.waveSpan.lowerBound) * u
+                let envelope = pow(sin(.pi * u), 1.6)
+                let y = 60 + amplitude * spec.amp * envelope * sin(2 * .pi * spec.freq * u + phase * spec.speed + CGFloat(i))
+                k == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
+            }
+            wave.path = path
+        }
+        CATransaction.commit()
+    }
+
+    /// Spike only: stands in for Rust's level calls at 30 a second with a made-up voice.
+    func startFakeLevel() {
+        stopLevel()
+        let timer = Timer(
+            timeInterval: 1.0 / 30, target: self, selector: #selector(fakeLevelTick), userInfo: nil,
+            repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        levelTimer = timer
+    }
+
+    @objc private func fakeLevelTick() {
+        fakeClock += 1.0 / 30
+        let t = fakeClock
+        let phrase: Double = (sin(t * 0.9) + 1) / 2 > 0.18 ? 1 : 0.15
+        let syllable = pow(abs(sin(t * 5.3) * sin(t * 2.1 + 1.3)), 0.7)
+        setLevel(CGFloat((0.2 + 0.8 * syllable) * phrase))
+    }
+
+    private func stopLevel() {
+        levelTimer?.invalidate()
+        levelTimer = nil
+    }
+
+    func allSublayers() -> [CALayer] {
+        var out: [CALayer] = []
+        func walk(_ layer: CALayer) {
+            out.append(layer)
+            layer.sublayers?.forEach(walk)
+        }
+        walk(self)
+        return out
+    }
+}
+
+/// The panel's side: the 60 pt cell, or Hyper's 120 pt during the spike.
+let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
+
+/// The spike's timeline (developer use, `HYPERME_HYPER_SPIKE=<log file>`): from the bubble's
+/// creation, 90 s each of today's placeholder, Hyper still, Hyper alive and Hyper listening with a
+/// level 30 times a second, so one test copy measures all four (`scripts/hyper-spike.sh`). Each
+/// phase's start goes to the log as "<phase> <seconds since boot>".
+@MainActor
+final class HyperSpike {
+    static let phaseSeconds = 90.0
+    nonisolated static var logPath: String? {
+        ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE"].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private let host: NSView
+    private let hyper = HyperLayer(size: 120)
+    private let log: FileHandle?
+    /// Keeps App Nap from deferring the phase timers: in the first run the "still" phase started
+    /// 70 s late (3 December 2026), so its window measured the placeholder instead.
+    private let activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
+
+    init(host: NSView, log path: String) {
+        self.host = host
+        FileManager.default.createFile(atPath: path, contents: nil)
+        log = FileHandle(forWritingAtPath: path)
+        hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
+        hyper.isHidden = true
+        host.layer?.addSublayer(hyper)
+        mark("dot")
+        let phases: [(String, () -> Void)] = [
+            ("still", { [hyper] in hyper.isHidden = false; hyper.setMode(.still, animated: false) }),
+            ("alive", { [hyper] in hyper.setMode(.alive) }),
+            ("listening", { [hyper] in hyper.setMode(.listening); hyper.startFakeLevel() }),
+            ("end", { [hyper] in hyper.setMode(.still) }),
+        ]
+        for (i, (name, run)) in phases.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.phaseSeconds * Double(i + 1)) {
+                [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.hideDot(true)
+                    run()
+                    self.mark(name)
+                }
+            }
+        }
+    }
+
+    private func hideDot(_ hidden: Bool) {
+        host.layer?.sublayers?.first { $0 !== hyper }?.isHidden = hidden
+    }
+
+    private func mark(_ phase: String) {
+        let line = "\(phase) \(ProcessInfo.processInfo.systemUptime)\n"
+        log?.write(Data(line.utf8))
+    }
+}

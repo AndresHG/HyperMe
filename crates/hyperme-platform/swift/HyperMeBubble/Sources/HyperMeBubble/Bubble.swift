@@ -90,11 +90,13 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
+    /// The Hyper spike's driver, only with `HYPERME_HYPER_SPIKE` (developer use).
+    private var spike: HyperSpike?
 
     public init(emit: @escaping (BubbleEvent) -> Void) {
         self.emit = emit
         panel = BubblePanel(
-            contentRect: NSRect(x: 0, y: 0, width: cell, height: cell),
+            contentRect: NSRect(x: 0, y: 0, width: panelSide, height: panelSide),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true)
@@ -113,10 +115,11 @@ public final class BubbleController {
         panel.isMovable = true
         panel.isMovableByWindowBackground = false
         panel.animationBehavior = .none
-        view = BubbleView(frame: NSRect(x: 0, y: 0, width: cell, height: cell))
+        view = BubbleView(frame: NSRect(x: 0, y: 0, width: panelSide, height: panelSide))
         panel.contentView = view
         view.controller = self
         view.draw(state)
+        if let log = HyperSpike.logPath { spike = HyperSpike(host: view, log: log) }
         screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil,
             queue: .main
