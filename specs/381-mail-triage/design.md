@@ -69,9 +69,10 @@ shows "Updating…" while a pull runs. With the switch off the 0.2 view model is
 ## Reply
 
 The preset's pull already has `link = "https://mail.google.com/mail/#all/{id}"`. Reply opens it
-with the account chosen: `https://mail.google.com/mail/?authuser=<address>#all/<id>`. Slice 1
+with the account chosen: `https://mail.google.com/mail/?authuser=<address>#all/<id>`. Slice 3
 checks on the owner's two accounts that `authuser` picks the right one; if not, the `/u/<n>/`
-form is used. Opening a link creates nothing outside the app, so it needs no preview.
+form is used. `get_thread` also returns a `viewUrl`, given only as a string; if one value names
+the account, Reply may use it instead (moved from slice 1 by the owner, 3 December 2026). Opening a link creates nothing outside the app, so it needs no preview.
 
 ## Reading a thread
 
@@ -139,7 +140,12 @@ Set by the app from the `get_thread` answer (R-17):
 `create_draft`'s argument names were read from a Gmail MCP server's `tools/list` on
 1 December 2026 (`to`, `cc`, `subject`, `body`, `replyToMessageId`, `includeSignature`). That
 server may not be Google's `/mcp/v1`: slice 1 checks them on Google's server before slice 4
-codes against them, as `CLAUDE.md` asks. The same listing has a `reply` tool that sends; the
+codes against them, as `CLAUDE.md` asks. Slice 1 read them on `gmailmcp.googleapis.com/mcp/v1`
+on 3 December 2026: `attachments`, `bcc`, `body`, `cc`, `htmlBody`, `includeSignature`,
+`replyToMessageId`, `subject`, `to`, none required; the six above are there with these names.
+`get_thread`'s message has no Reply-To field (`sender`, `toRecipients`, `ccRecipients`,
+`bccRecipients`, `originalMessageId` and others), so the Reply-To row never applies with this
+server. Both `get_thread` and `create_draft` return a `viewUrl`. The same listing has a `reply` tool that sends; the
 Google preset already forbids it (`forbidden_tools`).
 
 ## The card
