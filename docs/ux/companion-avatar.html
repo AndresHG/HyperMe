@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperMe: the companion, three directions (spec 391)</title>
+<style>
+  /* Colours from app/web/src/lib/ui/tokens.css and docs/brand (logo: white pill, violet dot #8F74FF, dark tile #26262B to #111113). */
+  :root {
+    --accent: #7c5cff; --accent-strong: #6a48f5; --violet: #8f74ff; --violet-light: #c9bbff; --violet-deep: #3b1fb8;
+    --pill-bg: #111113; --pill-raised: #1b1b1f; --pill-border: #3a3a40; --red: #ff4d4f; --green: #22c55e;
+    --label: #1d1d1f; --label-2: #6e6e73; --bg: #f5f5f7;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--label); background: var(--bg);
+  }
+  body { margin: 0; padding: 24px 32px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 32px 0 8px; }
+  p.lede { color: var(--label-2); margin: 0 0 12px; max-width: 960px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin: 12px 0 16px; }
+  .seg { display: inline-flex; background: #e3e3e8; border-radius: 8px; padding: 2px; flex-wrap: wrap; }
+  .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .ctl-label { color: var(--label-2); margin-right: 6px; }
+
+  .desk { position: relative; border-radius: 12px; overflow: hidden; }
+  .desk.dark, .cell.dark { background: linear-gradient(160deg, #2b2d3a 0%, #17181f 60%, #101016 100%); color: #e8e8ee; }
+  .desk.light, .cell.light { background: linear-gradient(160deg, #eef0f6 0%, #dfe3ec 60%, #d3d8e3 100%); color: var(--label); }
+  .note { position: absolute; left: 14px; top: 10px; font-size: 12px; opacity: .7; pointer-events: none; }
+
+  .stage { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; }
+  .stage .big { height: 380px; }
+  .zone { height: 182px; touch-action: none; }
+  .zone .av, .big .av { position: absolute; }
+  .zone .av { cursor: grab; }
+  .zone .av.dragging { cursor: grabbing; }
+
+  .matrix { display: grid; grid-template-columns: 110px repeat(7, 1fr); border-radius: 12px; overflow: hidden; }
+  .matrix .hd { font-size: 12px; color: var(--label-2); padding: 8px; background: #ebebf0; }
+  .matrix .rowname { padding: 10px; font-weight: 600; background: #ebebf0; display: flex; flex-direction: column; justify-content: center; }
+  .matrix .rowname small { font-weight: 400; color: var(--label-2); }
+  .matrix .cell { display: flex; align-items: center; justify-content: center; position: relative; padding: 18px 0; }
+  .matrix .cell .av { position: relative; }
+
+  /* ---------- The avatar ---------- */
+  .av { --s: 96px; --lvl: 0; width: var(--s); height: var(--s); flex: none; transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+  .av svg { width: 100%; height: 100%; overflow: visible; display: block; }
+  .av svg * { transition: opacity .25s ease, fill .3s ease, transform .3s cubic-bezier(.3,1.3,.5,1); transform-box: fill-box; transform-origin: center; }
+  .av .shadow { filter: drop-shadow(0 4px 8px rgba(0,0,0,.35)); }
+  /* Faces: one set shown per state. */
+  .av .e-happy, .av .e-x, .av .e-up, .av .m-open, .av .m-flat, .av .m-wow, .av .bars, .av .think, .av .spark { opacity: 0; }
+  .av.happy .e-norm, .av.error .e-norm, .av.thinking .e-norm { opacity: 0; }
+  .av.happy .e-happy, .av.error .e-x, .av.thinking .e-up { opacity: 1; }
+  .av.telling .m-smile, .av.error .m-smile, .av.new .m-smile, .av.thinking .m-smile { opacity: 0; }
+  .av.telling .m-open { opacity: 1; animation: talk .32s ease-in-out infinite alternate; }
+  .av.error .m-flat, .av.thinking .m-flat { opacity: 1; }
+  .av.new .m-wow { opacity: 1; }
+  .av.thinking .think { opacity: 1; }
+  .av.thinking .think circle { animation: think 1.1s ease-in-out infinite; }
+  .av.thinking .think circle:nth-child(2) { animation-delay: .18s; }
+  .av.thinking .think circle:nth-child(3) { animation-delay: .36s; }
+  .av.happy .spark { opacity: 1; animation: spark .9s ease-out 2; }
+  .av.new { animation: hop .5s cubic-bezier(.3,1.6,.5,1) 1; }
+  .av.hover .hand-l, .idle-on .av.idle.hover .hand-l { animation: wave .5s ease-in-out 2; }
+  .av.hover .e-norm { transform: scaleY(.8); }
+  .idle-on .av.idle .blink { animation: blink 4.6s ease-in-out infinite; }
+  .idle-on .av.idle .hand-l { animation: wave-soft 9s ease-in-out infinite; }
+  .idle-on .av.idle .bob { animation: bob 3.2s ease-in-out infinite; }
+  .av.listening .face, .av.listening .hands, .av.listening .ant { opacity: 0; }
+  .av.listening .bars { opacity: 1; }
+  @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+  @keyframes wave { 50% { transform: rotate(-28deg) translateY(-3px); } }
+  @keyframes wave-soft { 0%, 86%, 100% { transform: none; } 90%, 96% { transform: rotate(-22deg) translateY(-2px); } 93% { transform: rotate(4deg); } }
+  @keyframes bob { 50% { transform: translateY(-2px); } }
+  @keyframes talk { from { transform: scaleY(.35); } to { transform: scaleY(1.1); } }
+  @keyframes think { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+  @keyframes spark { from { opacity: 1; transform: scale(.4) rotate(0); } to { opacity: 0; transform: scale(1.3) rotate(40deg); } }
+  @keyframes hop { 40% { transform: translateY(calc(var(--s) * -0.08)); } }
+
+  /* The red mark and the icon beside the head. */
+  .av .mark { position: absolute; right: 6%; top: 2%; width: 20%; aspect-ratio: 1; border-radius: 50%; background: var(--red);
+    box-shadow: 0 0 0 calc(var(--s) * 0.025) #fff, 0 2px 6px rgba(0,0,0,.3); opacity: 0; transform: scale(.3);
+    transition: opacity .2s, transform .35s cubic-bezier(.3,1.7,.5,1); color: #fff; font-weight: 700; display: grid; place-items: center;
+    font-size: calc(var(--s) * 0.12); }
+  .av .chip { position: absolute; left: -6%; top: -4%; width: 30%; aspect-ratio: 1; border-radius: 28%; background: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,.3); display: grid; place-items: center; opacity: 0; transform: translateY(20%) scale(.5);
+    transition: opacity .2s, transform .35s cubic-bezier(.3,1.6,.5,1); }
+  .av .chip svg { width: 64%; height: 64%; }
+  .av.new .mark, .av.error .mark { opacity: 1; transform: scale(1); }
+  .av.new .chip { opacity: 1; transform: none; }
+
+  /* Bubbles beside the avatar: what it says, the live words, a card. */
+  .bubble { position: absolute; max-width: 250px; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
+    background: var(--pill-bg); color: #fff; border: 1px solid var(--pill-border); box-shadow: 0 6px 20px rgba(0,0,0,.3);
+    animation: pop .25s cubic-bezier(.3,1.5,.5,1); white-space: normal; }
+  .bubble .sub { color: #a1a1aa; font-size: 12px; margin-top: 3px; }
+  .bubble .btns { display: flex; gap: 6px; margin-top: 8px; }
+  .bubble .btns span { background: #26262b; border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+  .bubble .btns span.primary { background: var(--accent); }
+  .bubble.words { color: #e8e8ee; font-style: normal; }
+  .bubble.words .caret { display: inline-block; width: 2px; height: 1em; background: var(--violet); vertical-align: -2px; animation: caret 1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: scale(.9); } }
+
+  @media (prefers-reduced-motion: reduce) { .av, .av * { animation-duration: 0s !important; animation-iteration-count: 1 !important; } }
+  .reduce .av, .reduce .av *, .reduce .bubble, .reduce .bubble * { animation: none !important; }
+
+  table.facts { border-collapse: collapse; margin-top: 8px; max-width: 1080px; }
+  table.facts td, table.facts th { text-align: left; vertical-align: top; padding: 6px 10px; border-top: 1px solid #ddd; }
+  table.facts th { font-weight: 600; color: var(--label-2); font-size: 12px; }
+  .q { background: #fff; border-radius: 10px; padding: 12px 16px; margin: 8px 0; max-width: 980px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .q b { color: var(--accent-strong); }
+</style>
+</head>
+<body>
+<h1>HyperMe as a companion: three directions</h1>
+<p class="lede">Spec 391, 3 December 2026. On the Mac the bubble becomes a small HyperMe character that lives on your screen: it waits with a smile, turns into voice waves while you dictate, thinks, tells you what is new in a speech bubble, and carries an icon and a red mark when something waits. Each direction is HyperMe's own, built from the logo (the white speed pill and its violet dot), the brand's violet orb and the app icon's dark tile. This page is a sketch in HTML; the real one would be drawn by a designer in an animation tool and played natively (see the scope note). Hover the real-size companion, drag it, press the states.</p>
+
+<div class="controls">
+  <span><span class="ctl-label">Direction</span><span class="seg" id="design">
+    <button data-v="a" aria-pressed="true">A · Pill bot</button><button data-v="b">B · Orb buddy</button><button data-v="c">C · Tile bot</button></span></span>
+  <span><span class="ctl-label">Size</span><span class="seg" id="size">
+    <button data-v="72">72 pt</button><button data-v="96" aria-pressed="true">96 pt</button><button data-v="120">120 pt</button></span></span>
+  <span><span class="ctl-label">At rest</span><span class="seg" id="idle">
+    <button data-v="off" aria-pressed="true">Still</button><button data-v="on">Alive (blinks, waves now and then)</button></span></span>
+  <span><span class="ctl-label">Motion</span><span class="seg" id="motion">
+    <button data-v="full" aria-pressed="true">Full</button><button data-v="reduce">Reduce motion</button></span></span>
+</div>
+<div class="controls" style="margin-top:-6px">
+  <span><span class="ctl-label">State</span><span class="seg" id="state">
+    <button data-v="idle" aria-pressed="true">Waiting for you</button><button data-v="listening">Dictating (Fn held)</button><button data-v="thinking">Thinking</button><button data-v="new">Something new</button><button data-v="telling">Telling you</button><button data-v="happy">Done</button><button data-v="error">Something failed</button></span></span>
+</div>
+
+<div class="stage">
+  <div class="desk dark big" id="big"><span class="note">Enlarged ×2</span></div>
+  <div style="display:grid; gap:16px;">
+    <div class="desk dark zone" id="zone-dark"><span class="note">Real size, dark desktop: hover it, drag it</span></div>
+    <div class="desk light zone" id="zone-light"><span class="note">Real size, light desktop</span></div>
+  </div>
+</div>
+
+<h2>Every state at real size</h2>
+<div class="controls" style="margin:4px 0 10px"><span><span class="ctl-label">Desktop</span><span class="seg" id="mdesk">
+  <button data-v="dark" aria-pressed="true">Dark</button><button data-v="light">Light</button></span></span></div>
+<div class="matrix" id="matrix"></div>
+
+<h2>What each state does</h2>
+<table class="facts">
+  <tr><th>State</th><th>What you see</th><th>What says it in words</th><th>In 0.2?</th></tr>
+  <tr><td>Waiting for you</td><td>A smile. With "Alive" it blinks and waves now and then; with "Still" it does not move at all</td><td>Nothing</td><td>Yes</td></tr>
+  <tr><td>Hover</td><td>It waves and squints a smile; after 400 ms a label says what waits</td><td>The hover label</td><td>Yes</td></tr>
+  <tr><td>Dictating</td><td>The character turns into voice waves that follow your voice (A: it becomes the logo's pill; B: the orb ripples; C: its screen shows the bars). It turns back at the end</td><td>The short words of today's pill afterwards ("Pasted", "Nothing heard", errors with Retry) in a bubble; the hands-free ✕ and ✓ in that bubble. Live words while you talk (shown here) are question 6</td><td>Yes: this replaces the pill on the Mac. Live words: not recommended for 0.2</td></tr>
+  <tr><td>Thinking</td><td>It looks up, three dots pulse</td><td>Nothing, or "Working on it…" for a long task</td><td>Yes</td></tr>
+  <tr><td>Something new</td><td>A small hop, an icon by its head (calendar, task, later mail) and a red mark</td><td>Hover or click to see it; the sheet's Waiting tab</td><td>Yes, for what 0.2 knows: meetings soon, tasks due, things waiting, answers. Mail is 0.3</td></tr>
+  <tr><td>Telling you</td><td>It talks (its mouth moves) while a speech bubble shows the message, with buttons when there is something to do</td><td>The bubble, and the cards of today (answers, previews with Enter, Undo)</td><td>Yes, as text. Speaking aloud is later (scope note)</td></tr>
+  <tr><td>Done</td><td>Happy eyes and a spark</td><td>"Done" with Undo where today's card has it</td><td>Yes</td></tr>
+  <tr><td>Something failed</td><td>Crossed eyes, a flat mouth, the red mark</td><td>What failed and that your words are kept</td><td>Yes</td></tr>
+</table>
+
+<h2>Questions for the owner</h2>
+<div class="q"><b>1. Which direction?</b> A (the logo turned into a little robot: it becomes the logo's pill when you dictate), B (the brand's violet orb with a face), or C (the app icon as a little screen-headed robot).</div>
+<div class="q"><b>2. Which size?</b> 72, 96 or 120 pt. Bigger is more of a companion and covers more of your work; it can be dragged anywhere and snaps to an edge.</div>
+<div class="q"><b>3. Alive or still when nothing happens?</b> "Alive" (blinks, a wave now and then) makes the Mac redraw it all day: HyperMe itself stays near 0%, but the system's drawing costs a little CPU and battery all the time (estimated under 1% of one core, not measured; we would measure it on your Mac first). "Still" costs nothing and only moves when something happens. Recommended: still to start, alive as a setting once measured.</div>
+<div class="q"><b>4. Speaking aloud: later?</b> In 0.2 it tells you things in a speech bubble. Saying them out loud needs a voice (on the Mac's own voices, or a provider), a setting and rules for when it may speak. Recommended: text now, voice later.</div>
+<div class="q"><b>5. Is the design tool all right?</b> The real character would be drawn in Rive, a design tool. Its player is free and open source, but the tool costs about $9 a month per designer to export without Rive's logo, and anyone who changes the character needs an account. The other choice is to draw it in code: free, with a simpler character. Recommended: Rive.</div>
+<div class="q"><b>6. Show your words while you talk?</b> The bubble here shows your words as you speak; today's pill does not. It depends on the speech provider. Recommended: not in 0.2, waves only.</div>
+
+<script>
+(() => {
+  const st = { design: 'a', state: 'idle', size: 96, idle: 'off', motion: 'full', mdesk: 'dark' };
+  const MAIL = '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2.5" fill="#7c5cff"/><path d="M4 8l8 6 8-6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+  const CAL = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3" fill="#7c5cff"/><rect x="3" y="5" width="18" height="5" rx="2" fill="#ff4d4f"/><text x="12" y="19" font-size="8" font-weight="700" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif">5</text></svg>';
+  const SAY = {
+    new: { icon: CAL, text: 'Your 10:30 meeting starts in 5 minutes.', sub: '2 more things wait', btns: ['Open', 'Later'] },
+    telling: { text: 'Here is the answer: you have three tasks left today, the next is due at 12:00.', sub: 'Open in Chat ⌘O', btns: ['Open in Chat', 'Close'] },
+    happy: { text: 'Done: the ticket is created in GitHub.', btns: ['Undo ⌘Z', 'Open'] },
+    error: { text: 'I couldn’t reach the speech service.', sub: 'Your words are saved; I will try again.', btns: ['Retry'] },
+    thinking: { text: 'Working on it…' },
+  };
+  const WORDS = 'create a ticket for the login bug and put it in this week';
+
+  // Faces shared by A and C (eyes at ex1/ex2, ey; mouth at my).
+  function face(ex1, ex2, ey, my, col, w = 7, h = 11) {
+    return `<g class="face">
+      <g class="e-norm"><rect class="blink" x="${ex1 - w / 2}" y="${ey - h / 2}" width="${w}" height="${h}" rx="${w / 2}" fill="${col}"/><rect class="blink" x="${ex2 - w / 2}" y="${ey - h / 2}" width="${w}" height="${h}" rx="${w / 2}" fill="${col}"/></g>
+      <g class="e-happy" fill="none" stroke="${col}" stroke-width="3" stroke-linecap="round"><path d="M${ex1 - 4} ${ey + 2} Q${ex1} ${ey - 4} ${ex1 + 4} ${ey + 2}"/><path d="M${ex2 - 4} ${ey + 2} Q${ex2} ${ey - 4} ${ex2 + 4} ${ey + 2}"/></g>
+      <g class="e-x" stroke="${col}" stroke-width="2.6" stroke-linecap="round"><path d="M${ex1 - 3.5} ${ey - 3.5}l7 7M${ex1 + 3.5} ${ey - 3.5}l-7 7M${ex2 - 3.5} ${ey - 3.5}l7 7M${ex2 + 3.5} ${ey - 3.5}l-7 7"/></g>
+      <g class="e-up"><rect x="${ex1 - w / 2 - 1}" y="${ey - h / 2 - 2}" width="${w}" height="${h - 3}" rx="${w / 2}" fill="${col}"/><rect x="${ex2 - w / 2 - 1}" y="${ey - h / 2 - 2}" width="${w}" height="${h - 3}" rx="${w / 2}" fill="${col}"/></g>
+      <path class="m-smile" d="M${50 - 6} ${my} Q50 ${my + 5} ${50 + 6} ${my}" stroke="${col}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <ellipse class="m-open" cx="50" cy="${my + 1}" rx="4" ry="3" fill="${col}"/>
+      <path class="m-flat" d="M${50 - 5} ${my + 1}h10" stroke="${col}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle class="m-wow" cx="50" cy="${my + 1}" r="2.6" fill="${col}"/>
+    </g>`;
+  }
+  const think = (x, y) => `<g class="think" fill="#c9bbff"><circle cx="${x}" cy="${y}" r="2.6"/><circle cx="${x + 8}" cy="${y - 3}" r="2.6"/><circle cx="${x + 16}" cy="${y - 6}" r="2.6"/></g>`;
+  const spark = (x, y) => `<g class="spark"><path d="M${x} ${y - 7}L${x + 2} ${y - 2}L${x + 7} ${y}L${x + 2} ${y + 2}L${x} ${y + 7}L${x - 2} ${y + 2}L${x - 7} ${y}L${x - 2} ${y - 2}Z" fill="#ffd84d"/></g>`;
+  const bars = (n, x0, x1, cls, col, w) => {
+    let s = `<g class="bars">`;
+    for (let i = 0; i < n; i++) { const x = x0 + (x1 - x0) * (i / (n - 1)); s += `<rect class="bar" data-i="${i}" x="${x - w / 2}" y="46" width="${w}" height="8" rx="${w / 2}" fill="${col}"/>`; }
+    return s + '</g>';
+  };
+
+  const SVG = {
+    // A. Pill bot: the logo's white pill as a head, a dark visor, the violet dot as an antenna; dictating, it becomes the logo's pill with live bars.
+    a: () => `<svg viewBox="0 0 100 100"><g class="bob">
+      <g class="ant"><path d="M50 24V13" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></g>
+      <g class="hands shadow"><circle class="hand-l" cx="11" cy="62" r="6.5" fill="#fff"/><circle class="hand-r" cx="89" cy="62" r="6.5" fill="#fff"/></g>
+      <rect class="head shadow" x="18" y="24" width="64" height="52" rx="24" fill="#fff"/>
+      <rect class="visor face" x="25" y="34" width="50" height="31" rx="15.5" fill="#111113"/>
+      ${face(40, 60, 46, 56, '#a08cff')}
+      ${bars(9, 18, 66, 'bars', '#111113', 4)}
+      <circle class="dot" cx="50" cy="11" r="5" fill="#8f74ff"/>
+      ${think(70, 18)}${spark(84, 26)}
+    </g></svg>`,
+    // B. Orb buddy: the brand's violet orb with a face; dictating, its edge ripples with your voice.
+    b: () => `<svg viewBox="0 0 100 100"><defs>
+        <radialGradient id="og" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".17" stop-color="#c9bbff"/><stop offset=".6" stop-color="#8f74ff"/><stop offset="1" stop-color="#3b1fb8"/></radialGradient></defs>
+      <g class="bob">
+      <g class="hands shadow"><circle class="hand-l" cx="13" cy="66" r="6" fill="#c9bbff"/><circle class="hand-r" cx="87" cy="66" r="6" fill="#c9bbff"/></g>
+      <path class="ripple shadow" d="" fill="url(#og)"/>
+      <circle class="head orbbody shadow" cx="50" cy="52" r="34" fill="url(#og)"/>
+      ${face(40, 60, 50, 61, '#fff', 8, 12)}
+      ${bars(5, 36, 64, 'bars', '#fff', 5)}
+      ${think(72, 16)}${spark(82, 22)}
+    </g></svg>`,
+    // C. Tile bot: the app icon's dark tile as a screen head with little arms and feet; dictating, the screen shows the voice bars.
+    c: () => `<svg viewBox="0 0 100 100"><defs>
+        <linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26262b"/><stop offset="1" stop-color="#111113"/></linearGradient></defs>
+      <g class="bob">
+      <g class="hands"><rect class="hand-l" x="6" y="52" width="9" height="16" rx="4.5" fill="#3a3a42"/><rect class="hand-r" x="85" y="52" width="9" height="16" rx="4.5" fill="#3a3a42"/></g>
+      <g class="ant"><rect x="30" y="84" width="12" height="8" rx="4" fill="#3a3a42"/><rect x="58" y="84" width="12" height="8" rx="4" fill="#3a3a42"/></g>
+      <rect class="head shadow" x="16" y="18" width="68" height="68" rx="17" fill="url(#tg)" stroke="#3a3a42" stroke-width="1.5"/>
+      <circle class="dot" cx="72" cy="28" r="3.2" fill="#8f74ff"/>
+      ${face(40, 60, 48, 62, '#fff', 8, 13)}
+      ${bars(7, 30, 70, 'bars', '#fff', 5)}
+      ${think(74, 10)}${spark(84, 18)}
+    </g></svg>`,
+  };
+
+  function avatar(design, size, state) {
+    const el = document.createElement('div');
+    el.className = `av ${design} ${state}`;
+    el.style.setProperty('--s', size + 'px');
+    el.innerHTML = SVG[design]() + `<div class="mark"></div><div class="chip">${state === 'new' ? CAL : MAIL}</div>`;
+    el.dataset.design = design;
+    applyGeometry(el, state, true);
+    return el;
+  }
+
+  // A's morph: the head becomes the logo's pill and the dot moves inside it. Tweened, as a native state machine would blend it.
+  const GEO = {
+    a: { rest: { head: { x: 18, y: 24, width: 64, height: 52, rx: 24 }, dot: { cx: 50, cy: 11, r: 5 } },
+         listening: { head: { x: 4, y: 33, width: 92, height: 34, rx: 17 }, dot: { cx: 80, cy: 50, r: 8 } } },
+    b: { rest: { head: { r: 34 } }, listening: { head: { r: 30 } } },
+    c: { rest: {}, listening: {} },
+  };
+  function applyGeometry(el, state, instant) {
+    const g = GEO[el.dataset.design][state === 'listening' ? 'listening' : 'rest'];
+    Object.entries(g).forEach(([cls, attrs]) => {
+      const node = el.querySelector('.' + cls);
+      if (!node) return;
+      const from = {}; Object.keys(attrs).forEach((k) => (from[k] = parseFloat(node.getAttribute(k))));
+      if (instant || document.body.classList.contains('reduce')) { Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v)); return; }
+      const t0 = performance.now(), dur = 340;
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+        Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, (from[k] + (v - from[k]) * e).toFixed(2)));
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  function bubbleFor(state) {
+    if (state === 'listening') {
+      const b = document.createElement('div'); b.className = 'bubble words';
+      b.innerHTML = `<span class="w"></span><span class="caret"></span><div class="sub">Live words: question 6, not in 0.2</div>`; return b;
+    }
+    const s = SAY[state]; if (!s) return null;
+    const b = document.createElement('div'); b.className = 'bubble';
+    b.innerHTML = `${s.text}${s.sub ? `<div class="sub">${s.sub}</div>` : ''}${s.btns ? `<div class="btns">${s.btns.map((x, i) => `<span class="${i === 0 ? 'primary' : ''}">${x}</span>`).join('')}</div>` : ''}`;
+    return b;
+  }
+
+  // Stage.
+  const big = document.getElementById('big');
+  const zones = [document.getElementById('zone-dark'), document.getElementById('zone-light')];
+  const pos = { x: null, y: null };
+  let wordsT0 = performance.now();
+
+  function setState(next) {
+    const prev = st.state; st.state = next; wordsT0 = performance.now();
+    document.querySelectorAll('#big .av, .zone .av').forEach((a) => {
+      a.className = `av ${a.dataset.design} ${next}`;
+      void a.offsetWidth;
+      a.querySelector('.chip').innerHTML = next === 'new' ? CAL : MAIL;
+      if ((prev === 'listening') !== (next === 'listening')) applyGeometry(a, next, false);
+    });
+    [big, ...zones].forEach((z) => placeBubble(z));
+  }
+
+  function renderStage() {
+    big.querySelectorAll('.av, .bubble').forEach((n) => n.remove());
+    const b = avatar(st.design, st.size * 2, st.state);
+    big.appendChild(b);
+    b.style.left = '60px'; b.style.top = (big.clientHeight - st.size * 2) / 2 + 20 + 'px';
+    hover(b);
+    zones.forEach((z) => {
+      z.querySelectorAll('.av, .bubble').forEach((n) => n.remove());
+      const a = avatar(st.design, st.size, st.state);
+      z.appendChild(a); place(z, a); hover(a); drag(z, a);
+    });
+    placeBubble(big);
+  }
+
+  function place(z, a) {
+    const w = z.clientWidth, h = z.clientHeight, s = st.size;
+    const x = pos.x == null ? (w - s) / 2 - 60 : Math.min(Math.max(pos.x, 12), w - s - 12);
+    const y = pos.y == null ? h - s - 12 : Math.min(Math.max(pos.y, 12), h - s - 12);
+    a.style.left = x + 'px'; a.style.top = y + 'px';
+    placeBubble(z);
+  }
+
+  // The bubble opens beside the companion, 8 pt away, on the side with more room (QS-12's rule).
+  function placeBubble(z) {
+    z.querySelectorAll('.bubble').forEach((n) => n.remove());
+    const a = z.querySelector('.av'); if (!a) return;
+    const b = bubbleFor(st.state); if (!b) return;
+    z.appendChild(b);
+    const s = a.offsetWidth, x = a.offsetLeft, y = a.offsetTop, w = z.clientWidth, h = z.clientHeight;
+    const right = w - (x + s) >= x;
+    b.style.maxWidth = Math.max(160, Math.min(260, (right ? w - x - s : x) - 24)) + 'px';
+    const bw = b.offsetWidth, bh = b.offsetHeight;
+    b.style.left = (right ? x + s + 8 : x - 8 - bw) + 'px';
+    b.style.top = Math.min(Math.max(y + s / 2 - bh / 2, 8), h - bh - 8) + 'px';
+  }
+
+  function hover(a) {
+    a.addEventListener('pointerenter', () => { if (!a.classList.contains('dragging')) a.classList.add('hover'); });
+    a.addEventListener('pointerleave', () => a.classList.remove('hover'));
+  }
+
+  function drag(z, a) {
+    a.addEventListener('pointerdown', (e) => {
+      const r = z.getBoundingClientRect(), ox = e.clientX - r.left - a.offsetLeft, oy = e.clientY - r.top - a.offsetTop;
+      a.setPointerCapture(e.pointerId); a.classList.add('dragging'); a.classList.remove('hover'); a.style.transition = 'none';
+      z.querySelectorAll('.bubble').forEach((n) => n.remove());
+      const move = (ev) => { a.style.left = ev.clientX - r.left - ox + 'px'; a.style.top = ev.clientY - r.top - oy + 'px'; };
+      const up = () => {
+        a.removeEventListener('pointermove', move); a.removeEventListener('pointerup', up); a.classList.remove('dragging');
+        const w = z.clientWidth, h = z.clientHeight, s = st.size; let x = a.offsetLeft, y = a.offsetTop;
+        const d = { left: x, right: w - x - s, top: y, bottom: h - y - s };
+        const edge = Object.keys(d).reduce((p, k) => (d[k] < d[p] ? k : p));
+        if (edge === 'left') x = 12; if (edge === 'right') x = w - s - 12; if (edge === 'top') y = 12; if (edge === 'bottom') y = h - s - 12;
+        pos.x = x; pos.y = y;
+        zones.forEach((zz) => { const aa = zz.querySelector('.av'); aa.style.transition = 'left .18s cubic-bezier(.2,.8,.2,1), top .18s cubic-bezier(.2,.8,.2,1), transform .2s'; place(zz, aa); });
+        setTimeout(() => zones.forEach(placeBubble), 200);
+      };
+      a.addEventListener('pointermove', move); a.addEventListener('pointerup', up); a.addEventListener('pointercancel', up, { once: true });
+    });
+  }
+
+  // Matrix.
+  const matrix = document.getElementById('matrix');
+  const COLS = [['idle', 'Waiting'], ['listening', 'Dictating'], ['thinking', 'Thinking'], ['new', 'Something new'], ['telling', 'Telling you'], ['happy', 'Done'], ['error', 'Failed']];
+  const ROWS = [['a', 'A · Pill bot', 'the logo as a robot'], ['b', 'B · Orb buddy', 'the brand orb with a face'], ['c', 'C · Tile bot', 'the app icon as a robot']];
+  function renderMatrix() {
+    matrix.innerHTML = '<div class="hd"></div>' + COLS.map((c) => `<div class="hd">${c[1]}</div>`).join('');
+    ROWS.forEach(([d, n, sub]) => {
+      const rn = document.createElement('div'); rn.className = 'rowname'; rn.innerHTML = `${n}<small>${sub}</small>`; matrix.appendChild(rn);
+      COLS.forEach(([s]) => { const c = document.createElement('div'); c.className = 'cell ' + st.mdesk; c.appendChild(avatar(d, Math.min(st.size, 96), s)); matrix.appendChild(c); });
+    });
+  }
+
+  // A made-up voice level and live words (the real ones come from the microphone and the speech provider).
+  let t = 0;
+  function frame(now) {
+    t = now / 1000;
+    const lvl = Math.max(0, Math.min(1, 0.45 + 0.3 * Math.sin(t * 7.1) * Math.sin(t * 2.3) + 0.25 * Math.sin(t * 13.7 + 1)));
+    document.querySelectorAll('.av.listening').forEach((a) => {
+      a.querySelectorAll('.bar').forEach((b) => {
+        const i = +b.dataset.i, v = 6 + 26 * lvl * (0.35 + 0.65 * Math.abs(Math.sin(t * 8 + i * 1.3)));
+        b.setAttribute('height', v.toFixed(1)); b.setAttribute('y', (50 - v / 2).toFixed(1));
+      });
+      if (a.dataset.design === 'b') {
+        const rp = a.querySelector('.ripple'); let d = '';
+        for (let k = 0; k <= 48; k++) {
+          const th = (k / 48) * Math.PI * 2, r = 33 + lvl * (3 * Math.sin(th * 5 + t * 6) + 2 * Math.sin(th * 3 - t * 4));
+          d += (k ? 'L' : 'M') + (50 + r * Math.cos(th)).toFixed(1) + ' ' + (52 + r * Math.sin(th)).toFixed(1);
+        }
+        rp.setAttribute('d', d + 'Z');
+      }
+      if (a.dataset.design === 'a') a.querySelector('.dot').style.filter = `drop-shadow(0 0 ${(2 + lvl * 6).toFixed(1)}px #a08cff)`;
+    });
+    document.querySelectorAll('.av:not(.listening) .ripple').forEach((r) => r.setAttribute('d', ''));
+    document.querySelectorAll('.av:not(.listening).a .dot').forEach((d) => (d.style.filter = ''));
+    const n = Math.min(WORDS.length, Math.floor((now - wordsT0) / 70));
+    document.querySelectorAll('.bubble.words .w').forEach((w) => (w.textContent = WORDS.slice(0, n)));
+    requestAnimationFrame(frame);
+  }
+
+  function seg(id, key, num) {
+    const el = document.getElementById(id);
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      el.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const v = num ? Number(b.dataset.v) : b.dataset.v;
+      document.body.classList.toggle('idle-on', (key === 'idle' ? v : st.idle) === 'on');
+      document.body.classList.toggle('reduce', (key === 'motion' ? v : st.motion) === 'reduce');
+      if (key === 'state') { setState(v); return; }
+      st[key] = v; renderStage(); renderMatrix();
+    });
+  }
+  ['design', 'size', 'idle', 'motion', 'state', 'mdesk'].forEach((k) => seg(k, k, k === 'size'));
+  renderStage(); renderMatrix(); requestAnimationFrame(frame);
+  window.addEventListener('resize', () => zones.forEach((z) => place(z, z.querySelector('.av'))));
+})();
+</script>
+</body>
+</html>
