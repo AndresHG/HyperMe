@@ -674,3 +674,40 @@ fn a_linear_write_switched_to_read_is_refused() {
         "{error}"
     );
 }
+
+/// Security re-review of PR 430: a name counts as said only as whole words, so a short team
+/// key such as `IT` is not "said" inside "title"; the same for the tracker.
+#[test]
+fn a_short_key_counts_only_as_whole_words() {
+    let linear = LINEAR.replace(
+        "destinations = [",
+        "destinations = [{ id = \"IT\", name = \"IT\" }, ",
+    );
+    let config = config(true, &format!("{linear}{GITHUB}"));
+    let inside = heard(
+        &config,
+        json!({"title": "Wrong title", "destination": "IT"}),
+        None,
+        "create a ticket for this title",
+    );
+    assert_eq!(inside.arguments["team"], "MOB");
+    assert_eq!(inside.flag, Some("first connected"));
+    let said = heard(
+        &config,
+        json!({"title": "Printer", "destination": "IT"}),
+        None,
+        "create a ticket in IT",
+    );
+    assert_eq!(said.arguments["team"], "IT");
+    assert_eq!(said.flag, None);
+
+    // The tracker too: "Linear" inside "nonlinear" is not "in Linear".
+    let tracker = heard(
+        &config,
+        json!({"title": "X", "tracker": "Linear"}),
+        Some("github:work"),
+        "create a ticket for this nonlinear bug",
+    );
+    assert_eq!(tracker.account, "github:work");
+    assert_eq!(tracker.flag, Some("last used"));
+}

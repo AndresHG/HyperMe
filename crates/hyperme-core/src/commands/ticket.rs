@@ -325,6 +325,23 @@ fn wanted(said: &str, as_in_0_2: bool) -> String {
     squash(&words.concat())
 }
 
+/// The longest run of spoken words compared with a name.
+const MAX_NAME_WORDS: usize = 6;
+
+/// Whether `name` was said in `words`: some run of whole consecutive words, read as a place
+/// name is (`wanted`), equals it. So a team key `IT` is not "said" inside "title" (security
+/// re-review of PR 430).
+fn said_in(words: &[&str], name: &str) -> bool {
+    let target = wanted(name, false);
+    if target.is_empty() {
+        return false;
+    }
+    (0..words.len()).any(|start| {
+        (start + 1..=words.len().min(start + MAX_NAME_WORDS))
+            .any(|end| wanted(&words[start..end].join(" "), false) == target)
+    })
+}
+
 /// One place a ticket may go: a repository or a team of a tracker account.
 #[derive(Clone)]
 struct Place<'a> {
@@ -540,13 +557,15 @@ pub fn plan_with(
     if all.is_empty() {
         return Err(TicketError::NoTracker);
     }
-    let heard = words.filter(|_| !as_in_0_2(&all)).map(squash);
+    let heard: Option<Vec<&str>> = words
+        .filter(|_| !as_in_0_2(&all))
+        .map(|w| w.split_whitespace().collect());
     let text = |key: &str| {
         args[key]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .filter(|s| heard.as_ref().is_none_or(|h| h.contains(&squash(s))))
+            .filter(|s| heard.as_deref().is_none_or(|h| said_in(h, s)))
     };
     let named_tracker = text("tracker");
     let scope: Vec<Tracker<'_>> = match named_tracker {
