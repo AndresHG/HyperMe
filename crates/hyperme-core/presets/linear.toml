@@ -37,7 +37,7 @@ tool = "save_issue"
 server = "linear"
 ticket = true
 plan_only = true
-needs = "write"
+needs = "linear.write"
 title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name", cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" } } }
@@ -64,7 +64,7 @@ mirror = true
 check_tool = "get_issue"
 check_id = "id"
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }
-done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }
 close_tool = "save_issue"
 close_id = "id"
 close_args = { state = "completed" }

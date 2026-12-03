@@ -20,7 +20,7 @@ const DEFAULT_CONFIG: &str = include_str!("../src/config/default-config.toml");
 const RECORDED: &str = include_str!("fixtures/linear-tools.txt");
 
 const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
-                      features = [\"write\"]\n";
+                      features = [\"linear\", \"linear.write\"]\n";
 
 fn config(v0_2: bool, v0_3: bool, extra: &str) -> Config {
     let text = DEFAULT_CONFIG
@@ -127,7 +127,7 @@ fn a_linear_account_is_inert_with_the_switch_off() {
     assert!(offered(true, false).contains(&"github".to_owned()));
 }
 
-/// R-21: the tools Linear's pull will ask for (slice 6) are read tools a job may hold.
+/// R-21: the tools Linear's pull asks for are read tools a job may hold.
 #[test]
 fn the_linear_pull_reads_only() {
     let linear = linear();
@@ -263,10 +263,33 @@ fn linear_tickets_use_save_issue_only_through_the_plan() {
     let action = linear.actions.iter().find(|a| a.ticket).unwrap();
     assert_eq!(action.tool, "save_issue");
     assert!(action.plan_only);
-    assert_eq!(action.needs.as_deref(), Some("write"));
+    assert_eq!(action.needs.as_deref(), Some("linear.write"));
     assert_eq!(action.server.as_deref(), Some("linear"));
     assert!(action.fixed.is_empty(), "no id, ever (R-13)");
     assert_eq!(linear.access("save_issue"), ToolAccess::Ask);
+}
+
+/// R-9: an action's `needs` names one of the connector's switches as the setup sheet saves it
+/// (`server.feature`, such as `linear.write`), so a real account can have it on. Review of the
+/// slice 6 PR: `needs = "write"` matched no account, so Linear's close offer never showed.
+#[test]
+fn every_needs_names_a_switch() {
+    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
+    for connector in registry.connectors() {
+        let switches: Vec<String> = hyperme_core::connector_setup::features(connector)
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        for action in &connector.actions {
+            if let Some(needs) = &action.needs {
+                assert!(
+                    switches.contains(needs),
+                    "{}: {needs} in {switches:?}",
+                    connector.id
+                );
+            }
+        }
+    }
 }
 
 /// R-14, AC-2: the new action keys default to what GitHub's planner does today; Linear sets its
@@ -331,7 +354,7 @@ fn pull_keys_default_to_github() {
     let done = pull.done.as_ref().unwrap();
     assert_eq!(done.field, "statusType");
     assert_eq!(done.done, ["completed"]);
-    assert_eq!(done.dropped, ["canceled"]);
+    assert_eq!(done.dropped, ["canceled", "backlog", "triage"]);
     let me = pull.me.as_ref().unwrap();
     assert_eq!(me.tool, "get_user");
     assert_eq!(me.args["query"], json!("me"));
@@ -396,8 +419,8 @@ fn a_new_server_called_linear_gets_another_id() {
     assert!(cs::registry(None, &config.connectors).is_ok());
 }
 
-/// Review of PR 423, until slices 5 and 6 read the new keys: with the 0.3 switch on, a Linear
-/// account makes no ticket tool, plan, job or close offer through GitHub's code.
+/// Review of PR 423, until slice 5 reads the new action keys: with the 0.3 switch on, a Linear
+/// account makes no ticket tool or plan through GitHub's code. Its mirror job is slice 6's.
 #[test]
 fn a_linear_account_waits_for_its_slices_with_the_switch_on() {
     let config = config(true, true, LINEAR);
@@ -406,7 +429,11 @@ fn a_linear_account_waits_for_its_slices_with_the_switch_on() {
     let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
     assert!(tools.get(ticket::CREATE_TICKET).is_none());
     assert!(ticket::plan(&json!({"title": "x"}), &registry, &config.connectors).is_err());
-    assert!(sync::sync_jobs(&registry, &config.connectors).is_empty());
+    let jobs = sync::sync_jobs(&registry, &config.connectors);
+    assert_eq!(
+        jobs.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(),
+        ["sync:linear-linear"]
+    );
     let linear = registry.get("linear").unwrap();
     assert!(ticket::tracker_action(linear).is_none());
     let github = registry.get("github").unwrap();
@@ -428,14 +455,18 @@ fn linear_mirror() -> hyperme_core::tasks::Task {
     task
 }
 
-/// AC-1, R-24: a stored Linear mirror gets no close offer with the switch off, nor (until
-/// slice 6) with it on.
+/// AC-1, AC-13, R-24: a stored Linear mirror gets no close offer with the switch off, and the
+/// offer of slice 6 with it on.
 #[test]
-fn a_stored_linear_mirror_gets_no_close_offer_yet() {
+fn a_stored_linear_mirror_gets_a_close_offer_only_with_the_switch_on() {
     for v0_3 in [false, true] {
         let config = config(true, v0_3, LINEAR);
         let offer = sync::close_offer(&linear_mirror(), &gated(&config), &config.connectors);
-        assert!(offer.is_none(), "v0_3 = {v0_3}");
+        assert_eq!(
+            offer.map(|o| o.question),
+            v0_3.then(|| "Close MOB-42 in Linear too?".to_owned()),
+            "v0_3 = {v0_3}"
+        );
     }
 }
 

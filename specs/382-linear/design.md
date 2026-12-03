@@ -174,7 +174,7 @@ mirror = true
 check_tool = "get_issue"
 check_id = "id"                                     # new; GitHub keeps owner, repo, issue_number
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }
-done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }  # new
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }  # new; any other value is left
 close_tool = "save_issue"
 close_id = "id"                                     # new
 close_args = { state = "completed" }
@@ -227,7 +227,7 @@ All in `crates/hyperme-core/src/registry.rs`; each new key has a default that re
 [[connectors.accounts]]
 connector = "linear"
 label = "work"
-features = ["write"]
+features = ["linear", "linear.write"]
 default_destination = "MOB"
 destinations = [{ id = "MOB", name = "Mobile" }, { id = "WEB", name = "Web", said = "website" }]
 ```

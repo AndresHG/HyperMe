@@ -177,12 +177,7 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
         failures: Vec::new(),
         items: 0,
     };
-    // A pull whose keys wait for spec 382 slice 6 (Linear's) does not run yet.
-    let pulls = connector
-        .pulls
-        .iter()
-        .filter(|p| !p.waits_for_later_slice());
-    for pull in pulls.filter(|p| p.server == server.id) {
+    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
         let result = match pull.into.as_str() {
             "events" => {
                 sync::pull_events(caller, &**store, &**store, account, pull, now, &MacClock)
@@ -195,7 +190,8 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
                     let held = u32::try_from(report.held_back).unwrap_or(u32::MAX);
                     (report.threads, held)
                 }),
-            // GitHub's open issues assigned to the account (spec 92 slice 11).
+            // GitHub's open issues assigned to the account (spec 92 slice 11), and Linear's
+            // in a "to do" or "in progress" state (spec 382 slice 6).
             "issues" => sync::pull_issues(caller, &**store, account, pull, now, &MacClock)
                 .await
                 .map(|report| (report.issues, 0)),
@@ -242,13 +238,7 @@ pub(super) fn review_target<'a>(
     let server = connector
         .server(server_id)
         .ok_or_else(|| format!("no server {server_id}"))?;
-    let reads = |p: &&hyperme_core::registry::Pull| !p.waits_for_later_slice();
-    if !connector
-        .pulls
-        .iter()
-        .filter(reads)
-        .any(|p| p.server == server.id)
-    {
+    if !connector.pulls.iter().any(|p| p.server == server.id) {
         return Err(format!("{server_id} is not read in this version"));
     }
     Ok((connector, server))
@@ -268,11 +258,7 @@ pub(super) fn sync_target<'a>(
         c.servers
             .iter()
             .find(|s| format!("{}-{}", c.id, s.id) == id)
-            .filter(|s| {
-                c.pulls
-                    .iter()
-                    .any(|p| p.server == s.id && !p.waits_for_later_slice())
-            })
+            .filter(|s| c.pulls.iter().any(|p| p.server == s.id))
             .map(|s| (c, s))
     })
 }
@@ -302,13 +288,8 @@ pub async fn review(
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
-    let allowlist: Vec<String> = connector
-        .pulls
-        .iter()
-        .filter(|p| p.server == server.id)
-        .flat_map(|p| std::iter::once(p.tool.clone()).chain(p.check_tool.clone()))
-        .collect();
-    let caller = McpCaller::new(vec![remote], allowlist).with_approver(approver);
+    let caller =
+        McpCaller::new(vec![remote], review_allowlist(connector, server)).with_approver(approver);
     let now = UtcDateTime::now();
     // While the user answers, the scheduler leaves this server alone, so it cannot raise
     // "Needs your OK" over the card or overwrite the outcome (specs/166, R-14).
@@ -317,6 +298,23 @@ pub async fn review(
     // A Review never raises the alert: the user is already looking.
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
     Ok(check_line(connector, server, &pulled))
+}
+
+/// The tools Review may call on one server: its pulls' read tools, as the sync job's
+/// allowlist holds them (spec 382 R-21).
+pub(super) fn review_allowlist(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+) -> Vec<String> {
+    let mut tools: Vec<String> = Vec::new();
+    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
+        for tool in pull.tools() {
+            if !tools.contains(&tool) {
+                tools.push(tool);
+            }
+        }
+    }
+    tools
 }
 
 /// The line a check or Review shows for one server (specs/166, AC-13).

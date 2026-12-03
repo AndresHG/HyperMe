@@ -1005,27 +1005,30 @@ fn review_refuses_mail_before_0_3() {
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }
 
-/// Counts every call, and answers none: a pull that waits for a later slice must make none.
+/// Answers Linear's pull as its server would with nothing assigned: empty pages, and the
+/// account's user; records each tool called.
 #[derive(Default)]
-struct CountingCaller(std::sync::Mutex<usize>);
+struct EmptyLinear(std::sync::Mutex<Vec<String>>);
 
-impl hyperme_core::sync::ToolCaller for CountingCaller {
+impl hyperme_core::sync::ToolCaller for EmptyLinear {
     async fn call(
         &self,
         _server: &str,
-        _tool: &str,
+        tool: &str,
         _args: serde_json::Value,
     ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
-        *self.0.lock().unwrap() += 1;
-        Err("no call expected".into())
+        self.0.lock().unwrap().push(tool.to_owned());
+        match tool {
+            "list_issues" => {
+                Ok(serde_json::json!({"issues": [], "cursor": null, "hasNextPage": false}))
+            }
+            "get_user" => Ok(serde_json::json!({"id": "user-me"})),
+            other => Err(format!("{other} not expected").into()),
+        }
     }
 }
 
-/// Spec 382, review of PR 423: with the 0.3 switch on, Linear's pull waits for slice 6, so its
-/// server has no sync target, Review refuses it, and a server pull makes no call.
-#[test]
-fn a_linear_pull_waits_for_its_slice() {
-    use hyperme_core::health::PullEnd;
+fn linear_config(v0_3: bool) -> hyperme_core::config::Config {
     let mut config = hyperme_core::config::Config::parse(
         &format!(
             "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
@@ -1035,31 +1038,51 @@ fn a_linear_pull_waits_for_its_slice() {
     )
     .unwrap();
     config.preview.v0_2 = true;
-    config.preview.v0_3 = true;
+    config.preview.v0_3 = v0_3;
+    config
+}
+
+/// Spec 382 slice 6, AC-12, AC-14, R-21: with the 0.3 switch on, Linear's server is a sync
+/// target, Review may check it with the pull's three read tools, and a server pull reads every
+/// state type through them. With the switch off it is none of these.
+#[test]
+fn a_linear_pull_runs_with_the_switch_on() {
+    use hyperme_core::health::PullEnd;
+    let config = linear_config(true);
     let registry = hyperme_core::preview::gate_pulls(
         hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
         &config,
     );
     let linear = registry.get("linear").expect("shown with 0.3 on");
-    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    let server_of = linear.server("linear").unwrap();
+    assert!(server::sync_target(&registry, "linear-linear").is_some());
+    assert!(server::review_target(&registry, "linear", "linear").is_ok());
     assert_eq!(
-        server::review_target(&registry, "linear", "linear").map(|_| ()),
-        Err("linear is not read in this version".to_owned())
+        server::review_allowlist(linear, server_of),
+        ["list_issues", "get_issue", "get_user"]
     );
-    let caller = CountingCaller::default();
-    let store = store("linear-waits");
+    let caller = EmptyLinear::default();
+    let store = store("linear-runs");
     let pulled = block_on(pull_server(
         &caller,
         &store,
         linear,
-        linear.server("linear").unwrap(),
+        server_of,
         "linear:test",
         local(27, 9, 0),
     ));
-    assert_eq!(*caller.0.lock().unwrap(), 0);
+    assert_eq!(*caller.0.lock().unwrap(), ["list_issues", "list_issues"]);
     assert_eq!(pulled.items, 0);
     assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
     assert!(pulled.failures.is_empty());
+
+    let off = linear_config(false);
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &off.connectors).unwrap(),
+        &off,
+    );
+    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    assert!(server::review_target(&registry, "linear", "linear").is_err());
 }
 
 // --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
