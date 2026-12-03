@@ -8,8 +8,7 @@
 plan, on 3 December 2026 ("Decided by the owner" below). Hyper is now built natively with Core
 Animation ("How Hyper is built, with no paid plan"); the Rive sections further down stay as the
 record of the earlier recommendation. Round three, Hyper alone, is [hyper.html](../ux/hyper.html).
-Questions 2, 3, 4 and 6 and the new questions 9 to 11 are open; question 8 waits for the owner's own
-words. Spec 391 is amended only after they are answered.
+Questions 2, 3, 4 and 6 and the new questions 9 to 11 are open. Spec 391 is amended only after they are answered.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
 published CPU or memory figures were found for any option, so cost claims below come from how each
@@ -46,14 +45,23 @@ Relayed by the 0.2 coordinator, who quoted him:
 - **Rive's paid plan:** "No, find another way, and if we need to implement something, let's see if
   there are existing libraries and best practices" (relayed by the 0.2 coordinator). So no paid plan
   of any tool, and nothing that ships with a splash screen or watermark.
-- **CC BY artwork (question 8):** relayed by the coordinator as allowed for artwork files only, with
-  credit. It goes into `CLAUDE.md`'s licence decisions once the owner says it in his own words.
+- **CC BY artwork (question 8):** "Yes, artwork only (Recommended)" (relayed): CC BY 4.0 for artwork
+  files only, credited in `NOTICE.md` and Settings → About; code stays MIT, Apache-2.0 or BSD. Asked
+  directly whether to add it to `CLAUDE.md`, the owner answered "Record it in the note only", so it
+  lives here, not in `CLAUDE.md`. The chosen route uses no such artwork yet.
+
+**Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
+name dropped from round two (it clashes with another company's product), still in one commit message
+on the branch, does not reach `master`.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
 Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash
-screen. Any paid plan exports without it", and its command line writes a `.riv` only after
-`rive login`, adding a watermark below the paid plan. The only open tools that write `.riv` files
+screen. Any paid plan exports without it". The splash is data inside the `.riv`, which the open
+runtime plays when the file's manifest marks it (`watermark.cpp` and `ManifestAsset::hasWatermark()`
+in rive-runtime). Its command line documents a watermark on publishing below the paid plan; whether
+a local build, signed out, carries it is unverified (two readings of the docs disagree), so it stays
+a later check, not the plan. Removing a watermark from a free export is not an option. The only open tools that write `.riv` files
 without the editor are a one-person npm package (MIT, version 0.1.1) and code with no licence, so
 they fail the reuse rule. rive-ios is also a prebuilt dynamic framework whose bundled parts include
 licences outside MIT, Apache-2.0 or BSD (HarfBuzz's old MIT, libpng, zlib, IJG). So Rive is out.
@@ -76,7 +84,12 @@ link that macOS 14 stops when the view is hidden. Reduce motion comes from
 `NSWorkspace.accessibilityDisplayShouldReduceMotion`. The cost is our own animation work, which the
 browser preview has already set out state by state.
 
-**How it is made.** The browser preview is the source of the poses: each state is a set of numbers
+**Fallback:** Lottie (lottie-ios, Apache-2.0) with an animation written as JSON or made in a free
+editor, the waves staying native.
+
+**How it is made.** Every shape that morphs (the body into the pill, each mouth) is drawn with the
+same points in every pose, since `CAShapeLayer.path` morphs only between such paths; Hyper's body is
+a rounded rectangle whose size and corner animate, which needs no path morph at all. The browser preview is the source of the poses: each state is a set of numbers
 (tilt, eye height, mouth, where the dot is, how far it is lying down), and the Swift version eases
 between the same numbers. Hyper's parts stay separate layers (body, rim and gloss, visor, eyes,
 brows, mouths, hands, scarf, the dot and its glow, waves), so blink, breath and gestures play
@@ -369,7 +382,8 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
    (a watermark and a short splash screen). The Cadet plan, about $9 a month for one person,
    removes it. Recommended: free while we build and measure, Cadet before the first release that
    shows Hyper.
-8. **May the repository hold CC BY artwork?** The remixed Rive files would stay under CC BY 4.0 (free
+8. **May the repository hold CC BY artwork?** *Answered, 3 December 2026: "Yes, artwork only
+   (Recommended)", recorded in this note only, at his word.* The question as asked: The remixed Rive files would stay under CC BY 4.0 (free
    to use and change, with credit), next to code that is MIT OR Apache-2.0. Like the few other
    licences you allowed by name, this would be a named exception for these files only, credited in
    `NOTICE.md` and Settings → About. Recommended: yes.
