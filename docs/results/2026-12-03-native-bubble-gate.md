@@ -88,8 +88,8 @@ Copies of 20 hotkey taps each (`HYPERME_PERF_TAPS`), ms from the tap:
 The cost was waking WebKit in an ordered-out panel, not the bubble: 0.1 with its panel ordered
 out is as slow. With the empty panel kept on screen (no shadow, letting clicks through) the first
 frame is no slower than the bead's: R-52 passes. Key-down to recording is unchanged, and still
-over R-50's 50 ms for both, as before this work. Two of the 18 taps in the "after" copy fell in
-the keychain prompt that follows each rebuild.
+over R-50's 50 ms for both, as before this work. Two taps of the "after" copy were not timed; it
+started behind the keychain prompt that follows each rebuild, which likely cut its run short.
 
 This build also has the window server's drag and the 60 pt cell; its drag and focus are not
 measured yet (the next gesture run waits for the new look).
