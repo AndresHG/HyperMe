@@ -1053,10 +1053,16 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         Some(cursor) => list_by_cursor(caller, pull, cursor, now, zone).await?,
         None => list_by_page(caller, pull, now, zone).await?,
     };
-    // A partial cursor answer changes nothing, not even the issues it did list (R-23).
-    // GitHub's page path keeps its 0.2 behaviour.
+    // A partial cursor answer changes nothing, not even the issues it did list (R-23), and says
+    // so, so the account's health line and the job-failed alert show it rather than mirroring
+    // nothing quietly (more than MAX_PAGES pages, or an answer in another shape). GitHub's page
+    // path keeps its 0.2 behaviour.
     if pull.cursor.is_some() && !listed.whole {
-        return Ok(report);
+        return Err(SyncError::Failed(format!(
+            "{}: the list was incomplete (more than {MAX_PAGES} pages, or an answer HyperMe \
+             does not read), so nothing changed",
+            pull.tool
+        )));
     }
 
     let mut seen: Vec<String> = Vec::new();
@@ -1421,10 +1427,14 @@ fn assignee_ids(issue: &Value, path: Option<&String>) -> Option<Vec<String>> {
                 .collect(),
         ),
         Some(_) => None,
-        None => issue
-            .get(path.as_str())
-            .is_some_and(Value::is_null)
-            .then(Vec::new),
+        // `lookup` skips nulls: a field present and `null` (nested too) means nobody.
+        None => {
+            let (parent, key) = match path.rsplit_once('.') {
+                Some((parent, key)) => (lookup(issue, parent)?, key),
+                None => (issue, path.as_str()),
+            };
+            parent.get(key).is_some_and(Value::is_null).then(Vec::new)
+        }
     }
 }
 
@@ -1475,14 +1485,28 @@ pub struct CloseOffer {
     pub arguments: Value,
 }
 
-/// An issue key as trackers write it: letters and digits, a hyphen, then digits (`MOB-42`).
+/// An issue key as trackers write it: an upper-case team starting with a letter, a hyphen, then
+/// digits (`MOB-42`). A workspace name such as `acme-2` is not one.
 fn looks_like_key(text: &str) -> bool {
     text.split_once('-').is_some_and(|(team, number)| {
-        !team.is_empty()
-            && team.chars().all(|c| c.is_ascii_alphanumeric())
+        team.starts_with(|c: char| c.is_ascii_uppercase())
+            && team
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
             && !number.is_empty()
             && number.chars().all(|c| c.is_ascii_digit())
     })
+}
+
+/// The key in an issue link, the part right after `issue`
+/// (`https://linear.app/acme-2/issue/MOB-42/title`), when it looks like one.
+fn key_in_link(url: &str) -> Option<&str> {
+    url.split(['?', '#'])
+        .next()?
+        .split('/')
+        .skip_while(|part| *part != "issue")
+        .nth(1)
+        .filter(|part| looks_like_key(part))
 }
 
 /// The offer for `task`, when it mirrors an issue from a connected account whose pull can
@@ -1536,7 +1560,7 @@ pub fn close_offer(
         Some(arg) => {
             arguments.insert(arg.clone(), Value::String(reference.clone()));
             url.as_deref()
-                .and_then(|url| url.split(['/', '?', '#']).find(|part| looks_like_key(part)))
+                .and_then(key_in_link)
                 .unwrap_or("this issue")
                 .to_owned()
         }
@@ -1555,4 +1579,54 @@ pub fn close_offer(
         tool,
         arguments: Value::Object(arguments),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Spec 382 R-23, coordinator's review of PR 434: `null` at the assignee path, plain or
+    /// nested, means nobody; a missing field or parent says nothing.
+    #[test]
+    fn a_null_assignee_means_nobody_at_any_depth() {
+        let path = |p: &str| p.to_owned();
+        let ids = |issue: Value, p: &str| assignee_ids(&issue, Some(&path(p)));
+        assert_eq!(ids(json!({"assigneeId": null}), "assigneeId"), Some(vec![]));
+        assert_eq!(
+            ids(json!({"assigneeId": "u1"}), "assigneeId"),
+            Some(vec!["u1".to_owned()])
+        );
+        assert_eq!(ids(json!({}), "assigneeId"), None);
+        assert_eq!(
+            ids(json!({"assignee": {"id": null}}), "assignee.id"),
+            Some(vec![])
+        );
+        assert_eq!(
+            ids(json!({"assignee": {"id": "u1"}}), "assignee.id"),
+            Some(vec!["u1".to_owned()])
+        );
+        assert_eq!(ids(json!({"assignee": {}}), "assignee.id"), None);
+        assert_eq!(ids(json!({"assignee": null}), "assignee.id"), None);
+        assert_eq!(ids(json!({}), "assignee.id"), None);
+    }
+
+    /// Coordinator's review of PR 434: the key is the part right after `issue`, upper-case.
+    #[test]
+    fn the_key_in_a_link_follows_issue() {
+        assert_eq!(
+            key_in_link("https://linear.app/acme-2/issue/MOB-42/x"),
+            Some("MOB-42")
+        );
+        assert_eq!(
+            key_in_link("https://linear.app/w/issue/A1-7#c"),
+            Some("A1-7")
+        );
+        assert_eq!(
+            key_in_link("https://linear.app/acme-2/issue/mob-42/x"),
+            None
+        );
+        assert_eq!(key_in_link("https://linear.app/acme-2/view/MOB-42"), None);
+        assert!(!looks_like_key("acme-2") && !looks_like_key("1A-2") && !looks_like_key("MOB-"));
+    }
 }

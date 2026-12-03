@@ -486,7 +486,8 @@ async fn a_failed_second_page_changes_nothing() {
 }
 
 /// R-23: an answer that does not say whether there is more, or that still says so after the
-/// last page the pull reads, is partial: nothing is read or closed.
+/// last page the pull reads, is partial: nothing is read or closed, and the pull says it failed,
+/// so the account's health line shows it.
 #[tokio::test]
 async fn a_partial_answer_closes_nothing() {
     for (no_flag, endless) in [(true, false), (false, true)] {
@@ -496,7 +497,11 @@ async fn a_partial_answer_closes_nothing() {
         fake.read("uuid-0002", Read::Is("completed", Some(ME)));
         *fake.no_more_flag.lock().unwrap() = no_flag;
         *fake.endless.lock().unwrap() = endless;
-        sync_now(&fake, &store).await;
+        let result = sync::pull_issues(&fake, &store, ACCOUNT, &pull(), now(), &Utc).await;
+        let Err(SyncError::Failed(why)) = result else {
+            panic!("{result:?}");
+        };
+        assert!(why.contains("incomplete"), "{why}");
         assert_eq!(status_of(&store, "uuid-0002").await, Status::Open);
         assert!(fake.calls_of("get_issue").is_empty(), "{no_flag} {endless}");
     }
@@ -766,9 +771,13 @@ async fn other_partial_answers_close_nothing() {
         six_then_one(&fake, &store).await;
         fake.read("uuid-0002", Read::Is("completed", Some(ME)));
         break_it(&fake);
-        sync::pull_issues(&fake, &store, ACCOUNT, &pull(), now(), &Utc)
-            .await
-            .unwrap();
+        let result = sync::pull_issues(&fake, &store, ACCOUNT, &pull(), now(), &Utc).await;
+        // A whole answer with a skipped item is not a failure; every other case is.
+        assert_eq!(
+            result.is_ok(),
+            case == "item without uuid",
+            "{case}: {result:?}"
+        );
         assert_eq!(status_of(&store, "uuid-0002").await, Status::Open, "{case}");
         assert!(fake.calls_of("get_issue").is_empty(), "{case}");
         assert!(fake.calls_of("get_user").is_empty(), "{case}");
@@ -911,8 +920,39 @@ async fn a_partial_answer_writes_nothing() {
         ],
     );
     *fake.stuck.lock().unwrap() = Some("started");
-    let report = sync_now(&fake, &store).await;
-    assert_eq!(report.issues, 0);
+    let result = sync::pull_issues(&fake, &store, ACCOUNT, &pull(), now(), &Utc).await;
+    assert!(result.is_err());
     let titles: Vec<String> = mirrors(&store).await.into_iter().map(|t| t.title).collect();
     assert_eq!(titles, ["Issue 1"]);
+}
+
+/// Coordinator's review of PR 434: the close card names the key right after `issue` in the
+/// link, so a workspace called `acme-2` is never shown as the issue; a link without a key says
+/// "this issue".
+#[tokio::test]
+async fn the_close_card_names_the_key_after_issue() {
+    let config = config(true, "[\"linear\", \"linear.write\"]");
+    let registry = gated(&config);
+    for (url, named) in [
+        (
+            "https://linear.app/acme-2/issue/MOB-42/crash-on-upload",
+            "MOB-42",
+        ),
+        ("https://linear.app/ABC-1/issue/MOB-42/x?ref=1", "MOB-42"),
+        ("https://linear.app/acme-2/issue/mob-42/x", "this issue"),
+        ("https://linear.app/acme-2/project/MOB-42", "this issue"),
+    ] {
+        let store = MemoryTaskStore::default();
+        let mut task = mirrored_task(&store).await;
+        if let Source::Mirror { url: link, .. } = &mut task.source {
+            *link = Some(url.to_owned());
+        }
+        let offer = sync::close_offer(&task, &registry, &config.connectors).unwrap();
+        assert_eq!(
+            offer.question,
+            format!("Close {named} in Linear too?"),
+            "{url}"
+        );
+        assert_eq!(offer.arguments["id"], "uuid-0042");
+    }
 }
