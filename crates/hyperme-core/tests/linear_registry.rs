@@ -127,20 +127,17 @@ fn a_linear_account_is_inert_with_the_switch_off() {
     assert!(offered(true, false).contains(&"github".to_owned()));
 }
 
-/// R-1, AC-1: with the switch on, the Linear job's allowlist holds read tools only (R-21).
+/// R-21: the tools Linear's pull will ask for (slice 6) are read tools a job may hold.
 #[test]
-fn the_linear_job_reads_only() {
-    let config = config(true, true, LINEAR);
-    let registry = gated(&config);
-    let jobs = sync::sync_jobs(&registry, &config.connectors);
-    let job = jobs
-        .iter()
-        .find(|j| j.name == "sync:linear-linear")
-        .unwrap();
-    let linear = registry.get("linear").unwrap();
-    for tool in &job.allowlist {
-        assert_eq!(linear.access(tool), ToolAccess::Read, "{tool}");
-    }
+fn the_linear_pull_reads_only() {
+    let linear = linear();
+    let pull = &linear.pulls[0];
+    let tools = [
+        pull.tool.clone(),
+        pull.check_tool.clone().unwrap(),
+        pull.me.as_ref().unwrap().tool.clone(),
+    ];
+    assert_eq!(linear.job_allowlist(&tools).unwrap(), tools);
 }
 
 /// R-3: Linear's sign-in pages are discovered at sign-in from a pinned issuer; the preset holds
@@ -359,5 +356,118 @@ fn pull_arguments_keep_their_types() {
             .as_array()
             .unwrap()
             .contains(&json!("statusType"))
+    );
+}
+
+const CUSTOM_LINEAR: &str = "[[connectors.custom]]\nid = \"linear\"\nname = \"Linear\"\n\
+                             url = \"https://mcp.example.com/mcp\"\nauth = \"bearer\"\n";
+
+/// Review of PR 423: a custom server the user named "Linear" before this preset existed keeps
+/// working, and Google and GitHub with it, whatever the 0.3 switch says. The user's entry wins
+/// over the built-in 0.3 preset of the same id.
+#[test]
+fn a_custom_server_called_linear_wins_over_the_preset() {
+    for (v0_2, v0_3) in [(true, false), (true, true), (false, false)] {
+        let config = config(v0_2, v0_3, CUSTOM_LINEAR);
+        let registry = gated(&config);
+        let linear = registry.get("linear").expect("the custom server");
+        assert!(!linear.builtin, "{v0_2} {v0_3}");
+        assert_eq!(linear.auth, Auth::Bearer);
+        assert!(registry.get("google").is_some() && registry.get("github").is_some());
+    }
+}
+
+/// Review of PR 423: "Add a server" named "Linear" never takes the built-in preset's id, even
+/// while the 0.3 switch hides the preset.
+#[test]
+fn a_new_server_called_linear_gets_another_id() {
+    let mut config = config(true, false, "");
+    let registry = cs::registry(None, &config.connectors).unwrap();
+    assert!(registry.get("linear").is_none());
+    assert!(registry.id_taken("linear"));
+    let form = cs::CustomForm {
+        name: "Linear".to_owned(),
+        url: "https://mcp.example.com/mcp".to_owned(),
+        command: String::new(),
+        auth: "none".to_owned(),
+    };
+    let id = cs::add_custom(&mut config.connectors, &registry, &form).unwrap();
+    assert_eq!(id, "linear-2");
+    assert!(cs::registry(None, &config.connectors).is_ok());
+}
+
+/// Review of PR 423, until slices 5 and 6 read the new keys: with the 0.3 switch on, a Linear
+/// account makes no ticket tool, plan, job or close offer through GitHub's code.
+#[test]
+fn a_linear_account_waits_for_its_slices_with_the_switch_on() {
+    let config = config(true, true, LINEAR);
+    let registry = gated(&config);
+    assert!(registry.get("linear").is_some());
+    let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
+    assert!(tools.get(ticket::CREATE_TICKET).is_none());
+    assert!(ticket::plan(&json!({"title": "x"}), &registry, &config.connectors).is_err());
+    assert!(sync::sync_jobs(&registry, &config.connectors).is_empty());
+    let linear = registry.get("linear").unwrap();
+    assert!(ticket::tracker_action(linear).is_none());
+    let github = registry.get("github").unwrap();
+    assert_eq!(ticket::tracker_action(github).unwrap().tool, "issue_write");
+}
+
+fn linear_mirror() -> hyperme_core::tasks::Task {
+    use hyperme_core::tasks::{Source, Task};
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 3).unwrap();
+    let mut task = Task::new(1, "Crash on upload", 0, day);
+    task.notes = Some("MOB-42".to_owned());
+    task.source = Source::Mirror {
+        name: "linear".to_owned(),
+        account: Some("linear:test".to_owned()),
+        reference: "0b5e-uuid".to_owned(),
+        url: Some("https://linear.app/example/issue/MOB-42/crash-on-upload".to_owned()),
+        untrusted: true,
+    };
+    task
+}
+
+/// AC-1, R-24: a stored Linear mirror gets no close offer with the switch off, nor (until
+/// slice 6) with it on.
+#[test]
+fn a_stored_linear_mirror_gets_no_close_offer_yet() {
+    for v0_3 in [false, true] {
+        let config = config(true, v0_3, LINEAR);
+        let offer = sync::close_offer(&linear_mirror(), &gated(&config), &config.connectors);
+        assert!(offer.is_none(), "v0_3 = {v0_3}");
+    }
+}
+
+/// Typed pull arguments reach the tool as such, with placeholders filled in nested strings.
+#[test]
+fn typed_arguments_are_filled_only_in_strings() {
+    use hyperme_core::schedule::Zone;
+    use time::{Date, Month, Time, UtcDateTime, UtcOffset};
+    struct Utc;
+    impl Zone for Utc {
+        fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
+            UtcOffset::UTC
+        }
+    }
+    let now = UtcDateTime::new(
+        Date::from_calendar_date(2026, Month::December, 3).unwrap(),
+        Time::from_hms(9, 0, 0).unwrap(),
+    );
+    let args: BTreeMap<String, serde_json::Value> = [
+        ("limit".to_owned(), json!(100)),
+        ("archived".to_owned(), json!(false)),
+        ("when".to_owned(), json!(["{now}", 3])),
+        ("nested".to_owned(), json!({"from": "{today_start}"})),
+    ]
+    .into();
+    assert_eq!(
+        sync::expand_args(&args, now, &Utc),
+        json!({
+            "limit": 100,
+            "archived": false,
+            "when": ["2026-12-03T09:00:00Z", 3],
+            "nested": {"from": "2026-12-03T00:00:00Z"},
+        })
     );
 }

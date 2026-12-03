@@ -262,8 +262,8 @@ fn build_view(
     let sheets = registry
         .connectors()
         .iter()
-        // A 0.3 preset is in the registry only when told the 0.3 switch is on (spec 382).
-        .filter(|c| c.preview.allowed(v0_2, true))
+        // A 0.2 or 0.3 preset waits for its preview switch (spec 382 R-1).
+        .filter(|c| c.preview.allowed(v0_2, registry.v0_3()))
         .filter(|c| {
             (matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
                 || matches!(c.auth, Auth::Device(_))
@@ -707,8 +707,10 @@ static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 /// A device-flow connector, refused with the 0.2 preview off (AC-2).
 fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
     let preset = connector_of(app, id)?;
-    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    if !preset.preview.allowed(v0_2, true) {
+    let config = crate::runtime::config(app).ok();
+    let v0_2 = hyperme_core::preview::v0_2_or_off(config.as_deref());
+    let v0_3 = hyperme_core::preview::v0_3_or_off(config.as_deref());
+    if !preset.preview.allowed(v0_2, v0_3) {
         return Err(format!("{} needs the 0.2 preview", preset.name));
     }
     if !matches!(preset.auth, Auth::Device(_)) {

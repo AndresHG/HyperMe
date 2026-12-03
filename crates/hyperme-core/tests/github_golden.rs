@@ -327,10 +327,14 @@ async fn a_linear_account_changes_nothing_with_the_switch_off() {
 }
 
 /// AC-2 (spec 382): with the 0.3 switch on and a Linear account beside GitHub's, GitHub's
-/// plans, mirrors and close offers stay the same; the routing between trackers is slice 5.
+/// tool, plans, job, mirrors and close offers stay the same. Until slices 5 and 6 read the
+/// new keys, Linear makes no tracker or job, so the tool schema and job list match too; slice 5
+/// changes the schema on purpose when Linear is connected (design.md, "The tool schema").
 #[tokio::test]
 async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
     let config = config(true, &format!("{WORK}{LINEAR}"));
+    golden("ticket-tool.json", &ticket_tool(&config));
     golden("ticket-plans.json", &plans(&config));
+    golden("sync-jobs.json", &sync_jobs(&config));
     golden("mirrors.json", &mirrors_and_calls(&config).await);
 }

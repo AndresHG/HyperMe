@@ -409,9 +409,9 @@ pub fn add_choices(registry: &Registry, connectors: &Connectors, v0_2: bool) -> 
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
-        // A 0.2 connector waits for the preview switch (#339, AC-2). A 0.3 one is in the
-        // registry only when it was told the 0.3 switch is on (spec 382 R-1).
-        .filter(|connector| connector.preview.allowed(v0_2, true))
+        // A 0.2 or 0.3 connector waits for its preview switch (#339, AC-2; spec 382 R-1); the
+        // registry knows the 0.3 one.
+        .filter(|connector| connector.preview.allowed(v0_2, registry.v0_3()))
         .map(|connector| {
             let (ready, note) = match connector.auth {
                 Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),
@@ -489,9 +489,8 @@ pub fn add_custom(
         "bearer" => CustomAuth::Bearer,
         other => return Err(format!("{other:?} sign-in is set in config.toml for now")),
     };
-    let taken = |id: &str| {
-        registry.get(id).is_some() || connectors.custom.iter().any(|server| server.id == id)
-    };
+    let taken =
+        |id: &str| registry.id_taken(id) || connectors.custom.iter().any(|server| server.id == id);
     let id = new_id(&form.name, &taken);
     let server = CustomServer {
         id: id.clone(),

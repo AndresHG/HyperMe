@@ -42,7 +42,12 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
         {
             continue;
         }
-        for pull in &connector.pulls {
+        // A pull whose keys wait for spec 382 slice 6 (Linear's) makes no job until then.
+        for pull in connector
+            .pulls
+            .iter()
+            .filter(|p| !p.waits_for_later_slice())
+        {
             let id = format!("{}-{}", connector.id, pull.server);
             let name = format!("sync:{id}");
             match jobs.iter_mut().find(|job| job.name == name) {
@@ -1248,7 +1253,8 @@ pub fn close_offer(
     let pull = connector
         .pulls
         .iter()
-        .find(|p| p.server == *name && p.into == "issues")?;
+        .find(|p| p.server == *name && p.into == "issues")
+        .filter(|p| !p.waits_for_later_slice())?;
     let tool = pull.close_tool.clone()?;
     if connector.access(&tool) != crate::registry::ToolAccess::Ask {
         return None;

@@ -494,6 +494,30 @@ fn default_created_url() -> String {
     "html_url|url".to_owned()
 }
 
+impl Action {
+    /// Uses a ticket key this build parses but whose planner is spec 382 slice 5: until then
+    /// the action makes no tracker, so GitHub's planner never runs it (review of PR 423).
+    pub fn waits_for_later_slice(&self) -> bool {
+        self.destination != Destination::default()
+            || self.text_arg != default_text_arg()
+            || self.created != CreatedPaths::default()
+    }
+}
+
+impl Pull {
+    /// Uses a pull key this build parses but whose mirrors are spec 382 slice 6: until then the
+    /// pull makes no job and no close offer, so GitHub's paging and checks never run it
+    /// (review of PR 423).
+    pub fn waits_for_later_slice(&self) -> bool {
+        self.over.is_some()
+            || self.cursor.is_some()
+            || self.check_id.is_some()
+            || self.close_id.is_some()
+            || self.done.is_some()
+            || self.me.is_some()
+    }
+}
+
 impl Connector {
     pub fn server(&self, id: &str) -> Option<&Server> {
         self.servers.iter().find(|server| server.id == id)
@@ -893,6 +917,12 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         Some(preview) => preview.level().map_err(fail)?,
         None => Preview::None,
     };
+    let unlisted = match file.unlisted {
+        Some(Unlisted::Off) => ToolAccess::Off,
+        Some(Unlisted::Ask) | None => ToolAccess::Ask,
+    };
+    // The preset's default for a tool, as `Connector::default_access` gives it at run time.
+    let access = |tool: &str| file.tools.listed(tool).unwrap_or(unlisted);
     if file.servers.is_empty() {
         return Err(fail("a preset needs at least one server".to_owned()));
     }
@@ -944,7 +974,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             )));
         }
         if let Some(tool) = &pull.body_tool
-            && file.tools.access(tool) != ToolAccess::Read
+            && access(tool) != ToolAccess::Read
         {
             return Err(fail(format!("body_tool {tool} is not a read tool")));
         }
@@ -963,12 +993,12 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             }
         }
         if let Some(tool) = &pull.check_tool
-            && file.tools.access(tool) != ToolAccess::Read
+            && access(tool) != ToolAccess::Read
         {
             return Err(fail(format!("check_tool {tool} is not a read tool")));
         }
         if let Some(me) = &pull.me
-            && file.tools.access(&me.tool) != ToolAccess::Read
+            && access(&me.tool) != ToolAccess::Read
         {
             return Err(fail(format!("me.tool {} is not a read tool", me.tool)));
         }
@@ -984,7 +1014,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             ));
         }
         if let Some(tool) = &pull.close_tool
-            && file.tools.access(tool) != ToolAccess::Ask
+            && access(tool) != ToolAccess::Ask
         {
             return Err(fail(format!(
                 "close_tool {tool} must ask before it runs: it changes the source"
@@ -997,7 +1027,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 }
             }
         }
-        if file.tools.access(&pull.tool) != ToolAccess::Read {
+        if access(&pull.tool) != ToolAccess::Read {
             return Err(fail(format!(
                 "a pull calls {}, which is not a read tool; pulls may only read",
                 pull.tool
@@ -1013,10 +1043,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         auth,
         servers,
         tools: file.tools,
-        unlisted: match file.unlisted {
-            Some(Unlisted::Off) => ToolAccess::Off,
-            Some(Unlisted::Ask) | None => ToolAccess::Ask,
-        },
+        unlisted,
         user_tools: ToolLists::default(),
         pulls: file.pull,
         forbidden_scopes: file.forbidden_scopes,
@@ -1072,6 +1099,26 @@ impl Registry {
                 .map_err(|e| RegistryError(format!("connectors.custom: {e}")))?;
             connectors.push(server.connector());
         }
+        // A preset file or custom server the user made before a 0.3 preset shipped may use its
+        // id ("linear"): the user's entry wins and the built-in preset is left out, so nothing
+        // the user had stops loading (review of PR 423).
+        let user_ids: HashSet<String> = connectors
+            .iter()
+            .filter(|c| !c.builtin)
+            .map(|c| c.id.clone())
+            .collect();
+        connectors.retain(|c| {
+            let replaced = c.builtin && c.preview == Preview::V0_3 && user_ids.contains(&c.id);
+            if replaced {
+                tracing::warn!(
+                    "the built-in {} preset is not loaded: a preset file or custom server uses \
+                     its id {:?}",
+                    c.name,
+                    c.id
+                );
+            }
+            !replaced
+        });
         let mut ids = HashSet::new();
         for connector in &connectors {
             if !ids.insert(connector.id.as_str()) {
@@ -1111,6 +1158,17 @@ impl Registry {
     /// The connectors shown: every one, except the 0.3 presets while the 0.3 switch is off.
     pub fn connectors(&self) -> &[Connector] {
         &self.shown
+    }
+
+    /// Whether the registry was told the 0.3 switch is on.
+    pub fn v0_3(&self) -> bool {
+        self.v0_3
+    }
+
+    /// Whether any connector loaded uses `id`, shown or not: a new custom server must not take
+    /// a hidden preset's id (review of PR 423).
+    pub fn id_taken(&self, id: &str) -> bool {
+        self.all.iter().any(|connector| connector.id == id)
     }
 
     /// Applies the user's tool switches from the config, by connector id. Switches for a
@@ -1222,6 +1280,18 @@ mod tests {
         assert_eq!(level("preview = \"v0_2\""), Ok(Preview::V0_2));
         assert_eq!(level("preview = \"v0_3\""), Ok(Preview::V0_3));
         assert!(refused(&with("preview = \"v0_4\"")).contains("v0_4"));
+
+        // Review of PR 423: the load-time checks apply `unlisted` too, so a close tool no list
+        // names is refused here rather than silently off at run time.
+        let close = |unlisted: &str| {
+            with(&format!(
+                "unlisted = \"{unlisted}\"\n[[pull]]\nserver = \"main\"\ntool = \"list_items\"\n\
+                 fields = {{ id = \"id\", title = \"title\" }}\ninto = \"issues\"\n\
+                 close_tool = \"close_item\""
+            ))
+        };
+        assert!(parse_preset(&close("ask"), "t", false).is_ok());
+        assert!(refused(&close("off")).contains("close_tool close_item must ask"));
 
         let off = parse_preset(&with("unlisted = \"off\""), "t", false).unwrap();
         assert_eq!(off.default_access("anything_new"), ToolAccess::Off);
