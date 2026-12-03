@@ -938,7 +938,7 @@ fn show(app: &AppHandle, view: View) {
         place(app, width);
         let _ = events::Pill(view.clone()).emit_to(app, PILL);
     }
-    on_panel(app, |panel| panel.show());
+    on_panel(app, show_panel);
     if let Some(ms) = view.hide_after_ms {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -1011,7 +1011,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     if !update {
         hold_card_keys(app, &card);
     }
-    on_panel(app, |panel| panel.show());
+    on_panel(app, show_panel);
     shadow(app, pill::wants_shadow("card"));
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
     // screen, so it stays until Copy or Close instead of shrinking back after a minute.
@@ -1490,7 +1490,23 @@ fn hide(app: &AppHandle) {
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
-    on_panel(app, |panel| panel.hide());
+    if pill::orders_out_at_rest(crate::native_bubble::mac::active()) {
+        on_panel(app, |panel| panel.hide());
+    } else {
+        // Spec 391, R-52: the empty panel stays on screen so WebKit keeps drawing, and lets
+        // every click and hover through to what is under it until the next pill.
+        on_panel(app, |panel| {
+            panel.set_has_shadow(false);
+            panel.set_ignores_mouse_events(true);
+        });
+    }
+}
+
+/// Orders the panel in and lets it take clicks again (at rest with the native bubble it lets
+/// them through, spec 391, R-52).
+fn show_panel(panel: &dyn tauri_nspanel::Panel) {
+    panel.set_ignores_mouse_events(false);
+    panel.show();
 }
 
 /// Runs `action` on the pill panel on the main thread. AppKit windows may only be ordered in or

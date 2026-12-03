@@ -143,6 +143,13 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
     rest(show_while_idle && !native_bubble)
 }
 
+/// Whether the panel is ordered out when nothing shows (spec 391, R-52). With the native bubble
+/// the empty panel stays on screen, transparent and letting clicks through, because WebKit stops
+/// drawing an ordered-out panel and is slow to wake for the next pill. In 0.1 it is ordered out.
+pub fn orders_out_at_rest(native_bubble: bool) -> bool {
+    !native_bubble
+}
+
 /// Width of the panel at rest: the 14 pt bead with a little room around it, so only the bead
 /// itself takes clicks.
 pub const BEAD_WIDTH: f64 = 22.0;
@@ -965,6 +972,16 @@ mod tests {
         assert_eq!(rest_for(false, true), Change::Hide);
         assert_eq!(rest_for(true, false), rest(true));
         assert_eq!(rest_for(false, false), rest(false));
+    }
+
+    /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
+    /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
+    /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
+    /// the empty panel stays on screen at rest, letting clicks through. Without it, 0.1 exactly.
+    #[test]
+    fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
+        assert!(!orders_out_at_rest(true));
+        assert!(orders_out_at_rest(false));
     }
 
     /// The label sits in the exact centre: the state's mark is drawn at the left edge, so the

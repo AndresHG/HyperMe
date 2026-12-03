@@ -20,8 +20,9 @@
 #   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures] [path/to/hyperme]
 #
 # `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
-# windows, 5 minutes from launch, and prints only the focus and drag tables. It sends no
-# notification: whoever runs it tells the owner when to start and stop.
+# windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
+# count of hovers, clicks, drags and the slow drag on the terminal, and it stops once all are
+# done (6 minutes at most). It prints only the focus and drag tables and sends no notification.
 #
 # Local only, never in CI: it needs a display and the Microphone permission. Numbers only.
 # It sets `[preview] v0_2` in the test copies' config ("HyperMe Dev") for each run and puts the
@@ -101,18 +102,47 @@ run() {
   sleep 2
 }
 
-# The owner's gestures alone, for 5 minutes from launch.
+# The owner's gestures alone: the bubble in the middle of the main screen, a live count of each
+# step on this terminal, and the copy stopped once every count is reached (or after 6 minutes).
+count() {
+  /usr/bin/python3 -I - "$work/native.gate" <<'PY2'
+import json, sys
+n = {"entered": 0, "click": 0, "drag_ended": 0}
+longest, start, prev = 0.0, None, None
+try:
+    for line in open(sys.argv[1]):
+        o = json.loads(line)
+        if o.get("after_ms") == 0 and o.get("event") in n: n[o["event"]] += 1
+        if "drag" in o:
+            m = o["drag"][5]
+            if prev is None or m - prev > 0.1: start = m
+            prev = m; longest = max(longest, m - start)
+except FileNotFoundError:
+    pass
+print(f"{min(n['entered'], 10)}/10 {min(n['click'], 10)}/10 {min(n['drag_ended'], 10)}/10 {min(longest, 30):.0f}/30",
+      "done" if n["entered"] >= 10 and n["click"] >= 10 and n["drag_ended"] >= 10 and longest >= 25 else "")
+PY2
+}
 gestures() {
   sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
-  env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" "$app" >/dev/null 2>&1 &
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
+    "$app" >/dev/null 2>&1 &
   app_pid=$!
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  echo "gestures: pid $app_pid, until $(date -r $((started + 300)) +%H:%M:%S)" >&2
-  until_s 300
+  echo "gestures: pid $app_pid. The dark dot is in the middle of the screen." >&2
+  echo "Live count: hovers  clicks  drags  slow drag (seconds)" >&2
+  while [ "$(since)" -lt 360 ]; do
+    line=$(count)
+    printf '\r%s   ' "$line" >&2
+    case "$line" in *done*) break ;; esac
+    sleep 1
+  done
+  echo >&2
   kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
+  echo "All done, thank you. The test dot is gone." >&2
 }
 
 case "$only" in
