@@ -4,9 +4,12 @@
 [391](../../specs/391-dot-quick-sheet/spec.md). **Preview:**
 [round two](../ux/companion-avatar-round-2.html), the characters to choose from, and
 [round one](../ux/companion-avatar.html), the first sketch of the states (open them in a browser).
-**Status:** the owner chose the character and the way to make it on 3 December 2026 ("Decided
-by the owner" below). The rest is still a proposal: questions 2, 3, 4 and 6, and the new
-questions 7 and 8, are open, and spec 391 is amended only after they are answered.
+**Status:** the owner chose the character and the way to make it, and turned down Rive's paid
+plan, on 3 December 2026 ("Decided by the owner" below). Hyper is now built natively with Core
+Animation ("How Hyper is built, with no paid plan"); the Rive sections further down stay as the
+record of the earlier recommendation. Round three, Hyper alone, is [hyper.html](../ux/hyper.html).
+Questions 2, 3, 4 and 6 and the new questions 9 to 11 are open; question 8 waits for the owner's own
+words. Spec 391 is amended only after they are answered.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
 published CPU or memory figures were found for any option, so cost claims below come from how each
@@ -40,6 +43,52 @@ Relayed by the 0.2 coordinator, who quoted him:
   ourselves and take from a CC BY Rive community character where it helps (its state machine,
   rig or motion), with credit in `NOTICE.md`. That reading is the coordinator's, not the owner's
   words; this note follows it.
+- **Rive's paid plan:** "No, find another way, and if we need to implement something, let's see if
+  there are existing libraries and best practices" (relayed by the 0.2 coordinator). So no paid plan
+  of any tool, and nothing that ships with a splash screen or watermark.
+- **CC BY artwork (question 8):** relayed by the coordinator as allowed for artwork files only, with
+  credit. It goes into `CLAUDE.md`'s licence decisions once the owner says it in his own words.
+
+## How Hyper is built, with no paid plan (checked 3 December 2026)
+
+Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash
+screen. Any paid plan exports without it", and its command line writes a `.riv` only after
+`rive login`, adding a watermark below the paid plan. The only open tools that write `.riv` files
+without the editor are a one-person npm package (MIT, version 0.1.1) and code with no licence, so
+they fail the reuse rule. rive-ios is also a prebuilt dynamic framework whose bundled parts include
+licences outside MIT, Apache-2.0 or BSD (HarfBuzz's old MIT, libpng, zlib, IJG). So Rive is out.
+
+| Route | Licence | Free way to author | Rust drives state and level | At rest | CC BY art |
+| --- | --- | --- | --- | --- | --- |
+| **Core Animation layers with a state machine in Swift (chosen)** | Part of macOS; PocketSVG (MIT, maintained) turns SVG paths into `CGPath` | Hand-drawn SVG, kept in the repository and checked in the browser preview, as `hyper.html` already is | A state number and a 0-to-1 level over the existing swift-rs bridge; the level moves the wave layers only while listening | Repeating `CAAnimation`s (blink, breath) run in Core Animation's render tree, so HyperMe does no work per frame; with "Still" nothing is attached at all. To be measured | Yes, as SVG with credit |
+| Lottie (lottie-ios, Apache-2.0) for canned moments, native layers for the waves | Apache-2.0 | Glaxnimate (GPL-3.0, a tool we never ship), hand-written JSON | Markers for segments; its fast engine refuses a live value per frame, so the waves stay native | Fast engine renders through Core Animation | Only if redrawn: a Rive file does not convert |
+| dotLottie or ThorVG | MIT | LottieFiles tools (free tier limits), JSON | Numeric inputs to a state machine; dotlottie-rs could link from Rust | Draws every frame on the CPU while animating | As above |
+| Rive | Player MIT; editor paid | Free plan only with a splash or watermark | Data binding | Draws in HyperMe's own process | Yes, but any export carries the splash |
+| SpriteKit | Part of macOS | Sprites | Actions | Its own frame loop | Rarely useful |
+
+**Why Core Animation.** It is Apple's own animation system, the standard way Mac apps animate, with no
+new runtime and no licence exception. It suits a character made of a few rounded shapes, which is
+what Hyper is: the morph into the pill is the body's rounded rectangle changing size and corner, the
+face fading out and the waves fading in, all animatable layer properties. Apple's guide says the
+render tree "performs the actual animations", so a looping blink costs HyperMe almost nothing; the
+voice waves are the only part that changes every frame, and only while you dictate, from a display
+link that macOS 14 stops when the view is hidden. Reduce motion comes from
+`NSWorkspace.accessibilityDisplayShouldReduceMotion`. The cost is our own animation work, which the
+browser preview has already set out state by state.
+
+**How it is made.** The browser preview is the source of the poses: each state is a set of numbers
+(tilt, eye height, mouth, where the dot is, how far it is lying down), and the Swift version eases
+between the same numbers. Hyper's parts stay separate layers (body, rim and gloss, visor, eyes,
+brows, mouths, hands, scarf, the dot and its glow, waves), so blink, breath and gestures play
+together. The red mark, the icon by the head and the speech bubbles stay where spec 391 puts them.
+A CC BY community file can still lend a shape or an idea, redrawn as SVG with credit; none is needed
+for round three.
+
+**The spike, next.** Inside the native bubble from slice 1 (PR 413): Hyper's body, face, dot and waves
+as Core Animation layers, and three modes measured on the owner's Mac by pid, with one test copy the
+coordinator agrees to: still, alive (blink, breath, a gesture now and then) and listening with the
+level at 30 a second. Measured: idle CPU and memory against R-34 and R-35 and `CLAUDE.md`'s budgets,
+and the first listening frame against 0.1.
 
 ## Recommendation in short
 
@@ -49,7 +98,8 @@ Relayed by the 0.2 coordinator, who quoted him:
    they do beside the bubble now (QS-12).
 2. **Later:** speaking aloud, which needs a voice, a setting and privacy rules. Mail news comes in
    0.3 with mail.
-3. **Built with Rive,** an existing library, as the owner asked. Its player is MIT, it has state machines
+3. *Replaced on 3 December 2026: built with Core Animation, since the owner turned down Rive's paid
+   plan ("How Hyper is built, with no paid plan"). The earlier text:* **Built with Rive,** an existing library, as the owner asked. Its player is MIT, it has state machines
    that blend one state into the next, and it can follow a live number such as the voice level.
    We build Hyper in Rive ourselves, partly from a remixed community character ("How Hyper gets
    built"). The C interface stays the same whichever
@@ -314,7 +364,8 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 6. **Show your words while you talk?** A bubble beside the companion could show the words as you
    speak, which the pill does not do today. It depends on the speech provider. Recommended: not in
    0.2; keep the waves only.
-7. **Rive's paid plan when it ships?** On the free plan the file the app plays carries Rive's logo
+7. **Rive's paid plan when it ships?** *Answered, 3 December 2026: "No, find another way" (relayed);
+   Hyper is built with Core Animation.* The question as asked: On the free plan the file the app plays carries Rive's logo
    (a watermark and a short splash screen). The Cadet plan, about $9 a month for one person,
    removes it. Recommended: free while we build and measure, Cadet before the first release that
    shows Hyper.
@@ -323,7 +374,27 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
    licences you allowed by name, this would be a named exception for these files only, credited in
    `NOTICE.md` and Settings → About. Recommended: yes.
 
+9. **Does Hyper look right?** Round three ([hyper.html](../ux/hyper.html)): anything to change.
+10. **Dictating:** lie down into the logo's pill with waves (as shown), or stay standing and hold the
+    waves?
+11. **Motion when waiting:** too much, too little or right?
+
 ## Sources
+
+Added 3 December 2026 for the route without a paid plan:
+[Rive pricing](https://rive.app/pricing), [Rive CLI commands](https://rive.app/docs/cli/reference/commands.md),
+[Rive format](https://rive.app/docs/runtimes/advanced-topic/format.md),
+[rive-runtime dependencies](https://github.com/rive-app/rive-runtime/tree/main/dependencies),
+[rive-generator on npm](https://registry.npmjs.org/@stevysmith/rive-generator),
+[lottie-ios](https://github.com/airbnb/lottie-ios) (value providers in the Core Animation engine:
+`Sources/Private/CoreAnimation/ValueProviderStore.swift`), [Glaxnimate formats](https://docs.glaxnimate.org/en/formats.html),
+[PocketSVG](https://github.com/pocketsvg/PocketSVG), [ThorVG](https://github.com/thorvg/thorvg),
+[dotlottie-ios](https://github.com/LottieFiles/dotlottie-ios),
+[Core Animation basics](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/CoreAnimationBasics/CoreAnimationBasics.html),
+[NSView.displayLink](https://developer.apple.com/documentation/appkit/nsview/displaylink(target:selector:)),
+[Reduce motion](https://developer.apple.com/documentation/appkit/nsworkspace/accessibilitydisplayshouldreducemotion).
+
+Earlier:
 
 Fetched 3 December 2026:
 
