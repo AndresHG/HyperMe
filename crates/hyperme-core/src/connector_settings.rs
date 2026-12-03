@@ -36,6 +36,28 @@ pub struct AccountEntry {
     /// Other repositories a ticket may go to, picked by saying their name ("in mobile app").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<String>,
+    /// A tracker account whose destinations are not repositories (Linear: a team): the id of
+    /// the destination a ticket goes to when none is said (spec 382 R-15, D-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_destination: Option<String>,
+    /// The destinations a ticket may go to, each with the name the tracker gives it and the
+    /// name the user says, when that differs ("the mobile team").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<DestinationEntry>,
+}
+
+/// A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+/// destinations"): Linear's team, by the key Linear accepts as `team`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestinationEntry {
+    /// What the tool takes, such as the team key `MOB`.
+    pub id: String,
+    /// The tracker's name for it, such as `Mobile` (from `list_teams` at setup).
+    pub name: String,
+    /// The user's spoken name, when it differs ("website").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 fn yes() -> bool {
@@ -75,6 +97,18 @@ impl AccountEntry {
         }
         for repo in self.default_repo.iter().chain(&self.repos) {
             crate::commands::ticket::check_repo(repo)?;
+        }
+        for destination in &self.destinations {
+            if destination.id.trim().is_empty() || destination.name.trim().is_empty() {
+                return Err("a destination needs an id and a name".to_owned());
+            }
+        }
+        if self
+            .default_destination
+            .as_deref()
+            .is_some_and(|d| d.trim().is_empty())
+        {
+            return Err("the default destination is empty".to_owned());
         }
         Ok(())
     }
@@ -190,6 +224,8 @@ fn custom_row(
         features: Vec::new(),
         default_repo: None,
         repos: Vec::new(),
+        default_destination: None,
+        destinations: Vec::new(),
     };
     let (state, tone) = account_state(&entry, health(&connector.id, ""), now);
     Row {

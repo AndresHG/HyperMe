@@ -67,6 +67,9 @@ pub struct Said {
     pub trace_key: Option<u64>,
     /// The row a Retry from the page retried.
     pub retry_of: Option<i64>,
+    /// The tracker account a ticket ↵ made went to, so the next ticket with no tracker named
+    /// goes there too (spec 382 R-16b).
+    pub account: Option<String>,
 }
 
 impl Said {
@@ -86,6 +89,7 @@ impl Said {
             link: None,
             trace_key: command.trace_key,
             retry_of: None,
+            account: None,
         }
     }
 
@@ -172,6 +176,7 @@ fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::histo
         undo,
         trace_key: said.trace_key.map(|k| k as i64),
         retry_of: said.retry_of,
+        account: said.account.clone(),
     }
 }
 
@@ -585,7 +590,31 @@ async fn work_out(
             match call.tool.name.as_str() {
                 "answer" | "today" => Err(Handed::Question),
                 CREATE_TICKET => {
-                    match ticket::plan(&call.arguments, &connectors, &config.connectors) {
+                    // Spec 382 R-16b: the last tracker used, read only with two trackers
+                    // connected, so with GitHub alone the history is never read (R-16a).
+                    let last = if ticket::routes_by_last_used(&connectors, &config.connectors) {
+                        let app = app.clone();
+                        tokio::task::spawn_blocking(move || {
+                            crate::runtime::with_history(&app, |h| {
+                                h.last_ticket_account(CREATE_TICKET)
+                            })
+                            .ok()
+                            .flatten()
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    match ticket::plan_with(
+                        &call.arguments,
+                        &connectors,
+                        &config.connectors,
+                        last.as_deref(),
+                        // A tracker or team counts as named only when the words hold it.
+                        Some(&said.text),
+                    ) {
                         Ok(plan) => {
                             let card = ticket_card(&plan, &said);
                             Ok(Some((Step::Ticket { plan, said }, Some(card))))
@@ -787,6 +816,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Made::Created(link) => {
                     said.steps.push("Created after ↵".to_owned());
                     said.link = link;
+                    said.account = Some(plan.account.clone());
                     finished(app, &said);
                 }
                 Made::Not(why) => said.steps.push(format!("Not created: {why}")),
@@ -826,6 +856,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                         options: vec![],
                         main: Some("Paste as text".to_owned()),
                         second: None,
+                        attention: None,
                     },
                 ),
                 Err(UndoError::EditedSince) => {
@@ -1022,14 +1053,15 @@ async fn make_ticket(
     };
     match run_ticket(&server, plan, &Pressed).await {
         Ok(TicketEnd::Created(created)) => {
-            let title = match created.number {
-                Some(n) => format!("Ticket #{n} created"),
-                None => "Ticket created".to_owned(),
-            };
+            // R-20: the identifier (MOB-42) or GitHub's number, and the link.
+            let (title, line) = ticket::done(plan, Some(&created));
             let link = Some(created.url.clone()).filter(|u| !u.is_empty());
-            (notice_for(None, &title, &created.url), Made::Created(link))
+            (notice_for(None, &title, &line), Made::Created(link))
         }
-        Ok(TicketEnd::Made) => (notice_for(None, "Ticket created", ""), Made::Created(None)),
+        Ok(TicketEnd::Made) => {
+            let (title, line) = ticket::done(plan, None);
+            (notice_for(None, &title, &line), Made::Created(None))
+        }
         Ok(TicketEnd::Dropped) => not_created("Nothing was created"),
         Err(why) => not_created(&why.to_string()),
     }
@@ -1070,6 +1102,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         options: vec![],
         main: None,
         second: None,
+        attention: None,
     }
 }
 
@@ -1106,6 +1139,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         options: vec![],
         main: Some("Undo".to_owned()),
         second: None,
+        attention: None,
     }
 }
 
@@ -1118,23 +1152,37 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         options: vec![],
         main: Some("Save".to_owned()),
         second: Some("Paste as text".to_owned()),
+        attention: None,
     }
 }
 
+/// The ticket's preview card. When the tracker was picked rather than named and two trackers
+/// are connected, the first line says where with the flag, "GitHub · owner/name, last used",
+/// in the attention colour (spec 382 R-16a); otherwise the lines are the preview's, as in 0.2.
 fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
+    let mut lines: Vec<String> = plan
+        .preview
+        .lines
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect();
+    let attention = plan.flag.map(|flag| {
+        let first = format!("{}, {flag}", plan.place);
+        match lines.first_mut() {
+            Some(line) => *line = first,
+            None => lines.push(first),
+        }
+        0
+    });
     CommandView {
         serial: 0,
         step: CommandStep::Confirm,
         title: plan.preview.title.clone(),
-        lines: plan
-            .preview
-            .lines
-            .iter()
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect(),
+        lines,
         options: vec![],
         main: Some(plan.preview.enter.clone()),
         second: unkept(Some(said)).map(|_| "Paste as text".to_owned()),
+        attention,
     }
 }
 
@@ -1165,6 +1213,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         options,
         main: None,
         second: unkept(Some(said_by)).map(|_| "Paste as text".to_owned()),
+        attention: None,
     }
 }
 
@@ -1270,6 +1319,7 @@ mod tests {
             link: None,
             trace_key: Some(1_795_000_000_000_001),
             retry_of: None,
+            account: None,
         }
     }
 
@@ -1306,7 +1356,30 @@ mod tests {
                 lines: vec![("Title".to_owned(), "Login bug".to_owned())],
                 enter: "Create".to_owned(),
             },
+            place: "GitHub · octo-org/rocket".to_owned(),
+            flag: None,
+            created: Default::default(),
+            check_in: "the repository".to_owned(),
         }
+    }
+
+    /// Spec 382 R-16a, AC-10: a tracker picked rather than named puts "GitHub · owner/name,
+    /// last used" on the first line, in the attention colour; a named one keeps the preview's
+    /// lines, as in 0.2.
+    #[test]
+    fn a_picked_tracker_is_flagged_on_the_card() {
+        let mut plan = ticket_plan();
+        plan.preview
+            .lines
+            .insert(0, ("Repository".to_owned(), "octo-org/rocket".to_owned()));
+        let plain = ticket_card(&plan, &said(Some(1)));
+        assert_eq!(plain.lines[0], "Repository: octo-org/rocket");
+        assert_eq!(plain.attention, None);
+        plan.flag = Some("last used");
+        let flagged = ticket_card(&plan, &said(Some(1)));
+        assert_eq!(flagged.lines[0], "GitHub · octo-org/rocket, last used");
+        assert_eq!(flagged.lines[1], "Title: Login bug");
+        assert_eq!(flagged.attention, Some(0));
     }
 
     /// Review of PR 365 (AC-13): every way the runtime lets go of a card (Esc, a new dictation

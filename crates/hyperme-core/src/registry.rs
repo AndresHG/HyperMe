@@ -445,6 +445,10 @@ pub struct Action {
     /// Ticket actions: where the created issue's link and key are in the answer (R-20).
     #[serde(default)]
     pub created: CreatedPaths,
+    /// Ticket actions: the marker the tracker turns into a mention that notifies someone
+    /// (Linear `@`): the card names who will be notified before ↵ (spec 382 R-34). None for
+    /// GitHub, whose card is unchanged.
+    pub mentions: Option<String>,
 }
 
 /// Where a ticket goes: the card's label and the arguments filled from the destination.
@@ -492,16 +496,6 @@ impl Default for CreatedPaths {
 
 fn default_created_url() -> String {
     "html_url|url".to_owned()
-}
-
-impl Action {
-    /// Uses a ticket key this build parses but whose planner is spec 382 slice 5: until then
-    /// the action makes no tracker, so GitHub's planner never runs it (review of PR 423).
-    pub fn waits_for_later_slice(&self) -> bool {
-        self.destination != Destination::default()
-            || self.text_arg != default_text_arg()
-            || self.created != CreatedPaths::default()
-    }
 }
 
 impl Pull {
@@ -961,6 +955,13 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 "{}: destination.args takes one argument or two (owner/name)",
                 action.tool
             )));
+        }
+        if action
+            .mentions
+            .as_deref()
+            .is_some_and(|m| m.trim().is_empty())
+        {
+            return Err(fail(format!("{}: mentions must not be empty", action.tool)));
         }
     }
     for pull in &file.pull {

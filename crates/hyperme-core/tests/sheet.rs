@@ -187,6 +187,8 @@ fn account(label: &str, enabled: bool, features: &[&str]) -> AccountEntry {
         features: features.iter().map(|f| (*f).to_owned()).collect(),
         default_repo: None,
         repos: Vec::new(),
+        default_destination: None,
+        destinations: Vec::new(),
     }
 }
 

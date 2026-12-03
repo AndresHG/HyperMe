@@ -419,23 +419,29 @@ fn a_new_server_called_linear_gets_another_id() {
     assert!(cs::registry(None, &config.connectors).is_ok());
 }
 
-/// Review of PR 423, until slice 5 reads the new action keys: with the 0.3 switch on, a Linear
-/// account makes no ticket tool or plan through GitHub's code. Its mirror job is slice 6's.
+/// Review of PR 423: slice 5 reads the ticket keys, so with the 0.3 switch on a Linear account
+/// with its write switch is a tracker (it has no default team here, so a plan says to pick
+/// one), and slice 6 gives it its mirror job.
 #[test]
-fn a_linear_account_waits_for_its_slices_with_the_switch_on() {
+fn a_linear_account_is_a_tracker_with_the_switch_on() {
     let config = config(true, true, LINEAR);
     let registry = gated(&config);
     assert!(registry.get("linear").is_some());
     let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
-    assert!(tools.get(ticket::CREATE_TICKET).is_none());
-    assert!(ticket::plan(&json!({"title": "x"}), &registry, &config.connectors).is_err());
+    assert!(tools.get(ticket::CREATE_TICKET).is_some());
+    assert_eq!(
+        ticket::plan(&json!({"title": "x"}), &registry, &config.connectors)
+            .unwrap_err()
+            .to_string(),
+        "Pick a default team for tickets in Settings → Connectors → Linear"
+    );
     let jobs = sync::sync_jobs(&registry, &config.connectors);
     assert_eq!(
         jobs.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(),
         ["sync:linear-linear"]
     );
     let linear = registry.get("linear").unwrap();
-    assert!(ticket::tracker_action(linear).is_none());
+    assert_eq!(ticket::tracker_action(linear).unwrap().tool, "save_issue");
     let github = registry.get("github").unwrap();
     assert_eq!(ticket::tracker_action(github).unwrap().tool, "issue_write");
 }

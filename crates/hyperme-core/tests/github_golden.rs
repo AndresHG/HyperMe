@@ -297,7 +297,9 @@ async fn mirrors_and_the_close_offer_are_as_in_0_2() {
 }
 
 const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
-                      features = [\"linear\", \"linear.write\"]\n";
+                      features = [\"linear\", \"linear.write\"]\n\
+                      default_destination = \"MOB\"\n\
+                      destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
 
 fn sync_jobs(config: &Config) -> Value {
     let jobs: Vec<Value> = sync::sync_jobs(&registry(config), &config.connectors)
@@ -327,14 +329,20 @@ async fn a_linear_account_changes_nothing_with_the_switch_off() {
 }
 
 /// AC-2 (spec 382): with the 0.3 switch on and a Linear account beside GitHub's, GitHub's
-/// tool, plans, job, mirrors and close offers stay the same. Until slice 5 reads the new
-/// action keys, Linear makes no tracker, so the tool schema matches too; slice 5 changes the
-/// schema on purpose when Linear is connected (design.md, "The tool schema"). Linear's own
-/// mirror job (slice 6) stands beside GitHub's, which is unchanged.
+/// plans (call and card lines), mirrors and close offers stay the same. The tool schema
+/// changes on purpose when Linear is connected (design.md, "The tool schema": `destination`
+/// for `repo`, and `tracker`), so it is checked here rather than against the 0.2 file; the
+/// plans still read a `repo` said, and the tracker's flag is not among the card's lines.
+/// Linear's own mirror job (slice 6) stands beside GitHub's, which is unchanged.
 #[tokio::test]
 async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
     let config = config(true, &format!("{WORK}{LINEAR}"));
-    golden("ticket-tool.json", &ticket_tool(&config));
+    let tool = ticket_tool(&config);
+    let properties = tool["schema"]["properties"].as_object().unwrap();
+    assert!(properties.contains_key("destination") && !properties.contains_key("repo"));
+    assert_eq!(properties["tracker"]["enum"], json!(["GitHub", "Linear"]));
+    assert_eq!(tool["name"], "create_ticket");
+    assert_eq!(tool["class"], "Outside");
     golden("ticket-plans.json", &plans(&config));
     let Value::Array(jobs) = sync_jobs(&config) else {
         unreachable!()
