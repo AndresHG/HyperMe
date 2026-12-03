@@ -1,0 +1,526 @@
+//! Spec 382 slice 5: Linear tickets. The planner on destinations (a Linear team as well as a
+//! GitHub `owner/name`), the tool schema built from the connected trackers, "in Linear" by
+//! voice, the last tracker used and its flag on the card (L-2), the `created` paths, and the
+//! `@name` notice. Tests cite spec 382's AC-n. Team, repository and issue names are invented.
+
+use std::path::Path;
+
+use hyperme_core::commands::ticket::{self, Created, TicketError};
+use hyperme_core::commands::tools::ToolRegistry;
+use hyperme_core::config::Config;
+use hyperme_core::connector_settings as cs;
+use hyperme_core::preview;
+use hyperme_core::registry::Registry;
+use serde_json::{Value, json};
+
+const DEFAULT_CONFIG: &str = include_str!("../src/config/default-config.toml");
+
+const GITHUB: &str = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                      default_repo = \"octo-org/rocket\"\n\
+                      repos = [\"octo-org/dotfiles\", \"acme/mobile-app\"]\n";
+
+const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+                      features = [\"linear\", \"linear.write\"]\ndefault_destination = \"MOB\"\n\
+                      destinations = [{ id = \"MOB\", name = \"Mobile\" }, \
+                      { id = \"WEB\", name = \"Web\", said = \"website\" }, \
+                      { id = \"API\", name = \"Backend\", said = \"core\" }, \
+                      { id = \"OPS\", name = \"Operations\", said = \"core\" }]\n";
+
+/// The config with the 0.2 switch on, the 0.3 switch as given, and `extra` appended.
+fn config(v0_3: bool, extra: &str) -> Config {
+    let text = DEFAULT_CONFIG
+        .replace("v0_2 = false", "v0_2 = true")
+        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+    Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
+}
+
+/// The registry as the app builds it for tickets.
+fn registry(config: &Config) -> Registry {
+    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+}
+
+fn both() -> Config {
+    config(true, &format!("{GITHUB}{LINEAR}"))
+}
+
+fn plan(config: &Config, args: Value, last: Option<&str>) -> ticket::TicketPlan {
+    ticket::plan_with(&args, &registry(config), &config.connectors, last)
+        .unwrap_or_else(|e| panic!("{args}: {e}"))
+}
+
+fn schema(config: &Config) -> Option<Value> {
+    ToolRegistry::built_in()
+        .with_tickets(&registry(config), &config.connectors)
+        .get(ticket::CREATE_TICKET)
+        .map(|tool| tool.schema.clone())
+}
+
+fn first_line(plan: &ticket::TicketPlan) -> (String, String) {
+    plan.preview.lines[0].clone()
+}
+
+/// AC-9, R-13, R-18, R-19: "in Linear" with a default team: the card shows "Linear · Mobile",
+/// the title and the text; the call is `save_issue` with `team`, `title` and `description`,
+/// and never an `id`, an `assignee` or a `state`.
+#[test]
+fn a_linear_ticket_goes_to_the_default_team() {
+    let config = both();
+    let plan = plan(
+        &config,
+        json!({"title": "Crash on upload", "body": "The sheet closes and the app quits.", "tracker": "Linear"}),
+        Some("github:work"),
+    );
+    assert_eq!(plan.account, "linear:test");
+    assert_eq!(plan.connector, "linear");
+    assert_eq!(plan.server, "linear");
+    assert_eq!(plan.tool, "save_issue");
+    assert_eq!(
+        plan.arguments,
+        json!({"team": "MOB", "title": "Crash on upload", "description": "The sheet closes and the app quits."})
+    );
+    assert_eq!(
+        first_line(&plan),
+        ("Team".to_owned(), "Linear · Mobile".to_owned())
+    );
+    assert_eq!(plan.place, "Linear · Mobile");
+    assert_eq!(plan.flag, None, "a named tracker shows no flag");
+    assert_eq!(
+        plan.preview.lines[1..],
+        [
+            ("Title".to_owned(), "Crash on upload".to_owned()),
+            (
+                "Text".to_owned(),
+                "The sheet closes and the app quits.".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(plan.preview.title, "New Linear issue in Linear · test");
+    assert_eq!(plan.preview.enter, "Create issue");
+
+    // Labels go only when said; the model's other keys never reach the call (R-18).
+    let labelled = self::plan(
+        &config,
+        json!({"title": "Dark mode", "tracker": "linear", "labels": ["Feature"]}),
+        None,
+    );
+    assert_eq!(
+        labelled.arguments,
+        json!({"team": "MOB", "title": "Dark mode", "labels": ["Feature"]})
+    );
+}
+
+/// AC-10, R-15, R-16, R-17: routing with both trackers connected and GitHub used last.
+#[test]
+fn routing_follows_the_words_then_the_last_tracker() {
+    let config = both();
+    let last = Some("github:work");
+    let team = |args: Value| {
+        let plan = plan(&config, args, last);
+        (plan.account, plan.arguments["team"].clone(), plan.flag)
+    };
+    // A team said picks Linear, with case, spacing, "the" and "team" ignored.
+    for said in [
+        "the Mobile team",
+        "mobile",
+        "MOB",
+        "  Mobile  Team ",
+        "el equipo mobile",
+    ] {
+        assert_eq!(
+            team(json!({"title": "X", "destination": said})),
+            ("linear:test".to_owned(), json!("MOB"), None),
+            "{said}"
+        );
+    }
+    // The spoken name the user gave a team.
+    assert_eq!(
+        team(json!({"title": "X", "destination": "website"})).1,
+        json!("WEB")
+    );
+    // A tracker and a team of it, both named.
+    assert_eq!(
+        team(json!({"title": "X", "tracker": "Linear", "destination": "Web"})).1,
+        json!("WEB")
+    );
+
+    // "in GitHub" picks GitHub's default repository, with no flag.
+    let github = plan(&config, json!({"title": "X", "tracker": "GitHub"}), last);
+    assert_eq!(github.account, "github:work");
+    assert_eq!(github.arguments["repo"], "rocket");
+    assert_eq!(github.flag, None);
+    // A repository said picks GitHub, as in 0.2.
+    let named = plan(
+        &config,
+        json!({"title": "X", "destination": "dotfiles"}),
+        last,
+    );
+    assert_eq!(named.arguments["repo"], "dotfiles");
+    assert_eq!(named.flag, None);
+
+    // A name two teams share is refused with both, never guessed.
+    let error = ticket::plan_with(
+        &json!({"title": "X", "destination": "core"}),
+        &registry(&config),
+        &config.connectors,
+        last,
+    )
+    .unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("Backend") && text.contains("Operations"),
+        "{text}"
+    );
+
+    // Nothing named: the last tracker used, flagged on the card's first line.
+    let fallback = plan(&config, json!({"title": "X"}), last);
+    assert_eq!(fallback.account, "github:work");
+    assert_eq!(fallback.flag, Some("last used"));
+    assert_eq!(fallback.place, "GitHub · octo-org/rocket");
+    // The flag is not among the preview's lines: those stay as in 0.2.
+    assert_eq!(
+        first_line(&fallback),
+        ("Repository".to_owned(), "octo-org/rocket".to_owned())
+    );
+
+    // Linear used last.
+    let linear = plan(&config, json!({"title": "X"}), Some("linear:test"));
+    assert_eq!(linear.account, "linear:test");
+    assert_eq!(linear.flag, Some("last used"));
+}
+
+/// AC-10, R-16b: with no ticket made yet (or the history off, aged out or emptied, which all
+/// read as no last ticket), nothing named picks the first tracker account, flagged "first
+/// connected"; a last account no longer connected counts as none of its own but keeps its
+/// tracker.
+#[test]
+fn with_no_last_ticket_the_first_tracker_is_flagged() {
+    let config = both();
+    let first = plan(&config, json!({"title": "X"}), None);
+    assert_eq!(first.account, "github:work");
+    assert_eq!(first.flag, Some("first connected"));
+
+    let linear_first = self::config(true, &format!("{LINEAR}{GITHUB}"));
+    let first = plan(&linear_first, json!({"title": "X"}), None);
+    assert_eq!(first.account, "linear:test");
+    assert_eq!(first.flag, Some("first connected"));
+
+    let gone = plan(&config, json!({"title": "X"}), Some("linear:old"));
+    assert_eq!(gone.account, "linear:test");
+    assert_eq!(gone.flag, Some("last used"));
+    let unknown = plan(&config, json!({"title": "X"}), Some("jira:work"));
+    assert_eq!(unknown.flag, Some("first connected"));
+}
+
+/// AC-2, AC-10, R-16a: with GitHub the only tracker, the last ticket is never looked up and
+/// the card has no flag, whatever the history says.
+#[test]
+fn github_alone_never_reads_the_last_tracker() {
+    for v0_3 in [false, true] {
+        let config = self::config(v0_3, GITHUB);
+        assert!(!ticket::routes_by_last_used(
+            &registry(&config),
+            &config.connectors
+        ));
+        let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
+        assert_eq!(plan.account, "github:work");
+        assert_eq!(plan.flag, None);
+    }
+    assert!(ticket::routes_by_last_used(
+        &registry(&both()),
+        &both().connectors
+    ));
+    // With the 0.3 switch off a Linear account is no tracker, so nothing is looked up.
+    let off = config(false, &format!("{GITHUB}{LINEAR}"));
+    assert!(!ticket::routes_by_last_used(
+        &registry(&off),
+        &off.connectors
+    ));
+}
+
+/// AC-6 (no ticket half), R-9: with the write switch off, Linear is no tracker: no plan goes to
+/// it and the schema is GitHub's 0.2 one.
+#[test]
+fn without_the_write_switch_linear_takes_no_ticket() {
+    // The sheet saves the switches that were on: the server, without "linear.write".
+    let read_only = LINEAR.replace("\"linear\", \"linear.write\"", "\"linear\"");
+    let config = config(true, &format!("{GITHUB}{read_only}"));
+    assert_eq!(schema(&config), schema(&self::config(true, GITHUB)));
+    assert!(!ticket::routes_by_last_used(
+        &registry(&config),
+        &config.connectors
+    ));
+    let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
+    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.flag, None);
+
+    let alone = self::config(true, &read_only);
+    assert!(schema(&alone).is_none());
+    assert!(
+        ticket::plan_with(
+            &json!({"title": "X"}),
+            &registry(&alone),
+            &alone.connectors,
+            None
+        )
+        .is_err()
+    );
+}
+
+/// R-14, design.md "The tool schema": with a Linear account on, `repo` becomes `destination`,
+/// and with two trackers the model may name one; with Linear alone there is no tracker field.
+#[test]
+fn the_schema_follows_the_connected_trackers() {
+    let two = schema(&both()).unwrap();
+    let properties = two["properties"].as_object().unwrap();
+    assert!(properties.contains_key("destination"));
+    assert!(!properties.contains_key("repo"));
+    assert_eq!(properties["tracker"]["enum"], json!(["GitHub", "Linear"]));
+    assert_eq!(two["required"], json!(["title"]));
+    assert_eq!(two["additionalProperties"], json!(false));
+
+    let alone = schema(&config(true, LINEAR)).unwrap();
+    assert!(alone["properties"].get("tracker").is_none());
+    assert!(alone["properties"].get("destination").is_some());
+    let only = plan(&config(true, LINEAR), json!({"title": "X"}), None);
+    assert_eq!(only.flag, None, "one tracker: nothing to flag");
+    // With no tracker field, "in Linear" may come as the destination: Linear's default team.
+    let said = plan(
+        &config(true, LINEAR),
+        json!({"title": "X", "destination": "Linear"}),
+        None,
+    );
+    assert_eq!(said.arguments["team"], "MOB");
+    let in_github = plan(
+        &both(),
+        json!({"title": "X", "destination": "github"}),
+        Some("linear:test"),
+    );
+    assert_eq!(in_github.account, "github:work");
+    assert_eq!(in_github.flag, None);
+}
+
+/// Linear's own refusals; GitHub's 0.2 texts stay word for word (spec 27 tests).
+#[test]
+fn linear_refusals_name_teams() {
+    let config = config(true, LINEAR);
+    let refuse = |args: Value| {
+        ticket::plan_with(&args, &registry(&config), &config.connectors, None)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refuse(json!({"title": "X", "destination": "Billing"})),
+        "No team called \"Billing\": add it in Settings → Connectors → Linear"
+    );
+    let no_default = self::config(true, &LINEAR.replace("default_destination = \"MOB\"\n", ""));
+    assert_eq!(
+        ticket::plan_with(
+            &json!({"title": "X"}),
+            &registry(&no_default),
+            &no_default.connectors,
+            None
+        )
+        .unwrap_err(),
+        TicketError::NoDefaultIn("Team".to_owned(), "Linear".to_owned())
+    );
+    assert_eq!(
+        TicketError::NoDefaultIn("Team".to_owned(), "Linear".to_owned()).to_string(),
+        "Pick a default team for tickets in Settings → Connectors → Linear"
+    );
+}
+
+/// AC-22, R-34: a Linear ticket whose text names `@sam` says who Linear will notify; a GitHub
+/// ticket with the same text does not.
+#[test]
+fn linear_names_who_it_will_notify() {
+    let config = both();
+    let body = "Ask @sam and @lee-k, cc @sam. Mail sam@example.com.";
+    let linear = plan(
+        &config,
+        json!({"title": "Crash", "body": body, "tracker": "Linear"}),
+        None,
+    );
+    assert_eq!(
+        linear.preview.lines.last().unwrap(),
+        &("Linear will notify".to_owned(), "@sam, @lee-k".to_owned())
+    );
+    let title = plan(
+        &config,
+        json!({"title": "Ping @ana", "tracker": "Linear"}),
+        None,
+    );
+    assert_eq!(
+        title.preview.lines.last().unwrap().1,
+        "@ana",
+        "a mention in the title notifies too"
+    );
+    // Review of slice 5: Linear's server documents `@name` in a description as a silent
+    // reference and `<user id="…" notify />` as what notifies, so a tag is named too.
+    let tagged = plan(
+        &config,
+        json!({"title": "Crash", "body": "See <user id=\"u-7\" notify /> and <user id=\"u-8\" />", "tracker": "Linear"}),
+        None,
+    );
+    assert_eq!(
+        tagged.preview.lines.last().unwrap(),
+        &(
+            "Linear will notify".to_owned(),
+            "<user id=\"u-7\" notify />".to_owned()
+        )
+    );
+    let github = plan(
+        &config,
+        json!({"title": "Crash", "body": format!("{body} <user id=\"u-7\" notify />"), "tracker": "GitHub"}),
+        None,
+    );
+    assert!(
+        github
+            .preview
+            .lines
+            .iter()
+            .all(|(k, _)| !k.contains("notify")),
+        "{:?}",
+        github.preview.lines
+    );
+}
+
+/// AC-11, R-20: the done card reads the identifier and the link from the answer as the preset
+/// says; an answer with no link says the issue was made without one. GitHub's done card is as
+/// in 0.2.
+#[test]
+fn the_done_card_shows_the_identifier_and_link() {
+    let config = both();
+    let linear = plan(&config, json!({"title": "X", "tracker": "Linear"}), None);
+    let recorded = json!({"content": [{"type": "text", "text": json!({
+        "id": "MOB-42",
+        "uuid": "0b5e-uuid",
+        "title": "X",
+        "url": "https://linear.app/example/issue/MOB-42/x",
+    }).to_string()}]});
+    let created = ticket::created_with(&recorded, &linear.created).unwrap();
+    assert_eq!(
+        created,
+        Created {
+            number: None,
+            identifier: Some("MOB-42".to_owned()),
+            url: "https://linear.app/example/issue/MOB-42/x".to_owned(),
+        }
+    );
+    assert_eq!(
+        ticket::done(&linear, Some(&created)),
+        (
+            "MOB-42 created".to_owned(),
+            "https://linear.app/example/issue/MOB-42/x".to_owned()
+        )
+    );
+    let no_link = json!({"content": [{"type": "text", "text": "{\"id\": \"MOB-43\"}"}]});
+    let made = ticket::created_with(&no_link, &linear.created).unwrap();
+    assert_eq!(made.url, "");
+    assert_eq!(
+        ticket::done(&linear, Some(&made)),
+        (
+            "MOB-43 created".to_owned(),
+            "Made without a link".to_owned()
+        )
+    );
+    assert_eq!(
+        ticket::done(&linear, None),
+        (
+            "Ticket created".to_owned(),
+            "Made without a link".to_owned()
+        )
+    );
+
+    // GitHub: the number from the link, as in 0.2.
+    let github = plan(&config, json!({"title": "X", "tracker": "GitHub"}), None);
+    let answer =
+        json!({"structuredContent": {"html_url": "https://github.com/octo-org/rocket/issues/7"}});
+    let created = ticket::created_with(&answer, &github.created).unwrap();
+    assert_eq!(created, ticket::created(&answer).unwrap());
+    assert_eq!(
+        ticket::done(&github, Some(&created)),
+        (
+            "Ticket #7 created".to_owned(),
+            "https://github.com/octo-org/rocket/issues/7".to_owned()
+        )
+    );
+    assert_eq!(
+        ticket::done(&github, None),
+        ("Ticket created".to_owned(), String::new())
+    );
+}
+
+/// The timeout after ↵ names where to check (design.md, "Failure modes"); GitHub keeps "the
+/// repository".
+#[test]
+fn a_timeout_names_where_to_check() {
+    let config = both();
+    let linear = plan(&config, json!({"title": "X", "tracker": "Linear"}), None);
+    assert_eq!(linear.check_in, "Linear");
+    let github = plan(&config, json!({"title": "X", "tracker": "GitHub"}), None);
+    assert_eq!(github.check_in, "the repository");
+}
+
+/// Review of slice 5 (R-17): a team key that is also a repository's name, the same team key in
+/// two Linear workspaces, and "the mobile repo" with a team called Mobile are refused with the
+/// candidates, never sent to whichever came first.
+#[test]
+fn names_two_places_share_are_refused_across_trackers() {
+    let github = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                  default_repo = \"octo-org/web\"\nrepos = [\"octo-org/mobile\"]\n";
+    let config = config(true, &format!("{github}{LINEAR}"));
+    let refuse = |args: Value| {
+        ticket::plan_with(&args, &registry(&config), &config.connectors, None)
+            .unwrap_err()
+            .to_string()
+    };
+    let web = refuse(json!({"title": "X", "destination": "web"}));
+    assert!(
+        web.contains("octo-org/web") && web.contains("Linear · Web"),
+        "{web}"
+    );
+    let repo = refuse(json!({"title": "X", "destination": "the mobile repo"}));
+    assert!(
+        repo.contains("octo-org/mobile") && repo.contains("Mobile"),
+        "{repo}"
+    );
+    // The full owner/name still picks the repository at once.
+    let full = plan(
+        &config,
+        json!({"title": "X", "destination": "octo-org/web"}),
+        None,
+    );
+    assert_eq!(full.arguments["repo"], "web");
+
+    let second = LINEAR.replace("label = \"test\"", "label = \"home\"");
+    let two = self::config(true, &format!("{LINEAR}{second}"));
+    let error = ticket::plan_with(
+        &json!({"title": "X", "destination": "MOB"}),
+        &registry(&two),
+        &two.connectors,
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("(test)") && error.contains("(home)"),
+        "{error}"
+    );
+}
+
+/// Review of slice 5 (R-2): with GitHub the only tracker, a name that is a tracker's is
+/// refused as in 0.2, never taken as "the default repository".
+#[test]
+fn github_alone_refuses_a_tracker_name_as_in_0_2() {
+    let config = config(true, GITHUB);
+    assert_eq!(
+        ticket::plan_with(
+            &json!({"title": "X", "repo": "GitHub"}),
+            &registry(&config),
+            &config.connectors,
+            None
+        )
+        .unwrap_err(),
+        TicketError::UnknownRepo("GitHub".to_owned())
+    );
+}

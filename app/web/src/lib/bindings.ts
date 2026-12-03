@@ -818,6 +818,11 @@ export type CommandCard_Deserialize = {
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second?: string | null,
+	/**
+	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+	 */
+	attention?: number | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -837,6 +842,11 @@ export type CommandCard_Serialize = {
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second: string | null,
+	/**
+	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+	 */
+	attention: number | null,
 };
 
 /**  One row of the page. */

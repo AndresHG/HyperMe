@@ -20,7 +20,7 @@ const DEFAULT_CONFIG: &str = include_str!("../src/config/default-config.toml");
 const RECORDED: &str = include_str!("fixtures/linear-tools.txt");
 
 const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
-                      features = [\"write\"]\n";
+                      features = [\"linear\", \"linear.write\"]\n";
 
 fn config(v0_2: bool, v0_3: bool, extra: &str) -> Config {
     let text = DEFAULT_CONFIG
@@ -263,7 +263,7 @@ fn linear_tickets_use_save_issue_only_through_the_plan() {
     let action = linear.actions.iter().find(|a| a.ticket).unwrap();
     assert_eq!(action.tool, "save_issue");
     assert!(action.plan_only);
-    assert_eq!(action.needs.as_deref(), Some("write"));
+    assert_eq!(action.needs.as_deref(), Some("linear.write"));
     assert_eq!(action.server.as_deref(), Some("linear"));
     assert!(action.fixed.is_empty(), "no id, ever (R-13)");
     assert_eq!(linear.access("save_issue"), ToolAccess::Ask);
@@ -396,19 +396,25 @@ fn a_new_server_called_linear_gets_another_id() {
     assert!(cs::registry(None, &config.connectors).is_ok());
 }
 
-/// Review of PR 423, until slices 5 and 6 read the new keys: with the 0.3 switch on, a Linear
-/// account makes no ticket tool, plan, job or close offer through GitHub's code.
+/// Review of PR 423: slice 5 reads the ticket keys, so with the 0.3 switch on a Linear account
+/// with its write switch is a tracker (it has no default team here, so a plan says to pick
+/// one); until slice 6 reads the pull keys it makes no job or close offer.
 #[test]
-fn a_linear_account_waits_for_its_slices_with_the_switch_on() {
+fn a_linear_account_is_a_tracker_with_the_switch_on() {
     let config = config(true, true, LINEAR);
     let registry = gated(&config);
     assert!(registry.get("linear").is_some());
     let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
-    assert!(tools.get(ticket::CREATE_TICKET).is_none());
-    assert!(ticket::plan(&json!({"title": "x"}), &registry, &config.connectors).is_err());
+    assert!(tools.get(ticket::CREATE_TICKET).is_some());
+    assert_eq!(
+        ticket::plan(&json!({"title": "x"}), &registry, &config.connectors)
+            .unwrap_err()
+            .to_string(),
+        "Pick a default team for tickets in Settings → Connectors → Linear"
+    );
     assert!(sync::sync_jobs(&registry, &config.connectors).is_empty());
     let linear = registry.get("linear").unwrap();
-    assert!(ticket::tracker_action(linear).is_none());
+    assert_eq!(ticket::tracker_action(linear).unwrap().tool, "save_issue");
     let github = registry.get("github").unwrap();
     assert_eq!(ticket::tracker_action(github).unwrap().tool, "issue_write");
 }

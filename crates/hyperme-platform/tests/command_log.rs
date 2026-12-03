@@ -52,6 +52,7 @@ fn command(said: &str, outcome: CommandOutcome) -> NewCommand {
         undo: Some("{\"Remove\":[]}".to_owned()),
         trace_key: None,
         retry_of: None,
+        account: None,
     }
 }
 
@@ -514,4 +515,109 @@ fn the_log_write_is_short() {
         at(99),
         us[us.len() - 1]
     );
+}
+
+/// A confirmed ticket to `account`, or one that ended `outcome`.
+fn ticket(account: &str, outcome: CommandOutcome) -> NewCommand {
+    NewCommand {
+        tool: "create_ticket".to_owned(),
+        label: "Ticket".to_owned(),
+        class: "outside".to_owned(),
+        undo: None,
+        account: Some(account.to_owned()),
+        ..command("create a ticket for this", outcome)
+    }
+}
+
+/// Spec 382 AC-10, R-16b: "last used" is the tracker account of the newest ticket that ended
+/// confirmed; Esc (dropped), a refused write (failed) and a timeout never change it; with
+/// history off, or the row deleted, there is none.
+#[test]
+fn the_last_ticket_account_is_the_newest_confirmed_one() {
+    let dir = temp_dir("last-ticket");
+    let (mut store, clock) = open(&dir, true);
+    assert_eq!(store.last_ticket_account("create_ticket").unwrap(), None);
+    clock.store(NOON + 1, Ordering::SeqCst);
+    store
+        .log_command(ticket("github:work", CommandOutcome::Confirmed))
+        .unwrap();
+    for (n, outcome) in [
+        CommandOutcome::Dropped,
+        CommandOutcome::Failed,
+        CommandOutcome::TookTooLong,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        clock.store(NOON + 2 + n as i64, Ordering::SeqCst);
+        store.log_command(ticket("linear:test", outcome)).unwrap();
+    }
+    // Another tool's confirmed row is not a ticket.
+    store
+        .log_command(NewCommand {
+            account: Some("linear:test".to_owned()),
+            ..command("x", CommandOutcome::Confirmed)
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .last_ticket_account("create_ticket")
+            .unwrap()
+            .as_deref(),
+        Some("github:work")
+    );
+
+    clock.store(NOON + 10, Ordering::SeqCst);
+    let made = store
+        .log_command(ticket("linear:test", CommandOutcome::Confirmed))
+        .unwrap();
+    assert_eq!(
+        store
+            .last_ticket_account("create_ticket")
+            .unwrap()
+            .as_deref(),
+        Some("linear:test")
+    );
+    store.delete_command(made).unwrap();
+    assert_eq!(
+        store
+            .last_ticket_account("create_ticket")
+            .unwrap()
+            .as_deref(),
+        Some("github:work")
+    );
+    drop(store);
+
+    // The history switched off: no last tracker, and none is kept from now on.
+    let (mut off, _) = open(&dir, false);
+    assert_eq!(off.last_ticket_account("create_ticket").unwrap(), None);
+    off.log_command(ticket("linear:test", CommandOutcome::Confirmed))
+        .unwrap();
+    drop(off);
+    let (on, _) = open(&dir, true);
+    assert_eq!(
+        on.last_ticket_account("create_ticket").unwrap().as_deref(),
+        Some("github:work")
+    );
+}
+
+/// Spec 382 slice 5: a log from before the `account` column gets it, and its rows read as no
+/// last ticket.
+#[test]
+fn an_older_log_gets_the_account_column() {
+    let dir = temp_dir("account-column");
+    {
+        let (mut store, _) = open(&dir, true);
+        store
+            .log_command(ticket("github:work", CommandOutcome::Confirmed))
+            .unwrap();
+    }
+    let db = rusqlite::Connection::open(dir.join("history.sqlite3")).unwrap();
+    db.execute_batch(
+        "UPDATE command_log SET account = NULL; ALTER TABLE command_log DROP COLUMN account;",
+    )
+    .unwrap();
+    drop(db);
+    let (store, _) = open(&dir, true);
+    assert_eq!(store.last_ticket_account("create_ticket").unwrap(), None);
 }
