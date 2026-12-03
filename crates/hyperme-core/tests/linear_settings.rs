@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use hyperme_core::config::{Config, Connectors};
-use hyperme_core::connector_settings::{self as cs, Destination, DestinationChoice};
+use hyperme_core::connector_settings::{self as cs, DestinationChoice, DestinationEntry};
 use hyperme_core::connector_setup as setup;
 use hyperme_core::registry::{Registry, ToolAccess};
 use hyperme_core::sync::{SyncError, ToolCaller};
@@ -166,12 +166,12 @@ async fn a_switched_off_team_list_is_not_called() {
 fn settings_saves_the_default_team_and_a_spoken_name() {
     let mut connectors = connectors(LINEAR);
     let picked = [
-        Destination {
+        DestinationEntry {
             id: "WEB".to_owned(),
             name: "Web".to_owned(),
             said: Some(" website ".to_owned()),
         },
-        Destination {
+        DestinationEntry {
             id: "MOB".to_owned(),
             name: "Mobile".to_owned(),
             said: Some("mobile".to_owned()),
@@ -183,12 +183,12 @@ fn settings_saves_the_default_team_and_a_spoken_name() {
     assert_eq!(
         entry.destinations,
         [
-            Destination {
+            DestinationEntry {
                 id: "WEB".to_owned(),
                 name: "Web".to_owned(),
                 said: Some("website".to_owned()),
             },
-            Destination {
+            DestinationEntry {
                 id: "MOB".to_owned(),
                 name: "Mobile".to_owned(),
                 said: None,
@@ -220,7 +220,7 @@ fn settings_saves_the_default_team_and_a_spoken_name() {
 #[test]
 fn odd_teams_are_refused() {
     let mut connectors = connectors(LINEAR);
-    let team = |id: &str, name: &str| Destination {
+    let team = |id: &str, name: &str| DestinationEntry {
         id: id.to_owned(),
         name: name.to_owned(),
         said: None,

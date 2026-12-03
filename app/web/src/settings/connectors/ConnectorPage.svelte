@@ -3,7 +3,7 @@
   // (specs/166), today's requests, and each tool's access. A tracker that lists its teams
   // (Linear, spec 382 R-15) shows them with a default and the name the user says.
   import { onMount } from 'svelte';
-  import { commands, type ConnectorPage, type TicketDestination, type ToolAccess } from '../../lib/ipc';
+  import { commands, type ConnectorPage, type DestinationEntry, type ToolAccess } from '../../lib/ipc';
   import { tone, useSettings } from '../state.svelte';
 
   let { page, onsignin }: { page: ConnectorPage; onsignin: () => void } = $props();
@@ -27,7 +27,7 @@
     }
   }
   // The teams: the saved ones, then any the account lists that are not saved yet.
-  type Team = TicketDestination & { use: boolean };
+  type Team = DestinationEntry & { use: boolean };
   // svelte-ignore state_referenced_locally
   let teams = $state<Team[]>(page.destinations.map((d) => ({ ...d, said: d.said ?? '', use: true })));
   // svelte-ignore state_referenced_locally

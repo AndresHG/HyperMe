@@ -355,7 +355,7 @@ export const commands = {
 	 *  Saves where a Linear account's tickets may go (spec 382 R-15): the teams picked, the names
 	 *  the user says, and the default.
 	 */
-	connectorsSetDestinations: (account: string, defaultDestination: string, destinations: TicketDestination_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_destinations", { account, defaultDestination, destinations }, options),
+	connectorsSetDestinations: (account: string, defaultDestination: string, destinations: DestinationEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_destinations", { account, defaultDestination, destinations }, options),
 	/**
 	 *  ↵ on "Close … in GitHub too?" (D-5): sends the one close, never retried (spec 27 R-16).
 	 *  Not now forgets the offer. Returns what the row says after.
@@ -1092,7 +1092,7 @@ export type ConnectorPage_Deserialize = {
 	 */
 	destination_label?: string | null,
 	default_destination: string,
-	destinations: TicketDestination_Deserialize[],
+	destinations: DestinationEntry_Deserialize[],
 };
 
 /**  One account's or custom server's page. */
@@ -1137,7 +1137,7 @@ export type ConnectorPage_Serialize = {
 	 */
 	destination_label: string | null,
 	default_destination: string,
-	destinations: TicketDestination_Serialize[],
+	destinations: DestinationEntry_Serialize[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -1245,6 +1245,35 @@ export type Destination = Destination_Serialize | Destination_Deserialize;
 export type DestinationChoice = {
 	id: string,
 	name: string,
+};
+
+/**
+ *  One team (or other destination) a ticket may go to: `id` is the value the action's
+ *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
+ *  name for it when it differs ("website").
+ */
+export type DestinationEntry = DestinationEntry_Serialize | DestinationEntry_Deserialize;
+
+/**
+ *  One team (or other destination) a ticket may go to: `id` is the value the action's
+ *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
+ *  name for it when it differs ("website").
+ */
+export type DestinationEntry_Deserialize = {
+	id: string,
+	name: string,
+	said?: string | null,
+};
+
+/**
+ *  One team (or other destination) a ticket may go to: `id` is the value the action's
+ *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
+ *  name for it when it differs ("website").
+ */
+export type DestinationEntry_Serialize = {
+	id: string,
+	name: string,
+	said?: string,
 };
 
 /**  One provider dictation may send to (R-29), for the Privacy section. */
@@ -2505,35 +2534,6 @@ export type TaskRowView = {
 	marks: string[],
 	stale: boolean,
 	rolled: number,
-};
-
-/**
- *  One team (or other destination) a ticket may go to: `id` is the value the action's
- *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
- *  name for it when it differs ("website").
- */
-export type TicketDestination = TicketDestination_Serialize | TicketDestination_Deserialize;
-
-/**
- *  One team (or other destination) a ticket may go to: `id` is the value the action's
- *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
- *  name for it when it differs ("website").
- */
-export type TicketDestination_Deserialize = {
-	id: string,
-	name: string,
-	said?: string | null,
-};
-
-/**
- *  One team (or other destination) a ticket may go to: `id` is the value the action's
- *  destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
- *  name for it when it differs ("website").
- */
-export type TicketDestination_Serialize = {
-	id: string,
-	name: string,
-	said?: string,
 };
 
 /**  The Today block: meetings, then the tasks in order, then "Waiting on". */

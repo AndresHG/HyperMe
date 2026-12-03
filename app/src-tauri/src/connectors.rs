@@ -76,7 +76,7 @@ pub struct Page {
     /// page offers the account's own list, with a default and the names the user says.
     destination_label: Option<String>,
     default_destination: String,
-    destinations: Vec<cs::Destination>,
+    destinations: Vec<cs::DestinationEntry>,
 }
 
 /// The setup sheet for one OAuth preset.
@@ -530,7 +530,7 @@ pub fn connectors_set_destinations(
     app: AppHandle,
     account: String,
     default_destination: String,
-    destinations: Vec<cs::Destination>,
+    destinations: Vec<cs::DestinationEntry>,
 ) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default().to_owned();
     save(&app, |connectors, registry| {

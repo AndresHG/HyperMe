@@ -43,7 +43,7 @@ pub struct AccountEntry {
     /// The destinations a ticket may go to, picked in Settings, each with its name and the name
     /// the user says when it differs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub destinations: Vec<Destination>,
+    pub destinations: Vec<DestinationEntry>,
 }
 
 /// One team (or other destination) a ticket may go to: `id` is the value the action's
@@ -51,9 +51,8 @@ pub struct AccountEntry {
 /// name for it when it differs ("website").
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[cfg_attr(feature = "specta", serde(rename = "TicketDestination"))]
 #[serde(deny_unknown_fields)]
-pub struct Destination {
+pub struct DestinationEntry {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,7 +70,7 @@ pub struct DestinationChoice {
 /// The longest destination id, name or spoken name kept.
 const MAX_DESTINATION: usize = 80;
 
-impl Destination {
+impl DestinationEntry {
     fn check(&self) -> Result<(), String> {
         let id_ok = !self.id.is_empty()
             && self.id.len() <= MAX_DESTINATION
@@ -675,14 +674,14 @@ pub fn set_destinations(
     connectors: &mut Connectors,
     account: &str,
     default: &str,
-    destinations: &[Destination],
+    destinations: &[DestinationEntry],
 ) -> Result<(), String> {
     let entry = connectors
         .accounts
         .iter_mut()
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("{account} is not a connected account"))?;
-    let mut kept: Vec<Destination> = Vec::new();
+    let mut kept: Vec<DestinationEntry> = Vec::new();
     for destination in destinations {
         let name = destination.name.trim().to_owned();
         let said = destination
@@ -691,7 +690,7 @@ pub fn set_destinations(
             .map(str::trim)
             .filter(|said| !said.is_empty() && !said.eq_ignore_ascii_case(&name))
             .map(str::to_owned);
-        let destination = Destination {
+        let destination = DestinationEntry {
             id: destination.id.trim().to_owned(),
             name,
             said,
