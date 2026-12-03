@@ -17,7 +17,8 @@ use hyperme_core::tasks::{Task, TaskId};
 use serde::Serialize;
 use time::{Date, Duration, UtcDateTime};
 
-/// The calendar sync job (spec 97 R-16).
+/// The calendar sync job (spec 97 R-16). Only the macOS commands use it so far.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const SYNC_JOB: &str = "sync:google-calendar";
 
 /// Whether the section's commands run: only with the 0.3 preview switch, which needs 0.2 too;
