@@ -113,7 +113,11 @@
         const work = (id, title, time, extra) => ev(`google:work/${day}-${id}`, title, time, { account: 'work', ...extra });
         const home = (id, title, time, extra) => ev(`google:personal/${day}-${id}`, title, time, { account: 'personal', ...extra });
         const weekend = n === 0 || n === 6;
-        const all_day = !showEvents ? [] : n === 3 ? [home('trip', 'Trip to Lisbon', 'All day')] : n === 5 ? [work('off', 'Offsite planning', 'All day', { google: true })] : [];
+        // As Google's events come: an event over several days keeps one key in each of them
+        // (the trip, Wednesday to Friday; the deploy, Thursday 23:00 to Friday 01:00).
+        const trip = ev('google:personal/trip', 'Trip to Lisbon', 'All day', { account: 'personal' });
+        const deploy = (time) => ev('google:work/deploy', 'Night deploy', time, { account: 'work' });
+        const all_day = !showEvents ? [] : [...(n >= 3 && n <= 5 ? [trip] : []), ...(n === 5 ? [work('off', 'Offsite planning', 'All day', { google: true })] : [])];
         const tasks = n === 1 ? [task(21, 'Pay the electricity bill')] : n === 5 ? [task(11, 'Book the dentist'), task(12, 'Renew the parking permit')] : n === 2 ? [task(22, 'Call the plumber'), task(23, 'Order printer paper'), task(24, 'Water the plants'), task(25, 'Return the library books'), task(26, 'Reply to the school')] : [];
         const timed = !showEvents ? [] : weekend ? (n === 6 ? [block(home('run', 'Long run', '09:00–10:30'), 540, 630)] : []) : [
           block(work('standup', 'Stand-up', '08:30–08:45'), 510, 525, 0, 1, today),
@@ -125,8 +129,11 @@
           ...(n === 2 ? [block(work('plan', 'Sprint planning', '10:00–11:30'), 600, 690)] : []),
           ...(n === 4 ? [block(home('gym', 'Gym', '18:00–19:00'), 1080, 1140), block(work('one', 'One to one', '15:00–15:30', { join: true }), 900, 930)] : []),
         ];
+        if (showEvents && n === 4) timed.push(block(deploy('23:00–01:00'), 1380, 1440));
+        if (showEvents && n === 5) timed.push(block(deploy('23:00–01:00'), 0, 60));
         if (n === 5) timed.push(chip(13, 'Send the weekly update', 960));
         if (n === 1) timed.push(chip(27, 'Submit the expense report', 720));
+        timed.sort((a, b) => a.start - b.start);
         return { day, weekday, date: String(d.getDate()), today, all_day, tasks, timed, now: today ? 570 : null };
       });
       const first = at(list[0]);

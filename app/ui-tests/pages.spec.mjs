@@ -2130,9 +2130,10 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
   // The strip: each day's all-day events, then its tasks without a due time.
   const cell = (day) => page.locator(`.cells .cell[data-day="${day}"]`);
-  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Offsite planning']);
+  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
   await expect(cell('2026-11-27').locator('.task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
   await expect(cell('2026-11-25').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
+  await expect(cell('2026-11-26').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
   await expect(cell('2026-11-23').locator('.task .title')).toHaveText(['Pay the electricity bill']);
   await expect(cell('2026-11-29').locator('.allday, .task')).toHaveCount(0);
   // Five tasks on Tuesday: three rows and "+2 more" (four rows in all).
@@ -2141,7 +2142,7 @@ test('calendar-week', async ({ page }) => {
   // Seven columns of the hour grid; each item in its own day.
   const column = (day) => page.locator(`.column[data-day="${day}"]`);
   await expect(page.locator('.column')).toHaveCount(7);
-  await expect(column('2026-11-27').locator('.block .title')).toHaveText(['Stand-up', 'Team call', 'Design review', 'Lunch with Sam']);
+  await expect(column('2026-11-27').locator('.block .title')).toHaveText(['Night deploy', 'Stand-up', 'Team call', 'Design review', 'Lunch with Sam']);
   await expect(column('2026-11-27').locator('.chip')).toHaveText(['Send the weekly update']);
   await expect(column('2026-11-24').locator('.block .title')).toHaveText(['Stand-up', 'Sprint planning']);
   await expect(column('2026-11-28').locator('.block .title')).toHaveText(['Long run']);
@@ -2316,8 +2317,9 @@ test('calendar-week-keys', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Enter');
   expect((await invokes('calendar_open')).map((a) => a.key)).toEqual(['google:work/2026-11-27-call']);
-  // ⌘K on a strip task opens beside it: ↑ from Team call passes Stand-up and Friday's two tasks.
-  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp');
+  // ⌘K on a strip task opens beside it: ↑ from Team call passes Stand-up, the end of the night
+  // deploy and Friday's two tasks.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
   await expect(page.locator('[data-key="task/11"] .task')).toHaveClass(/sel/);
   await page.keyboard.press('Meta+k');
   const near = await page.locator('[data-key="task/11"]').boundingBox();
@@ -2449,4 +2451,97 @@ test('calendar-week-fetch-on-stop', async ({ page }) => {
   await page.keyboard.press('Meta+r');
   await page.waitForTimeout(1500);
   expect((await calendarCalls(page)).filter((a) => a.fetch)).toHaveLength(2);
+});
+
+// AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
+// in turn, day by day, and never jumps back to the first; only the copy reached is selected.
+test('calendar-week-multi-day-events', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const reached = () =>
+    page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
+  await page.locator('.cell[data-day="2026-11-25"] [data-key="google:personal/trip"]').click();
+  await page.keyboard.press('Escape');
+  expect(await reached()).toEqual(['2026-11-25/google:personal/trip']);
+  const walk = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('ArrowDown');
+    const now = await reached();
+    expect(now).toHaveLength(1);
+    walk.push(now[0]);
+  }
+  expect(new Set(walk).size).toBe(walk.length);
+  expect(walk.slice(0, 7)).toEqual([
+    '2026-11-25/google:work/2026-11-25-standup',
+    '2026-11-26/google:personal/trip',
+    '2026-11-26/google:work/2026-11-26-standup',
+    '2026-11-26/google:work/2026-11-26-one',
+    '2026-11-26/google:personal/2026-11-26-gym',
+    '2026-11-26/google:work/deploy',
+    '2026-11-27/google:personal/trip',
+  ]);
+  expect(walk).toContain('2026-11-27/google:work/deploy');
+  // ⌘K opens beside the copy reached, not the first one.
+  while ((await reached())[0] !== '2026-11-27/google:work/deploy') await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Meta+k');
+  const copy = await page.locator('[data-sel="2026-11-27/google:work/deploy"]').boundingBox();
+  const menuBox = await page.locator('.menu').boundingBox();
+  expect(Math.abs(menuBox.x - Math.max(12, copy.x))).toBeLessThan(2);
+});
+
+// R-3, R-5: after midnight, and after a long hidden stretch, the minute tick reads the range
+// again, so today's mark and the now line move to the new day; no new timer.
+test('calendar-week-after-midnight', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        const range = window.__fixtureCalendar(args);
+        const d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        for (const day of range.days) day.today = day.day === today;
+        return range;
+      },
+    };
+  }, withWeek(withCalendar));
+  await page.clock.install({ time: new Date('2026-11-27T23:59:10+01:00') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
+  await page.clock.runFor(60_000);
+  await expect(page.locator('.week .head .date.today')).toHaveText(['28']);
+  await expect(page.locator('.column[data-day="2026-11-28"] .now')).toHaveCount(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const reads = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_range').length);
+  const before = await reads();
+  await page.clock.runFor(24 * 3600_000);
+  expect(await reads()).toBe(before);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('.week .head .date.today')).toHaveText(['29']);
+});
+
+// While the next week's answer is on its way, the page never draws the week before under the
+// new title: it shows the loading state until the right answer comes.
+test('calendar-week-never-shows-the-week-before', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.from === '2026-11-30' ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1500)) : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .head .date')).toHaveText(['23', '24', '25', '26', '27', '28', '29']);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  await expect(page.locator('.week .head .date').first()).not.toHaveText('23');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });

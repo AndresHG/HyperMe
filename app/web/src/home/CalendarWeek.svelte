@@ -25,8 +25,8 @@
     nowMinute: number;
     selected: string | null;
     loading: boolean;
-    pick: (item: GridItem) => void;
-    open: (item: GridItem) => void;
+    pick: (item: GridItem, day: string) => void;
+    open: (item: GridItem, day: string) => void;
     act: (id: number, action: TaskAction, value?: string) => void;
     /** Shows `day` in Day view. */
     openDay: (day: string) => void;
@@ -41,7 +41,7 @@
       const events = day.all_day.slice(0, room);
       const tasks = day.tasks.slice(0, room - events.length);
       // A task reached with ↓ shows even when it is past the four rows.
-      const reached = day.tasks.find((t) => `task/${t.id}` === selected && !tasks.includes(t));
+      const reached = day.tasks.find((t) => `${day.day}/task/${t.id}` === selected && !tasks.includes(t));
       if (reached) tasks.push(reached);
       return { day, events, tasks, more: rows - events.length - tasks.length };
     }),
@@ -70,18 +70,19 @@
               {#each s.events as e (e.key)}
                 <button
                   data-key={e.key}
+                  data-sel="{s.day.day}/{e.key}"
                   class="allday"
-                  class:on={selected === e.key}
+                  class:on={selected === `${s.day.day}/${e.key}`}
                   title="{e.title}{e.account ? ` · ${e.account}` : ''}"
-                  onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })}
+                  onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, s.day.day)}
                 >
                   <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
                 </button>
               {/each}
               {#each s.tasks as t (t.id)}
                 <!-- Compact: the circle and the title; the day's other task actions are in Day view. -->
-                <div data-key="task/{t.id}">
-                  <TaskRow line={t} actions={['done']} selected={selected === `task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
+                <div data-key="task/{t.id}" data-sel="{s.day.day}/task/{t.id}">
+                  <TaskRow line={t} actions={['done']} selected={selected === `${s.day.day}/task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
                 </div>
               {/each}
               {#if s.more}<button class="more" onclick={() => openDay(s.day.day)}>+{s.more} more</button>{/if}
@@ -95,7 +96,7 @@
 
 <style>
   .week { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .row { display: grid; grid-template-columns: 52px repeat(7, minmax(0, 1fr)); }
+  .row { display: grid; grid-template-columns: var(--hour-gutter) repeat(7, minmax(0, 1fr)); }
   .head { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; }
   .head:hover .date:not(.today) { background: var(--color-fill); }
   .weekday { font-size: var(--text-subheadline); color: var(--color-label-secondary); text-transform: uppercase; letter-spacing: .06em; }

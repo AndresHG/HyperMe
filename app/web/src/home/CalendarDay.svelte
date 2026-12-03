@@ -21,8 +21,8 @@
     nowMinute: number;
     selected: string | null;
     loading: boolean;
-    pick: (item: GridItem) => void;
-    open: (item: GridItem) => void;
+    pick: (item: GridItem, day: string) => void;
+    open: (item: GridItem, day: string) => void;
     act: (id: number, action: TaskAction, value?: string) => void;
   } = $props();
 
@@ -34,7 +34,7 @@
   const firstTasks = $derived(expanded ? day.tasks : day.tasks.slice(0, Math.max(0, ROWS - shownEvents.length)));
   // A task reached with ↓ shows even when it is past the six rows.
   const shownTasks = $derived.by(() => {
-    const reached = day.tasks.find((t) => `task/${t.id}` === selected && !firstTasks.includes(t));
+    const reached = day.tasks.find((t) => `${day.day}/task/${t.id}` === selected && !firstTasks.includes(t));
     return reached ? [...firstTasks, reached] : firstTasks;
   });
   const hidden = $derived(rows - shownEvents.length - shownTasks.length);
@@ -48,13 +48,13 @@
   {#if rows}
     <div class="strip" class:open={expanded}>
       {#each shownEvents as e (e.key)}
-        <button data-key={e.key} class="allday" class:on={selected === e.key} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })}>
+        <button data-key={e.key} data-sel="{day.day}/{e.key}" class="allday" class:on={selected === `${day.day}/${e.key}`} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false }, day.day)}>
           <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
         </button>
       {/each}
       {#each shownTasks as t (t.id)}
-        <div data-key="task/{t.id}">
-          <TaskRow line={t} selected={selected === `task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
+        <div data-key="task/{t.id}" data-sel="{day.day}/task/{t.id}">
+          <TaskRow line={t} selected={selected === `${day.day}/task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
         </div>
       {/each}
       {#if hidden}<button class="more" onclick={() => (expanded = true)}>+{hidden} more</button>{/if}
@@ -64,7 +64,7 @@
 </div>
 
 <style>
-  .day { --hour-gutter: 52px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .day { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .head { display: flex; align-items: center; gap: var(--space-2); padding: 0 0 var(--space-2) var(--hour-gutter); }
   .weekday { font-size: var(--text-subheadline); color: var(--color-label-secondary); text-transform: uppercase; letter-spacing: .06em; }
   .date { font-size: var(--text-title3); font-weight: var(--weight-semibold); min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }

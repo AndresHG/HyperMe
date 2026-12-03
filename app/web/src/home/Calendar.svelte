@@ -12,7 +12,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type EventRow, type GridItem, type RangeView, type TaskAction } from '../lib/ipc';
   import { Menu, Segmented, type MenuItem } from '../lib/ui';
-  import { addDays, iso, keyOf, minuteNow, mondayOf } from './calendar';
+  import { addDays, iso, minuteNow, mondayOf, selOf } from './calendar';
   import CalendarDay from './CalendarDay.svelte';
   import CalendarWeek from './CalendarWeek.svelte';
   import EventDetails from './EventDetails.svelte';
@@ -50,6 +50,9 @@
   // The latest fetch: only its own answer ends "fetching", never a stale one for an earlier
   // fetch of the same range (R-15).
   let fetchToken = 0;
+  // The day it was when the shown answer was read: after midnight, or a long hidden stretch,
+  // today's mark and the now line belong to another day, and the tick reads again (R-3, R-5).
+  let readOn = '';
   // False once Calendar is gone: an answer that arrives after it starts nothing (R-14, R-22).
   let alive = true;
   // The view writes, one after another, so the last one chosen is the one kept (R-2).
@@ -68,6 +71,7 @@
       if (answer.outside && !answer.fetched && fetchedFor === key) return;
       if (answer.outside && answer.fetched) fetchedFor = key;
       range = answer;
+      readOn = iso(new Date());
       error = '';
       nowMinute = minuteNow();
       // Not while a fetch for this day runs: that would make a second call to Google.
@@ -135,29 +139,36 @@
     await commands.calendarOpen(event.key, from, to).catch((e) => (error = String(e)));
   }
 
-  function pick(item: GridItem) {
-    selected = keyOf(item);
+  function pick(item: GridItem, on: string) {
+    selected = selOf(on, item);
     if (item.event) details = item.event;
   }
 
-  function open(item: GridItem) {
-    selected = keyOf(item);
+  function open(item: GridItem, on: string) {
+    selected = selOf(on, item);
     if (item.event) openEvent(item.event);
   }
 
+  // The answer for the range shown. Until it comes, an answer for the range before is not drawn
+  // under the new title: the page shows the loading state.
+  const current = $derived(range && range.from === from && range.to === to ? range : null);
+
   // The range's events and tasks in the order shown, day by day: the strip (all-day events, then
-  // tasks without a due time), then the grid top to bottom, for ↑ and ↓ (R-22a).
-  const items = $derived<GridItem[]>(
-    range
-      ? range.days.flatMap((d) => [
-          ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
-          ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
-          ...d.timed,
-        ])
+  // tasks without a due time), then the grid top to bottom, for ↑ and ↓ (R-22a). Each is selected
+  // by its day and key, so each day's copy of an event over several days is its own stop.
+  const items = $derived<{ sel: string; item: GridItem }[]>(
+    current
+      ? current.days.flatMap((d) =>
+          [
+            ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
+            ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
+            ...d.timed,
+          ].map((item) => ({ sel: selOf(d.day, item), item })),
+        )
       : [],
   );
 
-  const selectedItem = $derived(items.find((i) => keyOf(i) === selected));
+  const selectedItem = $derived(items.find((i) => i.sel === selected)?.item);
 
   // ⌘K: the selected item's actions with their keys, as History lists them (R-22a).
   const menuItems = $derived<MenuItem[]>(
@@ -185,7 +196,7 @@
 
   function openMenu() {
     if (!menuItems.length || !selected) return;
-    const el = document.querySelector(`[data-key="${CSS.escape(selected)}"]`);
+    const el = document.querySelector(`[data-sel="${CSS.escape(selected)}"]`);
     const box = el?.getBoundingClientRect() ?? { left: 40, bottom: 100 };
     menu = { open: true, x: Math.min(window.innerWidth - 232, Math.max(12, box.left)), y: Math.min(window.innerHeight - 40 * menuItems.length - 12, box.bottom + 4) };
   }
@@ -237,16 +248,14 @@
     } else if (key === 'w') {
       setView('week');
     } else if ((key === 'ArrowDown' || key === 'ArrowUp') && items.length) {
-      const at = items.findIndex((i) => keyOf(i) === selected);
+      const at = items.findIndex((i) => i.sel === selected);
       const next = key === 'ArrowDown' ? Math.min(items.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
       const item = items[next];
-      if (item) selected = keyOf(item);
+      if (item) selected = item.sel;
     } else if (key === ' ' && selected) {
-      const item = items.find((i) => keyOf(i) === selected);
-      if (item?.event) details = item.event;
+      if (selectedItem?.event) details = selectedItem.event;
     } else if (key === 'Enter' && selected) {
-      const item = items.find((i) => keyOf(i) === selected);
-      if (item?.event) openEvent(item.event);
+      if (selectedItem?.event) openEvent(selectedItem.event);
     } else {
       return;
     }
@@ -255,10 +264,14 @@
 
   // The now line moves once a minute, only while the page is visible (R-5, R-22).
   let tick: ReturnType<typeof setInterval> | undefined;
+  function onTick() {
+    nowMinute = minuteNow();
+    if (readOn && iso(new Date()) !== readOn) load();
+  }
   function startTick() {
     stopTick();
-    nowMinute = minuteNow();
-    tick = setInterval(() => (nowMinute = minuteNow()), 60_000);
+    onTick();
+    tick = setInterval(onTick, 60_000);
   }
   function stopTick() {
     clearInterval(tick);
@@ -290,9 +303,9 @@
   });
 
   // The answer for the view shown: Week draws only a whole week's answer, Day one day's.
-  const days = $derived(range && range.days.length === (view === 'week' ? 7 : 1) ? range.days : null);
-  const loading = $derived(!!range && range.outside && !range.fetched);
-  const status = $derived(loading ? 'Loading…' : (range?.freshness ?? ''));
+  const days = $derived(current?.days ?? null);
+  const loading = $derived(!!view && (!current || (current.outside && !current.fetched)));
+  const status = $derived(loading ? 'Loading…' : (current?.freshness ?? ''));
 </script>
 
 <svelte:window {onkeydown} />
@@ -302,7 +315,7 @@
   <header>
     <div>
       <h1>Calendar</h1>
-      <p class="lead"><span id="calendar-range">{range?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{` · ${status}`}</span>{/if}</p>
+      <p class="lead"><span id="calendar-range">{current?.title ?? ''}</span>{#if status}<span class="status" id="calendar-status">{` · ${status}`}</span>{/if}</p>
     </div>
     <div class="nav">
       <button id="calendar-today" onclick={() => go(iso(new Date()))} title="Today (T)">Today</button>
@@ -317,20 +330,20 @@
   </header>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if range}
-    {#if range.no_account}
+  {#if current}
+    {#if current.no_account}
       <p class="note" id="calendar-connect">Connect Google to see your calendar here <button class="link" onclick={() => openSettings('connectors')}>Open Connectors</button></p>
     {/if}
-    {#each range.sign_in as label (label)}
+    {#each current.sign_in as label (label)}
       <p class="note warn" id="calendar-sign-in">
-        Google asked you to sign in again ({label}){#if range.outside}: events not shown for this {view ?? 'day'}{/if}
+        Google asked you to sign in again ({label}){#if current.outside}: events not shown for this {view ?? 'day'}{/if}
         <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in</button>
       </p>
     {/each}
-    {#each range.failed as label (label)}
+    {#each current.failed as label (label)}
       <p class="note warn" id="calendar-failed">Could not reach Google Calendar ({label}) <button class="link" onclick={() => load(true)}>Try again</button></p>
     {/each}
-    {#if range.offline}
+    {#if current.offline}
       <p class="note" id="calendar-offline">Offline: events not shown</p>
     {/if}
   {/if}
@@ -339,7 +352,7 @@
     {#if days && view === 'week'}
       <CalendarWeek
         {days}
-        opening={range?.opening ?? 420}
+        opening={current?.opening ?? 420}
         {nowMinute}
         {selected}
         loading={loading || fetching}
@@ -351,7 +364,7 @@
     {:else if days?.[0]}
       <CalendarDay
         day={days[0]}
-        opening={range?.opening ?? 420}
+        opening={current?.opening ?? 420}
         {nowMinute}
         {selected}
         loading={loading || fetching}
@@ -379,5 +392,6 @@
   .note { margin: 0 0 var(--space-2); font-size: var(--text-callout); color: var(--color-label-secondary); }
   .note.warn { color: var(--color-orange-text); }
   .link { border: 0; background: none; padding: 0 0 0 var(--space-1); font: inherit; color: var(--color-accent-text); }
-  .page { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* The hours' column, shared by the grid and the heads and strips above it. */
+  .page { --hour-gutter: 52px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 </style>
