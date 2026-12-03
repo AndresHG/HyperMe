@@ -284,11 +284,13 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
   pull, the job reads the account's user once per pull (a read tool, in the allowlist) and
   compares it with `assigneeId`. Without `me`, GitHub keeps `own_login` as today.
 - **Untrusted titles.** `untrusted = true` on the pull stores a mark with each mirror it writes
-  (a field on `Source::Mirror`, kept in the task store). `day_context` wraps a marked title with a
-  new generic wrapper, `untrusted_text(source, text)`, which names the source and defuses a closing
-  tag as `sync::untrusted` does; the mail wrapper is unchanged. Because the mark is on the stored
-  task, it holds with the switch off and the preset not loaded (R-26). GitHub's pull sets it in
-  `github.toml` since the 0.2 fix #389, which also added `untrusted_text` and the stored mark.
+  (a field on `Source::Mirror`, kept in the task store). Since the 0.2 fix #389, `day_context`
+  wraps every mirror title and every meeting title, marked or not, inside one wrapper made for the
+  call (`sync::Fence`: a tag with a random part checked absent from the titles), with a note that
+  says once the titles are data. So a Linear mirror is wrapped with the switch off and the preset
+  not loaded (R-26). The stored mark is kept for other uses; GitHub's pull sets it in
+  `github.toml`. Outside `day_context`, `untrusted_text(source, text)` wraps one text and names
+  its source.
 - **Close offer.** With `close_id`, the arguments are `close_args` plus the stored reference; the
   question uses the notes' key: "Close MOB-42 in Linear too?". The offer needs the account's write
   feature (R-9).
