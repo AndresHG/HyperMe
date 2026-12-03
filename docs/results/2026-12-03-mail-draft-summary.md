@@ -103,3 +103,18 @@ Threads: 32 (16 Spanish, 16 English, 5 injection attempts). Requests: 498.
   ("Write in English", "Escribe en español") instead of "the language of the thread, Spanish or
   English". gpt-6-luna still answered 4 of 64 drafts in the wrong language with the current
   prompt.
+
+## Google's Gmail server (`gmailmcp.googleapis.com/mcp/v1`), 3 December 2026
+
+`google_live_check` with `SCHEMAS=1 LIST_ONLY=1`: tool lists only, no mail read, then the
+sign-in was revoked and removed from the Keychain ("disconnect (revoke + keychain): yes").
+
+| Item | Value |
+| --- | --- |
+| Gmail tools listed | 30, in 1,535 ms |
+| `create_draft` arguments | `attachments`, `bcc`, `body`, `cc`, `htmlBody`, `includeSignature`, `replyToMessageId`, `subject`, `to` |
+| `create_draft` required | none |
+| `create_draft` returns | `id`, `messageId`, `threadId`, `viewUrl` and the message fields |
+| Matches design.md's six names | yes |
+| Reply-To in `get_thread`'s message | no |
+| `viewUrl` in `get_thread` and `create_draft` | yes |
