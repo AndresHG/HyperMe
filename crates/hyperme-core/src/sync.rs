@@ -42,38 +42,28 @@ pub fn sync_jobs(registry: &Registry, connectors: &Connectors) -> Vec<Job> {
         {
             continue;
         }
-        // A pull whose keys wait for spec 382 slice 6 (Linear's) makes no job until then.
-        for pull in connector
-            .pulls
-            .iter()
-            .filter(|p| !p.waits_for_later_slice())
-        {
+        for pull in &connector.pulls {
             let id = format!("{}-{}", connector.id, pull.server);
             let name = format!("sync:{id}");
-            match jobs.iter_mut().find(|job| job.name == name) {
-                Some(job) if !job.allowlist.contains(&pull.tool) => {
-                    job.allowlist.push(pull.tool.clone());
-                }
-                Some(_) => {}
+            let job = match jobs.iter().position(|job| job.name == name) {
+                Some(at) => &mut jobs[at],
                 None => {
-                    let mut job = Job::new(
+                    jobs.push(Job::new(
                         &name,
                         JobKind::Sync(id),
                         Schedule::EveryWhilePresent {
                             minutes: SYNC_EVERY_MINUTES,
                         },
-                    );
-                    job.allowlist = vec![pull.tool.clone()];
-                    jobs.push(job);
+                    ));
+                    jobs.last_mut().expect("just pushed")
                 }
-            }
-            // An issues pull also reads one issue at a time (a read tool, checked by the
-            // registry) before a missing issue's task changes.
-            if let Some(check) = &pull.check_tool
-                && let Some(job) = jobs.iter_mut().find(|job| job.name == name)
-                && !job.allowlist.contains(check)
-            {
-                job.allowlist.push(check.clone());
+            };
+            // An issues pull also reads one issue at a time before a missing issue's task
+            // changes, and who the account is (spec 382): read tools, checked by the registry.
+            for tool in pull.tools() {
+                if !job.allowlist.contains(&tool) {
+                    job.allowlist.push(tool);
+                }
             }
         }
     }
@@ -1059,41 +1049,19 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let store = |e: crate::tasks::TaskError| SyncError::Failed(e.to_string());
 
-    // Every page, up to MAX_PAGES. Complete only when each page held its list and a count, none
-    // said it was incomplete, no item was skipped, and the distinct issues cover the count.
-    let mut listed: Vec<Value> = Vec::new();
-    let mut shaped = true;
-    let mut incomplete = false;
-    let mut total = None;
-    for page in 1..=MAX_PAGES {
-        let mut args = expand_args(&pull.args, now, zone);
-        if let Some(map) = args.as_object_mut() {
-            for (name, size) in &pull.page_size {
-                map.insert(name.clone(), Value::from(*size));
-            }
-            if let Some(name) = &pull.page_arg {
-                map.insert(name.clone(), Value::from(page));
-            }
-        }
-        let answer = caller.call(&pull.server, &pull.tool, args).await?;
-        let (Some(items), Some(count)) = (
-            answer.get(&pull.list).and_then(Value::as_array),
-            answer["total_count"].as_u64(),
-        ) else {
-            shaped = false;
-            break;
-        };
-        incomplete |= answer["incomplete_results"] == Value::Bool(true);
-        total = Some(count as usize);
-        listed.extend(items.iter().cloned());
-        if pull.page_arg.is_none() || items.is_empty() || listed.len() >= count as usize {
-            break;
-        }
+    let listed = match &pull.cursor {
+        Some(cursor) => list_by_cursor(caller, pull, cursor, now, zone).await?,
+        None => list_by_page(caller, pull, now, zone).await?,
+    };
+    // A partial cursor answer changes nothing, not even the issues it did list (R-23).
+    // GitHub's page path keeps its 0.2 behaviour.
+    if pull.cursor.is_some() && !listed.whole {
+        return Ok(report);
     }
 
     let mut seen: Vec<String> = Vec::new();
     let mut kept: Vec<&Value> = Vec::new();
-    for item in &listed {
+    for item in &listed.items {
         let field = |name: &str| text_at(item, &pull.fields, name);
         let (Some(id), Some(title)) = (field("id"), field("title")) else {
             report.skipped += 1;
@@ -1103,10 +1071,15 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
             continue; // Repeated across pages: counted once.
         }
         let url = field("url");
-        let notes = url
-            .as_deref()
-            .and_then(issue_ref)
-            .map(|(owner, repo, number)| format!("{owner}/{repo}#{number}"));
+        // The key people know the issue by: Linear's `MOB-42`, or GitHub's `owner/repo#123`
+        // from the link.
+        let notes = if pull.fields.contains_key("identifier") {
+            field("identifier")
+        } else {
+            url.as_deref()
+                .and_then(issue_ref)
+                .map(|(owner, repo, number)| format!("{owner}/{repo}#{number}"))
+        };
         let task = NewTask {
             title,
             notes,
@@ -1142,11 +1115,18 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     }
 
     let complete =
-        shaped && !incomplete && report.skipped == 0 && total.is_some_and(|t| t <= seen.len());
+        listed.whole && report.skipped == 0 && listed.total.is_none_or(|t| t <= seen.len());
     let Some(check) = pull.check_tool.as_ref().filter(|_| complete) else {
         return Ok(report);
     };
-    let me = own_login(&kept, pull);
+    // Who the account is: GitHub's login common to the list, or (with `me`) the account's
+    // own user, read at most once per pull and only when a missing issue needs it.
+    let login = if pull.me.is_none() {
+        own_login(&kept, pull)
+    } else {
+        None
+    };
+    let mut me: Option<Option<String>> = None;
     let mut reads = 0;
     for task in tasks.open().await.map_err(store)? {
         let Source::Mirror {
@@ -1162,22 +1142,31 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         if *name != pull.server || owner.as_deref() != Some(account) || seen.contains(reference) {
             continue;
         }
-        let Some((repo_owner, repo, number)) = url.as_deref().and_then(issue_ref) else {
-            report.unchecked += 1;
-            continue;
-        };
+        let mut args = serde_json::Map::new();
+        for (key, value) in &pull.check_args {
+            args.insert(key.clone(), value.clone());
+        }
+        match &pull.check_id {
+            // The stored reference names the issue (Linear's uuid).
+            Some(arg) => {
+                args.insert(arg.clone(), Value::String(reference.clone()));
+            }
+            // GitHub's owner, repository and number, from the link.
+            None => {
+                let Some((repo_owner, repo, number)) = url.as_deref().and_then(issue_ref) else {
+                    report.unchecked += 1;
+                    continue;
+                };
+                args.insert("owner".to_owned(), Value::String(repo_owner));
+                args.insert("repo".to_owned(), Value::String(repo));
+                args.insert("issue_number".to_owned(), Value::from(number));
+            }
+        }
         if reads == MAX_READS {
             report.unchecked += 1;
             continue;
         }
         reads += 1;
-        let mut args = serde_json::Map::new();
-        for (key, value) in &pull.check_args {
-            args.insert(key.clone(), value.clone());
-        }
-        args.insert("owner".to_owned(), Value::String(repo_owner));
-        args.insert("repo".to_owned(), Value::String(repo));
-        args.insert("issue_number".to_owned(), Value::from(number));
         let issue = match caller.call(&pull.server, check, Value::Object(args)).await {
             Ok(issue) => issue,
             // A refused sign-in stops the pull; any other failure (a 404 for a deleted issue
@@ -1188,34 +1177,291 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
                 continue;
             }
         };
-        match issue["state"].as_str() {
-            Some("closed") => {
+        let verdict = match &pull.done {
+            None => github_verdict(&issue, login.as_deref()),
+            Some(done) => match done_verdict(&issue, pull, done) {
+                Verdict::Assigned => {
+                    let who = match &me {
+                        Some(who) => who.clone(),
+                        None => {
+                            let who = read_me(caller, pull, now, zone).await?;
+                            me = Some(who.clone());
+                            who
+                        }
+                    };
+                    let assignees = assignee_ids(&issue, pull.fields.get("assignees"));
+                    match (who, assignees) {
+                        (Some(who), Some(list)) if !list.contains(&who) => Verdict::Dropped,
+                        _ => Verdict::Leave,
+                    }
+                }
+                verdict => verdict,
+            },
+        };
+        match verdict {
+            Verdict::Done => {
                 tasks
                     .finish(task.id, crate::tasks::Finish::Done, at_ms)
                     .await
                     .map_err(store)?;
                 report.closed += 1;
             }
-            Some("open") => {
-                let assignees = logins(&issue, Some(&"assignees".to_owned()));
-                let unassigned = me
-                    .as_ref()
-                    .zip(assignees)
-                    .is_some_and(|(me, assignees)| !assignees.contains(me));
-                if unassigned {
-                    tasks
-                        .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
-                        .await
-                        .map_err(store)?;
-                    report.dropped += 1;
-                } else {
-                    report.unchecked += 1;
-                }
+            Verdict::Dropped => {
+                tasks
+                    .finish(task.id, crate::tasks::Finish::Dropped, at_ms)
+                    .await
+                    .map_err(store)?;
+                report.dropped += 1;
             }
-            _ => report.unchecked += 1,
+            Verdict::Assigned | Verdict::Leave => report.unchecked += 1,
         }
     }
     Ok(report)
+}
+
+/// The issues of every page of a pull, whether they are all of them (`whole`), and the count
+/// the answer gave, when it gives one.
+struct Listed {
+    items: Vec<Value>,
+    whole: bool,
+    total: Option<usize>,
+}
+
+/// GitHub's paging (spec 92 slice 11): every page, up to MAX_PAGES. Whole only when each page
+/// held its list and a count and none said it was incomplete; the caller also checks that the
+/// distinct issues cover the count.
+async fn list_by_page<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<Listed, SyncError> {
+    let mut listed: Vec<Value> = Vec::new();
+    let mut shaped = true;
+    let mut incomplete = false;
+    let mut total = None;
+    for page in 1..=MAX_PAGES {
+        let mut args = expand_args(&pull.args, now, zone);
+        if let Some(map) = args.as_object_mut() {
+            for (name, size) in &pull.page_size {
+                map.insert(name.clone(), Value::from(*size));
+            }
+            if let Some(name) = &pull.page_arg {
+                map.insert(name.clone(), Value::from(page));
+            }
+        }
+        let answer = caller.call(&pull.server, &pull.tool, args).await?;
+        let (Some(items), Some(count)) = (
+            answer.get(&pull.list).and_then(Value::as_array),
+            answer["total_count"].as_u64(),
+        ) else {
+            shaped = false;
+            break;
+        };
+        incomplete |= answer["incomplete_results"] == Value::Bool(true);
+        total = Some(count as usize);
+        listed.extend(items.iter().cloned());
+        if pull.page_arg.is_none() || items.is_empty() || listed.len() >= count as usize {
+            break;
+        }
+    }
+    Ok(Listed {
+        items: listed,
+        whole: shaped && !incomplete,
+        total: if shaped { total } else { None },
+    })
+}
+
+/// Cursor paging (spec 382 R-22, R-23): the pages of each `over` value in turn (Linear's
+/// `unstarted`, then `started`), each page sending back the cursor the last one gave. Whole only
+/// when every value's last page said there is no more, within MAX_PAGES each; an answer without
+/// its list, without "more", or with more but no cursor stops the listing, and it is partial.
+async fn list_by_cursor<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    cursor: &crate::registry::Cursor,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<Listed, SyncError> {
+    let values: Vec<Option<(&str, &str)>> = match &pull.over {
+        Some(over) => over
+            .values
+            .iter()
+            .map(|v| Some((over.arg.as_str(), v.as_str())))
+            .collect(),
+        None => vec![None],
+    };
+    let mut items: Vec<Value> = Vec::new();
+    for value in values {
+        let mut next: Option<Value> = None;
+        let mut last = false;
+        for _ in 0..MAX_PAGES {
+            let mut args = expand_args(&pull.args, now, zone);
+            if let Some(map) = args.as_object_mut() {
+                for (name, size) in &pull.page_size {
+                    map.insert(name.clone(), Value::from(*size));
+                }
+                if let Some((arg, value)) = value {
+                    map.insert(arg.to_owned(), Value::String(value.to_owned()));
+                }
+                if let Some(next) = &next {
+                    map.insert(cursor.arg.clone(), next.clone());
+                }
+            }
+            let answer = caller.call(&pull.server, &pull.tool, args).await?;
+            let Some(page) = lookup(&answer, &pull.list).and_then(Value::as_array) else {
+                return Ok(Listed {
+                    items,
+                    whole: false,
+                    total: None,
+                });
+            };
+            items.extend(page.iter().cloned());
+            match lookup(&answer, &cursor.more).and_then(Value::as_bool) {
+                Some(false) => {
+                    last = true;
+                    break;
+                }
+                // More, with a new cursor; a missing, empty or repeated one is partial.
+                Some(true) => match lookup(&answer, &cursor.next) {
+                    Some(Value::String(s))
+                        if !s.is_empty() && next.as_ref().and_then(Value::as_str) != Some(s) =>
+                    {
+                        next = Some(Value::String(s.clone()));
+                    }
+                    _ => break,
+                },
+                None => break,
+            }
+        }
+        if !last {
+            return Ok(Listed {
+                items,
+                whole: false,
+                total: None,
+            });
+        }
+    }
+    Ok(Listed {
+        items,
+        whole: true,
+        total: None,
+    })
+}
+
+/// What a check read says about a missing issue's task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Finished at the source: the task is done.
+    Done,
+    /// Gone at the source or no longer the account's: the task is dropped.
+    Dropped,
+    /// Still in a state the pull asks for: the task changes only if the issue is no longer the
+    /// account's.
+    Assigned,
+    /// Unknown, or still the account's (the list lagging): left alone.
+    Leave,
+}
+
+/// GitHub's reading of `issue_read`: closed is done; open and no longer assigned to `login`
+/// is dropped; anything else is left.
+fn github_verdict(issue: &Value, login: Option<&str>) -> Verdict {
+    match issue["state"].as_str() {
+        Some("closed") => Verdict::Done,
+        Some("open") => {
+            let assignees = logins(issue, Some(&"assignees".to_owned()));
+            let unassigned = login
+                .zip(assignees)
+                .is_some_and(|(me, assignees)| !assignees.iter().any(|a| a == me));
+            if unassigned {
+                Verdict::Dropped
+            } else {
+                Verdict::Leave
+            }
+        }
+        _ => Verdict::Leave,
+    }
+}
+
+/// The reading with `done` (spec 382 R-23): a `done` value is done, a `dropped` value (gone, or
+/// back in the backlog or triage) is dropped, and a state the pull asks for waits on who the
+/// issue is assigned to. Any other value, empty or new, is left alone: a drop is not undone until
+/// the issue changes again (second review of the slice 6 PR).
+fn done_verdict(issue: &Value, pull: &Pull, done: &crate::registry::Done) -> Verdict {
+    let Some(state) = lookup(issue, &done.field).and_then(Value::as_str) else {
+        return Verdict::Leave;
+    };
+    let has = |list: &[String]| list.iter().any(|v| v == state);
+    if has(&done.done) {
+        Verdict::Done
+    } else if has(&done.dropped) {
+        Verdict::Dropped
+    } else if pull.over.as_ref().is_none_or(|over| has(&over.values)) {
+        Verdict::Assigned
+    } else {
+        Verdict::Leave
+    }
+}
+
+/// The ids an issue is assigned to, at `path`: one id, a list of ids or of objects with a
+/// `login` or an `id`, or none when the field is there but empty (`null`). `None` when the
+/// answer does not say.
+fn assignee_ids(issue: &Value, path: Option<&String>) -> Option<Vec<String>> {
+    let path = path?;
+    match lookup(issue, path) {
+        Some(Value::String(id)) => Some(vec![id.clone()]),
+        Some(Value::Array(list)) => Some(
+            list.iter()
+                .filter_map(|a| {
+                    a.as_str()
+                        .or(a["login"].as_str())
+                        .or(a["id"].as_str())
+                        .map(str::to_owned)
+                })
+                .collect(),
+        ),
+        Some(_) => None,
+        None => issue
+            .get(path.as_str())
+            .is_some_and(Value::is_null)
+            .then(Vec::new),
+    }
+}
+
+/// The account's own user id, from the pull's `me` read (spec 382 R-23): `None` when the pull
+/// has none or the read fails, so assignment is not judged. A refused sign-in stops the pull.
+async fn read_me<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<Option<String>, SyncError> {
+    let Some(me) = &pull.me else {
+        return Ok(None);
+    };
+    match caller
+        .call(&pull.server, &me.tool, expand_args(&me.args, now, zone))
+        .await
+    {
+        Ok(answer) => Ok(lookup(&answer, &me.path)
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)),
+        Err(SyncError::SignInAgain) => Err(SyncError::SignInAgain),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The sync job a confirmed ticket on `connector`'s `server` asks to run once (spec 382 R-21):
+/// the job of that server's issues mirror, if it has one. Asking only queues the run, so no
+/// card waits for the pull.
+pub fn job_after_ticket(registry: &Registry, connector: &str, server: &str) -> Option<String> {
+    registry
+        .get(connector)?
+        .pulls
+        .iter()
+        .any(|p| p.server == server && p.into == "issues" && p.mirror)
+        .then(|| format!("sync:{connector}-{server}"))
 }
 
 /// "Close #123 in GitHub too?" after a mirrored issue is ticked done (D-5): the question, and
@@ -1229,8 +1475,19 @@ pub struct CloseOffer {
     pub arguments: Value,
 }
 
+/// An issue key as trackers write it: letters and digits, a hyphen, then digits (`MOB-42`).
+fn looks_like_key(text: &str) -> bool {
+    text.split_once('-').is_some_and(|(team, number)| {
+        !team.is_empty()
+            && team.chars().all(|c| c.is_ascii_alphanumeric())
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
 /// The offer for `task`, when it mirrors an issue from a connected account whose pull can
-/// close it; `None` for any other task.
+/// close it; `None` for any other task. When the connector's action with the close tool needs
+/// a feature (Linear's write switch), the account must have it on (spec 382 R-9, R-24).
 pub fn close_offer(
     task: &crate::tasks::Task,
     registry: &Registry,
@@ -1239,7 +1496,8 @@ pub fn close_offer(
     let Source::Mirror {
         name,
         account: Some(account),
-        url: Some(url),
+        reference,
+        url,
         ..
     } = &task.source
     else {
@@ -1253,22 +1511,45 @@ pub fn close_offer(
     let pull = connector
         .pulls
         .iter()
-        .find(|p| p.server == *name && p.into == "issues")
-        .filter(|p| !p.waits_for_later_slice())?;
+        .find(|p| p.server == *name && p.into == "issues")?;
     let tool = pull.close_tool.clone()?;
     if connector.access(&tool) != crate::registry::ToolAccess::Ask {
         return None;
     }
-    let (owner, repo, number) = issue_ref(url)?;
+    if let Some(needs) = connector
+        .actions
+        .iter()
+        .filter(|a| a.tool == tool)
+        .find_map(|a| a.needs.as_ref())
+        && !crate::connector_setup::features_on(connector, entry).contains(needs)
+    {
+        return None;
+    }
     let mut arguments = Map::new();
     for (key, value) in &pull.close_args {
         arguments.insert(key.clone(), Value::String(value.clone()));
     }
-    arguments.insert("owner".to_owned(), Value::String(owner.clone()));
-    arguments.insert("repo".to_owned(), Value::String(repo.clone()));
-    arguments.insert("issue_number".to_owned(), Value::from(number));
+    let named = match &pull.close_id {
+        // The stored reference names the issue (Linear's uuid); people know it by its key
+        // (MOB-42), read from the stored link, which the user cannot edit, never from the notes
+        // (reviews of the slice 6 PR).
+        Some(arg) => {
+            arguments.insert(arg.clone(), Value::String(reference.clone()));
+            url.as_deref()
+                .and_then(|url| url.split(['/', '?', '#']).find(|part| looks_like_key(part)))
+                .unwrap_or("this issue")
+                .to_owned()
+        }
+        None => {
+            let (owner, repo, number) = issue_ref(url.as_deref()?)?;
+            arguments.insert("owner".to_owned(), Value::String(owner.clone()));
+            arguments.insert("repo".to_owned(), Value::String(repo.clone()));
+            arguments.insert("issue_number".to_owned(), Value::from(number));
+            format!("{owner}/{repo}#{number}")
+        }
+    };
     Some(CloseOffer {
-        question: format!("Close {owner}/{repo}#{number} in {} too?", connector.name),
+        question: format!("Close {named} in {} too?", connector.name),
         account: account.clone(),
         server: pull.server.clone(),
         tool,
