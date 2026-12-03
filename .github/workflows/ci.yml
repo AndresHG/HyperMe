@@ -127,6 +127,12 @@ jobs:
         working-directory: crates/hyperme-platform/swift/HyperMeBubble
         run: swift test
 
+      - name: Native bubble gate build (spec 391, AC-23)
+        # The owner's gate runs a measuring build (`--features gate391`, macOS only); it must
+        # stay clean even though no release contains it.
+        if: runner.os == 'macOS' && matrix.crate == '.'
+        run: cargo clippy -p hyperme-app --features gate391 --all-targets --locked -- -D warnings
+
       - name: Developer trace exports (spec 182, AC-9)
         # The exports are tested with their features on, against a local OTLP receiver; the
         # app as released must contain neither feature's crates.

@@ -43,6 +43,8 @@ done
 
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 [ -f "$config" ] || { echo "No test-copy config at $config: run a test copy once first." >&2; exit 1; }
+# Each run sets the preview by rewriting this line; without it every run would be 0.1.
+grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $config: add one." >&2; exit 1; }
 work=$(mktemp -d)
 cp "$config" "$work/config.backup"
 app_pid=""

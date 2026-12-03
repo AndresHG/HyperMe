@@ -25,7 +25,7 @@ pub struct Spot {
 
 /// The screens as the app sees them: usable areas in top-left logical points, which one is the
 /// main screen, and the main screen's full height (AppKit's coordinates flip on it).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Screens {
     pub areas: Vec<Rect>,
     pub main: usize,
@@ -63,7 +63,8 @@ pub enum Action {
     Nothing,
     /// The 0.1 click: Settings at General (R-4's sheet is slice 3).
     OpenSettingsGeneral,
-    /// The bubble was let go here; it stays (snapping is slice 6), so nothing is sent back.
+    /// The bubble was let go here, inside the usable area; it stays (snapping is slice 6), so
+    /// nothing is sent back.
     Moved(Spot),
     /// Put the bubble here, at once.
     Place(Spot),
@@ -83,17 +84,28 @@ pub fn on_event(event: Event, spot: Spot, screens: &Screens) -> Action {
                 x: origin.x + geometry::CELL / 2.0,
                 y: origin.y + geometry::CELL / 2.0,
             };
-            match geometry::snap(centre, &screens.areas) {
-                // The edge it is nearest, for growing the pill and cards away from it; the
-                // place itself is where it was let go.
-                Some((index, snapped)) => Action::Moved(Spot {
-                    place: Place {
-                        edge: snapped.edge,
-                        origin,
-                    },
-                    area: screens.areas[index],
-                }),
-                None => Action::Nothing,
+            let Some((index, snapped)) = geometry::snap(centre, &screens.areas) else {
+                return Action::Nothing;
+            };
+            // The edge it is nearest, for growing the pill and cards away from it; the place
+            // itself is where it was let go, kept inside the usable area so it never covers the
+            // menu bar (review of PR 413; slice 6 snaps).
+            let area = screens.areas[index];
+            let inside = Point {
+                x: origin.x.clamp(area.x, area.right() - geometry::CELL),
+                y: origin.y.clamp(area.y, area.bottom() - geometry::CELL),
+            };
+            let spot = Spot {
+                place: Place {
+                    edge: snapped.edge,
+                    origin: inside,
+                },
+                area,
+            };
+            if inside == origin {
+                Action::Moved(spot)
+            } else {
+                Action::Place(spot)
             }
         }
         Event::ScreensChanged => {
@@ -229,8 +241,14 @@ pub mod mac {
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
-        let Some(screens) = screens(app) else {
-            return;
+        // Only a drag end and a screen change need the screens (review of PR 413).
+        let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {
+            let Some(screens) = screens(app) else {
+                return;
+            };
+            screens
+        } else {
+            Screens::default()
         };
         let Some(spot) = *SPOT
             .lock()
@@ -386,14 +404,15 @@ mod tests {
     #[test]
     fn a_drag_end_keeps_the_bubble_where_it_was_let_go() {
         let event = Event::DragEnded {
-            frame: (100.0, 500.0, 22.0, 22.0),
+            frame: (100.0, 500.0, 60.0, 60.0),
             screen: 1,
         };
         let action = on_event(event, start(), &screens());
         let want = Spot {
             place: Place {
                 edge: Edge::Left,
-                origin: Point { x: 100.0, y: 460.0 },
+                // 982 - 500 - 60.
+                origin: Point { x: 100.0, y: 422.0 },
             },
             area: screens().areas[0],
         };
@@ -401,6 +420,28 @@ mod tests {
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
+    }
+
+    /// Review of PR 413, until slice 6 snaps: a bubble let go partly over the menu bar or off the
+    /// screen's usable area is put back inside it, so it never covers menu-bar items; its place
+    /// is sent to Swift.
+    #[test]
+    fn a_drag_end_outside_the_usable_area_is_put_back_inside() {
+        // Over the menu bar and past the right edge: AppKit y 940 is top-left y -18.
+        let event = Event::DragEnded {
+            frame: (1490.0, 940.0, 60.0, 60.0),
+            screen: 1,
+        };
+        let action = on_event(event, start(), &screens());
+        let Action::Place(spot) = action else {
+            panic!("want a place, got {action:?}");
+        };
+        assert_eq!(spot.place.origin, Point { x: 1452.0, y: 25.0 });
+        assert!(spot.area.holds(&spot.place.cell(), 0.0));
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        // 982 - 25 - 60 = 897.
+        assert_eq!(*fake.0.borrow(), vec!["place 1452 897 0".to_owned()]);
     }
 
     /// Hover, right-click and drag start do nothing yet (slice 1b) and send nothing.

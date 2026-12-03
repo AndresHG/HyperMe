@@ -143,11 +143,42 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
     rest(show_while_idle && !native_bubble)
 }
 
-/// Whether the panel is ordered out when nothing shows (spec 391, R-52). With the native bubble
-/// the empty panel stays on screen, transparent and letting clicks through, because WebKit stops
-/// drawing an ordered-out panel and is slow to wake for the next pill. In 0.1 it is ordered out.
-pub fn orders_out_at_rest(native_bubble: bool) -> bool {
-    !native_bubble
+/// What the pill's panel does, from what is on it when the main thread gets to it (review of
+/// PR 413: a decision taken under the lock and queued could run after a later one and leave a
+/// card letting clicks through).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelSync {
+    pub ordered_in: bool,
+    /// Whether clicks go through the panel; `None` leaves the setting alone, as 0.1 does.
+    pub ignores_mouse: Option<bool>,
+}
+
+/// With the native bubble the empty panel stays on screen at rest, transparent and letting
+/// clicks through, because WebKit stops drawing an ordered-out panel and is slow to wake for the
+/// next pill (spec 391, R-52). With the preview off: 0.1 exactly, the mouse setting untouched.
+pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
+    PanelSync {
+        ordered_in: showing || native_bubble,
+        ignores_mouse: native_bubble.then_some(!showing),
+    }
+}
+
+/// The few panel calls `apply_sync` makes, so a test can stand in for the panel.
+pub trait PanelOps {
+    fn order(&self, ordered_in: bool);
+    fn ignore_mouse(&self, on: bool);
+    fn shadow_off(&self);
+}
+
+pub fn apply_sync(panel: &impl PanelOps, sync: PanelSync) {
+    if let Some(ignores) = sync.ignores_mouse {
+        panel.ignore_mouse(ignores);
+        if ignores {
+            // Nothing shows: no outline of the last state.
+            panel.shadow_off();
+        }
+    }
+    panel.order(sync.ordered_in);
 }
 
 /// Width of the panel at rest: the 14 pt bead with a little room around it, so only the bead
@@ -977,11 +1008,88 @@ mod tests {
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
     /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
     /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
-    /// the empty panel stays on screen at rest, letting clicks through. Without it, 0.1 exactly.
+    /// the empty panel stays on screen at rest, letting clicks through. With the preview off the
+    /// mouse setting is never touched (review of PR 413), and the panel goes as in 0.1.
     #[test]
     fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
-        assert!(!orders_out_at_rest(true));
-        assert!(orders_out_at_rest(false));
+        let rest = panel_sync(false, true);
+        assert!(rest.ordered_in);
+        assert_eq!(rest.ignores_mouse, Some(true));
+        assert_eq!(
+            panel_sync(true, true),
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: Some(false)
+            }
+        );
+        assert_eq!(
+            panel_sync(false, false),
+            PanelSync {
+                ordered_in: false,
+                ignores_mouse: None
+            }
+        );
+        assert_eq!(
+            panel_sync(true, false),
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: None
+            }
+        );
+    }
+
+    #[derive(Default)]
+    struct FakePanel(std::cell::RefCell<(bool, Option<bool>, bool)>);
+
+    impl PanelOps for FakePanel {
+        fn order(&self, ordered_in: bool) {
+            self.0.borrow_mut().0 = ordered_in;
+        }
+        fn ignore_mouse(&self, on: bool) {
+            self.0.borrow_mut().1 = Some(on);
+        }
+        fn shadow_off(&self) {
+            self.0.borrow_mut().2 = false;
+        }
+    }
+
+    /// Review of PR 413: a hide and a show queue their panel work separately, and the main thread
+    /// may run it in either order. Each piece reads what is showing when it runs, so a card that
+    /// showed last always takes clicks and an empty panel always lets them through, whichever ran
+    /// first.
+    #[test]
+    fn the_panel_follows_what_shows_whichever_order_the_queue_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // What a queued sync does when the main thread runs it: read what shows now.
+        fn sync(panel: &FakePanel, showing: &AtomicBool) {
+            apply_sync(panel, panel_sync(showing.load(Ordering::SeqCst), true));
+        }
+        // hide() then show_card_as(): a card shows last, so it must take clicks; and a show
+        // then a hide: the empty panel must let clicks through.
+        for (first, last, want_ignores) in [(false, true, false), (true, false, true)] {
+            let showing = AtomicBool::new(first);
+            // Both syncs are queued; the state has moved on to `last` before either runs.
+            showing.store(last, Ordering::SeqCst);
+            let queued: [fn(&FakePanel, &AtomicBool); 2] = [sync, sync];
+            for reversed in [false, true] {
+                let panel = FakePanel::default();
+                let order: Vec<_> = if reversed {
+                    queued.iter().rev().collect()
+                } else {
+                    queued.iter().collect()
+                };
+                for run in order {
+                    run(&panel, &showing);
+                }
+                let (ordered_in, ignores, _) = *panel.0.borrow();
+                assert!(ordered_in);
+                assert_eq!(
+                    ignores,
+                    Some(want_ignores),
+                    "showing last {last}, reversed {reversed}"
+                );
+            }
+        }
     }
 
     /// The label sits in the exact centre: the state's mark is drawn at the left edge, so the

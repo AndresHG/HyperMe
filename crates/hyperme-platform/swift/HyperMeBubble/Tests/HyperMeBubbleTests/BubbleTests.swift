@@ -31,7 +31,11 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
         XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
         XCTAssertFalse(panel.hidesOnDeactivate)
-        XCTAssertEqual(panel.level, .statusBar)
+        // Under a revealed Dock and the menu bar, above ordinary and floating windows.
+        XCTAssertLessThan(panel.level.rawValue, Int(CGWindowLevelForKey(.dockWindow)))
+        XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.mainMenu.rawValue)
+        XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.floating.rawValue)
+        XCTAssertTrue(panel.isMovable)
         XCTAssertFalse(panel.isMovableByWindowBackground)
         XCTAssertTrue(panel.contentView!.acceptsFirstMouse(for: nil))
     }

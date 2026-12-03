@@ -62,6 +62,10 @@ let dotSize: CGFloat = cell - 4
 /// A press that moves no more than this is a click (R-8, `geometry::CLICK_SLOP`).
 let clickSlop: CGFloat = 4
 
+/// Just below the Dock: above ordinary and floating windows, but under a revealed auto-hide Dock
+/// and the menu bar, which keep their clicks (review of PR 413; `.statusBar` covered both).
+let bubbleLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+
 /// The bubble's window: never key or main, so a click on it never takes the keyboard from the app
 /// the user is typing in (R-2, R-45).
 final class BubblePanel: NSPanel {
@@ -97,7 +101,7 @@ public final class BubbleController {
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
-        panel.level = .statusBar
+        panel.level = bubbleLevel
         panel.collectionBehavior = [
             .canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle,
         ]
@@ -115,7 +119,7 @@ public final class BubbleController {
         view.draw(state)
         screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil,
-            queue: nil
+            queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.emit(BubbleEvent(kind: .screensChanged)) }
         }
