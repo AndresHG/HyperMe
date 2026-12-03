@@ -2,6 +2,8 @@
   // Connect a preset (V0.1 redesign): a two-step dialog, the main button always bottom right.
   // Step 1 is the user's own OAuth client; step 2 the account's label and what Hyper may use. The
   // label is a choice, so it can never look filled in (#216). Sign in again keeps the label.
+  // A server that publishes its own sign-in ("Sign in with Linear", spec 382) has no client
+  // step: one sheet with the label and the write switch, then its teams on the account page.
   import { onMount } from 'svelte';
   import { commands, type SignInResult } from '../../lib/ipc';
   import { v0_2 } from '../../lib/preview';
@@ -49,6 +51,8 @@
   });
 
   const word = $derived(choice === 'other' ? other.trim() : (choice ?? ''));
+  // svelte-ignore state_referenced_locally
+  const discovered = preset?.discovered ?? false;
 
   async function saveClient() {
     if (!preset) return;
@@ -100,10 +104,10 @@
     <div class="dialog" role="dialog" aria-labelledby="oauth-title">
       <header class="dialog-head">
         <span class="glyph" aria-hidden="true">{preset.name.slice(0, 1)}</span>
-        <h1 id="oauth-title">Connect {preset.name}</h1>
-        <span class="step-count">Step {step} of 2</span>
+        <h1 id="oauth-title">{discovered ? `Sign in with ${preset.name}` : `Connect ${preset.name}`}</h1>
+        <span class="step-count" class:hidden={discovered}>Step {step} of 2</span>
       </header>
-      <ol class="steps" aria-label="Steps">
+      <ol class="steps" class:hidden={discovered} aria-label="Steps">
         <li class={step === 2 ? 'done' : 'now'}><span class="n">{step === 2 ? '✓' : '1'}</span>Your client</li>
         <li class={step === 2 ? 'now' : ''}><span class="n">2</span>Account and access</li>
       </ol>
@@ -182,15 +186,19 @@
           <div>
             <p class="ok">Signed in as {done.account}.</p>
             {#each done.checks as c, i (i)}<p class="lead">{c}</p>{/each}
+            {#if discovered}<p class="lead">Next, pick the teams tickets may go to.</p>{/if}
           </div>
         {/if}
       </div>
       <footer class="dialog-foot">
-        <button onclick={onclose}>{done ? 'Done' : 'Cancel'}</button>
+        <button onclick={onclose} class:hidden={discovered && !!done}>{done ? 'Done' : 'Cancel'}</button>
         <span class="state {wait.tone}">{wait.text}</span>
         <button class:hidden={!waiting} onclick={() => commands.connectorsCancelSignIn()}>Stop waiting</button>
         <button class="main" class:hidden={step === 2} onclick={saveClient}>Save and continue</button>
-        <button class="main" class:hidden={step !== 2 || !!done} disabled={!word || waiting} onclick={signIn}>Sign in</button>
+        <button class="main" class:hidden={step !== 2 || !!done} disabled={!word || waiting} onclick={signIn}
+          >{discovered ? `Sign in with ${preset.name}` : 'Sign in'}</button
+        >
+        <button class="main" class:hidden={!(discovered && done)} onclick={() => done && s.go('connectors/' + done.account)}>Pick teams</button>
       </footer>
     </div>
   </div>

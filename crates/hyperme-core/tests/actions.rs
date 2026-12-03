@@ -98,6 +98,7 @@ fn a_switch_cannot_turn_sending_on() {
         "google",
         "send_message",
         hyperme_core::registry::ToolAccess::Read,
+        false,
     )
     .unwrap();
     let registry = cs::registry(None, &connectors).unwrap();

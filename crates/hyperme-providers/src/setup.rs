@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::device::{DeviceClient, DeviceToken};
 use crate::mcp::{AccountAuth, ConnectorError, RemoteServer};
+use crate::oauth::discovery::{self, DiscoveredServer};
 use crate::oauth::{AccessToken, Browser, OAuthClient, OAuthConfig, OAuthError};
 
 /// Why setting up or disconnecting failed. Never carries a token or a secret.
@@ -262,6 +263,61 @@ pub fn account_auth(
         )),
         Auth::None => Err(SetupError::NotOAuth),
     }
+}
+
+/// The server and pinned issuer a discovered sign-in uses, from the preset (spec 382 R-3): its
+/// first remote server and its `issuer`.
+pub fn discovered_server(connector: &Connector) -> Result<DiscoveredServer, SetupError> {
+    let Auth::Discovered { issuer } = &connector.auth else {
+        return Err(SetupError::NotOAuth);
+    };
+    let url = connector
+        .servers
+        .iter()
+        .find_map(|server| match &server.transport {
+            Transport::Http(url) => Some(url.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| SetupError::Check("the connector has no remote server".to_owned()))?;
+    Ok(DiscoveredServer {
+        url,
+        issuer: issuer.clone(),
+    })
+}
+
+/// "Sign in with Linear" (spec 382 R-3 to R-9): signs `<connector>:<label>` in with the scopes
+/// `features` switch on (the write switch off asks for `read` only), registering HyperMe on
+/// this Mac's first sign-in. The refresh token and the client go to the Keychain.
+pub async fn sign_in_discovered(
+    connector: &Connector,
+    browser: &(dyn Browser + Sync),
+    store: &(dyn SecretStore + Sync),
+    label: &str,
+    features: &[String],
+    timeout: Duration,
+) -> Result<discovery::DiscoveredSignIn, SetupError> {
+    let server = discovered_server(connector)?;
+    let scopes = consent_scopes(connector, features).map_err(SetupError::Scopes)?;
+    let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    let account = format!("{}:{label}", connector.id);
+    Ok(discovery::sign_in(&server, browser, store, &account, &scopes, timeout).await?)
+}
+
+/// Disconnect for a discovered sign-in (spec 382 R-10): revokes at the endpoint the metadata
+/// gave, removes the refresh token and the client from the Keychain and the account's data,
+/// even when revoking fails; that error is returned after, so the page can say so.
+pub async fn disconnect_discovered(
+    connector: &Connector,
+    store: &(dyn SecretStore + Sync),
+    data: &dyn AccountData,
+    account: &str,
+) -> Result<(), SetupError> {
+    let Auth::Discovered { issuer } = &connector.auth else {
+        return Err(SetupError::NotOAuth);
+    };
+    let revoked = discovery::disconnect(store, account, issuer).await;
+    data.delete_account(account).map_err(SetupError::Data)?;
+    revoked.map_err(SetupError::from)
 }
 
 /// Saves a pasted token under `account` and checks it by listing the first server's tools
