@@ -455,6 +455,10 @@ pub struct Destination {
     /// One argument takes the destination whole (Linear `team`); two take `owner/name` split
     /// on `/` (GitHub `owner`, `repo`).
     pub args: Vec<String>,
+    /// Where Settings finds the destinations the account can see (Linear's teams, spec 382
+    /// R-15); none means the user types them (GitHub's repositories).
+    #[serde(default)]
+    pub list: Option<DestinationList>,
 }
 
 impl Default for Destination {
@@ -462,8 +466,23 @@ impl Default for Destination {
         Destination {
             label: "Repository".to_owned(),
             args: vec!["owner".to_owned(), "repo".to_owned()],
+            list: None,
         }
     }
+}
+
+/// A read tool that lists an account's destinations, and where each one's id (the value the
+/// destination argument takes) and name are in its answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DestinationList {
+    pub tool: String,
+    /// The answer's key that holds the list (`teams`).
+    pub list: String,
+    /// Each item's key with the id (`key`, such as `MOB`).
+    pub id: String,
+    /// Each item's key with the name (`name`).
+    pub name: String,
 }
 
 fn default_text_arg() -> String {
@@ -963,6 +982,15 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             return Err(fail(format!(
                 "{}: destination.args takes one argument or two (owner/name)",
                 action.tool
+            )));
+        }
+        // Settings calls it unasked, when the user opens the account page: a read tool only.
+        if let Some(list) = &action.destination.list
+            && access(&list.tool) != ToolAccess::Read
+        {
+            return Err(fail(format!(
+                "destination.list.tool {} is not a read tool",
+                list.tool
             )));
         }
     }
