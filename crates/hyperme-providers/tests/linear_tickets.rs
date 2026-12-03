@@ -74,7 +74,7 @@ fn plan() -> TicketPlan {
         &json!({"title": "Crash on upload", "body": "The sheet closes and the app quits.", "tracker": "Linear"}),
         &registry,
         &config.connectors,
-        Some("github:work"),
+        Some("github:work"), None,
     )
     .unwrap()
 }

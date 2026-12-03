@@ -215,14 +215,14 @@ struct Tracker<'a> {
     account: &'a AccountEntry,
     connector: &'a Connector,
     action: &'a Action,
+    /// Another account of the same connector can take tickets too (two Linear workspaces):
+    /// the card names the account (review of PR 430).
+    shared: bool,
 }
 
 /// The accounts that can take a ticket, in the order they were added.
-fn trackers<'a>(
-    registry: &'a Registry,
-    connectors: &'a Connectors,
-) -> impl Iterator<Item = Tracker<'a>> {
-    connectors
+fn trackers<'a>(registry: &'a Registry, connectors: &'a Connectors) -> Vec<Tracker<'a>> {
+    let mut all: Vec<Tracker<'a>> = connectors
         .accounts
         .iter()
         .filter(|a| a.enabled)
@@ -237,25 +237,41 @@ fn trackers<'a>(
                 account,
                 connector,
                 action,
+                shared: false,
             })
         })
+        .collect();
+    let ids: Vec<String> = all.iter().map(|t| t.connector.id.clone()).collect();
+    for tracker in &mut all {
+        tracker.shared = ids.iter().filter(|id| **id == tracker.connector.id).count() > 1;
+    }
+    all
 }
 
-/// Two or more trackers (GitHub and Linear, not two GitHub accounts) are connected.
-fn several(all: &[Tracker<'_>]) -> bool {
-    all.iter().any(|t| t.connector.id != all[0].connector.id)
+/// GitHub is the only tracker (one or more accounts): the schema, matching, refusals and card
+/// are 0.2's, and nothing is flagged or read from the history (R-2, R-16a).
+fn as_in_0_2(all: &[Tracker<'_>]) -> bool {
+    all.iter()
+        .all(|t| takes_repositories(t.action) && t.connector.id == all[0].connector.id)
 }
 
-/// Whether the plan may need the tracker of the last ticket made (R-16b): only with two or
-/// more trackers connected, so with GitHub alone the history is never read (R-16a).
+/// A pick among two or more accounts that can take a ticket, other than GitHub alone (two
+/// trackers, or two Linear workspaces): flagged on the card and routed by the last ticket
+/// (R-16 to R-16b; review of PR 430).
+fn routes(all: &[Tracker<'_>]) -> bool {
+    all.len() > 1 && !as_in_0_2(all)
+}
+
+/// Whether the plan may need the account of the last ticket made (R-16b), so with GitHub
+/// alone the history is never read (R-16a).
 pub fn routes_by_last_used(registry: &Registry, connectors: &Connectors) -> bool {
-    several(&trackers(registry, connectors).collect::<Vec<_>>())
+    routes(&trackers(registry, connectors))
 }
 
 impl ToolRegistry {
     /// Adds `create_ticket` when a tracker account is connected and on (R-13: an outside tool).
     pub fn with_tickets(self, registry: &Registry, connectors: &Connectors) -> ToolRegistry {
-        let all: Vec<_> = trackers(registry, connectors).collect();
+        let all = trackers(registry, connectors);
         if all.is_empty() {
             return self;
         }
@@ -324,9 +340,18 @@ struct Place<'a> {
 }
 
 impl Place<'_> {
-    /// "GitHub · octo-org/rocket", "Linear · Mobile".
+    /// "GitHub · octo-org/rocket", "Linear · Mobile"; with two accounts of the tracker, the
+    /// account's label too: "Linear · work · Mobile".
     fn place(&self) -> String {
-        format!("{} · {}", self.tracker.connector.name, self.shown)
+        let tracker = &self.tracker;
+        if tracker.shared {
+            format!(
+                "{} · {} · {}",
+                tracker.connector.name, tracker.account.label, self.shown
+            )
+        } else {
+            format!("{} · {}", tracker.connector.name, self.shown)
+        }
     }
 }
 
@@ -413,12 +438,12 @@ fn find<'a>(
     scope: &[Tracker<'a>],
     said: &str,
     speaks_for: Tracker<'a>,
-    several: bool,
+    as_in_0_2: bool,
 ) -> Result<Place<'a>, TicketError> {
     let mut found: Vec<Place<'a>> = Vec::new();
     for tracker in scope {
         let repositories = takes_repositories(tracker.action);
-        let wanted = wanted(said, repositories && !several);
+        let wanted = wanted(said, repositories && as_in_0_2);
         for place in places(*tracker) {
             let exact = place.exact.contains(&wanted);
             if exact && repositories {
@@ -456,13 +481,7 @@ fn find<'a>(
                 said.to_owned(),
                 found
                     .iter()
-                    .map(|p| {
-                        if mixed {
-                            format!("{} ({})", p.place(), p.tracker.account.label)
-                        } else {
-                            p.shown.clone()
-                        }
-                    })
+                    .map(|p| if mixed { p.place() } else { p.shown.clone() })
                     .collect(),
             ))
         }
@@ -471,12 +490,12 @@ fn find<'a>(
 
 /// With nothing named (R-16, R-16b): the tracker of the last ticket ↵ made, its account if it
 /// is still here, else another account of that tracker; else the first tracker account with a
-/// default. Flagged only when two or more trackers are connected.
+/// default. Flagged only when [`routes`] says the pick was among several.
 fn fallback<'a>(
     all: &[Tracker<'a>],
     last_used: Option<&str>,
 ) -> Result<(Place<'a>, Option<&'static str>), TicketError> {
-    let several = several(all);
+    let several = routes(all);
     if several && let Some(last) = last_used {
         let tracker_of = last.split(':').next().unwrap_or_default();
         let same = all
@@ -500,24 +519,35 @@ pub fn plan(
     registry: &Registry,
     connectors: &Connectors,
 ) -> Result<TicketPlan, TicketError> {
-    plan_with(args, registry, connectors, None)
+    plan_with(args, registry, connectors, None, None)
 }
 
 /// The plan for a valid `create_ticket` call (AC-8; spec 382 AC-9, AC-10). `last_used` is the
 /// account of the last ticket ↵ made, from the command history, read only when
-/// [`routes_by_last_used`] says so. Nothing is sent: the card shows `preview`, and ↵ makes the
-/// one call.
+/// [`routes_by_last_used`] says so. `words` is what the user said (the name stripped): a
+/// tracker or destination the model filled in counts as named only when the words hold it
+/// (letters and digits compared), otherwise it is dropped and the pick is flagged (the owner's
+/// rule, L-2; review of PR 430). With GitHub alone, or with no words, the model's fields are
+/// taken as in 0.2. Nothing is sent: the card shows `preview`, and ↵ makes the one call.
 pub fn plan_with(
     args: &Value,
     registry: &Registry,
     connectors: &Connectors,
     last_used: Option<&str>,
+    words: Option<&str>,
 ) -> Result<TicketPlan, TicketError> {
-    let all: Vec<Tracker<'_>> = trackers(registry, connectors).collect();
+    let all: Vec<Tracker<'_>> = trackers(registry, connectors);
     if all.is_empty() {
         return Err(TicketError::NoTracker);
     }
-    let text = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let heard = words.filter(|_| !as_in_0_2(&all)).map(squash);
+    let text = |key: &str| {
+        args[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter(|s| heard.as_ref().is_none_or(|h| h.contains(&squash(s))))
+    };
     let named_tracker = text("tracker");
     let scope: Vec<Tracker<'_>> = match named_tracker {
         Some(name) => {
@@ -543,9 +573,8 @@ pub fn plan_with(
                 Some(_) => scope[0],
                 None => fallback(&all, last_used).map_or(all[0], |(p, _)| p.tracker),
             };
-            // As in 0.2 only while every tracker takes repositories and there is one tracker.
-            let as_in_0_2 = !several(&all) && all.iter().all(|t| takes_repositories(t.action));
-            match find(&scope, said, speaks_for, several(&all)) {
+            let as_in_0_2 = as_in_0_2(&all);
+            match find(&scope, said, speaks_for, as_in_0_2) {
                 Ok(place) => (place, None),
                 // "In Linear" heard as the destination names the tracker: its default (R-16).
                 // Never with GitHub alone, which refuses such a name as in 0.2.
@@ -578,6 +607,7 @@ pub fn plan_with(
         account,
         connector,
         action,
+        ..
     } = place.tracker;
     if gate(connector, account, &action.tool).map_err(TicketError::Refused)? != Gate::Confirm {
         // R-14: a write is never run without the card, even if a switch says read.
@@ -668,10 +698,12 @@ fn mentioned(marker: &str, texts: &[&str]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for text in texts {
         for (at, _) in text.match_indices(marker) {
+            // Only a letter or digit before the marker makes it part of a word
+            // (`sam@example.com`); `_@sam` and `Thanks.@lee` mention (review of PR 430).
             let starts_word = text[..at]
                 .chars()
                 .next_back()
-                .is_none_or(|c| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.'));
+                .is_none_or(|c| !c.is_alphanumeric());
             if !starts_word {
                 continue;
             }
@@ -680,7 +712,7 @@ fn mentioned(marker: &str, texts: &[&str]) -> Vec<String> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
                 .collect();
-            let name = name.trim_end_matches('.');
+            let name = name.trim_end_matches(['.', '_', '-']);
             let found = format!("{marker}{name}");
             if !name.is_empty() && !names.contains(&found) {
                 names.push(found);
@@ -693,9 +725,15 @@ fn mentioned(marker: &str, texts: &[&str]) -> Vec<String> {
         for text in texts {
             let mut rest = *text;
             while let Some(start) = rest.find("<user") {
-                let tag_end = rest[start..]
+                // An unclosed tag is read for at most `TAG_LIMIT` characters.
+                let tail = &rest[start..];
+                let limit = tail
+                    .char_indices()
+                    .nth(TAG_LIMIT)
+                    .map_or(tail.len(), |(i, _)| i);
+                let tag_end = tail[..limit]
                     .find('>')
-                    .map_or(rest.len(), |e| start + e + 1);
+                    .map_or(start + limit, |e| start + e + 1);
                 let tag = &rest[start..tag_end];
                 let notifies = tag
                     .trim_end_matches('>')
@@ -711,6 +749,9 @@ fn mentioned(marker: &str, texts: &[&str]) -> Vec<String> {
     }
     names
 }
+
+/// The longest `<user …>` tag the notice reads before giving up on its `>`.
+const TAG_LIMIT: usize = 80;
 
 /// The value at `path` in `item`: alternatives split by `|`, the first present wins; each a
 /// dotted path.
@@ -778,6 +819,20 @@ pub fn created_with(answer: &Value, paths: &CreatedPaths) -> Option<Created> {
     })
 }
 
+/// `MOB-42`: a capital letter, then capitals, digits or `_`, a hyphen and digits. The
+/// `save_issue` answer is unconfirmed until spec 382 slice 7, so anything else (a uuid in `id`)
+/// is not shown as the issue's key (review of PR 430).
+fn looks_like_key(identifier: &str) -> bool {
+    let Some((team, number)) = identifier.rsplit_once('-') else {
+        return false;
+    };
+    let mut team = team.chars();
+    team.next().is_some_and(|c| c.is_ascii_uppercase())
+        && team.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+}
+
 /// The done card's title and line after ↵ made the ticket (R-20): the identifier (`MOB-42`) or
 /// GitHub's number, and the link. A tracker with an identifier path says when the answer held
 /// no link; GitHub's card is as in 0.2.
@@ -793,9 +848,9 @@ pub fn done(plan: &TicketPlan, created: Option<&Created>) -> (String, String) {
         return ("Ticket created".to_owned(), without_link());
     };
     let title = match (&created.identifier, created.number) {
-        (Some(identifier), _) => format!("{identifier} created"),
+        (Some(identifier), _) if looks_like_key(identifier) => format!("{identifier} created"),
         (None, Some(number)) => format!("Ticket #{number} created"),
-        (None, None) => "Ticket created".to_owned(),
+        _ => "Ticket created".to_owned(),
     };
     let line = if created.url.is_empty() {
         without_link()

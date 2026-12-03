@@ -612,6 +612,8 @@ async fn work_out(
                         &connectors,
                         &config.connectors,
                         last.as_deref(),
+                        // A tracker or team counts as named only when the words hold it.
+                        Some(&said.text),
                     ) {
                         Ok(plan) => {
                             let card = ticket_card(&plan, &said);

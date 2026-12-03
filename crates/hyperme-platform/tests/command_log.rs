@@ -620,4 +620,11 @@ fn an_older_log_gets_the_account_column() {
     drop(db);
     let (store, _) = open(&dir, true);
     assert_eq!(store.last_ticket_account("create_ticket").unwrap(), None);
+    // The rows written before the column are still there (review of PR 430).
+    let rows = store
+        .commands(None, 10, CommandGroup::All, "", NOON)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tool, "create_ticket");
+    assert_eq!(rows[0].outcome, Some(CommandOutcome::Confirmed));
 }

@@ -44,7 +44,7 @@ fn both() -> Config {
 }
 
 fn plan(config: &Config, args: Value, last: Option<&str>) -> ticket::TicketPlan {
-    ticket::plan_with(&args, &registry(config), &config.connectors, last)
+    ticket::plan_with(&args, &registry(config), &config.connectors, last, None)
         .unwrap_or_else(|e| panic!("{args}: {e}"))
 }
 
@@ -163,6 +163,7 @@ fn routing_follows_the_words_then_the_last_tracker() {
         &registry(&config),
         &config.connectors,
         last,
+        None,
     )
     .unwrap_err();
     let text = error.to_string();
@@ -260,6 +261,7 @@ fn without_the_write_switch_linear_takes_no_ticket() {
             &json!({"title": "X"}),
             &registry(&alone),
             &alone.connectors,
+            None,
             None
         )
         .is_err()
@@ -304,7 +306,7 @@ fn the_schema_follows_the_connected_trackers() {
 fn linear_refusals_name_teams() {
     let config = config(true, LINEAR);
     let refuse = |args: Value| {
-        ticket::plan_with(&args, &registry(&config), &config.connectors, None)
+        ticket::plan_with(&args, &registry(&config), &config.connectors, None, None)
             .unwrap_err()
             .to_string()
     };
@@ -318,6 +320,7 @@ fn linear_refusals_name_teams() {
             &json!({"title": "X"}),
             &registry(&no_default),
             &no_default.connectors,
+            None,
             None
         )
         .unwrap_err(),
@@ -430,6 +433,19 @@ fn the_done_card_shows_the_identifier_and_link() {
             "Made without a link".to_owned()
         )
     );
+    // Review of PR 430: an identifier that is not a key (a uuid in `id`) is not shown.
+    let uuid = json!({"content": [{"type": "text", "text": json!({
+        "id": "0b5e7c1a-2f3d-4e5f-8a9b-0c1d2e3f4a5b",
+        "url": "https://linear.app/example/issue/MOB-44/x",
+    }).to_string()}]});
+    let made = ticket::created_with(&uuid, &linear.created).unwrap();
+    assert_eq!(
+        ticket::done(&linear, Some(&made)),
+        (
+            "Ticket created".to_owned(),
+            "https://linear.app/example/issue/MOB-44/x".to_owned()
+        )
+    );
 
     // GitHub: the number from the link, as in 0.2.
     let github = plan(&config, json!({"title": "X", "tracker": "GitHub"}), None);
@@ -470,7 +486,7 @@ fn names_two_places_share_are_refused_across_trackers() {
                   default_repo = \"octo-org/web\"\nrepos = [\"octo-org/mobile\"]\n";
     let config = config(true, &format!("{github}{LINEAR}"));
     let refuse = |args: Value| {
-        ticket::plan_with(&args, &registry(&config), &config.connectors, None)
+        ticket::plan_with(&args, &registry(&config), &config.connectors, None, None)
             .unwrap_err()
             .to_string()
     };
@@ -499,11 +515,12 @@ fn names_two_places_share_are_refused_across_trackers() {
         &registry(&two),
         &two.connectors,
         None,
+        None,
     )
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("(test)") && error.contains("(home)"),
+        error.contains("Linear · test · Mobile") && error.contains("Linear · home · Mobile"),
         "{error}"
     );
 }
@@ -518,9 +535,142 @@ fn github_alone_refuses_a_tracker_name_as_in_0_2() {
             &json!({"title": "X", "repo": "GitHub"}),
             &registry(&config),
             &config.connectors,
+            None,
             None
         )
         .unwrap_err(),
         TicketError::UnknownRepo("GitHub".to_owned())
+    );
+}
+
+fn heard(config: &Config, args: Value, last: Option<&str>, words: &str) -> ticket::TicketPlan {
+    ticket::plan_with(
+        &args,
+        &registry(config),
+        &config.connectors,
+        last,
+        Some(words),
+    )
+    .unwrap_or_else(|e| panic!("{args}: {e}"))
+}
+
+/// Review of PR 430, L-2: a tracker or team counts as named only when the words hold it; one
+/// the model filled in alone is dropped, and the pick is the flagged fallback.
+#[test]
+fn only_what_was_said_counts_as_named() {
+    let config = both();
+    let last = Some("github:work");
+    let invented = heard(
+        &config,
+        json!({"title": "Crash", "tracker": "Linear", "destination": "Mobile"}),
+        last,
+        "create a ticket for this crash",
+    );
+    assert_eq!(invented.account, "github:work");
+    assert_eq!(invented.flag, Some("last used"));
+
+    let said = heard(
+        &config,
+        json!({"title": "Crash", "tracker": "Linear"}),
+        last,
+        "create a ticket for this in Linear",
+    );
+    assert_eq!(said.account, "linear:test");
+    assert_eq!(said.flag, None);
+    let team = heard(
+        &config,
+        json!({"title": "Fallo", "destination": "Mobile"}),
+        last,
+        "crea un ticket en el equipo mobile",
+    );
+    assert_eq!(team.arguments["team"], "MOB");
+    assert_eq!(team.flag, None);
+
+    // GitHub alone keeps 0.2: the model's repository is taken as it comes.
+    let github = self::config(true, GITHUB);
+    let repo = heard(
+        &github,
+        json!({"title": "X", "repo": "dotfiles"}),
+        None,
+        "create a ticket for this",
+    );
+    assert_eq!(repo.arguments["repo"], "dotfiles");
+}
+
+/// Review of PR 430: with two Linear workspaces, the pick is flagged and the card names the
+/// account; the last one used wins. Two GitHub accounts stay as in 0.2.
+#[test]
+fn two_workspaces_are_flagged_and_named() {
+    let second = LINEAR.replace("label = \"test\"", "label = \"home\"");
+    let config = config(true, &format!("{LINEAR}{second}"));
+    assert!(ticket::routes_by_last_used(
+        &registry(&config),
+        &config.connectors
+    ));
+    let first = plan(&config, json!({"title": "X"}), None);
+    assert_eq!(first.account, "linear:test");
+    assert_eq!(first.flag, Some("first connected"));
+    assert_eq!(first.place, "Linear · test · Mobile");
+    assert_eq!(
+        first_line(&first),
+        ("Team".to_owned(), "Linear · test · Mobile".to_owned())
+    );
+    let home = plan(&config, json!({"title": "X"}), Some("linear:home"));
+    assert_eq!(home.account, "linear:home");
+    assert_eq!(home.flag, Some("last used"));
+
+    let two = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n\
+               default_repo = \"me/notes\"\n";
+    let github = self::config(true, &format!("{GITHUB}{two}"));
+    assert!(!ticket::routes_by_last_used(
+        &registry(&github),
+        &github.connectors
+    ));
+    assert_eq!(plan(&github, json!({"title": "X"}), None).flag, None);
+}
+
+/// Review of PR 430: only a letter or digit before `@` hides a mention; an unclosed
+/// `<user … notify` tag is read for at most 80 characters.
+#[test]
+fn mentions_follow_word_edges() {
+    let config = config(true, LINEAR);
+    let notify = |body: &str| {
+        let plan = plan(&config, json!({"title": "X", "body": body}), None);
+        plan.preview
+            .lines
+            .iter()
+            .find(|(k, _)| k == "Linear will notify")
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(
+        notify("_@sam_ and Thanks.@lee").as_deref(),
+        Some("@sam, @lee")
+    );
+    assert_eq!(notify("mail sam@example.com"), None);
+    let open = format!("<user id=\"u\" notify {}", "a".repeat(300));
+    let shown = notify(&open).unwrap();
+    assert!(shown.chars().count() <= 80, "{shown}");
+}
+
+/// Review of PR 430 (R-14): `save_issue` switched to read in Settings is refused, never run
+/// without the card.
+#[test]
+fn a_linear_write_switched_to_read_is_refused() {
+    let config = config(
+        true,
+        &format!("{LINEAR}\n[connectors.tools.linear]\nread = [\"save_issue\"]\n"),
+    );
+    let error = ticket::plan_with(
+        &json!({"title": "X"}),
+        &registry(&config),
+        &config.connectors,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(error, TicketError::Refused(_)), "{error:?}");
+    assert!(
+        error.to_string().contains("must ask before it runs"),
+        "{error}"
     );
 }
