@@ -996,6 +996,15 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
     }
+    // Checked again just before it is painted (review of PR 437): ↵ may have taken the step,
+    // and shown "Creating…", since the check above.
+    #[cfg(target_os = "macos")]
+    if update
+        && let pill::Card::Command(view) = &card
+        && lock(app).command.current() != Some(view.serial)
+    {
+        return;
+    }
     let (width, height) = card.size();
     if let Some(window) = app.get_webview_window(PILL) {
         let (x, y) = card_origin(app, (width, height));

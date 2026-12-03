@@ -118,6 +118,17 @@ fn fill(args: &BTreeMap<String, Value>, title: &str, words: &str, destination: &
     )
 }
 
+/// A destination that cannot widen a query: `owner/name` or a team key, letters, digits, `.`,
+/// `_`, `-` and one `/` at most (security review of PR 437: a saved value with a space or a
+/// `:` would add a qualifier).
+fn plain_destination(destination: &str) -> bool {
+    !destination.is_empty()
+        && destination.matches('/').count() <= 1
+        && destination
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+}
+
 /// The search for `plan`'s card, or `None` when none is made: the 0.3 switch off (R-27,
 /// AC-19), no `[actions.similar]` in the preset, the search tool not read for this account
 /// (R-32, AC-20), or a title with no word left once cleaned (R-33).
@@ -133,7 +144,7 @@ pub fn search(plan: &TicketPlan, registry: &Registry, v0_3: bool) -> Option<Simi
     }
     let title = plan.arguments["title"].as_str().unwrap_or_default().trim();
     let words = title_words(title);
-    if words.is_empty() {
+    if words.is_empty() || !plain_destination(&plan.destination) {
         return None;
     }
     Some(SimilarSearch {
@@ -154,13 +165,26 @@ fn at<'v>(item: &'v Value, path: &str) -> Option<&'v Value> {
     path.split('.').try_fold(item, |value, key| value.get(key))
 }
 
-/// A field as text: a string as it is, a number with `#` (GitHub's issue number).
+/// A field as text: a string without control or format characters (bidi marks, zero-width;
+/// security review of PR 437), a number with `#` (GitHub's issue number).
 fn text(value: Option<&Value>) -> Option<String> {
     match value? {
-        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::String(s) => {
+            let shown: String = s.chars().filter(|c| !is_hidden(*c)).collect();
+            Some(shown.trim().to_owned()).filter(|t| !t.is_empty())
+        }
         Value::Number(n) => Some(format!("#{n}")),
         _ => None,
     }
+}
+
+/// Control characters and the format characters that reorder or hide text.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}')
+        || ('\u{200B}'..='\u{200F}').contains(&c)
+        || ('\u{202A}'..='\u{202E}').contains(&c)
+        || ('\u{2060}'..='\u{2069}').contains(&c)
 }
 
 impl SimilarSearch {

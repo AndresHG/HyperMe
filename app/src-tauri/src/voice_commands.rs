@@ -1181,9 +1181,16 @@ fn with_similar(
 /// The search's call with the account's cached token only (R-32): the issues, or `None` when
 /// it was skipped (no fresh token, a `401`) or failed.
 async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
-    let server =
-        crate::tasks::account_server(app, &search.connector, &search.server, &search.account)
-            .ok()?;
+    // The client is built off the async threads: it may read the Keychain (review of PR 437).
+    let server = {
+        let (app, search) = (app.clone(), search.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::tasks::account_server(&app, &search.connector, &search.server, &search.account)
+        })
+        .await
+        .ok()?
+        .ok()?
+    };
     let serde_json::Value::Object(arguments) = search.arguments.clone() else {
         return None;
     };

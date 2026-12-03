@@ -125,7 +125,7 @@
   .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: var(--color-pill-label); cursor: pointer; }
   .line.similar:disabled { cursor: default; }
   .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
-  .line.similar .title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .line.similar .go { flex: none; color: var(--color-pill-label-secondary); }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }

@@ -205,3 +205,22 @@ fn no_search_unless_the_tool_reads_and_a_word_is_left() {
     }
     assert!(search(&config(true, LINEAR), "OR \"repo:x\"").is_none());
 }
+
+/// Security review of PR 437: titles from the server lose control and format characters, and
+/// a saved destination that could add a qualifier makes no search.
+#[test]
+fn shown_titles_are_plain_and_destinations_cannot_widen() {
+    let config = config(true, LINEAR);
+    let search = search(&config, "Crash").unwrap();
+    let answer = text_answer(json!({"issues": [
+        issue("MOB-9", "Pay\u{202E}lacol\u{200B} now\u{0007}", "started"),
+    ]}));
+    assert_eq!(search.issues(&answer)[0].title, "Paylacol now");
+
+    let wide = self::config(true, GITHUB);
+    let plan = ticket::TicketPlan {
+        destination: "a/b repo:c/d".to_owned(),
+        ..plan(&wide, json!({"title": "Crash"}))
+    };
+    assert!(similar::search(&plan, &registry(&wide), true).is_none());
+}

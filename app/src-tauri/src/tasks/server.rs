@@ -117,18 +117,34 @@ fn shared_auth(
     let client = keychain
         .get(&format!("{account}#client"))
         .map_err(|e| e.to_string())?;
-    let mut shared = SHARED_AUTH.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((kept, auth)) = shared.get(account)
+    if let Some((kept, auth)) = SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(account)
         && *kept == client
     {
         return Ok(auth.clone());
     }
+    // Built outside the lock, so a Keychain read never holds every other account's calls.
     let auth = Arc::new(
         hyperme_providers::setup::account_auth(connector, keychain, account)
             .map_err(|e| e.to_string())?,
     );
-    shared.insert(account.to_owned(), (client, auth.clone()));
+    SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(account.to_owned(), (client, auth.clone()));
     Ok(auth)
+}
+
+/// Forgets an account's shared sign-in, so the next call builds it from the Keychain anew:
+/// after a sign-in (which may keep the same registered client but brings a new token, or
+/// another workspace) and after a disconnect (review of PR 437).
+pub fn forget_auth(account: &str) {
+    SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(account);
 }
 
 /// One account's client for one remote server, with its keychain sign-in and request counter;
