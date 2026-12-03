@@ -377,37 +377,29 @@ async fn main() -> Result<()> {
         .await;
     facts.put("list_issues_state_type_accepted", yes(by_state.is_ok()));
 
-    // 7. One save_issue in the test team.
-    println!("7. save_issue (one, in the test team)");
-    let created = mcp
-        .call(
-            "save_issue",
-            json!({ "team": team, "title": "HyperMe live check",
-        "description": "Made by HyperMe's live check (spec 382, slice 1). Safe to delete." }),
-        )
+    // 7. No write: the owner chose no test issue (3 December 2026). save_issue is not called.
+    println!("7. save_issue skipped (owner: no test issue)");
+    facts.put("save_issue_called", "no (not checked live, checked later)");
+    let team_issues = mcp
+        .call("list_issues", json!({ "team": team, "limit": 5 }))
         .await?;
-    facts.put("save_issue_shape", shape(&created.payload));
-    let identifier = created
-        .payload
-        .get("identifier")
-        .or_else(|| created.payload.get("id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let identifier = first_issue_key(&team_issues.payload);
+    facts.put("team_has_an_issue_to_read", yes(identifier.is_some()));
 
-    // 8. Search latency (`query`), now that one issue certainly matches.
+    // 8. Search latency (`query`) on whatever the workspace already holds.
     println!("8. list_issues query search x{SEARCH_RUNS}");
     let mut ms = Vec::new();
-    let mut found = false;
+    let mut hits = 0;
     for _ in 0..SEARCH_RUNS {
         let t = Instant::now();
         let answer = mcp
             .call(
                 "list_issues",
-                json!({ "query": "HyperMe live check", "team": team, "limit": 10 }),
+                json!({ "query": "Linear", "team": team, "limit": 10 }),
             )
             .await?;
         ms.push(t.elapsed().as_millis());
-        found |= serde_json::to_string(&answer.payload)?.contains("HyperMe live check");
+        hits = count_issue_keys(&answer.payload);
     }
     ms.sort();
     facts.put("search_ms_median", ms[ms.len() / 2]);
@@ -415,28 +407,18 @@ async fn main() -> Result<()> {
         "search_ms_min_max",
         format!("{}-{}", ms[0], ms[ms.len() - 1]),
     );
-    facts.put("search_finds_new_issue", yes(found));
-    let ops = mcp
-        .call(
-            "list_issues",
-            json!({ "query": "HyperMe OR nothingmatchesthis", "team": team, "limit": 10 }),
-        )
-        .await?;
-    facts.put(
-        "search_or_operator_finds_issue",
-        yes(serde_json::to_string(&ops.payload)?.contains("HyperMe live check")),
-    );
+    facts.put("search_hits", hits);
 
-    // 9. get_issue by identifier and by uuid.
+    // 9. get_issue by identifier and by uuid, on an existing issue.
     if let Some(identifier) = &identifier {
         let got = mcp.call("get_issue", json!({ "id": identifier })).await?;
         facts.put("get_issue_shape", shape(&got.payload));
         let uuid = got
             .payload
             .get("uuid")
-            .or_else(|| created.payload.get("uuid"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        facts.put("get_issue_has_uuid", yes(uuid.is_some()));
         if let Some(uuid) = uuid {
             let by_uuid = mcp.call("get_issue", json!({ "id": uuid })).await;
             facts.put("get_issue_by_uuid_ok", yes(by_uuid.is_ok()));
@@ -455,6 +437,8 @@ async fn main() -> Result<()> {
 
     // 11. One refresh, with `resource`; rotation; reuse of the old refresh token.
     println!("11. Refresh");
+    // Every token issued and then superseded, so step 12 revokes it too (kept in memory only).
+    let mut superseded: Vec<(String, &'static str)> = Vec::new();
     let old_refresh = tokens
         .refresh
         .clone()
@@ -485,6 +469,7 @@ async fn main() -> Result<()> {
             "refresh_new_access_differs",
             yes(new_access != tokens.access),
         );
+        superseded.push((tokens.access.clone(), "access_token"));
         tokens = Tokens {
             access: new_access,
             refresh: new_refresh.or(Some(old_refresh.clone())),
@@ -506,6 +491,14 @@ async fn main() -> Result<()> {
         )
         .await?;
         facts.put("old_refresh_reuse_status", status);
+        for (key, hint) in [
+            ("access_token", "access_token"),
+            ("refresh_token", "refresh_token"),
+        ] {
+            if let Some(token) = body[key].as_str() {
+                superseded.push((token.to_owned(), hint));
+            }
+        }
         facts.put("old_refresh_reuse_error", oauth_error(&body));
         let still = Mcp::open(&http, &tokens.access).await.is_ok();
         facts.put("access_after_reuse_still_works", yes(still));
@@ -540,6 +533,20 @@ async fn main() -> Result<()> {
         .send()
         .await?;
     facts.put("revoke_access_status", r.status().as_u16());
+    let mut extra = Vec::new();
+    for (token, hint) in &superseded {
+        let r = http
+            .post(&revoke_url)
+            .form(&[
+                ("token", token.as_str()),
+                ("token_type_hint", *hint),
+                ("client_id", &client_id),
+            ])
+            .send()
+            .await?;
+        extra.push(r.status().as_u16().to_string());
+    }
+    facts.put("revoke_superseded_statuses", extra.join(","));
     tokio::time::sleep(Duration::from_secs(3)).await;
     let after = http.post(SERVER).bearer_auth(&tokens.access)
         .header("accept", "application/json, text/event-stream")
@@ -605,6 +612,58 @@ fn first_id(value: &Value) -> Option<String> {
         Value::Array(items) => items.iter().find_map(first_id),
         _ => None,
     }
+}
+
+/// The first issue key (`identifier`, or an `id` shaped like `ABC-1`) in a list answer.
+fn first_issue_key(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => map
+            .get("identifier")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                map.get("id")
+                    .and_then(Value::as_str)
+                    .filter(|id| looks_like_key(id))
+            })
+            .map(str::to_owned)
+            .or_else(|| map.values().find_map(first_issue_key)),
+        Value::Array(items) => items.iter().find_map(first_issue_key),
+        _ => None,
+    }
+}
+
+/// How many issue keys a list answer holds.
+fn count_issue_keys(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => {
+            let own = map
+                .get("identifier")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| looks_like_key(id))
+                })
+                .is_some();
+            usize::from(own)
+                + map
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "identifier" && k.as_str() != "id")
+                    .map(|(_, v)| count_issue_keys(v))
+                    .sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(count_issue_keys).sum(),
+        _ => 0,
+    }
+}
+
+fn looks_like_key(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(team, n)| {
+        !team.is_empty()
+            && team.chars().all(|c| c.is_ascii_alphanumeric())
+            && !n.is_empty()
+            && n.chars().all(|c| c.is_ascii_digit())
+    })
 }
 
 async fn wait_for_redirect(listener: &TcpListener) -> Result<BTreeMap<String, String>> {

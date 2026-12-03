@@ -11,8 +11,9 @@ In one run it does:
 3. The consent page in the browser, with the redirect on a port the OS picks, PKCE `S256`, `state`
    and `resource`; reads `iss` from the redirect.
 4. The code exchange, `tools/list`, `list_teams`, `get_user("me")`, `list_issues` (paging, `fields`,
-   state type, `query` search timed seven times), one `save_issue` titled "HyperMe live check" in
-   the first team, and `get_issue` by identifier and by `uuid`.
+   state type, `query` search timed seven times), and `get_issue` by identifier and by `uuid` on an
+   issue the workspace already has. Read tools only: no write tool is called (the owner chose no
+   test issue, 3 December 2026).
 5. One refresh (is the refresh token rotated? is the old one still accepted?), then revocation of
    both tokens at the published endpoint, and checks that both are dead.
 
@@ -28,4 +29,4 @@ cargo run --release
 
 `cargo run --release -- --discover-only` stops after step 2: no registration, no browser.
 
-Results: [docs/results/2026-12-02-linear-live-check.md](../../docs/results/2026-12-02-linear-live-check.md).
+Results: [docs/results/2026-12-03-linear-live-check.md](../../docs/results/2026-12-03-linear-live-check.md).
