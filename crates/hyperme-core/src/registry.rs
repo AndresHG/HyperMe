@@ -445,6 +445,10 @@ pub struct Action {
     /// Ticket actions: where the created issue's link and key are in the answer (R-20).
     #[serde(default)]
     pub created: CreatedPaths,
+    /// Ticket actions: the marker the tracker turns into a mention that notifies someone
+    /// (Linear `@`): the card names who will be notified before ↵ (spec 382 R-34). None for
+    /// GitHub, whose card is unchanged.
+    pub mentions: Option<String>,
 }
 
 /// Where a ticket goes: the card's label and the arguments filled from the destination.
@@ -494,27 +498,14 @@ fn default_created_url() -> String {
     "html_url|url".to_owned()
 }
 
-impl Action {
-    /// Uses a ticket key this build parses but whose planner is spec 382 slice 5: until then
-    /// the action makes no tracker, so GitHub's planner never runs it (review of PR 423).
-    pub fn waits_for_later_slice(&self) -> bool {
-        self.destination != Destination::default()
-            || self.text_arg != default_text_arg()
-            || self.created != CreatedPaths::default()
-    }
-}
-
 impl Pull {
-    /// Uses a pull key this build parses but whose mirrors are spec 382 slice 6: until then the
-    /// pull makes no job and no close offer, so GitHub's paging and checks never run it
-    /// (review of PR 423).
-    pub fn waits_for_later_slice(&self) -> bool {
-        self.over.is_some()
-            || self.cursor.is_some()
-            || self.check_id.is_some()
-            || self.close_id.is_some()
-            || self.done.is_some()
-            || self.me.is_some()
+    /// The tools a pull may call, each a read tool the registry checked: the list, the check of
+    /// one missing issue, and the read of who the account is (spec 382 R-21).
+    pub fn tools(&self) -> Vec<String> {
+        std::iter::once(self.tool.clone())
+            .chain(self.check_tool.clone())
+            .chain(self.me.as_ref().map(|me| me.tool.clone()))
+            .collect()
     }
 }
 
@@ -965,6 +956,13 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 action.tool
             )));
         }
+        if action
+            .mentions
+            .as_deref()
+            .is_some_and(|m| m.trim().is_empty())
+        {
+            return Err(fail(format!("{}: mentions must not be empty", action.tool)));
+        }
     }
     for pull in &file.pull {
         if !seen.contains(&pull.server) {
@@ -1007,6 +1005,16 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         }
         if pull.close_id.is_some() && pull.close_tool.is_none() {
             return Err(fail("close_id needs close_tool".to_owned()));
+        }
+        // Review of the slice 6 PR: `over` decides which states a missing issue's task is
+        // dropped from, so it must name some, and it is read only by the cursor pages.
+        if let Some(over) = &pull.over {
+            if over.values.is_empty() {
+                return Err(fail("over needs at least one value".to_owned()));
+            }
+            if pull.cursor.is_none() {
+                return Err(fail("over needs cursor".to_owned()));
+            }
         }
         if pull.cursor.is_some() && pull.page_arg.is_some() {
             return Err(fail(
@@ -1319,6 +1327,16 @@ mod tests {
         let both =
             pull("page_arg = \"page\"\ncursor = { arg = \"c\", next = \"c\", more = \"more\" }");
         assert!(refused(&both).contains("not both"));
+        // Review of the slice 6 PR: `over` names some values, and pages by cursor.
+        let cursor = "cursor = { arg = \"c\", next = \"c\", more = \"more\" }";
+        let over = |values: &str, cursor: &str| {
+            pull(&format!(
+                "over = {{ arg = \"state\", values = [{values}] }}\n{cursor}"
+            ))
+        };
+        assert!(parse_preset(&over("\"open\"", cursor), "t", false).is_ok());
+        assert!(refused(&over("", cursor)).contains("over needs at least one value"));
+        assert!(refused(&over("\"open\"", "")).contains("over needs cursor"));
 
         let action = |destination: &str| {
             discovered(&format!(

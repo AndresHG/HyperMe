@@ -149,7 +149,7 @@ tool = "save_issue"
 server = "linear"
 ticket = true
 plan_only = true                                     # #390: the router never gets save_issue itself
-needs = "write"
+needs = "linear.write"                                # the setup switch, saved as `<server>.<scope>` (slice 5 fix)
 title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"] }   # new; GitHub's default is Repository, ["owner", "repo"]
@@ -174,7 +174,7 @@ mirror = true
 check_tool = "get_issue"
 check_id = "id"                                     # new; GitHub keeps owner, repo, issue_number
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }
-done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }  # new
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }  # new; any other value is left
 close_tool = "save_issue"
 close_id = "id"                                     # new
 close_args = { state = "completed" }
@@ -227,7 +227,7 @@ All in `crates/hyperme-core/src/registry.rs`; each new key has a default that re
 [[connectors.accounts]]
 connector = "linear"
 label = "work"
-features = ["write"]
+features = ["linear", "linear.write"]
 default_destination = "MOB"
 destinations = [{ id = "MOB", name = "Mobile" }, { id = "WEB", name = "Web", said = "website" }]
 ```
