@@ -110,10 +110,18 @@ Service `ai.hyperme.connector`, as today. For account `linear:<label>`:
 | Item | Holds |
 | --- | --- |
 | `linear:<label>` | The refresh token (as Google's) |
-| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at` (named like `<account>#refresh` in `mcp.rs`) |
+| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at`, and the `resource`, `token_endpoint` and `revocation_endpoint` the sign-in checked (named like `<account>#refresh` in `mcp.rs`) |
 
 The client id is not a secret in a public client, but it belongs to one Mac's registration and is
 kept with the token so a disconnect removes both. Nothing about sign-in goes into `config.toml`.
+
+Slice 2 keeps the checked endpoints with the client so a refresh after a restart, and a
+disconnect, need no discovery. A kept client is used only when its issuer equals the pinned one
+and its endpoints are on that issuer's origin; otherwise it counts as none and the next sign-in
+registers anew. Every sign-in still discovers (R-3) and replaces the kept endpoints with what it
+found. `invalid_client` on a refresh or a code exchange removes the client item, so the account
+shows "Sign in again" and that sign-in registers (R-5). Built in `oauth/discovery.rs`; the
+fake OAuth server in `tests/fake_oauth` plays the discovered server.
 
 ## The preset
 

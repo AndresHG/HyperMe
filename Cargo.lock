@@ -1816,6 +1816,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-providers",
  "reqwest",
  "rmcp",
  "serde_json",
