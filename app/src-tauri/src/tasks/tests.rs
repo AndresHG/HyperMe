@@ -196,6 +196,8 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+    // Spec 232, R-17: a job that is not a sync tells Calendar nothing.
+    assert!(s.ui.ended.lock().unwrap().is_empty());
 }
 
 /// AC-9 (app half), R-17, R-18: the morning card comes from the store before any sync:
@@ -294,6 +296,9 @@ fn a_sync_after_the_card_fills_in_the_meetings() {
     assert_eq!(meetings[0].start, Time::from_hms(10, 0, 0).unwrap());
     assert_eq!(card.mail_to_answer, Part::Pending, "mail has not synced");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 2);
+    // Spec 232, R-17, R-19: Calendar hears the end of a sync that succeeded; the morning job
+    // before it ended nothing.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 /// R-18: a sync the scheduler saved as OK, on an earlier day or before a restart, makes

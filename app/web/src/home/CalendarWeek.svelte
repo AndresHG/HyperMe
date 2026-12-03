@@ -1,0 +1,112 @@
+<script lang="ts">
+  // Week view (specs/232-calendar, R-3, design.md "Week view"): Google Calendar's week. A row of
+  // day heads, Monday first, today's date in the accent circle; a strip per day with its all-day
+  // events and then its tasks without a due time, up to four rows; and seven columns of the hour
+  // grid Day view uses (CalendarGrid). A task in the strip is compact, its circle and title (it is
+  // marked done there); renaming, another day and drop are in Day view. Clicking a day head, or "+N more", opens that day in Day
+  // view (R-11). Tasks show by their day only, never inside an event (R-7).
+  import type { DayView, GridItem, TaskAction } from '../lib/ipc';
+  import TaskRow from '../lib/pieces/TaskRow.svelte';
+  import CalendarGrid from './CalendarGrid.svelte';
+
+  let {
+    days,
+    opening,
+    nowMinute,
+    selected,
+    loading,
+    pick,
+    open,
+    act,
+    openDay,
+  }: {
+    days: DayView[];
+    opening: number;
+    nowMinute: number;
+    selected: string | null;
+    loading: boolean;
+    pick: (item: GridItem) => void;
+    open: (item: GridItem) => void;
+    act: (id: number, action: TaskAction, value?: string) => void;
+    /** Shows `day` in Day view. */
+    openDay: (day: string) => void;
+  } = $props();
+
+  // Up to four rows a day, the last one "+N more" when the day has more (design.md).
+  const ROWS = 4;
+  const strip = $derived(
+    days.map((day) => {
+      const rows = day.all_day.length + day.tasks.length;
+      const room = rows > ROWS ? ROWS - 1 : ROWS;
+      const events = day.all_day.slice(0, room);
+      const tasks = day.tasks.slice(0, room - events.length);
+      // A task reached with ↓ shows even when it is past the four rows.
+      const reached = day.tasks.find((t) => `task/${t.id}` === selected && !tasks.includes(t));
+      if (reached) tasks.push(reached);
+      return { day, events, tasks, more: rows - events.length - tasks.length };
+    }),
+  );
+  const anyStrip = $derived(strip.some((s) => s.events.length || s.tasks.length));
+  const short = (weekday: string) => weekday.slice(0, 3);
+</script>
+
+<div class="week">
+  <CalendarGrid {days} {opening} {nowMinute} {selected} {loading} {pick} {open} done={(id) => act(id, 'done')}>
+    {#snippet head()}
+      <div class="row heads">
+        <span class="gutter"></span>
+        {#each days as day (day.day)}
+          <button class="head" data-day={day.day} title="Open {day.weekday} in Day view" onclick={() => openDay(day.day)}>
+            <span class="weekday">{short(day.weekday)}</span>
+            <span class="date" class:today={day.today}>{day.date}</span>
+          </button>
+        {/each}
+      </div>
+      {#if anyStrip}
+        <div class="row cells">
+          <span class="gutter"></span>
+          {#each strip as s (s.day.day)}
+            <div class="cell" data-day={s.day.day}>
+              {#each s.events as e (e.key)}
+                <button
+                  data-key={e.key}
+                  class="allday"
+                  class:on={selected === e.key}
+                  title="{e.title}{e.account ? ` · ${e.account}` : ''}"
+                  onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })}
+                >
+                  <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
+                </button>
+              {/each}
+              {#each s.tasks as t (t.id)}
+                <!-- Compact: the circle and the title; the day's other task actions are in Day view. -->
+                <div data-key="task/{t.id}">
+                  <TaskRow line={t} actions={['done']} selected={selected === `task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
+                </div>
+              {/each}
+              {#if s.more}<button class="more" onclick={() => openDay(s.day.day)}>+{s.more} more</button>{/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/snippet}
+  </CalendarGrid>
+</div>
+
+<style>
+  .week { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .row { display: grid; grid-template-columns: 52px repeat(7, minmax(0, 1fr)); }
+  .head { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) 0; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; }
+  .head:hover .date:not(.today) { background: var(--color-fill); }
+  .weekday { font-size: var(--text-subheadline); color: var(--color-label-secondary); text-transform: uppercase; letter-spacing: .06em; }
+  .date { font-size: var(--text-title3); font-weight: var(--weight-semibold); min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-capsule); }
+  .date.today { background: var(--color-accent); color: var(--color-on-accent); }
+  .cell { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-1) var(--space-2); border-left: 1px solid var(--color-separator); }
+  .allday { display: flex; align-items: center; gap: var(--space-1); min-width: 0; text-align: left; padding: 0 var(--space-2); min-height: 18px; border: 0; border-left: 3px solid var(--color-accent); border-radius: var(--radius-small); background: var(--color-accent-soft); }
+  .allday.on { background: var(--color-accent-selected); }
+  .allday .title { flex: 1; min-width: 0; font-size: var(--text-caption); font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .allday .account { flex: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
+  .cell :global(.task) { min-width: 0; min-height: 20px; padding: 0 var(--space-1); gap: var(--space-1); font-size: var(--text-callout); }
+  .cell :global(.task .check) { width: 14px; height: 14px; }
+  .more { align-self: flex-start; border: 0; background: none; padding: 0 var(--space-2); color: var(--color-accent-text); font-size: var(--text-caption); }
+</style>

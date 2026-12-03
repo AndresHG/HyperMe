@@ -30,9 +30,14 @@
   const ROWS = 6;
   let expanded = $state(false);
   const rows = $derived(day.all_day.length + day.tasks.length);
-  const hidden = $derived(expanded ? 0 : Math.max(0, rows - ROWS));
   const shownEvents = $derived(expanded ? day.all_day : day.all_day.slice(0, ROWS));
-  const shownTasks = $derived(expanded ? day.tasks : day.tasks.slice(0, Math.max(0, ROWS - shownEvents.length)));
+  const firstTasks = $derived(expanded ? day.tasks : day.tasks.slice(0, Math.max(0, ROWS - shownEvents.length)));
+  // A task reached with ↓ shows even when it is past the six rows.
+  const shownTasks = $derived.by(() => {
+    const reached = day.tasks.find((t) => `task/${t.id}` === selected && !firstTasks.includes(t));
+    return reached ? [...firstTasks, reached] : firstTasks;
+  });
+  const hidden = $derived(rows - shownEvents.length - shownTasks.length);
 </script>
 
 <div class="day">
@@ -43,12 +48,14 @@
   {#if rows}
     <div class="strip" class:open={expanded}>
       {#each shownEvents as e (e.key)}
-        <button class="allday" class:on={selected === e.key} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })}>
+        <button data-key={e.key} class="allday" class:on={selected === e.key} onclick={() => pick({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })}>
           <span class="title">{e.title}</span>{#if e.account}<span class="account">{e.account}</span>{/if}
         </button>
       {/each}
       {#each shownTasks as t (t.id)}
-        <TaskRow line={t} act={(action, value) => act(t.id, action, value)} />
+        <div data-key="task/{t.id}">
+          <TaskRow line={t} selected={selected === `task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
+        </div>
       {/each}
       {#if hidden}<button class="more" onclick={() => (expanded = true)}>+{hidden} more</button>{/if}
     </div>

@@ -3,7 +3,10 @@
   // hour from 00:00 to 24:00, one column per day given. Day view passes one day; Week (slice
   // A3) passes seven. Events are blocks from start to end, tasks with a due time are chips at
   // their time, overlapping items share the column side by side, and today's column has the red
-  // current-time line (R-5). Only this grid scrolls; the page never does (DESIGN.md).
+  // current-time line (R-5). Only this grid scrolls; the page never does (DESIGN.md). Week puts
+  // its day heads and strip in `head`, which stays at the top as the hours scroll, inside the same
+  // scroller so its columns line up with the grid's.
+  import type { Snippet } from 'svelte';
   import type { DayView, GridItem } from '../lib/ipc';
   import { keyOf } from './calendar';
 
@@ -15,6 +18,7 @@
     wide = false,
     scroller = $bindable(),
     loading = false,
+    head,
     pick,
     open,
     done,
@@ -31,6 +35,8 @@
     scroller?: HTMLElement;
     /** A fetch outside the cache runs: a faint "Loading…" over the columns, never "free" (R-16). */
     loading?: boolean;
+    /** Rows above the hours that stay in view while they scroll (Week's heads and strip). */
+    head?: Snippet;
     pick: (item: GridItem) => void;
     open: (item: GridItem) => void;
     done: (id: number) => void;
@@ -48,6 +54,7 @@
 </script>
 
 <div class="grid" bind:this={scroller} role="presentation">
+  {#if head}<div class="top">{@render head()}</div>{/if}
   <div class="body" style:height="{HOUR * 24}px">
     <div class="hours" aria-hidden="true">
       {#each hours as h (h)}
@@ -122,6 +129,7 @@
 
 <style>
   .grid { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--color-separator); }
+  .top { position: sticky; top: 0; z-index: 3; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
   .body { position: relative; display: grid; grid-template-columns: 52px 1fr; }
   .hours { position: relative; }
   .hour { position: absolute; right: var(--space-2); transform: translateY(-50%); font-size: var(--text-caption); color: var(--color-label-secondary); }

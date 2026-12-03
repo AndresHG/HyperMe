@@ -24,3 +24,10 @@ export function minuteNow(): number {
 export function keyOf(item: GridItem): string {
   return item.event ? item.event.key : `task/${item.task?.id ?? ''}`;
 }
+
+/** The Monday of `day`'s week: Week view starts on Monday (R-3). */
+export function mondayOf(day: string): string {
+  const [y = 1970, m = 1, d = 1] = day.split('-').map(Number);
+  const weekday = new Date(y, m - 1, d).getDay();
+  return addDays(day, -((weekday + 6) % 7));
+}

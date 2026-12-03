@@ -172,6 +172,16 @@ impl Refresh {
         self.started = None;
     }
 
+    /// Job `job` ended, done or failed. Only the calendar sync ends a refresh; the answer says
+    /// whether an open Calendar reloads (R-17, R-19).
+    pub fn ended(&mut self, job: &str) -> bool {
+        if job != SYNC_JOB {
+            return false;
+        }
+        self.end();
+        true
+    }
+
     pub fn running(&self, now: Instant) -> bool {
         self.started
             .is_some_and(|at| now.duration_since(at) < REFRESH_LIMIT)
@@ -684,11 +694,15 @@ mod mac {
     /// Sync job `job` ended, done or failed. When it is the calendar's, ⌘R may start again
     /// and an open Calendar reloads (R-17, R-19); with the switch off nothing is sent.
     pub fn sync_ended(app: &AppHandle, job: &str) {
-        if job != SYNC_JOB {
-            return;
-        }
-        end_refresh(app);
-        if gate(app).is_ok() {
+        let ours = match app.try_state::<State>() {
+            Some(state) => state
+                .refresh
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ended(job),
+            None => job == SYNC_JOB,
+        };
+        if ours && gate(app).is_ok() {
             crate::home::refresh(app, "calendar");
         }
     }
@@ -1594,6 +1608,21 @@ mod tests {
         assert!(refresh.start(t + StdDuration::from_secs(6)));
         // A sync that never reported its end stops counting after the limit.
         assert!(refresh.start(t + StdDuration::from_secs(6) + REFRESH_LIMIT));
+    }
+
+    // R-17, R-19: only the calendar sync's end lets ⌘R start again and reloads Calendar; another
+    // job's end (mail, a tracker) leaves a running refresh as it is.
+    #[test]
+    fn only_the_calendar_sync_ends_a_refresh() {
+        let mut refresh = Refresh::default();
+        let t = Instant::now();
+        assert!(refresh.start(t));
+        assert!(!refresh.ended("sync:google-mail"));
+        assert!(refresh.running(t));
+        assert!(refresh.ended(SYNC_JOB));
+        assert!(!refresh.running(t));
+        // A calendar sync the scheduler ran on its own still reloads an open Calendar.
+        assert!(refresh.ended(SYNC_JOB));
     }
 
     #[test]
