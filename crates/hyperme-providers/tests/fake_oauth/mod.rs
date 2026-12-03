@@ -62,6 +62,12 @@ struct State {
     authorize_checks_client: bool,
     /// `/register` refuses, echoing the request in `error_description`.
     refuse_registration: bool,
+    /// `/authorize` shows its own error page to an unregistered client and never redirects, as
+    /// RFC 6749 4.1.2.1 asks of a server that does not know the client.
+    authorize_strands_unknown_client: bool,
+    /// The token endpoint refuses the client (`invalid_client`) on a real code exchange only;
+    /// a made-up code still gets `invalid_grant`.
+    refuse_exchange: bool,
 }
 
 /// What the redirect carries as `iss` (RFC 9207).
@@ -240,6 +246,14 @@ impl FakeOAuth {
     pub fn refuse_registration(&self) {
         self.state.lock().unwrap().refuse_registration = true;
     }
+
+    pub fn strand_unknown_client_at_authorize(&self) {
+        self.state.lock().unwrap().authorize_strands_unknown_client = true;
+    }
+
+    pub fn refuse_exchange(&self, refuse: bool) {
+        self.state.lock().unwrap().refuse_exchange = refuse;
+    }
 }
 
 fn pairs(query: &str) -> HashMap<String, String> {
@@ -276,7 +290,13 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                     && !q
                         .get("client_id")
                         .is_some_and(|id| s.registered.contains(id));
-                if unknown {
+                let stranded = s.authorize_strands_unknown_client
+                    && !q
+                        .get("client_id")
+                        .is_some_and(|id| s.registered.contains(id));
+                if stranded {
+                    reply("400 Bad Request", "", r#"{"error":"invalid_client"}"#)
+                } else if unknown {
                     let mut location = Url::parse(&q["redirect_uri"]).unwrap();
                     location
                         .query_pairs_mut()
@@ -329,7 +349,19 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                         || form
                             .get("client_id")
                             .is_some_and(|id| s.registered.contains(id)));
+                let refused_exchange = s.refuse_exchange
+                    && form.get("grant_type").map(String::as_str) == Some("authorization_code")
+                    && form.get("code").is_some_and(|c| s.grants.contains_key(c));
                 match form.get("grant_type").map(String::as_str) {
+                    _ if refused_exchange => reply(
+                        "401 Unauthorized",
+                        "",
+                        &serde_json::json!({
+                            "error": "invalid_client",
+                            "error_description": format!("{form:?}"),
+                        })
+                        .to_string(),
+                    ),
                     // Echoes what it was sent, as a careless server might, so tests can show
                     // none of it reaches a message.
                     _ if !known => reply(

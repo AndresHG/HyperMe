@@ -182,17 +182,50 @@ fn network(error: reqwest::Error) -> OAuthError {
     OAuthError::Network(error.without_url().to_string())
 }
 
-/// `https://`, or `http://` to this machine only (the fake server in tests). Together with
-/// [`same_origin`] against a pinned `https://` issuer, a plain `http://` endpoint never passes.
+/// Whether plain `http://` to a loopback IP counts as secure: only with the test-only feature,
+/// for the fake server in this crate's tests. A build that ships wants `https://` (R-4).
+const LOOPBACK_HTTP: bool = cfg!(feature = "loopback-oauth-for-tests");
+
+/// `https://`, or, in tests, `http://` to a loopback IP. Together with [`same_origin`] against a
+/// pinned `https://` issuer, a plain `http://` endpoint never passes either way.
 fn secure(url: &Url) -> bool {
+    secure_with(url, LOOPBACK_HTTP)
+}
+
+fn secure_with(url: &Url, loopback_http: bool) -> bool {
     match url.scheme() {
         "https" => true,
-        "http" => url
+        "http" if loopback_http => url
             .host_str()
             .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
             .is_some_and(|ip| ip.is_loopback()),
         _ => false,
     }
+}
+
+/// The server URL and the pinned issuer, parsed, both secure.
+fn pinned(server: &DiscoveredServer, loopback_http: bool) -> Result<(Url, Url), OAuthError> {
+    let server_url =
+        Url::parse(&server.url).map_err(|e| OAuthError::Config(format!("server url: {e}")))?;
+    let issuer =
+        Url::parse(&server.issuer).map_err(|e| OAuthError::Config(format!("issuer: {e}")))?;
+    if !secure_with(&server_url, loopback_http) || !secure_with(&issuer, loopback_http) {
+        return Err(OAuthError::Config(
+            "the server and issuer must be https://".to_owned(),
+        ));
+    }
+    Ok((server_url, issuer))
+}
+
+/// An account is `<connector>:<label>`; a `#` in it could reach another account's
+/// `<account>#client` item, so it is refused (R-7).
+fn check_account(account: &str) -> Result<(), OAuthError> {
+    if account.is_empty() || account.contains('#') {
+        return Err(OAuthError::Config(
+            "an account name may not be empty or contain #".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Same scheme, host and port, and no user name or password in the URL.
@@ -300,15 +333,7 @@ async fn capped(mut response: reqwest::Response) -> Result<Option<Vec<u8>>, OAut
 
 /// Finds and checks `server`'s sign-in (R-3, R-4). Nothing is registered or opened.
 pub async fn discover(server: &DiscoveredServer) -> Result<Discovered, OAuthError> {
-    let server_url =
-        Url::parse(&server.url).map_err(|e| OAuthError::Config(format!("server url: {e}")))?;
-    let issuer =
-        Url::parse(&server.issuer).map_err(|e| OAuthError::Config(format!("issuer: {e}")))?;
-    if !secure(&server_url) || !secure(&issuer) {
-        return Err(OAuthError::Config(
-            "the server and issuer must be https://".to_owned(),
-        ));
-    }
+    let (server_url, issuer) = pinned(server, LOOPBACK_HTTP)?;
     let http = http();
 
     // An unsigned `initialize`: the server's 401 says where its resource metadata is.
@@ -480,6 +505,7 @@ pub fn load_client(
     account: &str,
     issuer: &str,
 ) -> Result<Option<RegisteredClient>, OAuthError> {
+    check_account(account)?;
     let Some(text) = store.get(&client_item(account))? else {
         return Ok(None);
     };
@@ -507,11 +533,24 @@ pub async fn sign_in(
     scopes: &[&str],
     timeout: Duration,
 ) -> Result<DiscoveredSignIn, OAuthError> {
+    check_account(account)?;
     let found = discover(server).await?;
     let kept = load_client(store, account, &server.issuer)?
-        .filter(|client| client.resource == found.resource);
+        .filter(|client| client.resource == found.resource)
+        .map(|client| client.with_endpoints(&found));
+    // A kept client the server forgot may get the server's own error page at consent, with no
+    // redirect back, so the sign-in would only time out. A code exchange with a made-up code
+    // finds out first: `invalid_client` means register anew, `invalid_grant` means it is known.
+    let kept = match kept {
+        Some(client) => match client.oauth_client(account, "", false).check_client().await {
+            Ok(()) => Some(client),
+            Err(OAuthError::ClientRejected) => None,
+            Err(other) => return Err(other),
+        },
+        None => None,
+    };
     let (client, registered) = match kept {
-        Some(client) => (client.with_endpoints(&found), false),
+        Some(client) => (client, false),
         None => (register(&found).await?, true),
     };
     // Kept before the browser opens, so a sign-in the user cancels does not register again.
@@ -534,6 +573,7 @@ pub fn client_for(
     account: &str,
     issuer: &str,
 ) -> Result<OAuthClient, OAuthError> {
+    check_account(account)?;
     match load_client(store, account, issuer)? {
         Some(client) => Ok(client.oauth_client(account, "", false)),
         // A refresh token whose client was refused or cannot be read: only a new sign-in,
@@ -551,6 +591,7 @@ pub async fn disconnect(
     account: &str,
     issuer: &str,
 ) -> Result<(), OAuthError> {
+    check_account(account)?;
     let revoked = match load_client(store, account, issuer) {
         Ok(Some(client)) => {
             client
@@ -658,15 +699,19 @@ mod tests {
     }
 
     /// R-4: a pinned issuer on plain `http://` off this machine is refused outright; loopback
-    /// `http://` is for the fake server in tests.
+    /// `http://` only with the test-only feature, which this crate's tests turn on.
     #[test]
-    fn only_https_or_loopback_counts_as_secure() {
-        assert!(secure(&Url::parse("https://mcp.linear.app").unwrap()));
-        assert!(secure(&Url::parse("http://127.0.0.1:4000").unwrap()));
-        assert!(secure(&Url::parse("http://[::1]:4000").unwrap()));
-        assert!(!secure(&Url::parse("http://localhost:4000").unwrap()));
-        assert!(!secure(&Url::parse("http://mcp.linear.app").unwrap()));
-        assert!(!secure(&Url::parse("ftp://mcp.linear.app").unwrap()));
+    fn only_https_or_loopback_in_tests_counts_as_secure() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        assert!(secure_with(&url("https://mcp.linear.app"), false));
+        assert!(secure_with(&url("http://127.0.0.1:4000"), true));
+        assert!(secure_with(&url("http://[::1]:4000"), true));
+        assert!(!secure_with(&url("http://localhost:4000"), true));
+        assert!(!secure_with(&url("http://mcp.linear.app"), true));
+        assert!(!secure_with(&url("ftp://mcp.linear.app"), true));
+        // Without the feature, as a build that ships: loopback http:// is refused too.
+        assert!(!secure_with(&url("http://127.0.0.1:4000"), false));
+        assert!(!secure_with(&url("http://[::1]:4000"), false));
         let server = DiscoveredServer {
             url: "http://mcp.linear.app/mcp".to_owned(),
             issuer: "http://mcp.linear.app".to_owned(),
@@ -720,6 +765,40 @@ mod tests {
             bearer_param(r#"Bearer realm="a \"b\"", x=1"#, "realm").as_deref(),
             Some(r#"a "b""#)
         );
+    }
+
+    /// R-4 (coordinator review): without the test-only feature, an `http://127.0.0.1` issuer is
+    /// refused before any request.
+    #[test]
+    fn a_loopback_http_issuer_is_refused_without_the_test_feature() {
+        let server = DiscoveredServer {
+            url: "http://127.0.0.1:1/mcp".to_owned(),
+            issuer: "http://127.0.0.1:1".to_owned(),
+        };
+        assert!(matches!(pinned(&server, false), Err(OAuthError::Config(_))));
+        assert!(pinned(&server, true).is_ok());
+        assert!(pinned(&linear(), false).is_ok());
+    }
+
+    /// R-7 (coordinator review): `linear:a#client` would be another account's client item.
+    #[test]
+    fn an_account_with_a_hash_is_refused() {
+        assert!(check_account("linear:work").is_ok());
+        assert!(matches!(
+            check_account("linear:a#client"),
+            Err(OAuthError::Config(_))
+        ));
+        assert!(check_account("").is_err());
+        // `linear:a#client` is the client item of `linear:a`; an account by that name would put
+        // its refresh token there, so it is refused rather than read or written.
+        let store = hyperme_core::secrets::MemorySecretStore::default();
+        store.set("linear:a#client", &kept().to_json()).unwrap();
+        assert!(
+            load_client(&store, "linear:a", "https://mcp.linear.app")
+                .unwrap()
+                .is_some()
+        );
+        assert!(load_client(&store, "linear:a#client", "https://mcp.linear.app").is_err());
     }
 
     /// RFC 8414 and RFC 9728: the well-known suffix goes between host and path.

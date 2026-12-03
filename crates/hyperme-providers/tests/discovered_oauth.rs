@@ -207,8 +207,13 @@ async fn ac3_no_token_or_client_id_shows_in_debug_output_or_errors() {
     let client = discovery::client_for(&store, ACCOUNT, &fake.issuer()).unwrap();
     show(client.refresh(&store, ACCOUNT).await.unwrap_err());
     // A refused client at the code exchange, echoing the code and the verifier.
-    fake.forget_clients();
+    fake.refuse_exchange(true);
     show(sign_in(&fake, &browser, &store, BOTH).await.unwrap_err());
+    fake.refuse_exchange(false);
+    // A kept client whose probe is refused, echoing the client id: it registers anew.
+    sign_in(&fake, &browser, &store, BOTH).await.unwrap();
+    fake.forget_clients();
+    sign_in(&fake, &browser, &store, BOTH).await.unwrap();
     // A redirect from another server.
     fake.set_iss(Iss::Other);
     show(sign_in(&fake, &browser, &store, BOTH).await.unwrap_err());
@@ -562,7 +567,9 @@ async fn ac7_disconnect_without_a_token_calls_nothing() {
 /// failing the same way every time.
 #[tokio::test]
 async fn r5_a_client_refused_at_consent_is_forgotten_and_the_next_sign_in_registers() {
-    let fake = fake().await;
+    // The token endpoint still takes the forgotten client, so the probe before reuse passes and
+    // only the consent page refuses it.
+    let fake = FakeOAuth::start().await;
     fake.check_client_at_authorize();
     let (browser, store) = (AllowingBrowser::default(), Keychain::default());
     sign_in(&fake, &browser, &store, BOTH).await.unwrap();
@@ -576,7 +583,12 @@ async fn r5_a_client_refused_at_consent_is_forgotten_and_the_next_sign_in_regist
             .unwrap()
             .is_none()
     );
-    assert_eq!(fake.token_requests().len(), 1);
+    let exchanges = fake
+        .token_requests()
+        .iter()
+        .filter(|r| r.get("code").is_some_and(|c| c.starts_with("fake-code-")))
+        .count();
+    assert_eq!(exchanges, 1);
 
     let again = sign_in(&fake, &browser, &store, BOTH).await.unwrap();
     assert!(again.registered);
@@ -590,7 +602,7 @@ async fn r5_a_client_refused_at_the_exchange_asks_to_sign_in_again() {
     let fake = fake().await;
     let (browser, store) = (AllowingBrowser::default(), Keychain::default());
     sign_in(&fake, &browser, &store, BOTH).await.unwrap();
-    fake.forget_clients();
+    fake.refuse_exchange(true);
 
     let error = sign_in(&fake, &browser, &store, BOTH).await.unwrap_err();
     assert!(matches!(error, OAuthError::SignInAgain), "{error:?}");
@@ -600,6 +612,7 @@ async fn r5_a_client_refused_at_the_exchange_asks_to_sign_in_again() {
             .unwrap()
             .is_none()
     );
+    fake.refuse_exchange(false);
     assert!(
         sign_in(&fake, &browser, &store, BOTH)
             .await
@@ -688,4 +701,71 @@ async fn r3_a_relative_resource_metadata_link_is_resolved_against_the_server() {
     fake.set_resource_metadata_link("/.well-known/oauth-protected-resource/mcp");
     let (browser, store) = (AllowingBrowser::default(), Keychain::default());
     sign_in(&fake, &browser, &store, BOTH).await.unwrap();
+}
+
+/// R-5 (coordinator review): a kept client the server forgot, whose consent page would show its
+/// own error and never redirect, is found out before the browser opens: the probe at the token
+/// endpoint gets `invalid_client`, so the sign-in registers anew and the consent URL carries the
+/// new client.
+#[tokio::test]
+async fn r5_a_forgotten_kept_client_is_found_before_the_browser_and_registered_anew() {
+    let fake = fake().await;
+    fake.strand_unknown_client_at_authorize();
+    let (browser, store) = (AllowingBrowser::default(), Keychain::default());
+    sign_in(&fake, &browser, &store, BOTH).await.unwrap();
+    fake.forget_clients();
+
+    let again = sign_in(&fake, &browser, &store, BOTH).await.unwrap();
+
+    assert!(again.registered);
+    assert_eq!(fake.registrations().len(), 2);
+    let opened = browser.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 2);
+    let new_client = query(&opened[1], "client_id").unwrap();
+    assert_ne!(query(&opened[0], "client_id").unwrap(), new_client);
+    let kept: serde_json::Value = serde_json::from_str(
+        &store
+            .get(&discovery::client_item(ACCOUNT))
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(kept["client_id"], new_client);
+    // The probe carried `resource` too.
+    let probe = fake
+        .token_requests()
+        .into_iter()
+        .find(|r| r.get("code").map(String::as_str) == Some("hyperme-client-check"))
+        .unwrap();
+    assert_eq!(probe["resource"], fake.mcp_url());
+}
+
+/// R-7 (coordinator review): an account label with `#` could reach another account's
+/// `#client` item, so it is refused before anything is read, written or sent.
+#[tokio::test]
+async fn r7_an_account_with_a_hash_is_refused() {
+    let fake = fake().await;
+    let (browser, store) = (AllowingBrowser::default(), Keychain::default());
+    let error = discovery::sign_in(
+        &server(&fake),
+        &browser,
+        &store,
+        "linear:a#client",
+        BOTH,
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, OAuthError::Config(_)), "{error:?}");
+    assert!(fake.discovery_hits().is_empty());
+    assert!(browser.opened.lock().unwrap().is_empty());
+    assert!(matches!(
+        discovery::client_for(&store, "linear:a#client", &fake.issuer()),
+        Err(OAuthError::Config(_))
+    ));
+    assert!(matches!(
+        discovery::disconnect(&store, "linear:a#client", &fake.issuer()).await,
+        Err(OAuthError::Config(_))
+    ));
+    assert!(store.items().is_empty());
 }
