@@ -17,6 +17,19 @@ use hyperme_core::tasks::{Task, TaskId};
 use serde::Serialize;
 use time::{Date, Duration, UtcDateTime};
 
+/// The calendar sync job (spec 97 R-16).
+pub const SYNC_JOB: &str = "sync:google-calendar";
+
+/// Whether the section's commands run: only with the 0.3 preview switch, which needs 0.2 too;
+/// a config that did not load counts as off (R-36).
+pub fn allowed(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
+    if hyperme_core::preview::v0_3_or_off(config) {
+        Ok(())
+    } else {
+        Err("The calendar is off".to_owned())
+    }
+}
+
 /// How long one account's fetch may take before the page says it failed (design.md, "Failure
 /// modes").
 pub const FETCH_LIMIT: StdDuration = StdDuration::from_secs(10);
@@ -622,12 +635,9 @@ mod mac {
     use time::{Date, UtcDateTime};
 
     use super::{
-        Account, Ask, RangeView, Refresh, Slot, Source, link_to_open, parse_day, parse_view,
-        read_range, view_name,
+        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, link_to_open, parse_day,
+        parse_view, read_range, view_name,
     };
-
-    /// The calendar sync job (spec 97 R-16).
-    const SYNC_JOB: &str = "sync:google-calendar";
 
     #[derive(Default)]
     struct State {
@@ -646,10 +656,16 @@ mod mac {
 
     /// The 0.3 preview switch: every command refuses without it (R-36).
     fn gate(app: &AppHandle) -> Result<(), String> {
-        if hyperme_core::preview::v0_3_or_off(crate::runtime::config(app).ok().as_deref()) {
-            Ok(())
-        } else {
-            Err("The calendar is off".to_owned())
+        super::allowed(crate::runtime::config(app).ok().as_deref())
+    }
+
+    fn end_refresh(app: &AppHandle) {
+        if let Some(state) = app.try_state::<State>() {
+            state
+                .refresh
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .end();
         }
     }
 
@@ -664,16 +680,16 @@ mod mac {
         }
     }
 
-    /// A sync ended: a refresh may start again, and an open Calendar reloads (R-17, R-19).
-    pub fn synced(app: &AppHandle) {
-        if let Some(state) = app.try_state::<State>() {
-            state
-                .refresh
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .end();
+    /// Sync job `job` ended, done or failed. When it is the calendar's, ⌘R may start again
+    /// and an open Calendar reloads (R-17, R-19); with the switch off nothing is sent.
+    pub fn sync_ended(app: &AppHandle, job: &str) {
+        if job != SYNC_JOB {
+            return;
         }
-        crate::home::refresh(app, "calendar");
+        end_refresh(app);
+        if gate(app).is_ok() {
+            crate::home::refresh(app, "calendar");
+        }
     }
 
     /// The Google accounts with the calendar on, with their sign-in state.
@@ -848,10 +864,25 @@ mod mac {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .start(Instant::now());
-        if started {
-            crate::tasks::run_job(&app, SYNC_JOB)?;
+        if started && let Err(e) = crate::tasks::run_job(&app, SYNC_JOB) {
+            end_refresh(&app);
+            return Err(e);
         }
         Ok(started)
+    }
+
+    /// The page left Calendar (another section, or Home closing): the fetched range is dropped
+    /// at once, not kept until Home's window goes (R-14, R-22).
+    #[tauri::command(async)]
+    #[specta::specta]
+    pub fn calendar_leave(app: AppHandle) -> Result<(), String> {
+        gate(&app)?;
+        state(&app)
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        Ok(())
     }
 
     /// ↵ or **Join** on an event: opens only the `https` link stored or fetched for it (R-9).
@@ -1300,6 +1331,50 @@ mod tests {
         assert!(late.stale);
         assert!(slot.lock().unwrap().fetched(from, to).is_none());
         assert!(!slot.lock().unwrap().holds_events());
+    }
+
+    // R-14, R-22: leaving the section drops the fetched range at once.
+    #[tokio::test]
+    async fn leaving_drops_the_fetched_range() {
+        let fake = Fake {
+            remote: vec![event(
+                "google:work",
+                "far",
+                "Dentist",
+                utc_datetime!(2026-12-22 09:00),
+                utc_datetime!(2026-12-22 10:00),
+            )],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        read(
+            &slot,
+            &fake,
+            &a,
+            date!(2026 - 12 - 22),
+            date!(2026 - 12 - 23),
+            true,
+        )
+        .await;
+        assert!(slot.lock().unwrap().holds_events());
+        slot.lock().unwrap().clear();
+        assert!(!slot.lock().unwrap().holds_events());
+    }
+
+    // R-36: every command refuses unless 0.2 and 0.3 are both on; a config that did not load
+    // counts as off.
+    #[test]
+    fn commands_need_the_0_3_switch() {
+        let mut config = hyperme_core::config::Config::default();
+        assert!(allowed(None).is_err());
+        assert!(allowed(Some(&config)).is_err());
+        config.preview.v0_2 = true;
+        assert!(allowed(Some(&config)).is_err());
+        config.preview.v0_3 = true;
+        assert!(allowed(Some(&config)).is_ok());
+        config.preview.v0_2 = false;
+        assert!(allowed(Some(&config)).is_err());
     }
 
     // R-15, design.md: the slot keeps one range; every move outdates the fetch running.

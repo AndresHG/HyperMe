@@ -131,6 +131,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::calendar::calendar_view_set,
         crate::calendar::calendar_refresh,
         crate::calendar::calendar_open,
+        crate::calendar::calendar_leave,
         crate::tasks::home_today,
         crate::tasks::tasks_add,
         crate::tasks::tasks_act,

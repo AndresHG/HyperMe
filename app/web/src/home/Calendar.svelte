@@ -26,36 +26,42 @@
   let details = $state<EventRow | null>(null);
   let nowMinute = $state(minuteNow());
 
-  let latest = 0;
   let wait: ReturnType<typeof setTimeout> | undefined;
+  // The day whose fetch has answered: a cache-only read that started before it and answers
+  // after it must not take its events away again.
+  let fetchedFor: string | null = null;
 
   async function load(fetch = false) {
-    const mine = ++latest;
     const from = day;
     const to = addDays(day, 1);
     if (fetch) fetching = true;
     try {
       const answer = await commands.calendarRange(from, to, fetch);
-      if (mine !== latest || from !== day || answer.stale) return;
+      // An answer for a day no longer shown is dropped here, as in Rust (R-15).
+      if (from !== day || answer.stale) return;
+      if (answer.outside && !answer.fetched && fetchedFor === from) return;
+      if (answer.outside && answer.fetched) fetchedFor = from;
       range = answer;
       error = '';
       nowMinute = minuteNow();
-      if (answer.outside && !answer.fetched && !fetch) {
+      // Not while a fetch for this day runs: that would make a second call to Google.
+      if (answer.outside && !answer.fetched && !fetch && !fetching) {
         clearTimeout(wait);
         wait = setTimeout(() => {
           if (from === day) load(true);
         }, WAIT_MS);
       }
     } catch (e) {
-      if (mine === latest) error = String(e);
+      if (from === day) error = String(e);
     } finally {
-      if (mine === latest) fetching = false;
+      if (fetch && from === day) fetching = false;
     }
   }
 
   function go(to: string) {
     clearTimeout(wait);
     day = to;
+    fetchedFor = null;
     selected = null;
     details = null;
     fetching = false;
@@ -112,7 +118,7 @@
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-    const key = e.key;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (key === 'Escape' && details) {
       details = null;
     } else if (key === 'ArrowLeft' || key === 'j') {
@@ -168,6 +174,8 @@
     clearTimeout(wait);
     stopTick();
     stop.then((off) => off());
+    // The fetched day goes as soon as Calendar does (R-14, R-22).
+    commands.calendarLeave().catch(() => {});
   });
 
   const shown = $derived(range?.days[0] ?? null);

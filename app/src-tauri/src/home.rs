@@ -1249,6 +1249,14 @@ mod tests {
         assert_eq!(resolve("", &s, &brief), ("home", None));
         assert_eq!(hash(("home", Some("brief"))), "home/brief");
         assert_eq!(hash(("history", None)), "history");
+        // Spec 232, R-36: with the 0.3 preview off, "calendar" opens the Home page.
+        let no_calendar = sections(true, true, false);
+        assert_eq!(resolve("calendar", &no_calendar, &blocks()), ("home", None));
+        let with_calendar = sections(true, true, true);
+        assert_eq!(
+            resolve("calendar", &with_calendar, &blocks()),
+            ("calendar", None)
+        );
     }
 
     /// Spec 391, AC-13 (R-29): ⌘O on an answer card opens Chat at that answer's thread, by its

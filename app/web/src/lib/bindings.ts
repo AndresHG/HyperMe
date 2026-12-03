@@ -414,6 +414,11 @@ export const commands = {
 	calendarRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("calendar_refresh", undefined, options),
 	/**  ↵ or **Join** on an event: opens only the `https` link stored or fetched for it (R-9). */
 	calendarOpen: (key: string, from: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_open", { key, from, to }, options),
+	/**
+	 *  The page left Calendar (another section, or Home closing): the fetched range is dropped
+	 *  at once, not kept until Home's window goes (R-14, R-22).
+	 */
+	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */

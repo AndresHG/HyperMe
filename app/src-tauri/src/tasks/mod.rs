@@ -347,8 +347,6 @@ struct AppUi(tauri::AppHandle);
 impl Ui for AppUi {
     fn refresh(&self) {
         crate::home::refresh(&self.0, "home");
-        // An open Calendar reloads, and ⌘R may start a sync again (spec 232, R-17, R-19).
-        crate::calendar::synced(&self.0);
         plan_nudges(&self.0);
         // Something new in Today lights the dot until Home shows it (R-21).
         let app = self.0.clone();
@@ -369,6 +367,10 @@ impl Ui for AppUi {
     }
     fn nudge(&self, card: &crate::pill::AlertView) {
         crate::runtime::show_card(&self.0, crate::pill::Card::Alert(card.clone()), false);
+    }
+    fn sync_ended(&self, job: &str) {
+        // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
+        crate::calendar::sync_ended(&self.0, job);
     }
 }
 

@@ -99,6 +99,7 @@
     calendar_view_set: null,
     calendar_refresh: true,
     calendar_open: null,
+    calendar_leave: null,
     tasks_act: null,
     home_attention: false,
     home_stats: { words_this_week: 1840, seconds_saved: 2460 },

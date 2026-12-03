@@ -1579,6 +1579,9 @@ test('calendar', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // R-12: opening read the cache only.
   expect((await calendarCalls(page)).map((a) => a.fetch)).toEqual([false]);
+  // R-14, R-22: leaving Calendar drops the fetched range in Rust at once.
+  await page.locator('nav a[data-id="history"]').click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'calendar_leave').length)).toBe(1);
 });
 
 // AC-1 (R-36): with the 0.3 preview off there is no Calendar item, its address opens Home, and
