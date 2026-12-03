@@ -111,7 +111,7 @@
 </svg>
 
 <h1>Hyper</h1>
-<p class="lede">The HyperMe companion, round three: Hyper alone, refined from round two's "A" (spec 391, 3 December 2026). Hyper is the logo's white speed pill standing up in frosted glass, with a dark visor face, the violet dot floating over its head and the two trails as a scarf. When you dictate it lies down and becomes the logo's pill, with your voice as waves inside it. This page is a sketch in the browser: it settles the look, the states and the motion; the real one is drawn natively on the Mac. Hover Hyper, move the pointer near it (its eyes follow you) and press the states.</p>
+<p class="lede">The HyperMe companion, round three: Hyper alone, refined from round two's "A" (spec 391, 3 December 2026). Hyper is the logo's white speed pill standing up in frosted glass, with a dark visor face, the violet dot floating over its head and the two trails as a scarf. When you dictate it lies down into a glass pill, like today's recording pill: the violet dot on the left, your voice as waves beside it. This page is a sketch in the browser: it settles the look, the states and the motion; the real one is drawn natively on the Mac. Hover Hyper, move the pointer near it (its eyes follow you) and press the states.</p>
 
 <div class="bar">
   <span><span class="lbl">State</span><span class="seg" id="state">
@@ -128,7 +128,7 @@
     <ul>
       <li><b>Waiting:</b> breathes, blinks, the dot floats, the scarf sways; now and then it looks around or waves. With "Still" it does not move at all.</li>
       <li><b>Hover:</b> squints happily and waves.</li>
-      <li><b>Dictating:</b> lies down into the logo's pill; your voice moves the waves, the dot is its eye, the trails stream behind.</li>
+      <li><b>Dictating:</b> lies down into a glass pill, like today's recording pill: the violet dot on the left where the red one is today, your voice as waves beside it, and no trails.</li>
       <li><b>Thinking:</b> looks up, and the violet dot circles its head.</li>
       <li><b>Something new:</b> a small hop, an icon by its head (here, the calendar) with a red mark, and a speech bubble.</li>
       <li><b>Telling you:</b> talks, leaning towards the speech bubble.</li>
@@ -169,7 +169,7 @@
 <h2>What changed since round two</h2>
 <ul class="facts" style="max-width:900px;padding-left:34px">
   <li>Only Hyper, as you chose. The violet spirit and Byte are gone.</li>
-  <li>Dictating is the logo itself: the white pill lying down, the violet dot as its eye at the front, the trails streaming behind, and smooth voice waves inside instead of bars.</li>
+  <li>Dictating is today's recording pill in Hyper's glass: the violet dot on the left where the red dot is now, smooth voice waves beside it, and no trails (your change, 3 December 2026).</li>
   <li>Thinking has its own sign: the violet dot circles Hyper's head.</li>
   <li>The icon by the head carries the red mark with a count, so the mark always says what it is about.</li>
   <li>More life when waiting: blinks at random moments, sometimes twice; looks around; waves now and then; the dot and hands follow a beat behind the body.</li>
@@ -179,7 +179,7 @@
 <h2>Tell me what to change</h2>
 <div class="q"><b>1.</b> Does Hyper look right? Say anything: the face, the eyes, the glass, the colours, the scarf, the dot over the head.</div>
 <div class="q"><b>2.</b> Which size on your screen: 96 or 120 pt?</div>
-<div class="q"><b>3.</b> Dictating: does lying down into the logo's pill with waves feel right, or should Hyper stay standing and hold the waves?</div>
+<div class="q"><b>3.</b> Dictating: does the glass pill with the violet dot on the left and the waves beside it feel right now?</div>
 <div class="q"><b>4.</b> Is the motion when waiting too much, too little, or right?</div>
 
 <script>
@@ -216,11 +216,11 @@
   // Geometry standing up and lying down (the logo's pill, stretched to hold the waves).
   const G = {
     body: [{ x: 32, y: 28, width: 56, height: 74, rx: 28 }, { x: 8, y: 40, width: 104, height: 40, rx: 20 }],
-    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 92, cy: 60, r: 10 }],
-    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: -17, y: 48.5, width: 21, height: 9, rx: 4.5 }],
-    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: -9, y: 62.5, width: 15, height: 9, rx: 4.5 }],
-    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 34, cy: 46, rx: 18, ry: 3.4 }],
-    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 56, cy: 88, rx: 50, ry: 4 }],
+    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 27, cy: 60, r: 7.5 }],
+    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: 14, y: 55.5, width: 12, height: 9, rx: 4.5 }],
+    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: 16, y: 55.5, width: 10, height: 9, rx: 4.5 }],
+    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 52, cy: 45.5, rx: 26, ry: 3.2 }],
+    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 60, cy: 88, rx: 50, ry: 4 }],
   };
   const mix = (pair, t) => { const o = {}; for (const k in pair[0]) o[k] = lerp(pair[0][k], pair[1][k], t); return o; };
 
@@ -378,11 +378,11 @@
       // Trails: a scarf that sways when standing, a stream behind the pill when lying.
       const t1 = mix(G.t1, L), t2 = mix(G.t2, L);
       const sway = (still ? 0 : Math.sin(t * 1.75 + this.seed - 1.1)) * (resting ? 0 : 1);
-      const stream = L > .5 && !still ? (t * 1.9) % 1 : 0;
-      rr(r.t1, { ...t1, x: t1.x - sway * 1.5 * (1 - L) - stream * 10 * L });
-      rr(r.t2, { ...t2, x: t2.x - sway * 1.1 * (1 - L) - ((stream + .5) % 1) * 10 * L * (still ? 0 : 1) });
-      r.t1.setAttribute('opacity', (.5 * (1 - stream * L * .8)).toFixed(2));
-      r.t2.setAttribute('opacity', (.3 * (1 - ((stream + .5) % 1) * L * .8 * (still ? 0 : 1))).toFixed(2));
+      // Dictating: the trails tuck in behind the violet dot and disappear.
+      rr(r.t1, { ...t1, x: t1.x - sway * 1.5 * (1 - L) });
+      rr(r.t2, { ...t2, x: t2.x - sway * 1.1 * (1 - L) });
+      r.t1.setAttribute('opacity', (.5 * clamp(1 - L * 1.6)).toFixed(2));
+      r.t2.setAttribute('opacity', (.3 * clamp(1 - L * 1.6)).toFixed(2));
 
       // Hands float a beat behind; the left one waves.
       const handO = clamp(1 - L * 2);
@@ -421,17 +421,16 @@
       r.dotg.setAttribute('transform', `translate(${(dx).toFixed(2)} ${(dyy).toFixed(2)})`);
       r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55);
       const lv = L > .5 ? voiceLevel : 0;
-      rr(r.dot, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1 + lv * .08) });
-      rr(r.glow, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.8 + lv * .9) });
+      rr(r.dot, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1 + lv * .12) });
+      rr(r.glow, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1) });
       r.glow.setAttribute('opacity', ((1 - p.dim) * (.8 + lv * .6)).toFixed(2));
-      rr(r.pupil, { cx: dpos.cx + 2.5, cy: dpos.cy - 2.5, r: 2.2 * L });
-      r.pupil.setAttribute('opacity', (L * .9).toFixed(2));
+      r.pupil.setAttribute('opacity', 0);
       r.dot.style.filter = p.dim > .05 ? `saturate(${(1 - p.dim * .85).toFixed(2)})` : '';
 
       // Voice waves inside the pill.
       r.waves.setAttribute('opacity', clamp((L - .45) * 2.4).toFixed(2));
       if (L > .4) {
-        const x0 = 20, x1 = 78, n = 44;
+        const x0 = 42, x1 = 102, n = 44;
         const A = still ? 7 : 2 + voiceLevel * 13;
         const spec = [[1.6, 1.3, .55], [2.3, -1.9, .75], [1.9, 2.6, 1]];
         r.w.forEach((path, i) => {

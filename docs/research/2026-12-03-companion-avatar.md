@@ -50,6 +50,13 @@ Relayed by the 0.2 coordinator, who quoted him:
   directly whether to add it to `CLAUDE.md`, the owner answered "Record it in the note only", so it
   lives here, not in `CLAUDE.md`. The chosen route uses no such artwork yet.
 
+- **Hyper's look (round three, [hyper.html](../ux/hyper.html)):** "the last render from Hyper… I like
+  it, looks great". One change, to dictating: "let's remove the two dashes on the left and let's have
+  the purple… the small purple bubble on the left. Like same as we currently have with the red and
+  the white, but with the stylish from Hyper" (dictated, said directly in the avatar session). So
+  while dictating Hyper is today's recording pill in Hyper's glass: the violet dot on the left where
+  the red dot is today, the voice waves beside it, no trails. Done in the page the same day.
+
 **Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
 name dropped from round two (it clashes with another company's product), still in one commit message
 on the branch, does not reach `master`.
@@ -388,9 +395,9 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
    licences you allowed by name, this would be a named exception for these files only, credited in
    `NOTICE.md` and Settings → About. Recommended: yes.
 
-9. **Does Hyper look right?** Round three ([hyper.html](../ux/hyper.html)): anything to change.
-10. **Dictating:** lie down into the logo's pill with waves (as shown), or stay standing and hold the
-    waves?
+9. **Does Hyper look right?** *Answered, 3 December 2026: "I like it, looks great", with one change to
+   dictating (above).*
+10. **Dictating:** *answered with question 9: the glass pill with the violet dot on the left.*
 11. **Motion when waiting:** too much, too little or right?
 
 ## Sources
