@@ -2,8 +2,8 @@
   // Today (#92): tasks on the left in Things' style, the schedule on the right. Rolled over too
   // often, a task asks once below the list (R-14); tasks waiting on another sit under it (R-10).
   import { commands, type CloseOfferView, type TaskAction, type TodayPage } from '../lib/ipc';
-  import { duration } from './format';
-  import TaskRow from './TaskRow.svelte';
+  import MeetingLine from '../lib/pieces/MeetingLine.svelte';
+  import TaskRow from '../lib/pieces/TaskRow.svelte';
 
   let page = $state<TodayPage | null>(null);
   let error = $state('');
@@ -150,17 +150,7 @@
         <h2>Schedule</h2>
         <div class="meets">
           {#each page.meetings as m, i (i)}
-            <div class="meet" class:past={m.past} class:next={m === next}>
-              <time>{m.start}</time>
-              <span class="title">
-                <b>{m.title}</b>
-                {#if m.now}<span class="soon">now · until {m.end}</span>
-                {:else if m.starts_in_min != null}<span class="soon">in {duration(m.starts_in_min * 60)}</span>{/if}
-              </span>
-              {#if m.link && !m.past}
-                <button onclick={() => commands.tasksOpenMeeting(m.link ?? '').catch((e) => (error = String(e)))}>Join</button>
-              {/if}
-            </div>
+            <MeetingLine meeting={m} next={m === next} onjoin={(link) => commands.tasksOpenMeeting(link).catch((e) => (error = String(e)))} />
           {:else}
             <p class="quiet">No meetings today.</p>
           {/each}
@@ -192,15 +182,5 @@
   .wait { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); color: var(--color-label-secondary); }
   .wait .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meets { display: flex; flex-direction: column; gap: var(--space-2); }
-  .meet { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); border-radius: var(--radius-card); }
-  .meet time { width: 42px; flex: none; font-variant-numeric: tabular-nums; color: var(--color-label-secondary); }
-  .meet .title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-  .meet .title b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meet .soon { font-size: var(--text-callout); color: var(--color-accent-text); font-weight: 600; }
-  .meet.past { color: var(--color-label-secondary); }
-  .meet.past time { color: var(--color-label-secondary); }
-  .meet.next { background: var(--color-accent-soft); }
-  .meet.next time, .meet.next .title b { font-weight: 600; color: var(--color-label); }
-  .meet button { padding: var(--space-1) var(--space-3); border-radius: var(--radius-control); border: 0; background: var(--color-accent); color: var(--color-on-accent); font-size: var(--text-callout); font-weight: 600; }
   .quiet { color: var(--color-label-secondary); padding: var(--space-2) var(--space-3); }
 </style>

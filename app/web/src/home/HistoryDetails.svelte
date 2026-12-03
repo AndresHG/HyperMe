@@ -10,7 +10,7 @@
   // selection.
   import type { Item } from '../lib/ipc';
   import { Button } from '../lib/ui';
-  import { dayLabel, timeFormat } from './format';
+  import { dayLabel, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
   import { untrack } from 'svelte';
   import { player, seek, toggle } from './player.svelte';

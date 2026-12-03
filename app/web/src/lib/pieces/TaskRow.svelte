@@ -1,10 +1,15 @@
 <script lang="ts">
   // One task in Today: the round check, the title (double-click renames), its tools on hover,
-  // and its marks.
+  // and its marks. Shared by Home's Today and the quick sheet's Today tab (spec 391, R-44, D-7);
+  // the sheet marks the row its arrow keys have reached as `selected`.
   import { tick } from 'svelte';
-  import type { LineRow, TaskAction } from '../lib/ipc';
+  import type { LineRow, TaskAction } from '../ipc';
 
-  let { line, act }: { line: LineRow; act: (action: TaskAction, value?: string) => void } = $props();
+  let {
+    line,
+    act,
+    selected = false,
+  }: { line: LineRow; act: (action: TaskAction, value?: string) => void; selected?: boolean } = $props();
 
   let renaming = $state(false);
   let name = $state('');
@@ -30,7 +35,7 @@
   const tone = (mark: string) => (mark === 'new' ? 'new' : mark === 'overdue' || mark.startsWith('due') ? 'warn' : '');
 </script>
 
-<div class="task">
+<div class="task" class:sel={selected} data-piece="task-row">
   <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
   {#if renaming}
     <input
@@ -65,6 +70,7 @@
 <style>
   .task { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-control); min-height: 38px; }
   .task:hover { background: var(--color-hover); }
+  .task.sel { background: var(--color-accent-soft); }
   .check { width: 18px; height: 18px; padding: 0; border-radius: var(--radius-capsule); border: 1.5px solid var(--color-label-secondary); background: transparent; flex: none; }
   .check:hover { border-color: var(--color-accent); background: var(--color-accent-selected); }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
