@@ -953,7 +953,7 @@ pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
         .iter()
         .filter(|account| account.enabled)
         .filter_map(|account| connectors.get(&account.connector))
-        .find(|connector| connector.actions.iter().any(|a| a.ticket))
+        .find(|connector| hyperme_core::commands::ticket::tracker_action(connector).is_some())
         .map(|connector| connector.name.clone());
     Ok(registry
         .tools()

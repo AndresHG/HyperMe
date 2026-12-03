@@ -250,7 +250,8 @@ pub fn account_auth(
             Some(Arc::new(refresh_client(endpoints))),
         )),
         Auth::Bearer => Ok(AccountAuth::stored(store, account, None)),
-        Auth::None => Err(SetupError::NotOAuth),
+        // Sign-in by discovery is spec 382 slice 2.
+        Auth::Discovered { .. } | Auth::None => Err(SetupError::NotOAuth),
     }
 }
 

@@ -31,6 +31,7 @@ struct FakeUi {
     refreshes: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
+    ended: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
@@ -42,6 +43,9 @@ impl Ui for Arc<FakeUi> {
     }
     fn nudge(&self, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
+    }
+    fn sync_ended(&self, job: &str) {
+        self.ended.lock().unwrap().push(job.to_owned());
     }
 }
 
@@ -326,6 +330,8 @@ fn a_failed_sync_is_returned_and_redraws_nothing() {
     let result = block_on(s.runner.run(&sync_job()));
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
+    // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 // --- Home's Today ---
@@ -463,6 +469,52 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
     assert_eq!(title(a).as_deref(), Some("Call the dentist"));
     assert_eq!(title(d).as_deref(), Some("Old thing, renamed"));
     assert!(title(c).is_none(), "moved to tomorrow, out of today");
+}
+
+/// Spec 391, AC-8 and R-18: a task marked done from the quick sheet goes through Home's own
+/// action, and ⌘Z there (`undone`) puts it back in today as it was, with the day log's done count
+/// taken back; undoing a task that is not done is refused.
+#[test]
+fn undone_puts_a_done_task_back() {
+    let store = store("undone");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+    let open = |store: &SqliteTaskStore| {
+        block_on(store.open())
+            .unwrap()
+            .into_iter()
+            .any(|t| t.id == a)
+    };
+    assert!(!open(&store));
+
+    block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).unwrap();
+    assert!(open(&store), "back in the open tasks");
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
+    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let back = tasks.iter().find(|t| t.id == a).expect("still today's");
+    assert_eq!(back.title, "Call the dentist");
+    assert_eq!(back.day, Some(day(FRI)));
+
+    assert!(
+        block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).is_err(),
+        "an open task has nothing to undo"
+    );
+}
+
+/// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
+/// refused and counts nothing, and Drop after Done neither; the day log counts one Done.
+#[test]
+fn done_counts_only_an_open_task() {
+    let store = store("done_once");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert!(block_on(act(&store, a, Act::Done, day(FRI), now_ms)).is_err());
+    assert!(block_on(act(&store, a, Act::Drop, day(FRI), now_ms)).is_err());
+    let log = store.day_log(day(FRI)).unwrap();
+    assert_eq!((log.done, log.dropped), (1, 0));
 }
 
 /// AC-7 (UI), R-14: keep on a stale task keeps it in today and stops asking.
@@ -951,6 +1003,63 @@ fn review_refuses_mail_before_0_3() {
     );
     assert!(server::review_target(&off, "google", "calendar").is_ok());
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
+}
+
+/// Counts every call, and answers none: a pull that waits for a later slice must make none.
+#[derive(Default)]
+struct CountingCaller(std::sync::Mutex<usize>);
+
+impl hyperme_core::sync::ToolCaller for CountingCaller {
+    async fn call(
+        &self,
+        _server: &str,
+        _tool: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        *self.0.lock().unwrap() += 1;
+        Err("no call expected".into())
+    }
+}
+
+/// Spec 382, review of PR 423: with the 0.3 switch on, Linear's pull waits for slice 6, so its
+/// server has no sync target, Review refuses it, and a server pull makes no call.
+#[test]
+fn a_linear_pull_waits_for_its_slice() {
+    use hyperme_core::health::PullEnd;
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_2 = true;
+    config.preview.v0_3 = true;
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+        &config,
+    );
+    let linear = registry.get("linear").expect("shown with 0.3 on");
+    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    assert_eq!(
+        server::review_target(&registry, "linear", "linear").map(|_| ()),
+        Err("linear is not read in this version".to_owned())
+    );
+    let caller = CountingCaller::default();
+    let store = store("linear-waits");
+    let pulled = block_on(pull_server(
+        &caller,
+        &store,
+        linear,
+        linear.server("linear").unwrap(),
+        "linear:test",
+        local(27, 9, 0),
+    ));
+    assert_eq!(*caller.0.lock().unwrap(), 0);
+    assert_eq!(pulled.items, 0);
+    assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
+    assert!(pulled.failures.is_empty());
 }
 
 // --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---

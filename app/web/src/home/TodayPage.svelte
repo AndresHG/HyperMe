@@ -4,7 +4,7 @@
   // its "Hyper, …" hint are 0.2: they show only with the preview on (`lib/preview.ts`).
   import { onDestroy, onMount, tick } from 'svelte';
   import { commands, on, tell, type Block } from '../lib/ipc';
-  import { LOCALE, dayFormat, duration, greeting } from './format';
+  import { LOCALE, dayFormat, duration, greeting } from '../lib/format';
   import Today from './Today.svelte';
 
   let { block, preview }: { block: string | null; preview: boolean } = $props();

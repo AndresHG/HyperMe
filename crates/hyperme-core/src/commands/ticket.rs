@@ -114,6 +114,16 @@ fn tool_schema() -> Value {
     })
 }
 
+/// The connector's ticket action, if it has one this build's planner can run: one whose keys
+/// wait for spec 382 slice 5 (Linear's) is left out until then.
+pub fn tracker_action(connector: &Connector) -> Option<&Action> {
+    connector
+        .actions
+        .iter()
+        .find(|a| a.ticket)
+        .filter(|a| !a.waits_for_later_slice())
+}
+
 /// The accounts that can take a ticket: on, with a connector whose preset has a ticket action.
 fn trackers<'a>(
     registry: &'a Registry,
@@ -125,7 +135,7 @@ fn trackers<'a>(
         .filter(|a| a.enabled)
         .filter_map(|account| {
             let connector = registry.get(&account.connector)?;
-            let action = connector.actions.iter().find(|a| a.ticket)?;
+            let action = tracker_action(connector)?;
             Some((account, connector, action))
         })
 }

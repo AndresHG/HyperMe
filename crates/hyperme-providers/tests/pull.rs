@@ -148,7 +148,7 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
     let pull = Pull {
         server: "calendar".to_owned(),
         tool: READ_TOOL.to_owned(),
-        args: [("timeMin".to_owned(), "{today_start}".to_owned())].into(),
+        args: [("timeMin".to_owned(), "{today_start}".into())].into(),
         keep: Vec::new(),
         list: "items".to_owned(),
         fields: [
@@ -172,6 +172,12 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         close_tool: None,
         check_tool: None,
         check_args: Default::default(),
+        check_id: None,
+        close_id: None,
+        done: None,
+        over: None,
+        cursor: None,
+        me: None,
         close_args: Default::default(),
         page_arg: None,
         page_size: Default::default(),

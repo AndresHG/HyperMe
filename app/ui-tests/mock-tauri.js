@@ -19,6 +19,17 @@
   const long = 'Send the weekly update to the team before lunch. Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week.';
   // Spec 267: the first Correct asks to keep samples; once agreed, it saves.
   let agreed = false;
+  // The quick sheet's Today: Home's Today block cut to the next event (sheet.rs `limit_today`).
+  const sheetToday = () => {
+    const page = structuredClone(fixtures.home_today);
+    page.meetings = page.meetings.filter((m) => !m.past).slice(0, 1);
+    page.waiting = [];
+    return page;
+  };
+  const sheetWaiting = [
+    { from: 'connector', summary: 'Allow HyperMe to create a draft?', review: { kind: 'account', account: 'google:personal' } },
+    { from: 'stale_task', summary: 'Renew the passport', review: { kind: 'today', task: 9 } },
+  ];
   const fixtures = {
     home_info: { history: true, dictionary: true, unknown_settings: 0 },
     // The 0.2 preview switch, on as in the owner's copy; a check sets it off with
@@ -59,6 +70,48 @@
       };
     },
     insights_reset: null,
+    // Spec 232: the Calendar section's day, with invented events only. Today is Friday
+    // 27 November 2026; the cache holds 26 November to 4 December, so a day outside it is
+    // fetched (`fetch`), and stays loading until then.
+    calendar_range: ({ from, to, fetch }) => {
+      const d = new Date(`${from}T12:00:00`);
+      const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
+      const outside = from < '2026-11-26' || from > '2026-12-04';
+      const today = from === '2026-11-27';
+      const ev = (key, title, time, extra = {}) => ({ key, title, account: null, time, when: `${weekday.slice(0, 3)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}, ${time}`, join: false, google: false, link_text: null, ...extra });
+      const block = (event, start, end, column = 0, columns = 1, past = false) => ({ event, task: null, start, end, column, columns, past });
+      const showEvents = !outside || fetch;
+      const days = [{
+        day: from, weekday, date: String(d.getDate()), today,
+        all_day: showEvents ? [ev('google:personal/off', 'Offsite planning', 'All day', { google: true })] : [],
+        tasks: [
+          { id: 11, title: 'Book the dentist', marks: [], stale: false, rolled: 0 },
+          { id: 12, title: 'Renew the parking permit', marks: [], stale: false, rolled: 0 },
+        ],
+        timed: [
+          ...(showEvents ? [
+            block(ev('google:personal/a', 'Stand-up', '08:30–08:45'), 510, 525, 0, 1, today),
+            block(ev('google:personal/b', 'Team call', '11:00–12:00', { join: true }), 660, 720, 0, 2),
+            block(ev('google:personal/c', 'Design review', '11:30–12:30', { link_text: 'zoommtg://example/123' }), 690, 750, 1, 2),
+            block(ev('google:personal/d', 'Lunch with Sam', '13:30–14:30'), 810, 870),
+            block(ev('google:personal/e', 'Dentist', '17:00–17:45', { google: true }), 1020, 1065),
+          ] : []),
+          { event: null, task: { id: 13, title: 'Send the weekly update', marks: [], stale: false, rolled: 0 }, start: 960, end: 990, column: 0, columns: 1, past: false },
+        ],
+        now: today ? 570 : null,
+      }];
+      return {
+        from, to, title: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', ''),
+        days, opening: 420, outside, fetched: !outside || fetch, stale: false, no_account: false,
+        sign_in: [], failed: [], offline: false, freshness: 'Updated 09:12',
+      };
+    },
+    calendar_view_get: 'day',
+    calendar_view_set: null,
+    calendar_refresh: true,
+    calendar_open: null,
+    calendar_leave: null,
+    tasks_act: null,
     home_attention: false,
     home_stats: { words_this_week: 1840, seconds_saved: 2460 },
     home_page: [item(4, 5, long, 'Mail'), item(3, 12, 'Send the weekly update to the team before lunch.', 'Mail'), item(2, 95, 'Remind me to review the design tokens pull request.', 'Slack'), item(1, 1500, 'The quick brown fox jumps over the lazy dog.', 'Notes')],
@@ -111,6 +164,22 @@
         { title: 'Design review', start: '11:00', end: '12:00', past: false, now: false, starts_in_min: 90, link: 'https://example.com' },
       ],
     },
+    // Spec 391, slice 3: the quick sheet's reads (sheet.rs), cut from the same fixtures as Home.
+    sheet_open: () => ({
+      tab: 'today',
+      today: { page: sheetToday(), count: 3 },
+      waiting: sheetWaiting,
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    }),
+    sheet_today: () => ({ page: sheetToday(), count: 3 }),
+    home_waiting: () => sheetWaiting,
+    sheet_closed: null,
+    sheet_pop_out: null,
+    sheet_review: null,
+    tasks_act: null,
+    home_copy: null,
+    home_paste: { pasted: true, notice: null },
+    home_retry: null,
     dictionary_suggested: 2,
     // Invented words only (#369): one word with more misspellings than fit on a line, one with a
     // learned misspelling, one with none.
@@ -157,6 +226,8 @@
   };
   // Insights' fixture, for a check that wraps it (a slow answer, review of PR 340).
   window.__fixtureInsights = fixtures.insights;
+  // Calendar's day, for checks that change a field of it (spec 232).
+  window.__fixtureCalendar = fixtures.calendar_range;
   // History's first page, for a check that changes it (#370).
   window.__fixtureHomePage = fixtures.home_page;
   window.__mockCalls = [];

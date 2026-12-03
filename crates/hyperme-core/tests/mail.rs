@@ -105,7 +105,7 @@ fn the_google_mail_pull_is_data() {
     let pull = mail_pull();
     assert_eq!(pull.server, "gmail");
     assert_eq!(pull.tool, "search_threads");
-    let query = &pull.args["query"];
+    let query = pull.args["query"].as_str().unwrap();
     assert!(
         query.contains("in:inbox") && query.contains("newer_than:7d"),
         "{query}"

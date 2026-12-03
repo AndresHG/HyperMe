@@ -158,8 +158,11 @@ action: GitHub or Linear.
 
 - R-11. Linear shall be a preset file, `presets/linear.toml`, with no Linear code in Rust: the
   server, pinned issuer, scopes, tool defaults, the ticket action and the mirror pull are data.
-- R-12. Tool defaults: list and get tools read; `save_issue` and `save_comment` ask before; every
-  other tool off, including tools the server adds later. Today a tool no list names asks before
+- R-12. Tool defaults: the nine list and get tools design.md names (`list_issues`, `get_issue`,
+  `list_teams`, `get_team`, `get_user`, `list_users`, `list_projects`, `list_issue_labels`,
+  `list_issue_statuses`) are read; `save_issue` and `save_comment` ask before; every other tool,
+  including other list and get tools, is off, and so are tools the server adds later (reworded
+  in slice 3 to match the preset and the owner's approval: read only what the feature needs). Today a tool no list names asks before
   (`ToolLists::access`); the preset gets a key, `unlisted = "off"`, that makes such tools off for
   Linear, and `merge_*` (Linear's diff tools) is forbidden outright. Presets without the key keep
   today's rule, so GitHub and Google are unchanged.
@@ -316,7 +319,8 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
 - AC-7. Disconnect calls the revocation endpoint once and removes both Keychain items; with the
   endpoint down, the items are still removed and the message says so. (R-10)
 - AC-8. The Linear preset parses; a test lists each tool of the recorded `tools/list` with its
-  default (read, ask, off), and every write but `save_issue` and `save_comment` is off; a tool
+  default (read, ask, off): the nine read tools of R-12 are read, every other list and get tool is
+  off, and every write but `save_issue` and `save_comment` is off; a tool
   missing from the recorded list (`merge_diff`, `some_new_tool`) is off; `merge_diff` stays off
   even when the user switches it. GitHub's and Google's defaults for unlisted tools are
   unchanged. (R-11, R-12)

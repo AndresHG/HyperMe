@@ -397,13 +397,35 @@ export const commands = {
 	connectorsAnswer: (id: number, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("connectors_answer", { id, value }, options),
 	/**  Opens a page the setup sheet links to (the client setup or the production setting). */
 	connectorsOpenUrl: (connector: string, which: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_open_url", { connector, which }, options),
+	/**
+	 *  The shown range: from the cache and the task store, and with `fetch` (sent after the
+	 *  page has shown the range for 300 ms) the days outside the cache from Google (R-12 to
+	 *  R-16). `from` and `to` are `YYYY-MM-DD`, `[from, to)`.
+	 */
+	calendarRange: (from: string, to: string, fetch: boolean, options?: InvokeOptions) => __TAURI_INVOKE<RangeView_Serialize>("calendar_range", { from, to, fetch }, options),
+	/**  The view the section opens on (R-2), kept beside the window's size and place. */
+	calendarViewGet: (options?: InvokeOptions) => __TAURI_INVOKE<string>("calendar_view_get", undefined, options),
+	/**  Remembers the view between openings (R-2; spec 98 R-24: nothing in web storage). */
+	calendarViewSet: (view: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_view_set", { view }, options),
+	/**
+	 *  ⌘R: runs the calendar sync now for every account, once at a time (R-17). Returns
+	 *  whether a sync started.
+	 */
+	calendarRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("calendar_refresh", undefined, options),
+	/**  ↵ or **Join** on an event: opens only the `https` link stored or fetched for it (R-9). */
+	calendarOpen: (key: string, from: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_open", { key, from, to }, options),
+	/**
+	 *  The page left Calendar (another section, or Home closing): the fetched range is dropped
+	 *  at once, not kept until Home's window goes (R-14, R-22).
+	 */
+	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
 	/**
-	 *  A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-	 *  or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
+	 *  `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 	 *  close it there too.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
@@ -426,6 +448,16 @@ export const commands = {
 	 *  Home page (R-17, R-19).
 	 */
 	homeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<WaitingView_Serialize[]>("home_waiting", undefined, options),
+	/**
+	 *  **Open in HyperMe ⌘↑** (R-27): the Home window at the tab's place, Chat on the thread shown.
+	 *  The page closes the sheet.
+	 */
+	sheetPopOut: (tab: SheetTab, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_pop_out", { tab, thread }, options),
+	/**
+	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
+	 *  sheet itself never approves, sends or creates anything.
+	 */
+	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -483,6 +515,7 @@ export const events = {
 	pill: makeEvent<Pill_Serialize, Pill_Deserialize>("pill"),
 	pillHidden: makeEvent<PillHidden, PillHidden>("pill-hidden"),
 	providersChanged: makeEvent<ProvidersChanged, ProvidersChanged>("providers-changed"),
+	sheetKey: makeEvent<SheetKey, SheetKey>("sheet-key"),
 };
 
 /* Types */
@@ -1139,6 +1172,41 @@ export type CustomForm = {
 	auth: string,
 };
 
+/**  One day of the shown range. */
+export type DayView = DayView_Serialize | DayView_Deserialize;
+
+/**  One day of the shown range. */
+export type DayView_Deserialize = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Thursday". */
+	weekday: string,
+	/**  "3". */
+	date: string,
+	today: boolean,
+	all_day: EventRow_Deserialize[],
+	tasks: TaskRowView[],
+	timed: GridItem_Deserialize[],
+	/**  The current-time line, in minutes, on today only (R-5). */
+	now?: number | null,
+};
+
+/**  One day of the shown range. */
+export type DayView_Serialize = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Thursday". */
+	weekday: string,
+	/**  "3". */
+	date: string,
+	today: boolean,
+	all_day: EventRow_Serialize[],
+	tasks: TaskRowView[],
+	timed: GridItem_Serialize[],
+	/**  The current-time line, in minutes, on today only (R-5). */
+	now: number | null,
+};
+
 /**  One provider dictation may send to (R-29), for the Privacy section. */
 export type Destination = Destination_Serialize | Destination_Deserialize;
 
@@ -1272,6 +1340,56 @@ export type DictionaryView_Serialize = {
 	learning: boolean,
 };
 
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow = EventRow_Serialize | EventRow_Deserialize;
+
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow_Deserialize = {
+	/**  Account and id, for `calendar_open`. */
+	key: string,
+	title: string,
+	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
+	account?: string | null,
+	/**  "09:00–09:30", or "All day". */
+	time: string,
+	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	when: string,
+	/**  A web link that is a meeting: **Join**. */
+	join: boolean,
+	/**  A web link to the event's Google Calendar page: **Open in Google Calendar**. */
+	google: boolean,
+	/**  A link that is not `https`: shown as text, never opened. */
+	link_text?: string | null,
+};
+
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow_Serialize = {
+	/**  Account and id, for `calendar_open`. */
+	key: string,
+	title: string,
+	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
+	account: string | null,
+	/**  "09:00–09:30", or "All day". */
+	time: string,
+	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	when: string,
+	/**  A web link that is a meeting: **Join**. */
+	join: boolean,
+	/**  A web link to the event's Google Calendar page: **Open in Google Calendar**. */
+	google: boolean,
+	/**  A link that is not `https`: shown as text, never opened. */
+	link_text: string | null,
+};
+
 export type FallbackView = {
 	provider: string,
 	name: string,
@@ -1293,6 +1411,33 @@ export type FixOutcome =
 { outcome: "fixed"; text: string } | 
 /**  The dictionary warns that the word is common; ask, then send again confirmed. */
 { outcome: "needs_confirm"; heard: string };
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem = GridItem_Serialize | GridItem_Deserialize;
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem_Deserialize = {
+	event?: EventRow_Deserialize | null,
+	task?: TaskRowView | null,
+	/**  Minutes from local midnight. */
+	start: number,
+	end: number,
+	column: number,
+	columns: number,
+	past: boolean,
+};
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem_Serialize = {
+	event: EventRow_Serialize | null,
+	task: TaskRowView | null,
+	/**  Minutes from local midnight. */
+	start: number,
+	end: number,
+	column: number,
+	columns: number,
+	past: boolean,
+};
 
 /**  The hint line under a role (R-18 to R-20). */
 export type HintView = HintView_Serialize | HintView_Deserialize;
@@ -1763,8 +1908,8 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 export type PillView_Deserialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
-	 *  and colour from it.
+	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
+	 *  391); the page picks the icon and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -1779,8 +1924,8 @@ export type PillView_Deserialize = {
 export type PillView_Serialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
-	 *  and colour from it.
+	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
+	 *  391); the page picks the icon and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -1856,6 +2001,63 @@ export type ProviderView_Serialize = {
 
 /**  A key or provider changed, for the walkthrough. */
 export type ProvidersChanged = null;
+
+/**  The shown range as the page draws it. */
+export type RangeView = RangeView_Serialize | RangeView_Deserialize;
+
+/**  The shown range as the page draws it. */
+export type RangeView_Deserialize = {
+	from: string,
+	to: string,
+	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
+	title: string,
+	days: DayView_Deserialize[],
+	/**  The minute the grid opens at (R-3). */
+	opening: number,
+	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
+	outside: boolean,
+	/**  Its fetch has answered and is held (or nothing needs fetching). */
+	fetched: boolean,
+	/**  The answer of a fetch for a range no longer shown: the page ignores it (R-15). */
+	stale: boolean,
+	/**  No Google account with the calendar on (R-20). */
+	no_account: boolean,
+	/**  Accounts that need a new sign-in, by label (R-21). */
+	sign_in: string[],
+	/**  Accounts whose fetch failed, by label (R-16). */
+	failed: string[],
+	/**  Offline outside the cache (R-18). */
+	offline: boolean,
+	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
+	freshness: string,
+};
+
+/**  The shown range as the page draws it. */
+export type RangeView_Serialize = {
+	from: string,
+	to: string,
+	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
+	title: string,
+	days: DayView_Serialize[],
+	/**  The minute the grid opens at (R-3). */
+	opening: number,
+	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
+	outside: boolean,
+	/**  Its fetch has answered and is held (or nothing needs fetching). */
+	fetched: boolean,
+	/**  The answer of a fetch for a range no longer shown: the page ignores it (R-15). */
+	stale: boolean,
+	/**  No Google account with the calendar on (R-20). */
+	no_account: boolean,
+	/**  Accounts that need a new sign-in, by label (R-21). */
+	sign_in: string[],
+	/**  Accounts whose fetch failed, by label (R-16). */
+	failed: string[],
+	/**  Offline outside the cache (R-18). */
+	offline: boolean,
+	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
+	freshness: string,
+};
 
 export type ReportView = {
 	/**  The whole bundle, shown before anything else happens (R-13). */
@@ -2054,6 +2256,13 @@ export type SetupView_Serialize = {
 };
 
 /**
+ *  A sheet key the card-keys tap took while the quick sheet holds its keys (spec 391, R-25):
+ *  `up`, `down`, `enter`, `cmd-enter`, `tab-1` to `tab-4`, `pop-out` (⌘↑), `undo` (⌘Z) or
+ *  `escape`. The page acts on it; Space and letters are never sent.
+ */
+export type SheetKey = string;
+
+/**
  *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
  *  on the tab), what waits (its length is the other number) and each tab's empty line.
  */
@@ -2237,6 +2446,18 @@ export type Suggested_Serialize = {
 	heard: string,
 	seen: number,
 	app: string | null,
+};
+
+/**
+ *  One task as the strip and chips draw it: the fields of Today's `LineRow`, so the page reuses
+ *  its task row and actions (R-10).
+ */
+export type TaskRowView = {
+	id: number,
+	title: string,
+	marks: string[],
+	stale: boolean,
+	rolled: number,
 };
 
 /**  The Today block: meetings, then the tasks in order, then "Waiting on". */
