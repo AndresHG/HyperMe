@@ -40,7 +40,7 @@ plan_only = true
 needs = "linear.write"
 title = "New Linear issue"
 enter = "Create issue"
-destination = { label = "Team", args = ["team"] }
+destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name", cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" } } }
 text_arg = "description"
 # Linear turns "@name" in the text into a mention that notifies that person: the card says so
 # before ↵ (R-34).

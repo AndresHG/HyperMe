@@ -149,7 +149,7 @@ pub fn forget_auth(account: &str) {
 
 /// One account's client for one remote server, with its keychain sign-in and request counter;
 /// `None` for a server that is not remote.
-pub(super) fn remote_server(
+pub(crate) fn remote_server(
     connector: &hyperme_core::registry::Connector,
     server: &hyperme_core::registry::Server,
     account: &str,

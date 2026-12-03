@@ -351,6 +351,17 @@ export const commands = {
 	 */
 	connectorsSetRepos: (account: string, defaultRepo: string, repos: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_repos", { account, defaultRepo, repos }, options),
 	/**
+	 *  The teams a Linear account can see (spec 382 R-15), from its own `list_teams` as the preset
+	 *  names it, for the account page's team list. Refused for an account whose connector this
+	 *  version does not show (the 0.3 switch off).
+	 */
+	connectorsDestinations: (account: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationChoices>("connectors_destinations", { account }, options),
+	/**
+	 *  Saves where a Linear account's tickets may go (spec 382 R-15): the teams picked, the names
+	 *  the user says, and the default.
+	 */
+	connectorsSetDestinations: (account: string, defaultDestination: string, destinations: DestinationEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_destinations", { account, defaultDestination, destinations }, options),
+	/**
 	 *  ↵ on "Close … in GitHub too?" (D-5): sends the one close, never retried (spec 27 R-16).
 	 *  Not now forgets the offer. Returns what the row says after.
 	 */
@@ -1097,10 +1108,20 @@ export type ConnectorPage_Deserialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note?: string | null,
-	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	/**
+	 *  The connector takes tickets to repositories typed as owner/name, so the page asks
+	 *  where they go (spec 27 slice 7).
+	 */
 	tickets: boolean,
 	default_repo: string,
 	repos: string[],
+	/**
+	 *  The connector lists where its tickets may go ("Team" for Linear, spec 382 R-15): the
+	 *  page offers the account's own list, with a default and the names the user says.
+	 */
+	destination_label?: string | null,
+	default_destination: string,
+	destinations: DestinationEntry_Deserialize[],
 };
 
 /**  One account's or custom server's page. */
@@ -1132,10 +1153,20 @@ export type ConnectorPage_Serialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note: string | null,
-	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	/**
+	 *  The connector takes tickets to repositories typed as owner/name, so the page asks
+	 *  where they go (spec 27 slice 7).
+	 */
 	tickets: boolean,
 	default_repo: string,
 	repos: string[],
+	/**
+	 *  The connector lists where its tickets may go ("Team" for Linear, spec 382 R-15): the
+	 *  page offers the account's own list, with a default and the names the user says.
+	 */
+	destination_label: string | null,
+	default_destination: string,
+	destinations: DestinationEntry_Serialize[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -1238,6 +1269,53 @@ export type DayView_Serialize = {
 
 /**  One provider dictation may send to (R-29), for the Privacy section. */
 export type Destination = Destination_Serialize | Destination_Deserialize;
+
+/**  A destination the account can see, as the tracker lists it (Settings' team list). */
+export type DestinationChoice = {
+	id: string,
+	name: string,
+};
+
+/**
+ *  The destinations an account can see, and whether the list was cut short (more pages than
+ *  the bound, or more with no cursor to ask for them).
+ */
+export type DestinationChoices = {
+	teams: DestinationChoice[],
+	more: boolean,
+};
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry = DestinationEntry_Serialize | DestinationEntry_Deserialize;
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry_Deserialize = {
+	/**  What the tool takes, such as the team key `MOB`. */
+	id: string,
+	/**  The tracker's name for it, such as `Mobile` (from `list_teams` at setup). */
+	name: string,
+	/**  The user's spoken name, when it differs ("website"). */
+	said?: string | null,
+};
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry_Serialize = {
+	/**  What the tool takes, such as the team key `MOB`. */
+	id: string,
+	/**  The tracker's name for it, such as `Mobile` (from `list_teams` at setup). */
+	name: string,
+	/**  The user's spoken name, when it differs ("website"). */
+	said?: string,
+};
 
 /**  One provider dictation may send to (R-29), for the Privacy section. */
 export type Destination_Deserialize = {
@@ -2246,6 +2324,11 @@ export type SetupSheet_Deserialize = {
 	device: boolean,
 	/**  Where the user makes a token to paste instead (device sheets). */
 	token_page?: string | null,
+	/**
+	 *  Signs in with the server's own published sign-in ("Sign in with Linear", spec 382
+	 *  R-3): no client step and no token to paste.
+	 */
+	discovered: boolean,
 };
 
 /**  The setup sheet for one OAuth preset. */
@@ -2266,6 +2349,11 @@ export type SetupSheet_Serialize = {
 	device: boolean,
 	/**  Where the user makes a token to paste instead (device sheets). */
 	token_page: string | null,
+	/**
+	 *  Signs in with the server's own published sign-in ("Sign in with Linear", spec 382
+	 *  R-3): no client step and no token to paste.
+	 */
+	discovered: boolean,
 };
 
 export type SetupView = SetupView_Serialize | SetupView_Deserialize;
