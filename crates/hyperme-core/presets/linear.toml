@@ -67,7 +67,7 @@ mirror = true
 check_tool = "get_issue"
 check_id = "id"
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }
-done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }
 close_tool = "save_issue"
 close_id = "id"
 close_args = { state = "completed" }

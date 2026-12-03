@@ -329,11 +329,11 @@ async fn a_linear_account_changes_nothing_with_the_switch_off() {
 }
 
 /// AC-2 (spec 382): with the 0.3 switch on and a Linear account beside GitHub's, GitHub's
-/// plans (call and card lines), job, mirrors and close offers stay the same. The tool schema
+/// plans (call and card lines), mirrors and close offers stay the same. The tool schema
 /// changes on purpose when Linear is connected (design.md, "The tool schema": `destination`
 /// for `repo`, and `tracker`), so it is checked here rather than against the 0.2 file; the
-/// plans still read a `repo` said, and the tracker's flag is not among the card's lines. Until
-/// slice 6 reads the pull keys, Linear makes no job, so the job list matches too.
+/// plans still read a `repo` said, and the tracker's flag is not among the card's lines.
+/// Linear's own mirror job (slice 6) stands beside GitHub's, which is unchanged.
 #[tokio::test]
 async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
     let config = config(true, &format!("{WORK}{LINEAR}"));
@@ -344,6 +344,13 @@ async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
     assert_eq!(tool["name"], "create_ticket");
     assert_eq!(tool["class"], "Outside");
     golden("ticket-plans.json", &plans(&config));
-    golden("sync-jobs.json", &sync_jobs(&config));
+    let Value::Array(jobs) = sync_jobs(&config) else {
+        unreachable!()
+    };
+    let (linear, github): (Vec<Value>, Vec<Value>) = jobs
+        .into_iter()
+        .partition(|job| job["name"] == "sync:linear-linear");
+    assert_eq!(linear.len(), 1);
+    golden("sync-jobs.json", &Value::Array(github));
     golden("mirrors.json", &mirrors_and_calls(&config).await);
 }
