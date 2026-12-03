@@ -128,7 +128,8 @@ test('settings-preview-switch', async ({ page }) => {
   await page.evaluate(() => window.openSettings('general'));
   await page.locator('#general .row[data-words="advanced"] input').check();
   await page.evaluate(() => window.openSettings('advanced'));
-  const row = page.locator('#advanced .row[data-words^="preview"]');
+  // One row: since PR 386 a 0.3 preview row sits beside it.
+  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.2"]');
   await expect(row).toContainText('0.2 preview');
   await expect(row).toContainText('Takes effect after a restart.');
   const box = row.locator('input[type="checkbox"]');
@@ -140,6 +141,24 @@ test('settings-preview-switch', async ({ page }) => {
     { section: 'preview', key: 'v0_2', value: false },
     { section: 'preview', key: 'v0_2', value: true },
   ]);
+});
+
+// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): with the 0.2 preview on (the fixture), it
+// is enabled, off by default, and switching it saves `[preview] v0_3`.
+test('settings-preview-0-3-switch', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await page.locator('#general .row[data-words="advanced"] input').check();
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.3"]');
+  await expect(row).toContainText('0.3 preview');
+  await expect(row).toContainText('Needs the 0.2 preview.');
+  const box = row.locator('input[type="checkbox"]');
+  await expect(box).toBeEnabled();
+  await expect(box).not.toBeChecked();
+  await box.check();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
 // Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
