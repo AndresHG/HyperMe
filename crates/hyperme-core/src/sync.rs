@@ -261,14 +261,15 @@ fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime)
 }
 
 /// The pull's arguments with `{today_start}`, `{today_plus_7}` and `{now}` filled in.
-pub fn expand_args(args: &BTreeMap<String, String>, now: UtcDateTime, zone: &dyn Zone) -> Value {
+pub fn expand_args(args: &BTreeMap<String, Value>, now: UtcDateTime, zone: &dyn Zone) -> Value {
     let (start, end) = window(now, zone);
     fill_args(args, start, end, now, zone)
 }
 
-/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`.
+/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`
+/// in every string, nested ones too; numbers, booleans and the rest pass as they are.
 fn fill_args(
-    args: &BTreeMap<String, String>,
+    args: &BTreeMap<String, Value>,
     start: OffsetDateTime,
     end: OffsetDateTime,
     now: UtcDateTime,
@@ -276,14 +277,28 @@ fn fill_args(
 ) -> Value {
     let text = |at: OffsetDateTime| at.format(&Rfc3339).unwrap_or_default();
     let now_text = text(now.to_offset(zone.offset_at(now)));
-    let mut map = Map::new();
-    for (key, value) in args {
-        let filled = value
+    let fill = |value: &str| {
+        value
             .replace("{today_start}", &text(start))
             .replace("{today_plus_7}", &text(end))
-            .replace("{now}", &now_text);
-        map.insert(key.clone(), Value::String(filled));
+            .replace("{now}", &now_text)
+    };
+    fn walk(value: &Value, fill: &dyn Fn(&str) -> String) -> Value {
+        match value {
+            Value::String(s) => Value::String(fill(s)),
+            Value::Array(items) => Value::Array(items.iter().map(|v| walk(v, fill)).collect()),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), walk(v, fill)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
+    let map: Map<String, Value> = args
+        .iter()
+        .map(|(key, value)| (key.clone(), walk(value, &fill)))
+        .collect();
     Value::Object(map)
 }
 
@@ -1153,7 +1168,7 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         reads += 1;
         let mut args = serde_json::Map::new();
         for (key, value) in &pull.check_args {
-            args.insert(key.clone(), Value::String(value.clone()));
+            args.insert(key.clone(), value.clone());
         }
         args.insert("owner".to_owned(), Value::String(repo_owner));
         args.insert("repo".to_owned(), Value::String(repo));

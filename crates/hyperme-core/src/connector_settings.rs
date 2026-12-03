@@ -409,12 +409,15 @@ pub fn add_choices(registry: &Registry, connectors: &Connectors, v0_2: bool) -> 
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
-        // A 0.2 connector waits for the preview switch (#339, AC-2).
-        .filter(|connector| v0_2 || !connector.preview)
+        // A 0.2 connector waits for the preview switch (#339, AC-2). A 0.3 one is in the
+        // registry only when it was told the 0.3 switch is on (spec 382 R-1).
+        .filter(|connector| connector.preview.allowed(v0_2, true))
         .map(|connector| {
             let (ready, note) = match connector.auth {
                 Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),
                 Auth::Device(_) => (true, "Sign in in your browser, or paste a token"),
+                // Sign-in by discovery is spec 382 slices 2 and 4.
+                Auth::Discovered { .. } => (false, "Sign-in comes in a later 0.3 build"),
                 _ => (false, "Added in config.toml for now"),
             };
             Choice {

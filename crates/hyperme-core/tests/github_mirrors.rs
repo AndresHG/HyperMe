@@ -197,7 +197,7 @@ fn the_preset_pulls_open_issues_assigned_to_me() {
     assert_eq!(pull.into, "issues");
     assert_eq!(pull.check_tool.as_deref(), Some("issue_read"));
     assert!(pull.mirror);
-    let query = &pull.args["query"];
+    let query = pull.args["query"].as_str().unwrap();
     for part in ["is:open", "is:issue", "assignee:@me"] {
         assert!(query.contains(part), "{query}");
     }

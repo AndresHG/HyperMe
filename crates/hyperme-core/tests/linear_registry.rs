@@ -1,0 +1,363 @@
+//! Spec 382 slice 3: the registry half of Linear. The 0.3 preview level and where it is asked
+//! (R-1, AC-1), the discovered sign-in kind (R-3), the new ticket action and pull keys with
+//! GitHub's defaults (R-14, AC-2), typed pull arguments, `unlisted = "off"` and `merge_*`
+//! forbidden (R-12, AC-8), and `presets/linear.toml` from the tools recorded in slice 1
+//! (`tests/fixtures/linear-tools.txt`). Team and issue names are invented.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use hyperme_core::commands::ticket;
+use hyperme_core::commands::tools::ToolRegistry;
+use hyperme_core::config::Config;
+use hyperme_core::connector_settings as cs;
+use hyperme_core::preview;
+use hyperme_core::registry::{Auth, Preview, Registry, ToolAccess, ToolLists};
+use hyperme_core::sync;
+use serde_json::json;
+
+const DEFAULT_CONFIG: &str = include_str!("../src/config/default-config.toml");
+const RECORDED: &str = include_str!("fixtures/linear-tools.txt");
+
+const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+                      features = [\"write\"]\n";
+
+fn config(v0_2: bool, v0_3: bool, extra: &str) -> Config {
+    let text = DEFAULT_CONFIG
+        .replace("v0_2 = false", &format!("v0_2 = {v0_2}"))
+        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+    Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
+}
+
+/// The registry as the app builds it for tickets, jobs and close offers.
+fn gated(config: &Config) -> Registry {
+    preview::gate_pulls(cs::registry(None, &config.connectors).unwrap(), config)
+}
+
+fn linear() -> hyperme_core::registry::Connector {
+    Registry::load(None, &[])
+        .unwrap()
+        .with_v0_3(true)
+        .get("linear")
+        .cloned()
+        .expect("the Linear preset is built in")
+}
+
+/// The recorded tools/list: (name, read-only).
+fn recorded() -> Vec<(&'static str, bool)> {
+    RECORDED
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| {
+            let (name, hint) = line.split_once(' ').unwrap();
+            (name, hint == "read")
+        })
+        .collect()
+}
+
+/// R-1: each preset says which preview it waits for; `true` still means 0.2, and 0.3 needs
+/// both switches, since it builds on 0.2.
+#[test]
+fn each_preset_names_its_preview() {
+    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
+    let level = |id: &str| registry.get(id).unwrap().preview;
+    assert_eq!(level("google"), Preview::None);
+    assert_eq!(level("github"), Preview::V0_2);
+    assert_eq!(level("linear"), Preview::V0_3);
+
+    for (v0_2, v0_3) in [(false, false), (true, false), (false, true), (true, true)] {
+        assert!(Preview::None.allowed(v0_2, v0_3));
+        assert_eq!(Preview::V0_2.allowed(v0_2, v0_3), v0_2);
+        assert_eq!(Preview::V0_3.allowed(v0_2, v0_3), v0_2 && v0_3);
+    }
+}
+
+/// R-1, AC-1: a 0.3 preset is not in the registry unless the registry was told the 0.3 switch
+/// is on, so a path that forgets to ask hides it rather than showing it.
+#[test]
+fn a_0_3_preset_is_hidden_until_the_switch_is_on() {
+    let plain = Registry::load(None, &[]).unwrap();
+    assert!(plain.get("linear").is_none());
+    assert!(plain.connectors().iter().all(|c| c.id != "linear"));
+    assert!(plain.get("github").is_some() && plain.get("google").is_some());
+
+    for (v0_2, v0_3, shown) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let registry = gated(&config(v0_2, v0_3, ""));
+        assert_eq!(registry.get("linear").is_some(), shown, "{v0_2} {v0_3}");
+        assert_eq!(
+            registry.connectors().iter().any(|c| c.id == "linear"),
+            shown
+        );
+    }
+}
+
+/// R-1, AC-1: with the 0.3 switch off, a Linear account already in the config is inert: no
+/// ticket tool of its own, no plan, no job, nothing offered in Settings.
+#[test]
+fn a_linear_account_is_inert_with_the_switch_off() {
+    let config = config(true, false, LINEAR);
+    let registry = gated(&config);
+    let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
+    assert!(tools.get(ticket::CREATE_TICKET).is_none());
+    assert_eq!(
+        ticket::plan(&json!({"title": "x"}), &registry, &config.connectors)
+            .unwrap_err()
+            .to_string(),
+        "Connect GitHub in Settings → Connectors to create tickets"
+    );
+    assert!(sync::sync_jobs(&registry, &config.connectors).is_empty());
+
+    let offered = |v0_2, v0_3| {
+        let config = self::config(v0_2, v0_3, LINEAR);
+        cs::add_choices(&gated(&config), &config.connectors, v0_2)
+            .into_iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(!offered(true, false).contains(&"linear".to_owned()));
+    assert!(!offered(false, true).contains(&"linear".to_owned()));
+    assert!(offered(true, true).contains(&"linear".to_owned()));
+    // GitHub is offered with the 0.2 switch, as before.
+    assert!(!offered(false, false).contains(&"github".to_owned()));
+    assert!(offered(true, false).contains(&"github".to_owned()));
+}
+
+/// R-1, AC-1: with the switch on, the Linear job's allowlist holds read tools only (R-21).
+#[test]
+fn the_linear_job_reads_only() {
+    let config = config(true, true, LINEAR);
+    let registry = gated(&config);
+    let jobs = sync::sync_jobs(&registry, &config.connectors);
+    let job = jobs
+        .iter()
+        .find(|j| j.name == "sync:linear-linear")
+        .unwrap();
+    let linear = registry.get("linear").unwrap();
+    for tool in &job.allowlist {
+        assert_eq!(linear.access(tool), ToolAccess::Read, "{tool}");
+    }
+}
+
+/// R-3: Linear's sign-in pages are discovered at sign-in from a pinned issuer; the preset holds
+/// no endpoints. `write` is a switch, on by default (R-9).
+#[test]
+fn linear_signs_in_by_discovery() {
+    let linear = linear();
+    assert_eq!(
+        linear.auth,
+        Auth::Discovered {
+            issuer: "https://mcp.linear.app".to_owned()
+        }
+    );
+    assert!(!linear.tools_verified);
+    let server = linear.server("linear").unwrap();
+    assert_eq!(
+        server.transport,
+        hyperme_core::registry::Transport::Http("https://mcp.linear.app/mcp".to_owned())
+    );
+    assert_eq!(server.scopes, ["read"]);
+    assert_eq!(server.optional_scopes["write"], ["write"]);
+    assert!(server.off_by_default.is_empty());
+    assert_eq!(
+        server.optional_labels["write"],
+        "Create issues, and close them when you tick them done"
+    );
+}
+
+/// AC-8, R-12: every tool of the recorded tools/list gets its default; every write but
+/// `save_issue` and `save_comment` is off, and so is a tool the list does not name.
+#[test]
+fn linear_tool_defaults_follow_the_recorded_list() {
+    let linear = linear();
+    let read = [
+        "list_issues",
+        "get_issue",
+        "list_teams",
+        "get_team",
+        "get_user",
+        "list_users",
+        "list_projects",
+        "list_issue_labels",
+        "list_issue_statuses",
+    ];
+    let tools = recorded();
+    assert_eq!(tools.len(), 76);
+    let mut defaults = BTreeMap::new();
+    for (tool, read_only) in &tools {
+        let access = linear.access(tool);
+        defaults.insert(*tool, access);
+        let want = if read.contains(tool) {
+            assert!(read_only, "{tool} is a write, it cannot be read");
+            ToolAccess::Read
+        } else if matches!(*tool, "save_issue" | "save_comment") {
+            ToolAccess::Ask
+        } else {
+            ToolAccess::Off
+        };
+        assert_eq!(access, want, "{tool}");
+        if !read_only && !matches!(*tool, "save_issue" | "save_comment") {
+            assert_eq!(access, ToolAccess::Off, "write {tool}");
+        }
+    }
+    assert_eq!(
+        defaults
+            .values()
+            .filter(|a| **a == ToolAccess::Read)
+            .count(),
+        9
+    );
+    assert_eq!(
+        defaults.values().filter(|a| **a == ToolAccess::Ask).count(),
+        2
+    );
+    for tool in ["merge_diff", "some_new_tool", "merge_everything"] {
+        assert_eq!(linear.access(tool), ToolAccess::Off, "{tool}");
+    }
+}
+
+/// AC-8: `merge_*` stays off whatever the user switches; an unlisted read tool is off by
+/// default but the user may switch it on.
+#[test]
+fn merge_tools_stay_off_whatever_the_user_switches() {
+    let switches: BTreeMap<String, ToolLists> = [(
+        "linear".to_owned(),
+        ToolLists {
+            read: vec!["merge_diff".to_owned(), "list_comments".to_owned()],
+            ask: vec!["merge_pull".to_owned()],
+            off: Vec::new(),
+        },
+    )]
+    .into();
+    let registry = Registry::load(None, &[])
+        .unwrap()
+        .with_v0_3(true)
+        .with_user_tools(&switches);
+    let linear = registry.get("linear").unwrap();
+    assert_eq!(linear.access("merge_diff"), ToolAccess::Off);
+    assert_eq!(linear.access("merge_pull"), ToolAccess::Off);
+    assert_eq!(linear.access("list_comments"), ToolAccess::Read);
+}
+
+/// AC-8, R-12: presets without `unlisted` keep today's rule: a tool no list names asks.
+#[test]
+fn github_and_google_still_ask_for_unlisted_tools() {
+    let registry = Registry::load(None, &[]).unwrap();
+    for id in ["github", "google"] {
+        let connector = registry.get(id).unwrap();
+        assert_eq!(
+            connector.default_access("some_new_tool"),
+            ToolAccess::Ask,
+            "{id}"
+        );
+        assert_eq!(connector.access("some_new_tool"), ToolAccess::Ask, "{id}");
+    }
+}
+
+/// R-13, #390: Linear's ticket action is `save_issue`, which only the built-in plan calls; it
+/// asks before it runs and needs the write switch.
+#[test]
+fn linear_tickets_use_save_issue_only_through_the_plan() {
+    let linear = linear();
+    let action = linear.actions.iter().find(|a| a.ticket).unwrap();
+    assert_eq!(action.tool, "save_issue");
+    assert!(action.plan_only);
+    assert_eq!(action.needs.as_deref(), Some("write"));
+    assert_eq!(action.server.as_deref(), Some("linear"));
+    assert!(action.fixed.is_empty(), "no id, ever (R-13)");
+    assert_eq!(linear.access("save_issue"), ToolAccess::Ask);
+}
+
+/// R-14, AC-2: the new action keys default to what GitHub's planner does today; Linear sets its
+/// own. `created.identifier` for Linear is unconfirmed until slice 7's live ticket.
+#[test]
+fn action_keys_default_to_github() {
+    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
+    let github = registry.get("github").unwrap();
+    let action = github.actions.iter().find(|a| a.ticket).unwrap();
+    assert_eq!(action.destination.label, "Repository");
+    assert_eq!(action.destination.args, ["owner", "repo"]);
+    assert_eq!(action.text_arg, "body");
+    assert_eq!(action.created.url, "html_url|url");
+    assert_eq!(action.created.identifier, None);
+
+    let linear = registry.get("linear").unwrap();
+    let action = linear.actions.iter().find(|a| a.ticket).unwrap();
+    assert_eq!(action.destination.label, "Team");
+    assert_eq!(action.destination.args, ["team"]);
+    assert_eq!(action.text_arg, "description");
+    assert_eq!(action.created.url, "url");
+    assert_eq!(action.created.identifier.as_deref(), Some("id"));
+}
+
+/// R-22, R-23, R-24: the pull keys Linear needs, and none of them on GitHub's pull, whose path
+/// stays as in 0.2 (golden files).
+#[test]
+fn pull_keys_default_to_github() {
+    let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
+    let github = &registry.get("github").unwrap().pulls[0];
+    assert!(github.over.is_none() && github.cursor.is_none() && github.done.is_none());
+    assert!(github.check_id.is_none() && github.close_id.is_none() && github.me.is_none());
+    assert_eq!(
+        github.args["query"],
+        json!("is:open is:issue assignee:@me archived:false")
+    );
+
+    let pull = &registry.get("linear").unwrap().pulls[0];
+    assert_eq!(pull.tool, "list_issues");
+    assert_eq!(pull.into, "issues");
+    assert!(pull.mirror && pull.untrusted);
+    assert_eq!(pull.list, "issues");
+    let over = pull.over.as_ref().unwrap();
+    assert_eq!(over.arg, "state");
+    assert_eq!(over.values, ["unstarted", "started"]);
+    let cursor = pull.cursor.as_ref().unwrap();
+    assert_eq!(
+        (
+            cursor.arg.as_str(),
+            cursor.next.as_str(),
+            cursor.more.as_str()
+        ),
+        ("cursor", "cursor", "hasNextPage")
+    );
+    assert_eq!(pull.fields["id"], "uuid");
+    assert_eq!(pull.fields["identifier"], "id");
+    assert_eq!(pull.check_tool.as_deref(), Some("get_issue"));
+    assert_eq!(pull.check_id.as_deref(), Some("id"));
+    assert_eq!(pull.close_tool.as_deref(), Some("save_issue"));
+    assert_eq!(pull.close_id.as_deref(), Some("id"));
+    assert_eq!(pull.close_args["state"], "completed");
+    let done = pull.done.as_ref().unwrap();
+    assert_eq!(done.field, "statusType");
+    assert_eq!(done.done, ["completed"]);
+    assert_eq!(done.dropped, ["canceled"]);
+    let me = pull.me.as_ref().unwrap();
+    assert_eq!(me.tool, "get_user");
+    assert_eq!(me.args["query"], json!("me"));
+    assert_eq!(me.path, "id");
+}
+
+/// Typed pull arguments: numbers, booleans and lists reach the tool as such.
+#[test]
+fn pull_arguments_keep_their_types() {
+    let pull = &linear().pulls[0];
+    assert_eq!(pull.args["limit"], json!(100));
+    assert_eq!(pull.args["includeArchived"], json!(false));
+    assert_eq!(pull.args["assignee"], json!("me"));
+    assert!(
+        pull.args["fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("uuid"))
+    );
+    assert!(
+        pull.check_args["fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("statusType"))
+    );
+}

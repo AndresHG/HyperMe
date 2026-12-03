@@ -295,3 +295,42 @@ async fn mirrors_and_the_close_offer_are_as_in_0_2() {
         );
     }
 }
+
+const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+                      features = [\"write\"]\n";
+
+fn sync_jobs(config: &Config) -> Value {
+    let jobs: Vec<Value> = sync::sync_jobs(&registry(config), &config.connectors)
+        .iter()
+        .map(|job| {
+            json!({
+                "name": job.name,
+                "kind": format!("{:?}", job.kind),
+                "schedule": format!("{:?}", job.schedule),
+                "allowlist": job.allowlist,
+            })
+        })
+        .collect();
+    Value::Array(jobs)
+}
+
+/// AC-1 (spec 382): with a Linear account already in the config and the 0.3 switch off,
+/// everything GitHub does is byte for byte the same golden files: no Linear tracker, job,
+/// close offer or schema change.
+#[tokio::test]
+async fn a_linear_account_changes_nothing_with_the_switch_off() {
+    let config = config(false, &format!("{WORK}{LINEAR}"));
+    golden("ticket-tool.json", &ticket_tool(&config));
+    golden("ticket-plans.json", &plans(&config));
+    golden("sync-jobs.json", &sync_jobs(&config));
+    golden("mirrors.json", &mirrors_and_calls(&config).await);
+}
+
+/// AC-2 (spec 382): with the 0.3 switch on and a Linear account beside GitHub's, GitHub's
+/// plans, mirrors and close offers stay the same; the routing between trackers is slice 5.
+#[tokio::test]
+async fn github_tickets_and_mirrors_hold_with_linear_beside_them() {
+    let config = config(true, &format!("{WORK}{LINEAR}"));
+    golden("ticket-plans.json", &plans(&config));
+    golden("mirrors.json", &mirrors_and_calls(&config).await);
+}

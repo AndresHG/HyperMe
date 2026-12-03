@@ -34,12 +34,14 @@ pub fn v0_3_or_off(config: Option<&Config>) -> bool {
     config.is_some_and(v0_3)
 }
 
-/// The registry the pulls run from: mail pulls (and so the mail cache, its count and Reply
-/// tasks) only with 0.3 on (owner, 1 December 2026). Servers, tools and every other pull stay.
+/// The registry tickets, jobs, close offers and pulls run from, with the 0.3 switch asked:
+/// mail pulls (and so the mail cache, its count and Reply tasks) only with 0.3 on (owner,
+/// 1 December 2026), and 0.3 presets such as Linear shown only with 0.3 on, so an account of
+/// theirs left in the config is inert (spec 382 R-1). Everything else stays.
 pub fn gate_pulls(registry: Registry, config: &Config) -> Registry {
     if v0_3(config) {
-        registry
+        registry.with_v0_3(true)
     } else {
-        registry.without_pulls_into("mail")
+        registry.with_v0_3(false).without_pulls_into("mail")
     }
 }
