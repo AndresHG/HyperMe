@@ -794,6 +794,16 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
     let mut released: Option<Instant> = None;
     while let Some(status) = statuses.recv().await {
         follow_for_home(&app, &status);
+        // Spec 391, R-52: the native bubble follows the dictation, after the status, never before.
+        if let Some(activity) = crate::native_bubble::activity_for(&status)
+            && crate::native_bubble::mac::active()
+        {
+            let _ = app.run_on_main_thread(move || {
+                crate::native_bubble::mac::with_native(|b| {
+                    hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+                });
+            });
+        }
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
             // Key-down to recording for `scripts/measure-pill.sh` and spec 391's gate: the

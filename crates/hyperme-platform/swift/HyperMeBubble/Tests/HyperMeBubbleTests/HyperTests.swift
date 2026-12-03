@@ -84,4 +84,18 @@ final class HyperTests: XCTestCase {
         XCTAssertFalse(hyper.levelTimerRunning)
         XCTAssertEqual(animations(hyper), [])
     }
+
+    /// Hover waves once: a finite animation, and none while dictating.
+    func testHoverWavesOnce() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.wave()
+        let waves = hyper.allSublayers().compactMap { $0.animation(forKey: "wave") }
+        XCTAssertEqual(waves.count, 1)
+        XCTAssertEqual(waves.first?.repeatCount, 0)
+        hyper.setMode(.listening, animated: false)
+        hyper.allSublayers().forEach { $0.removeAllAnimations() }
+        hyper.wave()
+        XCTAssertEqual(animations(hyper), [])
+    }
 }

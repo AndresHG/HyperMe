@@ -4,11 +4,24 @@
 //!
 //! Until later slices: a click keeps the 0.1 branch, Settings → General (the sheet is slice 3);
 //! a drag leaves the bubble where it was let go (snapping is slice 6); hover and the menu come
-//! with slice 1b; no dictation status reaches the bubble (its activity is slice 6b), so nothing
-//! is ever sent to it between the hotkey's key-down and recording start (R-52).
+//! with slice 1b. Dictation statuses reach the bubble as its activity (`activity_for`, wired for
+//! Hyper's spike), and "listening" only from the Recording status, so nothing is ever sent to it
+//! between the hotkey's key-down and recording start (R-52).
 
+use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
-use hyperme_platform::native_bubble::{Bubble, Event};
+use hyperme_platform::native_bubble::{Activity, Bubble, Event};
+
+/// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
+/// recorder has already started) or hands-free; `None` leaves the bubble as it is.
+pub fn activity_for(status: &Status) -> Option<Activity> {
+    match status {
+        Status::Recording | Status::Locked => Some(Activity::Listening),
+        Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
+        Status::Idle => Some(Activity::Idle),
+        _ => None,
+    }
+}
 
 /// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
 /// off it is never created and the pill's page draws the 0.1 bead.
@@ -228,8 +241,8 @@ pub mod mac {
         });
     }
 
-    /// Runs `f` with the bubble, on the main thread only (the gate's focus checks).
-    #[cfg(feature = "gate391")]
+    /// Runs `f` with the bubble, on the main thread only (the dictation's activity, the gate's
+    /// focus checks).
     pub fn with_native(f: impl FnOnce(&NativeBubble)) {
         NATIVE.with(|cell| {
             if let Some(bubble) = cell.get() {
@@ -313,9 +326,24 @@ mod tests {
     use std::cell::RefCell;
 
     use hyperme_core::geometry::Edge;
-    use hyperme_platform::native_bubble::Activity;
 
     use super::*;
+
+    /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
+    /// started), "working" while the words are processed and "idle" once the dictation is over;
+    /// other statuses change nothing.
+    #[test]
+    fn dictation_statuses_map_to_the_bubble_activity() {
+        use hyperme_core::dictation::Status;
+        assert_eq!(activity_for(&Status::Recording), Some(Activity::Listening));
+        assert_eq!(activity_for(&Status::Locked), Some(Activity::Listening));
+        assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Idle), Some(Activity::Idle));
+        assert_eq!(activity_for(&Status::Cancelled), None);
+        assert_eq!(activity_for(&Status::StillWorking), None);
+    }
 
     /// A fake bubble that records every command.
     #[derive(Default)]

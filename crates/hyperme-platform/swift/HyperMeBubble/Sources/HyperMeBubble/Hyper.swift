@@ -302,6 +302,16 @@ final class HyperLayer: CALayer {
         [pose, eyes, dotGroup, trails, hands].forEach { $0.removeAllAnimations() }
     }
 
+    /// Hover: the left hand waves twice (a one-shot animation; nothing stays attached).
+    func wave() {
+        guard mode != .listening, let hand = handLayers.first else { return }
+        let lift = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        lift.values = [0, -12, -9, -12, -9, 0]
+        lift.duration = 1.1
+        lift.calculationMode = .cubic
+        hand.add(lift, forKey: "wave")
+    }
+
     // MARK: Voice level
 
     /// The voice level, 0 to 1 (Rust sends it at most 30 times a second while recording). Each call
@@ -367,23 +377,38 @@ final class HyperLayer: CALayer {
 /// The panel's side: the 60 pt cell, or Hyper's 120 pt during the spike.
 let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
 
-/// The spike's timeline (developer use, `HYPERME_HYPER_SPIKE=<log file>`): from the bubble's
-/// creation, 90 s each of today's placeholder, Hyper still, Hyper alive and Hyper listening with a
-/// level 30 times a second, so one test copy measures all four (`scripts/hyper-spike.sh`). Each
-/// phase's start goes to the log as "<phase> <seconds since boot>".
+/// The spike's timeline (developer use, `HYPERME_HYPER_SPIKE=<log file>`). Each phase's start
+/// goes to the log as "<phase> <seconds since boot>".
+///
+/// - Default plan: from the bubble's creation, 90 s each of today's placeholder, Hyper still,
+///   Hyper alive and Hyper listening with a level 30 times a second (`scripts/hyper-spike.sh`).
+/// - `HYPERME_HYPER_SPIKE_PLAN=gate`, the owner's gate (`scripts/gate-391.sh --hyper`): Hyper
+///   from the start, still until 160 s (the hotkey taps run in the first minute), alive until
+///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
+///
+/// In both, the dictation's activity from Rust wins over the phase: listening shows Hyper's
+/// pill, and the time of its first committed frame goes to `HYPERME_PERF_LOG` as
+/// "hyper listening", on the clock of `perf_marks.rs`; idle or working returns to the phase.
 @MainActor
 final class HyperSpike {
     static let phaseSeconds = 90.0
     nonisolated static var logPath: String? {
         ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE"].flatMap { $0.isEmpty ? nil : $0 }
     }
+    nonisolated static var gatePlan: Bool {
+        ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE_PLAN"] == "gate"
+    }
 
     private let host: NSView
     private let hyper = HyperLayer(size: 120)
     private let log: FileHandle?
+    private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
+    /// The phase's mode, which the dictation's activity returns to.
+    private var base = HyperMode.still
+    private var dictating = false
     /// Keeps App Nap from deferring the phase timers: in the first run the "still" phase started
     /// 70 s late (3 December 2026), so its window measured the placeholder instead.
-    private let activity = ProcessInfo.processInfo.beginActivity(
+    private let activityToken = ProcessInfo.processInfo.beginActivity(
         options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
 
     init(host: NSView, log path: String) {
@@ -391,34 +416,71 @@ final class HyperSpike {
         FileManager.default.createFile(atPath: path, contents: nil)
         log = FileHandle(forWritingAtPath: path)
         hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
-        hyper.isHidden = true
         host.layer?.addSublayer(hyper)
-        mark("dot")
-        let phases: [(String, () -> Void)] = [
-            ("still", { [hyper] in hyper.isHidden = false; hyper.setMode(.still, animated: false) }),
-            ("alive", { [hyper] in hyper.setMode(.alive) }),
-            ("listening", { [hyper] in hyper.setMode(.listening); hyper.startFakeLevel() }),
-            ("end", { [hyper] in hyper.setMode(.still) }),
-        ]
-        for (i, (name, run)) in phases.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.phaseSeconds * Double(i + 1)) {
-                [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.hideDot(true)
-                    run()
-                    self.mark(name)
-                }
+        let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
+        if Self.gatePlan {
+            plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]
+            hideDot()
+            mark("still")
+        } else {
+            hyper.isHidden = true
+            plan = [
+                (90, "still", .still, false), (180, "alive", .alive, false),
+                (270, "listening", .listening, true), (360, "end", .still, false),
+            ]
+            mark("dot")
+        }
+        for step in plan {
+            DispatchQueue.main.asyncAfter(deadline: .now() + step.at) { [weak self] in
+                MainActor.assumeIsolated { self?.enter(step.name, step.mode, fakeLevel: step.fakeLevel) }
             }
         }
     }
 
-    private func hideDot(_ hidden: Bool) {
-        host.layer?.sublayers?.first { $0 !== hyper }?.isHidden = hidden
+    private func enter(_ name: String, _ mode: HyperMode?, fakeLevel: Bool) {
+        hideDot()
+        hyper.isHidden = false
+        if let mode { base = mode }
+        if !dictating {
+            hyper.setMode(base, animated: true)
+            if fakeLevel { hyper.startFakeLevel() }
+        }
+        mark(name)
+    }
+
+    func activity(_ activity: BubbleActivity) {
+        guard !hyper.isHidden else { return }
+        switch activity {
+        case .listening:
+            guard !dictating else { return }
+            dictating = true
+            hyper.setMode(.listening)
+            hyper.setLevel(0.5)
+            // The frame is handed to the render server here.
+            CATransaction.flush()
+            perfMark("hyper listening")
+        case .idle, .working:
+            guard dictating else { return }
+            dictating = false
+            hyper.setMode(base)
+        }
+    }
+
+    func hovered() { hyper.wave() }
+
+    private func hideDot() {
+        host.layer?.sublayers?.first { $0 !== hyper }?.isHidden = true
     }
 
     private func mark(_ phase: String) {
         let line = "\(phase) \(ProcessInfo.processInfo.systemUptime)\n"
         log?.write(Data(line.utf8))
+    }
+
+    private func perfMark(_ name: String) {
+        guard let perfLog, let file = FileHandle(forWritingAtPath: perfLog) else { return }
+        file.seekToEndOfFile()
+        file.write(Data("\(name)\t\(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".utf8))
+        try? file.close()
     }
 }

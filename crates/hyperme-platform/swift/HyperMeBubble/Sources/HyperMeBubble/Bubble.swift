@@ -156,6 +156,7 @@ public final class BubbleController {
             state.sheetOpen = open
         case .activity(let activity):
             state.activity = activity
+            spike?.activity(activity)
         }
         view.draw(state)
     }
@@ -174,7 +175,10 @@ public final class BubbleController {
 
     // MARK: Pointer (screen points)
 
-    func pointerEntered() { emit(BubbleEvent(kind: .entered)) }
+    func pointerEntered() {
+        spike?.hovered()
+        emit(BubbleEvent(kind: .entered))
+    }
     func pointerLeft() { emit(BubbleEvent(kind: .left)) }
 
     func rightPress(at point: NSPoint) {

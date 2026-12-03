@@ -17,7 +17,14 @@
 # Focus and drag steps come from the gate's own log (app/src-tauri/src/gate391.rs).
 #
 #   cargo build --release -p hyperme-app --features custom-protocol,gate391
-#   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures] [path/to/hyperme]
+#   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures|hyper] [path/to/hyperme]
+#
+# `--only hyper` is the owner's gate for Hyper in the native bubble (Hyper.swift, the gate plan of
+# `HyperSpike`): one copy, the bubble in the middle of the main screen, about 6 minutes measured
+# with nothing to do (20 taps, then 100 s of Hyper still, 80 s alive, 80 s listening with a
+# made-up voice level), then the owner's gestures with the live count, stopping once all are done
+# (6 minutes at most). It reports idle memory and CPU per mode, key-down to recording, to Hyper's
+# first listening frame and to the pill's first frame, and the focus and drag tables.
 #
 # `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
 # windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
@@ -134,21 +141,56 @@ gestures() {
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
   echo "gestures: pid $app_pid. The dark dot is in the middle of the screen." >&2
+  live_count 360
+  kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
+  echo "All done, thank you. The test dot is gone." >&2
+}
+
+# The live count on this terminal until every count is reached or `since` passes $1.
+live_count() {
   echo "Live count: hovers  clicks  drags  slow drag (seconds)" >&2
-  while [ "$(since)" -lt 360 ]; do
+  while [ "$(since)" -lt "$1" ]; do
     line=$(count)
     printf '\r%s   ' "$line" >&2
     case "$line" in *done*) break ;; esac
     sleep 1
   done
   echo >&2
-  kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+}
+
+# Hyper in the native bubble: measured modes, then the owner's gestures (see the header).
+hyper() {
+  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
+  webkit > "$work/before"
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=20 \
+    HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
+    HYPERME_HYPER_SPIKE="$work/hyper.phases" HYPERME_HYPER_SPIKE_PLAN=gate "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  echo "hyper: pid $app_pid. Hyper is in the middle of the screen; nothing to do for 6 minutes." >&2
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "hyper: the copy stopped at launch." >&2; app_pid=""; exit 1; }
+  : > "$work/native.idle"
+  app_cpu() { ps -o time= -p "$app_pid" | awk '{ n=split($1,a,":"); s=0; for(i=1;i<=n;i++) s=s*60+a[i]; printf "%.2f", s }'; }
+  printf 'still 60 160\nalive 180 260\nlistening 280 360\n' > "$work/windows"
+  while read -r mode from to; do
+    until_s "$from"; c0=$(cpu); a0=$(app_cpu)
+    until_s "$to"; c1=$(cpu); a1=$(app_cpu)
+    secs=$((to - from))
+    echo "$mode $(memory) $(echo "scale=3; ($c1 - $c0) * 100 / $secs" | bc) $(echo "scale=1; $(kib "$app_pid") / 1024" | bc) $(echo "scale=3; ($a1 - $a0) * 100 / $secs" | bc) $secs" >> "$work/native.idle"
+    echo "hyper: $mode measured" >&2
+  done < "$work/windows"
+  echo "hyper: your turn. Follow the checklist; the copy stops by itself when every count is done." >&2
+  live_count 720
+  kill "$app_pid" 2>/dev/null || { echo "hyper: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
-  echo "All done, thank you. The test dot is gone." >&2
+  echo "All done, thank you. The test copy is gone." >&2
 }
 
 case "$only" in
   gestures) gestures ;;
+  hyper) hyper ;;
   native) run native true ;;
   bead) run bead false ;;
   *) run bead false; run native true ;;
@@ -201,6 +243,36 @@ print(f"| Between moves, median / 95th | {q(gaps, .5):.2f} / {q(gaps, .95):.2f} 
 print(f"| Steps / drags / longest drag | {len(drags)} / {len(runs)} / {max(runs, default=0):.1f} s |")
 PY
 )
+
+if [ "$only" = hyper ]; then
+  hyper_rows=$(awk '{ printf "| Hyper %s | %s MB | %s MB | %s%% | %s%% | %s s |\n", $1, $2, $4, $3, $5, $6 }' "$work/native.idle")
+  report="# Hyper in the native bubble: the owner's gate (spec 391), $(date +%Y-%m-%d)
+
+- Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
+- Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
+- Tool: \`scripts/gate-391.sh --only hyper\`
+- Phases logged: $(tr '\n' ' ' < "$work/hyper.phases" 2>/dev/null)
+
+| Idle (app and its new WebKit helpers) | Footprint | Footprint, app | CPU (share of one core) | CPU, app | Window |
+| --- | --- | --- | --- | --- | --- |
+$hyper_rows
+
+| Hotkey tap to | Median | 90th | Slowest | Timed |
+| --- | --- | --- | --- | --- |
+| Recording | $(presses native recording) |
+| Hyper's first listening frame | $(presses native 'hyper listening') |
+| Pill's first frame | $(presses native 'drawn recording') |
+
+$analysis
+
+Budgets: idle within 2 MB of the bead (74.3 MB, gate of 3 December 2026) and 0.0% CPU (R-34,
+R-35); key-down to recording under 50 ms and the first listening frame no slower than 0.1's pill
+(111.9 ms median, same gate) (R-50, R-52); never active or key (R-2).
+"
+  printf '%s' "$report"
+  [ -n "$out" ] && printf '%s' "$report" > "$out"
+  exit 0
+fi
 
 if [ "$only" = gestures ]; then
   printf '%s\n' "$analysis"
