@@ -821,6 +821,8 @@ async fn finish_sign_in(
         Ok(())
     })
     .map_err(fail)?;
+    // A new sign-in brings a new token: no client keeps the old one (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
     // A new sign-in clears "Sign in again" (R-10).
     let data = account_data(&app).map_err(fail)?;
     hyperme_core::health::AccountStatusStore::clear(&*data, &account).map_err(fail)?;
@@ -870,12 +872,9 @@ async fn finish_sign_in(
 /// Whether the sign-in check runs `server`'s pull (true) or a plain tool list (false), from the
 /// registry this version reads.
 fn checked_by_pull(registry: &Registry, connector: &str, server: &str) -> bool {
-    // A pull that waits for its slice (Linear's mirrors, spec 382 slice 6) runs nothing yet.
-    registry.get(connector).is_some_and(|c| {
-        c.pulls
-            .iter()
-            .any(|p| p.server == server && !p.waits_for_later_slice())
-    })
+    registry
+        .get(connector)
+        .is_some_and(|c| c.pulls.iter().any(|p| p.server == server))
 }
 
 /// What "Sign in with GitHub" shows while the user approves in the browser (#339, AC-3).
@@ -1097,6 +1096,8 @@ pub fn connectors_cancel_sign_in() {
 #[specta::specta]
 pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default().to_owned();
+    // No client keeps a disconnected account's token (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
     let preset = connector_of(&app, &connector)?;
     let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
     let data = account_data(&app)?;
@@ -1771,14 +1772,14 @@ mod tests {
         assert_eq!(github_pages[0], github_pages[1]);
     }
 
-    /// Spec 382 slices 4 and 6: the sign-in check runs no Linear pull while its mirrors wait for
-    /// their slice; a plain tool list instead.
+    /// Spec 382 slices 4 and 6: with the 0.3 switch on, the Linear sign-in check runs its
+    /// mirror pull, as Google's does.
     #[test]
-    fn the_linear_sign_in_check_runs_no_pull_yet() {
+    fn the_linear_sign_in_check_runs_its_pull() {
         let config = linear_config(true);
         let registry =
             hyperme_core::preview::gate_pulls(settings_registry(None, &config).unwrap(), &config);
-        assert!(!checked_by_pull(&registry, "linear", "linear"));
+        assert!(checked_by_pull(&registry, "linear", "linear"));
     }
 
     /// Spec 382 design, "Failure modes": the sheet names the step that failed in plain words,

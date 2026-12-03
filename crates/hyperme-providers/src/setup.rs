@@ -251,9 +251,13 @@ pub fn account_auth(
             Some(Arc::new(refresh_client(endpoints))),
         )),
         Auth::Bearer => Ok(AccountAuth::stored(store, account, None)),
-        // Refreshed by the client kept at sign-in, without a discovery (spec 382 R-7, R-8).
+        // Spec 382: the client registered at sign-in, with the endpoints it checked, kept in
+        // the Keychain beside the refresh token; no discovery after a restart.
         Auth::Discovered { issuer } => Ok(AccountAuth::new(
-            Arc::new(discovery::client_for(&*store, account, issuer)?),
+            Arc::new(
+                crate::oauth::discovery::client_for(&*store, account, issuer)
+                    .map_err(SetupError::Auth)?,
+            ),
             store,
             account,
         )),

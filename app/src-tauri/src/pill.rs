@@ -447,6 +447,24 @@ pub struct CommandView {
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
     pub second: Option<String>,
+    /// The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+    /// rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+    pub attention: Option<u32>,
+    /// Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+    /// issue's link, which only the app holds.
+    pub similar: Vec<SimilarRow>,
+    /// A quiet line: "Could not check for similar issues" (R-29).
+    pub note: Option<String>,
+}
+
+/// One similar open issue on a ticket's card (spec 382 R-28).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SimilarRow {
+    pub identifier: String,
+    pub title: String,
+    /// It has a link a click opens.
+    pub link: bool,
 }
 
 /// A voice command's step, held for the one card that shows it (spec 27, slice 6; review of
@@ -738,6 +756,14 @@ impl Card {
                     + CARD_TITLE
                     + view.lines.len() as f64 * CARD_LINE
                     + view.options.len() as f64 * CARD_ROW
+                    // Spec 382 R-28: "Similar open issues" and a line per issue, or the quiet
+                    // line (R-29).
+                    + if view.similar.is_empty() {
+                        0.0
+                    } else {
+                        (view.similar.len() + 1) as f64 * CARD_LINE
+                    }
+                    + if view.note.is_some() { CARD_LINE } else { 0.0 }
                     + CARD_KEYS,
             ),
         }
@@ -1547,6 +1573,9 @@ mod level_tests {
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
                 main: Some("Undo".into()),
                 second: second.map(str::to_owned),
+                attention: None,
+                similar: Vec::new(),
+                note: None,
             })
         };
         let done = card(CommandStep::Done, &[], None);

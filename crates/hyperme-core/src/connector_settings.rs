@@ -36,25 +36,27 @@ pub struct AccountEntry {
     /// Other repositories a ticket may go to, picked by saying their name ("in mobile app").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<String>,
-    /// A tracker whose destinations Settings lists (Linear's teams, spec 382 R-15): the id of
-    /// the one tickets go to when none is said. Always one of `destinations`.
+    /// A tracker account whose destinations are not repositories (Linear: a team): the id of
+    /// the destination a ticket goes to when none is said (spec 382 R-15, D-3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_destination: Option<String>,
-    /// The destinations a ticket may go to, picked in Settings, each with its name and the name
-    /// the user says when it differs.
+    /// The destinations a ticket may go to, each with the name the tracker gives it and the
+    /// name the user says, when that differs ("the mobile team").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destinations: Vec<DestinationEntry>,
 }
 
-/// One team (or other destination) a ticket may go to: `id` is the value the action's
-/// destination argument takes (`MOB`), `name` the tracker's (`Mobile`), `said` the user's own
-/// name for it when it differs ("website").
+/// A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+/// destinations"): Linear's team, by the key Linear accepts as `team`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct DestinationEntry {
+    /// What the tool takes, such as the team key `MOB`.
     pub id: String,
+    /// The tracker's name for it, such as `Mobile` (from `list_teams` at setup).
     pub name: String,
+    /// The user's spoken name, when it differs ("website").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
 }

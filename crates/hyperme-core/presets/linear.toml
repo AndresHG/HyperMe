@@ -37,16 +37,29 @@ tool = "save_issue"
 server = "linear"
 ticket = true
 plan_only = true
-needs = "write"
+needs = "linear.write"
 title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name", cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" } } }
 text_arg = "description"
+# Linear turns "@name" in the text into a mention that notifies that person: the card says so
+# before ↵ (R-34).
+mentions = "@"
 # UNCONFIRMED until slice 7: list_issues and get_issue carry the identifier (MOB-42) in `id`,
 # but the save_issue answer was not checked live. (Not `key`: a preset key named so is refused
 # as a likely secret.)
 created = { url = "url", identifier = "id" }
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
+
+# Open issues like the new one, listed under the title when the card opens (L-4, R-27): the
+# title as plain text, only in the chosen team, never holding the card. With the 0.3 switch only.
+[actions.similar]
+tool = "list_issues"
+args = { query = "{title}", team = "{destination}", limit = 10, fields = ["id", "title", "url", "statusType"] }
+list = "issues"
+fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
+open = ["triage", "backlog", "unstarted", "started"]
+hosts = ["linear.app"]
 
 # The account's own issues in a "to do" or "in progress" state (L-3), mirrored as tasks keyed by
 # Linear's uuid, which survives a move to another team (R-22). list_issues answers
@@ -64,7 +77,7 @@ mirror = true
 check_tool = "get_issue"
 check_id = "id"
 check_args = { fields = ["uuid", "statusType", "assigneeId"] }
-done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }
 close_tool = "save_issue"
 close_id = "id"
 close_args = { state = "completed" }
