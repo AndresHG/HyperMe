@@ -288,6 +288,11 @@ pub struct Action {
     /// slice 7).
     #[serde(default)]
     pub ticket: bool,
+    /// Only a built-in plan calls this tool: `ToolRegistry::with_connector` never offers it to
+    /// the router with the server's own schema, whatever its switch says (#390; specs 232
+    /// and 382).
+    #[serde(default)]
+    pub plan_only: bool,
     /// The server the tool is on, when the connector has more than one.
     pub server: Option<String>,
     /// Arguments always sent, whatever the user said, such as `method = "create"`.

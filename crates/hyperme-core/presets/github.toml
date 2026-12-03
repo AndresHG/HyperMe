@@ -39,11 +39,13 @@ off_by_default = ["private"]
 
 # "Hyper, create a ticket for this in GitHub" (spec 27 slice 7): the built-in create_ticket
 # command calls issue_write with method "create", the repository from Settings (or said aloud)
-# as owner and repo, and nobody assigned (D-4). The card shows these before ↵.
+# as owner and repo, and nobody assigned (D-4). The card shows these before ↵. `plan_only`:
+# the router never gets issue_write itself, with fields the app sets (#390).
 [[actions]]
 tool = "issue_write"
 server = "issues"
 ticket = true
+plan_only = true
 title = "New issue"
 enter = "Create issue"
 fixed = { method = "create" }

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::registry::{Connector, ToolAccess, glob};
+use crate::registry::{Action, Connector, ToolAccess, glob};
 
 /// What the card does with a tool (R-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,10 +271,15 @@ impl ToolRegistry {
     }
 
     /// Adds `connector`'s tools as its server listed them. Read tools stay read and "ask
-    /// before" tools are outside (R-14); tools switched off or forbidden, and tools whose schema
-    /// does not compile, are left out.
+    /// before" tools are outside (R-14); tools switched off or forbidden, tools a `plan_only`
+    /// action names (only a built-in plan calls them, #390), and tools whose schema does not
+    /// compile, are left out.
     pub fn with_connector(mut self, connector: &Connector, listed: &[ListedTool]) -> ToolRegistry {
         for item in listed {
+            let plan_only = |a: &Action| a.plan_only && a.tool == item.name;
+            if connector.actions.iter().any(plan_only) {
+                continue;
+            }
             let class = match connector.access(&item.name) {
                 ToolAccess::Read => ToolClass::Read,
                 ToolAccess::Ask => ToolClass::Outside,
