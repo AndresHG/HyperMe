@@ -273,7 +273,9 @@ impl ToolRegistry {
     /// Adds `connector`'s tools as its server listed them. Read tools stay read and "ask
     /// before" tools are outside (R-14); tools switched off or forbidden, tools a `plan_only`
     /// action names (only a built-in plan calls them, #390), and tools whose schema does not
-    /// compile, are left out.
+    /// compile, are left out. A `plan_only` action is matched by tool name alone, ignoring its
+    /// `server`, so a tool of that name on another server of the connector is left out too: the
+    /// match can only leave out too much, never too little.
     pub fn with_connector(mut self, connector: &Connector, listed: &[ListedTool]) -> ToolRegistry {
         for item in listed {
             let plan_only = |a: &Action| a.plan_only && a.tool == item.name;

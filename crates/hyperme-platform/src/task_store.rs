@@ -165,6 +165,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (account, event_id, role, position),
         FOREIGN KEY (account, event_id) REFERENCES events (account, id) ON DELETE CASCADE
     ) WITHOUT ROWID;",
+    // 11: the untrusted mark on a mirror (#389): its title reaches a model only as data. GitHub
+    // mirrors already stored (source `issues`, the GitHub preset's server) are marked now, so
+    // they are wrapped before their next pull marks them.
+    "ALTER TABLE task ADD COLUMN source_untrusted INTEGER NOT NULL DEFAULT 0;
+    UPDATE task SET source_untrusted = 1 WHERE source = 'issues';",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -189,7 +194,7 @@ fn split_old_senders(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
      source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
-     check_date";
+     check_date, source_untrusted";
 
 /// The ids a snapshot needs: open tasks that belong to the day (?1), tasks finished since day
 /// start (?2), and the blockers of those.
@@ -290,22 +295,30 @@ fn status_text(status: Status) -> &'static str {
     }
 }
 
-/// The source columns: name, account, reference, link.
-type SourceColumns<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+/// The source columns: name, account, reference, link, untrusted mark.
+type SourceColumns<'a> = (
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    bool,
+);
 
 fn source_columns(source: &Source) -> SourceColumns<'_> {
     match source {
-        Source::HyperMe => ("hyperme", None, None, None),
+        Source::HyperMe => ("hyperme", None, None, None, false),
         Source::Mirror {
             name,
             account,
             reference,
             url,
+            untrusted,
         } => (
             name,
             account.as_deref(),
             Some(reference.as_str()),
             url.as_deref(),
+            *untrusted,
         ),
     }
 }
@@ -323,6 +336,7 @@ struct RawTask {
     source_account: Option<String>,
     source_ref: Option<String>,
     source_url: Option<String>,
+    source_untrusted: bool,
     created_at: i64,
     arrived_day: String,
     rolled: u32,
@@ -349,6 +363,7 @@ impl RawTask {
             rolled: row.get(13)?,
             finished_at: row.get(14)?,
             check_date: row.get(15)?,
+            source_untrusted: row.get(16)?,
         })
     }
 
@@ -374,6 +389,7 @@ impl RawTask {
                 account: self.source_account,
                 reference: self.source_ref.unwrap_or_default(),
                 url: self.source_url,
+                untrusted: self.source_untrusted,
             }
         };
         Ok(Task {
@@ -406,11 +422,12 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     for &blocker in &task.blocked_by {
         exists(tx, blocker)?;
     }
-    let (source, account, reference, url) = source_columns(&task.source);
+    let (source, account, reference, url, untrusted) = source_columns(&task.source);
     sql(tx.execute(
         "INSERT INTO task (title, notes, day, due_date, due_time, source, source_account,
-                           source_ref, source_url, created_at, arrived_day, check_date)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                           source_ref, source_url, created_at, arrived_day, check_date,
+                           source_untrusted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             task.title,
             task.notes,
@@ -424,6 +441,7 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
             task.created_at,
             date_text(task.arrived_day),
             task.check_date,
+            untrusted,
         ],
     ))?;
     let id = tx.last_insert_rowid();
@@ -837,8 +855,8 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         let id = match source_columns(&task.source) {
-            (_, _, None, _) => insert(&tx, task)?,
-            (source, account, Some(reference), url) => {
+            (_, _, None, _, _) => insert(&tx, task)?,
+            (source, account, Some(reference), url, untrusted) => {
                 let found: Option<TaskId> = sql(tx
                     .query_row(
                         "SELECT id FROM task
@@ -850,8 +868,10 @@ impl SqliteTaskStore {
                 match found {
                     Some(id) => {
                         sql(tx.execute(
+                            // The untrusted mark is set, never cleared (#389).
                             "UPDATE task SET title = ?2, notes = ?3, due_date = ?4,
-                                             due_time = ?5, source_url = ?6
+                                             due_time = ?5, source_url = ?6,
+                                             source_untrusted = source_untrusted OR ?7
                              WHERE id = ?1",
                             params![
                                 id,
@@ -860,6 +880,7 @@ impl SqliteTaskStore {
                                 task.due.map(|d| date_text(d.date)),
                                 task.due.and_then(|d| d.time).map(time_text),
                                 url,
+                                untrusted,
                             ],
                         ))?;
                         id

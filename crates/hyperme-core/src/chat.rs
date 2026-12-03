@@ -22,7 +22,7 @@ use crate::commands::day::DayRows;
 use crate::commands::keywords::{KeywordTable, Stage1};
 use crate::commands::stages::Context;
 use crate::commands::tools::{Tool, ToolRegistry};
-use crate::tasks::{Status, Task};
+use crate::tasks::{Source, Status, Task};
 use crate::traits::{Error, ErrorKind};
 
 /// The read tool for the day's titles and times (R-15).
@@ -351,6 +351,27 @@ fn clock(t: time::Time) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
+/// A task's title as `day_context` gives it to a model: a mirror marked untrusted goes wrapped
+/// as data, named after its account's connector (`github` for `github:work`), whatever the
+/// switches say (#389).
+fn title(task: &Task) -> String {
+    match &task.source {
+        Source::Mirror {
+            untrusted: true,
+            name,
+            account,
+            ..
+        } => {
+            let source = account
+                .as_deref()
+                .and_then(|a| a.split_once(':'))
+                .map_or(name.as_str(), |(connector, _)| connector);
+            crate::sync::untrusted_text(source, &task.title)
+        }
+        _ => task.title.clone(),
+    }
+}
+
 /// What `day_context` returns (R-15): for each day of `range`, its meetings (title, start, end)
 /// and the tasks planned or due that day (title, state, due time). Never notes, accounts, links,
 /// attendees or mail.
@@ -378,7 +399,7 @@ pub fn day_context(
                         Status::Done => "done",
                         Status::Dropped => "dropped",
                     };
-                    let mut task = json!({"title": t.title, "state": state});
+                    let mut task = json!({"title": title(t), "state": state});
                     if let Some(time) = t.due.filter(|d| d.date == date).and_then(|d| d.time) {
                         task["due"] = json!(clock(time));
                     }

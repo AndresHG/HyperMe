@@ -229,12 +229,16 @@ async fn open_issues_become_tasks_once() {
         account,
         reference,
         url,
+        untrusted,
         ..
     } = &crash.source
     else {
         panic!("{:?}", crash.source);
     };
     assert_eq!(account.as_deref(), Some("github:work"));
+    // #389: the GitHub preset marks its mirrors, so Chat wraps their titles as data.
+    assert!(pull().untrusted);
+    assert!(*untrusted);
     assert_eq!(reference, "9350");
     assert_eq!(
         url.as_deref(),
@@ -541,6 +545,7 @@ async fn ticking_a_github_task_done_offers_to_close_it() {
         account: Some("google:work".to_owned()),
         reference: "t1".to_owned(),
         url: None,
+        untrusted: false,
     };
     assert!(sync::close_offer(&mail, &registry(), &connectors()).is_none());
 }

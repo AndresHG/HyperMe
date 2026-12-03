@@ -114,8 +114,9 @@ Hi, could you confirm the payment date for invoice 1042? We close the month on F
 </untrusted_mail_k3f9>
 ```
 
-(Invented example.) Today `sync::untrusted` defuses only the exact lowercase closing tag, so
-`</UNTRUSTED_MAIL>` or `</untrusted_mail >` would close it. Slice 2 makes the tag carry a random
+(Invented example.) `sync::untrusted` used to defuse only the exact lowercase closing tag, so
+`</UNTRUSTED_MAIL>` or `</untrusted_mail >` would close it; #389 defuses any case and spacing.
+Slice 2 still makes the tag carry a random
 part per request, checked absent from the text, and uses the same for the user's words (R-25).
 Its existing callers keep passing their tests.
 

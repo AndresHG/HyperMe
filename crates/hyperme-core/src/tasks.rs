@@ -38,6 +38,10 @@ pub enum Source {
         /// The item's id at the source.
         reference: String,
         url: Option<String>,
+        /// The title came from outside and goes to a model only as data (#389). Set by a pull
+        /// whose preset says `untrusted = true`, and stored, so it holds whatever the switches
+        /// say and whether or not the preset is loaded.
+        untrusted: bool,
     },
 }
 

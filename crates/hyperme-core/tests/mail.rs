@@ -173,6 +173,7 @@ async fn threads_to_answer_and_their_tasks() {
             account: Some("google:work".to_owned()),
             reference: "t4".to_owned(),
             url: Some("https://mail.google.com/mail/#all/t4".to_owned()),
+            untrusted: false,
         }
     );
 

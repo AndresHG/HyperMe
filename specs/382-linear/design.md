@@ -287,8 +287,8 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
   (a field on `Source::Mirror`, kept in the task store). `day_context` wraps a marked title with a
   new generic wrapper, `untrusted_text(source, text)`, which names the source and defuses a closing
   tag as `sync::untrusted` does; the mail wrapper is unchanged. Because the mark is on the stored
-  task, it holds with the switch off and the preset not loaded (R-26). GitHub's pull does not set
-  it here; the coordinator's separate 0.2 fix can set it in `github.toml`.
+  task, it holds with the switch off and the preset not loaded (R-26). GitHub's pull sets it in
+  `github.toml` since the 0.2 fix #389, which also added `untrusted_text` and the stored mark.
 - **Close offer.** With `close_id`, the arguments are `close_args` plus the stored reference; the
   question uses the notes' key: "Close MOB-42 in Linear too?". The offer needs the account's write
   feature (R-9).
