@@ -16,6 +16,7 @@ pub mod hotkey;
 pub mod keychain;
 pub mod log_file;
 pub mod microphone;
+pub mod native_bubble;
 #[cfg(target_os = "macos")]
 pub mod output_mute;
 pub mod paste;

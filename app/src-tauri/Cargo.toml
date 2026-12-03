@@ -21,6 +21,9 @@ custom-protocol = ["tauri/custom-protocol"]
 # time by its environment variable: HYPERME_TRACE_CHROME=<path>, HYPERME_OTLP_ENDPOINT=<url>.
 trace-chrome = ["hyperme-devtrace/trace-chrome"]
 otel = ["hyperme-devtrace/otel"]
+# Spec 391, slice 1a: the owner's gate for the native bubble (gate391.rs), switched on at run time
+# by HYPERME_GATE_391=<log file>. A measuring build only, never a release.
+gate391 = []
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", default-features = false }

@@ -136,6 +136,13 @@ pub fn rest(show_while_idle: bool) -> Change {
     }
 }
 
+/// What the panel shows at rest with the bubble drawn natively or not (spec 391): the native
+/// bubble draws itself, so the pill's page draws no bead and its panel is ordered out, and the
+/// owner never sees two bubbles (R-45). Without it, [`rest`] as in 0.1.
+pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
+    rest(show_while_idle && !native_bubble)
+}
+
 /// Width of the panel at rest: the 14 pt bead with a little room around it, so only the bead
 /// itself takes clicks.
 pub const BEAD_WIDTH: f64 = 22.0;
@@ -948,6 +955,16 @@ mod tests {
         );
         assert_eq!(width_for(&bead), BEAD_WIDTH);
         assert_eq!(rest(false), Change::Hide);
+    }
+
+    /// Spec 391, R-45, AC-1: never two bubbles. With the native bubble the pill's page draws no
+    /// bead and its panel goes; without it (the preview off), the 0.1 bead exactly.
+    #[test]
+    fn with_the_native_bubble_the_page_draws_no_bead_at_rest() {
+        assert_eq!(rest_for(true, true), Change::Hide);
+        assert_eq!(rest_for(false, true), Change::Hide);
+        assert_eq!(rest_for(true, false), rest(true));
+        assert_eq!(rest_for(false, false), rest(false));
     }
 
     /// The label sits in the exact centre: the state's mark is drawn at the left edge, so the

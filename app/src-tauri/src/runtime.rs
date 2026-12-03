@@ -425,8 +425,18 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let (events, events_rx) = mpsc::channel(1024);
     // The microphone's frames pass through a task that feeds the level meter.
     let (mic_tx, mic_rx) = mpsc::channel(1024);
+    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy: it keeps its
+    // key listener, so idle costs compare with 0.1, but sends the presses nowhere.
+    #[cfg(feature = "gate391")]
+    let hotkey_events = if crate::gate391::on() {
+        mpsc::channel(1).0
+    } else {
+        events.clone()
+    };
+    #[cfg(not(feature = "gate391"))]
+    let hotkey_events = events.clone();
     let hotkey =
-        HotkeyListener::start(&config.dictation.hotkey, events.clone()).map_err(|e| e.message)?;
+        HotkeyListener::start(&config.dictation.hotkey, hotkey_events).map_err(|e| e.message)?;
     let command_hotkey = command_key_listener(&config, &events);
     let (microphones, mute) = {
         let shared = lock(app);
@@ -785,6 +795,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
+            // Key-down to recording for `scripts/measure-pill.sh` and spec 391's gate: the
+            // engine sends Recording once the recorder has started. Nothing without
+            // HYPERME_PERF_LOG.
+            hyperme_platform::perf_marks::mark("recording");
             // Spec 27 (review of PR 355): a new dictation disarms any command card.
             let (held, pending) = {
                 let mut shared = lock(&app);
@@ -1146,8 +1160,12 @@ pub fn open_answer_thread(app: &AppHandle) -> Option<i64> {
     }
 }
 
-/// Where a card of `size` goes: bottom centre, like the pill.
+/// Where a card of `size` goes: bottom centre, like the pill; beside the native bubble while it
+/// shows, so it never covers it (spec 391, slice 1; slice 6b's `Alongside` comes later).
 fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
+    if let Some(spot) = crate::native_bubble::mac::spot() {
+        return crate::native_bubble::beside(spot, size);
+    }
     match app.primary_monitor() {
         Ok(Some(monitor)) => {
             let scale = monitor.scale_factor();
@@ -1442,10 +1460,11 @@ fn shadow(app: &AppHandle, on: bool) {
     });
 }
 
-/// After a state: the bead when "Show while idle" is on, otherwise hidden.
+/// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
+/// (spec 391, the preview on) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
     let show_while_idle = lock(app).show_while_idle;
-    match pill::rest(show_while_idle) {
+    match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
         Change::Show(view) => show(app, view),
         _ => hide(app),
     }
@@ -1541,6 +1560,12 @@ pub fn pill_clicked(app: AppHandle) {
     if retry && let Some(events) = events {
         let _ = events.try_send(Event::Retry(None));
     }
+}
+
+/// A click on the native bubble (spec 391): the bead's 0.1 click, Settings at General, until the
+/// sheet comes (slice 3). Its events are handled after the Swift callback returned, with no lock.
+pub fn bubble_clicked(app: &AppHandle) {
+    crate::settings::open(app, "general");
 }
 
 /// Tells Home how a retry it asked for is going, and that the history changed after any other
