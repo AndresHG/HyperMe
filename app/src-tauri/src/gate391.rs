@@ -96,7 +96,8 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
         && let Ok(Some(screen)) = app.primary_monitor()
     {
         let size = screen.size().to_logical::<f64>(screen.scale_factor());
-        bubble.place(size.width / 2.0 - 11.0, size.height / 2.0 - 11.0, 0);
+        let half = hyperme_core::geometry::CELL / 2.0;
+        bubble.place(size.width / 2.0 - half, size.height / 2.0 - half, 0);
     }
     let started = Instant::now();
     let app = app.clone();

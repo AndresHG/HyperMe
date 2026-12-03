@@ -36,12 +36,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(panel.contentView!.acceptsFirstMouse(for: nil))
     }
 
-    /// The cell is 22 pt and the panel hidden until Rust shows it (R-45, design.md).
+    /// The cell is 60 pt and the panel hidden until Rust shows it (R-45, design.md).
     func testThePanelStartsHiddenInItsCell() {
         let controller = makeController()
         XCTAssertFalse(controller.panel.isVisible)
         XCTAssertFalse(controller.state.shown)
-        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 22, height: 22))
+        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 60, height: 60))
     }
 
     /// AC-20: a press that moves 4 pt or less is one click and nothing else (R-47).
@@ -69,9 +69,32 @@ final class BubbleTests: XCTestCase {
         let end = events[1]
         XCTAssertEqual(end.x, 600)
         XCTAssertEqual(end.y, 80)
-        XCTAssertEqual(end.width, 22)
-        XCTAssertEqual(end.height, 22)
+        XCTAssertEqual(end.width, 60)
+        XCTAssertEqual(end.height, 60)
         XCTAssertEqual(controller.state.origin, NSPoint(x: 600, y: 80))
+    }
+
+    /// AC-20 (owner, 3 December 2026: the drag felt slow): past the slop the window server drags
+    /// the panel; the press still gives one drag started and one ended, and the bubble stays where
+    /// the window server let it go. Under the slop there is no drag to hand over.
+    func testTheWindowServersDragIsOneDragEndingWhereItPutTheBubble() {
+        let controller = makeController()
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 530, y: 70))
+        XCTAssertFalse(controller.passesSlop(NSPoint(x: 533, y: 72)))
+        XCTAssertTrue(controller.passesSlop(NSPoint(x: 535, y: 70)))
+        controller.beginDrag()
+        controller.beginDrag()
+        // Where the window server put it.
+        controller.panel.setFrameOrigin(NSPoint(x: 820, y: 300))
+        controller.apply(.place(x: 0, y: 0, glideMs: 0))
+        controller.windowServerDragEnded()
+        controller.windowServerDragEnded()
+        XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
+        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].y, 300)
+        // The command that came during the drag is applied after it (R-47).
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 0, y: 0))
     }
 
     /// A drag that comes back under the slop is still a drag: it started once and ends once.
@@ -181,8 +204,8 @@ final class BubbleTests: XCTestCase {
                                            BubbleEventKind.dragEnded.rawValue])
         XCTAssertEqual(received[1].1, 250)
         XCTAssertEqual(received[1].2, 100)
-        XCTAssertEqual(received[1].3, 22)
-        XCTAssertEqual(received[1].4, 22)
+        XCTAssertEqual(received[1].3, 60)
+        XCTAssertEqual(received[1].4, 60)
         let text = Array("Hold Fn to talk".utf8)
         text.withUnsafeBufferPointer { hmBubbleSetLabel($0.baseAddress, $0.count) }
         XCTAssertEqual(controller.state.label, "Hold Fn to talk")

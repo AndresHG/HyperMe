@@ -362,11 +362,11 @@ mod tests {
     fn the_bubble_starts_at_the_bottom_centre_in_appkit_points() {
         let spot = start();
         assert_eq!(spot.place.edge, Edge::Bottom);
-        assert_eq!(spot.place.origin, Point { x: 745.0, y: 904.0 });
+        assert_eq!(spot.place.origin, Point { x: 726.0, y: 866.0 });
         let fake = Fake::default();
         command(&Action::Place(spot), &fake, 982.0);
-        // 982 - 904 - 22 = 56: the Dock's 44 pt plus the 12 pt margin.
-        assert_eq!(*fake.0.borrow(), vec!["place 745 56 0".to_owned()]);
+        // 982 - 866 - 60 = 56: the Dock's 44 pt plus the 12 pt margin.
+        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
     }
 
     /// AC-21, AC-2: a click is the 0.1 click (Settings → General until slice 3) and sends the
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 745 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
     }
 
     /// Never covered (slice 1, until 6b): the pill and a card open 8 pt above a bottom-edge
@@ -452,9 +452,9 @@ mod tests {
     fn the_pill_and_cards_open_beside_the_bubble_never_over_it() {
         let spot = start();
         let pill = beside(spot, (120.0, 32.0));
-        assert_eq!(pill, (696.0, 904.0 - 8.0 - 32.0));
+        assert_eq!(pill, (696.0, 866.0 - 8.0 - 32.0));
         let card = beside(spot, (360.0, 200.0));
-        assert_eq!(card, (576.0, 904.0 - 8.0 - 200.0));
+        assert_eq!(card, (576.0, 866.0 - 8.0 - 200.0));
         let cell = spot.place.cell();
         for ((x, y), (w, h)) in [(pill, (120.0, 32.0)), (card, (360.0, 200.0))] {
             let frame = Rect {

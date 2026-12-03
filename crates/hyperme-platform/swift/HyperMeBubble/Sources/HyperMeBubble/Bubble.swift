@@ -1,7 +1,7 @@
 // The native bubble (spec 391, D-8, R-45 to R-47): a non-activating panel, its layers, its drag,
 // and the events it reports. It decides nothing about what HyperMe does: Rust says what a click
-// means, where the bubble goes and what it shows. Slice 1 draws a plain placeholder in the 22 pt
-// cell; look B is slice 9.
+// means, where the bubble goes and what it shows. Slice 1 draws a plain placeholder that fills the
+// 60 pt cell; the look is slice 9.
 import AppKit
 import QuartzCore
 
@@ -56,7 +56,9 @@ public struct DrawnState: Equatable, Sendable {
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
-let cell: CGFloat = 22
+let cell: CGFloat = 60
+/// The placeholder's diameter, 2 pt inside the cell.
+let dotSize: CGFloat = cell - 4
 /// A press that moves no more than this is a click (R-8, `geometry::CLICK_SLOP`).
 let clickSlop: CGFloat = 4
 
@@ -102,8 +104,9 @@ public final class BubbleController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        // The bubble moves itself (the drag below); the window server never drags it.
-        panel.isMovable = false
+        // Past the click slop the window server drags the bubble (`performDrag`, the drag below);
+        // nothing else moves it: there is no title bar and the background does not drag.
+        panel.isMovable = true
         panel.isMovableByWindowBackground = false
         panel.animationBehavior = .none
         view = BubbleView(frame: NSRect(x: 0, y: 0, width: cell, height: cell))
@@ -176,23 +179,51 @@ public final class BubbleController {
         dragging = false
     }
 
+    /// Whether the press has moved past the click slop (R-8).
+    func passesSlop(_ point: NSPoint) -> Bool {
+        guard let press else { return false }
+        return hypot(point.x - press.start.x, point.y - press.start.y) > clickSlop
+    }
+
+    /// The press becomes a drag: reported once.
+    func beginDrag() {
+        guard press != nil, !dragging else { return }
+        dragging = true
+        emit(BubbleEvent(kind: .dragStarted))
+    }
+
+    /// Moves the panel with the pointer itself: the tests' drag, and the fallback when the window
+    /// server's drag is not available.
     func pressMoved(to point: NSPoint) {
         guard let press else { return }
-        let dx = point.x - press.start.x
-        let dy = point.y - press.start.y
         if !dragging {
-            guard hypot(dx, dy) > clickSlop else { return }
-            dragging = true
-            emit(BubbleEvent(kind: .dragStarted))
+            guard passesSlop(point) else { return }
+            beginDrag()
         }
-        let origin = NSPoint(x: press.origin.x + dx, y: press.origin.y + dy)
+        let origin = NSPoint(
+            x: press.origin.x + point.x - press.start.x, y: press.origin.y + point.y - press.start.y)
         panel.setFrameOrigin(origin)
         dragProbe?(point, origin, eventTime)
+    }
+
+    /// While the window server drags: samples the pointer and the panel for the gate's probe.
+    func sampleDrag(at point: NSPoint) {
+        dragProbe?(point, panel.frame.origin, eventTime)
     }
 
     func pressEnded(at point: NSPoint) {
         guard press != nil else { return }
         pressMoved(to: point)
+        endPress()
+    }
+
+    /// The button is up after the window server's drag: the bubble stays where it put it.
+    func windowServerDragEnded() {
+        guard press != nil, dragging else { return }
+        endPress()
+    }
+
+    private func endPress() {
         press = nil
         guard dragging else {
             emit(BubbleEvent(kind: .click))
@@ -226,9 +257,9 @@ final class BubbleView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let inset = (cell - 14) / 2
-        dot.frame = NSRect(x: inset, y: inset, width: 14, height: 14)
-        dot.cornerRadius = 7
+        let inset = (cell - dotSize) / 2
+        dot.frame = NSRect(x: inset, y: inset, width: dotSize, height: dotSize)
+        dot.cornerRadius = dotSize / 2
         layer?.addSublayer(dot)
         addTrackingArea(
             NSTrackingArea(
@@ -240,7 +271,7 @@ final class BubbleView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The placeholder: a 14 pt dot, its ring as a border, dimmed while the sheet is open, violet
+    /// The placeholder: a dot filling the cell, its ring as a border, dimmed while the sheet is open, violet
     /// while listening or working. Changes are never animated, so nothing moves at rest (R-46).
     func draw(_ state: DrawnState) {
         CATransaction.begin()
@@ -250,7 +281,7 @@ final class BubbleView: NSView {
             ? NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
             : NSColor(srgbRed: 0.49, green: 0.36, blue: 1, alpha: 1).cgColor
         dot.borderColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
-        dot.borderWidth = state.ringOn ? 2 : 0
+        dot.borderWidth = state.ringOn ? 3 : 0
         dot.opacity = state.sheetOpen ? 0.6 : 1
         CATransaction.commit()
     }
@@ -275,9 +306,11 @@ final class BubbleView: NSView {
         controller?.rightPress(at: NSEvent.mouseLocation)
     }
 
-    /// The drag: from the bubble's own mouse-down, a tracking loop until mouse-up, moving the panel
-    /// on each event (design.md). It wakes at the display's rate while held so the probe can
-    /// sample, and costs nothing once the button is up.
+    /// The press: from the bubble's own mouse-down, a tracking loop until the pointer passes the
+    /// click slop or the button comes up. Past the slop the window server drags the panel
+    /// (`performDrag`), so it moves with the cursor in the same frame, without a round trip
+    /// through this process for each step. Nothing goes to Rust during the drag but its start and
+    /// end, and commands that arrive meanwhile wait for its end (R-47).
     override func mouseDown(with event: NSEvent) {
         guard let controller, let window else { return }
         if event.modifierFlags.contains(.control) {
@@ -291,20 +324,32 @@ final class BubbleView: NSView {
                 matching: [.leftMouseDragged, .leftMouseUp],
                 until: Date(timeIntervalSinceNow: tick), inMode: .eventTracking, dequeue: true)
             controller.eventTime = next?.timestamp ?? ProcessInfo.processInfo.systemUptime
-            guard let next else {
-                // No event this frame: the button may have been released elsewhere.
-                if NSEvent.pressedMouseButtons & 1 == 0 {
-                    controller.pressEnded(at: NSEvent.mouseLocation)
-                    return
-                }
-                controller.pressMoved(to: NSEvent.mouseLocation)
-                continue
-            }
-            if next.type == .leftMouseUp {
+            // A release elsewhere ends the press too.
+            if next?.type == .leftMouseUp || (next == nil && NSEvent.pressedMouseButtons & 1 == 0) {
                 controller.pressEnded(at: NSEvent.mouseLocation)
                 return
             }
-            controller.pressMoved(to: NSEvent.mouseLocation)
+            if controller.passesSlop(NSEvent.mouseLocation) {
+                windowServerDrag(from: event, controller: controller, window: window, tick: tick)
+                return
+            }
         }
+    }
+
+    private func windowServerDrag(
+        from down: NSEvent, controller: BubbleController, window: NSWindow, tick: TimeInterval
+    ) {
+        controller.beginDrag()
+        window.performDrag(with: down)
+        // `performDrag` may return before the button is up: wait for it, sampling for the probe.
+        while NSEvent.pressedMouseButtons & 1 != 0 {
+            let next = window.nextEvent(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                until: Date(timeIntervalSinceNow: tick), inMode: .eventTracking, dequeue: true)
+            controller.eventTime = next?.timestamp ?? ProcessInfo.processInfo.systemUptime
+            if next?.type == .leftMouseUp { break }
+            controller.sampleDrag(at: NSEvent.mouseLocation)
+        }
+        controller.windowServerDragEnded()
     }
 }
