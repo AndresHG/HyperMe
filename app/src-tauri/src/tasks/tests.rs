@@ -497,6 +497,20 @@ fn undone_puts_a_done_task_back() {
     );
 }
 
+/// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
+/// refused and counts nothing, and Drop after Done neither; the day log counts one Done.
+#[test]
+fn done_counts_only_an_open_task() {
+    let store = store("done_once");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert!(block_on(act(&store, a, Act::Done, day(FRI), now_ms)).is_err());
+    assert!(block_on(act(&store, a, Act::Drop, day(FRI), now_ms)).is_err());
+    let log = store.day_log(day(FRI)).unwrap();
+    assert_eq!((log.done, log.dropped), (1, 0));
+}
+
 /// AC-7 (UI), R-14: keep on a stale task keeps it in today and stops asking.
 #[test]
 fn keep_stops_asking_about_a_stale_task() {

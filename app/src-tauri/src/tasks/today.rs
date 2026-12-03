@@ -212,13 +212,15 @@ pub async fn act(
         due: None,
     };
     match action {
-        Act::Done => {
-            store.finish(id, Finish::Done, now_ms).await.map_err(e)?;
-            store.count(today, DayCounter::Done, 1).map_err(e)?;
-        }
-        Act::Drop => {
-            store.finish(id, Finish::Dropped, now_ms).await.map_err(e)?;
-            store.count(today, DayCounter::Dropped, 1).map_err(e)?;
+        Act::Done | Act::Drop => {
+            let (how, counter) = match action {
+                Act::Done => (Finish::Done, DayCounter::Done),
+                _ => (Finish::Dropped, DayCounter::Dropped),
+            };
+            if !store.finish_open(id, how, now_ms).map_err(e)? {
+                return Err("This task is already done or dropped".to_owned());
+            }
+            store.count(today, counter, 1).map_err(e)?;
         }
         Act::Tomorrow | Act::Move(_) => {
             let to = match action {

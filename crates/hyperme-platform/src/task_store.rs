@@ -581,6 +581,20 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    /// Finishes a task only while it is open, so a second Done or a Drop after it changes and
+    /// counts nothing (review of PR 425). Returns whether it was open.
+    pub fn finish_open(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<bool, TaskError> {
+        let status = match how {
+            Finish::Done => Status::Done,
+            Finish::Dropped => Status::Dropped,
+        };
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'open'",
+            params![id, status_text(status), at_ms],
+        ))?;
+        Ok(changed > 0)
+    }
+
     /// Takes `n` back from one counter of `day`'s line, never below zero: an undone Done
     /// (spec 391, R-18).
     pub fn uncount(&self, day: Date, counter: DayCounter, n: u32) -> Result<(), TaskError> {

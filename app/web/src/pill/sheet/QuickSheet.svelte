@@ -50,6 +50,9 @@
   let selected = $state(-1);
   // Tasks marked done while this sheet is open, newest last: ⌘Z takes back the newest (R-18).
   let undo: number[] = [];
+  // A task action on its way: ↵ again meanwhile does nothing, so a fast double ↵ never acts
+  // twice (review of PR 425).
+  let busy = false;
   let note = $state('');
 
   const date = dayFormat.format(new Date());
@@ -107,10 +110,13 @@
   }
 
   async function act(id: number, action: TaskAction, value: string | null = null) {
+    if (busy) return;
+    busy = true;
     try {
-      const asked = await commands.tasksAct(id, action, value);
-      // "Close … in GitHub too?" is answered in Home's Today; the sheet leaves the issue open.
-      if (asked) commands.tasksCloseAtSource(asked.task, false).catch(() => {});
+      // A mirrored issue's "Close … in GitHub too?" is not asked here (whether the sheet asks
+      // is the owner's call): it is not answered either, so Rust keeps the offer unanswered and
+      // the issue stays open in GitHub.
+      await commands.tasksAct(id, action, value);
       if (action === 'done') {
         undo.push(id);
         note = 'Done · ⌘Z to undo';
@@ -120,18 +126,23 @@
     }
     await readToday();
     selected = Math.min(selected, lines.length - 1);
+    busy = false;
   }
 
   async function undoDone() {
-    const id = undo.pop();
-    if (id === undefined) return;
+    const id = undo.at(-1);
+    if (id === undefined || busy) return;
+    busy = true;
     try {
       await commands.tasksAct(id, 'undone', null);
+      // Taken off the list only once it is undone, so a failed ⌘Z can be tried again.
+      undo.pop();
       note = '';
     } catch (e) {
       note = String(e);
     }
     await readToday();
+    busy = false;
   }
 
   function review(item: WaitingView) {
@@ -223,7 +234,7 @@
           {/if}
           <div class="list">
             {#each page.lines as line, i (line.id)}
-              <TaskRow {line} selected={i === selected} act={(action, value) => act(line.id, action, value)} />
+              <TaskRow {line} actions={['done']} selected={i === selected} act={(action, value) => act(line.id, action, value)} />
             {/each}
           </div>
           {#if !page.lines.length && !page.done_today}<p class="empty">{emptyLine('today')}</p>{/if}
@@ -247,6 +258,7 @@
                 question={t.question}
                 answer={t.answer ?? null}
                 failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null}
+                pending={t.state === 'asking'}
                 onlink={(href) => commands.chatOpenLink(href).catch((e) => (note = String(e)))}
               />
             {/each}
