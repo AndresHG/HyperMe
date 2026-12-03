@@ -24,6 +24,7 @@ mod commands;
 mod nudges;
 mod runner;
 mod server;
+mod sheet;
 #[cfg(test)]
 mod tests;
 mod today;
@@ -32,6 +33,7 @@ pub use commands::*;
 pub use nudges::*;
 pub use runner::*;
 pub use server::*;
+pub use sheet::*;
 pub use today::*;
 
 /// The scheduler's control channel and the store, kept while the app runs.
@@ -275,6 +277,29 @@ pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, 
     Ok(hyperme_core::chat::day_context(range, today, &tasks, &meetings).to_string())
 }
 
+/// Runs one job now, by name, such as `sync:google-calendar` for ⌘R in Calendar (spec 232,
+/// R-17). Refused while daily tasks are off.
+pub fn run_job(app: &tauri::AppHandle, job: &str) -> Result<(), String> {
+    let tasks = tasks_on(app)?;
+    tasks
+        .commands
+        .send(hyperme_core::scheduler::Command::Run {
+            job: job.to_owned(),
+        })
+        .map_err(|_| "the scheduler is not running".to_owned())
+}
+
+/// One account's client for one remote server, for a read the Calendar section makes outside
+/// the cache (spec 232, R-13).
+pub fn remote_server_for(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+    account: &str,
+    store: &Arc<SqliteTaskStore>,
+) -> Result<Option<hyperme_providers::mcp::RemoteServer>, String> {
+    server::remote_server(connector, server, account, store)
+}
+
 /// The connectors changed (an account added, removed, switched): rebuild the job table.
 pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {
@@ -342,6 +367,10 @@ impl Ui for AppUi {
     }
     fn nudge(&self, card: &crate::pill::AlertView) {
         crate::runtime::show_card(&self.0, crate::pill::Card::Alert(card.clone()), false);
+    }
+    fn sync_ended(&self, job: &str) {
+        // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).
+        crate::calendar::sync_ended(&self.0, job);
     }
 }
 

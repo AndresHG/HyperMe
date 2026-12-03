@@ -39,11 +39,13 @@ off_by_default = ["private"]
 
 # "Hyper, create a ticket for this in GitHub" (spec 27 slice 7): the built-in create_ticket
 # command calls issue_write with method "create", the repository from Settings (or said aloud)
-# as owner and repo, and nobody assigned (D-4). The card shows these before ↵.
+# as owner and repo, and nobody assigned (D-4). The card shows these before ↵. `plan_only`:
+# the router never gets issue_write itself, with fields the app sets (#390).
 [[actions]]
 tool = "issue_write"
 server = "issues"
 ticket = true
+plan_only = true
 title = "New issue"
 enter = "Create issue"
 fixed = { method = "create" }
@@ -71,6 +73,10 @@ check_tool = "issue_read"
 check_args = { method = "get" }
 close_tool = "issue_write"
 close_args = { method = "update", state = "closed", state_reason = "completed" }
+# Issue titles are written by anyone who can open an issue: each mirror is marked, so its title
+# reaches a model only as data wherever the mark is read (#389). Chat's day_context wraps every
+# mirror title anyway.
+untrusted = true
 into = "issues"
 
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask".

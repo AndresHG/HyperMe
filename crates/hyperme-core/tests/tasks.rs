@@ -422,6 +422,7 @@ fn a_mirrored_task_keeps_its_source() {
         account: Some("work".into()),
         reference: "hyperme#105".into(),
         url: Some("https://github.com/AndresHG/HyperMe/issues/105".into()),
+        untrusted: false,
     };
     assert!(matches!(t.source, Source::Mirror { ref name, .. } if name == "github"));
 }

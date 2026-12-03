@@ -8,6 +8,12 @@
 mod approvals;
 #[cfg(target_os = "macos")]
 mod bindings;
+// Spec 391: the bubble's hover label and right-click menu.
+#[cfg(any(target_os = "macos", test))]
+mod bubble;
+// Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod calendar;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -45,6 +51,11 @@ mod runtime;
 mod samples;
 #[cfg(target_os = "macos")]
 mod settings;
+#[cfg(target_os = "macos")]
+mod sheet;
+// Developer builds only: release builds do not contain the spike harness.
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod spike391;
 #[cfg(target_os = "macos")]
 mod tasks;
 #[cfg(any(target_os = "macos", test))]
@@ -161,6 +172,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             home::init(app.handle());
             #[cfg(target_os = "macos")]
+            calendar::init(app.handle());
+            #[cfg(target_os = "macos")]
             samples::init(app.handle());
             // The dictionary store, with the old text file imported once (spec 93, D2).
             #[cfg(target_os = "macos")]
@@ -178,6 +191,19 @@ fn main() {
             pill(app.handle())?;
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
+            // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if spike391::on() {
+                spike391::start(app.handle());
+                return Ok(());
+            }
+            // Spec 391: the bubble's hover label and right-click menu, with the 0.2 preview.
+            #[cfg(target_os = "macos")]
+            bubble::mac::install(
+                app.handle(),
+                hyperme_core::preview::v0_2_or_off(runtime::config(app.handle()).ok().as_deref()),
+            );
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
@@ -247,9 +273,11 @@ fn main() {
     });
 }
 
-/// The menu items whose text or state changes while the app runs.
+/// The menu items whose text or state changes while the app runs, and the whole menu, which the
+/// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
 pub(crate) struct TrayMenu {
+    pub(crate) menu: Menu<tauri::Wry>,
     pub(crate) status: MenuItem<tauri::Wry>,
     pub(crate) retry: MenuItem<tauri::Wry>,
 }
@@ -333,21 +361,33 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             _ => {}
         })
         .build(app)?;
-    Ok(tray_menu(status, retry))
+    Ok(tray_menu(menu, status, retry))
 }
 
 #[cfg(target_os = "macos")]
 type Tray = TrayMenu;
 #[cfg(target_os = "macos")]
-fn tray_menu(status: MenuItem<tauri::Wry>, retry: MenuItem<tauri::Wry>) -> Tray {
-    TrayMenu { status, retry }
+fn tray_menu(
+    menu: Menu<tauri::Wry>,
+    status: MenuItem<tauri::Wry>,
+    retry: MenuItem<tauri::Wry>,
+) -> Tray {
+    TrayMenu {
+        menu,
+        status,
+        retry,
+    }
 }
 
 // Elsewhere nothing updates the menu yet.
 #[cfg(not(target_os = "macos"))]
 struct Tray;
 #[cfg(not(target_os = "macos"))]
-fn tray_menu(_status: MenuItem<tauri::Wry>, _retry: MenuItem<tauri::Wry>) -> Tray {
+fn tray_menu(
+    _menu: Menu<tauri::Wry>,
+    _status: MenuItem<tauri::Wry>,
+    _retry: MenuItem<tauri::Wry>,
+) -> Tray {
     Tray
 }
 
@@ -422,5 +462,33 @@ mod tests {
     #[test]
     fn launch_does_not_take_focus() {
         assert!(!super::activate_at_launch());
+    }
+
+    /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
+    /// activates the app, and with the 0.2 preview the bubble only clears its Resizable bit
+    /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
+    /// AppKit window made on the main thread, so its flags are checked where they are set.
+    #[test]
+    fn the_pill_panel_is_never_key_and_never_activates() {
+        let main = include_str!("main.rs");
+        let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
+        let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
+        assert!(pill.contains("can_become_key_window: false"));
+        assert!(pill.contains("can_become_main_window: false"));
+        assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
+        assert!(pill.contains(".no_activate(true)"));
+        let bubble = include_str!("bubble.rs");
+        let install = &bubble[bubble.find("pub fn install(").expect("install")..];
+        let install = &install[..install.find("\n    }\n").expect("end of install")];
+        assert!(install.contains(".make_non_resizable()"));
+        for call in [
+            "set_resizable",
+            "setStyleMask",
+            "style_mask",
+            "make_key",
+            "activate",
+        ] {
+            assert!(!install.contains(call), "install calls {call}");
+        }
     }
 }

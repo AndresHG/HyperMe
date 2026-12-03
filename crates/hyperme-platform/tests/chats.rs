@@ -471,3 +471,34 @@ fn keep_chats_off_keeps_no_page_thread() {
     store.card_closed(second).unwrap();
     assert!(store.threads(None, 50).unwrap().is_empty());
 }
+
+/// Spec 391, AC-13 (R-29), review of PR 398: with Keep chats off, "Open in Chat" hands the
+/// answer's thread to Home rather than closing it. A question still being answered keeps going
+/// into the thread, the cleanup leaves it, Chat can ask in it, and it goes only when Chat lets
+/// go of it (R-20).
+#[test]
+fn keep_chats_off_keeps_a_thread_opened_in_chat_until_chat_lets_go() {
+    let dir = temp_dir("keep-off-open-in-chat");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let (thread, turn) = store.ask(None, "Capital of Peru?", None).unwrap();
+    // ⌘O while it streams: the card leaves the screen, its thread is not closed.
+    store.cleanup().unwrap();
+    store.answered(turn, "Lima.", None).unwrap();
+    assert_eq!(
+        store.turns(thread).unwrap().len(),
+        1,
+        "Home shows the answer"
+    );
+    let (again, follow_up) = store.ask(Some(thread), "And of Chile?", None).unwrap();
+    assert_eq!(again, thread, "Chat continues the same thread");
+    store.answered(follow_up, "Santiago.", None).unwrap();
+    store.cleanup().unwrap();
+    assert_eq!(store.turns(thread).unwrap().len(), 2);
+    // Chat lets go of it (another thread, or the page closed): with Keep chats off it goes.
+    store.card_closed(thread).unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+}

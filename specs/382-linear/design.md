@@ -64,17 +64,44 @@ checks) on the `reqwest` and `serde_json` it already uses; the reviewer of slice
 numbers. Using `rmcp`'s whole flow instead was considered: it would mean a second token store and a
 second refresh path next to Google's, which is the larger risk.
 
-`cargo deny` runs on slice 2's change; `oauth2` and its tree must pass the licence policy.
+**Slice 1 (2 and 3 December 2026, [results](../../docs/results/2026-12-03-linear-live-check.md)):**
+the pieces fit: `AuthorizationManager` resolved the metadata (34 to 76 ms) and registered (119 ms)
+without owning the browser, exchange or refresh, which the spike did itself and which all worked
+against Linear. Cost: +403,824 B on a stripped release binary (+7% of the spike), no idle memory
+increase. But the feature brings `oauth2` 5.0.0 and with it `chrono` 0.4.45 (RUSTSEC-2026-0543,
+unmaintained), which the workspace's `Cargo.toml` avoids on purpose. `cargo deny check` still
+passes, because cargo-deny 0.22.1 flags an unmaintained crate only when it is a direct
+dependency.
+
+**Decision (coordinator review of slice 1, 3 December 2026):** the root `Cargo.toml` rejects
+`chrono` as unmaintained, so the `rmcp` `auth` feature stays off. Slice 2 builds the fallback by
+default: discovery (RFC 9728, RFC 8414) and registration (RFC 7591) written in the existing OAuth
+module, `oauth.rs`, about 150 lines with their checks, on the `reqwest` and `serde_json` it
+already uses, with no new crate. The proposal above is replaced. Bringing `chrono` back needs the
+owner's yes, asked through the 0.3 coordinator with numbers, and only if the fallback proves
+costly.
 
 ### Loopback port
 
 HyperMe binds `127.0.0.1` on a port the OS picks, so the port differs at each sign-in. RFC 8252,
 7.3 says the server must allow any port for a loopback redirect; Linear does not document it.
-Slice 1 checks it with a throwaway registration. If Linear compares the port:
+Slice 1 checked it.
 
-register at each sign-in with the exact redirect, reusing nothing (each sign-in leaves one client
-entry at Linear; the owner was told this with L-1, which chose registration per Mac). The result
-is recorded in this file before slice 2 starts.
+**Result (2 and 3 December 2026):** Linear does not compare the port of a `127.0.0.1` redirect.
+
+- **Token exchange, checked for the no-port registration only** (the live run, 3 December): a
+  client registered with `http://127.0.0.1/` (no port) completed consent and the token exchange
+  with a redirect on a port the OS picked.
+- **Manual probes of the consent page** (2 December, `curl` by hand, not committed; no sign-in, no
+  exchange): two throwaway registrations and seven `GET` requests to `/authorize`, where `200`
+  means the consent page was served and `400` means the redirect was refused. Registered
+  `http://127.0.0.1/callback` (no port): ports 50001 and 61234 gave `200`; path `/other` and
+  host `evil.example` gave `400`. Registered `http://127.0.0.1:50001/callback`: ports 50001 and
+  61234 gave `200`; `localhost:61234` gave `400`.
+
+So Linear compares host and path, not the port. HyperMe registers `http://127.0.0.1/` once per Mac
+and reuses it (R-5), and the redirect stays at the path `/`. The fallback (register at each
+sign-in) is not needed.
 
 ## Keychain
 
@@ -83,15 +110,23 @@ Service `ai.hyperme.connector`, as today. For account `linear:<label>`:
 | Item | Holds |
 | --- | --- |
 | `linear:<label>` | The refresh token (as Google's) |
-| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at` (named like `<account>#refresh` in `mcp.rs`) |
+| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at`, and the `resource`, `token_endpoint` and `revocation_endpoint` the sign-in checked (named like `<account>#refresh` in `mcp.rs`) |
 
 The client id is not a secret in a public client, but it belongs to one Mac's registration and is
 kept with the token so a disconnect removes both. Nothing about sign-in goes into `config.toml`.
 
+Slice 2 keeps the checked endpoints with the client so a refresh after a restart, and a
+disconnect, need no discovery. A kept client is used only when its issuer equals the pinned one
+and its endpoints are on that issuer's origin; otherwise it counts as none and the next sign-in
+registers anew. Every sign-in still discovers (R-3) and replaces the kept endpoints with what it
+found. `invalid_client` on a refresh or a code exchange removes the client item, so the account
+shows "Sign in again" and that sign-in registers (R-5). Built in `oauth/discovery.rs`; the
+fake OAuth server in `tests/fake_oauth` plays the discovered server.
+
 ## The preset
 
 ```toml
-# presets/linear.toml (sketch; tool names from tools/list, 1 December 2026; shapes in slice 1)
+# presets/linear.toml (sketch; tool names from tools/list, 1 December 2026; shapes checked in slice 1, 3 December)
 id = "linear"
 name = "Linear"
 kind = "discovered-oauth-mcp"     # new: endpoints found at sign-in (RFC 9728, RFC 8414)
@@ -113,13 +148,16 @@ optional_labels = { write = "Create issues, and close them when you tick them do
 tool = "save_issue"
 server = "linear"
 ticket = true
+plan_only = true                                     # #390: the router never gets save_issue itself
 needs = "write"
 title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"] }   # new; GitHub's default is Repository, ["owner", "repo"]
 text_arg = "description"                             # new; default "body"
 mentions = "@"                                       # new; the card names who Linear will notify (R-34)
-created = { url = "url", key = "identifier" }        # new; default html_url|url and the number
+created = { url = "url", identifier = "id" }         # new; default html_url|url and the number.
+#   UNCONFIRMED until slice 7: list_issues and get_issue carry the key in `id` and have no
+#   `identifier`, but the save_issue answer is not checked live (slice 7 records it).
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
 
 [[pull]]
@@ -128,9 +166,9 @@ tool = "list_issues"
 args = { assignee = "me", includeArchived = false, limit = 100,
          fields = ["uuid", "id", "title", "url", "updatedAt", "statusType", "assigneeId"] }
 over = { arg = "state", values = ["unstarted", "started"] }   # new; "to do" and "in progress" (L-3)
-cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }  # new; paths per slice 1
-list = "issues"                                     # slice 1
-fields = { id = "uuid", key = "id", title = "title", url = "url", updated = "updatedAt",
+cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }  # new; paths checked in slice 1
+list = "issues"                                     # checked in slice 1
+fields = { id = "uuid", identifier = "id", title = "title", url = "url", updated = "updatedAt",
            assignees = "assigneeId" }
 mirror = true
 check_tool = "get_issue"
@@ -140,7 +178,7 @@ done = { field = "statusType", done = ["completed"], dropped = ["canceled"] }  #
 close_tool = "save_issue"
 close_id = "id"                                     # new
 close_args = { state = "completed" }
-me = { tool = "get_user", args = { query = "me" }, path = "id" }   # new; path per slice 1
+me = { tool = "get_user", args = { query = "me" }, path = "id" }   # new; path checked in slice 1
 untrusted = true                                    # new; R-26
 into = "issues"
 
@@ -158,6 +196,10 @@ off = ["delete_*", "share_*", "unshare_*", "save_project*", "save_document", "sa
 Existing presets parse unchanged.
 
 ## Registry changes
+
+Slice 3 named the identifier paths `identifier`, not `key` as first sketched: the preset check
+refuses any key named `key` (or ending in `_key`) as a likely secret (`looks_like_secret`). The
+sketches here use the new name; slice 5b's `[actions.similar]` fields do too.
 
 All in `crates/hyperme-core/src/registry.rs`; each new key has a default that reproduces today.
 
@@ -244,7 +286,7 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
   `MAX_PAGES`; complete when the last page said no more. With `over`, it runs the pages once per
   value and is complete only when every value was. GitHub's `page_arg` and `total_count` path is
   untouched.
-- **Keys.** The task's reference is `fields.id` (`uuid`); its notes are `fields.key` (`MOB-42`)
+- **Keys.** The task's reference is `fields.id` (`uuid`); its notes are `fields.identifier` (`MOB-42`)
   when the preset has one, else `issue_ref` as today.
 - **Missing issues.** `check_id` sends the stored reference as one argument (`id`) instead of
   `owner`, `repo` and `issue_number`. The answer is read with `done`: a `done` value finishes the
@@ -254,11 +296,13 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
   pull, the job reads the account's user once per pull (a read tool, in the allowlist) and
   compares it with `assigneeId`. Without `me`, GitHub keeps `own_login` as today.
 - **Untrusted titles.** `untrusted = true` on the pull stores a mark with each mirror it writes
-  (a field on `Source::Mirror`, kept in the task store). `day_context` wraps a marked title with a
-  new generic wrapper, `untrusted_text(source, text)`, which names the source and defuses a closing
-  tag as `sync::untrusted` does; the mail wrapper is unchanged. Because the mark is on the stored
-  task, it holds with the switch off and the preset not loaded (R-26). GitHub's pull does not set
-  it here; the coordinator's separate 0.2 fix can set it in `github.toml`.
+  (a field on `Source::Mirror`, kept in the task store). Since the 0.2 fix #389, `day_context`
+  wraps every mirror title and every meeting title, marked or not, inside one wrapper made for the
+  call (`sync::Fence`: a tag with a random part checked absent from the titles), with a note that
+  says once the titles are data. So a Linear mirror is wrapped with the switch off and the preset
+  not loaded (R-26). The stored mark is kept for other uses; GitHub's pull sets it in
+  `github.toml`. Outside `day_context`, `untrusted_text(source, text)` wraps one text and names
+  its source.
 - **Close offer.** With `close_id`, the arguments are `close_args` plus the stored reference; the
   question uses the notes' key: "Close MOB-42 in Linear too?". The offer needs the account's write
   feature (R-9).
@@ -308,8 +352,8 @@ A new optional table on the ticket action, data only:
 tool = "list_issues"
 args = { query = "{title}", team = "{destination}", limit = 10,
          fields = ["id", "title", "url", "statusType"] }
-list = "issues"                         # slice 1
-fields = { key = "id", title = "title", url = "url", state = "statusType" }
+list = "issues"                         # checked in slice 1
+fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
 open = ["triage", "backlog", "unstarted", "started"]
 
 # github.toml (used only with the 0.3 switch on; owner, 2 December 2026: "Yes, both")
@@ -346,8 +390,8 @@ open = ["open"]
   order.
 - **Budget.** Spec 27 keeps its release-to-card budget: the search is not on that path. The list
   has 1.5 s after the card opens; past that the card shows "Could not check for similar issues".
-  Linear's search latency is measured in slice 1 (unknown today); if its median is above 1 s, the
-  slice brings the number to the owner rather than raising the cut-off on its own.
+  Linear's search latency, measured in slice 1: median 184 ms over 7 searches, 168 to 1,190 ms
+  (the first). The median is well under 1 s, so the 1.5 s cut-off stands.
 - **What leaves the Mac.** The title, before ↵, to the tracker the ticket goes to (R-25). Nothing
   is written.
 - Adding `[actions.similar]` to `github.toml` is gated on the 0.3 switch in code (the planner
@@ -373,7 +417,10 @@ open = ["open"]
 - `tests/fake_oauth`: add the two metadata documents, a `register` endpoint, `iss` in the
   redirect, `resource` checks, and switches that make each check of R-4 fail.
 - `tests/fake_mcp`: a Linear mode with `save_issue`, `list_issues` (cursor pages), `get_issue`,
-  `list_teams`, answer shapes recorded in slice 1, and a counter of writes.
+  `list_teams`, answer shapes recorded in slice 1 (answers as JSON in the first text item, no
+  `structuredContent`), and a counter of writes. The `save_issue` answer was not checked live,
+  checked later (no test issue, owner, 3 December 2026): slice 7 records it from its live
+  ticket and fixes the fake's shape then.
 - Golden files of GitHub's schema, call, card and close offer, written from `master` before any
   change (AC-1, AC-2).
 - Unit tests in `registry.rs`, `commands/ticket.rs` and `sync.rs` for each new key, and one per
@@ -382,5 +429,6 @@ open = ["open"]
 ## Dependencies
 
 - `rmcp` feature `auth` (proposed): `oauth2` and `async-trait`, both MIT or Apache-2.0. Measured in
-  slice 1.
+  slice 1: +403,824 B, no idle memory increase, and `chrono` comes back through `oauth2`, so it
+  stays off; slice 2 uses the fallback (see "Library or own code").
 - Nothing else new.

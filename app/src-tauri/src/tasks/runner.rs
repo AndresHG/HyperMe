@@ -21,6 +21,8 @@ pub trait Ui: Send + Sync {
     fn morning(&self, card: &MorningCard, update: bool);
     /// A nudge before a meeting or a due time (R-22).
     fn nudge(&self, card: &crate::pill::AlertView);
+    /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
+    fn sync_ended(&self, _job: &str) {}
 }
 
 /// Runs one connector's pulls for every account that has it.
@@ -65,6 +67,17 @@ pub(super) async fn load_today(
     rules: &DayRules,
     now: UtcDateTime,
 ) -> Result<TodayView, String> {
+    let (snapshot, at) = load_snapshot(store, zone, rules, now).await?;
+    Ok(brief::today(&snapshot, &at))
+}
+
+/// The snapshot Today is built from, and the moment it is built for.
+pub(super) async fn load_snapshot(
+    store: &SqliteTaskStore,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+    now: UtcDateTime,
+) -> Result<(Vec<hyperme_core::tasks::Task>, Now), String> {
     let (today, day_began_ms) = today_of(zone, rules, now);
     let snapshot = store
         .snapshot(today, day_began_ms)
@@ -77,7 +90,7 @@ pub(super) async fn load_today(
         morning_shown_ms: store.morning_at(today).map_err(|e| e.to_string())?,
         today_seen_ms: store.seen_at(today).map_err(|e| e.to_string())?,
     };
-    Ok(brief::today(&snapshot, &at))
+    Ok((snapshot, at))
 }
 
 impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
@@ -202,7 +215,9 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                 self.ui.refresh();
             }
             JobKind::Sync(id) => {
-                self.syncer.sync(id, &job.allowlist, now).await?;
+                let synced = self.syncer.sync(id, &job.allowlist, now).await;
+                self.ui.sync_ended(&job.name);
+                synced?;
                 let (today, _) = self.today(now);
                 if let Some(shown) = self.store.morning_at(today).map_err(|e| e.to_string())? {
                     let card = self.morning_card(now, shown, Some(&job.name)).await?;
