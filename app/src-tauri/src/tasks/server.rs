@@ -177,7 +177,12 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
         failures: Vec::new(),
         items: 0,
     };
-    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
+    // A pull whose keys wait for spec 382 slice 6 (Linear's) does not run yet.
+    let pulls = connector
+        .pulls
+        .iter()
+        .filter(|p| !p.waits_for_later_slice());
+    for pull in pulls.filter(|p| p.server == server.id) {
         let result = match pull.into.as_str() {
             "events" => {
                 sync::pull_events(caller, &**store, &**store, account, pull, now, &MacClock)
@@ -237,7 +242,13 @@ pub(super) fn review_target<'a>(
     let server = connector
         .server(server_id)
         .ok_or_else(|| format!("no server {server_id}"))?;
-    if !connector.pulls.iter().any(|p| p.server == server.id) {
+    let reads = |p: &&hyperme_core::registry::Pull| !p.waits_for_later_slice();
+    if !connector
+        .pulls
+        .iter()
+        .filter(reads)
+        .any(|p| p.server == server.id)
+    {
         return Err(format!("{server_id} is not read in this version"));
     }
     Ok((connector, server))
@@ -257,7 +268,11 @@ pub(super) fn sync_target<'a>(
         c.servers
             .iter()
             .find(|s| format!("{}-{}", c.id, s.id) == id)
-            .filter(|s| c.pulls.iter().any(|p| p.server == s.id))
+            .filter(|s| {
+                c.pulls
+                    .iter()
+                    .any(|p| p.server == s.id && !p.waits_for_later_slice())
+            })
             .map(|s| (c, s))
     })
 }

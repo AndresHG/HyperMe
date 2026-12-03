@@ -110,10 +110,18 @@ Service `ai.hyperme.connector`, as today. For account `linear:<label>`:
 | Item | Holds |
 | --- | --- |
 | `linear:<label>` | The refresh token (as Google's) |
-| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at` (named like `<account>#refresh` in `mcp.rs`) |
+| `linear:<label>#client` | JSON: `issuer`, `client_id`, optional `client_secret`, `registered_at`, and the `resource`, `token_endpoint` and `revocation_endpoint` the sign-in checked (named like `<account>#refresh` in `mcp.rs`) |
 
 The client id is not a secret in a public client, but it belongs to one Mac's registration and is
 kept with the token so a disconnect removes both. Nothing about sign-in goes into `config.toml`.
+
+Slice 2 keeps the checked endpoints with the client so a refresh after a restart, and a
+disconnect, need no discovery. A kept client is used only when its issuer equals the pinned one
+and its endpoints are on that issuer's origin; otherwise it counts as none and the next sign-in
+registers anew. Every sign-in still discovers (R-3) and replaces the kept endpoints with what it
+found. `invalid_client` on a refresh or a code exchange removes the client item, so the account
+shows "Sign in again" and that sign-in registers (R-5). Built in `oauth/discovery.rs`; the
+fake OAuth server in `tests/fake_oauth` plays the discovered server.
 
 ## The preset
 
@@ -147,7 +155,7 @@ enter = "Create issue"
 destination = { label = "Team", args = ["team"] }   # new; GitHub's default is Repository, ["owner", "repo"]
 text_arg = "description"                             # new; default "body"
 mentions = "@"                                       # new; the card names who Linear will notify (R-34)
-created = { url = "url", key = "id" }                # new; default html_url|url and the number.
+created = { url = "url", identifier = "id" }         # new; default html_url|url and the number.
 #   UNCONFIRMED until slice 7: list_issues and get_issue carry the key in `id` and have no
 #   `identifier`, but the save_issue answer is not checked live (slice 7 records it).
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
@@ -160,7 +168,7 @@ args = { assignee = "me", includeArchived = false, limit = 100,
 over = { arg = "state", values = ["unstarted", "started"] }   # new; "to do" and "in progress" (L-3)
 cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }  # new; paths checked in slice 1
 list = "issues"                                     # checked in slice 1
-fields = { id = "uuid", key = "id", title = "title", url = "url", updated = "updatedAt",
+fields = { id = "uuid", identifier = "id", title = "title", url = "url", updated = "updatedAt",
            assignees = "assigneeId" }
 mirror = true
 check_tool = "get_issue"
@@ -188,6 +196,10 @@ off = ["delete_*", "share_*", "unshare_*", "save_project*", "save_document", "sa
 Existing presets parse unchanged.
 
 ## Registry changes
+
+Slice 3 named the identifier paths `identifier`, not `key` as first sketched: the preset check
+refuses any key named `key` (or ending in `_key`) as a likely secret (`looks_like_secret`). The
+sketches here use the new name; slice 5b's `[actions.similar]` fields do too.
 
 All in `crates/hyperme-core/src/registry.rs`; each new key has a default that reproduces today.
 
@@ -274,7 +286,7 @@ for a Linear destination; GitHub's stays `("Repository", "owner/name")`.
   `MAX_PAGES`; complete when the last page said no more. With `over`, it runs the pages once per
   value and is complete only when every value was. GitHub's `page_arg` and `total_count` path is
   untouched.
-- **Keys.** The task's reference is `fields.id` (`uuid`); its notes are `fields.key` (`MOB-42`)
+- **Keys.** The task's reference is `fields.id` (`uuid`); its notes are `fields.identifier` (`MOB-42`)
   when the preset has one, else `issue_ref` as today.
 - **Missing issues.** `check_id` sends the stored reference as one argument (`id`) instead of
   `owner`, `repo` and `issue_number`. The answer is read with `done`: a `done` value finishes the
@@ -341,7 +353,7 @@ tool = "list_issues"
 args = { query = "{title}", team = "{destination}", limit = 10,
          fields = ["id", "title", "url", "statusType"] }
 list = "issues"                         # checked in slice 1
-fields = { key = "id", title = "title", url = "url", state = "statusType" }
+fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
 open = ["triage", "backlog", "unstarted", "started"]
 
 # github.toml (used only with the 0.3 switch on; owner, 2 December 2026: "Yes, both")

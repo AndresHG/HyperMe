@@ -985,6 +985,63 @@ fn review_refuses_mail_before_0_3() {
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }
 
+/// Counts every call, and answers none: a pull that waits for a later slice must make none.
+#[derive(Default)]
+struct CountingCaller(std::sync::Mutex<usize>);
+
+impl hyperme_core::sync::ToolCaller for CountingCaller {
+    async fn call(
+        &self,
+        _server: &str,
+        _tool: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        *self.0.lock().unwrap() += 1;
+        Err("no call expected".into())
+    }
+}
+
+/// Spec 382, review of PR 423: with the 0.3 switch on, Linear's pull waits for slice 6, so its
+/// server has no sync target, Review refuses it, and a server pull makes no call.
+#[test]
+fn a_linear_pull_waits_for_its_slice() {
+    use hyperme_core::health::PullEnd;
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_2 = true;
+    config.preview.v0_3 = true;
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+        &config,
+    );
+    let linear = registry.get("linear").expect("shown with 0.3 on");
+    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    assert_eq!(
+        server::review_target(&registry, "linear", "linear").map(|_| ()),
+        Err("linear is not read in this version".to_owned())
+    );
+    let caller = CountingCaller::default();
+    let store = store("linear-waits");
+    let pulled = block_on(pull_server(
+        &caller,
+        &store,
+        linear,
+        linear.server("linear").unwrap(),
+        "linear:test",
+        local(27, 9, 0),
+    ));
+    assert_eq!(*caller.0.lock().unwrap(), 0);
+    assert_eq!(pulled.items, 0);
+    assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
+    assert!(pulled.failures.is_empty());
+}
+
 // --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
 
 /// Spec 391 AC-5, R-18, R-28: the sheet's Today is Home's Today block, built the same way from

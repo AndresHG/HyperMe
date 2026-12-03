@@ -1,0 +1,164 @@
+[
+  {
+    "plan": {
+      "account": "github:work",
+      "arguments": {
+        "body": "The pill stays grey after sleep.",
+        "method": "create",
+        "owner": "octo-org",
+        "repo": "rocket",
+        "title": "Crash on wake"
+      },
+      "card": {
+        "enter": "Create issue",
+        "lines": [
+          [
+            "Repository",
+            "octo-org/rocket"
+          ],
+          [
+            "Title",
+            "Crash on wake"
+          ],
+          [
+            "Text",
+            "The pill stays grey after sleep."
+          ]
+        ],
+        "title": "New issue in GitHub · work"
+      },
+      "connector": "github",
+      "server": "issues",
+      "tool": "issue_write"
+    },
+    "said": {
+      "body": "The pill stays grey after sleep.",
+      "title": "Crash on wake"
+    }
+  },
+  {
+    "plan": {
+      "account": "github:work",
+      "arguments": {
+        "labels": [
+          "enhancement"
+        ],
+        "method": "create",
+        "owner": "octo-org",
+        "repo": "dotfiles",
+        "title": "Dark mode"
+      },
+      "card": {
+        "enter": "Create issue",
+        "lines": [
+          [
+            "Repository",
+            "octo-org/dotfiles"
+          ],
+          [
+            "Title",
+            "Dark mode"
+          ],
+          [
+            "Labels",
+            "enhancement"
+          ]
+        ],
+        "title": "New issue in GitHub · work"
+      },
+      "connector": "github",
+      "server": "issues",
+      "tool": "issue_write"
+    },
+    "said": {
+      "labels": [
+        "enhancement"
+      ],
+      "repo": "dotfiles",
+      "title": "Dark mode"
+    }
+  },
+  {
+    "plan": {
+      "account": "github:work",
+      "arguments": {
+        "method": "create",
+        "owner": "octo-org",
+        "repo": "dotfiles",
+        "title": "Typo"
+      },
+      "card": {
+        "enter": "Create issue",
+        "lines": [
+          [
+            "Repository",
+            "octo-org/dotfiles"
+          ],
+          [
+            "Title",
+            "Typo"
+          ]
+        ],
+        "title": "New issue in GitHub · work"
+      },
+      "connector": "github",
+      "server": "issues",
+      "tool": "issue_write"
+    },
+    "said": {
+      "body": "  ",
+      "repo": "the Octo-Org/Dotfiles",
+      "title": "Typo"
+    }
+  },
+  {
+    "plan": {
+      "refused": "\"mobile app\" could be acme/mobile-app or other/mobile-app: say the owner too"
+    },
+    "said": {
+      "repo": "mobile app",
+      "title": "Login loop"
+    }
+  },
+  {
+    "plan": {
+      "refused": "No repository called \"unknown\": add it in Settings → Connectors → GitHub"
+    },
+    "said": {
+      "repo": "unknown",
+      "title": "Nowhere"
+    }
+  },
+  {
+    "plan": {
+      "account": "github:work",
+      "arguments": {
+        "method": "create",
+        "owner": "octo-org",
+        "repo": "rocket",
+        "title": "Empty labels"
+      },
+      "card": {
+        "enter": "Create issue",
+        "lines": [
+          [
+            "Repository",
+            "octo-org/rocket"
+          ],
+          [
+            "Title",
+            "Empty labels"
+          ]
+        ],
+        "title": "New issue in GitHub · work"
+      },
+      "connector": "github",
+      "server": "issues",
+      "tool": "issue_write"
+    },
+    "said": {
+      "labels": [],
+      "title": "Empty labels"
+    }
+  }
+]
