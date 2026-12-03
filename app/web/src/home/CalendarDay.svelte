@@ -4,7 +4,7 @@
   // wide column of the hour grid. Tasks show by their day only, never inside an event (R-7).
   import type { DayView, GridItem, TaskAction } from '../lib/ipc';
   import CalendarGrid from './CalendarGrid.svelte';
-  import TaskRow from './TaskRow.svelte';
+  import TaskRow from '../lib/pieces/TaskRow.svelte';
 
   let {
     day,
