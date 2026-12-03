@@ -113,8 +113,13 @@ The check reused a test sign-in kept from an earlier run, so no consent page ope
 **Lesson:** that revoke used the owner's own OAuth client and most likely his Google account.
 Google's revoke ends the whole grant for a user and client, so it may also have signed out his
 installed HyperMe. Live checks on the owner's account must not revoke when they share his OAuth
-client and user; they delete the local test entry only. `LIST_ONLY=1` now does that, and
-`REVOKE=1` asks for the revoke.
+client and user; they delete the local test entry only. `google_live_check` now does that by
+default, and `REVOKE=1` asks for the revoke. The owner's Settings still showed Google connected
+afterwards; the app may only notice at its next pull.
+
+**Gmail link:** the schemas give `viewUrl` only as a string, with no format, so they do not show
+whether it names the account (`authuser` or `/u/<n>/`). The owner's link check is still needed,
+or one `viewUrl` value seen on a later run that reads a thread.
 
 | Item | Value |
 | --- | --- |
