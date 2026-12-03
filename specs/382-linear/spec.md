@@ -349,8 +349,9 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
 - AC-15. The Linear job is in the scheduler every 30 minutes while present and on the morning
   event, is asked to run once after a confirmed Linear ticket, and no card's path awaits it (the
   card finishes with the fake pull blocked). (R-21)
-- AC-16. `day_context` with a marked Linear mirror, a GitHub mirror and a local task: the Linear
-  title comes wrapped with its source named, the other two as in 0.2. With the 0.3 switch off and
+- AC-16. `day_context` with a marked Linear mirror, a GitHub mirror and a local task: both mirror
+  titles come wrapped (the GitHub one already since the 0.2 fix #389, which wraps every mirror and
+  meeting title in one wrapper per call), the local task plain. With the 0.3 switch off and
   the Linear preset not loaded, the stored Linear mirror still comes wrapped. A closing tag inside
   the title cannot end the wrapper. (R-26)
 - AC-17. Similar issues: with the fake answering five matches (one completed), the card lists

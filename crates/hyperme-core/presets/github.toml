@@ -73,6 +73,10 @@ check_tool = "issue_read"
 check_args = { method = "get" }
 close_tool = "issue_write"
 close_args = { method = "update", state = "closed", state_reason = "completed" }
+# Issue titles are written by anyone who can open an issue: each mirror is marked, so its title
+# reaches a model only as data wherever the mark is read (#389). Chat's day_context wraps every
+# mirror title anyway.
+untrusted = true
 into = "issues"
 
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask".

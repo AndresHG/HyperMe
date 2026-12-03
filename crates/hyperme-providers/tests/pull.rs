@@ -175,6 +175,7 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         close_args: Default::default(),
         page_arg: None,
         page_size: Default::default(),
+        untrusted: false,
         into: "events".to_owned(),
     };
     let events = MemoryEvents::default();

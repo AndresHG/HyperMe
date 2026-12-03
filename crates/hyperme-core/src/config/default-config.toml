@@ -148,7 +148,7 @@ tools = ["add_tasks", "update_task", "finish_task"]
 command = "ticket"
 description = "create a ticket or issue in a tracker"
 words = ["ticket", "issue", "bug", "incidencia"]
-tools = ["create_ticket", "*__create_issue", "*__issue_write"]
+tools = ["create_ticket", "*__create_issue"]
 
 [[commands.keywords]]
 command = "question"

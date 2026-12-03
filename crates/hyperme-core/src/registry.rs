@@ -153,6 +153,10 @@ pub struct Pull {
     pub page_arg: Option<String>,
     #[serde(default)]
     pub page_size: BTreeMap<String, u32>,
+    /// The items this pull mirrors carry titles from outside: each task it writes is marked
+    /// untrusted, so its title reaches a model only as data (#389; spec 382 R-26).
+    #[serde(default)]
+    pub untrusted: bool,
     pub into: String,
 }
 

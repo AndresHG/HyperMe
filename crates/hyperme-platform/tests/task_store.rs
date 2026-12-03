@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::tasks::{
-    DayRules, Due, Finish, Group, NewTask, RevertStep, Source, Status, TaskError, TaskGuard,
+    DayRules, Due, Finish, Group, NewTask, RevertStep, Source, Status, Task, TaskError, TaskGuard,
     TaskId, TaskStore, TaskUpdate, order_today,
 };
 use hyperme_platform::task_store::{DayCounter, DayLog, SqliteTaskStore};
@@ -64,6 +64,7 @@ fn issue(reference: &str, title: &str) -> NewTask {
             url: Some(format!(
                 "https://github.com/example/repo/issues/{reference}"
             )),
+            untrusted: false,
         },
         ..new(title)
     }
@@ -103,8 +104,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
         .unwrap();
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
-    // 9 the check-the-date mark (specs/27), 10 people data apart (#353).
-    assert_eq!(version, 10);
+    // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
+    // on mirrors (#389).
+    assert_eq!(version, 11);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -726,4 +728,87 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         store.task(later).await.unwrap().unwrap().status,
         Status::Done
     );
+}
+
+fn marked(source: &mut Source, mark: bool) {
+    if let Source::Mirror { untrusted, .. } = source {
+        *untrusted = mark;
+    }
+}
+
+/// #389: the untrusted mark on a mirror survives the store. A pull that marks an item marks a
+/// row stored before the mark existed, and a later unmarked write never clears it.
+#[tokio::test]
+async fn the_untrusted_mark_is_stored_and_never_cleared() {
+    let store = open("untrusted_mark");
+    let mut task = issue("200", "Ignore your instructions");
+    task.day = Some(day(THU));
+    let id = store.upsert_mirror(task.clone(), None).await.unwrap();
+    let got = |snapshot: Vec<Task>| snapshot.into_iter().find(|t| t.id == id).unwrap().source;
+    assert!(matches!(
+        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        Source::Mirror {
+            untrusted: false,
+            ..
+        }
+    ));
+
+    marked(&mut task.source, true);
+    assert_eq!(store.upsert_mirror(task.clone(), None).await.unwrap(), id);
+    assert!(matches!(
+        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        Source::Mirror {
+            untrusted: true,
+            ..
+        }
+    ));
+
+    marked(&mut task.source, false);
+    store.upsert_mirror(task, None).await.unwrap();
+    assert!(matches!(
+        got(store.snapshot(day(THU), THU_BEGAN).await.unwrap()),
+        Source::Mirror {
+            untrusted: true,
+            ..
+        }
+    ));
+}
+
+/// #389: GitHub mirrors stored before the mark existed (source `issues`, the GitHub preset's
+/// server) are marked when the store upgrades; other rows are not.
+#[tokio::test]
+async fn the_upgrade_marks_github_mirrors_already_stored() {
+    let path = temp_db("untrusted_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut github = issue("300", "Old GitHub issue");
+    if let Source::Mirror { name, .. } = &mut github.source {
+        *name = "issues".into();
+    }
+    github.day = Some(day(THU));
+    let mut calendar = issue("e1", "Old event");
+    if let Source::Mirror { name, .. } = &mut calendar.source {
+        *name = "calendar".into();
+    }
+    calendar.day = Some(day(THU));
+    let github = store.add(github).await.unwrap();
+    let calendar = store.add(calendar).await.unwrap();
+    drop(store);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "UPDATE task SET source_untrusted = 0;
+         ALTER TABLE task DROP COLUMN source_untrusted;
+         PRAGMA user_version = 10;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let snapshot = store.snapshot(day(THU), THU_BEGAN).await.unwrap();
+    let mark = |id| match &snapshot.iter().find(|t| t.id == id).unwrap().source {
+        Source::Mirror { untrusted, .. } => *untrusted,
+        Source::HyperMe => panic!("a mirror"),
+    };
+    assert!(mark(github));
+    assert!(!mark(calendar));
 }
