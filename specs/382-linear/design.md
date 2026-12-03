@@ -149,7 +149,7 @@ tool = "save_issue"
 server = "linear"
 ticket = true
 plan_only = true                                     # #390: the router never gets save_issue itself
-needs = "write"
+needs = "linear.write"                                # the setup switch, saved as `<server>.<scope>` (slice 5 fix)
 title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"] }   # new; GitHub's default is Repository, ["owner", "repo"]

@@ -47,7 +47,8 @@
   {:else if card?.kind === 'command'}
     <!-- Spec 27, slice 6: what a voice command understood, and what its keys do. -->
     <h1>{card.title}</h1>
-    {#each card.lines as line, i (i)}<div class="line strong">{line}</div>{/each}
+    <!-- Spec 382 R-16a: a tracker HyperMe picked itself ("last used") is in the attention colour. -->
+    {#each card.lines as line, i (i)}<div class="line strong" class:attention={card.attention === i}>{line}</div>{/each}
     {#each card.options as option, i (i)}
       <button class="task pick" onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
         <kbd>{i + 1}</kbd><span>{option}</span>
@@ -110,6 +111,7 @@
   .line { height: 20px; line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .text { max-height: 120px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-pill-label); }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
+  .line.strong.attention { color: var(--color-orange); }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }
   .task.due i { background: var(--color-raw); box-shadow: none; }

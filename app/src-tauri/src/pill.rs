@@ -447,6 +447,9 @@ pub struct CommandView {
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
     pub second: Option<String>,
+    /// The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+    /// rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+    pub attention: Option<u32>,
 }
 
 /// A voice command's step, held for the one card that shows it (spec 27, slice 6; review of
@@ -1547,6 +1550,7 @@ mod level_tests {
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
                 main: Some("Undo".into()),
                 second: second.map(str::to_owned),
+                attention: None,
             })
         };
         let done = card(CommandStep::Done, &[], None);

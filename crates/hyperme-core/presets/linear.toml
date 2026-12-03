@@ -42,6 +42,9 @@ title = "New Linear issue"
 enter = "Create issue"
 destination = { label = "Team", args = ["team"] }
 text_arg = "description"
+# Linear turns "@name" in the text into a mention that notifies that person: the card says so
+# before ↵ (R-34).
+mentions = "@"
 # UNCONFIRMED until slice 7: list_issues and get_issue carry the identifier (MOB-42) in `id`,
 # but the save_issue answer was not checked live. (Not `key`: a preset key named so is refused
 # as a likely secret.)

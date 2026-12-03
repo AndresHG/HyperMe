@@ -1198,6 +1198,8 @@ fn needs_ok_registry(
             features: vec!["calendar".to_owned()],
             default_repo: None,
             repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
         }],
         ..hyperme_core::config::Connectors::default()
     };
