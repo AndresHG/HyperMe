@@ -92,3 +92,14 @@ Threads: 32 (16 Spanish, 16 English, 5 injection attempts). Requests: 498.
 - **Usage:** Gemini's OpenAI-compatible endpoint returned usage on streamed answers with
   `stream_options.include_usage`. Groq returned `x-ratelimit-remaining-requests` (per day), and
   886 requests were left at the end.
+
+## Decision
+
+- **The owner's choice (3 December 2026):** mail drafts and summaries use OpenAI's gpt-6-luna.
+  Groq's gpt-oss-20b stays for simple, very fast work such as dictation cleanup. The mail model
+  will be a setting with gpt-6-luna as its default; Haiku, or Sonnet for mail, may be tried
+  later. As everywhere in HyperMe, the model names live in config, never in code.
+- **For slice 2 (not measured):** name the detected language in the draft and summary prompts
+  ("Write in English", "Escribe en español") instead of "the language of the thread, Spanish or
+  English". gpt-6-luna still answered 4 of 64 drafts in the wrong language with the current
+  prompt.
