@@ -77,6 +77,8 @@ run() {
   app_pid=$!
   started=$(date +%s)
   echo "$name: pid $app_pid" >&2
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "$name: the copy stopped at launch (see ~/Library/Logs/DiagnosticReports)." >&2; app_pid=""; exit 1; }
   until_s 60
   c0=$(cpu); until_s 160; c1=$(cpu)
   echo "idle $(memory) $(echo "scale=3; ($c1 - $c0)" | bc)" > "$work/$name.idle"
@@ -90,7 +92,8 @@ run() {
     until_s 480
     notify "Done, thank you. The test copy stops now."
   fi
-  kill "$app_pid" 2>/dev/null; wait "$app_pid" 2>/dev/null || true; app_pid=""
+  kill "$app_pid" 2>/dev/null || { echo "$name: the copy stopped before the end of its run." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
   sleep 2
 }
 
