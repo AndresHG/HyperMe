@@ -62,8 +62,11 @@ tauri-plugin-dialog = "2.8.4"
 # The pure modules (pill, onboarding, geometry) are tested on every platform.
 hyperme-core.workspace = true
 serde.workspace = true
-# The morning card tests in pill.rs build dates; time is macOS-only above.
-time = { workspace = true, features = ["std"] }
+# The morning card tests in pill.rs build dates; time is macOS-only above. The calendar tests
+# write dates with its macros (time-macros, already in the tree).
+time = { workspace = true, features = ["std", "macros"] }
+# The calendar tests check what a fetch writes to the trace (calendar.rs); macOS-only above.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # tauri's own mock runtime, to test that commands send their events. Not a new crate.
 tauri = { version = "2.12.7", features = ["macos-private-api", "tray-icon", "test"] }
 # The approval card's wait and its 5-minute timeout under a paused clock (approvals.rs). Already

@@ -277,6 +277,29 @@ pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, 
     Ok(hyperme_core::chat::day_context(range, today, &tasks, &meetings).to_string())
 }
 
+/// Runs one job now, by name, such as `sync:google-calendar` for ⌘R in Calendar (spec 232,
+/// R-17). Refused while daily tasks are off.
+pub fn run_job(app: &tauri::AppHandle, job: &str) -> Result<(), String> {
+    let tasks = tasks_on(app)?;
+    tasks
+        .commands
+        .send(hyperme_core::scheduler::Command::Run {
+            job: job.to_owned(),
+        })
+        .map_err(|_| "the scheduler is not running".to_owned())
+}
+
+/// One account's client for one remote server, for a read the Calendar section makes outside
+/// the cache (spec 232, R-13).
+pub fn remote_server_for(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+    account: &str,
+    store: &Arc<SqliteTaskStore>,
+) -> Result<Option<hyperme_providers::mcp::RemoteServer>, String> {
+    server::remote_server(connector, server, account, store)
+}
+
 /// The connectors changed (an account added, removed, switched): rebuild the job table.
 pub fn jobs_changed(app: &tauri::AppHandle) {
     let Ok(tasks) = tasks_on(app) else {
@@ -324,6 +347,8 @@ struct AppUi(tauri::AppHandle);
 impl Ui for AppUi {
     fn refresh(&self) {
         crate::home::refresh(&self.0, "home");
+        // An open Calendar reloads, and ⌘R may start a sync again (spec 232, R-17, R-19).
+        crate::calendar::synced(&self.0);
         plan_nudges(&self.0);
         // Something new in Today lights the dot until Home shows it (R-21).
         let app = self.0.clone();
