@@ -199,6 +199,19 @@ struct Args {
     #[arg(long, default_value_t = 1500)]
     pace_ms: u64,
 
+    /// --mail: least time between two Groq requests; Groq's quota also feeds the app's cleanup
+    #[arg(long, default_value_t = 20_000)]
+    groq_gap_ms: u64,
+
+    /// --mail: tokens the run may spend on each Groq model before it stops (Groq sends no
+    /// daily-token header)
+    #[arg(long, default_value_t = 60_000)]
+    groq_token_cap: u64,
+
+    /// --mail: stop a Groq model when fewer requests than this are left today
+    #[arg(long, default_value_t = 300)]
+    groq_min_requests_left: u64,
+
     /// The 0.1 speech times (key release to final transcript) to add for release to card,
     /// comma-separated ms
     #[arg(long, value_delimiter = ',', default_value = "200")]
@@ -402,9 +415,20 @@ async fn mail_run(args: &Args) -> Result<()> {
         .iter()
         .map(|spec| commands::Endpoint::parse(spec, http.clone()))
         .collect::<Result<Vec<_>>>()?;
-    let records = mail::run(&mail::Options {
+    let guards: Vec<Option<mail::Guard>> = endpoints
+        .iter()
+        .map(|e| {
+            (net::host_of(&e.base_url) == Some("api.groq.com")).then(|| mail::Guard {
+                gap: Duration::from_millis(args.groq_gap_ms),
+                token_cap: args.groq_token_cap,
+                min_requests_left: args.groq_min_requests_left,
+            })
+        })
+        .collect();
+    let (records, spend) = mail::run(&mail::Options {
         set: &set,
         endpoints: &endpoints,
+        guards: &guards,
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),
     })
@@ -417,7 +441,7 @@ async fn mail_run(args: &Args) -> Result<()> {
         report::network_interface(),
         report::commit(),
         args.runs,
-        mail::markdown(&set, &endpoints, &records)
+        mail::markdown(&set, &endpoints, &records) + &mail::spend_table(&endpoints, &spend)
     );
     println!("\n{content}");
     let target = crate_dir().join("target");

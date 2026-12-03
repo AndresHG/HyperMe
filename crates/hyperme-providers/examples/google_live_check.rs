@@ -5,8 +5,8 @@
 //! cargo run -p hyperme-providers --example google_live_check
 //! ```
 //!
-//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, account
-//! `google-client`), signs in through the system browser with the read scopes only, lists each
+//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, key
+//! `google-client`, in its own item or in the app's shared item `HyperMe keys`), signs in through the system browser with the read scopes only, lists each
 //! Google MCP server's tools on `/mcp/v1` and `/mcp/v1self`, runs the preset's two pulls, and
 //! disconnects. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
 //! never a token, an event, a mail, an address or any other content.
@@ -53,12 +53,30 @@ impl SecretStore for Keychain {
             .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
             .output()
             .map_err(|e| SecretError(e.to_string()))?;
+        if out.status.success() {
+            return Ok(Some(
+                String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
+            ));
+        }
+        // The app keeps all of a service's keys in one item (hyperme-platform's keychain.rs);
+        // macOS may ask once before this tool may read it.
+        let out = Command::new("security")
+            .args([
+                "find-generic-password",
+                "-s",
+                SERVICE,
+                "-a",
+                "HyperMe keys",
+                "-w",
+            ])
+            .output()
+            .map_err(|e| SecretError(e.to_string()))?;
         if !out.status.success() {
             return Ok(None);
         }
-        Ok(Some(
-            String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
-        ))
+        let keys: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| SecretError("the shared keychain item is not readable".into()))?;
+        Ok(keys[account].as_str().map(str::to_owned))
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {

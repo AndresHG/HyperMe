@@ -311,6 +311,9 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--mail` | off | Time mail drafts and summaries (section 10) |
 | `--mail-file PATH` | the invented set | Threads for `--mail` |
 | `--mail-model SPEC` | `groq:openai/gpt-oss-20b:low` | Answers model for `--mail`; repeat to compare |
+| `--groq-gap-ms N` | `20000` | `--mail`: least time between two Groq requests, so the app's own cleanup keeps its quota |
+| `--groq-token-cap N` | `60000` | `--mail`: tokens a Groq model may spend before the run drops it (Groq sends no daily-token header) |
+| `--groq-min-requests-left N` | `300` | `--mail`: drop a Groq model when `x-ratelimit-remaining-requests` (per day) falls below this |
 
 To try the cleanup on another host, change `--llm-base-url`, `--llm-key-env` and
 `--llm-model`. Check that host's current documentation first, and use `--reasoning-effort off`

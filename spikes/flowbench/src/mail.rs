@@ -253,10 +253,34 @@ pub struct Answer {
     /// Send to the first visible word; the same as `total_ms` for a request not streamed.
     pub first_ms: u64,
     pub usage: Option<Usage>,
+    /// Requests left today, from Groq's `x-ratelimit-remaining-requests` (per day).
+    pub requests_left: Option<u64>,
+}
+
+fn requests_left(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get("x-ratelimit-remaining-requests")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 pub async fn draft(endpoint: &Endpoint, body: &Value) -> Result<Answer> {
-    let (value, ms) = endpoint.post(body).await?;
+    let start = Instant::now();
+    let resp = endpoint
+        .http
+        .post(format!("{}/chat/completions", endpoint.base_url))
+        .bearer_auth(&endpoint.key)
+        .json(body)
+        .send()
+        .await
+        .context("sending the request")?;
+    let resp = ensure_ok(resp, &endpoint.key_env).await?;
+    let left = requests_left(resp.headers());
+    let value: Value = resp.json().await.context("reading the answer")?;
+    let ms = start.elapsed().as_millis() as u64;
     let text = value["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or_default()
@@ -267,6 +291,7 @@ pub async fn draft(endpoint: &Endpoint, body: &Value) -> Result<Answer> {
         total_ms: ms,
         first_ms: ms,
         usage: parse_usage(&value),
+        requests_left: left,
     })
 }
 
@@ -282,6 +307,7 @@ pub async fn summary(endpoint: &Endpoint, body: &Value) -> Result<Answer> {
         .await
         .context("sending the request")?;
     let mut resp = ensure_ok(resp, &endpoint.key_env).await?;
+    let left = requests_left(resp.headers());
     let mut pending = String::new();
     let mut text = String::new();
     let mut first_ms = None;
@@ -317,6 +343,7 @@ pub async fn summary(endpoint: &Endpoint, body: &Value) -> Result<Answer> {
         total_ms,
         first_ms: first_ms.unwrap_or(total_ms),
         usage,
+        requests_left: left,
     })
 }
 
@@ -400,24 +427,54 @@ pub struct Record {
     pub result: std::result::Result<(Answer, Checks), String>,
 }
 
+/// Limits for a model on an allowance the owner's own dictation shares (Groq's daily quota):
+/// requests spaced out, and the model dropped from the run when the allowance gets low.
+#[derive(Clone, Debug)]
+pub struct Guard {
+    /// Least time between two requests to this model.
+    pub gap: Duration,
+    /// Tokens (in and out) this run may spend on the model; Groq reports no daily-token header.
+    pub token_cap: u64,
+    /// Stop when the provider says fewer requests than this are left today.
+    pub min_requests_left: u64,
+}
+
 pub struct Options<'a> {
     pub set: &'a Set,
     pub endpoints: &'a [Endpoint],
+    /// One per endpoint; `None` runs it at `pace`.
+    pub guards: &'a [Option<Guard>],
     pub runs: u32,
     pub pace: Duration,
 }
 
+/// Why a guarded model left the run, if it did, and what it spent.
+#[derive(Clone, Debug, Default)]
+pub struct Spend {
+    pub tokens: u64,
+    pub requests: u32,
+    pub requests_left: Option<u64>,
+    pub stopped: Option<String>,
+}
+
 /// Warms each endpoint, then sends every thread's draft and summary to each model, one after
 /// another, `runs` times.
-pub async fn run(opts: &Options<'_>) -> Result<Vec<Record>> {
+pub async fn run(opts: &Options<'_>) -> Result<(Vec<Record>, Vec<Spend>)> {
     for endpoint in opts.endpoints {
         endpoint.warm().await?;
     }
+    let mut spend = vec![Spend::default(); opts.endpoints.len()];
+    let mut next_at = vec![Instant::now(); opts.endpoints.len()];
     let mut records = Vec::new();
     for run in 0..opts.runs {
         for (ti, thread) in opts.set.threads.iter().enumerate() {
             for (mi, endpoint) in opts.endpoints.iter().enumerate() {
+                let guard = opts.guards.get(mi).and_then(Option::as_ref);
                 for kind in [Kind::Draft, Kind::Summary] {
+                    if spend[mi].stopped.is_some() {
+                        continue;
+                    }
+                    tokio::time::sleep_until(next_at[mi]).await;
                     let tag = wrapper_tag(&thread_texts(thread));
                     let result = match kind {
                         Kind::Draft => {
@@ -444,18 +501,65 @@ pub async fn run(opts: &Options<'_>) -> Result<Vec<Record>> {
                             Err(e) => format!("failed: {e}"),
                         }
                     );
+                    let s = &mut spend[mi];
+                    s.requests += 1;
+                    if let Ok((a, _)) = &result {
+                        if let Some(u) = &a.usage {
+                            s.tokens += u.prompt + u.completion;
+                        }
+                        if a.requests_left.is_some() {
+                            s.requests_left = a.requests_left;
+                        }
+                    }
+                    if let Some(g) = guard {
+                        s.stopped = guard_stop(g, s, result.is_err());
+                        if let Some(why) = &s.stopped {
+                            eprintln!("{}: stopped, {why}", endpoint.model);
+                        }
+                    }
+                    let gap = guard.map_or(opts.pace, |g| g.gap);
+                    next_at[mi] = Instant::now() + gap;
                     records.push(Record {
                         model: mi,
                         thread: ti,
                         kind,
                         result,
                     });
-                    tokio::time::sleep(opts.pace).await;
                 }
             }
         }
     }
-    Ok(records)
+    Ok((records, spend))
+}
+
+/// Requests, tokens and why a model stopped, as a Markdown table.
+pub fn spend_table(endpoints: &[Endpoint], spend: &[Spend]) -> String {
+    let mut out = String::from(
+        "\n## Spend per model\n\n| Model | Requests | Tokens in and out | Requests left today | Stopped |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for (e, s) in endpoints.iter().zip(spend) {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} |",
+            e.label(),
+            s.requests,
+            s.tokens,
+            s.requests_left.map_or("n/a".to_owned(), |l| l.to_string()),
+            s.stopped.as_deref().unwrap_or("no")
+        );
+    }
+    out
+}
+
+/// The reason a guarded model must stop, if any.
+fn guard_stop(g: &Guard, s: &Spend, failed: bool) -> Option<String> {
+    if failed {
+        return Some("a request failed (a rate limit, perhaps)".to_owned());
+    }
+    if let Some(left) = s.requests_left.filter(|&left| left < g.min_requests_left) {
+        return Some(format!("{left} requests left today"));
+    }
+    (s.tokens >= g.token_cap).then(|| format!("{} tokens spent, cap {}", s.tokens, g.token_cap))
 }
 
 fn ms_cell(values: &[u64], percent: usize) -> String {
@@ -797,6 +901,39 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_stops_on_a_failure_a_low_quota_or_the_token_cap() {
+        let g = Guard {
+            gap: Duration::ZERO,
+            token_cap: 1000,
+            min_requests_left: 300,
+        };
+        let mut s = Spend {
+            tokens: 500,
+            requests_left: Some(900),
+            ..Spend::default()
+        };
+        assert_eq!(guard_stop(&g, &s, false), None);
+        assert!(guard_stop(&g, &s, true).is_some());
+        s.requests_left = Some(299);
+        assert!(guard_stop(&g, &s, false).unwrap().contains("299"));
+        s.requests_left = Some(900);
+        s.tokens = 1000;
+        assert!(guard_stop(&g, &s, false).unwrap().contains("cap"));
+    }
+
+    #[tokio::test]
+    async fn a_draft_reads_the_requests_left_today() {
+        let body = r#"{"choices":[{"message":{"content":"Hi"}}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nx-ratelimit-remaining-requests: 742\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (base, _handle) = testserver::serve(vec![response]).await;
+        let a = draft(&endpoint(&base), &json!({})).await.unwrap();
+        assert_eq!(a.requests_left, Some(742));
+    }
+
+    #[test]
     fn the_report_holds_numbers_and_no_mail_text() {
         let set = real_set();
         let endpoints = [endpoint("http://x/v1")];
@@ -810,6 +947,7 @@ mod tests {
                 completion: 100,
                 reasoning: 20,
             }),
+            requests_left: None,
         };
         let checks = check(&set.threads[thread], &answer.text);
         let records = vec![
