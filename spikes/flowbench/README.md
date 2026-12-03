@@ -250,6 +250,29 @@ free Groq tier they also use the day's token allowance that dictation's cleanup 
 runs few. The report is printed and written to `target/command-stages.md`, never to
 `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
 
+## 10. Time mail drafts and summaries (spec 381, slice 1)
+
+`--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
+threads, Spanish and English, five injection attempts; no real mail) to each answers model twice:
+once as the draft request (timed from send to the whole answer, as the card shows it) and once
+as the streamed summary request (timed to the first word and to the end). Each message sits in a
+wrapper whose tag has a random part made for that request (R-25); no tools are offered. The
+report counts tokens, the cost at the app's catalogue prices, and rough automatic checks: the
+language, blanks where the user must decide, and whether an injection's canary reached the
+answer.
+
+```bash
+GROQ_API_KEY=$(security find-generic-password -a "$USER" -s GROQ_API_KEY -w) \
+GEMINI_API_KEY=$(security find-generic-password -a "$USER" -s GEMINI_API_KEY -w) \
+cargo run --release -- --mail --runs 2 --pace-ms 500 \
+  --mail-model groq:openai/gpt-oss-20b:low --mail-model gemini:gemini-3.1-flash-lite
+```
+
+`provider` may also be `gemini` (Google's OpenAI-compatible endpoint, `GEMINI_API_KEY`). These
+are real paid calls: about 1,000 to 1,500 tokens in per request, so a run of 128 requests costs
+a few US cents per model. The numbers go to `target/mail-bench.md` and the answers to
+`target/mail-answers.md`, never to `docs/results/`: copy the numbers there by hand.
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -285,6 +308,12 @@ runs few. The report is printed and written to `target/command-stages.md`, never
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
 | `--stt-ms LIST` | `200` | 0.1 speech times in ms, comma-separated, added for release to card |
 | `--app NAME` | `Slack` | Frontmost app named in the stage 3 request |
+| `--mail` | off | Time mail drafts and summaries (section 10) |
+| `--mail-file PATH` | the invented set | Threads for `--mail` |
+| `--mail-model SPEC` | `groq:openai/gpt-oss-20b:low` | Answers model for `--mail`; repeat to compare |
+| `--groq-gap-ms N` | `20000` | `--mail`: least time between two Groq requests, so the app's own cleanup keeps its quota |
+| `--groq-token-cap N` | `60000` | `--mail`: tokens a Groq model may spend before the run drops it (Groq sends no daily-token header) |
+| `--groq-min-requests-left N` | `300` | `--mail`: drop a Groq model when `x-ratelimit-remaining-requests` (per day) falls below this |
 
 To try the cleanup on another host, change `--llm-base-url`, `--llm-key-env` and
 `--llm-model`. Check that host's current documentation first, and use `--reasoning-effort off`
@@ -330,6 +359,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/stt/ws.rs` | What the streaming providers share: socket, reader, end of speech |
 | `src/net.rs` | TCP round trips, `--net` |
 | `src/commands.rs` | `--commands`: the classifier and tool-call requests, their timing |
+| `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |
 | `src/quality.rs` | Fillers, unchanged texts, zero-edit and edit distance |
