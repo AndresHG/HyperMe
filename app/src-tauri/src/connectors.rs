@@ -630,6 +630,8 @@ async fn finish_sign_in(
         Ok(())
     })
     .map_err(fail)?;
+    // A new sign-in brings a new token: no client keeps the old one (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
     // A new sign-in clears "Sign in again" (R-10).
     let data = account_data(&app).map_err(fail)?;
     hyperme_core::health::AccountStatusStore::clear(&*data, &account).map_err(fail)?;
@@ -903,6 +905,8 @@ pub fn connectors_cancel_sign_in() {
 #[specta::specta]
 pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<(), String> {
     let connector = account.split(':').next().unwrap_or_default().to_owned();
+    // No client keeps a disconnected account's token (spec 382, PR 437).
+    crate::tasks::forget_auth(&account);
     let preset = connector_of(&app, &connector)?;
     let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
     let data = account_data(&app)?;

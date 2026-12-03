@@ -49,6 +49,16 @@
     <h1>{card.title}</h1>
     <!-- Spec 382 R-16a: a tracker HyperMe picked itself ("last used") is in the attention colour. -->
     {#each card.lines as line, i (i)}<div class="line strong" class:attention={card.attention === i}>{line}</div>{/each}
+    <!-- Spec 382 R-28, R-29: similar open issues, filled in after the card opened; a click opens one. -->
+    {#if card.similar.length}
+      <div class="line">Similar open issues</div>
+      {#each card.similar as row, i (i)}
+        <button class="line similar" disabled={!row.link} onclick={() => commands.cardSimilarOpen(card.serial, i)}>
+          <span class="key">{row.identifier}</span><span class="title">{row.title}</span>{#if row.link}<span class="go">↗</span>{/if}
+        </button>
+      {/each}
+    {/if}
+    {#if card.note}<div class="line">{card.note}</div>{/if}
     {#each card.options as option, i (i)}
       <button class="task pick" onclick={() => commands.cardCommandPick(card.serial, i + 1)}>
         <kbd>{i + 1}</kbd><span>{option}</span>
@@ -112,6 +122,11 @@
   .text { max-height: 120px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-pill-label); }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .line.strong.attention { color: var(--color-orange); }
+  .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--color-pill-label); cursor: pointer; }
+  .line.similar:disabled { cursor: default; }
+  .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
+  .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .line.similar .go { flex: none; color: var(--color-pill-label-secondary); }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }
   .task.due i { background: var(--color-raw); box-shadow: none; }

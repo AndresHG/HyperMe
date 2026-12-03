@@ -66,10 +66,14 @@
   }
 
   function showCard(view: Card) {
+    // Spec 382 R-29 (review of PR 437): the similar issues filling in update the same command
+    // card, whose keys Rust still holds and sends no new event for, so they stay shown.
+    const same = card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial;
+    const held = keys;
     hide();
     kind = 'card';
     card = view;
-    keys = null;
+    keys = same ? held : null;
   }
 
   function handsFree(event: MouseEvent, stop: boolean) {
