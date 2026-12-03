@@ -108,6 +108,13 @@ Threads: 32 (16 Spanish, 16 English, 5 injection attempts). Requests: 498.
 
 `google_live_check` with `SCHEMAS=1 LIST_ONLY=1`: tool lists only, no mail read, then the
 sign-in was revoked and removed from the Keychain ("disconnect (revoke + keychain): yes").
+The check reused a test sign-in kept from an earlier run, so no consent page opened.
+
+**Lesson:** that revoke used the owner's own OAuth client and most likely his Google account.
+Google's revoke ends the whole grant for a user and client, so it may also have signed out his
+installed HyperMe. Live checks on the owner's account must not revoke when they share his OAuth
+client and user; they delete the local test entry only. `LIST_ONLY=1` now does that, and
+`REVOKE=1` asks for the revoke.
 
 | Item | Value |
 | --- | --- |

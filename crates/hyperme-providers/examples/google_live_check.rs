@@ -13,7 +13,10 @@
 //!
 //! `SCHEMAS=1` also prints the input and output schemas of `list_events`, `search_threads`,
 //! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and disconnects,
-//! reading no mail and no event (specs/381-mail-triage, slice 1).
+//! reading no mail and no event (specs/381-mail-triage, slice 1). It then deletes only its own
+//! Keychain entry (`google:livecheck`) and does not revoke: Google's revoke ends the whole grant
+//! for the user and OAuth client, which signs out the installed app when both share them.
+//! `REVOKE=1` revokes as well.
 //!
 //! Approvals (specs/166-gmail-approvals, slice 1, AC-15), with `KEEP=1` between runs:
 //!
@@ -510,10 +513,18 @@ async fn main() {
     if std::env::var("LIST_ONLY").is_ok_and(|v| v == "1") {
         if keep {
             println!("\nsign-in kept for the next run (KEEP=1)");
-        } else {
+        } else if std::env::var("REVOKE").is_ok_and(|v| v == "1") {
             match setup::disconnect(&oauth, &*store, &MemoryMail::default(), ACCOUNT).await {
                 Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
                 Err(e) => println!("\ndisconnect: {e}"),
+            }
+        } else {
+            // Google's revoke ends the whole grant for this user and OAuth client, so with the
+            // owner's own client it would also sign out the installed app: delete only the
+            // local test entry (REVOKE=1 revokes).
+            match store.delete(ACCOUNT) {
+                Ok(()) => println!("\ntest sign-in removed from the keychain (not revoked)"),
+                Err(e) => println!("\nremoving the test sign-in: {e}"),
             }
         }
         return;
