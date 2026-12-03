@@ -483,6 +483,9 @@ pub struct DestinationList {
     pub id: String,
     /// Each item's key with the name (`name`).
     pub name: String,
+    /// Cursor paging, as a pull's: every page is read, up to a bound.
+    #[serde(default)]
+    pub cursor: Option<Cursor>,
 }
 
 fn default_text_arg() -> String {

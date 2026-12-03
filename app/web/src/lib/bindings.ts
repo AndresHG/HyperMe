@@ -350,7 +350,7 @@ export const commands = {
 	 *  names it, for the account page's team list. Refused for an account whose connector this
 	 *  version does not show (the 0.3 switch off).
 	 */
-	connectorsDestinations: (account: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationChoice[]>("connectors_destinations", { account }, options),
+	connectorsDestinations: (account: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationChoices>("connectors_destinations", { account }, options),
 	/**
 	 *  Saves where a Linear account's tickets may go (spec 382 R-15): the teams picked, the names
 	 *  the user says, and the default.
@@ -1245,6 +1245,15 @@ export type Destination = Destination_Serialize | Destination_Deserialize;
 export type DestinationChoice = {
 	id: string,
 	name: string,
+};
+
+/**
+ *  The destinations an account can see, and whether the list was cut short (more pages than
+ *  the bound, or more with no cursor to ask for them).
+ */
+export type DestinationChoices = {
+	teams: DestinationChoice[],
+	more: boolean,
 };
 
 /**

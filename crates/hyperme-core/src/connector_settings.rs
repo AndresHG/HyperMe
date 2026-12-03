@@ -70,6 +70,23 @@ pub struct DestinationChoice {
 /// The longest destination id, name or spoken name kept.
 const MAX_DESTINATION: usize = 80;
 
+/// The most pages of a destination list read for Settings.
+pub const MAX_DESTINATION_PAGES: usize = 10;
+
+/// The destinations an account can see, and whether the list was cut short (more pages than
+/// the bound, or more with no cursor to ask for them).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DestinationChoices {
+    pub teams: Vec<DestinationChoice>,
+    pub more: bool,
+}
+
+/// `text` cut to the longest name kept, on a character boundary.
+fn cut(text: &str) -> String {
+    text.chars().take(MAX_DESTINATION).collect()
+}
+
 impl DestinationEntry {
     fn check(&self) -> Result<(), String> {
         let id_ok = !self.id.is_empty()
@@ -681,14 +698,15 @@ pub fn set_destinations(
         .iter_mut()
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("{account} is not a connected account"))?;
+    use crate::dictionary::key;
     let mut kept: Vec<DestinationEntry> = Vec::new();
     for destination in destinations {
-        let name = destination.name.trim().to_owned();
+        let name = cut(destination.name.trim());
         let said = destination
             .said
             .as_deref()
             .map(str::trim)
-            .filter(|said| !said.is_empty() && !said.eq_ignore_ascii_case(&name))
+            .filter(|said| !said.is_empty() && key(said) != key(&name))
             .map(str::to_owned);
         let destination = DestinationEntry {
             id: destination.id.trim().to_owned(),
@@ -698,6 +716,22 @@ pub fn set_destinations(
         destination.check()?;
         if !kept.iter().any(|k| k.id == destination.id) {
             kept.push(destination);
+        }
+    }
+    // A spoken name fits one team only, compared as routing compares (R-17): never another
+    // team's name, never another team's spoken name.
+    for (i, team) in kept.iter().enumerate() {
+        let Some(said) = &team.said else { continue };
+        let clash = kept.iter().enumerate().any(|(j, other)| {
+            j != i
+                && (key(&other.name) == key(said)
+                    || other.said.as_deref().is_some_and(|o| key(o) == key(said)))
+        });
+        if clash {
+            return Err(format!(
+                "\"{said}\" would fit two teams; give {} another name",
+                team.name
+            ));
         }
     }
     // An account with teams always has a default (R-15): none given takes the first.
@@ -720,7 +754,7 @@ pub fn set_destinations(
 pub async fn destination_choices(
     caller: &impl crate::sync::ToolCaller,
     connector: &Connector,
-) -> Result<Vec<DestinationChoice>, String> {
+) -> Result<DestinationChoices, String> {
     let action = connector
         .actions
         .iter()
@@ -740,25 +774,52 @@ pub async fn destination_choices(
         .clone()
         .or_else(|| connector.servers.first().map(|s| s.id.clone()))
         .ok_or_else(|| format!("{} has no server", connector.name))?;
-    let answer = caller
-        .call(
-            &server,
-            &list.tool,
-            serde_json::Value::Object(Default::default()),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    let items = answer[list.list.as_str()]
-        .as_array()
-        .ok_or_else(|| format!("{} answered with no {}", list.tool, list.list))?;
-    Ok(items
-        .iter()
-        .filter_map(|item| {
+    let mut choices = DestinationChoices {
+        teams: Vec::new(),
+        more: false,
+    };
+    let mut args = serde_json::Map::new();
+    for page in 1..=MAX_DESTINATION_PAGES {
+        let answer = caller
+            .call(&server, &list.tool, serde_json::Value::Object(args.clone()))
+            .await
+            .map_err(|e| e.to_string())?;
+        let items = answer[list.list.as_str()]
+            .as_array()
+            .ok_or_else(|| format!("{} answered with no {}", list.tool, list.list))?;
+        for item in items {
             let text = |key: &str| item[key].as_str().map(str::trim).filter(|t| !t.is_empty());
-            Some(DestinationChoice {
-                id: text(&list.id)?.to_owned(),
-                name: text(&list.name)?.to_owned(),
-            })
-        })
-        .collect())
+            let (Some(id), Some(name)) = (text(&list.id), text(&list.name)) else {
+                continue;
+            };
+            if !choices.teams.iter().any(|t| t.id == id) {
+                choices.teams.push(DestinationChoice {
+                    id: id.to_owned(),
+                    // A long name is cut, so it never stops the list or the save.
+                    name: cut(name),
+                });
+            }
+        }
+        let Some(cursor) = &list.cursor else { break };
+        if answer[cursor.more.as_str()] != serde_json::Value::Bool(true) {
+            break;
+        }
+        match answer[cursor.next.as_str()]
+            .as_str()
+            .filter(|c| !c.is_empty())
+        {
+            Some(next) if page < MAX_DESTINATION_PAGES => {
+                args.insert(
+                    cursor.arg.clone(),
+                    serde_json::Value::String(next.to_owned()),
+                );
+            }
+            // More teams than the bound, or more with no cursor to ask for them.
+            _ => {
+                choices.more = true;
+                break;
+            }
+        }
+    }
+    Ok(choices)
 }

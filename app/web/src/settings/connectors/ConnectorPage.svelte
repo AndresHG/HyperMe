@@ -37,13 +37,13 @@
   async function loadTeams() {
     teamState = 'Loading…';
     try {
-      const listed = await commands.connectorsDestinations(page.id);
+      const { teams: listed, more } = await commands.connectorsDestinations(page.id);
       for (const t of listed) {
         const kept = teams.find((k) => k.id === t.id);
         if (kept) kept.name = t.name;
         else teams.push({ id: t.id, name: t.name, said: '', use: false });
       }
-      teamState = listed.length ? '' : 'This account sees no teams.';
+      teamState = !listed.length ? 'This account sees no teams.' : more ? `More teams than ${listed.length} were not shown.` : '';
     } catch (e) {
       teamState = String(e);
     }

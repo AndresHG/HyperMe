@@ -40,7 +40,7 @@ plan_only = true
 needs = "write"
 title = "New Linear issue"
 enter = "Create issue"
-destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name" } }
+destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name", cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" } } }
 text_arg = "description"
 # UNCONFIRMED until slice 7: list_issues and get_issue carry the identifier (MOB-42) in `id`,
 # but the save_issue answer was not checked live. (Not `key`: a preset key named so is refused

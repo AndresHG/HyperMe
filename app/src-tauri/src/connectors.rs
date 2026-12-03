@@ -496,7 +496,7 @@ pub fn connectors_set_repos(
 pub async fn connectors_destinations(
     app: AppHandle,
     account: String,
-) -> Result<Vec<cs::DestinationChoice>, String> {
+) -> Result<cs::DestinationChoices, String> {
     let connector = account.split(':').next().unwrap_or_default();
     let preset = connector_of(&app, connector)?;
     let action = preset

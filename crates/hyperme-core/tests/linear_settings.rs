@@ -37,16 +37,21 @@ fn preset(id: &str) -> hyperme_core::registry::Connector {
         .unwrap()
 }
 
-/// A fake account server: answers one tool with a recorded shape and counts the calls.
+/// A fake account server: answers one tool with recorded shapes, one page per call (the last
+/// again after that), and counts the calls.
 struct Fake {
-    answer: Value,
+    pages: Vec<Value>,
     calls: Mutex<Vec<(String, String, Value)>>,
 }
 
 impl Fake {
     fn new(answer: Value) -> Self {
+        Fake::pages(vec![answer])
+    }
+
+    fn pages(pages: Vec<Value>) -> Self {
         Fake {
-            answer,
+            pages,
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -54,11 +59,10 @@ impl Fake {
 
 impl ToolCaller for Fake {
     async fn call(&self, server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((server.to_owned(), tool.to_owned(), args));
-        Ok(self.answer.clone())
+        let mut calls = self.calls.lock().unwrap();
+        let page = self.pages[calls.len().min(self.pages.len() - 1)].clone();
+        calls.push((server.to_owned(), tool.to_owned(), args));
+        Ok(page)
     }
 }
 
@@ -102,11 +106,12 @@ fn the_write_switch_decides_the_consent_scopes() {
 #[tokio::test]
 async fn the_teams_come_from_list_teams() {
     let fake = Fake::new(teams_answer());
-    let teams = cs::destination_choices(&fake, &preset("linear"))
+    let choices = cs::destination_choices(&fake, &preset("linear"))
         .await
         .unwrap();
+    assert!(!choices.more);
     assert_eq!(
-        teams,
+        choices.teams,
         [
             DestinationChoice {
                 id: "MOB".to_owned(),
@@ -333,5 +338,126 @@ fn the_account_row_shows_the_default_team() {
     assert_eq!(
         rows.iter().find(|r| r.id == "linear:test").unwrap().state,
         "Sign in again"
+    );
+}
+
+/// R-15 (review of PR 433): every page of `list_teams` is read, each asking for the cursor the
+/// page before gave; a list longer than the bound says more teams were not shown.
+#[tokio::test]
+async fn the_teams_come_from_every_page() {
+    let team =
+        |key: &str, name: &str| json!({ "id": format!("uuid-{key}"), "key": key, "name": name });
+    let fake = Fake::pages(vec![
+        json!({ "teams": [team("MOB", "Mobile")], "cursor": "page-2", "hasNextPage": true }),
+        json!({ "teams": [team("WEB", "Web")], "hasNextPage": false }),
+    ]);
+    let choices = cs::destination_choices(&fake, &preset("linear"))
+        .await
+        .unwrap();
+    let ids: Vec<&str> = choices.teams.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["MOB", "WEB"]);
+    assert!(!choices.more);
+    let calls = fake.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].2, json!({}));
+    assert_eq!(calls[1].2, json!({ "cursor": "page-2" }));
+
+    // A server that never stops: the bound holds and the page says more were not shown.
+    let endless = Fake::new(
+        json!({ "teams": [team("MOB", "Mobile")], "cursor": "again", "hasNextPage": true }),
+    );
+    let choices = cs::destination_choices(&endless, &preset("linear"))
+        .await
+        .unwrap();
+    assert!(choices.more);
+    assert_eq!(choices.teams.len(), 1, "a team seen twice is listed once");
+    assert_eq!(
+        endless.calls.lock().unwrap().len(),
+        cs::MAX_DESTINATION_PAGES
+    );
+
+    // More pages but no cursor to ask with: what came is kept, marked as cut short.
+    let stuck = Fake::new(json!({ "teams": [team("MOB", "Mobile")], "hasNextPage": true }));
+    let choices = cs::destination_choices(&stuck, &preset("linear"))
+        .await
+        .unwrap();
+    assert!(choices.more);
+    assert_eq!(stuck.calls.lock().unwrap().len(), 1);
+}
+
+/// R-15 (review of PR 433): a team name longer than the config keeps is cut, not refused, so
+/// one long name never stops the list or the save.
+#[tokio::test]
+async fn a_long_team_name_is_cut() {
+    let long = "Ñ".repeat(120);
+    let fake =
+        Fake::new(json!({ "teams": [{ "key": "MOB", "name": long }], "hasNextPage": false }));
+    let choices = cs::destination_choices(&fake, &preset("linear"))
+        .await
+        .unwrap();
+    let name = &choices.teams[0].name;
+    assert_eq!(name.chars().count(), 80);
+    let mut connectors = connectors(LINEAR);
+    let picked = [DestinationEntry {
+        id: "MOB".to_owned(),
+        name: name.clone(),
+        said: None,
+    }];
+    cs::set_destinations(&mut connectors, "linear:test", "MOB", &picked).unwrap();
+    // A name sent longer than that is cut on save too.
+    let picked = [DestinationEntry {
+        id: "MOB".to_owned(),
+        name: long.clone(),
+        said: None,
+    }];
+    cs::set_destinations(&mut connectors, "linear:test", "MOB", &picked).unwrap();
+    assert_eq!(
+        connectors.accounts[0].destinations[0].name.chars().count(),
+        80
+    );
+}
+
+/// R-15, R-17 (review of PR 433): spoken names compare as routing does, case and accents
+/// folded. One that only repeats its own team's name is dropped; one two teams share, or one
+/// that is another team's name, is refused, so a spoken name never fits two teams.
+#[test]
+fn spoken_names_never_fit_two_teams() {
+    let team = |id: &str, name: &str, said: Option<&str>| DestinationEntry {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        said: said.map(str::to_owned),
+    };
+    let mut connectors = connectors(LINEAR);
+    cs::set_destinations(
+        &mut connectors,
+        "linear:test",
+        "DIS",
+        &[
+            team("DIS", "Diseño", Some("DISEÑO")),
+            team("WEB", "Web", Some("página")),
+            team("OPS", "Operación", Some("OPERACION")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(connectors.accounts[0].destinations[0].said, None);
+    assert_eq!(
+        connectors.accounts[0].destinations[1].said.as_deref(),
+        Some("página")
+    );
+    // Accents fold: "OPERACION" only repeats "Operación".
+    assert_eq!(connectors.accounts[0].destinations[2].said, None);
+
+    let shared = [
+        team("MOB", "Mobile", Some("Apps")),
+        team("WEB", "Web", Some("apps")),
+    ];
+    let error = cs::set_destinations(&mut connectors, "linear:test", "MOB", &shared).unwrap_err();
+    assert!(error.contains("\"Apps\" would fit two teams"), "{error}");
+    let other = [team("MOB", "Mobile", Some("Wéb")), team("WEB", "Web", None)];
+    assert!(cs::set_destinations(&mut connectors, "linear:test", "MOB", &other).is_err());
+    // The refused saves left the account as it was.
+    assert_eq!(
+        connectors.accounts[0].default_destination.as_deref(),
+        Some("DIS")
     );
 }
