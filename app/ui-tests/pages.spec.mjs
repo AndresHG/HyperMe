@@ -994,6 +994,411 @@ test('pill-edited-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
+// --- The quick sheet (spec 391, slice 3) --------------------------------------------------------
+// Rust opens it with the pill's `sheet` view (slice 3's second PR wires the bubble); here a check
+// sends that view itself. Sheet keys come from Rust's card-keys tap as `sheet-key` events.
+
+const sheetNow = Date.UTC(2026, 10, 27, 9, 30);
+const sheetTurn = (id, question, answer) => ({ id, asked_ms: sheetNow, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false });
+const sheetItem = (id, minutes, text, app, state = 'done') => ({
+  id, started_ms: sheetNow - minutes * 60000, app, language: 'en', text, state, message: state === 'failed' ? 'No connection' : null,
+  has_audio: true, sample: false, audio_ms: 12000, heard: null, instruction: null, actions: [],
+});
+// The Chat and Dictations tabs read through Home's own commands (sheet.rs, D-7).
+const sheetFixtures = () => ({
+  chat_threads: [{ id: 2, started_ms: sheetNow - 60000, updated_ms: sheetNow - 60000, question: 'When is the dentist?', turns: 2 }],
+  chat_turns: [
+    sheetTurn(21, 'When is the dentist?', 'Tomorrow at 10. <img src=x onerror="window.__xss=1"> https://example.com/visit'),
+    sheetTurn(22, 'And the address?', 'Main Street 4, second floor.'),
+  ],
+  home_page: [
+    sheetItem(14, 3, 'Send the weekly update to the team before lunch.', 'Mail'),
+    sheetItem(13, 20, '', 'Slack', 'failed'),
+    sheetItem(12, 95, 'Remind me to review the design tokens pull request, and to book the room for the offsite next month.', 'Notes'),
+  ],
+});
+
+// `then` runs in the page after the fixtures are set, for overrides that are functions.
+async function openSheet(page, size = { width: 420, height: 520 }, overrides = {}, then = null) {
+  await page.addInitScript(({ fixtures, overrides }) => {
+    window.__mockOverrides = { ...fixtures, ...overrides };
+  }, { fixtures: sheetFixtures(), overrides });
+  if (then) await page.addInitScript(then);
+  await open(page, 'pill.html', size);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+}
+
+const sheetKey = (page, key) => page.evaluate((k) => window.__mockEmit('sheet-key', k), key);
+const invokes = (page, cmd) => page.evaluate((c) => window.__mockInvokes.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+
+// AC-15 (sheet images), R-15, R-16, R-18 to R-21: the sheet opens on the tab sheet_open names,
+// with the date, Open in HyperMe, four tabs with Today's and Waiting's counts, and each tab's
+// rows; dark in both appearances; tabs switch by click and by ⌘1 to ⌘4.
+test('sheet', async ({ page }) => {
+  const outside = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+  });
+  await openSheet(page);
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('header')).toContainText('Friday 27 November');
+  await expect(sheet.locator('header button.pop')).toHaveText('Open in HyperMe');
+  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today3', 'Waiting2', 'Chat', 'Dictations']);
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  // Today: the next event, the open tasks in Home's rows, and the done count folded.
+  await expect(sheet.locator('[data-piece="meeting-line"]')).toHaveCount(1);
+  await expect(sheet.locator('[data-piece="meeting-line"]')).toContainText('Design review');
+  await expect(sheet.locator('[data-piece="task-row"] .title')).toHaveText([
+    'Review the design tokens pull request', 'Send the weekly update', 'Book the team offsite room',
+  ]);
+  await expect(sheet.locator('.done-line')).toHaveText('2 done');
+  // Dark in both appearances (R-15): the sheet's root takes the dark scope.
+  expect(await sheet.evaluate((el) => getComputedStyle(el).getPropertyValue('--color-label').trim())).toMatch(/^(#ffffffd8|rgba\(255, 255, 255, 0\.847\))$/);
+  await expect(page).toHaveScreenshot('sheet-today.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // Waiting (R-19): each item with its source, one line and Review; ⌘2 shows it.
+  await sheetKey(page, 'tab-2');
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Waiting2');
+  await expect(sheet.locator('[data-piece="waiting-row"]')).toHaveCount(2);
+  await expect(sheet.locator('[data-piece="waiting-row"]').first()).toContainText('Allow HyperMe to create a draft?');
+  await expect(sheet.locator('[data-piece="waiting-row"] button')).toHaveText(['Review', 'Review']);
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('home_waiting');
+  await expect(page).toHaveScreenshot('sheet-waiting.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // Chat (R-20): the newest thread's turns as plain text, never HTML, and the way to older chats.
+  await sheet.locator('[role="tab"]', { hasText: 'Chat' }).click();
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  const answer = sheet.locator('[data-piece="chat-turn"] .answer').first();
+  await expect(answer).toContainText('<img src=x onerror=');
+  await expect(answer.locator('img')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  await expect(sheet.locator('button.older')).toHaveText('Older chats in HyperMe');
+  expect(await invokes(page, 'chat_threads')).toEqual([{ before: null, limit: 1 }]);
+  await expect(page).toHaveScreenshot('sheet-chat.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A link opens through Chat's own command (web links only).
+  await answer.locator('a').click();
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+
+  // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
+  await sheetKey(page, 'tab-4');
+  await expect(sheet.locator('.dictation')).toHaveCount(3);
+  expect(await invokes(page, 'home_page')).toEqual([{ before: null, limit: 10 }]);
+  const lines = await sheet.locator('.dictation .text').evaluateAll((els) => els.map((e) => e.scrollHeight <= parseFloat(getComputedStyle(e).lineHeight) * 1.5));
+  expect(lines).toEqual([true, true, true]);
+  await expect(sheet.locator('.dictation button.retry')).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-dictations.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await sheet.locator('.dictation button.retry').click();
+  expect(await invokes(page, 'home_retry')).toEqual([{ id: 13 }]);
+  await sheet.locator('.dictation').first().click();
+  expect(await invokes(page, 'home_copy')).toEqual([{ id: 14 }]);
+  await expect(sheet.locator('.note')).toHaveText('Copied');
+
+  // Back to Today reads it again (R-28).
+  await sheetKey(page, 'tab-1');
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  expect(await invokes(page, 'sheet_today')).toHaveLength(1);
+  expect(outside).toEqual([]);
+});
+
+// AC-15, R-22: each tab with nothing to show says its one line.
+test('sheet-empty', async ({ page }) => {
+  const emptyToday = { lines: [], done_today: 0, waiting: [], tomorrow: '2026-11-28', today: '2026-11-27', meetings: [], has_new: false };
+  await openSheet(page, undefined, {
+    sheet_open: {
+      tab: 'today', today: { page: emptyToday, count: 0 }, waiting: [],
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    },
+    sheet_today: { page: emptyToday, count: 0 },
+    home_waiting: [],
+    chat_threads: [],
+    home_page: [],
+  });
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today', 'Waiting', 'Chat', 'Dictations']);
+  const empties = ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'];
+  for (const [i, line] of empties.entries()) {
+    await sheetKey(page, `tab-${i + 1}`);
+    await expect(sheet.locator('.empty')).toHaveText(line);
+    await expect(page).toHaveScreenshot(`sheet-empty-${i + 1}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+  // No thread: Chat asks for no turns.
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_turns');
+});
+
+// AC-15, R-39: each tab at the smallest size (360 by 400) and at a large one (900 by 800), with
+// nothing clipped or overlapping.
+for (const [name, size] of [['small', { width: 360, height: 400 }], ['large', { width: 900, height: 800 }]]) {
+  test(`sheet-${name}`, async ({ page }) => {
+    await openSheet(page, size);
+    for (let tab = 1; tab <= 4; tab++) {
+      await sheetKey(page, `tab-${tab}`);
+      await expect(page.locator('#sheet [role="tab"]').nth(tab - 1)).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#sheet .content > *').first()).toBeVisible();
+      expect(await layoutProblems(page)).toEqual([]);
+      const box = await page.locator('#sheet').boundingBox();
+      expect([box.width, box.height]).toEqual([size.width, size.height]);
+    }
+    await sheetKey(page, 'tab-1');
+    await expect(page).toHaveScreenshot(`sheet-${name}.png`);
+  });
+}
+
+// AC-8, AC-10 (page half), R-25, R-27: ↑ and ↓ move between rows, ↵ does the row's main action
+// (a task: done through Home's own command, ⌘Z undoes it), ⌘↵ its second, ⌘1 to ⌘4 switch tabs,
+// ⌘↑ pops out to the same place in Home, Esc closes; the buttons show their keys only while the
+// sheet holds them, and say to click once the user typed.
+test('sheet-keys', async ({ page }) => {
+  // Done on a mirrored issue returns "Close … in GitHub too?"; the first ⌘Z fails once.
+  await openSheet(page, undefined, {}, () => {
+    let failOnce = true;
+    window.__mockOverrides.tasks_act = ({ id, action }) => {
+      if (action === 'undone' && failOnce) {
+        failOnce = false;
+        throw new Error('The task list could not be written');
+      }
+      return action === 'done' ? { task: id, question: 'Close #12 in GitHub too?' } : null;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const rows = sheet.locator('[data-piece="task-row"]');
+  // Review of PR 425: the sheet's rows offer only Done; no Tomorrow, Rename or Drop, and a
+  // double-click never opens a field that would take the keyboard (R-24).
+  await expect(rows.first().locator('.acts')).toHaveCount(0);
+  await rows.first().locator('.title').dblclick();
+  await expect(sheet.locator('input')).toHaveCount(0);
+  await sheetKey(page, 'down');
+  await expect(rows.nth(0)).toHaveClass(/sel/);
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'down');
+  await expect(rows.nth(2)).toHaveClass(/sel/);
+  await sheetKey(page, 'up');
+  await expect(rows.nth(1)).toHaveClass(/sel/);
+  await expect(rows.nth(2)).not.toHaveClass(/sel/);
+  // ↵ marks the selected task done, once even when pressed twice fast (review of PR 425), and
+  // ⌘Z puts it back, both through tasks_act. A ⌘Z that fails can be pressed again.
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'enter');
+    window.__mockEmit('sheet-key', 'enter');
+  });
+  await expect(sheet.locator('.note')).toHaveText('Done · ⌘Z to undo');
+  await sheetKey(page, 'undo');
+  await expect(sheet.locator('.note')).toContainText('could not be written');
+  await sheetKey(page, 'undo');
+  expect(await invokes(page, 'tasks_act')).toEqual([
+    { id: 2, action: 'done', value: null },
+    { id: 2, action: 'undone', value: null },
+    { id: 2, action: 'undone', value: null },
+  ]);
+  await expect(sheet.locator('.note')).toHaveText('');
+  // The GitHub offer is not answered from the sheet: never a silent No (review of PR 425).
+  expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
+  // Nothing more to undo.
+  await sheetKey(page, 'undo');
+  expect(await invokes(page, 'tasks_act')).toHaveLength(3);
+  // A click on a row's check does the same as Home's.
+  await rows.nth(0).locator('.check').click();
+  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 1, action: 'done', value: null });
+
+  // Waiting: ↵ is Review, which opens the item's place through Rust (R-19).
+  await sheetKey(page, 'tab-2');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  expect(await invokes(page, 'sheet_review')).toEqual([{ place: { kind: 'account', account: 'google:personal' } }]);
+
+  // Dictations: ↵ copies, ⌘↵ pastes again into the app in front (R-21).
+  await sheetKey(page, 'tab-4');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await sheetKey(page, 'cmd-enter');
+  expect(await invokes(page, 'home_copy')).toEqual([{ id: 14 }]);
+  expect(await invokes(page, 'home_paste')).toEqual([{ id: 14 }]);
+
+  // The keys show only while the sheet holds them (R-25).
+  const pop = sheet.locator('header button.pop');
+  await expect(pop).toHaveText('Open in HyperMe');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(pop).toHaveText('Open in HyperMe⌘↑');
+  await expect(sheet.locator('.hint')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(pop).toHaveText('Open in HyperMe');
+  await expect(sheet.locator('.hint')).toHaveText('Click to choose');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(sheet.locator('.hint')).toHaveText('Keys need Accessibility · click');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // ⌘↑ on Chat opens Home on the thread shown, and the sheet closes on that tab.
+  await sheetKey(page, 'tab-3');
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  await sheetKey(page, 'pop-out');
+  expect(await invokes(page, 'sheet_pop_out')).toEqual([{ tab: 'chat', thread: 2 }]);
+  await expect(sheet).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'chat' }]);
+});
+
+// R-26, R-27: Esc closes the sheet on the tab shown; the header's button pops out from Today to
+// Home's Home page; Older chats opens Home → Chat.
+test('sheet-close', async ({ page }) => {
+  await openSheet(page);
+  await sheetKey(page, 'tab-2');
+  await sheetKey(page, 'escape');
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }]);
+  // Opened again, Esc is no longer for the old sheet: one close per sheet.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await page.locator('#sheet header button.pop').click();
+  expect(await invokes(page, 'sheet_pop_out')).toEqual([{ tab: 'today', thread: null }]);
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await sheetKey(page, 'tab-3');
+  await page.locator('#sheet button.older').click();
+  expect((await invokes(page, 'sheet_pop_out')).at(-1)).toEqual({ tab: 'chat', thread: null });
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }, { tab: 'today' }, { tab: 'chat' }]);
+  // A dictation's pill replaces the sheet, which closes on its tab too.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet')).toBeVisible();
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toHaveLength(4);
+});
+
+// Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
+// tab; the others work. With the 0.2 preview off Rust refuses every sheet read: nothing is drawn.
+test('sheet-failures', async ({ page }) => {
+  await openSheet(page, undefined, {
+    sheet_open: {
+      tab: 'today', today: null, waiting: [],
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    },
+  }, () => {
+    window.__mockOverrides.home_page = () => { throw new Error('The history could not be read'); };
+  });
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('.unread')).toContainText('Could not load');
+  await sheet.locator('.unread button').click();
+  await expect(sheet.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await sheetKey(page, 'tab-4');
+  await expect(sheet.locator('.unread')).toContainText('Could not load');
+  await sheetKey(page, 'tab-3');
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Review of PR 425: an answer still coming (a turn `asking`) says "Thinking…", as in Home.
+test('sheet-chat-thinking', async ({ page }) => {
+  await openSheet(page, undefined, {
+    chat_turns: [{ id: 31, asked_ms: sheetNow, question: 'Where is the offsite?', answer: null, state: 'asking', message: null, model: 'fake', has_audio: false }],
+  });
+  await sheetKey(page, 'tab-3');
+  await expect(page.locator('#sheet [data-piece="chat-turn"] .answer')).toHaveText('Thinking…');
+  await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveAttribute('aria-busy', 'true');
+});
+
+test('sheet-preview-off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet is part of the 0.2 preview'); } };
+  });
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('sheet_open');
+  await expect(page.locator('#sheet [role="tab"]')).toHaveCount(0);
+  await expect(page.locator('#sheet')).toHaveCount(0);
+});
+
+// AC-19 (R-44): the sheet draws Home's own pieces, never a copy. The sheet's source imports each
+// piece from lib/pieces and no other file draws one; at Home's width each piece in the sheet
+// matches its picture in Home (dark, as the sheet always is).
+test('sheet-pieces-are-home-pieces', async ({ page }) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const web = path.resolve(import.meta.dirname, '../web/src');
+  const sheetSrc = fs.readdirSync(path.join(web, 'pill/sheet')).map((f) => fs.readFileSync(path.join(web, 'pill/sheet', f), 'utf8')).join('\n');
+  for (const piece of ['TaskRow', 'MeetingLine', 'ChatTurn', 'DictationText', 'WaitingRow']) {
+    expect(sheetSrc).toContain(`lib/pieces/${piece}.svelte`);
+  }
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
+  const drawers = walk(web).filter((f) => f.endsWith('.svelte') && fs.readFileSync(f, 'utf8').includes('data-piece='));
+  expect(drawers.map((f) => path.relative(web, f)).sort()).toEqual([
+    'lib/pieces/ChatTurn.svelte', 'lib/pieces/DictationText.svelte', 'lib/pieces/MeetingLine.svelte',
+    'lib/pieces/TaskRow.svelte', 'lib/pieces/WaitingRow.svelte',
+  ]);
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript((fixtures) => {
+    window.__mockOverrides = {
+      ...fixtures,
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+    };
+  }, sheetFixtures());
+  // Home: one picture of each piece, and its width.
+  await open(page, 'home.html#home', { width: 1000, height: 700 });
+  const homeRow = page.locator('#today-root [data-piece="task-row"]').nth(2);
+  const homeMeet = page.locator('#today-root [data-piece="meeting-line"]').nth(1);
+  const width = async (l) => (await l.boundingBox()).width;
+  const rowW = await width(homeRow);
+  const meetW = await width(homeMeet);
+  const homeRowShot = await homeRow.screenshot();
+  const homeMeetShot = await homeMeet.screenshot();
+  await page.goto('home.html#chat');
+  await page.waitForLoadState('networkidle');
+  const homeQuestion = await page.locator('#chat [data-piece="chat-turn"] .question').first().screenshot();
+  const homeAnswer = await page.locator('#chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
+  const answerW = await width(page.locator('#chat [data-piece="chat-turn"]').nth(1));
+  // A History row's text and app (review of PR 425), on a plain background: History's rows are
+  // cards and the sheet's are not, so only the piece's own drawing is compared.
+  const plain = '.row, .dictation { background: transparent !important; }';
+  await page.goto('home.html#history');
+  await page.waitForLoadState('networkidle');
+  await page.addStyleTag({ content: plain });
+  await page.mouse.move(0, 0);
+  const homeBody = page.locator('#history .row[data-id="14"] .body');
+  const bodyW = await width(homeBody);
+  const homeBodyShot = await homeBody.screenshot();
+
+  // The sheet, sized so each piece is as wide as in Home.
+  const sheetAt = async (pieceWidth, locate) => {
+    await page.goto('pill.html');
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+    await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+    const piece = await locate();
+    const extra = (await page.viewportSize()).width - (await width(piece));
+    await page.setViewportSize({ width: Math.round(pieceWidth + extra), height: 700 });
+    expect(await width(piece)).toBeCloseTo(pieceWidth, 0);
+    return piece;
+  };
+  const row = await sheetAt(rowW, async () => page.locator('#sheet [data-piece="task-row"]').nth(2));
+  expect(Buffer.compare(await row.screenshot(), homeRowShot)).toBe(0);
+  const meet = await sheetAt(meetW, async () => page.locator('#sheet [data-piece="meeting-line"]'));
+  expect(Buffer.compare(await meet.screenshot(), homeMeetShot)).toBe(0);
+  const turn = await sheetAt(answerW, async () => {
+    await sheetKey(page, 'tab-3');
+    await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveCount(2);
+    return page.locator('#sheet [data-piece="chat-turn"]').nth(1);
+  });
+  expect(Buffer.compare(await page.locator('#sheet [data-piece="chat-turn"] .question').first().screenshot(), homeQuestion)).toBe(0);
+  expect(Buffer.compare(await turn.locator('.answer').screenshot(), homeAnswer)).toBe(0);
+  const body = await sheetAt(bodyW, async () => {
+    await sheetKey(page, 'tab-4');
+    await expect(page.locator('#sheet .dictation')).toHaveCount(3);
+    await page.addStyleTag({ content: plain });
+    await page.mouse.move(0, 0);
+    return page.locator('#sheet .dictation').first().locator('.body');
+  });
+  expect(Buffer.compare(await body.screenshot(), homeBodyShot)).toBe(0);
+});
+
 // #327: keys a newer HyperMe wrote show in the Setup check, one line each, as kept and ignored;
 // with none, the row is absent.
 test('setup-config-warnings', async ({ page }) => {

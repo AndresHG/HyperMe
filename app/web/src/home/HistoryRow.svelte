@@ -5,7 +5,7 @@
   // (#370). Under the text, the bar shows the step in progress (Fix a word, Delete) or a notice. The flag icon is kept for Send feedback
   // (#295).
   import type { Item } from '../lib/ipc';
-  import { marks, timeFormat } from './format';
+  import DictationText from '../lib/pieces/DictationText.svelte';
   import Icon from './Icon.svelte';
   import { player, toggle } from './player.svelte';
   import { stateOf } from './rows.svelte';
@@ -100,17 +100,7 @@
     ondetails();
   }}
 >
-  <time>{timeFormat.format(new Date(item.started_ms))}</time>
-  <div class="body">
-    <span class="text" onmouseup={onfixtext} ondblclick={() => setTimeout(onfixtext, 0)}>
-      {#if failed}{item.message || 'Failed'}{:else}{#each marks(item.text || '', words) as piece, i (i)}{#if piece.marked}<mark
-            >{piece.text}</mark
-          >{:else}{piece.text}{/if}{/each}{/if}
-    </span>
-    <span class="app"
-      >{item.app || ''}{#if item.instruction}<span class="tag edit" title="A voice edit of selected text: what you asked for">Edit · {item.instruction}</span
-        >{/if}{#if item.sample}<span class="tag truth" title="Kept with its audio as ground truth for benchmarks">Ground truth</span>{/if}</span>
-  </div>
+  <DictationText {item} {words} working={row.working} onfixtext={onfixtext} />
   <!-- The tools on hover, as in Wispr Flow: Play, Copy, Correct and the rest under ⋯ (⌘K); a
        failed dictation shows Retry instead (R-13, R-16). -->
   <div class="tools">
@@ -189,11 +179,6 @@
   .row.last { border-bottom-left-radius: var(--radius-card); border-bottom-right-radius: var(--radius-card); }
   .row:hover { background: var(--color-hover); }
   .row.sel { background: var(--color-accent-soft); }
-  time { color: var(--color-label-secondary); font-variant-numeric: tabular-nums; font-size: var(--text-callout); line-height: 1.45; }
-  .body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-  .text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; -webkit-user-select: text; user-select: text; }
-  .app { font-size: var(--text-subheadline); color: var(--color-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row.failed .text { color: var(--color-orange-text); }
   .tools { grid-column: 3; grid-row: 1; justify-self: end; display: flex; gap: var(--space-1); visibility: hidden; }
   .row:hover .tools, .row.sel .tools, .row.failed .tools, .tools:has(.on) { visibility: visible; }
   .icon { width: var(--control-height); height: var(--control-height); border-radius: var(--radius-control); border: 0; background: transparent; color: var(--color-label-secondary); display: flex; align-items: center; justify-content: center; padding: 0; }
@@ -208,9 +193,5 @@
   .ask { color: var(--color-label); }
   .ask.warn { color: var(--color-orange-text); }
   kbd { font: var(--text-subheadline) var(--font-system); color: var(--color-label-secondary); padding: 0 var(--space-1); }
-  /* A quiet tag after the app: Ground truth, and a voice edit's instruction (spec 151, R-28). */
-  .tag { margin-left: var(--space-2); padding: 0 var(--space-1); border-radius: var(--radius-small); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
   input { font: inherit; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: var(--border-width) solid var(--color-accent); background: var(--color-content-bg); color: inherit; width: 200px; }
-  .row.working .text { color: var(--color-label-secondary); }
-  mark { background: color-mix(in srgb, var(--color-accent) 28%, transparent); color: inherit; border-radius: var(--radius-small); padding: 0 0; }
 </style>

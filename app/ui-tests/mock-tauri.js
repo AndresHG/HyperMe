@@ -19,6 +19,17 @@
   const long = 'Send the weekly update to the team before lunch. Mention that the release moved to Thursday, that the design review is done, and ask who can take the support rotation next week.';
   // Spec 267: the first Correct asks to keep samples; once agreed, it saves.
   let agreed = false;
+  // The quick sheet's Today: Home's Today block cut to the next event (sheet.rs `limit_today`).
+  const sheetToday = () => {
+    const page = structuredClone(fixtures.home_today);
+    page.meetings = page.meetings.filter((m) => !m.past).slice(0, 1);
+    page.waiting = [];
+    return page;
+  };
+  const sheetWaiting = [
+    { from: 'connector', summary: 'Allow HyperMe to create a draft?', review: { kind: 'account', account: 'google:personal' } },
+    { from: 'stale_task', summary: 'Renew the passport', review: { kind: 'today', task: 9 } },
+  ];
   const fixtures = {
     home_info: { history: true, dictionary: true, unknown_settings: 0 },
     // The 0.2 preview switch, on as in the owner's copy; a check sets it off with
@@ -153,6 +164,22 @@
         { title: 'Design review', start: '11:00', end: '12:00', past: false, now: false, starts_in_min: 90, link: 'https://example.com' },
       ],
     },
+    // Spec 391, slice 3: the quick sheet's reads (sheet.rs), cut from the same fixtures as Home.
+    sheet_open: () => ({
+      tab: 'today',
+      today: { page: sheetToday(), count: 3 },
+      waiting: sheetWaiting,
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    }),
+    sheet_today: () => ({ page: sheetToday(), count: 3 }),
+    home_waiting: () => sheetWaiting,
+    sheet_closed: null,
+    sheet_pop_out: null,
+    sheet_review: null,
+    tasks_act: null,
+    home_copy: null,
+    home_paste: { pasted: true, notice: null },
+    home_retry: null,
     dictionary_suggested: 2,
     // Invented words only (#369): one word with more misspellings than fit on a line, one with a
     // learned misspelling, one with none.

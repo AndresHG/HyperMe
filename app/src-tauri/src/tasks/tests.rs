@@ -471,6 +471,52 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
     assert!(title(c).is_none(), "moved to tomorrow, out of today");
 }
 
+/// Spec 391, AC-8 and R-18: a task marked done from the quick sheet goes through Home's own
+/// action, and ⌘Z there (`undone`) puts it back in today as it was, with the day log's done count
+/// taken back; undoing a task that is not done is refused.
+#[test]
+fn undone_puts_a_done_task_back() {
+    let store = store("undone");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+    let open = |store: &SqliteTaskStore| {
+        block_on(store.open())
+            .unwrap()
+            .into_iter()
+            .any(|t| t.id == a)
+    };
+    assert!(!open(&store));
+
+    block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).unwrap();
+    assert!(open(&store), "back in the open tasks");
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
+    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let back = tasks.iter().find(|t| t.id == a).expect("still today's");
+    assert_eq!(back.title, "Call the dentist");
+    assert_eq!(back.day, Some(day(FRI)));
+
+    assert!(
+        block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).is_err(),
+        "an open task has nothing to undo"
+    );
+}
+
+/// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
+/// refused and counts nothing, and Drop after Done neither; the day log counts one Done.
+#[test]
+fn done_counts_only_an_open_task() {
+    let store = store("done_once");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert!(block_on(act(&store, a, Act::Done, day(FRI), now_ms)).is_err());
+    assert!(block_on(act(&store, a, Act::Drop, day(FRI), now_ms)).is_err());
+    let log = store.day_log(day(FRI)).unwrap();
+    assert_eq!((log.done, log.dropped), (1, 0));
+}
+
 /// AC-7 (UI), R-14: keep on a stale task keeps it in today and stops asking.
 #[test]
 fn keep_stops_asking_about_a_stale_task() {

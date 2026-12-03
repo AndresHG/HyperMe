@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type InsightsView } from '../lib/ipc';
   import { Button, Card } from '../lib/ui';
-  import { duration, LOCALE } from './format';
+  import { duration, LOCALE } from '../lib/format';
 
   let view = $state<InsightsView | null>(null);
   let page = $state(0);

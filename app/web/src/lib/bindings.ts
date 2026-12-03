@@ -424,8 +424,8 @@ export const commands = {
 	/**  "Add a task": a title, for today. */
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
 	/**
-	 *  A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-	 *  or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
+	 *  `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 	 *  close it there too.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
@@ -448,6 +448,16 @@ export const commands = {
 	 *  Home page (R-17, R-19).
 	 */
 	homeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<WaitingView_Serialize[]>("home_waiting", undefined, options),
+	/**
+	 *  **Open in HyperMe ⌘↑** (R-27): the Home window at the tab's place, Chat on the thread shown.
+	 *  The page closes the sheet.
+	 */
+	sheetPopOut: (tab: SheetTab, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_pop_out", { tab, thread }, options),
+	/**
+	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
+	 *  sheet itself never approves, sends or creates anything.
+	 */
+	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -505,6 +515,7 @@ export const events = {
 	pill: makeEvent<Pill_Serialize, Pill_Deserialize>("pill"),
 	pillHidden: makeEvent<PillHidden, PillHidden>("pill-hidden"),
 	providersChanged: makeEvent<ProvidersChanged, ProvidersChanged>("providers-changed"),
+	sheetKey: makeEvent<SheetKey, SheetKey>("sheet-key"),
 };
 
 /* Types */
@@ -1897,8 +1908,8 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 export type PillView_Deserialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
-	 *  and colour from it.
+	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
+	 *  391); the page picks the icon and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -1913,8 +1924,8 @@ export type PillView_Deserialize = {
 export type PillView_Serialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead and `hint` for its hover label (spec 391); the page picks the icon
-	 *  and colour from it.
+	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
+	 *  391); the page picks the icon and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -2243,6 +2254,13 @@ export type SetupView_Serialize = {
 	/**  The terminal that holds the permissions while HyperMe runs as a bare binary. */
 	host_app: string | null,
 };
+
+/**
+ *  A sheet key the card-keys tap took while the quick sheet holds its keys (spec 391, R-25):
+ *  `up`, `down`, `enter`, `cmd-enter`, `tab-1` to `tab-4`, `pop-out` (⌘↑), `undo` (⌘Z) or
+ *  `escape`. The page acts on it; Space and letters are never sent.
+ */
+export type SheetKey = string;
 
 /**
  *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number

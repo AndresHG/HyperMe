@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { commands, on, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
   import { Button, Segmented, Sheet } from '../lib/ui';
-  import { dayLabel, timeFormat } from './format';
+  import { dayLabel, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
 
   let { info }: { info: HomeInfo | null } = $props();
