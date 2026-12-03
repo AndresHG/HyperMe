@@ -177,6 +177,9 @@ pub fn layout(
                 } else {
                     minute_of(end.time())
                 };
+                // An event that ends at or before its start (no length, or a bad answer) sits
+                // at its start minute with no length on its start's day (`days_covered`);
+                // `place_columns` still gives it a minute of room.
                 let past = day < today || (day == today && finish <= now_minute);
                 days[at].timed.push(Timed {
                     entry: Entry::Event(event.clone()),

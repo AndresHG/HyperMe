@@ -17,14 +17,16 @@ impl Zone for Plus1 {
     }
 }
 
-/// Madrid: one hour east of UTC in winter, two in summer; summer time ends on Sunday 25
-/// October 2026 at 01:00 UTC (03:00 summer time becomes 02:00).
+/// Madrid: one hour east of UTC in winter, two in summer. In 2026 summer time starts on Sunday
+/// 29 March at 01:00 UTC (02:00 becomes 03:00) and ends on Sunday 25 October at 01:00 UTC
+/// (03:00 summer time becomes 02:00).
 struct Madrid;
 
 impl Zone for Madrid {
     fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
-        let change = UtcDateTime::from_unix_timestamp(1_792_890_000).unwrap();
-        UtcOffset::from_hms(if at < change { 2 } else { 1 }, 0, 0).unwrap()
+        let starts = UtcDateTime::from_unix_timestamp(1_774_746_000).unwrap();
+        let ends = UtcDateTime::from_unix_timestamp(1_792_890_000).unwrap();
+        UtcOffset::from_hms(if at >= starts && at < ends { 2 } else { 1 }, 0, 0).unwrap()
     }
 }
 
@@ -442,5 +444,64 @@ fn overlap_columns_are_greedy() {
             ("Charlie", 600, 630, 0, 2),
             ("Delta", 780, 840, 0, 1),
         ]
+    );
+}
+
+/// Review of PR 408 (design, "The range model"): on the days summer time starts or ends, local
+/// midnight keeps the offset in force at midnight, not the one at noon. Day view of Sunday 25
+/// October starts at 22:00 UTC the day before (midnight is still summer time), so an event at
+/// 00:15 is inside it; Day view of Saturday 28 March ends at 23:00 UTC (midnight is still
+/// winter time), so an event from 23:00 to 24:00 is inside it.
+#[test]
+fn daylight_saving_days_keep_their_midnights() {
+    let day = |m: Month, d: u8| Date::from_calendar_date(2026, m, d).unwrap();
+    let utc = |m: Month, d: u8, h: u8, min: u8| {
+        UtcDateTime::new(day(m, d), Time::from_hms(h, min, 0).unwrap())
+    };
+
+    let (start, end) =
+        calendar::utc_bounds(day(Month::October, 25), day(Month::October, 26), &Madrid);
+    assert_eq!(start, utc(Month::October, 24, 22, 0));
+    assert_eq!(end, utc(Month::October, 25, 23, 0));
+    let early = timed(
+        "google:work",
+        "e1",
+        "Late film",
+        utc(Month::October, 24, 22, 15),
+        utc(Month::October, 24, 23, 0),
+    );
+    assert!(early.start >= start && early.start < end);
+    let sunday = calendar::layout(
+        day(Month::October, 25),
+        day(Month::October, 26),
+        &[early],
+        &[],
+        utc(Month::October, 25, 12, 0),
+        &Madrid,
+    );
+    assert_eq!(titles_timed(&sunday[0]), [("Late film", 15, 60, 0, 1)]);
+
+    let (start, end) = calendar::utc_bounds(day(Month::March, 28), day(Month::March, 29), &Madrid);
+    assert_eq!(start, utc(Month::March, 27, 23, 0));
+    assert_eq!(end, utc(Month::March, 28, 23, 0));
+    let late = timed(
+        "google:work",
+        "l1",
+        "Night call",
+        utc(Month::March, 28, 22, 0),
+        utc(Month::March, 28, 23, 0),
+    );
+    assert!(late.start >= start && late.end <= end);
+    let saturday = calendar::layout(
+        day(Month::March, 28),
+        day(Month::March, 29),
+        &[late],
+        &[],
+        utc(Month::March, 28, 12, 0),
+        &Madrid,
+    );
+    assert_eq!(
+        titles_timed(&saturday[0]),
+        [("Night call", 1380, 1440, 0, 1)]
     );
 }

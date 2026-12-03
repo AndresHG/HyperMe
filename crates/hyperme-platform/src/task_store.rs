@@ -652,7 +652,9 @@ impl SqliteTaskStore {
 
     /// The tasks the Calendar section shows on the local days `[from, to)` (specs/232-calendar,
     /// R-7, R-12): open and done tasks whose day is in the range, and those with no day whose
-    /// due day is, oldest first; their blockers are left out.
+    /// due day is, oldest first; their blockers are left out. No index of its own: with 10,000
+    /// of 50,000 tasks in the week (AC-11 test) a scan is faster than indexes on `day` and
+    /// `due_date` (about 12 ms against 16 ms for the whole read, release, 3 December 2026).
     pub fn tasks_on_days(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
         let db = self.db();
         let mut query = sql(db.prepare(&format!(

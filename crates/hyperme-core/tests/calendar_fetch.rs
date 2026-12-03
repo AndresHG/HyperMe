@@ -5,6 +5,7 @@
 
 use std::sync::Mutex;
 
+use hyperme_core::calendar;
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::registry::Pull;
@@ -13,14 +14,16 @@ use hyperme_core::sync::{self, SyncError, ToolCaller};
 use serde_json::{Value, json};
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
 
-/// Madrid: one hour east of UTC in winter, two in summer; summer time ends on Sunday 25
-/// October 2026 at 01:00 UTC.
+/// Madrid: one hour east of UTC in winter, two in summer. In 2026 summer time starts on Sunday
+/// 29 March at 01:00 UTC (02:00 becomes 03:00) and ends on Sunday 25 October at 01:00 UTC
+/// (03:00 summer time becomes 02:00).
 struct Madrid;
 
 impl Zone for Madrid {
     fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
-        let change = UtcDateTime::from_unix_timestamp(1_792_890_000).unwrap();
-        UtcOffset::from_hms(if at < change { 2 } else { 1 }, 0, 0).unwrap()
+        let starts = UtcDateTime::from_unix_timestamp(1_774_746_000).unwrap();
+        let ends = UtcDateTime::from_unix_timestamp(1_792_890_000).unwrap();
+        UtcOffset::from_hms(if at >= starts && at < ends { 2 } else { 1 }, 0, 0).unwrap()
     }
 }
 
@@ -197,4 +200,69 @@ async fn wrong_answers_and_pulls_are_errors() {
     .unwrap_err();
     assert!(error.to_string().contains("events"), "{error}");
     assert_eq!(calendar.calls.lock().unwrap().len(), before);
+}
+
+/// Review of PR 408: a Day range on the Sunday summer time ends or starts asks from that day's
+/// local midnight to the next, each with the offset in force at that midnight; an all-day event
+/// on the day before or the change day itself shows on exactly one day.
+#[tokio::test]
+async fn daylight_saving_sundays_and_all_day_events() {
+    let cases = [
+        (
+            date(Month::October, 25),
+            "2026-10-25T00:00:00+02:00",
+            "2026-10-26T00:00:00+01:00",
+            ("2026-10-24", "2026-10-25"),
+            ("2026-10-25", "2026-10-26"),
+        ),
+        (
+            date(Month::March, 29),
+            "2026-03-29T00:00:00+01:00",
+            "2026-03-30T00:00:00+02:00",
+            ("2026-03-28", "2026-03-29"),
+            ("2026-03-29", "2026-03-30"),
+        ),
+    ];
+    for (sunday, start, end, before, change) in cases {
+        let calendar = FakeCalendar::default();
+        *calendar.answer.lock().unwrap() = json!({ "events": [
+            { "id": "b", "summary": "Day before", "status": "confirmed",
+              "start": { "date": before.0 }, "end": { "date": before.1 } },
+            { "id": "c", "summary": "Change day", "status": "confirmed",
+              "start": { "date": change.0 }, "end": { "date": change.1 } },
+        ]});
+        let next = sunday + time::Duration::days(1);
+        let events = sync::fetch_range(
+            &calendar,
+            "google:personal",
+            &google_pull(),
+            sunday,
+            next,
+            now(),
+            &Madrid,
+        )
+        .await
+        .unwrap();
+        let args = calendar.calls.lock().unwrap()[0].2.clone();
+        assert_eq!(args, json!({ "startTime": start, "endTime": end }));
+
+        let from = sunday - time::Duration::days(2);
+        let to = sunday + time::Duration::days(2);
+        let days = calendar::layout(from, to, &events, &[], now(), &Madrid);
+        let shown: Vec<(Date, Vec<&str>)> = days
+            .iter()
+            .map(|d| (d.day, d.all_day.iter().map(|e| e.title.as_str()).collect()))
+            .collect();
+        let saturday = sunday - time::Duration::days(1);
+        assert_eq!(
+            shown,
+            [
+                (from, vec![]),
+                (saturday, vec!["Day before"]),
+                (sunday, vec!["Change day"]),
+                (next, vec![]),
+            ],
+            "around {sunday}"
+        );
+    }
 }

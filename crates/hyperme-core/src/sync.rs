@@ -230,12 +230,22 @@ impl crate::connectors::AccountData for MemoryEvents {
     }
 }
 
-/// Local midnight of `day` in `zone`, as UTC.
+/// Local midnight of `day` in `zone`, with the offset in force at that instant.
 pub(crate) fn local_midnight(day: Date, zone: &dyn Zone) -> OffsetDateTime {
-    // The offset at noon of that day avoids a DST change at midnight picking the wrong side.
+    // Guess with the offset at noon, then take the offset at the guessed instant: on the days
+    // summer time starts or ends the offset at midnight differs from the one at noon (Madrid,
+    // 25 October: +02:00 at midnight, +01:00 at noon). Keep the corrected value only if it is
+    // consistent, which holds unless the zone skips midnight itself.
     let noon = UtcDateTime::new(day, Time::from_hms(12, 0, 0).unwrap_or(Time::MIDNIGHT));
-    let offset = zone.offset_at(noon);
-    day.with_time(Time::MIDNIGHT).assume_offset(offset)
+    let wall = day.with_time(Time::MIDNIGHT);
+    let guess = wall.assume_offset(zone.offset_at(noon));
+    let offset = zone.offset_at(guess.to_utc());
+    let corrected = wall.assume_offset(offset);
+    if zone.offset_at(corrected.to_utc()) == offset {
+        corrected
+    } else {
+        guess
+    }
 }
 
 pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {

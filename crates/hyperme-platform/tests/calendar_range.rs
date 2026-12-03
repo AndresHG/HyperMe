@@ -142,8 +142,8 @@ async fn tasks_shown_in_a_range() {
     assert_eq!(titles, ["Planned", "Due only", "Done"]);
 }
 
-/// AC-11 (R-23): reading a week of 1,000 events and 10,000 tasks from SQLite and laying it out
-/// takes under 20 ms in a release build. A debug build gets a generous bound, so CI still
+/// AC-11 (R-23): reading a week of 1,000 events and 10,000 tasks from SQLite (with 40,000 more
+/// tasks on other days) and laying it out takes under 20 ms in a release build. A debug build gets a generous bound, so CI still
 /// catches a slow query.
 #[tokio::test]
 async fn a_busy_range_reads_fast() {
@@ -165,6 +165,31 @@ async fn a_busy_range_reads_fast() {
         });
         store
             .add(task(&format!("Invented task {n}"), Some(day), due))
+            .await
+            .unwrap();
+    }
+    // Four times as many on other days, half planned and half with only a due date, as a store
+    // that has kept a few years of tasks; a query that reads the whole table shows up as slow.
+    for n in 0..40_000u32 {
+        let away = i64::from(n % 300) + 1;
+        let day = if n % 2 == 0 {
+            from - Duration::days(away)
+        } else {
+            to + Duration::days(away)
+        };
+        let (planned, due) = if n % 4 < 2 {
+            (Some(day), None)
+        } else {
+            (
+                None,
+                Some(Due {
+                    date: day,
+                    time: None,
+                }),
+            )
+        };
+        store
+            .add(task(&format!("Invented task away {n}"), planned, due))
             .await
             .unwrap();
     }
