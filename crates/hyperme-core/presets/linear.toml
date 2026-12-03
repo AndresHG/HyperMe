@@ -51,6 +51,15 @@ mentions = "@"
 created = { url = "url", identifier = "id" }
 fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
 
+# Open issues like the new one, listed under the title when the card opens (L-4, R-27): the
+# title as plain text, only in the chosen team, never holding the card. With the 0.3 switch only.
+[actions.similar]
+tool = "list_issues"
+args = { query = "{title}", team = "{destination}", limit = 10, fields = ["id", "title", "url", "statusType"] }
+list = "issues"
+fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
+open = ["triage", "backlog", "unstarted", "started"]
+
 # The account's own issues in a "to do" or "in progress" state (L-3), mirrored as tasks keyed by
 # Linear's uuid, which survives a move to another team (R-22). list_issues answers
 # { issues, cursor, hasNextPage } (slice 1). An issue missing from a complete answer is read once

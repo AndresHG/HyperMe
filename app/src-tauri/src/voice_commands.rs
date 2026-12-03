@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
+use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Stages, Understood};
 use hyperme_core::commands::task_actions::{
     self, Applied, Change, Pick, Plan, PlanError, Question, Undo, UndoError,
@@ -857,6 +858,8 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                         main: Some("Paste as text".to_owned()),
                         second: None,
                         attention: None,
+                        similar: Vec::new(),
+                        note: None,
                     },
                 ),
                 Err(UndoError::EditedSince) => {
@@ -1056,15 +1059,170 @@ async fn make_ticket(
             // R-20: the identifier (MOB-42) or GitHub's number, and the link.
             let (title, line) = ticket::done(plan, Some(&created));
             let link = Some(created.url.clone()).filter(|u| !u.is_empty());
+            pull_after_ticket(app, plan);
             (notice_for(None, &title, &line), Made::Created(link))
         }
         Ok(TicketEnd::Made) => {
             let (title, line) = ticket::done(plan, None);
+            pull_after_ticket(app, plan);
             (notice_for(None, &title, &line), Made::Created(None))
         }
         Ok(TicketEnd::Dropped) => not_created("Nothing was created"),
         Err(why) => not_created(&why.to_string()),
     }
+}
+
+/// Spec 382 R-21, AC-15: a ticket made on a 0.3 tracker (Linear) asks its mirror job to run
+/// once, so the new issue shows among the tasks soon. It only queues the run: the card never
+/// waits for the pull. GitHub (a 0.2 tracker) asks for nothing, as in 0.2.
+fn pull_after_ticket(app: &AppHandle, plan: &TicketPlan) {
+    let Ok(registry) = crate::tasks::connector_registry(app) else {
+        return;
+    };
+    let on_0_3 = registry
+        .get(&plan.connector)
+        .is_some_and(|c| c.preview == hyperme_core::registry::Preview::V0_3);
+    if !on_0_3 {
+        return;
+    }
+    if let Some(job) =
+        hyperme_core::sync::job_after_ticket(&registry, &plan.connector, &plan.server)
+        && let Err(why) = crate::tasks::run_job(app, &job)
+    {
+        // The message only: it never holds the ticket's words.
+        tracing::warn!("after a ticket: {why}");
+    }
+}
+
+// --- Similar open issues on a ticket's card (spec 382, L-4) -------------------------------
+
+/// The links of the similar issues on the card on screen, with its serial. The page sends back
+/// only an index, so the app never opens a link the page made up.
+static SIMILAR_LINKS: std::sync::Mutex<Option<(u64, Vec<Option<String>>)>> =
+    std::sync::Mutex::new(None);
+
+/// The similar-issues search for a ticket's card, if one is made (R-27, R-32, R-33): the 0.3
+/// switch on, the search tool read for the account, a word left in the title.
+pub fn similar_search(app: &AppHandle, step: &Step) -> Option<SimilarSearch> {
+    let Step::Ticket { plan, .. } = step else {
+        return None;
+    };
+    let config = crate::runtime::config(app).ok()?;
+    let registry = crate::tasks::connector_registry(app).ok()?;
+    similar::search(plan, &registry, hyperme_core::preview::v0_3(&config))
+}
+
+/// Runs `search` beside the card `serial` shows (R-29, R-31): never holding it, cut off
+/// [`similar::CUT_OFF`] after it opened, dropped as soon as the card no longer holds its step
+/// (↵, Esc, another card, an edit that shows a new card and a new search), never retried. Its
+/// list, or the quiet line, reaches only that card, while it is still on screen.
+pub fn spawn_similar(app: &AppHandle, serial: u64, view: CommandView, search: SimilarSearch) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let gone = {
+            let app = app.clone();
+            async move {
+                while crate::runtime::command_serial(&app) == Some(serial) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        };
+        let Some(found) = within(run_similar(&app, &search), gone, similar::CUT_OFF).await else {
+            return;
+        };
+        let Some((view, links)) = with_similar(view, found) else {
+            return;
+        };
+        *SIMILAR_LINKS.lock().unwrap_or_else(|p| p.into_inner()) = Some((serial, links));
+        crate::runtime::show_card(&app, crate::pill::Card::Command(view), true);
+    });
+}
+
+/// The search raced against its cut-off and its card going (R-29, R-31): `None` when the card
+/// went first (the search is dropped, its late answer never read); `Some(None)` when it was
+/// slow, skipped or failed; `Some(Some(issues))` otherwise.
+async fn within<S, G>(search: S, gone: G, cut_off: Duration) -> Option<Option<Vec<SimilarIssue>>>
+where
+    S: Future<Output = Option<Vec<SimilarIssue>>>,
+    G: Future<Output = ()>,
+{
+    tokio::select! {
+        found = tokio::time::timeout(cut_off, search) => Some(found.ok().flatten()),
+        () = gone => None,
+    }
+}
+
+/// The card with what the search found (R-28, R-29): the issues and their links; the quiet line
+/// when it could not check (`None`); nothing to change when no open issue matched.
+fn with_similar(
+    mut view: CommandView,
+    found: Option<Vec<SimilarIssue>>,
+) -> Option<(CommandView, Vec<Option<String>>)> {
+    match found {
+        Some(issues) if issues.is_empty() => None,
+        Some(issues) => {
+            view.similar = issues
+                .iter()
+                .map(|i| crate::pill::SimilarRow {
+                    identifier: i.identifier.clone(),
+                    title: i.title.clone(),
+                    link: i.url.is_some(),
+                })
+                .collect();
+            Some((view, issues.into_iter().map(|i| i.url).collect()))
+        }
+        None => {
+            view.note = Some(similar::COULD_NOT_CHECK.to_owned());
+            Some((view, Vec::new()))
+        }
+    }
+}
+
+/// The search's call with the account's cached token only (R-32): the issues, or `None` when
+/// it was skipped (no fresh token, a `401`) or failed.
+async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
+    let server =
+        crate::tasks::account_server(app, &search.connector, &search.server, &search.account)
+            .ok()?;
+    let serde_json::Value::Object(arguments) = search.arguments.clone() else {
+        return None;
+    };
+    let result = server
+        .call_tool_cached(
+            &search.tool,
+            Some(arguments),
+            std::slice::from_ref(&search.tool),
+        )
+        .await
+        .ok()??;
+    let answer = serde_json::to_value(&result).ok()?;
+    if answer["isError"] == serde_json::Value::Bool(true) {
+        return None;
+    }
+    Some(search.issues(&answer))
+}
+
+/// A click on a similar issue (R-28): opens its link in the browser, only for the card on
+/// screen and only an `https://` link the search found.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), String> {
+    if crate::runtime::command_serial(&app) != Some(serial) {
+        return Ok(());
+    }
+    let url = SIMILAR_LINKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(held, _)| *held == serial)
+        .and_then(|(_, links)| links.get(index as usize).cloned().flatten())
+        .filter(|url| url.starts_with("https://"))
+        .ok_or("that issue has no link")?;
+    std::process::Command::new("open")
+        .arg(url)
+        .status()
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// The plan's account is still connected and on, and its tool still asks before it runs.
@@ -1103,6 +1261,8 @@ fn notice(title: &str, line: &str) -> CommandView {
         main: None,
         second: None,
         attention: None,
+        similar: Vec::new(),
+        note: None,
     }
 }
 
@@ -1140,6 +1300,8 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         main: Some("Undo".to_owned()),
         second: None,
         attention: None,
+        similar: Vec::new(),
+        note: None,
     }
 }
 
@@ -1153,6 +1315,8 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         main: Some("Save".to_owned()),
         second: Some("Paste as text".to_owned()),
         attention: None,
+        similar: Vec::new(),
+        note: None,
     }
 }
 
@@ -1183,6 +1347,8 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         main: Some(plan.preview.enter.clone()),
         second: unkept(Some(said)).map(|_| "Paste as text".to_owned()),
         attention,
+        similar: Vec::new(),
+        note: None,
     }
 }
 
@@ -1214,6 +1380,8 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         main: None,
         second: unkept(Some(said_by)).map(|_| "Paste as text".to_owned()),
         attention: None,
+        similar: Vec::new(),
+        note: None,
     }
 }
 
@@ -1357,10 +1525,93 @@ mod tests {
                 enter: "Create".to_owned(),
             },
             place: "GitHub · octo-org/rocket".to_owned(),
+            destination: "octo-org/rocket".to_owned(),
             flag: None,
             created: Default::default(),
             check_in: "the repository".to_owned(),
         }
+    }
+
+    fn issue(identifier: &str, url: Option<&str>) -> SimilarIssue {
+        SimilarIssue {
+            identifier: identifier.to_owned(),
+            title: format!("Issue {identifier}"),
+            url: url.map(str::to_owned),
+        }
+    }
+
+    /// Spec 382 AC-17, AC-18, R-28, R-29: the list fills the card with its links kept by the
+    /// app; a slow, skipped or failed search gives the quiet line; no match changes nothing.
+    #[test]
+    fn similar_issues_fill_the_card() {
+        let card = ticket_card(&ticket_plan(), &said(Some(1)));
+        let found = vec![
+            issue("MOB-31", Some("https://linear.app/example/issue/MOB-31/x")),
+            issue("MOB-17", None),
+        ];
+        let (view, links) = with_similar(card.clone(), Some(found)).unwrap();
+        assert_eq!(view.similar.len(), 2);
+        assert_eq!(view.similar[0].identifier, "MOB-31");
+        assert!(view.similar[0].link && !view.similar[1].link);
+        assert_eq!(view.lines, card.lines, "the card's own lines stay");
+        assert_eq!(view.note, None);
+        assert_eq!(
+            links,
+            [
+                Some("https://linear.app/example/issue/MOB-31/x".to_owned()),
+                None
+            ]
+        );
+        let (quiet, links) = with_similar(card.clone(), None).unwrap();
+        assert_eq!(quiet.note.as_deref(), Some(similar::COULD_NOT_CHECK));
+        assert!(quiet.similar.is_empty() && links.is_empty());
+        assert!(with_similar(card, Some(Vec::new())).is_none());
+    }
+
+    /// Spec 382 AC-18, R-29: a search held for 3 s is cut off at 1.5 s and its late answer is
+    /// never read; a failing one gives the quiet line at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_search_is_cut_off() {
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Some(vec![issue("MOB-1", None)])
+        };
+        let started = tokio::time::Instant::now();
+        let found = within(slow, std::future::pending(), similar::CUT_OFF).await;
+        assert_eq!(found, Some(None));
+        assert_eq!(started.elapsed(), similar::CUT_OFF);
+        let failed = within(async { None }, std::future::pending(), similar::CUT_OFF).await;
+        assert_eq!(failed, Some(None));
+        let quick = within(
+            async { Some(vec![issue("MOB-2", None)]) },
+            std::future::pending(),
+            similar::CUT_OFF,
+        )
+        .await;
+        assert_eq!(quick, Some(Some(vec![issue("MOB-2", None)])));
+    }
+
+    /// Spec 382 AC-18, AC-21, R-29, R-31: when the card goes first (↵, Esc, or an edit that
+    /// shows a new card with its own search), the search is dropped and its answer, arriving
+    /// later, changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_search_is_dropped_when_its_card_goes() {
+        let answered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let late = {
+            let answered = answered.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                answered.store(true, std::sync::atomic::Ordering::SeqCst);
+                Some(vec![issue("MOB-3", None)])
+            }
+        };
+        let gone = tokio::time::sleep(Duration::from_millis(200));
+        assert_eq!(within(late, gone, similar::CUT_OFF).await, None);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            !answered.load(std::sync::atomic::Ordering::SeqCst),
+            "the dropped search never finished"
+        );
     }
 
     /// Spec 382 R-16a, AC-10: a tracker picked rather than named puts "GitHub · owner/name,

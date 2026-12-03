@@ -963,6 +963,15 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
         if !pill::card_may_show(update, same_on_screen, shared.busy, question) {
             return;
         }
+        // An update of a command card (the similar issues, spec 382 R-29) reaches only the card
+        // that asked for it, while it still holds its step.
+        #[cfg(target_os = "macos")]
+        if update
+            && let pill::Card::Command(view) = &card
+            && shared.command.current() != Some(view.serial)
+        {
+            return;
+        }
         if !update {
             shared.question_card = question;
         }
@@ -1282,6 +1291,8 @@ fn arm_command_card(
     step: crate::voice_commands::Step,
     mut view: pill::CommandView,
 ) {
+    // Spec 382 R-27: a ticket's card looks for similar open issues beside itself.
+    let similar = crate::voice_commands::similar_search(app, &step);
     let replaced = {
         let mut shared = lock(app);
         if shared.busy {
@@ -1303,7 +1314,11 @@ fn arm_command_card(
     }
     let done = view.step == pill::CommandStep::Done;
     let serial = view.serial;
+    let base = similar.as_ref().map(|_| view.clone());
     show_card(app, pill::Card::Command(view), false);
+    if let (Some(search), Some(base)) = (similar, base) {
+        crate::voice_commands::spawn_similar(app, serial, base, search);
+    }
     if done {
         // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has
         // taken its place since.
@@ -1345,6 +1360,11 @@ pub fn show_command_card(
     view: pill::CommandView,
 ) {
     arm_command_card(app, step, view);
+}
+
+/// The serial of the command card holding a step, if one does.
+pub fn command_serial(app: &AppHandle) -> Option<u64> {
+    lock(app).command.current()
 }
 
 /// Shows a card that waits on nothing, while a step runs ("Creating…").

@@ -96,6 +96,41 @@ impl Drop for Checking {
     }
 }
 
+/// The sign-ins of discovered accounts (Linear), shared by every client of the account, so
+/// the access token a pull or a ticket got stays in memory for the next call (spec 382 R-32:
+/// the similar-issues search uses only that token, never a refresh). Each is kept with the
+/// registered client it was built from: a new registration (a new sign-in) builds a new one.
+static SHARED_AUTH: std::sync::LazyLock<std::sync::Mutex<SharedAuths>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Each account's shared sign-in, with the registered client (the keychain item) it was built
+/// from.
+type SharedAuths =
+    std::collections::HashMap<String, (Option<String>, Arc<hyperme_providers::mcp::AccountAuth>)>;
+
+/// The account's shared sign-in (see [`SHARED_AUTH`]).
+fn shared_auth(
+    connector: &hyperme_core::registry::Connector,
+    keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync>,
+    account: &str,
+) -> Result<Arc<hyperme_providers::mcp::AccountAuth>, String> {
+    let client = keychain
+        .get(&format!("{account}#client"))
+        .map_err(|e| e.to_string())?;
+    let mut shared = SHARED_AUTH.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((kept, auth)) = shared.get(account)
+        && *kept == client
+    {
+        return Ok(auth.clone());
+    }
+    let auth = Arc::new(
+        hyperme_providers::setup::account_auth(connector, keychain, account)
+            .map_err(|e| e.to_string())?,
+    );
+    shared.insert(account.to_owned(), (client, auth.clone()));
+    Ok(auth)
+}
+
 /// One account's client for one remote server, with its keychain sign-in and request counter;
 /// `None` for a server that is not remote.
 pub(super) fn remote_server(
@@ -113,10 +148,15 @@ pub(super) fn remote_server(
         KeychainStore::with_service(crate::connectors::KEYCHAIN_SERVICE),
     );
     // OAuth (Google) refreshes; a device-flow or pasted token (GitHub) is used as it is (#339).
-    let auth = Arc::new(
-        hyperme_providers::setup::account_auth(connector, keychain, account)
-            .map_err(|e| e.to_string())?,
-    );
+    let auth = match &connector.auth {
+        hyperme_core::registry::Auth::Discovered { .. } => {
+            shared_auth(connector, keychain, account)?
+        }
+        _ => Arc::new(
+            hyperme_providers::setup::account_auth(connector, keychain, account)
+                .map_err(|e| e.to_string())?,
+        ),
+    };
     Ok(Some(
         RemoteServer::new(
             &server.id,
@@ -135,18 +175,29 @@ pub fn ticket_server(
     app: &tauri::AppHandle,
     plan: &hyperme_core::commands::ticket::TicketPlan,
 ) -> Result<hyperme_providers::mcp::RemoteServer, String> {
+    account_server(app, &plan.connector, &plan.server, &plan.account)
+}
+
+/// The client of `account` on `connector`'s `server`: a ticket's write, or the similar-issues
+/// search beside its card (spec 382 R-27).
+pub fn account_server(
+    app: &tauri::AppHandle,
+    connector: &str,
+    server: &str,
+    account: &str,
+) -> Result<hyperme_providers::mcp::RemoteServer, String> {
     let store = shared_store(app)
         .ok_or("the task store could not open, so the request cannot be counted")?;
     let config = config(app)?;
     let registry = registry(app, &config)?;
-    let connector = registry
-        .get(&plan.connector)
-        .ok_or_else(|| format!("no connector {}", plan.connector))?;
-    let server = connector
-        .server(&plan.server)
-        .ok_or_else(|| format!("no server {}", plan.server))?;
-    remote_server(connector, server, &plan.account, &store)?
-        .ok_or_else(|| format!("{} is not a remote server", plan.server))
+    let found = registry
+        .get(connector)
+        .ok_or_else(|| format!("no connector {connector}"))?;
+    let remote = found
+        .server(server)
+        .ok_or_else(|| format!("no server {server}"))?;
+    remote_server(found, remote, account, &store)?
+        .ok_or_else(|| format!("{server} is not a remote server"))
 }
 
 /// What one server's pulls did for one account.

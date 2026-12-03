@@ -74,6 +74,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::runtime::card_dismiss,
         crate::runtime::card_action,
         crate::runtime::card_command_main,
+        crate::voice_commands::card_similar_open,
         crate::runtime::card_command_second,
         crate::runtime::card_command_pick,
         crate::settings::settings_view,
