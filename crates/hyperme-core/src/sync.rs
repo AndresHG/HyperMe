@@ -230,15 +230,25 @@ impl crate::connectors::AccountData for MemoryEvents {
     }
 }
 
-/// Local midnight of `day` in `zone`, as UTC.
-fn local_midnight(day: Date, zone: &dyn Zone) -> OffsetDateTime {
-    // The offset at noon of that day avoids a DST change at midnight picking the wrong side.
+/// Local midnight of `day` in `zone`, with the offset in force at that instant.
+pub(crate) fn local_midnight(day: Date, zone: &dyn Zone) -> OffsetDateTime {
+    // Guess with the offset at noon, then take the offset at the guessed instant: on the days
+    // summer time starts or ends the offset at midnight differs from the one at noon (Madrid,
+    // 25 October: +02:00 at midnight, +01:00 at noon). Keep the corrected value only if it is
+    // consistent, which holds unless the zone skips midnight itself.
     let noon = UtcDateTime::new(day, Time::from_hms(12, 0, 0).unwrap_or(Time::MIDNIGHT));
-    let offset = zone.offset_at(noon);
-    day.with_time(Time::MIDNIGHT).assume_offset(offset)
+    let wall = day.with_time(Time::MIDNIGHT);
+    let guess = wall.assume_offset(zone.offset_at(noon));
+    let offset = zone.offset_at(guess.to_utc());
+    let corrected = wall.assume_offset(offset);
+    if zone.offset_at(corrected.to_utc()) == offset {
+        corrected
+    } else {
+        guess
+    }
 }
 
-fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
+pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
@@ -253,6 +263,17 @@ fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime)
 /// The pull's arguments with `{today_start}`, `{today_plus_7}` and `{now}` filled in.
 pub fn expand_args(args: &BTreeMap<String, String>, now: UtcDateTime, zone: &dyn Zone) -> Value {
     let (start, end) = window(now, zone);
+    fill_args(args, start, end, now, zone)
+}
+
+/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`.
+fn fill_args(
+    args: &BTreeMap<String, String>,
+    start: OffsetDateTime,
+    end: OffsetDateTime,
+    now: UtcDateTime,
+    zone: &dyn Zone,
+) -> Value {
     let text = |at: OffsetDateTime| at.format(&Rfc3339).unwrap_or_default();
     let now_text = text(now.to_offset(zone.offset_at(now)));
     let mut map = Map::new();
@@ -398,31 +419,8 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     let args = expand_args(&pull.args, now, zone);
     let answer = caller.call(&pull.server, &pull.tool, args).await?;
     let mut report = PullReport::default();
-    let mut events = Vec::new();
-    for item in items(&answer, pull)? {
-        let field = |name: &str| text_at(item, &pull.fields, name);
-        let parsed = (|| {
-            let (start, all_day) = time_at(&field("start")?, zone)?;
-            let (end, _) = time_at(&field("end")?, zone)?;
-            Some(Event {
-                account: account.to_owned(),
-                id: field("id")?,
-                calendar: field("calendar"),
-                title: field("title").unwrap_or_else(|| "(no title)".to_owned()),
-                start,
-                end,
-                all_day,
-                url: field("url"),
-                status: field("status"),
-                organizer: organizer_at(item, &pull.fields),
-                attendees: attendees_at(item, &pull.fields),
-            })
-        })();
-        match parsed {
-            Some(event) => events.push(event),
-            None => report.skipped += 1,
-        }
-    }
+    let (events, skipped) = map_events(&answer, pull, account, zone)?;
+    report.skipped = skipped;
     let (from, to) = window(now, zone);
     let (from, to) = (from.to_utc(), to.to_utc());
     let before = store.between(Some(account), from, to)?;
@@ -466,6 +464,73 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
         }
     }
     Ok(report)
+}
+
+/// The events in a calendar answer, and how many items lacked the fields an event needs.
+fn map_events(
+    answer: &Value,
+    pull: &Pull,
+    account: &str,
+    zone: &dyn Zone,
+) -> Result<(Vec<Event>, usize), String> {
+    let mut events = Vec::new();
+    let mut skipped = 0;
+    for item in items(answer, pull)? {
+        let field = |name: &str| text_at(item, &pull.fields, name);
+        let parsed = (|| {
+            let (start, all_day) = time_at(&field("start")?, zone)?;
+            let (end, _) = time_at(&field("end")?, zone)?;
+            Some(Event {
+                account: account.to_owned(),
+                id: field("id")?,
+                calendar: field("calendar"),
+                title: field("title").unwrap_or_else(|| "(no title)".to_owned()),
+                start,
+                end,
+                all_day,
+                url: field("url"),
+                status: field("status"),
+                organizer: organizer_at(item, &pull.fields),
+                attendees: attendees_at(item, &pull.fields),
+            })
+        })();
+        match parsed {
+            Some(event) => events.push(event),
+            None => skipped += 1,
+        }
+    }
+    Ok((events, skipped))
+}
+
+/// Fetches one account's events for the local days `[from, to)` (specs/232-calendar, R-13):
+/// the calendar pull's tool and mapping, with the range's local midnights in place of
+/// `{today_start}` and `{today_plus_7}`. The events are only returned: nothing is written to
+/// the cache, the task store, a file, a log or a trace (R-14).
+pub async fn fetch_range<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    from: Date,
+    to: Date,
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<Vec<Event>, SyncError> {
+    if pull.into != "events" {
+        return Err(SyncError::Failed(format!(
+            "{}: not a pull into the events cache",
+            pull.tool
+        )));
+    }
+    let args = fill_args(
+        &pull.args,
+        local_midnight(from, zone),
+        local_midnight(to, zone),
+        now,
+        zone,
+    );
+    let answer = caller.call(&pull.server, &pull.tool, args).await?;
+    let (events, _) = map_events(&answer, pull, account, zone)?;
+    Ok(events)
 }
 
 /// One of today's meetings, as the daily rhythm receives it (R-25).

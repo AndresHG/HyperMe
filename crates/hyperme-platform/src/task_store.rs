@@ -650,6 +650,27 @@ impl SqliteTaskStore {
         raw.into_iter().map(RawTask::into_task).collect()
     }
 
+    /// The tasks the Calendar section shows on the local days `[from, to)` (specs/232-calendar,
+    /// R-7, R-12): open and done tasks whose day is in the range, and those with no day whose
+    /// due day is, oldest first; their blockers are left out. No index of its own: with 10,000
+    /// of 50,000 tasks in the week (AC-11 test) a scan is faster than indexes on `day` and
+    /// `due_date` (about 12 ms against 16 ms for the whole read, release, 3 December 2026).
+    pub fn tasks_on_days(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task
+             WHERE status != 'dropped'
+               AND (day >= ?1 AND day < ?2
+                    OR day IS NULL AND due_date >= ?1 AND due_date < ?2)
+             ORDER BY id"
+        )))?;
+        let raw: Vec<RawTask> = sql(sql(
+            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
+        )?
+        .collect())?;
+        raw.into_iter().map(RawTask::into_task).collect()
+    }
+
     /// `day`'s line of the day log; zeros for a day with none.
     pub fn day_log(&self, day: Date) -> Result<DayLog, TaskError> {
         let log = sql(self
@@ -1411,6 +1432,47 @@ impl EventStore for SqliteTaskStore {
                     unix(now + hyperme_core::sync::KEEP_AHEAD)
                 ],
             )
+            .map_err(events_error)
+    }
+}
+
+impl SqliteTaskStore {
+    /// The cached events of every account that overlap `[from, to)`, an event of no length
+    /// when it starts inside, by start (specs/232-calendar, R-12): also one that began before
+    /// `from`, which [`EventStore::between`] leaves out. Organiser and attendees are not read;
+    /// the Calendar section does not show them.
+    pub fn events_overlapping(
+        &self,
+        from: UtcDateTime,
+        to: UtcDateTime,
+    ) -> Result<Vec<Event>, String> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
+                 FROM events
+                 WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
+                 ORDER BY starts_at, account, id",
+            )
+            .map_err(events_error)?;
+        let rows = statement
+            .query_map(params![unix(from), unix(to)], |row| {
+                Ok(Event {
+                    account: row.get(0)?,
+                    id: row.get(1)?,
+                    calendar: row.get(2)?,
+                    title: row.get(3)?,
+                    start: from_unix(row.get(4)?)?,
+                    end: from_unix(row.get(5)?)?,
+                    all_day: row.get(6)?,
+                    url: row.get(7)?,
+                    status: row.get(8)?,
+                    organizer: None,
+                    attendees: Vec::new(),
+                })
+            })
+            .map_err(events_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(events_error)
     }
 }
