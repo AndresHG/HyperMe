@@ -449,6 +449,40 @@ pub struct Action {
     /// (Linear `@`): the card names who will be notified before ↵ (spec 382 R-34). None for
     /// GitHub, whose card is unchanged.
     pub mentions: Option<String>,
+    /// Ticket actions: how to look for open issues like the new one when its card opens (spec
+    /// 382 R-27). Used only with the 0.3 switch on; none, no search.
+    pub similar: Option<Similar>,
+}
+
+/// The search for similar open issues beside a ticket's card (spec 382 R-27 to R-30): a read
+/// tool, its arguments with `{title}`, `{title_words}` and `{destination}` filled in strings,
+/// and where the answer's issues and their fields are.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Similar {
+    pub tool: String,
+    #[serde(default)]
+    pub args: BTreeMap<String, Value>,
+    /// The list of issues in the answer (`issues`, `items`); empty for the answer itself.
+    pub list: String,
+    pub fields: SimilarFields,
+    /// The states an open issue may have; others (completed, canceled, closed) are left out.
+    pub open: Vec<String>,
+    /// The hosts an issue's link may be on (`github.com`, `linear.app`): a link anywhere else
+    /// is not offered on the card. None listed, no links.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+/// Paths of a similar issue's fields. Not `key`: the preset check refuses it as a likely
+/// secret.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimilarFields {
+    pub identifier: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub state: String,
 }
 
 /// Where a ticket goes: the card's label and the arguments filled from the destination.
@@ -963,6 +997,15 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         {
             return Err(fail(format!("{}: mentions must not be empty", action.tool)));
         }
+        if let Some(similar) = &action.similar
+            && access(&similar.tool) != ToolAccess::Read
+        {
+            // R-30: the search only reads.
+            return Err(fail(format!(
+                "{}: similar.tool {} is not a read tool",
+                action.tool, similar.tool
+            )));
+        }
     }
     for pull in &file.pull {
         if !seen.contains(&pull.server) {
@@ -1355,5 +1398,24 @@ mod tests {
         assert!(refused(&action("{ label = \"Team\", args = [] }")).contains("destination.args"));
         let three = action("{ label = \"X\", args = [\"a\", \"b\", \"c\"] }");
         assert!(refused(&three).contains("destination.args"));
+    }
+
+    /// Spec 382 R-30: a ticket action's similar-issues search must use a read tool.
+    #[test]
+    fn a_similar_search_must_read() {
+        let base = "issuer = \"https://mcp.example.com\"";
+        let action = |tool: &str| {
+            discovered(&format!(
+                "{base}\n[[actions]]\ntool = \"save_item\"\ntitle = \"New\"\nenter = \"Make\"\n\
+                 ticket = true\n[actions.similar]\ntool = \"{tool}\"\nlist = \"items\"\n\
+                 fields = {{ identifier = \"id\", title = \"title\", state = \"state\" }}\n\
+                 open = [\"open\"]\n"
+            ))
+        };
+        let ok = parse_preset(&action("list_items"), "t", false).unwrap();
+        assert_eq!(ok.actions[0].similar.as_ref().unwrap().tool, "list_items");
+        assert!(
+            refused(&action("save_item")).contains("similar.tool save_item is not a read tool")
+        );
     }
 }

@@ -114,6 +114,9 @@ pub struct TicketPlan {
     /// Where the ticket goes, as "GitHub · octo-org/rocket" or "Linear · Mobile": the card's
     /// first line when the tracker is flagged (spec 382 R-16a).
     pub place: String,
+    /// What the destination arguments took: `owner/name`, or the team key (`MOB`); the
+    /// similar-issues search looks there (R-27).
+    pub destination: String,
     /// "last used" or "first connected" when two or more trackers are connected and none was
     /// named, so the user checks the tracker before ↵ (R-16a). Never part of `preview`, whose
     /// lines stay as in 0.2.
@@ -699,6 +702,7 @@ pub fn plan_with(
         arguments,
         preview: shown,
         place: place.place(),
+        destination: place.id.clone(),
         flag,
         created: action.created.clone(),
         check_in: if repositories {

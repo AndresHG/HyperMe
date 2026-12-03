@@ -229,6 +229,11 @@ export const commands = {
 	 *  for the card on screen (`serial`), once.
 	 */
 	cardCommandMain: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_main", { serial }, options),
+	/**
+	 *  A click on a similar issue (R-28): opens its link in the browser, only for the card on
+	 *  screen and only an `https://` link the search found.
+	 */
+	cardSimilarOpen: (serial: number, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_similar_open", { serial, index }, options),
 	/**  A command card's second button, or ⌘↵: Paste as text on a best guess (R-23). */
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
 	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
@@ -823,6 +828,13 @@ export type CommandCard_Deserialize = {
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
 	 */
 	attention?: number | null,
+	/**
+	 *  Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+	 *  issue's link, which only the app holds.
+	 */
+	similar: SimilarRow[],
+	/**  A quiet line: "Could not check for similar issues" (R-29). */
+	note?: string | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -847,6 +859,13 @@ export type CommandCard_Serialize = {
 	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
 	 */
 	attention: number | null,
+	/**
+	 *  Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+	 *  issue's link, which only the app holds.
+	 */
+	similar: SimilarRow[],
+	/**  A quiet line: "Could not check for similar issues" (R-29). */
+	note: string | null,
 };
 
 /**  One row of the page. */
@@ -2355,6 +2374,14 @@ export type SignInResult = {
 	account: string,
 	/**  One line per server: "Calendar: read your events · 12 tools" or the error. */
 	checks: string[],
+};
+
+/**  One similar open issue on a ticket's card (spec 382 R-28). */
+export type SimilarRow = {
+	identifier: string,
+	title: string,
+	/**  It has a link a click opens. */
+	link: boolean,
 };
 
 /**
