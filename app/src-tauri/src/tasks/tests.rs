@@ -31,6 +31,7 @@ struct FakeUi {
     refreshes: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
+    ended: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
@@ -42,6 +43,9 @@ impl Ui for Arc<FakeUi> {
     }
     fn nudge(&self, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
+    }
+    fn sync_ended(&self, job: &str) {
+        self.ended.lock().unwrap().push(job.to_owned());
     }
 }
 
@@ -326,6 +330,8 @@ fn a_failed_sync_is_returned_and_redraws_nothing() {
     let result = block_on(s.runner.run(&sync_job()));
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
+    // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 // --- Home's Today ---

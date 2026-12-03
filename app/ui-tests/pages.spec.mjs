@@ -1529,3 +1529,175 @@ test('dictionary-failed-save', async ({ page }) => {
   await expect(page.locator('#dict-error')).toHaveText('');
   await expect(page.getByLabel('Misspelling', { exact: true })).toHaveValue('');
 });
+
+// Spec 232, slice A2: the Calendar section's Day view, as the owner's copy shows it with the 0.3
+// preview on: Calendar seventh with ⌘7. Invented events only (mock-tauri.js).
+const withCalendar = [
+  { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+  { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+  { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+  { id: 'commands', title: 'Commands', page: 'home.html', shortcut: '⌘4' },
+  { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘5' },
+  { id: 'insights', title: 'Insights', page: 'home.html', shortcut: '⌘6' },
+  { id: 'calendar', title: 'Calendar', page: 'home.html', shortcut: '⌘7' },
+];
+const calendarCalls = (page) =>
+  page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_range').map((c) => c.args));
+
+// AC-1, AC-3 (UI), AC-4: the Day view: strip with the all-day event and untimed tasks, one
+// column with blocks side by side, a task chip at its time, the now line on today; the page
+// opens from the cache with no fetch.
+test('calendar', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('nav a[data-id="calendar"]')).toHaveClass(/on/);
+  await expect(page.locator('nav a[data-id="calendar"] kbd')).toHaveText('⌘7');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:12');
+  await expect(page.locator('.strip .allday')).toHaveText(['Offsite planning']);
+  await expect(page.locator('.strip .task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(page.locator('.column')).toHaveCount(1);
+  await expect(page.locator('.block')).toHaveCount(5);
+  await expect(page.locator('.chip')).toHaveText(['Send the weekly update']);
+  // Overlapping blocks share the column side by side.
+  const call = await page.locator('[data-key="google:personal/b"]').boundingBox();
+  const review = await page.locator('[data-key="google:personal/c"]').boundingBox();
+  expect(review.x).toBeGreaterThan(call.x + call.width - 2);
+  // No task inside an event (R-7): the chip lies under no block.
+  const chip = await page.locator('.chip').boundingBox();
+  for (const b of await page.locator('.block').all()) {
+    const box = await b.boundingBox();
+    expect(chip.y >= box.y + box.height || chip.y + chip.height <= box.y).toBe(true);
+  }
+  // The now line at 09:30, on today; Stand-up is past.
+  await expect(page.locator('.now')).toHaveCount(1);
+  expect(await page.locator('.now').evaluate((el) => el.style.top)).toBe('456px');
+  await expect(page.locator('[data-key="google:personal/a"]')).toHaveClass(/past/);
+  await expect(page).toHaveScreenshot('calendar.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // R-12: opening read the cache only.
+  expect((await calendarCalls(page)).map((a) => a.fetch)).toEqual([false]);
+  // R-14, R-22: leaving Calendar drops the fetched range in Rust at once.
+  await page.locator('nav a[data-id="history"]').click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'calendar_leave').length)).toBe(1);
+});
+
+// AC-1 (R-36): with the 0.3 preview off there is no Calendar item, its address opens Home, and
+// ⌘7 does nothing.
+test('calendar-preview-off', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections.slice(0, 6) };
+  }, withCalendar);
+  await open(page, 'home.html#calendar');
+  await expect(page.locator('nav a[data-id="calendar"]')).toHaveCount(0);
+  await expect(page.locator('#calendar')).toHaveCount(0);
+  await page.keyboard.press('Meta+7');
+  await expect(page.locator('#calendar')).toHaveCount(0);
+  expect(await calendarCalls(page)).toEqual([]);
+});
+
+// AC-6 (R-15): holding → across ten days fetches only the day stopped on, after 300 ms; the day
+// shows "Loading…" until then, never an empty day that looks free (R-16).
+test('calendar-fetch-on-stop', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      // Google answers after a second.
+      calendar_range: (args) =>
+        args.fetch ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1000)) : window.__fixtureCalendar(args),
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  await expect(page.locator('.loading')).toHaveText('Loading…');
+  await expect(page.locator('.block')).toHaveCount(5);
+  const fetched = (await calendarCalls(page)).filter((a) => a.fetch);
+  expect(fetched).toEqual([{ from: '2026-12-07', to: '2026-12-08', fetch: true }]);
+  await expect(page.locator('#calendar-status')).toContainText('Updated');
+  // T returns to today, from the cache.
+  await page.keyboard.press('t');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+});
+
+// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, connect and sign-in lines, with the
+// day's tasks still shown.
+test('calendar-states', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], offline: true }),
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-connect')).toContainText('Connect Google to see your calendar here');
+  await expect(page.locator('#calendar-sign-in')).toContainText('Google asked you to sign in again (work)');
+  await expect(page.locator('#calendar-failed')).toContainText('Could not reach Google Calendar (personal)');
+  await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
+  await expect(page.locator('.strip .task')).toHaveCount(2);
+  await page.locator('#calendar-failed button').click();
+  expect((await calendarCalls(page)).some((a) => a.fetch)).toBe(true);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-5 (R-8, R-9): ↵ on an event with a meeting link opens it through Rust by its key; a link
+// that is not a web link shows as text in the popover and opens nothing; Esc closes it.
+test('calendar-open', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const opened = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_open').map((c) => c.args.key));
+  // ↓ walks the all-day event, Stand-up, then Team call.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-key="google:personal/b"]')).toHaveClass(/on/);
+  await page.keyboard.press('Enter');
+  expect(await opened()).toEqual(['google:personal/b']);
+  await page.locator('[data-key="google:personal/c"]').click();
+  await expect(page.locator('.details')).toContainText('zoommtg://example/123');
+  await expect(page.locator('.details button', { hasText: 'Join' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  expect(await opened()).toEqual(['google:personal/b']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.details')).toHaveCount(0);
+  await page.locator('[data-key="google:personal/b"]').click();
+  await expect(page.locator('.details')).toHaveScreenshot('calendar-details.png');
+});
+
+// AC-4 (R-5, R-22): the now line moves once a minute while the page is visible, and no tick
+// fires while it is hidden.
+test('calendar-now-line', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await page.clock.install({ time: new Date('2026-11-27T09:30:00+01:00') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('.now')).toHaveCount(1);
+  const top = () => page.locator('.now').evaluate((el) => el.style.top);
+  expect(await top()).toBe('456px');
+  await page.clock.runFor(60_000);
+  expect(await top()).toBe('456.8px');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(180_000);
+  expect(await top()).toBe('456.8px');
+});
+
+// AC-10 (spec 98 R-24): the Calendar pages keep nothing in web storage.
+test('calendar-no-web-storage', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('../web/src/home/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => /^(Calendar|EventDetails|calendar)/.test(f));
+  expect(files.length).toBeGreaterThanOrEqual(4);
+  for (const f of files) {
+    expect(readFileSync(new URL(f, dir), 'utf8')).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+  }
+});
