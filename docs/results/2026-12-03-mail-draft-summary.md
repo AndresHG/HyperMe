@@ -118,8 +118,9 @@ default, and `REVOKE=1` asks for the revoke. The owner's Settings still showed G
 afterwards; the app may only notice at its next pull.
 
 **Gmail link:** the schemas give `viewUrl` only as a string, with no format, so they do not show
-whether it names the account (`authuser` or `/u/<n>/`). The owner's link check is still needed,
-or one `viewUrl` value seen on a later run that reads a thread.
+whether it names the account (`authuser` or `/u/<n>/`). The check is deferred to slice 3, which
+builds Reply (owner, 3 December 2026): `authuser` against `/u/<n>/` on his two accounts, or the
+`viewUrl` value from one read.
 
 | Item | Value |
 | --- | --- |

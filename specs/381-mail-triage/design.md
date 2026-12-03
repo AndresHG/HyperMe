@@ -69,9 +69,10 @@ shows "Updating…" while a pull runs. With the switch off the 0.2 view model is
 ## Reply
 
 The preset's pull already has `link = "https://mail.google.com/mail/#all/{id}"`. Reply opens it
-with the account chosen: `https://mail.google.com/mail/?authuser=<address>#all/<id>`. Slice 1
+with the account chosen: `https://mail.google.com/mail/?authuser=<address>#all/<id>`. Slice 3
 checks on the owner's two accounts that `authuser` picks the right one; if not, the `/u/<n>/`
-form is used. Opening a link creates nothing outside the app, so it needs no preview.
+form is used. `get_thread` also returns a `viewUrl`, given only as a string; if one value names
+the account, Reply may use it instead (moved from slice 1 by the owner, 3 December 2026). Opening a link creates nothing outside the app, so it needs no preview.
 
 ## Reading a thread
 
