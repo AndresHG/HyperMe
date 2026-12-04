@@ -44,6 +44,23 @@ Slice 3's second pull request (#445) wires the sheet to the native bubble. Until
 size, the sheet opens at the default 420 × 520 pt fitted to the room (R-41). A card that would
 rise on its own while the sheet is open still replaces it; holding it back is slice 5 (R-53).
 
+Slices 6b and 9 with Hyper (4 December 2026; spec D-12 to D-15). The logo pill (QS-11) is replaced
+by Hyper:
+
+- PR 469 delivered Hyper's look in `Hyper.swift`: more volume, no feet, the done and error looks,
+  the dot circling the head while working, the reaction to the open sheet, and Reduce motion.
+- PR 483 put Hyper in the real bubble, delivering 6b's listening and working states and most of
+  9: the bubble draws its state through Hyper; the dot is red while dictating; Hyper is built on
+  first show; nothing runs while hidden; reference renders are at the 60 pt cell; the owner's gate
+  at 60 pt is in `docs/results/2026-12-04-hyper-gate-60.md`.
+- Still open for the look:
+  - the ring's look (a placeholder: a still violet ring with three breaths);
+  - the hover label's look (as #456 left it);
+  - the bubble's reference renders at 96 pt, which come with the behaviour side's cell change
+    (D-15) together with R-39's, AC-18's and AC-4's figures;
+  - the two sets of bars while dictating (Hyper's pill and the web pill beside it), which the
+    owner has not decided.
+
 Deferred from the reviews of #446, each to a later slice or an issue:
 
 - The sheet's exit: it closes at once instead of shrinking back into the bubble (R-26).

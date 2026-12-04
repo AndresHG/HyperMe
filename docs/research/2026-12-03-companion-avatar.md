@@ -258,6 +258,31 @@ What that decides:
 being built in `Hyper.swift` in their own pull request, not yet wired into the bubble. Spec 391 is
 amended separately, agreed with the 0.2 coordinator.
 
+## Decided by the owner, 4 December 2026 (the test copy)
+
+Said directly to the style coordinator, after Hyper went into the real bubble (PR 483) and he
+watched it in test copies at 60, 72 and 96 pt:
+
+- **Waiting:** offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or
+  "Still, small movements only", he first chose "Decide in the test copy (Recommended)". After the
+  test copy, asked which he preferred, he chose "Breathe and blink". Hyper waits alive, with the
+  small movement every 20 to 60 s (spec 391, D-13).
+- **Size:** watching the 60 pt run, "if the test I am seeing are with midium size, we definitely
+  want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one". He also told the 0.2
+  coordinator "Yes, 96 pt" (relayed). The cell becomes 96 pt in the behaviour side's own change
+  (D-15).
+- **Dictating:** "when we are dictating, we should change the purple ball to red one. the other
+  things can remain the same way". The dot is the pill's recording red while dictating (D-14).
+
+The numbers at 60 pt are in `docs/results/2026-12-04-hyper-gate-60.md`. The 72 and 96 pt runs were
+for looking only and measured nothing. Still open:
+
+- the ring's look (a placeholder in the bubble);
+- the hover label's look;
+- the two sets of bars while dictating (Hyper's pill and the web pill beside it);
+- the numbers at 96 pt;
+- questions 4 and 6 above.
+
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
 Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash
