@@ -185,6 +185,10 @@ Read on 27 November 2026.
 - After a change you mean to make: `npm run update`, look at every changed image in
   `app/ui-tests/approved/` (git shows them side by side), and commit them with the change. Make
   them on a Mac: the system font is part of the picture, so images from another system differ.
+- CI runs the same tests on Linux without the image comparisons: `npm run test:behaviour`
+  (Playwright's `--ignore-snapshots`; every other check still runs). A test that only shows a
+  difference in an image is left to the Mac run. `PORT=4183 npm test` serves the pages on another
+  port when another worktree is already using 4173.
 - A page that needs new data adds it to `mock-tauri.js`: synthetic data only, never a real
   dictation.
 

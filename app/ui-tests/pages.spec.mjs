@@ -689,7 +689,7 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
-test('home-chat', async ({ page }) => {
+test('home-chat', async ({ page, baseURL }) => {
   await page.addInitScript(() => {
     const now = Date.UTC(2026, 10, 27, 9, 30);
     const threads = [
@@ -717,7 +717,7 @@ test('home-chat', async ({ page }) => {
   // Review of PR 348: opening Chat asks nothing of the network; only the local test server.
   const outside = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+    if (!r.url().startsWith(`${baseURL}/`)) outside.push(r.url());
   });
   await open(page, 'home.html#chat');
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
@@ -1056,10 +1056,10 @@ const invokes = (page, cmd) => page.evaluate((c) => window.__mockInvokes.filter(
 // AC-15 (sheet images), R-15, R-16, R-18 to R-21: the sheet opens on the tab sheet_open names,
 // with the date, Open in HyperMe, four tabs with Today's and Waiting's counts, and each tab's
 // rows; dark in both appearances; tabs switch by click and by ⌘1 to ⌘4.
-test('sheet', async ({ page }) => {
+test('sheet', async ({ page, baseURL }) => {
   const outside = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+    if (!r.url().startsWith(`${baseURL}/`)) outside.push(r.url());
   });
   await openSheet(page);
   const sheet = page.locator('#sheet');
