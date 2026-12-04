@@ -425,8 +425,10 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
     tauri_panel! {
         panel!(PillPanel {
             config: {
-                // R-23: never key, never main, so typing stays in the app in front.
-                can_become_key_window: false,
+                // R-23: never key, never main, so typing stays in the app in front; the one
+                // exception is a draft's Edit form while it is open (spec 381 R-18, owner,
+                // 4 December 2026).
+                can_become_key_window: crate::pill::may_take_keys(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -498,7 +500,34 @@ mod tests {
         let main = include_str!("main.rs");
         let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
         let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
-        assert!(pill.contains("can_become_key_window: false"));
+        // Key only while a draft's Edit form is open (spec 381, owner, 4 December 2026): the
+        // flag is off by default, and only the form's open and close set it.
+        assert!(pill.contains("can_become_key_window: crate::pill::may_take_keys()"));
+        assert!(!crate::pill::may_take_keys());
+        let setters: Vec<&str> = [
+            "runtime.rs",
+            "mail_draft.rs",
+            "pill.rs",
+            "voice_commands.rs",
+        ]
+        .into_iter()
+        .filter(|f| {
+            let text = match *f {
+                "runtime.rs" => include_str!("runtime.rs"),
+                "mail_draft.rs" => include_str!("mail_draft.rs"),
+                "voice_commands.rs" => include_str!("voice_commands.rs"),
+                _ => "",
+            };
+            text.contains("set_takes_keys(true)")
+        })
+        .collect();
+        assert_eq!(setters, ["runtime.rs"]);
+        let runtime = include_str!("runtime.rs");
+        assert_eq!(runtime.matches("set_takes_keys(true)").count(), 1);
+        let edit = &runtime[runtime
+            .find("pub fn card_draft_edit(")
+            .expect("the Edit command")..];
+        assert!(edit[..edit.find("\n}\n").unwrap()].contains("set_takes_keys(true)"));
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

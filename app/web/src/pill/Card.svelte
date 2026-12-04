@@ -13,6 +13,45 @@
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
   const mainKey = (step: string) => (step === 'done' ? '⌘Z' : '↵');
+  // Spec 381 R-17, R-18 (owner, 4 December 2026): the draft's Edit form. The pill takes focus
+  // only while it is open; ⌘↵ applies and the card is built again, Esc leaves it as it was.
+  let editTo = $state('');
+  let editSubject = $state('');
+  let editText = $state('');
+  let editError = $state('');
+  let editFor = -1;
+  let toInput = $state<HTMLInputElement>();
+  let textInput = $state<HTMLTextAreaElement>();
+  $effect(() => {
+    const d = card?.kind === 'command' ? card.draft : null;
+    if (!d?.editing || card?.kind !== 'command') {
+      editFor = -1;
+      return;
+    }
+    if (editFor === card.serial) return;
+    editFor = card.serial;
+    editTo = d.to;
+    editSubject = d.subject;
+    editText = d.text;
+    editError = '';
+    queueMicrotask(() => (d.to ? textInput : toInput)?.focus());
+  });
+  async function applyEdit(serial: number) {
+    try {
+      await commands.cardDraftApply(serial, editTo, editSubject, editText);
+    } catch (e) {
+      editError = String(e);
+    }
+  }
+  function editKey(e: KeyboardEvent, serial: number) {
+    if (e.key === 'Enter' && e.metaKey) {
+      e.preventDefault();
+      applyEdit(serial);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      commands.cardDraftEditCancel(serial);
+    }
+  }
   // Spec 381 R-12: a draft's square-bracket blanks, highlighted; the text stays plain (R-27).
   const pieces = (text: string, blanks: string[]) => {
     if (!blanks.length) return [{ text, blank: false }];
@@ -64,7 +103,17 @@
     <h1>{card.title}</h1>
     <!-- Spec 382 R-16a: a tracker HyperMe picked itself ("last used") is in the attention colour. -->
     {#each card.lines as line, i (i)}<div class="line strong" class:attention={card.attention === i}>{line}</div>{/each}
-    {#if card.draft}
+    {#if card.draft?.editing}
+      {@const serial = card.serial}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="edit-form" onkeydown={(e) => editKey(e, serial)}>
+        <div class="line">{card.draft.account}</div>
+        <label class="edit-row"><span class="label">To</span><input bind:this={toInput} bind:value={editTo} aria-label="To" placeholder="name@example.com" /></label>
+        <label class="edit-row"><span class="label">Subject</span><input bind:value={editSubject} aria-label="Subject" /></label>
+        <textarea bind:this={textInput} bind:value={editText} aria-label="Text"></textarea>
+        <div class="line attention">{editError}</div>
+      </div>
+    {:else if card.draft}
       <!-- Spec 381 R-18, R-19: the draft as ↵ sends it, its blanks marked, and every link,
            address or phone number not in your words, with where it came from. Plain text. -->
       <div class="line">{card.draft.account}</div>
@@ -76,6 +125,7 @@
       {#if card.draft.more}
         <!-- ⌘K's actions (R-18): Show all and Open the thread in Gmail. -->
         <div class="more-actions">
+          <button onclick={() => commands.cardDraftEdit(card.serial)}>Edit</button>
           {#if !card.draft.all}<button onclick={() => commands.cardDraftShowAll(card.serial)}>Show all</button>{/if}
           <button onclick={() => commands.cardDraftOpenThread(card.serial)}>Open in Gmail</button>
         </div>
@@ -96,6 +146,12 @@
         <kbd>{i + 1}</kbd><span>{option}</span>
       </button>
     {/each}
+    {#if card.draft?.editing}
+      <div class="keys">
+        <button class="main" onclick={() => applyEdit(card.serial)}>Apply<kbd>⌘↵</kbd></button>
+        <button onclick={() => commands.cardDraftEditCancel(card.serial)}>Cancel<kbd>esc</kbd></button>
+      </div>
+    {:else}
     <div class="keys">
       {#if card.main}
         <button class="main" disabled={card.draft ? !card.draft.ready : false} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}{#if held && (!card.draft || card.draft.ready)}<kbd>{mainKey(card.step)}</kbd>{/if}</button>
@@ -109,6 +165,7 @@
       <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
       {#if hint}<span class="hint">{hint}</span>{/if}
     </div>
+    {/if}
   {:else if card?.kind === 'alert'}
     {#if card.copy}
       <!-- Spec 151, R-18, R-19: an edit that could not be pasted, whole, up to six lines then
@@ -211,6 +268,13 @@
   .draft-text.all { display: block; overflow-y: auto; white-space: pre-wrap; }
   /* CARD_ROW (32 pt) in pill.rs: a row of 26 pt buttons. */
   .more-actions { height: 32px; display: flex; align-items: center; gap: var(--space-2); }
+  /* DRAFT_FORM in pill.rs: a 20 pt line, two 32 pt rows, six text lines and 8 pt, a 20 pt line. */
+  .edit-row { height: 32px; display: flex; align-items: center; gap: var(--space-2); }
+  .edit-row .label { flex: none; width: 56px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
+  .edit-form input, .edit-form textarea { font: var(--text-callout) var(--font-system); color: var(--color-pill-label); background: var(--color-pill-raised); border: 0; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px var(--color-pill-border-strong); outline: none; }
+  .edit-form input { flex: 1; min-width: 0; height: 26px; padding: 0 var(--space-2); }
+  .edit-form textarea { display: block; width: 100%; height: 128px; padding: var(--space-1) var(--space-2); line-height: 20px; resize: none; box-sizing: border-box; }
+  .edit-form input:focus, .edit-form textarea:focus { box-shadow: inset 0 0 0 1px var(--color-accent); }
   button.more-line { display: block; width: 100%; height: 20px; padding: 0; border-radius: 0; text-align: left; background: none; font-weight: 400; color: var(--color-pill-accent-text); }
   .keys { height: 42px; display: flex; align-items: flex-end; gap: var(--space-2); }
   button { font: 600 var(--text-subheadline) var(--font-system); height: 26px; padding: 0 var(--space-3); border-radius: var(--radius-control); border: 0; background: var(--color-pill-hover); color: var(--color-pill-label-secondary); }

@@ -695,7 +695,30 @@ pub struct DraftView {
     pub more: bool,
     /// The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all).
     pub all: bool,
+    /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+    /// amended, owner, 4 December 2026). The pill takes focus only while it is.
+    pub editing: bool,
 }
+
+/// Whether the pill's panel may become key: only while a draft's Edit form is open (spec 381
+/// R-18 as amended, owner, 4 December 2026). Otherwise it never takes focus, so typing stays in
+/// the app in front (R-23). The panel's `canBecomeKeyWindow` reads it.
+static TAKES_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The pill's panel asks this whether it may become key.
+pub fn may_take_keys() -> bool {
+    TAKES_KEYS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Opens or closes the window in which the pill may take focus: on with a draft's Edit form,
+/// off when the form closes or the card goes.
+pub fn set_takes_keys(on: bool) {
+    TAKES_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The Edit form's height under the card's title: the account line, To and Subject rows, the
+/// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
+pub const DRAFT_FORM: f64 = CARD_LINE + 2.0 * CARD_ROW + 6.0 * CARD_LINE + 8.0 + CARD_LINE;
 
 #[cfg(target_os = "macos")]
 impl std::fmt::Debug for DraftView {
@@ -734,6 +757,9 @@ pub fn draft_rows(draft: &DraftView) -> usize {
 /// The height of a draft's rows, with ⌘K's actions when open (a row of buttons).
 #[cfg(target_os = "macos")]
 pub fn draft_height(draft: &DraftView) -> f64 {
+    if draft.editing {
+        return DRAFT_FORM;
+    }
     draft_rows(draft) as f64 * CARD_LINE + if draft.more { CARD_ROW } else { 0.0 }
 }
 
@@ -749,6 +775,23 @@ pub fn draft_text_rows(text: &str, all: bool) -> u32 {
 pub fn draft_more(view: &mut CommandView) {
     if let Some(draft) = view.draft.as_mut() {
         draft.more = !draft.more;
+    }
+}
+
+/// Edit on a draft's card: the form opens (owner, 4 December 2026).
+#[cfg(target_os = "macos")]
+pub fn draft_edit(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = true;
+        draft.more = false;
+    }
+}
+
+/// Esc on the Edit form: the card as it was.
+#[cfg(target_os = "macos")]
+pub fn draft_edit_cancel(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = false;
     }
 }
 
@@ -826,6 +869,14 @@ impl<S> CommandSlot<S> {
     /// The step held, without taking it.
     pub fn step(&self) -> Option<&S> {
         self.held.as_ref().map(|(_, step)| step)
+    }
+
+    /// The step held by the card `serial`, to change in place (a draft's Edit).
+    pub fn step_for_mut(&mut self, serial: u64) -> Option<&mut S> {
+        self.held
+            .as_mut()
+            .filter(|(held, _)| *held == serial)
+            .map(|(_, step)| step)
     }
 }
 
@@ -976,6 +1027,8 @@ impl Card {
                 CardKey::CmdR,
                 CardKey::Escape,
             ],
+            // The Edit form takes its keys in the page, with the panel key: the tap lets go.
+            Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => vec![],
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
@@ -1029,6 +1082,7 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
             (Card::Command(view), CardKey::Return)
                 if view.draft.as_ref().is_some_and(|d| !d.ready) =>
             {
@@ -2433,6 +2487,7 @@ mod draft_card_tests {
                 ready,
                 more: false,
                 all: false,
+                editing: false,
             }),
         })
     }
@@ -2477,5 +2532,25 @@ mod draft_card_tests {
         let draft = view.draft.as_ref().unwrap();
         assert!(draft.all && !draft.more);
         assert_eq!(draft.text_rows as usize, DRAFT_ALL_LINES);
+        draft_edit(&mut view);
+        assert_eq!(Card::Command(view.clone()).size().1, base + DRAFT_FORM);
+        draft_edit_cancel(&mut view);
+        assert!(!view.draft.as_ref().unwrap().editing);
+    }
+
+    /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the
+    /// tap lets go and the form types in the page; the pill may take focus only while a form
+    /// is open, and never otherwise.
+    #[test]
+    fn the_edit_form_takes_no_card_keys_and_focus_is_off_by_default() {
+        let Card::Command(mut view) = card(true, "Hi") else {
+            unreachable!()
+        };
+        draft_edit(&mut view);
+        let editing = Card::Command(view);
+        assert!(editing.keys().is_empty());
+        assert_eq!(editing.answer(CardKey::Return), None);
+        assert_eq!(editing.answer(CardKey::Escape), None);
+        assert!(!may_take_keys());
     }
 }

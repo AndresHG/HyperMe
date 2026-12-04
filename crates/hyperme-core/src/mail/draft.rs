@@ -285,6 +285,52 @@ pub fn reply_fields(
     }
 }
 
+/// What the user typed in To on the card's Edit form (R-17, owner, 4 December 2026), as plain
+/// addresses: entries apart by commas or semicolons, each `Name <address>` or a bare address.
+/// The user's own choice, so nothing is taken out; each address kept once. An entry that is
+/// not an address is refused with its words.
+pub fn parse_to(text: &str) -> Result<Vec<String>, String> {
+    let mut to: Vec<String> = Vec::new();
+    for entry in text
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        let address = Mailbox::parse(entry)
+            .address
+            .filter(|a| is_address(a))
+            .ok_or_else(|| format!("\"{entry}\" is not an email address"))?;
+        if !to.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
+            to.push(address);
+        }
+    }
+    Ok(to)
+}
+
+/// A plain address: something, an @, and a domain with a dot, with no space or bracket.
+fn is_address(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !text.contains(|c: char| c.is_whitespace() || "<>,;\"()[]".contains(c))
+}
+
+/// The fields after the user's Edit (owner, 4 December 2026): their To, their subject on one
+/// line, the same thread. The Reply-To warning goes once To was changed.
+pub fn edited(fields: &ReplyFields, to: Vec<String>, subject: &str) -> ReplyFields {
+    let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    ReplyFields {
+        reply_to_differs: fields.reply_to_differs && to == fields.to,
+        to,
+        subject,
+        reply_to_message_id: fields.reply_to_message_id.clone(),
+    }
+}
+
 /// Whether ↵ may save: only with someone in To (R-17).
 pub fn may_save(fields: &ReplyFields) -> bool {
     !fields.to.is_empty()

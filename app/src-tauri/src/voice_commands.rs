@@ -1574,6 +1574,7 @@ mod tests {
                 reply_to_differs: false,
             },
             body: "Hi Alex, we pay on [date].".to_owned(),
+            original: "Hi Alex, we pay on [date].".to_owned(),
             thread: Vec::new(),
         };
         let app = Rows::default();

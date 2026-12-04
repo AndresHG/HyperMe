@@ -43,7 +43,27 @@ pub struct DraftCard {
     pub connector: String,
     pub fields: ReplyFields,
     pub body: String,
+    /// The text the model wrote: after an Edit, a link the user typed is theirs, not marked.
+    pub original: String,
     pub thread: Vec<ThreadMessage>,
+}
+
+impl DraftCard {
+    /// The user's Edit (R-17, R-18 as amended, owner, 4 December 2026): their To, subject and
+    /// text, checked as the model's text is. The thread and its last message stay. Nothing is
+    /// changed when a field is refused; the words say which.
+    pub fn edit(&mut self, to: &str, subject: &str, text: &str) -> Result<(), String> {
+        let to = draft::parse_to(to)?;
+        let body = draft::checked(text).map_err(|_| {
+            format!(
+                "The text must not be empty, and at most {} characters",
+                draft::MAX_DRAFT_CHARS
+            )
+        })?;
+        self.fields = draft::edited(&self.fields, to, subject);
+        self.body = body;
+        Ok(())
+    }
 }
 
 /// Where a Draft's card is.
@@ -148,6 +168,12 @@ pub fn card_view(
         blanks: draft::blanks(&text),
         marks: draft::marks(&text, &[], &card.thread)
             .into_iter()
+            // What the user typed in an Edit is theirs (R-19): only what the model wrote is marked.
+            .filter(|m| {
+                card.original
+                    .to_lowercase()
+                    .contains(&m.text.to_lowercase())
+            })
             .map(|m| DraftMark {
                 text: m.text,
                 words: m.origin.words().to_owned(),
@@ -158,6 +184,7 @@ pub fn card_view(
         text_rows: crate::pill::draft_text_rows(&text, false),
         more: false,
         all: false,
+        editing: false,
         text,
     };
     CommandView {
@@ -350,6 +377,7 @@ mod app {
                     target,
                     connector,
                     fields: ready.fields,
+                    original: ready.body.clone(),
                     body: ready.body,
                     thread: ready.thread,
                 };
@@ -645,6 +673,12 @@ mod app {
         }
     }
 
+    /// The card again after an Edit, from the arguments ↵ will now send (R-18).
+    pub fn rebuilt(app: &AppHandle, card: &DraftCard) -> Result<CommandView, String> {
+        let place = place(app, &card.target.account)?;
+        Ok(card_view(card, place.connector()?, &place.entry))
+    }
+
     /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
     pub fn open_thread(app: &AppHandle, card: &DraftCard) -> Result<(), String> {
         let place = place(app, &card.target.account)?;
@@ -676,7 +710,7 @@ mod app {
 }
 
 #[cfg(target_os = "macos")]
-pub use app::{main, open_thread, start, switch_changed};
+pub use app::{main, open_thread, rebuilt, start, switch_changed};
 
 #[cfg(test)]
 mod tests {
@@ -713,6 +747,7 @@ mod tests {
                 reply_to_differs: differs,
             },
             body: body.to_owned(),
+            original: body.to_owned(),
             thread: vec![ThreadMessage {
                 sender: "Alex <alex@example.test>".to_owned(),
                 body: "Pay at https://pay.example.test/1042".to_owned(),
@@ -806,6 +841,37 @@ mod tests {
         );
         assert_eq!(said.account.as_deref(), Some("google:personal"));
         assert!(said.fields.is_none() && said.field.is_none());
+    }
+
+    /// AC-9, AC-11 (R-17, R-18, R-19 as amended, owner, 4 December 2026): Edit fills an empty
+    /// To, and the card rebuilt from it takes ↵; a link the user typed is not marked, the
+    /// model's still is; a refused field changes nothing.
+    #[test]
+    fn ac9_edit_fills_to_and_rebuilds_the_card() {
+        let mut empty = card(&[], false, "See https://x.test/a");
+        assert!(!view_of(&empty).ready);
+        let refused = empty.edit("Sam", "Re: Invoice 1042", "x");
+        assert!(refused.unwrap_err().contains("not an email address"));
+        assert!(empty.fields.to.is_empty() && empty.body == "See https://x.test/a");
+        assert!(
+            empty
+                .edit("sam@example.test", "Re: Invoice 1042", "  ")
+                .is_err()
+        );
+        empty
+            .edit(
+                "Sam <sam@example.test>",
+                "Re: Invoice 1042, paid",
+                "See https://x.test/a and https://mine.example.test",
+            )
+            .unwrap();
+        let view = view_of(&empty);
+        assert!(view.ready && view.warnings.is_empty());
+        assert_eq!(view.to, "sam@example.test");
+        assert_eq!(view.subject, "Re: Invoice 1042, paid");
+        let marked: Vec<&str> = view.marks.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(marked, ["https://x.test/a"]);
+        assert_eq!(empty.fields.reply_to_message_id.as_deref(), Some("m-2"));
     }
 
     /// R-13, R-14b: the drafts-off and Ask cards.

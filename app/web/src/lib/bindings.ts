@@ -237,6 +237,21 @@ export const commands = {
 	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
 	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
 	/**
+	 *  Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card
+	 *  becomes a To, Subject and Text form, and only now may the pill take focus; the card keys let
+	 *  go, so the form types in the page. ⌘↵ applies (`card_draft_apply`), Esc leaves
+	 *  (`card_draft_edit_cancel`).
+	 */
+	cardDraftEdit: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit", { serial }, options),
+	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
+	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
+	/**
+	 *  ⌘↵ on a draft's Edit form: the draft takes the user's To, subject and text, and the card is
+	 *  built again from the arguments ↵ will send (R-18). A refused field keeps the form open and
+	 *  says why.
+	 */
+	cardDraftApply: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_apply", { serial, to, subject, text }, options),
+	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
 	 */
@@ -1540,6 +1555,11 @@ export type DraftCard = {
 	more: boolean,
 	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
 	all: boolean,
+	/**
+	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
+	 */
+	editing: boolean,
 };
 
 /**  One mark on a draft (R-19). */

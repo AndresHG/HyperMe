@@ -716,3 +716,32 @@ async fn ac12_the_deadline_pauses_while_a_card_is_open() {
         None
     );
 }
+
+/// AC-9 (R-17 as amended, owner, 4 December 2026): Edit fills To with what the user typed,
+/// any shape, each address once; anything that is not an address is refused; the subject is
+/// one line; the thread stays; the Reply-To warning goes once To changed.
+#[test]
+fn ac9_edit_fills_to_and_subject() {
+    assert_eq!(
+        draft::parse_to("Sam <sam@example.test>, lee@example.test; SAM@example.test").unwrap(),
+        ["sam@example.test", "lee@example.test"]
+    );
+    assert_eq!(draft::parse_to("  ").unwrap(), Vec::<String>::new());
+    for bad in ["Sam", "sam@", "sam@example", "a b@example.test", "x@.test"] {
+        let error = draft::parse_to(bad).unwrap_err();
+        assert!(error.contains("is not an email address"), "{bad}: {error}");
+    }
+    let fields = ReplyFields {
+        to: vec!["billing@example.test".to_owned()],
+        subject: "Re: Invoice".to_owned(),
+        reply_to_message_id: Some("m-2".to_owned()),
+        reply_to_differs: true,
+    };
+    let same = draft::edited(&fields, fields.to.clone(), "Re:  Invoice\n1042");
+    assert_eq!(same.subject, "Re: Invoice 1042");
+    assert!(same.reply_to_differs);
+    assert_eq!(same.reply_to_message_id.as_deref(), Some("m-2"));
+    let changed = draft::edited(&fields, vec!["alex@example.test".to_owned()], "Re: Invoice");
+    assert!(!changed.reply_to_differs);
+    assert!(draft::may_save(&changed));
+}

@@ -2877,7 +2877,7 @@ test('pill-draft-card', async ({ page }) => {
       account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
       text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.', text_rows: 3,
       blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-      more: false, all: false,
+      more: false, all: false, editing: false,
       ...over,
     },
   });
@@ -2904,13 +2904,34 @@ test('pill-draft-card', async ({ page }) => {
   // 278 pt: the same card with ⌘K's row of buttons (CARD_ROW).
   await page.setViewportSize({ width: 360, height: 278 });
   await page.evaluate((c) => window.__mockEmit('card', c), card({ more: true }));
-  await expect(page.locator('#card .more-actions button')).toHaveText(['Show all', 'Open in Gmail']);
+  await expect(page.locator('#card .more-actions button')).toHaveText(['Edit', 'Show all', 'Open in Gmail']);
   expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
   await expect(page).toHaveScreenshot('pill-draft-card-more.png');
   await page.locator('#card .more-actions button', { hasText: 'Show all' }).click();
   await page.locator('#card .more-actions button', { hasText: 'Open in Gmail' }).click();
   const more = await page.evaluate(() => window.__mockInvokes.map((i) => i.cmd));
   for (const cmd of ['card_draft_show_all', 'card_draft_open_thread']) expect(more).toContain(cmd);
+  await page.setViewportSize({ width: 360, height: 246 });
+
+  // R-17, R-18 as amended (owner, 4 December 2026): Edit opens a To, Subject and Text form; ⌘↵
+  // sends the three fields with the card's serial; Esc leaves; what was refused shows.
+  await page.locator('#card .more-actions button', { hasText: 'Edit' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit').map((i) => i.args.serial))).toEqual([4]);
+  // 338 pt: the title, DRAFT_FORM (232 pt) and the keys.
+  await page.setViewportSize({ width: 360, height: 338 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, editing: true }));
+  await expect(page.getByLabel('To')).toBeFocused();
+  await expect(page.getByLabel('Subject')).toHaveValue('Re: Invoice 1042');
+  await expect(page.getByLabel('Text')).toHaveValue(/We will pay invoice 1042 on \[date\]/);
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await page.getByLabel('To').fill('Sam <sam@example.test>');
+  await expect(page).toHaveScreenshot('pill-draft-card-edit.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.getByLabel('Text').press('Meta+Enter');
+  const applied = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_apply').map((i) => i.args));
+  expect(applied).toEqual([{ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' }]);
+  await page.getByLabel('Subject').press('Escape');
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit_cancel').map((i) => i.args.serial))).toEqual([4]);
   await page.setViewportSize({ width: 360, height: 246 });
 
   // AC-9: To empty: the card says so, and Save draft is refused.

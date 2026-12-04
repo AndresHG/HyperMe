@@ -1148,6 +1148,12 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
         return;
     }
+    // Spec 381: nor does a draft's Edit form while the user types in it.
+    #[cfg(target_os = "macos")]
+    if matches!(&card, pill::Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing))
+    {
+        return;
+    }
     let app = app.clone();
     let linger = card.linger_ms();
     tauri::async_runtime::spawn(async move {
@@ -1655,6 +1661,87 @@ pub fn card_draft_show_all(app: AppHandle, serial: u64) {
     change_command_card(&app, serial, pill::draft_show_all);
 }
 
+/// Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card
+/// becomes a To, Subject and Text form, and only now may the pill take focus; the card keys let
+/// go, so the form types in the page. ⌘↵ applies (`card_draft_apply`), Esc leaves
+/// (`card_draft_edit_cancel`).
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_edit(app: AppHandle, serial: u64) {
+    if !matches!(
+        lock(&app).command.step(),
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(_),
+            ..
+        })
+    ) || lock(&app).command.current() != Some(serial)
+    {
+        return;
+    }
+    change_command_card(&app, serial, pill::draft_edit);
+    if let Some(card) = lock(&app).card.card().cloned() {
+        hold_card_keys(&app, &card);
+    }
+    pill::set_takes_keys(true);
+    on_panel(&app, |panel| panel.make_key_window());
+}
+
+/// Leaves the Edit form: the pill gives focus back, and the card holds its keys again.
+fn end_edit(app: &AppHandle, view: pill::CommandView) {
+    pill::set_takes_keys(false);
+    on_panel(app, |panel| panel.resign_key_window());
+    let card = pill::Card::Command(view);
+    show_card(app, card.clone(), true);
+    hold_card_keys(app, &card);
+}
+
+/// Esc on a draft's Edit form: the card as it was, nothing changed.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_edit_cancel(app: AppHandle, serial: u64) {
+    let view = match lock(&app).card.card() {
+        Some(pill::Card::Command(view)) if view.serial == serial => view.clone(),
+        _ => {
+            pill::set_takes_keys(false);
+            return;
+        }
+    };
+    let mut view = view;
+    pill::draft_edit_cancel(&mut view);
+    end_edit(&app, view);
+}
+
+/// ⌘↵ on a draft's Edit form: the draft takes the user's To, subject and text, and the card is
+/// built again from the arguments ↵ will send (R-18). A refused field keeps the form open and
+/// says why.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_apply(
+    app: AppHandle,
+    serial: u64,
+    to: String,
+    subject: String,
+    text: String,
+) -> Result<(), String> {
+    let card = {
+        let mut shared = lock(&app);
+        match shared.command.step_for_mut(serial) {
+            Some(crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                ..
+            }) => {
+                card.edit(&to, &subject, &text)?;
+                (**card).clone()
+            }
+            _ => return Err("That draft is no longer on the card".to_owned()),
+        }
+    };
+    let mut view = crate::mail_draft::rebuilt(&app, &card)?;
+    view.serial = serial;
+    end_edit(&app, view);
+    Ok(())
+}
+
 /// Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays.
 #[tauri::command]
 #[specta::specta]
@@ -1750,6 +1837,9 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
+        // A draft's Edit form goes with its card: the pill never takes focus again until
+        // another form opens.
+        pill::set_takes_keys(false);
         (shared.card.clear(), dropped, sheet_ended)
     };
     if sheet_ended {
