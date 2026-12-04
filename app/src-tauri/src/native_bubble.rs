@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use hyperme_core::dictation::Status;
-use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
+use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
@@ -273,6 +273,15 @@ pub fn on_event(
     }
 }
 
+/// What the bubble is told about the sheet (R-47, owner's rule of 4 December 2026): whether it is
+/// open and, while open, where it lies from the bubble at `spot`, so Hyper can look at it.
+pub fn sheet_command(showing: bool, spot: Option<Spot>) -> (bool, Option<PanelSide>) {
+    let side = spot
+        .filter(|_| showing)
+        .map(|s| geometry::panel_side(s.place, s.area));
+    (showing, side)
+}
+
 /// R-11: Reset position puts the bubble back at the main screen's bottom centre, gliding; not
 /// during a dictation (R-7), whose pill is beside the bubble (review of PR 456).
 pub fn reset(screens: &Screens, busy: bool) -> Action {
@@ -460,9 +469,10 @@ pub mod mac {
             return;
         }
         let _ = app.run_on_main_thread(|| {
+            let (open, side) = super::sheet_command(crate::runtime::sheet_showing(), spot());
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
-                    bubble.set_sheet_open(crate::runtime::sheet_showing());
+                    bubble.set_sheet_open(open, side);
                 }
             });
         });
@@ -904,8 +914,8 @@ mod tests {
         fn set_ring(&self, on: bool, breathe: bool) {
             self.0.borrow_mut().push(format!("ring {on} {breathe}"));
         }
-        fn set_sheet_open(&self, open: bool) {
-            self.0.borrow_mut().push(format!("sheet {open}"));
+        fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
+            self.0.borrow_mut().push(format!("sheet {open} {side:?}"));
         }
         fn set_activity(&self, activity: Activity) {
             self.0.borrow_mut().push(format!("activity {activity:?}"));
@@ -1058,8 +1068,8 @@ mod tests {
     /// and off every screen snaps where `geometry::snap` says (its corner and tie rules are
     /// proved by `hyperme_core::geometry`'s own tests, such as
     /// `corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top`), inside the usable area
-    /// and 12 pt in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
-    /// it, never over it and inside the area.
+    /// and 12 pt in; the sheet then opens 8 pt from it toward the screen's middle, and a pill
+    /// and a card beside it, never over it and inside the area.
     #[test]
     fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
         let small = screens().areas[0];
@@ -1117,12 +1127,12 @@ mod tests {
             let sheet = crate::sheet_panel::frame(place, area);
             assert!(!sheet.overlaps(&cell), "sheet at {x},{y}");
             assert!(area.holds(&sheet, 0.0), "sheet at {x},{y}");
-            let gap = match place.edge {
-                Edge::Bottom => cell.y - sheet.bottom(),
-                Edge::Top => sheet.y - cell.bottom(),
-                Edge::Left => sheet.x - cell.right(),
-                Edge::Right => cell.x - sheet.right(),
-            };
+            // 8 pt from the bubble on the side the owner's rule gives (diagonally toward the
+            // middle, or straight up or down from the middle of an edge).
+            let gap = (sheet.x - cell.right())
+                .max(cell.x - sheet.right())
+                .max(sheet.y - cell.bottom())
+                .max(cell.y - sheet.bottom());
             assert!(
                 (gap - geometry::GAP).abs() <= 0.5,
                 "sheet gap {gap} at {x},{y}"
@@ -1188,6 +1198,40 @@ mod tests {
             on_event(Event::ScreensChanged, already, &screens(), &places, false),
             Action::Nothing
         );
+    }
+
+    /// Owner's rule of 4 December 2026: the bubble is told the sheet's side while it is open (up
+    /// and left from the bottom-right corner, straight up from the bottom centre), and none when
+    /// it is closed.
+    #[test]
+    fn the_bubble_is_told_where_the_open_sheet_lies() {
+        let area = screens().areas[0];
+        let corner = Spot {
+            place: geometry::snap(
+                Point {
+                    x: area.right() - 1.0,
+                    y: area.bottom() - 1.0,
+                },
+                &[area],
+            )
+            .unwrap()
+            .1,
+            area,
+        };
+        assert_eq!(
+            sheet_command(true, Some(corner)),
+            (true, Some(PanelSide::UpLeft))
+        );
+        assert_eq!(
+            sheet_command(true, Some(start())),
+            (true, Some(PanelSide::Above))
+        );
+        assert_eq!(sheet_command(false, Some(corner)), (false, None));
+        assert_eq!(sheet_command(true, None), (true, None));
+        let fake = Fake::default();
+        let (open, side) = sheet_command(true, Some(corner));
+        fake.set_sheet_open(open, side);
+        assert_eq!(*fake.0.borrow(), vec!["sheet true Some(UpLeft)".to_owned()]);
     }
 
     /// R-11, R-7, review of PR 456: Reset position glides the bubble to the main screen's bottom

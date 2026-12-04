@@ -46,7 +46,9 @@ public enum BubbleCommand: Equatable, Sendable {
     case place(x: Double, y: Double, glideMs: UInt32)
     case label(String?)
     case ring(on: Bool, breathe: Bool)
-    case sheetOpen(Bool)
+    /// The sheet open or closed and, while open, where it lies from the bubble (R-10), so Hyper
+    /// can look at it: the C interface's byte, read with `HyperPanel(raw:)` (0 is none).
+    case sheetOpen(Bool, side: UInt8 = 0)
     case activity(BubbleActivity)
     /// The voice level while listening, 0 to 1, at most 30 times a second.
     case level(Float)
@@ -61,6 +63,22 @@ public enum BubbleCommand: Equatable, Sendable {
     }
 }
 
+extension HyperPanel {
+    /// The sheet's side as Rust sends it across the C interface: 1 to 6 for upLeft, above,
+    /// upRight, downLeft, below and downRight; anything else is none.
+    init?(raw: UInt8) {
+        switch raw {
+        case 1: self = .upLeft
+        case 2: self = .above
+        case 3: self = .upRight
+        case 4: self = .downLeft
+        case 5: self = .below
+        case 6: self = .downRight
+        default: return nil
+        }
+    }
+}
+
 /// What the bubble shows: each command changes its own field and nothing else (AC-20).
 public struct DrawnState: Equatable, Sendable {
     public var shown = false
@@ -69,6 +87,8 @@ public struct DrawnState: Equatable, Sendable {
     public var ringOn = false
     public var breathe = false
     public var sheetOpen = false
+    /// Where the open sheet lies from the bubble; nil while it is closed.
+    var sheetSide: HyperPanel?
     public var activity = BubbleActivity.idle
     public var level: Float = 0
 }
@@ -247,8 +267,9 @@ public final class BubbleController {
         case .ring(let on, let breathe):
             state.ringOn = on
             state.breathe = breathe
-        case .sheetOpen(let open):
+        case .sheetOpen(let open, let side):
             state.sheetOpen = open
+            state.sheetSide = open ? HyperPanel(raw: side) : nil
             watchOutside(open)
         case .level(let level):
             // Only while listening: a level queued before Listening or after it is dropped, and
@@ -402,12 +423,12 @@ public final class BubbleController {
     }
 }
 
-/// PLACEHOLDER, to be replaced by the direction the behaviour side will send with the sheet-open
-/// command (`sheetOpen(true, side)` with the six `HyperPanel` names). Until it arrives Hyper looks
-/// straight up whenever the sheet is open, even when the sheet opens below the bubble (top edge)
-/// or beside it (a side edge), as R-10 has it today. Swift computes no edges or screen geometry:
-/// where the sheet is stays Rust's to say.
-func sheetDirection() -> HyperPanel { .above }
+/// Where Hyper looks: the open sheet's side as Rust sent it (R-10, the owner's rule of
+/// 4 December 2026), straight above when an open sheet came without one, nowhere when closed.
+/// Swift computes no edges or screen geometry: where the sheet is stays Rust's to say.
+func sheetPanel(_ state: DrawnState) -> HyperPanel? {
+    state.sheetOpen ? (state.sheetSide ?? .above) : nil
+}
 
 /// How Hyper waits in the bubble when nothing happens: one constant, so the owner's choice is a
 /// one-line change. `.alive` breathes and blinks all day (repeating animations in Core Animation's
@@ -528,7 +549,7 @@ final class BubbleView: NSView {
         built?.isHidden = !live
         ring.isHidden = !state.ringOn
         CATransaction.commit()
-        let panel = state.sheetOpen ? sheetDirection() : nil
+        let panel = sheetPanel(state)
         guard live else {
             if let built {
                 if wasLive || before == nil { rest(built) }
@@ -542,7 +563,8 @@ final class BubbleView: NSView {
             return
         }
         if let next { show(next, animated: true) }
-        if state.sheetOpen != before.sheetOpen { hyper.setPanel(panel) }
+        // Opened, closed, or moved to another side while open (a drag re-places the sheet).
+        if panel != sheetPanel(before) { hyper.setPanel(panel) }
         // Each level command draws once (R-51), the same value again included: a level held at
         // 1 still moves the bars. A level command changes the level or nothing at all, and every
         // other command that changes something changes another field, so the bars are drawn when
