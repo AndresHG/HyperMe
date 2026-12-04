@@ -183,9 +183,8 @@ pub enum Status {
     Acted,
 }
 
-/// Voice edits of the selection (spec 151). Given to the engine only while the 0.2 preview
-/// switch is on (R-33); without it, the engine never reads the selection or routes a
-/// transcript, and every dictation takes the 0.1 path.
+/// Voice edits of the selection (spec 151). Without them (an engine in a test), the engine
+/// never reads the selection or routes a transcript, and every dictation takes the 0.1 path.
 pub struct Edits {
     pub selection: Arc<dyn Selection>,
     pub config: config::Edit,
@@ -200,12 +199,12 @@ impl std::fmt::Debug for Edits {
 }
 
 impl Edits {
-    /// Edits for `config`, or `None` while the 0.2 preview switch is off (R-33).
-    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Option<Edits> {
-        crate::preview::v0_2(config).then(|| Edits {
+    /// Edits for `config` (R-33).
+    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Edits {
+        Edits {
             selection,
             config: config.edit.clone(),
-        })
+        }
     }
 }
 
@@ -300,11 +299,11 @@ pub struct Engine<M, S, C, I, F, H, N> {
     dictionary_line: Option<String>,
     /// Where each pasted dictation is told (spec 93, D6).
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
-    /// Voice edits, while the 0.2 preview is on (spec 151, R-33).
+    /// Voice edits (spec 151).
     edits: Option<Edits>,
-    /// Questions, while the 0.2 preview is on (spec 27, R-13 "Read"; spec 271).
+    /// Questions (spec 27, R-13 "Read"; spec 271).
     questions: Option<Questions>,
-    /// Commands, while the 0.2 preview is on (spec 27, slice 6).
+    /// Commands (spec 27, slice 6).
     commands: Option<Commands>,
     /// The last edit that failed, for Retry (spec 151, R-27).
     failed_edit: Option<FailedEdit>,
@@ -431,22 +430,19 @@ where
         }
     }
 
-    /// Turns voice edits on (spec 151). Build them with [`Edits::from_config`], which gives
-    /// none while the 0.2 preview switch is off (R-33).
+    /// Turns voice edits on (spec 151). Build them with [`Edits::from_config`].
     pub fn edits(&mut self, edits: Option<Edits>) {
         self.edits = edits;
     }
 
     /// Hands questions to `questions` (spec 27, spec 271). Build them with
-    /// [`Questions::from_config`], which gives none while the 0.2 preview switch is off. They
-    /// are routed only where voice edits route, so they need edits on too.
+    /// [`Questions::from_config`]. They are routed only where voice edits route, so they need edits on too.
     pub fn questions(&mut self, questions: Option<Questions>) {
         self.questions = questions;
     }
 
     /// Hands commands to `commands` (spec 27, slice 6). Build them with
-    /// [`Commands::from_config`], which gives none while the 0.2 preview switch is off. They are
-    /// routed only where voice edits route, so they need edits on too.
+    /// [`Commands::from_config`]. They are routed only where voice edits route, so they need edits on too.
     pub fn commands(&mut self, commands: Option<Commands>) {
         self.commands = commands;
     }
@@ -1044,10 +1040,9 @@ where
             return Flow::Ended;
         };
         let Some(edits) = self.edits.as_ref() else {
-            // Not reached while the app runs: edits are set once at launch, from the switch.
+            // Not reached while the app runs: edits are set once at launch.
             let _ = self.status.send(Status::Failed {
-                message: "Voice edits are off: the 0.2 preview switch takes effect after a restart"
-                    .to_owned(),
+                message: "Voice edits are off".to_owned(),
                 retry: false,
             });
             return Flow::Ended;

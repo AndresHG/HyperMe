@@ -1,7 +1,8 @@
 # Chat: slices
 
 Each slice is one pull request, starts from failing tests that cite its `AC-n`, and passes fmt,
-clippy and tests before it merges. Every surface sits behind the 0.2 preview switch. Issues are
+clippy and tests before it merges. Every surface sat behind the 0.2 preview switch until it was removed (#497,
+4 December 2026). Issues are
 linked in the table, in the 0.2 milestone.
 
 | # | Slice | Proves | Size | Depends on |

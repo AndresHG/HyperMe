@@ -18,8 +18,7 @@ pub struct Dictation {
     #[serde(default, deserialize_with = "command_hotkey")]
     pub command_hotkey: Option<Hotkey>,
     /// Spec 391, R-6 (QS-4): pressed, it opens the quick sheet with the cursor in the ask box,
-    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none. Only with the 0.2 preview
-    /// on.
+    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none.
     #[serde(default, deserialize_with = "sheet_hotkey")]
     pub sheet_hotkey: Option<SheetHotkey>,
     /// R-5: a shorter hold pastes nothing.
@@ -214,10 +213,13 @@ pub struct Timing {
 /// Read it through [`crate::preview`], never directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Preview {
-    /// Voice commands and the to-do list (0.2).
-    #[serde(default)]
-    pub v0_2: bool,
-    /// Email (0.3). Counts only with `v0_2` on: see [`crate::preview::v0_3`].
+    /// The 0.2 switch, removed on 4 December 2026: 0.2 is the default. Still read, so a file
+    /// that has the line loads without an unknown-key note (and is not refused as a near miss
+    /// of `v0_3`), and so a 0.1 file with `v0_2 = false` keeps 0.3 off even if it says
+    /// `v0_3 = true` ([`crate::preview::v0_3`]; security review of PR 505).
+    #[serde(default, rename = "v0_2")]
+    pub(crate) retired_v0_2: Option<bool>,
+    /// Email (0.3).
     #[serde(default)]
     pub v0_3: bool,
 }

@@ -3,7 +3,6 @@
   // by the address's hash (`#history`, `#home/brief`). Settings opens as a sheet over it.
   import { onMount } from 'svelte';
   import { commands, on, type HomeInfo, type Section } from '../lib/ipc';
-  import { v0_2 } from '../lib/preview';
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
@@ -15,8 +14,6 @@
   let sections = $state<Section[]>([]);
   let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0 });
   let attention = $state(false);
-  // The 0.2 preview switch: Today and the "Hyper, …" hints show only with it on.
-  let preview = $state(false);
   let ready = $state(false);
   let hash = $state(location.hash);
   // A new value redraws the section from scratch (`home://refresh`).
@@ -95,7 +92,7 @@
   });
 
   onMount(async () => {
-    [info, sections, preview] = await Promise.all([commands.homeInfo(), commands.homeSections(), v0_2()]);
+    [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
     attention = await commands.homeAttention(null);
     ready = true;
     const pending = await commands.settingsPending();
@@ -106,7 +103,7 @@
 <svelte:window {onkeydown} onhashchange={() => (hash = location.hash)} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} {preview} />
+<Sidebar {sections} current={route.id} {attention} />
 <main id="main" bind:this={scroller}>
   {#if info?.unknown_settings}
     <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
@@ -154,7 +151,7 @@
           <Dictionary say={(m) => (dictError = m)} />
         </section>
       {:else}
-        <TodayPage block={route.block} {preview} />
+        <TodayPage block={route.block} />
       {/if}
     {/key}
   {/if}

@@ -123,12 +123,6 @@ impl LevelGate {
 use crate::bubble_place::Places;
 use crate::sheet_panel::Close;
 
-/// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
-/// off it is never created and the pill's page draws the 0.1 bead.
-pub fn wanted(mac: bool, preview: bool) -> bool {
-    mac && preview
-}
-
 /// Where the bubble is, in top-left logical points, with the usable area of its screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
@@ -360,7 +354,7 @@ pub mod mac {
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static WRITTEN: Mutex<u64> = Mutex::new(0);
 
-    /// The native bubble exists (macOS, the preview on): the pill's page draws no bead.
+    /// The native bubble exists (macOS, once created): the pill's page draws no bead.
     pub fn active() -> bool {
         ACTIVE.load(Ordering::Relaxed)
     }
@@ -381,13 +375,11 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
-    /// Creates the bubble when the preview is on, at the place saved for this screen arrangement
-    /// or else the bottom centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on the main thread, before the runtime
-    /// first settles the pill. With the preview off it creates nothing (R-37).
-    pub fn install(app: &AppHandle, preview: bool, show: bool) {
-        if !super::wanted(true, preview) {
-            return;
-        }
+    /// Creates the bubble at the place saved for this screen arrangement or else the bottom
+    /// centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on
+    /// the main thread, before the runtime first settles the pill. If it cannot be created, the
+    /// pill's page draws the bead instead, as on Linux and Windows (R-45).
+    pub fn install(app: &AppHandle, show: bool) {
         let Some(screens) = screens(app) else {
             return;
         };
@@ -947,15 +939,6 @@ mod tests {
 
     fn start() -> Spot {
         screens().start().unwrap()
-    }
-
-    /// AC-1 (native part), R-37, R-45: never created with the preview off, nor off the Mac.
-    #[test]
-    fn the_native_bubble_exists_only_on_the_mac_with_the_preview_on() {
-        assert!(wanted(true, true));
-        assert!(!wanted(true, false));
-        assert!(!wanted(false, true));
-        assert!(!wanted(false, false));
     }
 
     /// The first place is the bottom centre of the main screen, 12 pt above the Dock (R-1),

@@ -1,8 +1,8 @@
 # The bubble and the quick sheet: slices
 
 Each slice is one pull request, starts from failing tests that cite its `AC-n`, and passes fmt,
-clippy and tests before it merges. Everything sits behind the 0.2 preview switch, with a test for
-each state. Slices tied to a question (QS-n) follow the owner's answers of 2 December 2026; slice 9
+clippy and tests before it merges. Everything sat behind the 0.2 preview switch, with a test for each
+state, until it was removed (#497, 4 December 2026). Slices tied to a question (QS-n) follow the owner's answers of 2 December 2026; slice 9
 follows the owner's QS-11 answer (B, the logo pill) and slice 6b his QS-12 answer (the bubble stays
 and the pill opens beside it), both of 2 December 2026 (amended 4 December 2026: see the note below).
 Rewritten the same day for the native Swift bubble (D-8): slice 1 is now the Swift skeleton.

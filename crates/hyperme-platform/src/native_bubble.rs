@@ -1,6 +1,6 @@
 //! The bubble behind one small trait (spec 391, design.md "Linux and Windows"): the native Swift
-//! bubble on macOS with the 0.2 preview on ([`macos::NativeBubble`]), and the web bead the pill's
-//! page draws everywhere else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
+//! bubble on macOS ([`macos::NativeBubble`]), and the web bead the pill's page draws everywhere
+//! else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
 //! [`Event`]s and takes the commands of [`Bubble`].
 
 use hyperme_core::geometry::PanelSide;
@@ -96,8 +96,8 @@ pub trait Bubble {
     fn set_level(&self, level: f32);
 }
 
-/// Today's bead, drawn by the pill's page: Linux, Windows and the Mac with the preview off. The
-/// page draws it from the pill's view, so every command here does nothing.
+/// Today's bead, drawn by the pill's page: Linux, Windows and a Mac where the native bubble could
+/// not be created. The page draws it from the pill's view, so every command here does nothing.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebBead;
 
@@ -117,7 +117,7 @@ impl Bubble for WebBead {
 /// What a click on the web bead opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeadClick {
-    /// Settings at General: the Mac with the preview off, as in 0.1 (R-37).
+    /// Settings at General: the Mac without its native bubble, as in 0.1 (R-37).
     SettingsGeneral,
     /// The Home window: Linux and Windows, whatever the preview (R-49).
     Home,
@@ -406,7 +406,7 @@ mod tests {
     }
 
     /// AC-22, R-37, R-49: the web bead is not native, and its click opens Settings at General on
-    /// the Mac (the preview off) and Home on Linux and Windows.
+    /// the Mac (no native bubble) and Home on Linux and Windows.
     #[test]
     fn the_web_bead_opens_settings_on_the_mac_and_home_elsewhere() {
         assert!(!WebBead.is_native());

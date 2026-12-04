@@ -1,6 +1,5 @@
 #!/bin/sh
-# Spec 391, the Hyper spike: one short test copy with the 0.2 preview on and
-# `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
+# Spec 391, the Hyper spike: one short test copy with `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
 # dot is gone since 4 December 2026), Hyper still, Hyper alive and Hyper listening (a voice level
 # 30 times a second); see Hyper.swift, `HyperSpike`. Hyper is the bubble's 96 pt cell (D-15) unless
 # HYPERME_HYPER_SIZE says otherwise; the report gives the size from the spike's log. The
@@ -16,8 +15,8 @@
 #   CARGO_INCREMENTAL=0 cargo build --release -p hyperme-app --features custom-protocol,gate391
 #   scripts/hyper-spike.sh [--out FILE] [path/to/hyperme]
 #
-# Local only, never in CI. It sets `[preview] v0_2 = true` in the test copies' config
-# ("HyperMe Dev") and puts the file back as it was at the end. Numbers only.
+# Local only, never in CI. It keeps a copy of the test copies' config ("HyperMe Dev") and puts
+# it back at the end. Numbers only.
 set -eu
 
 out=""
@@ -33,7 +32,6 @@ done
 nm "$app" 2>/dev/null | grep -q HyperSpike ||
   { echo "$app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
-grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $config." >&2; exit 1; }
 
 work=$(mktemp -d)
 cp "$config" "$work/config.backup"
@@ -65,7 +63,6 @@ cpu_ws() { ps -o time= -p "$ws" | secs; }
 since() { echo $(( $(date +%s) - started )); }
 until_s() { while [ "$(since)" -lt "$1" ]; do sleep 1; done; }
 
-sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
 webkit > "$work/before"
 env HYPERME_NO_WALKTHROUGH=1 HYPERME_HYPER_SPIKE="$work/spike.log" "$app" >/dev/null 2>&1 &
 app_pid=$!

@@ -22,10 +22,8 @@ const RECORDED: &str = include_str!("fixtures/linear-tools.txt");
 const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
                       features = [\"linear\", \"linear.write\"]\n";
 
-fn config(v0_2: bool, v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG
-        .replace("v0_2 = false", &format!("v0_2 = {v0_2}"))
-        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+fn config(v0_3: bool, extra: &str) -> Config {
+    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
     Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
 }
 
@@ -55,20 +53,19 @@ fn recorded() -> Vec<(&'static str, bool)> {
         .collect()
 }
 
-/// R-1: each preset says which preview it waits for; `true` still means 0.2, and 0.3 needs
-/// both switches, since it builds on 0.2.
+/// R-1: each preset says which preview it waits for; GitHub (0.2) needs none since the 0.2
+/// switch was removed on 4 December 2026.
 #[test]
 fn each_preset_names_its_preview() {
     let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
     let level = |id: &str| registry.get(id).unwrap().preview;
     assert_eq!(level("google"), Preview::None);
-    assert_eq!(level("github"), Preview::V0_2);
+    assert_eq!(level("github"), Preview::None);
     assert_eq!(level("linear"), Preview::V0_3);
 
-    for (v0_2, v0_3) in [(false, false), (true, false), (false, true), (true, true)] {
-        assert!(Preview::None.allowed(v0_2, v0_3));
-        assert_eq!(Preview::V0_2.allowed(v0_2, v0_3), v0_2);
-        assert_eq!(Preview::V0_3.allowed(v0_2, v0_3), v0_2 && v0_3);
+    for v0_3 in [false, true] {
+        assert!(Preview::None.allowed(v0_3));
+        assert_eq!(Preview::V0_3.allowed(v0_3), v0_3);
     }
 }
 
@@ -81,14 +78,10 @@ fn a_0_3_preset_is_hidden_until_the_switch_is_on() {
     assert!(plain.connectors().iter().all(|c| c.id != "linear"));
     assert!(plain.get("github").is_some() && plain.get("google").is_some());
 
-    for (v0_2, v0_3, shown) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (true, true, true),
-    ] {
-        let registry = gated(&config(v0_2, v0_3, ""));
-        assert_eq!(registry.get("linear").is_some(), shown, "{v0_2} {v0_3}");
+    for v0_3 in [false, true] {
+        let shown = v0_3;
+        let registry = gated(&config(v0_3, ""));
+        assert_eq!(registry.get("linear").is_some(), shown, "{v0_3}");
         assert_eq!(
             registry.connectors().iter().any(|c| c.id == "linear"),
             shown
@@ -100,7 +93,7 @@ fn a_0_3_preset_is_hidden_until_the_switch_is_on() {
 /// ticket tool of its own, no plan, no job, nothing offered in Settings.
 #[test]
 fn a_linear_account_is_inert_with_the_switch_off() {
-    let config = config(true, false, LINEAR);
+    let config = config(false, LINEAR);
     let registry = gated(&config);
     let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
     assert!(tools.get(ticket::CREATE_TICKET).is_none());
@@ -112,19 +105,18 @@ fn a_linear_account_is_inert_with_the_switch_off() {
     );
     assert!(sync::sync_jobs(&registry, &config.connectors).is_empty());
 
-    let offered = |v0_2, v0_3| {
-        let config = self::config(v0_2, v0_3, LINEAR);
-        cs::add_choices(&gated(&config), &config.connectors, v0_2)
+    let offered = |v0_3| {
+        let config = self::config(v0_3, LINEAR);
+        cs::add_choices(&gated(&config), &config.connectors)
             .into_iter()
             .map(|c| c.id)
             .collect::<Vec<_>>()
     };
-    assert!(!offered(true, false).contains(&"linear".to_owned()));
-    assert!(!offered(false, true).contains(&"linear".to_owned()));
-    assert!(offered(true, true).contains(&"linear".to_owned()));
-    // GitHub is offered with the 0.2 switch, as before.
-    assert!(!offered(false, false).contains(&"github".to_owned()));
-    assert!(offered(true, false).contains(&"github".to_owned()));
+    assert!(!offered(false).contains(&"linear".to_owned()));
+    assert!(offered(true).contains(&"linear".to_owned()));
+    // GitHub is offered whatever the 0.3 switch says.
+    assert!(offered(false).contains(&"github".to_owned()));
+    assert!(offered(true).contains(&"github".to_owned()));
 }
 
 /// R-21: the tools Linear's pull asks for are read tools a job may hold.
@@ -392,11 +384,11 @@ const CUSTOM_LINEAR: &str = "[[connectors.custom]]\nid = \"linear\"\nname = \"Li
 /// over the built-in 0.3 preset of the same id.
 #[test]
 fn a_custom_server_called_linear_wins_over_the_preset() {
-    for (v0_2, v0_3) in [(true, false), (true, true), (false, false)] {
-        let config = config(v0_2, v0_3, CUSTOM_LINEAR);
+    for v0_3 in [false, true] {
+        let config = config(v0_3, CUSTOM_LINEAR);
         let registry = gated(&config);
         let linear = registry.get("linear").expect("the custom server");
-        assert!(!linear.builtin, "{v0_2} {v0_3}");
+        assert!(!linear.builtin, "{v0_3}");
         assert_eq!(linear.auth, Auth::Bearer);
         assert!(registry.get("google").is_some() && registry.get("github").is_some());
     }
@@ -406,7 +398,7 @@ fn a_custom_server_called_linear_wins_over_the_preset() {
 /// while the 0.3 switch hides the preset.
 #[test]
 fn a_new_server_called_linear_gets_another_id() {
-    let mut config = config(true, false, "");
+    let mut config = config(false, "");
     let registry = cs::registry(None, &config.connectors).unwrap();
     assert!(registry.get("linear").is_none());
     assert!(registry.id_taken("linear"));
@@ -426,7 +418,7 @@ fn a_new_server_called_linear_gets_another_id() {
 /// one), and slice 6 gives it its mirror job.
 #[test]
 fn a_linear_account_is_a_tracker_with_the_switch_on() {
-    let config = config(true, true, LINEAR);
+    let config = config(true, LINEAR);
     let registry = gated(&config);
     assert!(registry.get("linear").is_some());
     let tools = ToolRegistry::built_in().with_tickets(&registry, &config.connectors);
@@ -468,7 +460,7 @@ fn linear_mirror() -> hyperme_core::tasks::Task {
 #[test]
 fn a_stored_linear_mirror_gets_a_close_offer_only_with_the_switch_on() {
     for v0_3 in [false, true] {
-        let config = config(true, v0_3, LINEAR);
+        let config = config(v0_3, LINEAR);
         let offer = sync::close_offer(&linear_mirror(), &gated(&config), &config.connectors);
         assert_eq!(
             offer.map(|o| o.question),

@@ -22,7 +22,8 @@ R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill 
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
-the "0.2 preview" switch ([plan](../../docs/plans/2026-11-29-v0-2.md)).
+the "0.2 preview" switch ([plan](../../docs/plans/2026-11-29-v0-2.md)); the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"), so on the
+Mac the native bubble is always created.
 **Traces to:** [PRD](../../docs/PRD.md) 7 (the dot and the quick sheet, P0, U-8 and U-10),
 principle 6 (never take focus); [UX.md](../../docs/UX.md) "One shape that grows", "The quick
 sheet", "Alerts", "The dot at rest" and decisions U-8, U-10, U-13; spec
@@ -459,6 +460,9 @@ its answers.
   HyperMe's own binary and runs on its main thread, with no helper app (D-8, design.md).
 
 ### With the preview switch off
+
+*Retired: the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"). R-37 and D-3's "preview off" no longer apply; the page's bead stays for Linux,
+Windows, and a Mac where the native bubble cannot be created.*
 
 - R-37. While the 0.2 preview switch is off, the bubble shall behave exactly as in 0.1: fixed at
   the bottom centre (any saved place ignored), a click opens Settings → General, and no hover label,

@@ -424,26 +424,6 @@ async fn ac16_a_plain_dictation_never_sends_the_selection() {
     );
 }
 
-/// AC-19 (R-33): with the 0.2 preview switch off, the selection is never read and "Hyper, make
-/// this shorter" over a selection is pasted as a dictation.
-#[tokio::test(start_paused = true)]
-async fn ac19_with_the_preview_off_dictation_is_exactly_0_1() {
-    let log = Log::new();
-    let mut edits = FakeEdits::on(FakeSelection::text(&log, SELECTED));
-    edits.preview = false;
-    let mut h = engine(&log, "Hyper, make this shorter", edits);
-    dictate(&h).await;
-    h.until(&Status::Done {
-        raw: false,
-        via: None,
-    })
-    .await;
-    assert!(!log.has("probe start"));
-    assert!(!log.has("copy selection"));
-    assert!(edits_requested(&log).is_empty());
-    assert_eq!(log.pasted(), ["Cleaned dictation."]);
-}
-
 /// R-20 (review of PR 324): the clipboard kept by a copy is put back on every path that does
 /// not paste (too long, not an edit, empty answer, deadline, error, Esc, focus moved), and not
 /// after a paste, whose own restore does it.
@@ -1071,17 +1051,11 @@ async fn a_dropped_handler_that_holds_the_question_discards_the_entry() {
     assert!(log.has("history discard 1"));
 }
 
-/// Spec 151 AC-19 and spec 27 R-23: with the preview off, a handler given changes nothing (the
-/// 0.1 path pastes); with no handler, a question is pasted; a command that is not a question is
+/// Spec 27 R-23: with no handler, a question is pasted; a command that is not a question is
 /// pasted until the command path takes it.
 #[tokio::test(start_paused = true)]
-async fn questions_need_the_preview_and_a_handler() {
-    let preview_off = |log: &Log| FakeEdits {
-        preview: false,
-        ..nothing_selected(log, Some(Asked::Answered))
-    };
-    let cases: [(&str, EditsFor); 3] = [
-        ("Hyper, what's on today?", preview_off),
+async fn questions_need_a_handler() {
+    let cases: [(&str, EditsFor); 2] = [
         ("Hyper, what's on today?", |log| {
             FakeEdits::on(FakeSelection::with(log, Probe::Empty))
         }),
@@ -1212,10 +1186,9 @@ async fn a_failed_or_cancelled_command_keeps_the_words() {
     assert!(position(&log, "history discard 1").is_none());
 }
 
-/// AC-B1: a stage 1 question and an edit with nothing selected never reach the command handler;
-/// with the preview off, a handler given changes nothing.
+/// AC-B1: a stage 1 question and an edit with nothing selected never reach the command handler.
 #[tokio::test(start_paused = true)]
-async fn questions_edits_and_the_preview_stay_apart_from_commands() {
+async fn questions_and_edits_stay_apart_from_commands() {
     let log = Log::new();
     let mut h = engine(
         &log,
@@ -1235,27 +1208,12 @@ async fn questions_edits_and_the_preview_stay_apart_from_commands() {
     dictate(&h).await;
     h.until(&Status::SelectTextFirst).await;
     assert!(position(&log, "command: ").is_none());
-
-    let log = Log::new();
-    let edits = FakeEdits {
-        preview: false,
-        ..with_commands(&log, Some(Ran::Taken), None)
-    };
-    let mut h = engine(&log, "Hyper, remind me to call the dentist", edits);
-    dictate(&h).await;
-    h.until(&Status::Done {
-        raw: false,
-        via: None,
-    })
-    .await;
-    assert!(position(&log, "command: ").is_none());
-    assert_eq!(log.pasted(), ["Cleaned dictation."]);
 }
 
-/// AC-2b (spec 27 R-4, slice 6): the name's entry joins the live dictionary only with the
-/// preview on; with it off, what cleanup gets is byte-identical to a dictionary without it.
+/// AC-2b (spec 27 R-4, slice 6): the name's entry joins the live dictionary unless the user has
+/// their own, and cleanup gets it.
 #[tokio::test(start_paused = true)]
-async fn the_name_entry_is_live_only_with_the_preview() {
+async fn the_name_entry_is_live() {
     use hyperme_core::dictionary::{Dictionary, Term, live, name_term};
     let mine = Term {
         written: "LangChain".to_owned(),
@@ -1263,12 +1221,9 @@ async fn the_name_entry_is_live_only_with_the_preview() {
     };
     let stored = Dictionary::new(vec![mine.clone()]);
     let with_name = Dictionary::new(vec![mine.clone(), name_term()]);
-    // Off: the stored dictionary, unchanged, even with an entry for the name the user wrote.
-    assert_eq!(live(&stored, false), stored);
-    assert_eq!(live(&with_name, false), with_name);
-    // On: the default entry joins, unless the user has their own.
-    assert_eq!(live(&stored, true), with_name);
-    assert_eq!(live(&with_name, true), with_name);
+    // The default entry joins, unless the user has their own.
+    assert_eq!(live(&stored), with_name);
+    assert_eq!(live(&with_name), with_name);
 
     let said = "el hiper mercado de lang chain abre a las diez y cierra tarde hoy";
     let cleaned = |dictionary: Dictionary| async move {
@@ -1280,10 +1235,7 @@ async fn the_name_entry_is_live_only_with_the_preview() {
             FakeSpeech::new(&log, said),
             FakeCleanup::new(&log, "Cleaned dictation."),
             settings,
-            FakeEdits {
-                preview: false,
-                ..FakeEdits::on(FakeSelection::with(&log, Probe::Empty))
-            },
+            FakeEdits::on(FakeSelection::with(&log, Probe::Empty)),
         );
         dictate(&h).await;
         h.until(&Status::Done {
@@ -1297,11 +1249,9 @@ async fn the_name_entry_is_live_only_with_the_preview() {
             .unwrap()
     };
     let without = cleaned(Dictionary::new(vec![mine.clone()])).await;
-    let preview_off = cleaned(live(&stored, false)).await;
-    assert_eq!(preview_off, without);
-    assert!(preview_off.contains("el hiper mercado"), "{preview_off}");
-    let preview_on = cleaned(live(&stored, true)).await;
-    assert!(preview_on.contains("Hyper mercado"), "{preview_on}");
+    assert!(without.contains("el hiper mercado"), "{without}");
+    let with = cleaned(live(&stored)).await;
+    assert!(with.contains("Hyper mercado"), "{with}");
 }
 
 /// AC-3 (spec 27 R-5, R-17; review of PR 355): over a selection, "create a ticket for this" is
