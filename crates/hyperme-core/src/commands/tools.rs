@@ -112,7 +112,7 @@ pub struct ToolRegistry {
 
 /// A date said as words comes back twice (R-11): the words, and the model's ISO value, which
 /// `check` (a schema fragment) holds to its form.
-fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
+pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
     let mut value = json!({"type": "string", "description": "The same as an ISO 8601 value in the user's time zone."});
     if let (Some(value), Value::Object(check)) = (value.as_object_mut(), check) {
         value.extend(check);
@@ -131,7 +131,7 @@ fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
 /// would refuse those, so the whole call would fail.
 const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
 
-fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
+pub(super) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
     json!({
         "type": "object",
         "properties": properties.into_iter().collect::<serde_json::Map<_, _>>(),
@@ -141,7 +141,7 @@ fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
 }
 
 /// A text field.
-fn text(name: &str, description: &str) -> (String, Value) {
+pub(super) fn text(name: &str, description: &str) -> (String, Value) {
     (
         name.to_owned(),
         json!({"type": "string", "description": description}),

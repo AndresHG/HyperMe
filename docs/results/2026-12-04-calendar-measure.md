@@ -1,0 +1,101 @@
+# Calendar section: footprint, ⌘7 and the range read (spec 232, slice A4)
+
+- **Date:** 4 December 2026
+- **Machine:** Apple M1 Pro (MacBookPro18,3), 16 GB, macOS 26.6.2
+- **Network:** not involved (invented data, no Google account)
+- **Build:** master at 4f8de1c, release, `--features custom-protocol`, `CARGO_INCREMENTAL=0`
+- **Load:** other sessions were building on the same Mac. The load average was 28 to 74 on 10
+  cores for most of the session and fell to about 5 at the end. It is given next to each timing.
+
+Numbers only. The data are invented: weekdays have six timed events (two overlapping), weekends
+one, Mondays one all-day event, and every day two tasks.
+
+## Verdict
+
+| Budget | Measured | Verdict |
+| --- | --- | --- |
+| AC-11: range read of 1,000 events and 10,000 tasks under 20 ms, release | Medians of 16 to 85 ms over eight runs | **Not shown to pass:** 2 of 8 medians under 20 ms; both runs at load about 11 are 24 ms; best single read 15.5 ms. See #474 |
+| AC-12: ⌘7 to rows under 100 ms | 62, 84 and 68 ms to the first rows | Passes |
+| AC-12: Home open on Calendar after moving through 20 weeks under 130 MB | 182.3, 181.3 and 187.3 MB | **Fails**, #478 (Home's page process alone 110 to 116 MB) |
+| AC-12: 30 s after Home closes under 100 MB | 64.3 to 70.4 MB | Passes |
+| AC-12: Home's WebContent process gone after close | Gone after every close | Passes |
+| AC-12: five open and close cycles grow it by no more than 5 MB | 65.3 MB after cycle 1, 68.3 MB after cycle 5: +3.0 MB, last minus first. The five closes spread over 6.1 MB (64.3 to 70.4). Cycles 1 and 2 did not exercise Calendar; after the three that did: 70.4, 68.4, 68.3 MB | Passes on last minus first |
+| Idle CPU after close near 0% | 0.07 to 0.13% over 30 s after the three Calendar cycles | Passes |
+
+## AC-11: the range read
+
+`cargo test --release -p hyperme-platform --test calendar_range`, test `a_busy_range_reads_fast`:
+one week with 1,000 events and 10,000 tasks, plus 40,000 tasks on other days, and the median of
+five reads (events from the cache, tasks from the task store, then `calendar::layout`).
+
+| Run | Load average (1 min) | Median |
+| --- | --- | --- |
+| 1 (with the build) | about 49 | 55.0 ms |
+| 2 | 48.6 | 84.7 ms |
+| 3 | 44.7 | 41.4 ms |
+| 4 | 41.7 | 17.5 ms |
+| 5 (30 reads, timed by step) | 33.0 | 23.5 ms |
+| 6 (30 reads, timed by step) | 27.6 | 16.2 ms |
+| 7 | 10.8 | 24.8 ms |
+| 8 | 11.7 | 24.4 ms |
+
+Runs 5 and 6 used a temporary copy of the test (not committed) that also timed 30 reads step by
+step:
+
+| Step | Min | Median |
+| --- | --- | --- |
+| Events (`events_overlapping`) | 0.73 ms | 0.76 to 0.79 ms |
+| Tasks (`tasks_on_days`) | 13.2 to 13.6 ms | 14.4 to 19.9 ms |
+| Layout (`calendar::layout`) | 1.43 ms | 1.5 to 1.7 ms |
+| Whole read | 15.5 ms | 17.0 to 22.8 ms |
+
+Not shown to pass: 2 of the 8 medians are under 20 ms, and both runs at the lowest load (about
+11) are 24 ms. The tasks query takes 13 to 20 ms of the 20 ms budget; issue #474 is open for it.
+The load never fell under about 5 while a run was going, so there is no fully quiet run.
+
+## AC-12: footprint and ⌘7
+
+**Method.** A test copy was built from master with a temporary patch (not committed): a made-up
+Google account, the invented events and tasks above, and a 200 ms wait in place of Google for
+weeks outside the cache. The patch also added a driver that ran each step at set times and wrote
+a timestamp at each one. The 0.2 and 0.3 switches were on in the test copy's config only (`HyperMe
+Dev`), and the config was put back afterwards. The copy was started with
+`HYPERME_NO_WALKTHROUGH=1` and stopped by its own pid. The installed HyperMe was not touched.
+The patch was not kept, so this footprint run cannot be repeated exactly.
+
+- 45 s after launch: footprint before.
+- Five cycles: open Home on the Home page; after 6 s, send ⌘7 to the page; once the week has
+  rows, press → 20 times, each time waiting for the next week to show its rows; footprint 3 s
+  later; close the window; footprint 30 s after the close.
+- Footprint is `footprint -p` (physical footprint) of the copy and of the WebKit processes it is
+  responsible for (as in `scripts/gate-391.sh`). CPU is CPU time from `ps`.
+- ⌘7 and → were sent to the page as keyboard events (`dispatchEvent`). Each timing runs from
+  that event to the first frame drawn with the rows (`requestAnimationFrame`, then a task). So it
+  leaves out the time macOS takes to deliver a real key press.
+- Load average was about 54 when the run started and about 5 when it ended.
+
+Cycles 1 and 2 did not finish the script. Under the load at the start, the page was not ready
+6 s after opening, so the ⌘7 and → keys were never sent. Their footprint while open is left out.
+Their closes are kept.
+
+| Step | Copy | GPU | Network | Pill page | Home page | **All** |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before, Home never opened | 22 MB | 11 MB | 6.3 MB | 15 MB | none | **54.3 MB** |
+| Cycle 3, open on Calendar after 20 weeks | 31 MB | 19 MB | 6.3 MB | 16 MB | 110 MB | **182.3 MB** |
+| Cycle 4, open on Calendar after 20 weeks | 28 MB | 19 MB | 6.3 MB | 16 MB | 112 MB | **181.3 MB** |
+| Cycle 5, open on Calendar after 20 weeks | 29 MB | 20 MB | 6.3 MB | 16 MB | 116 MB | **187.3 MB** |
+| 30 s after close, cycles 1 to 5 | 28 to 30 MB | 18 MB | 6.3 MB | 16 MB | gone | **65.3, 64.3, 70.4, 68.4, 68.3 MB** |
+
+For comparison, Home on its Home page was 107 to 111 MB in all with its page process at 38 to
+39 MB (`2026-11-27-settings-sheet-memory.md`), and 113.4 MB with its page process at 42 MB
+(`2026-11-26-home-window-memory.md`). This run did not
+measure Calendar right after ⌘7, before moving, so it does not show how much of the 110 to 116 MB
+comes from the 20 weeks.
+
+| Timing (cycles 3, 4, 5) | Result |
+| --- | --- |
+| ⌘7 to the first rows (the cached days of this week) | 68, 84, 62 ms |
+| ⌘7 to the whole week (the days outside the cache come after the page's 300 ms wait and the 200 ms fake fetch) | 596, 579, 558 ms |
+| → to the next week's rows (all outside the cache), 20 steps each | 546 to 582 ms; the 300 ms wait and the 200 ms fake fetch are part of each |
+| CPU while stepping the 20 weeks (about 25 s) | 2.75, 2.47, 1.80 s of CPU (7 to 11% of one core) |
+| CPU in the 30 s after close | 0.02, 0.04, 0.03 s (0.07 to 0.13%) |

@@ -8,7 +8,53 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let now = UtcDateTime::now();
     let view = load_today(&store, &MacClock, &rules, now).await?;
     let meetings = sync::meetings_on(&*store, view.date, &MacClock)?;
-    Ok(today_page(&view, &meetings, now, &MacClock))
+    let mut page = today_page(&view, &meetings, now, &MacClock);
+    let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
+    mark_replies(&mut page, &view, &mirrors);
+    Ok(page)
+}
+
+/// Each mail pull that mirrors Reply tasks, by server, with its link: only with the 0.3
+/// preview on (spec 381 R-1), and empty otherwise.
+fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>)> {
+    if !mail_on(app) {
+        return Vec::new();
+    }
+    let Ok(registry) = connector_registry(app) else {
+        return Vec::new();
+    };
+    registry
+        .connectors()
+        .iter()
+        .flat_map(|c| c.pulls.iter())
+        .filter(|p| p.into == "mail" && p.mirror)
+        .map(|p| (p.server.clone(), p.link.clone()))
+        .collect()
+}
+
+/// Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
+/// Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, rules) = state(&app)?;
+    let pulls = mail_pulls(&app);
+    if pulls.is_empty() {
+        return Err("Reply needs the 0.3 preview and a mail account".to_owned());
+    }
+    let now = UtcDateTime::now();
+    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let link = view
+        .lines
+        .iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.mirror.as_ref())
+        .and_then(|m| reply_link(m, &pulls))
+        .ok_or("This task has no mail to reply to")?;
+    if !link.starts_with(crate::pill::GMAIL_WEB) {
+        return Err("Reply opens Gmail only".to_owned());
+    }
+    tasks_open_meeting(link)
 }
 
 /// The Today block for Home.

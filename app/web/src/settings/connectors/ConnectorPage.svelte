@@ -1,6 +1,7 @@
 <script lang="ts">
   // A connector account's page: on or off, its sign-in, the approvals its servers wait on
-  // (specs/166), today's requests, and each tool's access. A tracker that lists its teams
+  // (specs/166), today's requests, and each tool's access. Google with the 0.3 preview: the
+  // "Sign in again to let Hyper add events" line and "Default for events" (spec 232). A tracker that lists its teams
   // (Linear, spec 382 R-15) shows them with a default and the name the user says.
   import { onMount } from 'svelte';
   import { commands, type ConnectorPage, type DestinationEntry, type ToolAccess } from '../../lib/ipc';
@@ -143,6 +144,26 @@
     <div class="what">Account<small>Disconnect removes access and deletes what HyperMe cached from this account.</small></div>
     <span style="white-space:nowrap"><button onclick={onsignin}>Sign in again</button> <button onclick={disconnect}>Disconnect</button></span>
   </div>
+  <!-- Spec 232 R-33: an older account may read events but not add them until it signs in again;
+       the app never asks on its own. -->
+  {#each page.sign_in_lines as line (line)}
+    <div class="row" data-words="sign in again add events calendar write">
+      <div class="what">{line}<small>Google adds the new access only with a new sign-in.</small></div>
+      <button onclick={onsignin}>Sign in</button>
+    </div>
+  {/each}
+  <!-- Spec 232 R-26: events said with no calendar named go to this account. -->
+  {#if page.account && page.default_events}
+    <div class="row" data-words="default events calendar account">
+      <div class="what">{page.default_events.label}<small>Events you say with no calendar named go to this account.</small></div>
+      <input
+        type="checkbox"
+        aria-label={page.default_events.label}
+        checked={page.default_events.on}
+        onchange={(e) => commands.connectorsSetDefaultEvents(page.id, e.currentTarget.checked).then(refresh).catch(s.fail)}
+      />
+    </div>
+  {/if}
   <div class:hidden={!(page.account && page.tickets)}>
     <div class="row" data-words="ticket issue default repository">
       <div class="what">Tickets go to<small>“Hyper, create a ticket for this” uses this repository, as owner/name.</small></div>

@@ -223,3 +223,41 @@ fn kind_words(kind: ErrorKind) -> &'static str {
         ErrorKind::Other => "the provider answered with an error",
     }
 }
+
+/// The link Reply opens (spec 381 R-5): the pull's `link` with `{id}` filled in, and, when the
+/// account's address is known, `?authuser=<address>` so the browser opens that account rather
+/// than its default one. Every value is percent-encoded, so neither an id nor an address can
+/// reshape the link. Only web links: anything else gives `None`.
+///
+/// The one place the Gmail address is built: if the owner's check on his two accounts shows
+/// `authuser` does not pick the account, only this function changes.
+pub fn thread_link(template: &str, thread: &str, address: Option<&str>) -> Option<String> {
+    if !template.starts_with("https://") {
+        return None;
+    }
+    let link = template.replace("{id}", &encode(thread));
+    let Some(address) = address.filter(|a| !a.trim().is_empty()) else {
+        return Some(link);
+    };
+    let (base, fragment) = link.split_once('#').unwrap_or((&link, ""));
+    let joiner = if base.contains('?') { '&' } else { '?' };
+    let mut out = format!("{base}{joiner}authuser={}", encode(address.trim()));
+    if !fragment.is_empty() {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    Some(out)
+}
+
+/// Percent-encodes everything but the unreserved characters of RFC 3986.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}

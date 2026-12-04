@@ -273,8 +273,9 @@ fn slide(centre: f64, len: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// The largest shape that fits when grown from the bubble at `place` in `area`, 12 pt inside on
-/// every side (R-10, R-39). Never negative.
-fn room(place: Place, area: Rect, growth: Growth) -> Size {
+/// every side (R-10, R-39). Never negative. Public so a card can fit its rows to it (spec 381
+/// R-7).
+pub fn room(place: Place, area: Rect, growth: Growth) -> Size {
     let cell = place.cell();
     // Where the shape's edge facing the bubble sits across the edge.
     let near = match (growth, place.edge) {

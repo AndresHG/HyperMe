@@ -10,6 +10,10 @@ pub struct Feeds {
     pub events: Vec<String>,
     /// Jobs that pull mail.
     pub mail: Vec<String>,
+    /// The mirror names of the mail pulls' Reply tasks (spec 381 R-7).
+    pub mail_mirrors: Vec<String>,
+    /// The mail pull's link to a thread, with `{id}` (spec 381 R-5).
+    pub mail_link: Option<String>,
 }
 
 /// What the runner shows.
@@ -45,6 +49,9 @@ pub struct DailyRunner<C, Y, U> {
     pub rules: DayRules,
     pub syncer: Y,
     pub ui: U,
+    /// The 0.3 preview switch as it was at start-up: the mail part of the morning card (spec
+    /// 381 R-1, R-7).
+    pub v0_3: bool,
 }
 
 pub(super) fn ms(at: UtcDateTime) -> i64 {
@@ -150,6 +157,47 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Part::Pending
         };
+        // Spec 381 R-1, R-7, R-8: the mail part, only with the 0.3 preview on and a mail feed;
+        // newest first from the cache, "Updating…" until the pull returns. No model call.
+        let mail = if self.v0_3 && !feeds.mail.is_empty() {
+            let waiting = if ready(&feeds.mail) {
+                let zone = &self.clock;
+                Part::Ready(
+                    sync::waiting(&*self.store, now)?
+                        .into_iter()
+                        .map(|m| {
+                            let local = m.received_at.to_offset(zone.offset_at(m.received_at));
+                            brief::MailLine {
+                                link: feeds.mail_link.as_deref().and_then(|template| {
+                                    // The account's address is not known yet: the owner's
+                                    // check decides how the account is chosen (slice 3).
+                                    hyperme_core::mail::thread_link(template, &m.id, None)
+                                }),
+                                sender: m
+                                    .sender
+                                    .name
+                                    .clone()
+                                    .or_else(|| m.sender.address.clone())
+                                    .unwrap_or_default(),
+                                account: m.account,
+                                thread: m.id,
+                                subject: m.subject,
+                                preview: m.snippet,
+                                at: time::PrimitiveDateTime::new(local.date(), local.time()),
+                            }
+                        })
+                        .collect(),
+                )
+            } else {
+                Part::Pending
+            };
+            Some(brief::MailSource {
+                waiting,
+                mirrors: feeds.mail_mirrors.clone(),
+            })
+        } else {
+            None
+        };
         let yesterday = today
             .checked_sub(Duration::days(1))
             .map(|day| self.store.day_log(day))
@@ -174,6 +222,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             mail_to_answer,
             proposals: 0,
             yesterday,
+            mail,
         };
         Ok(brief::morning(&snapshot, &now_view, &sources))
     }
