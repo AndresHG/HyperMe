@@ -151,6 +151,9 @@ pub struct Pull {
     pub body_tool: Option<String>,
     pub body_arg: Option<String>,
     pub body_path: Option<String>,
+    /// Mail: how the body tool reads a whole thread for a draft or a summary (spec 381 R-14),
+    /// as data: the extra arguments, where the messages are and which fields are read.
+    pub thread: Option<ThreadRead>,
     /// Issues: the "ask before" tool that closes an item at its source when its task is ticked
     /// done, and the arguments always sent with it (spec 92 slice 11, D-5).
     pub close_tool: Option<String>,
@@ -188,6 +191,19 @@ pub struct Pull {
     #[serde(default)]
     pub untrusted: bool,
     pub into: String,
+}
+
+/// How a mail pull's body tool reads one thread (spec 381 R-14, design "Reading a thread"):
+/// `args` are sent with the thread's id, `list` is where the messages are in the answer, and
+/// `fields` maps what is read (`id`, `sender`, `to`, `cc`, `date`, `subject`, `body`) to its
+/// path in a message. Nothing else is read.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadRead {
+    #[serde(default)]
+    pub args: BTreeMap<String, Value>,
+    pub list: String,
+    pub fields: BTreeMap<String, String>,
 }
 
 /// Which values of a check answer's field finish a mirrored task (spec 382 R-23).
@@ -1049,6 +1065,14 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             && access(tool) != ToolAccess::Read
         {
             return Err(fail(format!("body_tool {tool} is not a read tool")));
+        }
+        if let Some(thread) = &pull.thread {
+            if pull.body_tool.is_none() {
+                return Err(fail("a pull with a thread read needs body_tool".to_owned()));
+            }
+            if !thread.fields.contains_key("body") {
+                return Err(fail("a thread read needs fields.body".to_owned()));
+            }
         }
         if pull.into == "mail" {
             for field in ["id", "labels"] {

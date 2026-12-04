@@ -45,7 +45,7 @@ final class HyperTests: XCTestCase {
     }
 
     /// Dictating (owner, 3 December 2026): the recording pill in Hyper's glass, the violet dot on
-    /// the left, no trails, no face, the waves showing.
+    /// the left, no trails, no face, the bars showing.
     func testDictatingIsTheRecordingPill() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
@@ -55,23 +55,33 @@ final class HyperTests: XCTestCase {
         XCTAssertEqual(hyper.face.opacity, 0)
         XCTAssertEqual(hyper.trails.opacity, 0)
         XCTAssertEqual(hyper.hands.opacity, 0)
-        XCTAssertEqual(hyper.waves.opacity, 1)
+        XCTAssertEqual(hyper.bars.opacity, 1)
         hyper.setMode(.still, animated: false)
         XCTAssertEqual(hyper.body.frame, CGRect(x: 32, y: 28, width: 56, height: 74))
-        XCTAssertEqual(hyper.waves.opacity, 0)
+        XCTAssertEqual(hyper.bars.opacity, 0)
         XCTAssertEqual(hyper.face.opacity, 1)
     }
 
-    /// The voice level moves the waves: louder is taller; silence is nearly flat.
-    func testTheLevelMovesTheWaves() {
+    /// Dictating is bars (owner, 4 December 2026, "B. Bars"): eleven rounded bars beside the dot;
+    /// louder is taller, silence is short, and the dot pulses with the voice.
+    func testTheLevelMovesTheBars() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
+        XCTAssertEqual(hyper.barLayers.count, 11)
         hyper.setLevel(0)
-        let quiet = hyper.waveLayers[2].path!.boundingBoxOfPath.height
+        let quiet = hyper.barLayers.map(\.bounds.height).max()!
+        let quietDot = hyper.dotGroup.transform.m11
         hyper.setLevel(1)
-        let loud = hyper.waveLayers[2].path!.boundingBoxOfPath.height
-        XCTAssertGreaterThan(loud, quiet * 3)
-        XCTAssertLessThanOrEqual(loud, 40)
+        let loud = hyper.barLayers.map(\.bounds.height).max()!
+        XCTAssertGreaterThan(loud, quiet * 2.5)
+        XCTAssertLessThanOrEqual(loud, 30)
+        XCTAssertGreaterThan(hyper.dotGroup.transform.m11, quietDot)
+        // Every bar sits right of the dot, inside the pill, centred on its middle line.
+        for bar in hyper.barLayers {
+            XCTAssertGreaterThan(bar.frame.minX, 40)
+            XCTAssertLessThan(bar.frame.maxX, 104)
+            XCTAssertEqual(bar.frame.midY, 60, accuracy: 0.01)
+        }
     }
 
     /// Leaving dictation stops everything that ran for it.
@@ -148,5 +158,123 @@ final class HyperTests: XCTestCase {
         let hyper = makeHyper()
         let copy = HyperLayer(layer: hyper)
         XCTAssertNil(copy.sublayers)
+    }
+
+    /// Waiting (owner, 4 December 2026): now and then one small movement, finite and additive.
+    func testEachSmallMovementIsOneShort() {
+        for kind in HyperGesture.allCases {
+            let hyper = makeHyper()
+            hyper.setMode(.still, animated: false)
+            hyper.gesture(kind)
+            let a = hyper.pose.animation(forKey: "gesture")
+            XCTAssertNotNil(a, "\(kind)")
+            XCTAssertEqual(a?.repeatCount, 0)
+            XCTAssertLessThanOrEqual(a?.duration ?? 9, 1.5)
+            XCTAssertTrue((a as? CAPropertyAnimation)?.isAdditive ?? false)
+        }
+    }
+
+    /// Between movements nothing is attached: one timer that fires once, and still stays still.
+    func testBetweenMovementsNothingRuns() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.idleGestures = true
+        XCTAssertTrue(hyper.gestureScheduled)
+        XCTAssertEqual(animations(hyper), [])
+        hyper.idleGestures = false
+        XCTAssertFalse(hyper.gestureScheduled)
+    }
+
+    /// Never while dictating; waiting again schedules the next one.
+    func testNoMovementWhileDictating() {
+        let hyper = makeHyper()
+        hyper.idleGestures = true
+        hyper.setMode(.listening, animated: false)
+        XCTAssertFalse(hyper.gestureScheduled)
+        hyper.gesture(.hop)
+        XCTAssertNil(hyper.pose.animation(forKey: "gesture"))
+        hyper.setMode(.alive, animated: false)
+        XCTAssertTrue(hyper.gestureScheduled)
+        hyper.idleGestures = false
+    }
+
+    /// With Reduce motion the movement is skipped when it falls due, and the next is scheduled.
+    func testReduceMotionSkipsTheMovement() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.reduceMotion = { true }
+        hyper.gestureInterval = 0.01...0.02
+        hyper.idleGestures = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(hyper.gesturesPlayed, 0)
+        XCTAssertTrue(hyper.gestureScheduled)
+        var told: [HyperGesture] = []
+        hyper.onGesture = { told.append($0) }
+        hyper.reduceMotion = { false }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertGreaterThan(hyper.gesturesPlayed, 0)
+        XCTAssertEqual(told.count, hyper.gesturesPlayed, "each movement that plays is told")
+        hyper.idleGestures = false
+    }
+
+    /// Review of PR 440: mode changes in quick succession leave one timer, so one movement.
+    func testQuickModeChangesPlayOneMovement() {
+        let hyper = makeHyper()
+        hyper.reduceMotion = { false }
+        hyper.gestureInterval = 0.05...0.06
+        hyper.idleGestures = true
+        for mode in [HyperMode.alive, .still, .alive, .still, .alive] { hyper.setMode(mode, animated: false) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.09))
+        XCTAssertEqual(hyper.gesturesPlayed, 1)
+        hyper.idleGestures = false
+    }
+
+    /// Review of PR 440: a hidden Hyper makes no movement, and keeps the next one scheduled.
+    func testNoMovementWhileHidden() {
+        let hyper = makeHyper()
+        hyper.isHidden = true
+        hyper.reduceMotion = { false }
+        hyper.gestureInterval = 0.01...0.02
+        hyper.idleGestures = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(hyper.gesturesPlayed, 0)
+        XCTAssertTrue(hyper.gestureScheduled)
+        hyper.idleGestures = false
+    }
+
+    /// Hyper leans and shakes on its feet: the pose pivots at y 102 of 120, where it stands.
+    func testMovementsPivotOnTheFeet() {
+        let hyper = makeHyper()
+        XCTAssertEqual(hyper.pose.anchorPoint.y, 102.0 / 120, accuracy: 0.0001)
+        XCTAssertEqual(hyper.pose.anchorPoint.x, 0.5)
+        XCTAssertEqual(hyper.pose.frame.minY, 0, accuracy: 0.0001)
+        XCTAssertEqual(hyper.pose.frame.height, 120, accuracy: 0.0001)
+        XCTAssertEqual(hyper.body.frame.maxY, 102)
+    }
+
+    /// Review of PR 440: a new dictation starts from silence, not the last one's level.
+    func testANewDictationStartsQuiet() {
+        let hyper = makeHyper()
+        hyper.setMode(.listening, animated: false)
+        hyper.setLevel(0)
+        let quiet = hyper.barLayers.map(\.bounds.height).max()!
+        hyper.setLevel(1)
+        hyper.setMode(.still, animated: false)
+        hyper.setMode(.listening, animated: false)
+        XCTAssertLessThanOrEqual(hyper.barLayers.map(\.bounds.height).max()!, quiet + 0.001)
+    }
+
+    /// Review of PR 440: a Hyper that is gone is not kept alive by its movement timer.
+    func testTheTimerDoesNotKeepHyperAlive() {
+        weak var gone: HyperLayer?
+        autoreleasepool {
+            let hyper = makeHyper()
+            hyper.idleGestures = true
+            gone = hyper
+        }
+        // Core Animation's implicit transaction holds changed layers until it commits.
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertNil(gone)
     }
 }
