@@ -15,7 +15,7 @@
 //! and the dictation goes on (AC-4). Nothing polls: idle CPU stays at zero.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -54,6 +54,8 @@ struct Built {
     device: Option<cpal::DeviceId>,
     /// Its name, which a preference names and a rescue skips.
     name: String,
+    /// The device's sample rate, for the perf marks.
+    device_rate: u32,
     shared: Arc<Shared>,
 }
 
@@ -64,6 +66,34 @@ struct Shared {
     reset: AtomicBool,
     /// Set by the stream's error callback, for example when the device goes away.
     broken: AtomicBool,
+    /// For the perf marks (#441): when the first callback after a start arrived, on
+    /// `perf::now`'s clock, and how many device frames it carried; 0 until it has.
+    first_at: AtomicU64,
+    first_frames: AtomicU64,
+}
+
+/// Key-down timing marks (#441), written only when `HYPERME_PERF_LOG` is set (macOS).
+mod perf {
+    #[cfg(target_os = "macos")]
+    pub fn mark(name: &str) {
+        crate::perf_marks::mark(name);
+    }
+    #[cfg(target_os = "macos")]
+    pub fn mark_at(name: &str, ns: u64) {
+        crate::perf_marks::mark_at(name, ns);
+    }
+    #[cfg(target_os = "macos")]
+    pub fn now() -> u64 {
+        crate::perf_marks::uptime_ns()
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn mark(_: &str) {}
+    #[cfg(not(target_os = "macos"))]
+    pub fn mark_at(_: &str, _: u64) {}
+    #[cfg(not(target_os = "macos"))]
+    pub fn now() -> u64 {
+        0
+    }
 }
 
 impl fmt::Debug for CpalMicrophone {
@@ -208,6 +238,7 @@ impl Core {
             stream,
             device: device.id().ok(),
             name: device_name(device),
+            device_rate: supported.sample_rate(),
             shared,
         })
     }
@@ -257,6 +288,19 @@ impl Core {
     }
 }
 
+/// The marks of a dictation's first buffer (#441), once it has stopped: when the first callback
+/// arrived, and its first sample, which is the arrival less the buffer's length.
+fn first_buffer_marks(shared: &Shared, device_rate: u32) {
+    let at = shared.first_at.swap(0, Ordering::SeqCst);
+    if at == 0 || device_rate == 0 {
+        return;
+    }
+    let frames = shared.first_frames.load(Ordering::SeqCst);
+    let length = frames * 1_000_000_000 / u64::from(device_rate);
+    perf::mark_at("first buffer", at);
+    perf::mark_at("first sample", at.saturating_sub(length));
+}
+
 fn device_error(what: impl fmt::Display) -> Error {
     Error {
         kind: ErrorKind::Device,
@@ -266,6 +310,7 @@ fn device_error(what: impl fmt::Display) -> Error {
 
 impl Microphone for CpalMicrophone {
     fn start(&mut self) -> Result<(), Error> {
+        perf::mark("mic start");
         let core = &self.core;
         let preferred = core.preference.get();
         let mut state = core.lock();
@@ -291,8 +336,12 @@ impl Microphone for CpalMicrophone {
         let Some(built) = &state.stream else {
             return Err(device_error("the microphone stream is missing"));
         };
+        built.shared.first_at.store(0, Ordering::SeqCst);
         built.shared.reset.store(true, Ordering::SeqCst);
-        if let Err(e) = built.stream.play() {
+        perf::mark("mic play");
+        let played = built.stream.play();
+        perf::mark("mic started");
+        if let Err(e) = played {
             state.stream = None;
             return Err(device_error(format!("could not start the microphone: {e}")));
         }
@@ -303,6 +352,9 @@ impl Microphone for CpalMicrophone {
     fn stop(&mut self) {
         let mut state = self.core.lock();
         state.recording = false;
+        if let Some(built) = &state.stream {
+            first_buffer_marks(&built.shared, built.device_rate);
+        }
         // Up to 20 ms of audio still in the framer is dropped by the next start's reset.
         // A stream that cannot pause would keep the microphone in use: release it.
         if let Some(built) = &state.stream
@@ -347,6 +399,10 @@ impl Pipeline {
 
     fn push(&mut self, interleaved: &[f32]) {
         if self.shared.reset.swap(false, Ordering::SeqCst) {
+            // A clock read and two stores: no file work on the audio thread (#441).
+            let frames = (interleaved.len() / self.channels.max(1)) as u64;
+            self.shared.first_frames.store(frames, Ordering::SeqCst);
+            self.shared.first_at.store(perf::now(), Ordering::SeqCst);
             self.resampler = Resampler::new(self.device_rate, self.rate);
             self.framer = Framer::new(frame_samples(self.rate));
         }

@@ -179,6 +179,10 @@ fn main() {
                     runtime::data_dir(app.handle()).join("config.toml"),
                 ),
             );
+            // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
+            // on; card keys then read the remembered answer from any thread.
+            #[cfg(target_os = "macos")]
+            hyperme_platform::card_keys::macos::watch_input_source();
             // R-22: a menu-bar app, no Dock icon until a window such as Home opens.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
