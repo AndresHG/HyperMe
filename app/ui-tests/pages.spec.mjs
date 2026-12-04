@@ -1014,7 +1014,7 @@ test('pill-edited-card-keys', async ({ page }) => {
 });
 
 // --- The quick sheet (spec 391, slice 3) --------------------------------------------------------
-// Rust opens it with the pill's `sheet` view (slice 3's second PR wires the bubble); here a check
+// Rust opens it with the pill's `sheet` view when the native bubble is clicked; here a check
 // sends that view itself. Sheet keys come from Rust's card-keys tap as `sheet-key` events.
 
 const sheetNow = Date.UTC(2026, 10, 27, 9, 30);
@@ -1046,6 +1046,8 @@ async function openSheet(page, size = { width: 420, height: 520 }, overrides = {
   await open(page, 'pill.html', size);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
   await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+  // The sheet's rise (R-15) ends before anything is measured.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 }
 
 const sheetKey = (page, key) => page.evaluate((k) => window.__mockEmit('sheet-key', k), key);
@@ -1207,9 +1209,12 @@ test('sheet-keys', async ({ page }) => {
     window.__mockEmit('sheet-key', 'enter');
     window.__mockEmit('sheet-key', 'enter');
   });
-  await expect(sheet.locator('.note')).toHaveText('Done · ⌘Z to undo');
+  // A mirrored issue: the note line asks the offer's question (owner, 4 December 2026).
+  await expect(sheet.locator('.note.ask')).toHaveText('Close #12 in GitHub too?');
+  // ⌘Z is another key: the offer is left unanswered, and the done is undone.
   await sheetKey(page, 'undo');
   await expect(sheet.locator('.note')).toContainText('could not be written');
+  await expect(sheet.locator('.note.ask')).toHaveCount(0);
   await sheetKey(page, 'undo');
   expect(await invokes(page, 'tasks_act')).toEqual([
     { id: 2, action: 'done', value: null },
@@ -1217,7 +1222,7 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
   ]);
   await expect(sheet.locator('.note')).toHaveText('');
-  // The GitHub offer is not answered from the sheet: never a silent No (review of PR 425).
+  // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
   await sheetKey(page, 'undo');
@@ -1267,9 +1272,15 @@ test('sheet-keys', async ({ page }) => {
 test('sheet-close', async ({ page }) => {
   await openSheet(page);
   await sheetKey(page, 'tab-2');
+  // AC-11 (review of PR 425): the sheet view sent again while open leaves it as it is.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Waiting/);
+  expect(await invokes(page, 'sheet_open')).toHaveLength(1);
   await sheetKey(page, 'escape');
   await expect(page.locator('#sheet')).toHaveCount(0);
   expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }]);
+  // The page's close asks Rust to hide the panel (review of PR 425).
+  expect(await invokes(page, 'sheet_close')).toHaveLength(1);
   // Opened again, Esc is no longer for the old sheet: one close per sheet.
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
   await page.locator('#sheet header button.pop').click();
@@ -1286,6 +1297,95 @@ test('sheet-close', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await expect(page.locator('#sheet')).toHaveCount(0);
   expect(await invokes(page, 'sheet_closed')).toHaveLength(4);
+});
+
+// R-18, the owner's decision of 4 December 2026 ("Ask in the panel"): after Done on a mirrored
+// issue the note line asks "Close … in GitHub too?" with Yes. ↵ answers yes only once the
+// question has been on screen 400 ms, and never when a key came while Done ran (click-only); an
+// early ↵ is swallowed (review of PR 446). Yes always works by click. Any other key, a tab switch
+// or closing the sheet leaves the offer unanswered, and the key does its own job. Nothing is
+// closed in GitHub without that yes.
+test('sheet-github-close', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.tasks_act = ({ id, action }) => (action === 'done' ? { task: id, question: `Close #${id} in GitHub too?` } : null);
+  });
+  const sheet = page.locator('#sheet');
+  const ask = sheet.locator('.note.ask');
+  const yes = sheet.locator('footer button.yes');
+  const closes = () => invokes(page, 'tasks_close_at_source');
+  const acts = async () => (await invokes(page, 'tasks_act')).length;
+  // A fast double ↵ (50 ms apart) marks one task done and closes nothing in GitHub.
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await page.waitForTimeout(50);
+  await sheetKey(page, 'enter');
+  await expect(ask).toHaveText('Close #1 in GitHub too?');
+  expect(await closes()).toEqual([]);
+  expect(await acts()).toBe(1);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(yes).toHaveText('Yes↵');
+  expect(await layoutProblems(page)).toEqual([]);
+  // After the delay, ↵ answers yes.
+  await page.waitForTimeout(450);
+  await sheetKey(page, 'enter');
+  await expect(ask).toHaveCount(0);
+  await expect(sheet.locator('.note')).toHaveText('Closed in GitHub');
+  expect(await closes()).toEqual([{ task: 1, close: true }]);
+  expect(await acts()).toBe(1);
+  // Done then ↓ ↵ at once: the ↓ leaves the offer and moves, the ↵ marks the next row done; its
+  // own offer then waits.
+  await sheetKey(page, 'enter');
+  await expect(ask).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'down');
+    window.__mockEmit('sheet-key', 'enter');
+  });
+  await expect(ask).toHaveText('Close #2 in GitHub too?');
+  expect(await closes()).toHaveLength(1);
+  // A key that came while Done ran makes the offer click-only: ↵ never answers it, Yes does.
+  await page.evaluate(() => {
+    window.__mockOverrides.tasks_act = ({ id, action }) =>
+      new Promise((done) => setTimeout(() => done(action === 'done' ? { task: id, question: `Close #${id} in GitHub too?` } : null), 100));
+  });
+  await sheetKey(page, 'up');
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'enter');
+    setTimeout(() => window.__mockEmit('sheet-key', 'enter'), 30);
+  });
+  await expect(ask).toHaveText('Close #1 in GitHub too?');
+  await expect(yes).toHaveText('Yes');
+  await page.waitForTimeout(450);
+  await sheetKey(page, 'enter');
+  expect(await closes()).toHaveLength(1);
+  await expect(ask).toBeVisible();
+  await yes.click();
+  expect(await closes()).toHaveLength(2);
+  // A tab switch leaves it unanswered.
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await expect(ask).toBeVisible();
+  await sheetKey(page, 'tab-2');
+  await expect(ask).toHaveCount(0);
+  // Closing the sheet leaves it unanswered.
+  await sheetKey(page, 'tab-1');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await expect(ask).toBeVisible();
+  await page.evaluate(() => window.__mockEmit('pill-hidden', null));
+  await expect(sheet).toHaveCount(0);
+  expect(await closes()).toHaveLength(2);
+});
+
+// R-26: a key or a move of the pointer on the sheet tells Rust it is in use, so its two quiet
+// minutes start again; moves reach Rust at most once a second.
+test('sheet-touched', async ({ page }) => {
+  await openSheet(page);
+  await page.mouse.move(100, 200);
+  await page.mouse.move(120, 220);
+  await page.mouse.move(140, 240);
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
+  await sheetKey(page, 'down');
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
 });
 
 // Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
@@ -1391,6 +1491,7 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
     await page.waitForLoadState('networkidle');
     await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
     await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
     const piece = await locate();
     const extra = (await page.viewportSize()).width - (await width(piece));
     await page.setViewportSize({ width: Math.round(pieceWidth + extra), height: 700 });
@@ -2660,3 +2761,98 @@ for (const on of [true, false]) {
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }
+// Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
+// three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
+// subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread
+// id only (review of PR 451); "n more" opens Today. Invented data.
+test('pill-card-mail', async ({ page }) => {
+  const mail = (sender, subject, preview, time) => ({ thread: `t-${sender}`, sender, subject, preview, time, link: 'https://mail.google.com/mail/#all/x' });
+  const card = {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: null,
+    meetings: '2 meetings · first: Design review, 10:00',
+    tasks: [
+      { title: 'Send the quarterly numbers', tone: 'due', mark: 'due 12:00' },
+      { title: 'Book the flights', tone: '', mark: '' },
+      { title: 'Review the onboarding copy', tone: 'unblocked', mark: 'unblocked' },
+      { title: 'Renew the domain', tone: '', mark: '' },
+      { title: 'Call the venue', tone: '', mark: '' },
+      { title: 'Write the release notes', tone: '', mark: 'rolled 1' },
+    ],
+    todos_more: '3 more',
+    mail_part: {
+      title: 'Mail waiting for you · 8',
+      rows: [
+        mail('Alex Rivera', 'Invoice 1042', 'Could you confirm the payment date for invoice 1042?', '09:12'),
+        mail('Marta Gil', 'Agenda para el jueves', '¿Puedes revisar la agenda antes del jueves?', '08:40'),
+        mail('Sam Okafor', 'Offsite dates', 'Which of the two weekends works better for the team offsite?', '1 Dec'),
+        mail('Priya Nair', 'Contract question', 'One clause in section 4 needs a second look before we sign.', '30 Nov'),
+        mail('noreply-billing@example.test', 'Your receipt', 'Thanks for your payment.', '29 Nov'),
+      ],
+      more: '3 more',
+    },
+    footer: '3 waiting on blockers · 1 proposal · Yesterday: 4 done', mail: null, stale: null,
+  };
+  // 638 pt is pill.rs `card_size` for this card: the panel fits it exactly, keys included.
+  await open(page, 'pill.html', { width: 360, height: 638 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card);
+  await expect(page.locator('#card .mail')).toHaveCount(5);
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector('#card');
+    const keys = card.querySelector('.keys').getBoundingClientRect();
+    return { overflow: card.scrollHeight - card.clientHeight, keysBottom: keys.bottom, height: card.clientHeight };
+  });
+  expect(fits.overflow).toBe(0);
+  expect(fits.keysBottom).toBeLessThanOrEqual(fits.height - 20);
+  await expect(page).toHaveScreenshot('pill-card-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.locator('#card .mail').nth(1).getByRole('button', { name: 'Reply' }).click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'card_mail_reply').map((i) => i.args.thread)).toEqual(['t-Marta Gil']);
+  // Reply calls nothing else: no model and no connector tool from the page.
+  expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
+  await page.locator('#card .more-line').first().click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_open_today');
+});
+
+// Spec 381 AC-1 (R-1): with the 0.3 preview off the view has no new fields, and the card is
+// 0.2's: no mail part, no Reply, no "n more" line.
+test('pill-card-0-2', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: 'Yesterday: 4 done', meetings: null,
+    tasks: [{ title: 'Book the flights', tone: '', mark: '' }],
+    footer: '3 more in Today', mail: '8 mails to answer', stale: null, todos_more: null, mail_part: null,
+  }));
+  await expect(page.locator('#card .mail')).toHaveCount(0);
+  await expect(page.locator('#card .more-line')).toHaveCount(0);
+  await expect(page.locator('#card')).not.toContainText('Reply');
+  await expect(page.locator('#card')).toContainText('8 mails to answer');
+});
+
+// Spec 381 AC-5 (R-9, R-10): a Reply task in Today carries Reply, which sends its task id; other
+// lines do not; the sidebar gains no section.
+test('home-today-reply', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_today: {
+        lines: [
+          { id: 1, title: 'Review the design tokens pull request', marks: [], rolled: 0, stale: false, reply: false },
+          { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
+          { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
+        ],
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+      },
+    };
+  });
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root [data-piece="task-row"]');
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator('#today-root button.reply')).toHaveCount(1);
+  await expect(rows.nth(1).locator('button.reply')).toHaveText('Reply');
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(1).locator('button.reply').click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'tasks_reply').map((i) => i.args.id)).toEqual([7]);
+  await expect(page.locator('nav a')).not.toContainText(['Mail']);
+});

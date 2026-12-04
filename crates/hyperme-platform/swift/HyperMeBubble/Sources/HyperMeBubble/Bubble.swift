@@ -15,6 +15,8 @@ public enum BubbleEventKind: UInt8, Sendable {
     case dragStarted = 5
     case dragEnded = 6
     case screensChanged = 7
+    /// A press in another app while the sheet is open (spec 391, R-43): Rust closes the sheet.
+    case clickedOutside = 8
 }
 
 public struct BubbleEvent: Equatable, Sendable {
@@ -95,6 +97,9 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
+    /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
+    private var outside: Any?
+    var watchingOutside: Bool { outside != nil }
     #if HYPER_SPIKE
     /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
@@ -165,6 +170,7 @@ public final class BubbleController {
             state.breathe = breathe
         case .sheetOpen(let open):
             state.sheetOpen = open
+            watchOutside(open)
         case .activity(let activity):
             state.activity = activity
             #if HYPER_SPIKE
@@ -172,6 +178,27 @@ public final class BubbleController {
             #endif
         }
         view.draw(state)
+    }
+
+    /// A global monitor sees presses that go to other apps only: a click on the bubble reaches
+    /// the bubble itself (a click event), and one on the sheet reaches the sheet. Watching does
+    /// not need the Accessibility permission (mouse events only).
+    private func watchOutside(_ open: Bool) {
+        if open, outside == nil {
+            outside = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.clickedOutside() }
+            }
+        } else if !open, let monitor = outside {
+            NSEvent.removeMonitor(monitor)
+            outside = nil
+        }
+    }
+
+    func clickedOutside() {
+        guard state.sheetOpen else { return }
+        emit(BubbleEvent(kind: .clickedOutside))
     }
 
     private func move(to origin: NSPoint, glide: TimeInterval) {

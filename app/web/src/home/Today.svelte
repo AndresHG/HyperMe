@@ -39,6 +39,15 @@
     await load();
   }
 
+  // Spec 381 R-5, R-9: Reply opens that thread in Gmail in the browser; nothing else.
+  async function reply(id: number) {
+    try {
+      await commands.tasksReply(id);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function answer(close: boolean) {
     if (!offer || closing) return;
     const task = offer.task;
@@ -98,7 +107,7 @@
       <div>
         <h2 class="tasks-title">Today · {page.done_today ? page.done_today + ' done, ' : ''}{left === 1 ? '1 to go' : left + ' to go'}</h2>
         <div class="tasks">
-          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} />{/each}
+          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} reply={() => reply(line.id)} />{/each}
           <div class="adder">
             <span>+</span>
             <input class="add" bind:this={adder} bind:value={draft} placeholder="New task" aria-label="New task for today" onkeydown={add} />

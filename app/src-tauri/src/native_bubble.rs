@@ -2,11 +2,12 @@
 //! and what each of its events does. The Swift side only reports and draws (R-47); the decisions
 //! are here, pure and tested with a fake bubble.
 //!
-//! Until later slices: a click keeps the 0.1 branch, Settings → General (the sheet is slice 3);
-//! a drag leaves the bubble where it was let go (snapping is slice 6); hover and the menu come
-//! with slice 1b. Dictation statuses reach the bubble as its activity (`activity_for`, wired for
-//! Hyper's spike), and "listening" only from the Recording status, so nothing is ever sent to it
-//! between the hotkey's key-down and recording start (R-52).
+//! A click opens or closes the quick sheet beside the bubble (slice 3, decided by the runtime
+//! from the view on screen when it handles the click); a click in another app and the start of a
+//! drag close it. Until later slices: a drag leaves the bubble where it was let go (snapping is
+//! slice 6); hover and the menu come with slice 1b. Dictation statuses reach the bubble as its
+//! activity (`activity_for`, wired for Hyper's spike), and "listening" only from the Recording
+//! status, so nothing is ever sent to it between the hotkey's key-down and recording start (R-52).
 
 use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
@@ -50,6 +51,8 @@ impl ActivityFollower {
         })
     }
 }
+
+use crate::sheet_panel::Close;
 
 /// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
 /// off it is never created and the pill's page draws the 0.1 bead.
@@ -102,8 +105,11 @@ pub fn from_appkit(x: f64, y: f64, height: f64, main_height: f64) -> Point {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
     Nothing,
-    /// The 0.1 click: Settings at General (R-4's sheet is slice 3).
-    OpenSettingsGeneral,
+    /// A click (R-4): the runtime opens or closes the sheet, deciding from the view on screen
+    /// when it handles it (issue 410), not here.
+    Clicked,
+    /// Closes the sheet if it is still open (R-26, R-43).
+    CloseSheet(Close),
     /// The bubble was let go here, inside the usable area; it stays (snapping is slice 6), so
     /// nothing is sent back.
     Moved(Spot),
@@ -115,7 +121,9 @@ pub enum Action {
 /// the host applies the action after the Swift callback has returned.
 pub fn on_event(event: Event, spot: Spot, screens: &Screens) -> Action {
     match event {
-        Event::Click => Action::OpenSettingsGeneral,
+        Event::Click => Action::Clicked,
+        Event::ClickedOutside => Action::CloseSheet(Close::Outside),
+        Event::DragStarted => Action::CloseSheet(Close::Drag),
         Event::DragEnded {
             frame: (x, y, _, h),
             ..
@@ -159,9 +167,7 @@ pub fn on_event(event: Event, spot: Spot, screens: &Screens) -> Action {
                 _ => Action::Nothing,
             }
         }
-        Event::Entered | Event::Left | Event::RightClick { .. } | Event::DragStarted => {
-            Action::Nothing
-        }
+        Event::Entered | Event::Left | Event::RightClick { .. } => Action::Nothing,
     }
 }
 
@@ -186,6 +192,12 @@ pub fn beside(spot: Spot, size: (f64, f64)) -> (f64, f64) {
         Growth::Beside,
     );
     (frame.x.round(), frame.y.round())
+}
+
+/// How tall a card beside the bubble at `spot` may be, in points: the room there on the bubble's
+/// own screen, as [`beside`] places it (review of PR 451; spec 381 R-7).
+pub fn card_room(spot: Spot) -> f64 {
+    geometry::room(spot.place, spot.area, Growth::Beside).height
 }
 
 #[cfg(target_os = "macos")]
@@ -279,6 +291,52 @@ pub mod mac {
         });
     }
 
+    /// The gate's runs put the bubble in the middle of the main screen's usable area, away from
+    /// the owner's own HyperMe at the bottom centre, and Rust knows it is there, so the sheet
+    /// opens beside it.
+    #[cfg(feature = "gate391")]
+    pub fn gate_centre(app: &AppHandle, bubble: &NativeBubble) {
+        use hyperme_core::geometry::{self, Edge, Place, Point};
+        let Some(screens) = screens(app) else {
+            return;
+        };
+        let Some(start) = screens.start() else {
+            return;
+        };
+        let area = start.area;
+        let half = geometry::CELL / 2.0;
+        let centre = area.centre();
+        let edge = geometry::snap(centre, &screens.areas).map_or(Edge::Bottom, |(_, p)| p.edge);
+        let spot = Spot {
+            place: Place {
+                edge,
+                origin: Point {
+                    x: (centre.x - half).round(),
+                    y: (centre.y - half).round(),
+                },
+            },
+            area,
+        };
+        set_spot(spot);
+        super::command(&Action::Place(spot), bubble, screens.main_height);
+    }
+
+    /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
+    /// this, so updates queued in either order end the same way: while it is open the bubble
+    /// watches for a click in another app. Nothing without the native bubble.
+    pub fn sync_sheet(app: &AppHandle) {
+        if !active() {
+            return;
+        }
+        let _ = app.run_on_main_thread(|| {
+            NATIVE.with(|cell| {
+                if let Some(bubble) = cell.get() {
+                    bubble.set_sheet_open(crate::runtime::sheet_showing());
+                }
+            });
+        });
+    }
+
     fn handle(app: &AppHandle, event: Event) {
         #[cfg(feature = "gate391")]
         crate::gate391::event(app, event);
@@ -300,14 +358,17 @@ pub mod mac {
         let action = super::on_event(event, spot, &screens);
         match action {
             Action::Nothing => {}
-            Action::OpenSettingsGeneral => {
+            Action::Clicked => {
                 // The gate checks focus on clicks too, so its copy only logs them.
                 #[cfg(feature = "gate391")]
-                if crate::gate391::on() {
+                if crate::gate391::on() && !crate::gate391::sheet_check() {
                     return;
                 }
+                // Click to the sheet's first frame (R-32), with `HYPERME_PERF_LOG` only.
+                hyperme_platform::perf_marks::mark("click");
                 crate::runtime::bubble_clicked(app);
             }
+            Action::CloseSheet(cause) => crate::runtime::close_sheet(app, cause),
             Action::Moved(spot) => set_spot(spot),
             Action::Place(spot) => {
                 set_spot(spot);
@@ -402,6 +463,40 @@ mod tests {
         assert_eq!(ActivityFollower::default().ended(), None);
     }
 
+    /// Review of PR 451: the morning card's rows are fitted to the screen the bubble is on, the
+    /// way the card is placed beside it: on a short second screen, the room above the bubble
+    /// there (600 pt less the bubble's cell, the gap and both margins), not the main screen's.
+    #[test]
+    fn a_card_fits_the_room_beside_the_bubble_on_its_screen() {
+        let short = Rect {
+            x: 1512.0,
+            y: 200.0,
+            width: 1280.0,
+            height: 600.0,
+        };
+        let spot = Spot {
+            place: Place::bottom_centre(short),
+            area: short,
+        };
+        let room = card_room(spot);
+        assert_eq!(room, 600.0 - 12.0 - 60.0 - 8.0 - 12.0);
+        // A card that tall placed beside the bubble stays on that screen.
+        let (_, y) = beside(spot, (360.0, room));
+        assert!(y >= short.y + 12.0, "{y}");
+        // A bubble on the left edge has the screen's height less both margins.
+        let left = Spot {
+            place: Place {
+                edge: Edge::Left,
+                origin: hyperme_core::geometry::Point {
+                    x: short.x + 12.0,
+                    y: 400.0,
+                },
+            },
+            area: short,
+        };
+        assert_eq!(card_room(left), 600.0 - 24.0);
+    }
+
     /// A fake bubble that records every command.
     #[derive(Default)]
     struct Fake(RefCell<Vec<String>>);
@@ -472,12 +567,12 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
     }
 
-    /// AC-21, AC-2: a click is the 0.1 click (Settings → General until slice 3) and sends the
-    /// bubble nothing.
+    /// AC-21, AC-11: a click is left to the runtime, which opens or closes the sheet from the
+    /// view on screen when it handles it (issue 410); nothing is sent back to the bubble.
     #[test]
-    fn a_click_opens_settings_and_sends_the_bubble_nothing() {
+    fn a_click_goes_to_the_runtime_and_sends_the_bubble_nothing() {
         let action = on_event(Event::Click, start(), &screens());
-        assert_eq!(action, Action::OpenSettingsGeneral);
+        assert_eq!(action, Action::Clicked);
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
@@ -529,17 +624,31 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["place 1452 897 0".to_owned()]);
     }
 
-    /// Hover, right-click and drag start do nothing yet (slice 1b) and send nothing.
+    /// Hover and right-click do nothing yet (slice 1b) and send nothing.
     #[test]
     fn hover_and_right_click_do_nothing_yet() {
         for event in [
             Event::Entered,
             Event::Left,
             Event::RightClick { x: 1.0, y: 2.0 },
-            Event::DragStarted,
         ] {
             assert_eq!(on_event(event, start(), &screens()), Action::Nothing);
         }
+    }
+
+    /// AC-11, R-26, R-43: a click in another app and the start of a drag close the sheet (the
+    /// runtime does nothing when none is open), and send the bubble nothing.
+    #[test]
+    fn a_click_outside_and_a_drag_start_close_the_sheet() {
+        assert_eq!(
+            on_event(Event::ClickedOutside, start(), &screens()),
+            Action::CloseSheet(Close::Outside)
+        );
+        let action = on_event(Event::DragStarted, start(), &screens());
+        assert_eq!(action, Action::CloseSheet(Close::Drag));
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        assert!(fake.0.borrow().is_empty());
     }
 
     /// A screen change leaves a bubble that is still on its screen, and puts one whose screen
