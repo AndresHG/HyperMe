@@ -157,13 +157,14 @@ question (2 December 2026).
   is 60 pt since 3 December 2026 for the native bubble, which alone uses it (R-46), and the figures
   in R-39 and AC-18 are computed from it in `geometry`'s tests (slice 9 sets the final size). A bubble wider than it is tall
   stays horizontal on every edge, and the 12 pt margins are measured to its cell's nearest side.
-- R-10. The pill, every card and the sheet shall grow from the bubble, away from the edge it is on:
+- R-10. The pill and every card shall grow from the bubble, away from the edge it is on:
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
   edge; centred on the bubble along that edge and slid along it only as far as needed to stay 12 pt
   inside the usable area. The pill and cards take the bubble's place with the 0.1 bead, as today;
-  beside the native bubble they follow R-48 instead. The sheet leaves the bubble showing: it opens 8 pt from the bubble, never over it. There is never a pointer or tail
-  between them (U-8). Amended 4 December 2026, the owner's rule ("Yes, that rule (Recommended)"):
-  the sheet opens diagonally toward the screen's middle, beside Hyper's head: bottom right → up
+  beside the native bubble they follow R-48 instead. The sheet leaves the bubble showing: it opens
+  8 pt from the bubble, never over it. There is never a pointer or tail between them (U-8). Where
+  the sheet opens is the owner's rule of 4 December 2026 ("Yes, that rule (Recommended)", which
+  replaced "centred on the bubble along that edge" for the sheet): the sheet opens diagonally toward the screen's middle, beside Hyper's head: bottom right → up
   and left; bottom left → up and right; top right → down and left; top left → down and right; at
   the middle of an edge it goes up (or down), leaning to the side with more room; always fully on
   screen, never over Hyper. (His reason: Hyper usually sits at the bottom right, so a panel up and
@@ -171,7 +172,8 @@ question (2 December 2026).
   to change after trying it on the install:* on the bottom or top edge the outer thirds
   are the corners, where the sheet sits beside the bubble toward the middle with their bottoms (or
   tops) level; in the middle third it goes straight up (or down), lined up with the bubble's side
-  on the side with less room (the left on a tie) and sliding along the edge only once that side
+  on the side with less room (the left on a tie, so at the bottom centre it opens up and to the
+  left, where the pill goes right on a tie, R-48) and sliding along the edge only once that side
   meets the margin; on a side edge it sits beside the bubble toward the middle, rising from the
   lower half (the middle included) and dropping from the upper half. The side is sent to the
   native bubble with the sheet-open command, so Hyper can look at it (R-47).
@@ -277,7 +279,8 @@ proposal yet). 0.3 adds mail drafts.
   height from the bubble's bottom up, or its top down).
   The grip stops at the limits. The content reflows to the new size (more rows, wider lines);
   nothing is scaled. Where even the smallest size does not fit in that room (for a bubble on the
-  bottom edge, a usable area under 492 pt tall with the 60 pt cell: 12 + 60 + 8 + 400 + 12), the sheet takes all the
+  bottom edge's middle third, a usable area under 492 pt tall with the 60 pt cell: 12 + 60 + 8 +
+  400 + 12; in its corners, where the height counts from the bubble's bottom, 424 pt), the sheet takes all the
   room there is: the minimum gives way,
   never the bubble or the screen's edge.
 - R-40. When the user lets go of the grip, the app shall remember that size (one size for the

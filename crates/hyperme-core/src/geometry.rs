@@ -517,7 +517,8 @@ pub fn grip_corner(place: Place, area: Rect) -> Corner {
     opposite(layout(place, area).fixed)
 }
 
-/// The edge of the sheet facing the bubble, which never moves (R-38).
+/// The edge of a shape grown `Growth::Beside` that faces the bubble (cards and the pill until
+/// slice 6b; the sheet has its own layout).
 fn near_side(place: Place) -> f64 {
     let cell = place.cell();
     match place.edge {
@@ -572,7 +573,9 @@ pub fn sheet(place: Place, area: Rect, saved: Size) -> Sheet {
     }
 }
 
-/// The sheet while its grip is dragged to `pointer` (R-38, R-39). The corner beside the bubble
+/// The sheet while its grip is dragged to `pointer` (R-38, R-39). Stateless: for a sheet that
+/// opened already slid (a saved size wider than its leaning side), the caller passes the pointer
+/// offset from the unslid grip, taken at the press (slice 3b), or the first move would narrow it. The corner beside the bubble
 /// stays put and the grip's corner follows the pointer until a limit stops it; straight above
 /// or below, a sheet that reaches the margin on its leaning side slides the other way.
 pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
@@ -1204,6 +1207,57 @@ mod tests {
         // Even dragged to the smallest, the height cannot go past the room.
         let small = resize(place, short, place.cell().centre());
         assert_eq!(small.frame.size(), size(360.0, room));
+    }
+
+    /// Reviews of PR 487: the thirds' boundaries belong to the middle; a point past them is a
+    /// corner.
+    #[test]
+    fn the_thirds_boundaries_belong_to_the_middle() {
+        for area in AREAS {
+            let b = area.bottom() - 1.0;
+            let third = area.width / 3.0;
+            let side_at = |x: f64| panel_side(snap_on(area, pt(x, b)), area);
+            assert_eq!(side_at(area.x + third), PanelSide::Above);
+            assert_eq!(side_at(area.x + third - 1.0), PanelSide::UpRight);
+            assert_eq!(side_at(area.right() - third), PanelSide::Above);
+            assert_eq!(side_at(area.right() - third + 1.0), PanelSide::UpLeft);
+        }
+    }
+
+    /// Reviews of PR 487: straight above, a sheet wider than its leaning side slides past the
+    /// bubble's side and stops at the margin, never over the bubble; a right-leaning sheet dragged
+    /// out and back keeps its corner beside the bubble and reopens at the frame let go.
+    #[test]
+    fn a_middle_sheet_slides_past_the_bubble_and_reopens_where_left() {
+        let area = LAPTOP;
+        let place = snap_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let cell = place.cell();
+        let lo = area.x + MARGIN;
+        // Wider than the room left of the bubble's right side by 100 pt.
+        let s = resize(place, area, pt(lo - 100.0, 300.0));
+        assert_close(s.frame.x, lo, "at the margin");
+        assert_close(
+            s.frame.right(),
+            cell.right() + 100.0,
+            "slid past the bubble's side",
+        );
+        assert!(!s.frame.overlaps(&cell));
+        assert_eq!(sheet(place, area, s.frame.size()), s);
+
+        // Left of centre: leaning right, grip top-right, corner bottom-left beside the bubble.
+        let place = snap_on(area, pt(area.centre().x - 100.0, area.bottom() - 2.0));
+        let open = sheet(place, area, SHEET_DEFAULT);
+        assert_eq!((open.side, open.grip), (PanelSide::Above, Corner::TopRight));
+        let g = grip_point(open);
+        for (dx, dy) in [(60.0, -40.0), (-30.0, 50.0), (200.0, -100.0)] {
+            let s = resize(place, area, pt(g.x + dx, g.y + dy));
+            let (a, b) = (fixed_point(s), fixed_point(open));
+            assert_close(a.x, b.x, "fixed x");
+            assert_close(a.y, b.y, "fixed y");
+            assert_close(grip_point(s).x, g.x + dx, "grip x");
+            assert_close(grip_point(s).y, g.y + dy, "grip y");
+            assert_eq!(sheet(place, area, s.frame.size()), s, "reopens where left");
+        }
     }
 
     /// AC-18: the size let go reopens at the same frame; the default is 420 by 520 (R-40).
