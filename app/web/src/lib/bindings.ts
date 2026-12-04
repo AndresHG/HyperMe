@@ -498,6 +498,23 @@ export const commands = {
 	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
 	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
 	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
+	/**
+	 *  Text typed in the box and sent with ↵ (R-23): through the command router as if said after
+	 *  the name. A command shows its card, which closes the sheet and gives the keyboard back; a
+	 *  question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and
+	 *  its answer streams as `chat://progress`.
+	 */
+	sheetAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SheetAsked>("sheet_ask", { thread, text }, options),
+	/**
+	 *  The box was clicked (R-24): it takes the cursor, the sheet's keys let go (AC-10), and the
+	 *  pill's panel becomes key without activating the app. Refused unless the sheet is open.
+	 */
+	sheetAskFocus: (options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_ask_focus", undefined, options),
+	/**
+	 *  Esc in the box (`escape`), or the box let go (R-24): the keyboard goes back to the app that
+	 *  had it, and the sheet takes its keys again.
+	 */
+	sheetAskRelease: (escape: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", { escape }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -539,6 +556,8 @@ export const commands = {
 
 /** Events */
 export const events = {
+	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
+	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
 	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
 	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
@@ -714,6 +733,18 @@ export type ApprovalLine_Serialize = {
 	 */
 	action: string | null,
 };
+
+/**
+ *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
+ *  message, or empty once it is over.
+ */
+export type AskStatus = string;
+
+/**
+ *  A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
+ *  R-23): the page puts them in the box.
+ */
+export type AskText = string;
 
 /**  One stage bar of a History item (R-10), in milliseconds from key-down. */
 export type BarView = {
@@ -1013,6 +1044,16 @@ export type ConfigView_Deserialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey?: string | null,
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
+	sheet_hotkey?: string | null,
+	/**
+	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+	 *  not listened to (AC-17); `None` when it is free.
+	 */
+	sheet_hotkey_clash?: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -1048,6 +1089,16 @@ export type ConfigView_Serialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey: string | null,
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
+	sheet_hotkey: string | null,
+	/**
+	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+	 *  not listened to (AC-17); `None` when it is free.
+	 */
+	sheet_hotkey_clash: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -2499,6 +2550,13 @@ export type SetupView_Serialize = {
 	/**  The terminal that holds the permissions while HyperMe runs as a bare binary. */
 	host_app: string | null,
 };
+
+/**  What a typed ask came to, for the page. */
+export type SheetAsked = 
+/**  A question, answered in this thread (the Chat tab shows it). */
+{ kind: "thread"; thread: number } | 
+/**  A command: its card took the sheet's place (R-53). */
+{ kind: "card" };
 
 /**
  *  A sheet key the card-keys tap took while the quick sheet holds its keys (spec 391, R-25):

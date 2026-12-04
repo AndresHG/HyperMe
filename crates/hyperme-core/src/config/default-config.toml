@@ -12,6 +12,9 @@ hotkey = "fn"
 # Optional: hold this key to make a dictation a command without saying "Hyper" first. The same
 # values as hotkey, and not the same key. Unset by default.
 # command_hotkey = "right_option"
+# With the 0.2 preview: press this chord to open the quick sheet with the cursor in its ask box,
+# or to close it. "option+space" when unset, "off" for none; not a key the two above use.
+# sheet_hotkey = "option+space"
 # A shorter hold is a tap: nothing is pasted. 50 to 2000.
 min_hold_ms = 250
 # Hands-free: tap, then press again within this many ms to keep recording without holding the

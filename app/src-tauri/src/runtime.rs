@@ -59,6 +59,8 @@ struct Shared {
     _hotkey: Option<HotkeyListener>,
     /// The optional command key's listener (spec 27, R-26), with the 0.2 preview on.
     _command_hotkey: Option<HotkeyListener>,
+    /// The quick-sheet shortcut's listener (spec 391, R-6), with the 0.2 preview on.
+    _sheet_hotkey: Option<HotkeyListener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
     /// The timing log, whose provider and model names follow a switch.
@@ -105,6 +107,12 @@ struct Shared {
     sheet_keys: CardKeys<MacCardKeyTap>,
     /// The last key or touch on the open sheet, for its two quiet minutes (R-26).
     sheet_touched: Instant,
+    /// The sheet's ask box has the cursor (spec 391, R-24): the pill's panel is key. Cleared
+    /// when the sheet ends (`set_view`).
+    ask_cursor: bool,
+    /// The dictation running started while the box had the cursor: its words and statuses stay
+    /// with the box until it is idle (review of PR 461).
+    box_dictation: bool,
 }
 
 type State = Mutex<Shared>;
@@ -249,6 +257,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         show_while_idle: self::config(app).map_or(true, |config| config.dictation.show_while_idle),
         _hotkey: None,
         _command_hotkey: None,
+        _sheet_hotkey: None,
         providers: None,
         timing,
         timing_on,
@@ -269,6 +278,8 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         mute: MuteSettings::new(true),
         sheet_keys: CardKeys::new(MacCardKeyTap),
         sheet_touched: Instant::now(),
+        ask_cursor: false,
+        box_dictation: false,
     }));
     settle(app);
     // Home shows the history even before the keys are in, or when one cannot be read.
@@ -393,6 +404,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let hotkey = HotkeyListener::start(&config.dictation.hotkey, hotkey_events.clone())
         .map_err(|e| e.message)?;
     let command_hotkey = command_key_listener(&config, &hotkey_events);
+    let sheet_hotkey = sheet_shortcut_listener(app, &config);
     let (microphones, mute) = {
         let shared = lock(app);
         (shared.microphones.clone(), shared.mute.clone())
@@ -412,7 +424,15 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let parts = Parts {
         mic: Muting::new(mic, SystemOutputMute::default(), mute, mute_delay),
         providers,
-        inserter: ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER),
+        // Spec 391, R-23: while the quick sheet's ask box has the cursor, the words go there.
+        inserter: crate::ask_box::AskBoxInserter::new(
+            ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER),
+            {
+                let app = app.clone();
+                Arc::new(move |text: &str| to_ask_box(&app, text))
+            },
+            ask_has_cursor,
+        ),
         focus: MacFocus,
         history: SharedHistory(history),
         sounds: SystemSounds,
@@ -457,6 +477,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     shared.events = Some(events);
     shared._hotkey = Some(hotkey);
     shared._command_hotkey = command_hotkey;
+    shared._sheet_hotkey = sheet_hotkey;
     shared.providers = Some(switch);
     shared.dictionary = Some(dictionary_updates);
     Ok(())
@@ -491,6 +512,75 @@ fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option
         }
     });
     Some(listener)
+}
+
+/// The quick-sheet shortcut (spec 391, R-6, QS-4): only with the 0.2 preview on, not turned off,
+/// and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
+/// Right Option, and is then not listened to until another is chosen in Settings). Each press
+/// opens the sheet with the cursor in the ask box, or closes it.
+fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyListener> {
+    if !hyperme_core::preview::v0_2(config) {
+        return None;
+    }
+    if let Some(what) = config.dictation.sheet_shortcut_clash() {
+        tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
+        return None;
+    }
+    // Turned off in Settings: nothing is listened to.
+    let shortcut = config.dictation.sheet_shortcut()?;
+    let (tx, mut rx) = mpsc::channel(8);
+    let listener = match HotkeyListener::start(&shortcut, tx) {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::warn!("quick-sheet shortcut not listened to: {}", error.message);
+            return None;
+        }
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if event == Event::KeyDown {
+                sheet_shortcut(&app);
+            }
+        }
+    });
+    Some(listener)
+}
+
+/// The quick-sheet shortcut was pressed (R-6, R-7, AC-17): decided from the view on screen now.
+fn sheet_shortcut(app: &AppHandle) {
+    use crate::sheet_panel::{Close, Shortcut, on_shortcut};
+    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
+    let (kind, busy) = {
+        let shared = lock(app);
+        (shared.view.as_ref().map(|v| v.kind), shared.busy)
+    };
+    match on_shortcut(kind, busy, preview) {
+        Shortcut::OpenInBox => {
+            let Some(generation) = open_sheet(app, true) else {
+                return;
+            };
+            if ask_take_cursor(app).is_ok() {
+                // Only now does the page put the cursor in the box (R-6): the sheet view again,
+                // with the `ask` label (the page does not rebuild an open sheet).
+                let view = View {
+                    kind: crate::sheet_panel::KIND,
+                    label: ASK.to_owned(),
+                    hide_after_ms: None,
+                    retry: false,
+                };
+                if sheet_still_shown(app, generation) {
+                    let _ = events::Pill(view).emit_to(app, PILL);
+                }
+            } else {
+                // Refused: the sheet opened without the label, so the page never thinks the box
+                // has the cursor, and the sheet takes its keys as after a click (review of PR 461).
+                hold_sheet_keys(app, generation);
+            }
+        }
+        Shortcut::CloseSheet => close_sheet(app, Close::Shortcut),
+        Shortcut::Nothing => {}
+    }
 }
 
 /// For `scripts/measure-pill.sh` (`HYPERME_PERF_TAPS=n`): `n` taps of the hotkey, sent where
@@ -728,12 +818,20 @@ async fn forward_audio(
     events: mpsc::Sender<Event>,
 ) {
     let mut last = Instant::now() - LEVEL_EVERY;
+    let mut bubble = crate::native_bubble::LevelGate::default();
+    let native = crate::native_bubble::mac::active();
     while let Some(event) = frames.recv().await {
         if let Event::Audio(frame) = &event
             && last.elapsed() >= LEVEL_EVERY
         {
             last = Instant::now();
-            let _ = events::Level(pill::level(frame)).emit_to(&app, PILL);
+            let level = pill::level(frame);
+            let _ = events::Level(level).emit_to(&app, PILL);
+            // Spec 391: the same number to the native bubble, only once it listens (after the
+            // Recording status, so never on the key-down path), at most 30 a second.
+            if native {
+                bubble_level(&app, &mut bubble, level);
+            }
         }
         if events.send(event).await.is_err() {
             return;
@@ -766,8 +864,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         // Spec 391, R-52: the native bubble follows the dictation, after the status (and after
         // the "recording" mark), never before; nothing below skips it.
-        if let Some(activity) = bubble.status(&status) {
-            bubble_activity(&app, activity);
+        if let Some(send) = bubble.status(&status) {
+            bubble_activity(&app, send);
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
@@ -791,18 +889,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                     show_card(&app, pill::edited_card(&text), false);
                 }
                 // Spec 27, slice 6: a command's card, once the dictation has ended.
+                // A sure command is written now that the dictation is over (R-19).
                 let pending = lock(&app).command_pending.take();
-                match pending {
-                    // A sure command is written now that the dictation is over (R-19).
-                    Some((step, _)) if step.runs_first() => {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let next = crate::voice_commands::start(&app, step).await;
-                            next_command_card(&app, next);
-                        });
-                    }
-                    Some((step, Some(view))) => arm_command_card(&app, step, view),
-                    _ => {}
+                if let Some((step, card)) = pending {
+                    begin_command(&app, step, card);
                 }
                 // R-28: the notice waits until the "Pasted · via" pill has been read.
                 if let Some(card) = lock(&app).fallback_notice.take() {
@@ -837,6 +927,30 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         if pill::closing_pill_skipped(question_card, &status) {
             continue;
         }
+        // Spec 391, R-23, R-26: a dictation into the ask box leaves the sheet on screen; the box
+        // says how it goes and its words arrive through `to_ask_box`.
+        // Latched at Recording, so a click elsewhere on the sheet during the dictation does not
+        // send it to the app in front (review of PR 461).
+        let keeps_sheet = {
+            let mut shared = lock(&app);
+            let kind = shared.view.as_ref().map(|v| v.kind);
+            if status == Status::Recording {
+                shared.box_dictation =
+                    crate::sheet_panel::dictation_keeps_sheet(kind, shared.ask_cursor);
+            }
+            let keeps = crate::sheet_panel::dictation_keeps_sheet(kind, shared.box_dictation);
+            if status == Status::Idle {
+                shared.box_dictation = false;
+            }
+            keeps
+        };
+        if keeps_sheet {
+            touch_sheet(&app);
+            if let Some(line) = crate::sheet_panel::ask_status(&status) {
+                let _ = events::AskStatus(line).emit_to(&app, PILL);
+            }
+            continue;
+        }
         match pill::change_for(&status) {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
@@ -844,23 +958,69 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
     }
     // The engine's task is gone: a bubble left listening or working goes back to idle.
-    if let Some(activity) = bubble.ended() {
-        bubble_activity(&app, activity);
+    if let Some(send) = bubble.ended() {
+        bubble_activity(&app, send);
     }
 }
 
-/// Sends the dictation's activity to the native bubble, on the main thread, if it exists.
-fn bubble_activity(app: &AppHandle, activity: hyperme_platform::native_bubble::Activity) {
+/// Counts the activities sent to the native bubble, so a held-back idle (after done or error)
+/// is dropped when a newer activity came meanwhile.
+static BUBBLE_SENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The bubble shows listening: only then does it get the voice level.
+static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// Sends the dictation's activity to the native bubble, on the main thread, if it exists; after
+/// its delay when it has one (idle after done or error), unless a newer one was sent meanwhile.
+fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
+    use hyperme_platform::native_bubble::Activity;
     if !crate::native_bubble::mac::active() {
         return;
     }
+    let activity = send.activity;
+    let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
+    // The level goes only while listening; anything else stops it at once.
+    if activity != Activity::Listening {
+        BUBBLE_LISTENING.store(false, Ordering::SeqCst);
+    }
     // A dictation takes the hover label away (R-7).
-    if activity != hyperme_platform::native_bubble::Activity::Idle {
+    if activity != Activity::Idle {
         crate::bubble::mac::dismiss(app);
     }
+    // Checked on the main thread, where activities reach Swift in order: a held-back idle
+    // that a newer activity overtook on its way is dropped there; an immediate send always
+    // applies (reviews of PR 462).
+    let apply = move |app: &AppHandle| {
+        let _ = app.run_on_main_thread(move || {
+            let now = BUBBLE_SENDS.load(Ordering::SeqCst);
+            if !crate::native_bubble::still_applies(send, count, now) {
+                return;
+            }
+            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
+            crate::native_bubble::mac::with_native(|b| {
+                hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+            });
+        });
+    };
+    if send.after.is_zero() {
+        apply(app);
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(send.after).await;
+            apply(&app);
+        });
+    }
+}
+
+/// The voice level to the native bubble while it listens, through its 30-a-second gate.
+fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, level: f32) {
+    let listening = BUBBLE_LISTENING.load(Ordering::SeqCst);
+    let Some(level) = gate.level(listening, level, Instant::now()) else {
+        return;
+    };
     let _ = app.run_on_main_thread(move || {
         crate::native_bubble::mac::with_native(|b| {
-            hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+            hyperme_platform::native_bubble::Bubble::set_level(b, level);
         });
     });
 }
@@ -882,14 +1042,17 @@ fn show(app: &AppHandle, view: View) {
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
-    let (generation, was_pill, unfinished, dropped, sheet_ended) = {
+    let (generation, was_pill, unfinished, dropped, sheet_ended, keyboard_back) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return None;
         }
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
+        let had_cursor = shared.ask_cursor;
         let sheet_ended = set_view(&mut shared, Some(view.clone()));
+        // The panel stays on screen with the new view: the keyboard must be handed back.
+        let keyboard_back = sheet_ended && had_cursor;
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
@@ -905,10 +1068,14 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
             unfinished,
             dropped,
             sheet_ended,
+            keyboard_back,
         )
     };
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
+    }
+    if keyboard_back {
+        give_keyboard_back(app);
     }
     // A command card's step goes with its card: the command ended (spec 27).
     if let Some(step) = dropped {
@@ -1051,6 +1218,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             shared.question_card = question;
         }
         shared.generation += 1;
+        let had_cursor = shared.ask_cursor;
         let sheet_ended = set_view(
             &mut shared,
             Some(View {
@@ -1068,11 +1236,15 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
         } else {
             shared.command.take()
         };
-        (shared.generation, dropped, sheet_ended)
+        (shared.generation, dropped, sheet_ended, had_cursor)
     };
-    let (generation, dropped, sheet_ended) = generation;
+    let (generation, dropped, sheet_ended, had_cursor) = generation;
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
+    }
+    // A command card from the ask box (R-53) took the sheet's place: the keyboard goes back.
+    if sheet_ended && had_cursor {
+        give_keyboard_back(app);
     }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
@@ -1253,20 +1425,20 @@ fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
     if let Some(spot) = crate::native_bubble::mac::spot() {
         return crate::native_bubble::beside(spot, size);
     }
-    match app.primary_monitor() {
-        Ok(Some(monitor)) => {
-            let scale = monitor.scale_factor();
-            let area = monitor.work_area();
-            let work = geometry::Rect {
-                x: f64::from(area.position.x) / scale,
-                y: f64::from(area.position.y) / scale,
-                width: f64::from(area.size.width) / scale,
-                height: f64::from(area.size.height) / scale,
-            };
-            geometry::bottom_centre(work, size)
-        }
-        _ => (0.0, 0.0),
-    }
+    primary_work_area(app).map_or((0.0, 0.0), |work| geometry::bottom_centre(work, size))
+}
+
+/// The main screen's usable area in logical points, if it is known.
+fn primary_work_area(app: &AppHandle) -> Option<geometry::Rect> {
+    let monitor = app.primary_monitor().ok()??;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    Some(geometry::Rect {
+        x: f64::from(area.position.x) / scale,
+        y: f64::from(area.position.y) / scale,
+        width: f64::from(area.size.width) / scale,
+        height: f64::from(area.size.height) / scale,
+    })
 }
 
 /// Screen height kept clear of a card: the dot and the gap under it, and a margin above.
@@ -1604,19 +1776,30 @@ fn hide(app: &AppHandle) {
 /// Hides the panel only when `may` holds for what is on it, checked under the lock that changes
 /// it (issue 410). Returns whether it hid.
 fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
-    let (closed, dropped, sheet_ended) = {
+    let (closed, dropped, keyboard_back, sheet_ended) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return false;
         }
         shared.generation += 1;
+        let had_cursor = shared.ask_cursor;
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
-        (shared.card.clear(), dropped, sheet_ended)
+        (
+            shared.card.clear(),
+            dropped,
+            sheet_ended && had_cursor,
+            sheet_ended,
+        )
     };
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
+    }
+    // The sheet closed while its box had the cursor (review of PR 461): with the native bubble
+    // the empty panel stays ordered in, so it must give up key status itself.
+    if keyboard_back {
+        give_keyboard_back(app);
     }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
@@ -1671,9 +1854,143 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     );
     if ended {
         shared.sheet_keys.card_gone();
+        set_ask_cursor(shared, false);
     }
     shared.view = view;
     ended
+}
+
+/// Whether the pill's panel may become key: only while the sheet's ask box has the cursor
+/// (spec 391, R-24, AC-2). Read by the panel's class on the main thread, without the lock.
+static ASK_CURSOR: AtomicBool = AtomicBool::new(false);
+
+/// The pill panel's `canBecomeKeyWindow` (`main.rs`).
+pub(crate) fn panel_may_become_key() -> bool {
+    ASK_CURSOR.load(Ordering::SeqCst)
+}
+
+fn set_ask_cursor(shared: &mut Shared, on: bool) {
+    shared.ask_cursor = on;
+    ASK_CURSOR.store(on, Ordering::SeqCst);
+}
+
+/// The ask box was clicked, or the sheet opened by the shortcut (R-6, R-24): the box takes the
+/// cursor, the sheet's keys let go so none is taken while it has it (AC-10), and the pill's panel
+/// becomes key without activating the app (the panel is non-activating). Refused unless the
+/// sheet is open with the 0.2 preview on.
+pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
+    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
+    {
+        let mut shared = lock(app);
+        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind), preview) {
+            return Err("The ask box is on the open quick sheet".to_owned());
+        }
+        set_ask_cursor(&mut shared, true);
+        shared.sheet_touched = Instant::now();
+        shared.sheet_keys.let_go();
+    }
+    on_panel(app, |panel| {
+        // Checked again on the main thread: the sheet may have gone since.
+        if panel_may_become_key() {
+            panel.make_key_window();
+        }
+    });
+    Ok(())
+}
+
+/// Esc in the box, or the box let go (R-24): the keyboard goes back to the app that had it, and
+/// the sheet still open takes its keys again (R-25).
+pub fn ask_release(app: &AppHandle, escape: bool) {
+    let generation = {
+        let mut shared = lock(app);
+        if !shared.ask_cursor {
+            return;
+        }
+        set_ask_cursor(&mut shared, false);
+        shared.generation
+    };
+    // Esc went into HyperMe's own box, not the app in front: the sheet's keys come back held,
+    // not released (review of PR 461, AC-10). Any other release (a click elsewhere, ⌘Tab away)
+    // keeps the typing guard, so the sheet never takes a key meant for another app.
+    if escape {
+        hyperme_platform::card_keys::forget_typing();
+    }
+    give_keyboard_back(app);
+    hold_sheet_keys(app, generation);
+}
+
+/// Gives the keyboard back to the app in front: the panel is ordered out and, while something
+/// shows on it, straight back in, now unable to become key. The app was never activated, so the
+/// window server hands key status back to its window, with its selection and cursor as they were.
+fn give_keyboard_back(app: &AppHandle) {
+    on_panel(app, |panel| {
+        if panel_may_become_key() {
+            return;
+        }
+        panel.hide();
+        // Back in as `sync_panel` would leave it (the empty panel stays beside the native
+        // bubble, R-52), so the outcome does not depend on a sync queued after this one.
+        let showing = PANEL_SHOWING.load(Ordering::SeqCst);
+        let native = crate::native_bubble::mac::active();
+        pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+    });
+}
+
+/// Whether the sheet's ask box has the cursor now.
+pub fn ask_has_cursor() -> bool {
+    panel_may_become_key()
+}
+
+/// Where a dictation's words go (R-23): into the ask box (sent to the page) when the dictation
+/// was meant for it and the sheet shows, to the clipboard when the sheet went meanwhile, else
+/// pasted as usual.
+pub fn to_ask_box(app: &AppHandle, text: &str) -> crate::sheet_panel::Words {
+    use crate::sheet_panel::{Words, words_go};
+    let words = {
+        let shared = lock(app);
+        words_go(
+            shared.box_dictation,
+            shared.ask_cursor,
+            crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)),
+        )
+    };
+    if words == Words::Box {
+        let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
+    }
+    words
+}
+
+/// A command typed in the ask box (R-23, R-53): its card takes the sheet's place, which gives
+/// the keyboard back, and a sure command is written at once, as after a dictation.
+pub fn command_from_box(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    card: Option<pill::CommandView>,
+) {
+    // Its ↵ was typed into the box, not the app in front: the card's keys start held, as for
+    // a spoken command (review of PR 461).
+    hyperme_platform::card_keys::forget_typing();
+    begin_command(app, step, card);
+}
+
+/// A command's first step once nothing records (spec 27): a sure one is written now, then its
+/// done card; otherwise its card waits for an answer.
+fn begin_command(
+    app: &AppHandle,
+    step: crate::voice_commands::Step,
+    card: Option<pill::CommandView>,
+) {
+    match (step, card) {
+        (step, _) if step.runs_first() => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let next = crate::voice_commands::start(&app, step).await;
+                next_command_card(&app, next);
+            });
+        }
+        (step, Some(view)) => arm_command_card(app, step, view),
+        _ => {}
+    }
 }
 
 struct PillPanel<'a>(&'a dyn tauri_nspanel::Panel);
@@ -1785,7 +2102,9 @@ pub fn bubble_clicked(app: &AppHandle) {
         (shared.view.as_ref().map(|v| v.kind), shared.busy)
     };
     match on_click(kind, busy) {
-        Click::OpenSheet => open_sheet(app),
+        Click::OpenSheet => {
+            open_sheet(app, false);
+        }
         Click::CloseSheet => close_sheet(app, Close::Bubble),
         Click::Nothing => {}
     }
@@ -1794,22 +2113,27 @@ pub fn bubble_clicked(app: &AppHandle) {
 /// Opens the quick sheet (R-14 to R-16): the panel takes the sheet's size beside the bubble
 /// once, the page draws it and reads its data, the sheet holds its keys and the bubble knows it
 /// is open. Not over a dictation, and never twice: a sheet already open is left as it is.
-fn open_sheet(app: &AppHandle) {
+fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
     let view = View {
         kind: crate::sheet_panel::KIND,
         label: String::new(),
         hide_after_ms: None,
         retry: false,
     };
-    let Some(generation) = show_when(app, view, |shared| {
+    let generation = show_when(app, view, |shared| {
         !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
-    }) else {
-        return;
-    };
+    })?;
     crate::native_bubble::mac::sync_sheet(app);
-    hold_sheet_keys(app, generation);
+    if !in_box {
+        hold_sheet_keys(app, generation);
+    }
     watch_sheet_idle(app, generation);
+    Some(generation)
 }
+
+/// The sheet view's label, sent again once the ask box has the cursor (R-6): the page puts the
+/// cursor in the box.
+pub const ASK: &str = "ask";
 
 /// Closes the sheet for `cause` if it is still open (R-26, AC-11): it closes once, and the
 /// bubble settles (`set_view` ends the sheet's keys, `hide_when` tells the bubble).
@@ -1833,10 +2157,25 @@ pub fn touch_sheet(app: &AppHandle) {
 
 /// Sizes the pill's panel for the sheet beside the bubble (R-10, R-15). Never under the lock.
 fn place_sheet(app: &AppHandle) {
-    let Some(spot) = crate::native_bubble::mac::spot() else {
+    // With "Show while idle" off the bubble is hidden and the shortcut opens the sheet where the
+    // bubble would rest, at the bottom centre of the main screen (R-6).
+    let Some((place, area)) = crate::native_bubble::mac::spot()
+        .map(|spot| (spot.place, spot.area))
+        .or_else(|| {
+            primary_work_area(app).map(|a| {
+                let area = hyperme_core::geometry::Rect {
+                    x: a.x,
+                    y: a.y,
+                    width: a.width,
+                    height: a.height,
+                };
+                (hyperme_core::geometry::Place::bottom_centre(area), area)
+            })
+        })
+    else {
         return;
     };
-    let frame = crate::sheet_panel::frame(spot.place, spot.area);
+    let frame = crate::sheet_panel::frame(place, area);
     if let Some(window) = app.get_webview_window(PILL) {
         let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
         let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));
@@ -1941,7 +2280,11 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
                 }
                 shared.sheet_touched.elapsed()
             };
-            match idle(quiet, pointer_over_pill(&app)) {
+            // Keys typed in the box and a dictation into it count as touches (review of PR 461);
+            // a box left idle still closes after two quiet minutes (R-26).
+            // A dictation into the box keeps it open, however long it runs (review of PR 461).
+            let dictating = lock(&app).box_dictation;
+            match idle(quiet, dictating || pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {
                     touch_sheet(&app);

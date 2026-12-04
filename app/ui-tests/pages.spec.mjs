@@ -161,6 +161,66 @@ test('settings-preview-0-3-switch', async ({ page }) => {
   expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
+// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4, owner, 4 December 2026): with the 0.2 preview on,
+// Settings → Shortcuts has the quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check
+// refuses (it clashes with the dictation key) says why; a default that clashes says so on the
+// row. With the preview off there is no such row.
+for (const on of [false, true]) {
+  test(`settings-sheet-shortcut-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((on) => {
+      window.__mockOverrides = {
+        settings_set: ({ key, value }) => {
+          if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
+          return null;
+        },
+      };
+      if (!on) window.__mockSettingsPatch = { config: { ...{ hotkey: 'fn', preview_v0_2: false, sheet_hotkey: null, sheet_hotkey_clash: null } } };
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('shortcuts'));
+    const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
+    if (!on) {
+      await expect(page.locator('#shortcuts .row').first()).toBeVisible();
+      await expect(row).toHaveCount(0);
+      return;
+    }
+    await expect(row).toContainText('Quick sheet (press)');
+    const choice = row.locator('select');
+    await expect(choice).toHaveValue('default');
+    await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
+    await expect(row.locator('input')).toBeHidden();
+    await choice.selectOption('chord');
+    const chord = row.locator('input');
+    await expect(chord).toBeVisible();
+    await chord.fill('fn+ctrl+k');
+    await chord.press('Enter');
+    await expect(page.locator('#error')).toContainText('overlaps the dictation key');
+    await choice.selectOption('chord');
+    await row.locator('input').fill('cmd+shift+k');
+    await row.locator('input').press('Enter');
+    await choice.selectOption('off');
+    await choice.selectOption('default');
+    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+    expect(saved).toEqual([
+      { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
+      { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
+      { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
+      { section: 'dictation', key: 'sheet_hotkey', value: '' },
+    ]);
+  });
+}
+
+// AC-17: a default shortcut that clashes with the dictation key (Right Option) is not listened
+// to, and the row says so.
+test('settings-sheet-shortcut-clash', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { config: { hotkey: 'right_option', preview_v0_2: true, sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  await expect(page.locator('#shortcuts .row[data-words^="quick sheet"] .bad')).toHaveText('Shares a key with your dictation key, so it is off: choose another chord.');
+});
+
 // Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
 // days and Clear chats beside the history settings; Clear chats asks once, then calls
 // `chat_clear`. Off, none of it shows.
@@ -1197,7 +1257,7 @@ test('sheet-keys', async ({ page }) => {
   // double-click never opens a field that would take the keyboard (R-24).
   await expect(rows.first().locator('.acts')).toHaveCount(0);
   await rows.first().locator('.title').dblclick();
-  await expect(sheet.locator('input')).toHaveCount(0);
+  await expect(rows.locator('input')).toHaveCount(0);
   await sheetKey(page, 'down');
   await expect(rows.nth(0)).toHaveClass(/sel/);
   await sheetKey(page, 'down');
@@ -1422,6 +1482,132 @@ test('sheet-chat-thinking', async ({ page }) => {
   await sheetKey(page, 'tab-3');
   await expect(page.locator('#sheet [data-piece="chat-turn"] .answer')).toHaveText('Thinking…');
   await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveAttribute('aria-busy', 'true');
+});
+
+// --- The ask box (spec 391, slice 4) ------------------------------------------------------------
+
+const askBox = (page) => page.locator('#sheet input.ask-box');
+
+// QS-1, R-23, R-24, AC-9: one ask box on every tab, which takes the keyboard only when clicked;
+// a question goes through the router and opens a thread on the Chat tab, a follow-up continues
+// it, and a command's card takes the sheet's place (Rust replaces the view).
+test('sheet-ask', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = ({ text }) => (text.startsWith('add a task') ? { kind: 'card' } : { kind: 'thread', thread: 2 });
+  });
+  const box = askBox(page);
+  // On every tab, and opened by a click it does not have the cursor (R-24).
+  for (const tab of [1, 2, 3, 4]) {
+    await sheetKey(page, `tab-${tab}`);
+    await expect(box).toBeVisible();
+  }
+  await sheetKey(page, 'tab-1');
+  await expect(box).not.toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  // A click takes the cursor: Rust makes the panel key.
+  await box.click();
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(1);
+  // While the box has the cursor, no sheet key acts (AC-10).
+  await sheetKey(page, 'down');
+  await expect(page.locator('#sheet [data-piece="task-row"].sel')).toHaveCount(0);
+  // A question from Today opens a thread, shown on the Chat tab.
+  await box.fill('when is the dentist?');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText('Chat');
+  await expect(box).toHaveValue('');
+  await expect(box).toBeFocused();
+  await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveCount(2);
+  // The follow-up continues the thread shown (R-20).
+  await box.fill('and the address?');
+  await box.press('Enter');
+  expect((await invokes(page, 'sheet_ask')).at(-1)).toEqual({ thread: 2, text: 'and the address?' });
+  // A command: its card replaces the sheet; the box is emptied.
+  await box.fill('add a task call the bank');
+  await box.press('Enter');
+  expect((await invokes(page, 'sheet_ask')).at(-1)).toEqual({ thread: 2, text: 'add a task call the bank' });
+  await expect(box).toHaveValue('');
+  // Esc in the box gives the keyboard back, and the sheet stays (R-24).
+  await box.press('Escape');
+  await expect(box).not.toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
+  await expect(page.locator('#sheet')).toBeVisible();
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await expect(page).toHaveScreenshot('sheet-ask.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-20: New on the Chat tab starts a thread; the next question does not continue the one shown.
+test('sheet-ask-new-thread', async ({ page }) => {
+  await openSheet(page, undefined, { sheet_ask: { kind: 'thread', thread: 3 } });
+  await sheetKey(page, 'tab-3');
+  await page.locator('#sheet button.new').click();
+  await askBox(page).click();
+  await askBox(page).fill('where is the offsite?');
+  await askBox(page).press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'where is the offsite?' }]);
+});
+
+// R-23: the answer streams into the Chat tab as `chat://progress`; a failed ask keeps the text
+// and says why in the note line.
+test('sheet-ask-streams-and-fails', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = ({ text }) => {
+      if (text === 'fail') throw new Error('Commands need the speech and cleanup keys; add them in Settings');
+      return new Promise(() => {});
+    };
+  });
+  const box = askBox(page);
+  // Asked from Today, a failure brings Today back with the words kept (review of PR 461).
+  await box.click();
+  await box.fill('fail');
+  await box.press('Enter');
+  await expect(page.locator('#sheet footer .note')).toContainText('Commands need the speech and cleanup keys');
+  await expect(box).toHaveValue('fail');
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Today/);
+  // The box has the cursor, so ⌘3 is not taken: the tab is clicked, and the box lets go once
+  // the press is over, keeping the typing guard (review of PR 461).
+  await page.locator('#sheet [role="tab"]', { hasText: 'Chat' }).click();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: false }]);
+  await box.fill('where is the offsite?');
+  await box.press('Enter');
+  // Continuing thread 2: another thread's answer (asked from Home) does not land here.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [9, 'Elsewhere']));
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
+  await expect(page.locator('#sheet [data-piece="chat-turn"]').last()).toContainText('where is the offsite?');
+  await expect(page.locator('#sheet [data-piece="chat-turn"] .answer').last()).toHaveText('At the lake');
+});
+
+// AC-17, R-6: opened by the shortcut, the box takes the cursor once Rust sends the sheet again
+// with the `ask` label (never when the cursor was refused);
+// AC-9, R-23: a dictation while it has the cursor lands in the box, and its progress shows there.
+test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
+  await page.addInitScript((fixtures) => { window.__mockOverrides = fixtures; }, sheetFixtures());
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  // Rust opens the sheet plainly, then sends it again with `ask` once the box has the cursor.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  const box = askBox(page);
+  await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+  await expect(box).not.toBeFocused();
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: 'ask', hide_after_ms: null, retry: false }));
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_open')).toHaveLength(1);
+  // Rust already took the cursor for the shortcut: the page does not ask again.
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(box).toHaveAttribute('placeholder', 'Listening…');
+  await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('when is the dentist?');
+  await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
+  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
 test('sheet-preview-off', async ({ page }) => {

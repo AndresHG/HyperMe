@@ -123,6 +123,10 @@ final class HyperLayer: CALayer {
     /// loops, working's orbit or the small movements' timer (nil otherwise).
     private var motionListener: NSObjectProtocol?
     private var level: CGFloat = 0
+    /// Whether the dot shows the recording red (while Hyper is the recording pill).
+    private var dotRed = false
+    /// Set by `apply` when the dot's colour changed, for `setMode` to blend it.
+    private var dotColourChanged = false
     private var phase: CGFloat = 0
     private var fakeClock: Double = 0
 
@@ -162,6 +166,16 @@ final class HyperLayer: CALayer {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     // MARK: Parts
+
+    /// The dot's core, highlight to edge, and its glow: violet, and the recording red while
+    /// dictating (the pill's `--color-recording`, #ff4d4f in app/web/src/lib/ui/tokens.css), shaded
+    /// the same way (white highlight, a light tint, the colour, a darker edge).
+    static let violetDot = [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)]
+    static let violetGlow = [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)]
+    static let redDot = [rgb(0xffffff), rgb(0xffc4c5), rgb(0xff4d4f), rgb(0xc8282b)]
+    static let redGlow = [rgb(0xff6b6d, 0.75), rgb(0xff6b6d, 0)]
+    /// The key of the dot's colour blend during the morph.
+    static let dotColourKey = "dotColour"
 
     /// Makes a layer a radial gradient: `colors` from `centre` out to `radius` of its size each
     /// way (the SVG's objectBoundingBox `cx`, `cy` and `r`).
@@ -294,11 +308,11 @@ final class HyperLayer: CALayer {
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
-        radial(dotGlow, [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)])
+        radial(dotGlow, Self.violetGlow)
         dotGlow.frame = CGRect(x: -11, y: -11, width: 22, height: 22)
         dotGroup.addSublayer(dotGlow)
         radial(
-            dotCore, [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)], [0, 0.22, 0.68, 1],
+            dotCore, Self.violetDot, [0, 0.22, 0.68, 1],
             centre: CGPoint(x: 0.35, y: 0.3), radius: 0.75)
         dotCore.frame = CGRect(x: -6, y: -6, width: 12, height: 12)
         dotCore.cornerRadius = 6
@@ -501,6 +515,15 @@ final class HyperLayer: CALayer {
         dotGroup.transform = CATransform3DMakeScale(scale, scale, 1)
         dotCore.opacity = Float(1 - p.dim * 0.55)
         dotGlow.opacity = Float(1 - p.dim)
+        // Red while dictating, violet otherwise (the owner, 4 December 2026). Set only when it
+        // changes; `setMode` blends it during the morph (gradient colours have no implicit
+        // animation), so no other pose change attaches a blend.
+        if dotRed != lie {
+            dotRed = lie
+            dotCore.colors = lie ? Self.redDot : Self.violetDot
+            dotGlow.colors = lie ? Self.redGlow : Self.violetGlow
+            dotColourChanged = true
+        }
 
         // Scarf and hands slide with the turn; the nearer hand grows, the farther shrinks.
         trails.position = CGPoint(x: 60 - turn * 4, y: 60)
@@ -591,6 +614,17 @@ final class HyperLayer: CALayer {
             shadow.fromValue = body.presentation()?.shadowPath
             body.add(shadow, forKey: "shadowPath")
         }
+        if dotColourChanged {
+            dotColourChanged = false
+            if moving {
+                blendDotColour(toRed: lying)
+            } else {
+                // A change without the morph (Reduce motion, or not animated) ends any blend still
+                // under way, so the old colour cannot show for the rest of it.
+                dotCore.removeAnimation(forKey: Self.dotColourKey)
+                dotGlow.removeAnimation(forKey: Self.dotColourKey)
+            }
+        }
         if moving, orbiting {
             dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
         }
@@ -613,6 +647,31 @@ final class HyperLayer: CALayer {
         syncMotionListener()
         startLoops()
         scheduleGesture()
+    }
+
+    /// The dot's colour eases from violet to red, or back, over the morph: a finite blend on the
+    /// core and the glow, removed when it ends (R-51). It starts from the colours on screen (the
+    /// presentation layer's, read before the commit), so a second change within 0.35 s, as a
+    /// dictation cancelled and started again at once, eases on from where the dot is instead of
+    /// jumping; with no presentation (a layer on no screen) it starts from the other palette.
+    private func blendDotColour(toRed red: Bool) {
+        for (layer, fallback) in [
+            (dotCore as CAGradientLayer, red ? Self.violetDot : Self.redDot),
+            (dotGlow, red ? Self.violetGlow : Self.redGlow),
+        ] {
+            let from = (layer.presentation() as? CAGradientLayer)?.colors ?? fallback
+            layer.add(Self.dotColourBlend(from: from, to: layer.colors ?? []), forKey: Self.dotColourKey)
+        }
+    }
+
+    /// One blend of the dot's colours from `from` (what is on screen) to `to`, over the morph.
+    static func dotColourBlend(from: [Any], to: [Any]) -> CABasicAnimation {
+        let blend = CABasicAnimation(keyPath: "colors")
+        blend.fromValue = from
+        blend.toValue = to
+        blend.duration = 0.35
+        blend.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        return blend
     }
 
     /// The quick-sheet panel opened in a direction from Hyper, moved, or closed (nil). Hyper turns
@@ -907,16 +966,20 @@ final class HyperLayer: CALayer {
     }
 
     /// Every layer of Hyper, masks included.
-    func allSublayers() -> [CALayer] {
-        var out: [CALayer] = []
-        func walk(_ layer: CALayer) {
-            out.append(layer)
-            if let mask = layer.mask { walk(mask) }
-            layer.sublayers?.forEach(walk)
-        }
-        walk(self)
-        return out
+    func allSublayers() -> [CALayer] { layerTree(self) }
+}
+
+/// A layer and every layer under it, masks included: the one walk of a layer tree, for Hyper, the
+/// bubble's view and the tests.
+func layerTree(_ root: CALayer) -> [CALayer] {
+    var out: [CALayer] = []
+    func walk(_ layer: CALayer) {
+        out.append(layer)
+        if let mask = layer.mask { walk(mask) }
+        layer.sublayers?.forEach(walk)
     }
+    walk(root)
+    return out
 }
 
 /// What the small movements' timer and the Reduce motion observer's block hold: Hyper only weakly,
@@ -930,54 +993,69 @@ private final class WeakHyperTarget: NSObject {
     @objc func fire() { hyper?.gestureDue() }
 }
 
-/// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
-/// records. Pure, so its transitions are tested on their own (review of PR 429). Each call returns
-/// the mode to switch to, or nil when nothing changes.
+/// Which mode Hyper shows for the bubble's activity from Rust (spec 391, R-46, R-51, AC-22): the
+/// waiting mode while idle (alive in the bubble; a spike phase may set another), listening while a
+/// dictation records (Recording, then Locked), and working, done and error as drawn. Pure, so its
+/// transitions are tested on their own (review of PR 429). Each call returns the mode to switch
+/// to, or nil when nothing changes.
 struct HyperActivity: Equatable, Sendable {
-    private(set) var base = HyperMode.still
-    private(set) var dictating = false
+    private(set) var base: HyperMode
+    private(set) var current = BubbleActivity.idle
 
-    var shown: HyperMode { dictating ? .listening : base }
+    init(base: HyperMode = bubbleWaitingMode) { self.base = base }
 
-    /// A dictation's activity from Rust. Listening enters once (Recording, then Locked); working
-    /// or idle returns to the base, and changes nothing if no dictation was listening.
-    mutating func activity(_ activity: BubbleActivity) -> HyperMode? {
-        switch activity {
-        case .listening:
-            guard !dictating else { return nil }
-            dictating = true
-            return .listening
-        case .idle, .working:
-            guard dictating else { return nil }
-            dictating = false
-            return base
+    var shown: HyperMode {
+        switch current {
+        case .idle: base
+        case .listening: .listening
+        case .working: .working
+        case .done: .done
+        case .error: .error
         }
     }
 
-    /// A new waiting mode. Mid-dictation it is kept for later and nothing changes now.
+    /// The activity Rust sent. The same one again (Locked after Recording) changes nothing.
+    mutating func activity(_ next: BubbleActivity) -> HyperMode? {
+        guard next != current else { return nil }
+        current = next
+        return shown
+    }
+
+    /// A new waiting mode. During a dictation it is kept for the next idle and nothing changes now.
     mutating func wait(_ mode: HyperMode) -> HyperMode? {
         base = mode
-        return dictating ? nil : mode
+        return current == .idle ? mode : nil
     }
 }
 
 #if HYPER_SPIKE
-/// The panel's side: the 60 pt cell, or Hyper's 120 pt during the spike.
-let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
+/// The panel's and Hyper's side in a measuring build (`HyperSpike.size`). A value of
+/// `HYPERME_HYPER_SIZE` that is not used is said on stderr at start-up (and in the spike's log).
+let panelSide: CGFloat = {
+    let choice = HyperSpike.size(environment: ProcessInfo.processInfo.environment)
+    if let problem = choice.problem { FileHandle.standardError.write(Data("HyperMe: \(problem)\n".utf8)) }
+    return choice.side
+}()
 
 /// The spike's timeline (developer use, only in a gate391 build, switched on at run time by
-/// `HYPERME_HYPER_SPIKE=<log file>`). Each phase's start goes to the log as "<phase> <seconds
-/// since boot>"; an existing log is appended to, never truncated.
+/// `HYPERME_HYPER_SPIKE=<log file>`). It drives the Hyper the bubble owns (`BubbleView.hyper`) by
+/// setting the bubble's waiting mode. Each line of the log is "<name> <seconds since boot>"; an
+/// existing log is appended to, never truncated. The first line is the side in use, as
+/// "size-<points>" (the gate takes its second field as the start time, so it stays a time), then
+/// "size-ignored-..." if `HYPERME_HYPER_SIZE` held a value that was not used, then the phases.
 ///
-/// - Default plan: from the bubble's creation, 90 s each of today's placeholder, Hyper still,
-///   Hyper alive and Hyper listening with a level 30 times a second (`scripts/hyper-spike.sh`).
+/// - Default plan: from the bubble's creation, 90 s each of the bubble with Hyper hidden ("dot":
+///   the placeholder dot is gone, so this is the empty bubble), Hyper still, Hyper alive and Hyper
+///   listening with a level 30 times a second (`scripts/hyper-spike.sh`).
 /// - `HYPERME_HYPER_SPIKE_PLAN=gate`, the owner's gate (`scripts/gate-391.sh --hyper`): Hyper
 ///   from the start, still until 160 s (the hotkey taps run in the first minute), alive until
 ///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
 ///
-/// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`): listening
-/// shows Hyper's pill, and the time of its first committed frame goes to `HYPERME_PERF_LOG` as
-/// "hyper listening", on the clock of `perf_marks.rs`; idle or working returns to the phase.
+/// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`), as in a
+/// normal build: listening shows Hyper's pill, and the time of its first committed frame goes to
+/// `HYPERME_PERF_LOG` as "hyper listening", on the clock of `perf_marks.rs`; idle returns to the
+/// phase. The small movements while waiting are on, as in a normal build, so the gate measures
+/// them; each one is logged as "gesture-<kind>".
 @MainActor
 final class HyperSpike {
     nonisolated static var logPath: String? {
@@ -987,39 +1065,80 @@ final class HyperSpike {
         ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE_PLAN"] == "gate"
     }
 
-    private let host: NSView
-    private let hyper = HyperLayer(size: 120)
+    /// The side in use, and what was wrong with `HYPERME_HYPER_SIZE` if it was set and not used.
+    struct SizeChoice: Equatable, Sendable {
+        var side: CGFloat
+        var problem: String?
+    }
+
+    /// The side of the panel and of Hyper, read once at start-up. `HYPERME_HYPER_SIZE` set to a
+    /// whole number of points from 40 to 240 is used (the owner's size test: 72, then 96);
+    /// anything else it holds ("72pt", "nan", empty, out of range) is not used and is reported.
+    /// Unset or not used, the side is 120 pt in a spike run (`HYPERME_HYPER_SPIKE`, what the gate
+    /// has measured so far) and the 60 pt cell otherwise.
+    ///
+    /// What a run at another side looks like: Rust's geometry (`hyperme_core::geometry::CELL`)
+    /// still assumes the 60 pt cell and places that cell's bottom-left corner, and the panel grows
+    /// up and to the right from it. At 96 pt, Hyper at the bottom centre sits 18 pt right of the
+    /// centre; on the right edge 24 pt of it is off screen; and the pill, a card, the sheet and
+    /// the hover label, placed for the 60 pt cell, can overlap it by up to 28 pt (about 4 pt at
+    /// 72). So the size is judged only in the centred run, `scripts/gate-391.sh --only hyper
+    /// --watch`.
+    nonisolated static func size(environment: [String: String]) -> SizeChoice {
+        let fallback: CGFloat = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false ? 120 : cell
+        guard let text = environment["HYPERME_HYPER_SIZE"] else { return SizeChoice(side: fallback) }
+        // Plain digits only: `Int` would also take a sign ("+72"), which the gate script's own
+        // reading of the variable does not.
+        if !text.isEmpty, text.allSatisfy({ ("0"..."9").contains($0) }), let points = Int(text),
+            (40...240).contains(points)
+        {
+            return SizeChoice(side: CGFloat(points))
+        }
+        return SizeChoice(
+            side: fallback,
+            problem: "HYPERME_HYPER_SIZE=\"\(text)\" is not a whole number of points from 40 to 240; "
+                + "using \(Int(fallback)) pt")
+    }
+
+    nonisolated static func side(environment: [String: String]) -> CGFloat { size(environment: environment).side }
+
+    private let view: BubbleView
     private let log: FileHandle?
     private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
-    private var modes = HyperActivity()
-    /// The phase plays a made-up voice level while listening.
-    private var fakeLevel = false
     /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
     private var activityToken: NSObjectProtocol?
 
-    init(host: NSView, log path: String) {
-        self.host = host
+    init(
+        view: BubbleView, log path: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+        self.view = view
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: nil)
         }
         log = FileHandle(forWritingAtPath: path)
         log?.seekToEndOfFile()
+        mark("size-\(Int(panelSide))")
+        if let problem = Self.size(environment: environment).problem {
+            mark("size-ignored-HYPERME_HYPER_SIZE: \(problem)")
+        }
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
-        hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
-        host.layer?.addSublayer(hyper)
-        // The small movements while waiting are on, so the gate measures them (still and alive).
-        hyper.idleGestures = true
-        hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
-        let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
+        view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
+        // The listening frame is handed to the render server here.
+        view.onListening = { [weak self] in
+            CATransaction.flush()
+            self?.perfMark("hyper listening")
+        }
+        let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]
-            hideDot()
+            view.setWaiting(.still)
             mark("still")
         } else {
-            hyper.isHidden = true
+            view.blank = true
             plan = [
                 (90, "still", .still, false), (180, "alive", .alive, false),
                 (270, "listening", .listening, true), (360, "end", .still, false),
@@ -1042,43 +1161,11 @@ final class HyperSpike {
         activityToken = nil
     }
 
-    private func enter(_ name: String, _ mode: HyperMode?, fakeLevel: Bool) {
-        hideDot()
-        let wasHidden = hyper.isHidden
-        hyper.isHidden = false
-        self.fakeLevel = fakeLevel
-        let next = mode.flatMap { modes.wait($0) }
-        if let next {
-            show(next)
-        } else if wasHidden {
-            // Shown for the first time mid-dictation: it shows what the dictation is doing.
-            hyper.setMode(modes.shown, animated: false)
-        }
+    private func enter(_ name: String, _ mode: HyperMode, fakeLevel: Bool) {
+        view.blank = false
+        view.fakeLevel = fakeLevel
+        view.setWaiting(mode)
         mark(name)
-    }
-
-    func activity(_ activity: BubbleActivity) {
-        // Followed even while Hyper is hidden, so it never shows the wrong thing when it appears.
-        guard let next = modes.activity(activity), !hyper.isHidden else { return }
-        show(next)
-        if next == .listening {
-            hyper.setLevel(0.5)
-            // The frame is handed to the render server here.
-            CATransaction.flush()
-            perfMark("hyper listening")
-        }
-    }
-
-    /// Shows a mode; a waiting mode that is the listening phase plays the made-up voice again.
-    private func show(_ mode: HyperMode) {
-        hyper.setMode(mode, animated: true)
-        if mode == .listening, !modes.dictating, fakeLevel { hyper.startFakeLevel() }
-    }
-
-    func hovered() { hyper.wave() }
-
-    private func hideDot() {
-        host.layer?.sublayers?.first { $0 !== hyper }?.isHidden = true
     }
 
     private func mark(_ phase: String) {

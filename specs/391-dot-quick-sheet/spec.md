@@ -137,7 +137,8 @@ question (2 December 2026).
   menu beside it, with the same items, without activating the app.
 - R-6. When the user presses the quick-sheet shortcut, the app shall open the sheet with the
   cursor in the ask box, or close it if open, even while "Show while idle" is off. The shortcut is
-  set in Settings → Shortcuts; ⌃⌥Space by default (QS-4).
+  set in Settings → Shortcuts, with None to turn it off; ⌥Space by default (QS-4, changed by
+  the owner on 4 December 2026).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen (in its place with the 0.1 bead; beside the native bubble,
   R-48).
@@ -319,8 +320,11 @@ its answers.
   moves less than 4 pt is a click; past it the window server drags the bubble, so it moves with
   the cursor in the same frame (amended 3 December 2026, after the owner found Swift's own loop slow
   to follow); every drag gives exactly one drag started and one drag ended (design.md says how).
-  Until slice 6 snaps, a drag end outside the screen's usable area is put back inside it. Commands that arrive during a drag are applied when
-  it ends.
+  A drag end snaps (R-9, slice 6). Commands that arrive during a drag are applied when it ends,
+  except the activity and the voice level, which are applied at once. *Approved by the owner,
+  4 December 2026 ("Yes, those timings", asked by the 0.2 coordinator):* the activity also has done (briefly after a pasted or copied dictation, held
+  900 ms) and error (after a failed one, held 1500 ms), each followed by idle; and the voice
+  level of R-51 is a command, sent only while the bubble shows listening.
 - R-48. While the native bubble is shown, the bubble shall stay on screen when the pill's panel
   shows a pill state or a card (a dictation's pill, its done, error or retry states, or any card,
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
@@ -338,7 +342,9 @@ its answers.
   itself shows in the pill. With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
-  from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between.
+  from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
+  and error (R-47); every dictation still ends idle. How done and error look is the style
+  coordinator's; until drawn they look like idle.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -420,11 +426,13 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   hover of 399 ms shows no label and one of 400 ms does, with the waiting count when something
   waits. Preview off: the sheet's saved size is never read, no grip exists and the native bubble
   is never created (a fake bubble records no call). (R-3, R-4, R-37, R-45)
-- AC-2 *(fake)*: The pill's panel keeps `can_become_key_window: false` and the non-activating
-  style; the native bubble's panel is non-activating, never key or main, not resizable, on every
-  space and over full-screen apps (a Swift test reads its flags); hover, click, right-click, drag,
-  a resize from the grip and the shortcut call nothing that activates the app or makes a panel key
-  (a fake panel and a fake bubble record the calls). (R-2, R-5, R-42, R-45)
+- AC-2 *(fake)*: The pill's panel keeps the non-activating style and may become key only while
+  the ask box has the cursor (R-24; false at rest, for the pill, a card and the bead); the native
+  bubble's panel is non-activating, never key or main, not resizable, on every space and over
+  full-screen apps (a Swift test reads its flags); hover, click, right-click, drag and a resize
+  from the grip call nothing that activates the app or makes a panel key, and the shortcut makes
+  the pill's panel key only for the ask box, never activating the app (a fake panel and a fake
+  bubble record the calls). (R-2, R-5, R-24, R-42, R-45)
 - AC-3 *(live)*: In TextEdit with text selected and the cursor mid-word: hover the bubble, drag it,
   open the sheet by click, resize it from its grip, switch tabs with ⌘1 to ⌘4, move with ↑ ↓,
   close with Esc, right-click and dismiss the menu. TextEdit stays frontmost, the selection is unchanged, typing goes on in
@@ -587,7 +595,7 @@ choice of a native Swift bubble; QS-11 and QS-12 came with it, and he answered b
 | QS-1 | A box to type to Hyper, at the bottom of the sheet | A: yes, on every tab, as in your picture; it takes the keyboard only when you click into it or use the shortcut. B: no box; hold Fn to ask, type only in Home | Decided by the owner, 2 December 2026: A |
 | QS-2 | How big the sheet is | A: medium, about a third of a laptop screen's width and half its height, with tabs (420 by 520 pt). B: small, one page with no tabs, as planned on 26 November. C: large, most of the screen, as in your picture | Decided by the owner, 2 December 2026: A, and resizable: "the idea of the scenario is that we can resize… You can change the size to whatever you prefer every time." Medium is the starting size; R-38 to R-42 |
 | QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds |
-| QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A |
+| QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A. Changed by the owner, 4 December 2026, "⌥Space instead (Recommended)" (relayed by the 0.2 coordinator), because ⌃⌥Space is macOS's "Select next source in Input menu" with two keyboard layouts, so both would fire: ⌥Space by default, HyperMe warns of a clash, changeable in Settings, with a None choice |
 | QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
 | QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
 | QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |

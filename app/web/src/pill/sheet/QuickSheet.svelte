@@ -3,7 +3,9 @@
   // Open in HyperMe, four tabs with their counts, and each tab's rows, drawn with Home's own
   // pieces (D-7) and dark in both appearances (R-15). Its data comes from the reads Home's pages
   // already make, with a limit, and nothing leaves the Mac (R-28). The panel never takes focus:
-  // its keys come from Rust's card-keys tap as `sheet-key` events (R-25). The ask box is slice 4.
+  // its keys come from Rust's card-keys tap as `sheet-key` events (R-25). The ask box (slice 4,
+  // R-23, R-24) is the one thing that takes the keyboard: when clicked, or at once when the
+  // shortcut opened the sheet (`ask`); Esc in it gives the keyboard back.
   import { onDestroy, onMount } from 'svelte';
   import { dayFormat } from '../../lib/format';
   import {
@@ -24,7 +26,7 @@
   import TaskRow from '../../lib/pieces/TaskRow.svelte';
   import WaitingRow from '../../lib/pieces/WaitingRow.svelte';
 
-  let { keys, onclose }: { keys: string | null; onclose: () => void } = $props();
+  let { keys, ask = false, onclose }: { keys: string | null; ask?: boolean; onclose: () => void } = $props();
 
   /** Today's lines read at most: more than any sheet shows. */
   const TODAY_LIMIT = 20;
@@ -66,6 +68,21 @@
   let offerAt = 0;
   let offerKeys = $state(false);
   let keyedWhileActing = false;
+
+  // The ask box (R-23, R-24). `boxed`: it has the cursor, so the panel is key and no sheet key
+  // acts. `fresh`: New was pressed on the Chat tab, so the next question starts a thread.
+  const ASK_PLACEHOLDER = 'Ask Hyper or give a command';
+  let askField = $state<HTMLInputElement | null>(null);
+  let draft = $state('');
+  let askStatus = $state('');
+  let boxed = $state(false);
+  let fresh = $state(false);
+  let sending = false;
+  // The question on its way and its answer so far, shown as the Chat tab's last turn until the
+  // thread is read again.
+  let pending = $state<{ question: string; answer: string | null; thread: number | null } | null>(null);
+  let pointerDown = false;
+  let escaping = false;
 
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
@@ -196,6 +213,8 @@
   }
 
   function key(k: string) {
+    // While the box has the cursor no sheet key acts (AC-10); Rust lets them go as well.
+    if (boxed) return;
     commands.sheetTouched();
     if (busy) keyedWhileActing = true;
     // While the offer is asked, an armed ↵ answers it and an early one is swallowed; any other
@@ -219,6 +238,86 @@
     }
   }
 
+  /** The thread a question continues: the one the Chat tab shows, unless New was pressed. */
+  function continuing(): number | null {
+    if (tab !== 'chat' || fresh || chat.state !== 'ready') return null;
+    return chat.value.thread?.id ?? null;
+  }
+
+  /** ↵ in the box (R-23): through the router as if said after the name. A question shows on the
+   * Chat tab and streams there; a command's card takes the sheet's place (Rust). */
+  async function send() {
+    const text = draft.trim();
+    if (!text || sending) return;
+    sending = true;
+    note = '';
+    const thread = continuing();
+    const from = tab;
+    try {
+      // Shown at once on the Chat tab, in case it is a question; a command replaces the sheet.
+      const asked = commands.sheetAsk(thread, text);
+      draft = '';
+      pending = { question: text, answer: null, thread };
+      if (tab !== 'chat') show('chat');
+      const outcome = await asked;
+      if (outcome.kind === 'thread') {
+        fresh = false;
+        await readChat();
+      }
+      pending = null;
+    } catch (e) {
+      // Nothing was asked: the words stay to try again, the tab it was asked from comes back,
+      // and the note says why.
+      pending = null;
+      draft = text;
+      if (from !== tab) show(from);
+      note = String(e);
+    }
+    sending = false;
+  }
+
+  /** The box was pressed: it takes the cursor, and Rust makes the panel key (R-24). */
+  function takeCursor() {
+    boxed = true;
+    commands.sheetAskFocus().catch((e) => (note = String(e)));
+  }
+
+  /** The box let go of the cursor (Esc, or a press elsewhere on the sheet): the keyboard goes
+   * back to the app in front once the press is over, so the press itself still lands here. */
+  function letGo() {
+    // Only Esc tells Rust the last key was the box's own (its keys then come back held).
+    const escape = escaping;
+    escaping = false;
+    if (!boxed) return;
+    boxed = false;
+    const release = () => commands.sheetAskRelease(escape).catch(() => {});
+    if (pointerDown) window.addEventListener('pointerup', release, { once: true });
+    else release();
+  }
+
+  function askKeys(e: KeyboardEvent) {
+    touched();
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      send();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      escaping = true;
+      askField?.blur();
+    }
+  }
+
+  // Opened by the shortcut, once Rust says the box has the cursor (the panel is key): the cursor
+  // goes in the box (R-6). Only once per sheet.
+  let asked = false;
+  $effect(() => {
+    if (ask && ready && !asked) {
+      asked = true;
+      boxed = true;
+      requestAnimationFrame(() => askField?.focus());
+    }
+  });
+
   // A move or press on the sheet keeps it open for two more quiet minutes (R-26); at most one
   // touch a second reaches Rust.
   let touchedAt = 0;
@@ -231,6 +330,28 @@
 
   onMount(() => {
     const off = on('sheet-key', key);
+    // A dictation while the box has the cursor: its words, and how it goes (R-23).
+    const offText = on('ask-text', (text) => (draft = draft.trim() ? `${draft.trimEnd()} ${text}` : text));
+    // The status is the box's placeholder; with words already in the box, the note line says it.
+    const offStatus = on('ask-status', (status) => {
+      if (status && draft.trim()) note = status;
+      else if (!status && note === askStatus) note = '';
+      askStatus = status;
+    });
+    // An answer streaming for the question asked from the box (R-23): only for its own thread
+    // when it continues one, so an answer asked from Home never lands here.
+    const offProgress = on('chat://progress', ([thread, text]) => {
+      // A new thread takes the id of its first progress, and only that thread streams here.
+      if (pending && (pending.thread === null || pending.thread === thread)) pending = { ...pending, thread, answer: text };
+    });
+    const down = () => (pointerDown = true);
+    const up = () => (pointerDown = false);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    // The panel stopped being key some other way (⌘Tab to another app): the box lets go too, so
+    // the next dictation is pasted where the user now is (review of PR 461).
+    const away = () => askField?.blur();
+    window.addEventListener('blur', away);
     commands
       .sheetOpen(TODAY_LIMIT)
       .then((opened) => {
@@ -243,10 +364,16 @@
         // only while measuring.
         requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn('sheet')));
         if (tab === 'chat' || tab === 'dictations') read(tab);
+
       })
       // Refused (the 0.2 preview is off) or unreadable: nothing to show.
       .catch(() => onclose());
-    return () => off.then((u) => u());
+    return () => {
+      for (const o of [off, offText, offStatus, offProgress]) o.then((u) => u());
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('blur', away);
+    };
   });
 
   // However it closes, Rust keeps the tab it closed on (R-14).
@@ -299,7 +426,7 @@
         {#if chat.state === 'failed'}
           <p class="unread">Could not load <button onclick={readChat}>Retry</button></p>
         {:else if chat.state === 'ready'}
-          {#if chat.value.thread}
+          {#if chat.value.thread && !fresh}
             {#each chat.value.turns as t (t.id)}
               <Turn
                 question={t.question}
@@ -309,8 +436,21 @@
                 onlink={(href) => commands.chatOpenLink(href).catch((e) => (note = String(e)))}
               />
             {/each}
-            <button class="older" onclick={() => popOut('chat', null)}>Older chats in HyperMe</button>
-          {:else}
+          {/if}
+          {#if pending}
+            <Turn
+              question={pending.question}
+              answer={pending.answer}
+              pending
+              onlink={(href) => commands.chatOpenLink(href).catch((e) => (note = String(e)))}
+            />
+          {/if}
+          {#if chat.value.thread}
+            <div class="chat-links">
+              <button class="older" onclick={() => popOut('chat', null)}>Older chats in HyperMe</button>
+              {#if !fresh && !pending}<button class="new" onclick={() => (fresh = true)}>New</button>{/if}
+            </div>
+          {:else if !pending}
             <p class="empty">{emptyLine('chat')}</p>
           {/if}
         {/if}
@@ -330,6 +470,23 @@
           {/each}
         </div>
       {/if}
+    </div>
+    <!-- The ask box, on every tab (QS-1, R-23). It takes the keyboard only when pressed, or when
+         the shortcut opened the sheet (R-24). -->
+    <div class="ask-row">
+      <input
+        bind:this={askField}
+        bind:value={draft}
+        class="ask-box"
+        type="text"
+        placeholder={askStatus || ASK_PLACEHOLDER}
+        aria-label="Ask Hyper"
+        autocomplete="off"
+        spellcheck="false"
+        onpointerdown={takeCursor}
+        onblur={letGo}
+        onkeydown={askKeys}
+      />
     </div>
     <footer>
       {#if offer}
@@ -387,5 +544,11 @@
   .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hint { flex: none; color: var(--color-label-tertiary); }
   .ask { color: var(--color-label); }
+  .chat-links { display: flex; align-items: baseline; justify-content: space-between; }
+  .new { flex: none; margin: var(--space-3) var(--space-2) 0; border: 0; background: none; padding: 0; color: var(--color-accent-text); font-size: var(--text-callout); }
+  .ask-row { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-separator); }
+  input.ask-box { width: 100%; box-sizing: border-box; height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-fill); color: var(--color-label); font: inherit; }
+  input.ask-box:focus { outline: none; border-color: var(--color-accent); }
+  input.ask-box::placeholder { color: var(--color-label-tertiary); }
   .yes { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-accent-soft); color: var(--color-accent-text); }
 </style>
