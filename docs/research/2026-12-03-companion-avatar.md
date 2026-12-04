@@ -80,11 +80,18 @@ After testing the real Hyper on his Mac (`docs/results/2026-12-04-hyper-gate.md`
   session): rounded bars beside the violet dot that jump with each syllable, and the dot pulses with
   the voice. They replace the three waves.
 
+**Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
+name dropped from round two (it clashes with another company's product), still in one commit message
+on the branch, does not reach `master`.
+
 ## Asked by the owner, 4 December 2026 (round five)
 
 Said directly to the style coordinator (dictated), after he chose to see states and size on one
 page. These are asks, not yet decisions; the options are in
 [hyper-round-5.html](../ux/hyper-round-5.html), and spec 391 is amended only after he answers.
+*He answered the same day: see
+["Decided by the owner, 4 December 2026 (round five)"](#decided-by-the-owner-4-december-2026-round-five).
+This section stays as the record of what was asked.*
 
 - "I like the current Hyper version that we have, but I don't know if we could do some like a 3D
   version of it, to be a bit more, you know. Because the two dimensions are a bit meh. If we could
@@ -100,7 +107,8 @@ page. These are asks, not yet decisions; the options are in
 
 The last ask changes what he said earlier the same day: he had chosen "B. Bars" for dictating and
 said of the bars and the small movements "Good as they are" (D-11). It is recorded here as a new
-ask, not yet a decision; D-11 stands until he picks one of round five's options.
+ask, not yet a decision; D-11 stands until he picks one of round five's options. *He then kept
+today's bars and withdrew this ask himself, so D-11 stands (see the decisions below).*
 
 Where the panel sits ("the top left of the head of Hyper") is behaviour, which the 0.2 coordinator
 owns (spec 391, R-10: today the sheet is centred on the bubble). Round five shows Hyper's reaction
@@ -249,10 +257,6 @@ What that decides:
 **What follows.** The looks (more volume, presenting the panel, the dot circling while working) are
 being built in `Hyper.swift` in their own pull request, not yet wired into the bubble. Spec 391 is
 amended separately, agreed with the 0.2 coordinator.
-
-**Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
-name dropped from round two (it clashes with another company's product), still in one commit message
-on the branch, does not reach `master`.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
