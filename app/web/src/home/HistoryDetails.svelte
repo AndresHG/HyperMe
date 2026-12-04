@@ -242,7 +242,8 @@
 </div>
 
 <style>
-  .details { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5); }
+  /* The sheet keeps this off its edges (Sheet, size medium). */
+  .details { display: flex; flex-direction: column; gap: var(--space-4); }
   .head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   h2 { font: var(--weight-semibold) var(--text-title2) var(--font-system); margin: 0; color: var(--color-label); text-transform: none; letter-spacing: normal; }
   .meta { color: var(--color-label-secondary); font-size: var(--text-callout); text-align: right; }

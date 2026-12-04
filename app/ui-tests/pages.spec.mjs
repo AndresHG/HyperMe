@@ -61,6 +61,29 @@ async function open(page, url, size = { width: 900, height: 600 }) {
   await page.waitForLoadState('networkidle');
 }
 
+// Text and controls in an open sheet that sit closer to its edges than the sheet's own inset
+// (--space-5, Sheet's `medium` and `alert`), or outside it. The command details sheet once drew
+// everything flush against its edges because nothing gave it that inset (5 December 2026).
+async function edgeProblems(page) {
+  return page.locator('[role="dialog"]').evaluate((sheet) => {
+    const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-5'));
+    const box = sheet.getBoundingClientRect();
+    const problems = [];
+    const range = document.createRange();
+    for (const el of sheet.querySelectorAll('*')) {
+      const control = el.matches('button, input, textarea, select, pre');
+      const text = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+      const rects = control ? [el.getBoundingClientRect()] : text.flatMap((n) => (range.selectNodeContents(n), [...range.getClientRects()]));
+      for (const r of rects) {
+        if (r.width === 0 || r.height === 0) continue;
+        const gap = Math.min(r.left - box.left, box.right - r.right, r.top - box.top + sheet.scrollTop, box.bottom - r.bottom + (sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop));
+        if (gap < inset - 0.5) problems.push(`${Math.round(gap)}px from the sheet's edge: "${(el.textContent || el.tagName).trim().slice(0, 30)}"`);
+      }
+    }
+    return problems;
+  });
+}
+
 const home = [
   ['home', 'home.html#home'],
   ['history', 'home.html#history'],
@@ -618,6 +641,7 @@ test('history-details', async ({ page }) => {
   await expect(sheet.locator('.stages')).toBeVisible();
   await expect(page).toHaveScreenshot('history-details.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
 });
@@ -876,6 +900,16 @@ test('home-commands', async ({ page }) => {
   await expect(sheet.locator('.bar')).toHaveCount(2);
   await expect(sheet.locator('.bar').first()).toContainText('Keywords');
   await expect(sheet.locator('#command-retry-of')).toBeVisible();
+  // The sheet keeps its content off its edges, at Home's default size and at its smallest
+  // (home.rs, DEFAULT_SIZE and MIN_SIZE), in light and dark (owner's report, 5 December 2026).
+  await expect(page).toHaveScreenshot('home-commands-details.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  await page.setViewportSize({ width: 720, height: 480 });
+  await expect(page).toHaveScreenshot('home-commands-details-small.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  await page.setViewportSize({ width: 900, height: 600 });
   // The command's own trace, by its row (review of PR 365), not the history id's.
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_trace').map((c) => c.args.id))).toEqual([4]);
 });
