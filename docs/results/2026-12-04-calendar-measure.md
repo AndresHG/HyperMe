@@ -14,13 +14,13 @@ one, Mondays one all-day event, and every day two tasks.
 
 | Budget | Measured | Verdict |
 | --- | --- | --- |
-| AC-11: range read of 1,000 events and 10,000 tasks under 20 ms, release | Medians of 16 to 85 ms over eight runs, best single read 15.5 ms | **Passes only when the machine is quiet.** Fails under load |
+| AC-11: range read of 1,000 events and 10,000 tasks under 20 ms, release | Medians of 16 to 85 ms over eight runs | **Not shown to pass:** 2 of 8 medians under 20 ms; both runs at load about 11 are 24 ms; best single read 15.5 ms. See #474 |
 | AC-12: ⌘7 to rows under 100 ms | 62, 84 and 68 ms to the first rows | Passes |
-| AC-12: Home open on Calendar after moving through 20 weeks under 130 MB | 182.3, 181.3 and 187.3 MB | **Fails** (Home's page process alone 110 to 116 MB) |
+| AC-12: Home open on Calendar after moving through 20 weeks under 130 MB | 182.3, 181.3 and 187.3 MB | **Fails**, #478 (Home's page process alone 110 to 116 MB) |
 | AC-12: 30 s after Home closes under 100 MB | 64.3 to 70.4 MB | Passes |
 | AC-12: Home's WebContent process gone after close | Gone after every close | Passes |
-| AC-12: five open and close cycles grow it by no more than 5 MB | 65.3 MB after cycle 1, 68.3 MB after cycle 5 (+3.0 MB); 70.4, 68.4 and 68.3 MB after the three Calendar cycles | Passes |
-| Idle CPU after close near 0% | 0.03 to 0.13% over 30 s | Passes |
+| AC-12: five open and close cycles grow it by no more than 5 MB | 65.3 MB after cycle 1, 68.3 MB after cycle 5: +3.0 MB, last minus first. The five closes spread over 6.1 MB (64.3 to 70.4). Cycles 1 and 2 did not exercise Calendar; after the three that did: 70.4, 68.4, 68.3 MB | Passes on last minus first |
+| Idle CPU after close near 0% | 0.07 to 0.13% over 30 s after the three Calendar cycles | Passes |
 
 ## AC-11: the range read
 
@@ -49,8 +49,9 @@ step:
 | Layout (`calendar::layout`) | 1.43 ms | 1.5 to 1.7 ms |
 | Whole read | 15.5 ms | 17.0 to 22.8 ms |
 
-The tasks query takes 13 to 20 ms of the 20 ms budget. Issue #474 is open for it. The load never
-fell under about 5 while a run was going, so there is no fully quiet run.
+Not shown to pass: 2 of the 8 medians are under 20 ms, and both runs at the lowest load (about
+11) are 24 ms. The tasks query takes 13 to 20 ms of the 20 ms budget; issue #474 is open for it.
+The load never fell under about 5 while a run was going, so there is no fully quiet run.
 
 ## AC-12: footprint and ⌘7
 
@@ -60,6 +61,7 @@ weeks outside the cache. The patch also added a driver that ran each step at set
 a timestamp at each one. The 0.2 and 0.3 switches were on in the test copy's config only (`HyperMe
 Dev`), and the config was put back afterwards. The copy was started with
 `HYPERME_NO_WALKTHROUGH=1` and stopped by its own pid. The installed HyperMe was not touched.
+The patch was not kept, so this footprint run cannot be repeated exactly.
 
 - 45 s after launch: footprint before.
 - Five cycles: open Home on the Home page; after 6 s, send ⌘7 to the page; once the week has
@@ -84,8 +86,9 @@ Their closes are kept.
 | Cycle 5, open on Calendar after 20 weeks | 29 MB | 20 MB | 6.3 MB | 16 MB | 116 MB | **187.3 MB** |
 | 30 s after close, cycles 1 to 5 | 28 to 30 MB | 18 MB | 6.3 MB | 16 MB | gone | **65.3, 64.3, 70.4, 68.4, 68.3 MB** |
 
-For comparison, Home on its Home page was 108 to 113 MB in all, with Home's page process at 38 to
-42 MB (`2026-11-26-home-window-memory.md`, `2026-11-27-settings-sheet-memory.md`). This run did not
+For comparison, Home on its Home page was 107 to 111 MB in all with its page process at 38 to
+39 MB (`2026-11-27-settings-sheet-memory.md`), and 113.4 MB with its page process at 42 MB
+(`2026-11-26-home-window-memory.md`). This run did not
 measure Calendar right after ⌘7, before moving, so it does not show how much of the 110 to 116 MB
 comes from the 20 weeks.
 
