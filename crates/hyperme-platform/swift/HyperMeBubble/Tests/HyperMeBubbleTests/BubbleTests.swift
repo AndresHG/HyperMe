@@ -381,6 +381,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.state.level, 1)
         controller.apply(.level(-1))
         XCTAssertEqual(controller.state.level, 0)
+        // Review of PR 462: NaN and infinities are dropped, not drawn.
+        controller.apply(.level(0.3))
+        controller.apply(.level(.nan))
+        XCTAssertEqual(controller.state.level, 0.3)
+        controller.apply(.level(.infinity))
+        XCTAssertEqual(controller.state.level, 0.3)
         XCTAssertEqual(BubbleView.fill(.done), BubbleView.fill(.idle))
         XCTAssertEqual(BubbleView.fill(.error), BubbleView.fill(.idle))
     }

@@ -253,8 +253,9 @@ public final class BubbleController {
             state.sheetOpen = open
             watchOutside(open)
         case .level(let level):
-            // Only while listening: a level queued before Listening or after it is dropped.
-            guard state.activity == .listening else { return }
+            // Only while listening: a level queued before Listening or after it is dropped, and
+            // one that is not a number (NaN passes min and max) is never drawn.
+            guard state.activity == .listening, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
