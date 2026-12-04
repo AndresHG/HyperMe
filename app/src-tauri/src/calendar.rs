@@ -260,8 +260,6 @@ pub struct RangeView {
     /// "Thursday 3 December 2026", or "1 – 7 December 2026".
     pub title: String,
     pub days: Vec<DayView>,
-    /// The minute the grid opens at (R-3).
-    pub opening: u16,
     /// The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15).
     pub outside: bool,
     /// Its fetch has answered and is held (or nothing needs fetching).
@@ -589,7 +587,6 @@ pub async fn read_range<S: Source>(
         from: from.to_string(),
         to: to.to_string(),
         title: title(from, to),
-        opening: calendar::opening_minute(&days),
         days: day_views(&days, today, &labels, zone),
         outside,
         fetched,

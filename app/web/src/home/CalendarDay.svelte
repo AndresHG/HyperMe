@@ -8,22 +8,28 @@
 
   let {
     day,
-    opening,
+    start,
+    hours = $bindable(10),
     nowMinute,
     selected,
     loading,
     pick,
     open,
     act,
+    shift,
+    reveal,
   }: {
     day: DayView;
-    opening: number;
+    start: number;
+    hours?: number;
     nowMinute: number;
     selected: string | null;
     loading: boolean;
     pick: (item: GridItem, day: string) => void;
     open: (item: GridItem, day: string) => void;
     act: (id: number, action: TaskAction, value?: string) => void;
+    shift: (n: number) => void;
+    reveal: (item: GridItem) => void;
   } = $props();
 
   // Up to six rows, then "+N more" opens the strip in place (design.md, "Day view").
@@ -60,7 +66,7 @@
       {#if hidden}<button class="more" onclick={() => (expanded = true)}>+{hidden} more</button>{/if}
     </div>
   {/if}
-  <CalendarGrid days={[day]} {opening} {nowMinute} {selected} {loading} wide {pick} {open} done={(id) => act(id, 'done')} />
+  <CalendarGrid days={[day]} {start} bind:hours {nowMinute} {selected} {loading} wide {pick} {open} {shift} {reveal} done={(id) => act(id, 'done')} />
 </div>
 
 <style>

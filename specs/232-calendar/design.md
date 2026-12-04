@@ -83,7 +83,7 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   `--color-accent` circle with `--color-on-accent` text, as Google marks it.
 - Strip: per day, all-day events as small bars, then the day's tasks without a due time as compact
   `TaskRow`s (circle and title). The strip grows to its tallest day, up to four rows, then "+3 more" opens Day view.
-- Grid: a 48 pt hour row from 00:00 to 24:00, hour labels at the left in `--text-caption`,
+- Grid: the hour window of R-3a, 10 rows that share the grid's height (at least 24 pt each), hour labels at the left in `--text-caption`,
   `--color-separator` lines. Events are blocks with `--radius-small`, `--color-accent-soft` fill and
   a 3 pt left bar in the accent (a second account gets `--color-blue` soft with its label as a word;
     colour is never the only signal). Title in `--text-callout` semibold, time below when the block is
@@ -91,8 +91,12 @@ portable; AC-2, AC-3 and AC-4 (positions) test it without a window.
   its time: the task circle and title, no fill, `--color-separator` outline, 24 pt high.
 - Now line: 2 pt `--color-red` across today's column, a 8 pt dot at its left end (Google uses red;
   red is the system's, `--color-red`). Only in today's column.
-- Scrolling: only the grid scrolls (DESIGN.md: the page never scrolls); it opens at 07:00 or the
-  earliest event.
+- The hour window (R-3a to R-3e, D-10): nothing scrolls. A thin row above the hours holds **↑**
+  (Earlier) in the hours' column and, in each day's column, "2 earlier" in `--text-caption`
+  `--color-label-secondary` when items lie before the window; a row below holds **↓** (Later) and
+  "1 later". The rows keep their height when empty, so the grid does not jump. A scroll over the
+  grid of one hour's height shifts the window one hour. The window is computed on the page from
+  the clock (it moves at the minute tick); Rust sends the day's items as before.
 
 ## Day view
 

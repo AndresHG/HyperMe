@@ -151,3 +151,75 @@ driver as above.
   this load. In some cycles the page's graphics were still 40 to 62 MB and the GPU process 45 to
   54 MB; in others both had dropped back (page graphics 20 to 27 MB, GPU process 15 to 19 MB). So
   10 s does not always find WebKit settled.
+
+## Fix 2 of #478: the hour window
+
+The grid shows 10 hours instead of all 24 and does not scroll (spec 232 R-3a to R-3e, D-10,
+owner, 4 December 2026). Same test copy, data and driver as fix 1 (five cycles, a 20-week walk,
+the reading 10 s after the last move), at load 2.8 to 3.6.
+
+| Reading | Fix 1 (earlier runs) | Fix 2 |
+| --- | --- | --- |
+| Calendar right after ⌘7, Week, settled: all | 124 to 133 MB | 119.4 MB |
+| Its page process (malloc, graphics) | 57 to 60 MB (21 to 22, 25 to 29) | 38 MB (20, 9.0) |
+| 10 s after a 20-week walk, five cycles: min, median, max | 134.5, 169.5, 230.5 MB (alternating runs, load 4 to 6) | 166.4, 193.4, 194.5 MB |
+| Its page process's graphics: min, median, max | 20, 20, 48 MB | 17, 25, 26 MB |
+| Its GPU process: min, median, max | 19, 45, 54 MB | 42, 44, 46 MB |
+| 30 s after close, cycles 1 to 5 | (alternating runs above) | 70.5, 70.5, 70.5, 70.4, 70.5 MB (+0.0 MB) |
+
+### How it drains after a walk
+
+Three cycles each, readings 10, 20, 30 and 60 s after the last move of a 20-week walk (load 7 at
+the start, 21 at the end). Totals are all processes. That run's copy of fix 2 also idled higher (72.5 MB before Home
+opened, with its GPU process at 19 MB and the pill's page at 20 MB, against about 55 MB, 8 to 11
+MB and 15 MB in the other runs).
+
+| Copy, cycle | 10 s | 20 s | 30 s | 60 s | Page malloc at 60 s | Page graphics at 60 s | GPU at 10 s → 20 s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fix 2, 1 | 170.4 | 138.4 | 135.4 | 135.4 MB | 33 MB | 8.6 MB | 28 → 18 MB |
+| Fix 2, 2 | 173.5 | 157.5 | 157.5 | 157.5 MB | 57 MB | 9.0 MB | 34 → 18 MB |
+| Fix 2, 3 | 131.5 | 131.5 | 131.5 | 131.5 MB | 31 MB | 8.6 MB | 18 → 18 MB |
+| Fix 1, 1 | 143.3 | 138.3 | 137.3 | 124.3 MB | 31 MB | 20 MB | 18 → 18 MB |
+| Fix 1, 2 | 204.4 | 138.4 | 137.4 | 137.4 MB | 34 MB | 20 MB | 41 → 17 MB |
+| Fix 1, 3 | 163.4 | 163.4 | 163.4 | 163.4 MB | 59 MB | 20 MB | 18 → 18 MB |
+
+- Graphics drain within 20 s in every cycle: the GPU process is back to 17 to 18 MB and the page's
+  graphics to their resting size. The hour window keeps the page's graphics at 8.6 to 9.0 MB
+  against 20 MB.
+- WebKit malloc does not always drain. In some cycles it stays flat from 20 s to 60 s (57 and 59
+  MB), and only closing Home frees it. Earlier, Chromium's forced collection found no memory kept
+  by the page, so this is memory WebKit has not collected while the page is idle. No later settle
+  time makes the reading after a walk reliable.
+- Fix 2 meets 130 MB when Calendar opens (119.4 MB). After a 20-week walk it does not: 131.5 to
+  157.5 MB from 20 s on, and 166 to 195 MB at 10 s.
+
+### Against AC-12 as amended (D-11, owner, 4 December 2026)
+
+Five cycles of fix 2, with the fixes from the review of PR 498 in the copy: open Home, ⌘7, Week,
+the opening reading 10 s after ⌘7, a 20-week walk, the walk reading 30 s after the last move,
+close, a reading 30 s later. The load was 13 to 15 for most of the run and 7.5 at its end.
+
+| Cycle | Opening (10 s after ⌘7) | Walk (30 s after the last move) | Walk: page malloc, page graphics, GPU process | 30 s after close |
+| --- | --- | --- | --- | --- |
+| 1 | 108.4 MB | **203.5 MB** | 57, 25, 49 MB | 77.5 MB |
+| 2 | 118.5 MB | 134.5 MB | 34, 9.0, 18 MB | 77.6 MB |
+| 3 | 117.4 MB | 154.4 MB | 54, 8.6, 18 MB | 79.4 MB |
+| 4 | 119.5 MB | 125.5 MB | 26, 8.6, 18 MB | 78.5 MB |
+| 5 | 119.5 MB | 133.5 MB | 31, 8.6, 18 MB | 79.5 MB |
+
+| AC-12 | Measured | Verdict |
+| --- | --- | --- |
+| On opening, under 130 MB, 10 s after ⌘7 | 108.4 to 119.5 MB, all five | Passes |
+| After a 20-week walk, under 160 MB, 30 s after the last move | min 125.5, median 134.5, max 203.5 MB | **Fails in 1 of 5 cycles** |
+| 30 s after close: under 100 MB, Home's page process gone | 77.5 to 79.5 MB, gone every time | Passes |
+| Five cycles grow it by no more than 5 MB | +2.0 MB | Passes |
+
+- In cycle 1 the graphics had not drained 30 s after the walk: the page's graphics were still
+  25 MB and the GPU process 49 MB, where the other cycles were back to 8.6 to 9.0 MB and 18 MB.
+  In the drain run above, they drained by 20 s in all six cycles, at load 7 to 21. So 30 s is
+  usually, not always, enough for WebKit to free them.
+- Without that cycle, the walk readings are 125.5 to 154.4 MB, under 160 MB with 5.6 MB to
+  spare. The page's WebKit malloc still decides most of the spread (26 to 57 MB). #499 looks for
+  less work per step.
+- The pill's page went from 16 to 21 MB during cycle 1's walk and stayed there. That is outside
+  Calendar.
