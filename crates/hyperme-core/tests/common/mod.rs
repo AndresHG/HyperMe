@@ -531,6 +531,8 @@ pub struct FakeFocus {
     pub secure_now: Arc<AtomicBool>,
     /// The frontmost app; changeable while the engine runs.
     pub app: Arc<Mutex<String>>,
+    /// How long reading the frontmost app holds the caller's thread, as a busy Mac may.
+    pub app_blocks: Duration,
 }
 
 impl FakeFocus {
@@ -539,12 +541,16 @@ impl FakeFocus {
             secure: false,
             secure_now: Arc::default(),
             app: Arc::new(Mutex::new("TextEdit".to_owned())),
+            app_blocks: Duration::ZERO,
         }
     }
 }
 
 impl FocusInfo for FakeFocus {
     fn frontmost_app(&self) -> Option<String> {
+        if !self.app_blocks.is_zero() {
+            std::thread::sleep(self.app_blocks);
+        }
         Some(self.app.lock().unwrap().clone())
     }
 

@@ -44,7 +44,7 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "ps"] }
 # CFNotificationCenter: the input-source change on the distributed center, delivered at once
 # while HyperMe is in the background (ax.rs, #480); a feature of the same crate.
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFRunLoop", "CFString"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFPreferences", "CFRunLoop", "CFString"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
 
 # Builds and links the native bubble's Swift package on macOS (build.rs; spec 391, D-8): runs

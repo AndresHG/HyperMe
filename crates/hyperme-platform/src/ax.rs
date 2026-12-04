@@ -136,11 +136,17 @@ extern "C-unwind" fn input_source_changed(
     _object: *const c_void,
     _info: *const CFDictionary,
 ) {
-    match MainThreadMarker::new() {
-        Some(main) => INPUT_SOURCE.set(read_ascii(main)),
-        // Never expected; then cards take no keys rather than risk an input method's ↵.
-        None => INPUT_SOURCE.set(false),
-    }
+    update(
+        &INPUT_SOURCE,
+        MainThreadMarker::new().map(|main| move || read_ascii(main)),
+    );
+}
+
+/// What the change callback does: remembers what `read` says, or, with no reader (never
+/// expected: the callback is not on the main thread), not-ASCII, so cards take no keys rather
+/// than risk an input method's ↵.
+fn update(source: &InputSource, read: Option<impl FnOnce() -> bool>) {
+    source.set(read.is_some_and(|read| read()));
 }
 
 /// Reads the input source now and again on every change, on the main thread. Call it on the
@@ -324,6 +330,34 @@ mod tests {
                 .join()
                 .is_ok_and(|ok| !ok)
         );
+    }
+
+    /// Code review of #482: a change sets the remembered answer from the reader, so a broken
+    /// update path fails here; without a reader (off the main thread) it fails safe.
+    #[test]
+    fn a_change_updates_the_remembered_answer() {
+        let source = InputSource::new();
+        update(&source, Some(|| true));
+        assert!(source.ascii());
+        update(&source, Some(|| false));
+        assert!(!source.ascii());
+        source.set(true);
+        update(&source, None::<fn() -> bool>);
+        assert!(!source.ascii());
+    }
+
+    /// The callback itself, called off the main thread, asks TIS nothing and fails safe. (The
+    /// shared answer is never set to ASCII here: another test reads it at the same time.)
+    #[test]
+    fn the_change_callback_off_the_main_thread_fails_safe() {
+        input_source_changed(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+        assert!(!INPUT_SOURCE.ascii());
     }
 
     /// Review of #482: the change must arrive while HyperMe is in the background, its usual

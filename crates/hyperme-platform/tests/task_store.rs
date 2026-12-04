@@ -105,8 +105,8 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
-    // on mirrors (#389).
-    assert_eq!(version, 11);
+    // on mirrors (#389), 12 the Calendar's index on day and due date (#474).
+    assert_eq!(version, 12);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -811,4 +811,69 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     };
     assert!(mark(github));
     assert!(!mark(calendar));
+}
+
+/// #474: migration 12 only adds the Calendar's index on day and due date. A file at version 11
+/// with tasks gains the index on open, and every row stays as it was.
+#[tokio::test]
+async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
+    let path = temp_db("calendar_index_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut planned = new("Planned");
+    planned.day = Some(day(THU));
+    store.add(planned).await.unwrap();
+    store.add(issue("301", "Mirrored")).await.unwrap();
+    let done = store.add(new("Done")).await.unwrap();
+    store.finish(done, Finish::Done, 1).await.unwrap();
+    drop(store);
+
+    let rows = |db: &rusqlite::Connection| -> Vec<Vec<rusqlite::types::Value>> {
+        let mut query = db.prepare("SELECT * FROM task ORDER BY id").unwrap();
+        let columns = query.column_count();
+        query
+            .query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let has_index = |db: &rusqlite::Connection| -> bool {
+        db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'task_day_due'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP INDEX task_day_due; PRAGMA user_version = 11;")
+        .unwrap();
+    assert!(!has_index(&db));
+    let before = rows(&db);
+    assert_eq!(before.len(), 3);
+    drop(db);
+
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert!(has_index(&db));
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        12
+    );
+    assert_eq!(rows(&db), before);
+}
+
+/// #474: a task column that cannot be read as text (here a blob) says which column, as
+/// `Row::get` does.
+#[tokio::test]
+async fn a_bad_task_column_is_named_by_its_index() {
+    let path = temp_db("bad_column");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let id = store.add(new("Planned")).await.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE task SET day = x'01' WHERE id = ?1", [id])
+        .unwrap();
+    let err = store.task(id).await.unwrap_err().to_string();
+    assert!(err.contains("index: 4"), "{err}");
 }
