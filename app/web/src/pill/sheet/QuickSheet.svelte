@@ -82,6 +82,7 @@
   // thread is read again.
   let pending = $state<{ question: string; answer: string | null; thread: number | null } | null>(null);
   let pointerDown = false;
+  let escaping = false;
 
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
@@ -286,7 +287,10 @@
   function letGo() {
     if (!boxed) return;
     boxed = false;
-    const release = () => commands.sheetAskRelease().catch(() => {});
+    // Only Esc tells Rust the last key was the box's own (its keys then come back held).
+    const escape = escaping;
+    escaping = false;
+    const release = () => commands.sheetAskRelease(escape).catch(() => {});
     if (pointerDown) window.addEventListener('pointerup', release, { once: true });
     else release();
   }
@@ -298,6 +302,7 @@
       send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      escaping = true;
       askField?.blur();
     }
   }
@@ -318,13 +323,15 @@
     const offText = on('ask-text', (text) => (draft = draft.trim() ? `${draft.trimEnd()} ${text}` : text));
     // The status is the box's placeholder; with words already in the box, the note line says it.
     const offStatus = on('ask-status', (status) => {
-      askStatus = status;
       if (status && draft.trim()) note = status;
+      else if (!status && note === askStatus) note = '';
+      askStatus = status;
     });
     // An answer streaming for the question asked from the box (R-23): only for its own thread
     // when it continues one, so an answer asked from Home never lands here.
     const offProgress = on('chat://progress', ([thread, text]) => {
-      if (pending && (pending.thread === null || pending.thread === thread)) pending = { ...pending, answer: text };
+      // A new thread takes the id of its first progress, and only that thread streams here.
+      if (pending && (pending.thread === null || pending.thread === thread)) pending = { ...pending, thread, answer: text };
     });
     const down = () => (pointerDown = true);
     const up = () => (pointerDown = false);

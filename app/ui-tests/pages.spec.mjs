@@ -1525,7 +1525,7 @@ test('sheet-ask', async ({ page }) => {
   // Esc in the box gives the keyboard back, and the sheet stays (R-24).
   await box.press('Escape');
   await expect(box).not.toBeFocused();
-  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(1);
+  expect(await invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
   await expect(page.locator('#sheet')).toBeVisible();
   expect(await invokes(page, 'sheet_close')).toHaveLength(0);
   await expect(page).toHaveScreenshot('sheet-ask.png');
@@ -1560,8 +1560,10 @@ test('sheet-ask-streams-and-fails', async ({ page }) => {
   await expect(page.locator('#sheet footer .note')).toContainText('Commands need the speech and cleanup keys');
   await expect(box).toHaveValue('fail');
   await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Today/);
-  // The box has the cursor, so ⌘3 is not taken: the tab is clicked.
+  // The box has the cursor, so ⌘3 is not taken: the tab is clicked, and the box lets go once
+  // the press is over, keeping the typing guard (review of PR 461).
   await page.locator('#sheet [role="tab"]', { hasText: 'Chat' }).click();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: false }]);
   await box.fill('where is the offsite?');
   await box.press('Enter');
   // Continuing thread 2: another thread's answer (asked from Home) does not land here.
@@ -1587,7 +1589,12 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
   await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
+  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
   await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(page.locator('#sheet footer .note')).toHaveText('');
   await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 

@@ -92,12 +92,12 @@ pub fn sheet_ask_focus(app: AppHandle) -> Result<(), String> {
     crate::runtime::ask_take_cursor(&app)
 }
 
-/// Esc in the box, or the box let go (R-24): the keyboard goes back to the app that had it, and
-/// the sheet takes its keys again.
+/// Esc in the box (`escape`), or the box let go (R-24): the keyboard goes back to the app that
+/// had it, and the sheet takes its keys again.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn sheet_ask_release(app: AppHandle) {
-    crate::runtime::ask_release(&app);
+pub fn sheet_ask_release(app: AppHandle, escape: bool) {
+    crate::runtime::ask_release(&app, escape);
 }
 
 /// Text typed in the box and sent with ↵ (R-23): through the command router as if said after

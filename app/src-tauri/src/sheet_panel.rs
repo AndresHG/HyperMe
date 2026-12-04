@@ -101,8 +101,8 @@ pub fn words_go(latched: bool, box_has_cursor: bool, sheet_shown: bool) -> Words
     }
 }
 
-/// How a dictation into the box goes, in the box's words (R-23): `None` leaves what it says,
-/// so the `Idle` after a failure never wipes the failure (review of PR 461).
+/// How a dictation into the box goes, in the box's words (R-23): `None` (only for `Idle`) leaves
+/// what it says, so the `Idle` after a failure never wipes the failure (review of PR 461).
 pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
     use hyperme_core::dictation::Status;
     Some(match status {
@@ -112,8 +112,11 @@ pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
         }
         Status::NothingHeard => "Nothing heard".to_owned(),
         Status::Failed { message, .. } => message.clone(),
-        Status::Done { .. } | Status::Copied { .. } | Status::Cancelled => String::new(),
-        _ => return None,
+        Status::Editing => "Writing…".to_owned(),
+        Status::Idle => return None,
+        // Every other end (done, copied, cancelled, an edit or question that ended) clears it,
+        // so the box never keeps saying "Writing…" (review of PR 461).
+        _ => String::new(),
     })
 }
 

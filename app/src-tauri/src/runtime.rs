@@ -975,6 +975,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             keeps
         };
         if keeps_sheet {
+            touch_sheet(&app);
             if let Some(line) = crate::sheet_panel::ask_status(&status) {
                 let _ = events::AskStatus(line).emit_to(&app, PILL);
             }
@@ -1840,7 +1841,7 @@ pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
 
 /// Esc in the box, or the box let go (R-24): the keyboard goes back to the app that had it, and
 /// the sheet still open takes its keys again (R-25).
-pub fn ask_release(app: &AppHandle) {
+pub fn ask_release(app: &AppHandle, escape: bool) {
     let generation = {
         let mut shared = lock(app);
         if !shared.ask_cursor {
@@ -1849,9 +1850,12 @@ pub fn ask_release(app: &AppHandle) {
         set_ask_cursor(&mut shared, false);
         shared.generation
     };
-    // The Esc (or last key) went into HyperMe's own box, not the app in front: the sheet's
-    // keys come back held, not released (review of PR 461, AC-10).
-    hyperme_platform::card_keys::forget_typing();
+    // Esc went into HyperMe's own box, not the app in front: the sheet's keys come back held,
+    // not released (review of PR 461, AC-10). Any other release (a click elsewhere, ⌘Tab away)
+    // keeps the typing guard, so the sheet never takes a key meant for another app.
+    if escape {
+        hyperme_platform::card_keys::forget_typing();
+    }
     give_keyboard_back(app);
     hold_sheet_keys(app, generation);
 }
@@ -2221,10 +2225,9 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
                 }
                 shared.sheet_touched.elapsed()
             };
-            // Typing in the box, a dictation into it or its answer streaming keep the sheet
-            // open (review of PR 461): the box having the cursor counts as a touch.
-            let in_box = lock(&app).ask_cursor;
-            match idle(quiet, in_box || pointer_over_pill(&app)) {
+            // Keys typed in the box and a dictation into it count as touches (review of PR 461);
+            // a box left idle still closes after two quiet minutes (R-26).
+            match idle(quiet, pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {
                     touch_sheet(&app);

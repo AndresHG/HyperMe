@@ -496,10 +496,10 @@ export const commands = {
 	 */
 	sheetAskFocus: (options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_ask_focus", undefined, options),
 	/**
-	 *  Esc in the box, or the box let go (R-24): the keyboard goes back to the app that had it, and
-	 *  the sheet takes its keys again.
+	 *  Esc in the box (`escape`), or the box let go (R-24): the keyboard goes back to the app that
+	 *  had it, and the sheet takes its keys again.
 	 */
-	sheetAskRelease: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", undefined, options),
+	sheetAskRelease: (escape: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", { escape }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
