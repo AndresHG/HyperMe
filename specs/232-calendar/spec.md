@@ -155,7 +155,7 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
   (spec 98 R-2). While it is open, its only timer is the once-a-minute tick of R-5, stopped while
   the page is hidden. Fetched events live only as long as R-14 says. Idle memory after Home closes
   stays under the 100 MB budget, and Home open on Calendar, after moving through 20 weeks, stays
-  under 130 MB (spec 98 AC-2).
+  under 130 MB once settled, 10 s after the last move (spec 98 AC-2; settled: D-9).
 - R-23. Reading the shown range from the cache and the task store shall take under 20 ms on 1,000
   events and 10,000 tasks on the owner's Mac.
 
@@ -292,8 +292,9 @@ as steps and timings only, with no event titles.
 - AC-11 *(fake)*: The range query reads 1,000 events and 10,000 tasks in under 20 ms in CI's release
   build; the owner's Mac number goes in `docs/results/`. (R-23)
 - AC-12 *(live)*: ⌘7 to rows under 100 ms; footprint 30 seconds after Home closes under 100 MB and
-  Home's WebContent process gone; Home open on Calendar after moving through 20 weeks under 130 MB;
-  five open and close cycles grow it by no more than 5 MB. (R-12, R-22, spec 98 AC-2)
+  Home's WebContent process gone; Home open on Calendar after moving through 20 weeks under 130 MB,
+  read 10 seconds after the last move; five open and close cycles grow it by no more than 5 MB.
+  (R-12, R-22, spec 98 AC-2, D-9)
 - AC-13 *(fake)*: "Put lunch with Sam on my calendar on Thursday at one" said on Tuesday 1 December
   2026 in Europe/Madrid gives a card for Thursday 3 December 13:00–13:30 on the default account;
   "in my work calendar" picks the work account; "in my gym calendar" stops with the no-calendar
@@ -383,6 +384,7 @@ as steps and timings only, with no event titles.
 | D-6 | Day view shape | A one-column hour grid, as Google Calendar's day view; the day's all-day events and tasks without a time in a strip above the hours | A list, from his first words "day (list) view" | Owner, 2 December 2026: "Hour grid like Google"; the strip is this spec's choice |
 | D-7 | Who may call Calendar's write tools | Only the built-in event plan, which needs the gate's Confirm; update, answer and delete forbidden by the preset | Google's tools offered to the router as connector tools: the schema has attendees, and a switch could turn delete on | Coordinator's review, 2 December 2026 |
 | D-8 | Which accounts may add events | Saved write feature (off by default) and the write scope among the scopes Google granted | Saved switches only: an empty list means the defaults and would count an old account as allowed | Coordinator's review, 2 December 2026 |
+| D-9 | When "open on Calendar" is measured (AC-12) | Settled: 10 s after the last move | 3 s after the last move: while weeks change, WebKit holds a second copy of the redrawn grid and frees it a few seconds later, so the reading depends on timing, not on what the page keeps (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026 |
 
 ## Questions for the owner
 
