@@ -360,10 +360,12 @@ pub mod mac {
     }
 
     /// A view opened on the pill's panel (a pill, a card, the sheet): the label goes. Nothing
-    /// before [`install`] (the preview off).
+    /// before [`install`] (the preview off). The runtime calls this under its own lock, so the
+    /// dismiss runs later on a task, never under that lock (issue 410; review of PR 456).
     pub fn dismiss_any() {
         if let Some(app) = APP.get() {
-            dismiss(app);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { dismiss(&app) });
         }
     }
 
