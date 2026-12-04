@@ -168,3 +168,14 @@ Options for the owner (none of them is in this change):
    first dictation after launch saves its 90 to 100 ms build. It does not change the median or
    the 90th percentile. It would need a check that building alone neither lights the indicator
    nor asks for permission.
+
+## The owner's decision (4 December 2026)
+
+Relayed by the 0.2 coordinator, the owner's words:
+
+- On the budget: "Accept ~45 ms (Recommended)", on the option that read: the microphone light
+  stays off whenever you're not dictating; a busy Mac sometimes takes 60 to 120 ms. That is
+  option 1. Input is never kept running, and the budget line in `CLAUDE.md` stays as it is.
+- On the first dictation: "Yes, prepare at launch (Recommended)", only if it's proven not to
+  light the microphone indicator or prompt. That is option 4. It comes as a separate change
+  stacked on this one.
