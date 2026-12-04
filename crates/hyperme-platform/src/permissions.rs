@@ -117,6 +117,55 @@ pub fn input_monitoring() -> bool {
     ffi::CGPreflightListenEventAccess() != 0
 }
 
+/// What macOS says about HyperMe and the microphone (`AVAuthorizationStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneAccess {
+    /// macOS has not asked yet: opening the microphone would bring up its prompt.
+    NotAsked,
+    /// A profile or parental control forbids it.
+    Restricted,
+    Denied,
+    Granted,
+}
+
+impl MicrophoneAccess {
+    fn from_status(status: isize) -> Self {
+        match status {
+            1 => Self::Restricted,
+            2 => Self::Denied,
+            3 => Self::Granted,
+            _ => Self::NotAsked,
+        }
+    }
+
+    pub fn granted(self) -> bool {
+        self == Self::Granted
+    }
+}
+
+/// Whether HyperMe may use the microphone. Never prompts: `authorizationStatusForMediaType:`
+/// only reads the state (macOS 10.14 and later).
+pub fn microphone() -> MicrophoneAccess {
+    use objc2::msg_send;
+    use objc2::runtime::AnyClass;
+    use objc2_foundation::NSString;
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    #[allow(unsafe_code)]
+    unsafe extern "C" {
+        static AVMediaTypeAudio: &'static NSString;
+    }
+    let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
+        return MicrophoneAccess::NotAsked;
+    };
+    // SAFETY: a class method of AVCaptureDevice taking an AVMediaType (an NSString constant
+    // AVFoundation exports) and returning AVAuthorizationStatus, an NSInteger.
+    #[allow(unsafe_code)]
+    let status: isize =
+        unsafe { msg_send![class, authorizationStatusForMediaType: AVMediaTypeAudio] };
+    MicrophoneAccess::from_status(status)
+}
+
 /// Shows macOS's own Accessibility prompt, which also adds the app's row to System Settings
 /// (switched off). Returns whether access is already allowed.
 pub fn request_accessibility() -> bool {
@@ -210,6 +259,25 @@ mod tests {
         // The values depend on the machine; the calls must simply return.
         let _ = accessibility();
         let _ = input_monitoring();
+        let _ = microphone();
+    }
+
+    /// #441: only a clear grant counts; the stream is built at launch only then, so a launch
+    /// never brings up macOS's microphone prompt.
+    #[test]
+    fn only_a_grant_counts_as_microphone_access() {
+        // AVAuthorizationStatus: not determined, restricted, denied, authorized.
+        assert_eq!(MicrophoneAccess::from_status(0), MicrophoneAccess::NotAsked);
+        assert_eq!(
+            MicrophoneAccess::from_status(1),
+            MicrophoneAccess::Restricted
+        );
+        assert_eq!(MicrophoneAccess::from_status(2), MicrophoneAccess::Denied);
+        assert_eq!(MicrophoneAccess::from_status(3), MicrophoneAccess::Granted);
+        assert_eq!(MicrophoneAccess::from_status(7), MicrophoneAccess::NotAsked);
+        assert!(MicrophoneAccess::Granted.granted());
+        assert!(!MicrophoneAccess::NotAsked.granted());
+        assert!(!MicrophoneAccess::Denied.granted());
     }
 
     #[test]
