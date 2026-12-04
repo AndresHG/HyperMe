@@ -7,9 +7,9 @@
 //! so a click on the grip, on a screen where `fitted` shrank the sheet, never overwrites the
 //! remembered size (R-41).
 
-/// The bubble's panel cell; distances in spec 391 are to this cell. 60 pt since the owner asked for
-/// a big orb of about 56 to 64 pt (3 December 2026); the 0.1 bead does not use it.
-pub const CELL: f64 = 60.0;
+/// The bubble's panel cell; distances in spec 391 are to this cell. 96 pt since the owner chose
+/// the bigger Hyper (D-15, 4 December 2026; 60 pt before); the 0.1 bead does not use it.
+pub const CELL: f64 = 96.0;
 /// How far the bubble, the cards and the sheet stay inside the usable area (R-9, R-10).
 pub const MARGIN: f64 = 12.0;
 /// The gap between the bubble and the sheet (R-10).
@@ -1000,11 +1000,11 @@ mod tests {
     fn the_sheet_from_the_bottom_centre_and_the_bottom_right_corner() {
         let place = Place::bottom_centre(LAPTOP);
         let s = sheet(place, LAPTOP, SHEET_DEFAULT).frame;
-        // Cell at x 726, y 938 - 12 - CELL; sheet bottom 8 pt above it, right side at 786.
+        // Cell at x 708, y 938 - 12 - CELL; sheet bottom 8 pt above it, right side at 804.
         assert_eq!(
             s,
             Rect {
-                x: 786.0 - 420.0,
+                x: 804.0 - 420.0,
                 y: 938.0 - MARGIN - CELL - GAP - 520.0,
                 width: 420.0,
                 height: 520.0
@@ -1012,11 +1012,11 @@ mod tests {
         );
         let corner = snap_on(LAPTOP, pt(LAPTOP.right() - 1.0, LAPTOP.bottom() - 1.0));
         let s = sheet(corner, LAPTOP, SHEET_DEFAULT).frame;
-        // Cell at x 1440, bottom 926: the sheet's right side 8 pt left of it, bottoms level.
+        // Cell at x 1404, bottom 926: the sheet's right side 8 pt left of it, bottoms level.
         assert_eq!(
             s,
             Rect {
-                x: 1440.0 - GAP - 420.0,
+                x: 1404.0 - GAP - 420.0,
                 y: 926.0 - 520.0,
                 width: 420.0,
                 height: 520.0
@@ -1275,7 +1275,7 @@ mod tests {
         assert_eq!(SHEET_DEFAULT, size(420.0, 520.0));
     }
 
-    /// AC-18: a saved 1600 by 900 opens at 1488 by 821 on the laptop and 1600 by 900 on the
+    /// AC-18: a saved 1600 by 900 opens at 1488 by 785 on the laptop and 1600 by 900 on the
     /// desk screen, and stays saved as 1600 by 900 (R-41).
     #[test]
     fn a_large_saved_size_is_fitted_per_screen_and_kept() {

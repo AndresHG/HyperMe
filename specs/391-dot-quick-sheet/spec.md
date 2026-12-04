@@ -155,8 +155,9 @@ question (2 December 2026).
   side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
   bottom centre. Distances to the bubble in this spec are to its panel cell: the bubble plus the
   room its ring needs (`geometry::CELL`). The cell was 22 pt square around today's 14 pt bead; it
-  is 60 pt since 3 December 2026 for the native bubble, which alone uses it (R-46), and the figures
-  in R-39 and AC-18 are computed from it in `geometry`'s tests (slice 9 sets the final size). A bubble wider than it is tall
+  is 96 pt since 4 December 2026 for the native bubble, which alone uses it (D-15, the owner: "Yes,
+  96 pt"; 60 pt from 3 December), and the figures in R-39 and AC-18 are computed from it in
+  `geometry`'s tests. A bubble wider than it is tall
   stays horizontal on every edge, and the 12 pt margins are measured to its cell's nearest side.
 - R-10. The pill and every card shall grow from the bubble, away from the edge it is on:
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
@@ -280,7 +281,7 @@ proposal yet). 0.3 adds mail drafts.
   height from the bubble's bottom up, or its top down).
   The grip stops at the limits. The content reflows to the new size (more rows, wider lines);
   nothing is scaled. Where even the smallest size does not fit in that room (for a bubble on the
-  bottom edge's middle third, a usable area under 492 pt tall with the 60 pt cell: 12 + 60 + 8 +
+  bottom edge's middle third, a usable area under 528 pt tall with the 96 pt cell: 12 + 96 + 8 +
   400 + 12; in its corners, where the height counts from the bubble's bottom, 424 pt), the sheet takes all the
   room there is: the minimum gives way,
   never the bubble or the screen's edge.
@@ -525,7 +526,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
-  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 821 with the 60 pt cell (all the
+  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 785 with the 96 pt cell (all the
   room above the bubble) on the smaller area and at 1600 by 900 on the larger, and stays saved as
   1600 by 900. After
   the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with

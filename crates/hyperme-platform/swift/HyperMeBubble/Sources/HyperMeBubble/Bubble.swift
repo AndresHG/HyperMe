@@ -1,6 +1,6 @@
 // The native bubble (spec 391, D-8, R-45 to R-47): a non-activating panel, its layers, its drag,
 // and the events it reports. It decides nothing about what HyperMe does: Rust says what a click
-// means, where the bubble goes and what it shows. It draws Hyper (Hyper.swift) in the 60 pt cell,
+// means, where the bubble goes and what it shows. It draws Hyper (Hyper.swift) in the 96 pt cell,
 // following the drawn state; the ring and the sheet's direction are placeholders for now.
 import AppKit
 import QuartzCore
@@ -94,7 +94,7 @@ public struct DrawnState: Equatable, Sendable {
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
-let cell: CGFloat = 60
+let cell: CGFloat = 96
 /// A press that moves no more than this is a click (R-8, `geometry::CLICK_SLOP`).
 let clickSlop: CGFloat = 4
 
@@ -439,7 +439,7 @@ let bubbleWaitingMode = HyperMode.alive
 /// The bubble's view: Hyper and the ring's placeholder, the tracking area and the press loop.
 final class BubbleView: NSView {
     weak var controller: BubbleController?
-    /// Hyper, sized to the panel: the 60 pt cell (a measuring build may set another side). Built
+    /// Hyper, sized to the panel: the 96 pt cell (a measuring build may set another side). Built
     /// on first use, which is the bubble's first show, so a bubble that is never shown (Show while
     /// idle off) never builds Hyper's layers and start-up does not pay for them.
     var hyper: HyperLayer {
