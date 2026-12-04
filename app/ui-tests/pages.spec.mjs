@@ -74,85 +74,38 @@ for (const [name, url] of home) {
   });
 }
 
-// The 0.2 preview switch (AC-4): off, Home is 0.1: no Today, no task list and no "Hyper, …"
-// hint anywhere, and nothing asks for the day; History and the Dictionary are as before.
-test('home-preview-off', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__mockOverrides = { preview_v0_2: false };
-  });
-  await open(page, 'home.html#home');
-  await expect(page.locator('#greeting')).toBeVisible();
-  await expect(page.locator('#today-root')).toHaveCount(0);
-  await expect(page.locator('nav .hint')).toHaveText(/^\s*Hold fn to dictate\.\s*$/);
-  await expect(page.locator('body')).not.toContainText('Hyper,');
-  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_today');
-  expect(await layoutProblems(page)).toEqual([]);
-  await page.goto('home.html#history');
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('body')).not.toContainText('Hyper,');
-  await expect(page.locator('nav a[data-id="history"]')).toHaveClass(/on/);
-});
-
-// AC-5: on, Home shows Today and both hints, as the approved home.png shows.
-test('home-preview-on', async ({ page }) => {
+// AC-5: Home shows Today and both hints, as the approved home.png shows.
+test('home-today-and-hints', async ({ page }) => {
   await open(page, 'home.html#home');
   await expect(page.locator('#today-root')).toBeVisible();
   await expect(page.locator('nav .hint')).toContainText('Say "Hyper, …" for a command.');
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
-// Spec 151, AC-16: with the 0.2 preview on, Privacy names the selected text, sent to the cleanup
-// provider only when you ask Hyper to edit it; off, the 0.1 words.
-for (const on of [true, false]) {
-  test(`settings-privacy-voice-edits-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((value) => {
-      window.__mockOverrides = { preview_v0_2: value };
-      window.__mockSettingsPatch = { destinations: [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }] };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('privacy'));
-    const rows = page.locator('#privacy');
-    if (on) {
-      await expect(rows).toContainText('the selected text when you ask Hyper to edit it go to');
-    } else {
-      await expect(rows).toContainText('The transcript, the app name and your dictionary go to');
-      await expect(rows).not.toContainText('selected text');
-    }
+// Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
+// ask Hyper to edit it.
+test('settings-privacy-voice-edits', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { destinations: [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }] };
   });
-}
-
-// AC-6: Settings → Advanced has the switch, showing the config's value (on in the fixture), and
-// switching it saves `[preview] v0_2` and says a restart applies it.
-test('settings-preview-switch', async ({ page }) => {
   await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('general'));
-  await page.locator('#general .row[data-words="advanced"] input').check();
-  await page.evaluate(() => window.openSettings('advanced'));
-  // One row: since PR 386 a 0.3 preview row sits beside it.
-  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.2"]');
-  await expect(row).toContainText('0.2 preview');
-  await expect(row).toContainText('Takes effect after a restart.');
-  const box = row.locator('input[type="checkbox"]');
-  await expect(box).toBeChecked();
-  await box.uncheck();
-  await box.check();
-  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-  expect(saved).toEqual([
-    { section: 'preview', key: 'v0_2', value: false },
-    { section: 'preview', key: 'v0_2', value: true },
-  ]);
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
 });
 
-// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): with the 0.2 preview on (the fixture), it
-// is enabled, off by default, and switching it saves `[preview] v0_3`.
+// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): enabled, off by default, and switching it
+// saves `[preview] v0_3`. It is the only preview row: the 0.2 switch was removed on 4 December
+// 2026.
 test('settings-preview-0-3-switch', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('general'));
   await page.locator('#general .row[data-words="advanced"] input').check();
   await page.evaluate(() => window.openSettings('advanced'));
+  await expect(page.locator('#advanced .row[data-words^="preview"]')).toHaveCount(1);
+  await expect(page.locator('#advanced')).not.toContainText('0.2 preview');
   const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.3"]');
   await expect(row).toContainText('0.3 preview');
-  await expect(row).toContainText('Needs the 0.2 preview.');
+  await expect(row).toContainText('Takes effect after a restart.');
   const box = row.locator('input[type="checkbox"]');
   await expect(box).toBeEnabled();
   await expect(box).not.toBeChecked();
@@ -161,129 +114,103 @@ test('settings-preview-0-3-switch', async ({ page }) => {
   expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
-// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4, owner, 4 December 2026): with the 0.2 preview on,
-// Settings → Shortcuts has the quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check
-// refuses (it clashes with the dictation key) says why; a default that clashes says so on the
-// row. With the preview off there is no such row.
-for (const on of [false, true]) {
-  test(`settings-sheet-shortcut-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = {
-        settings_set: ({ key, value }) => {
-          if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
-          return null;
-        },
-      };
-      if (!on) window.__mockSettingsPatch = { config: { ...{ hotkey: 'fn', preview_v0_2: false, sheet_hotkey: null, sheet_hotkey_clash: null } } };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('shortcuts'));
-    const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
-    if (!on) {
-      await expect(page.locator('#shortcuts .row').first()).toBeVisible();
-      await expect(row).toHaveCount(0);
-      return;
-    }
-    await expect(row).toContainText('Quick sheet (press)');
-    const choice = row.locator('select');
-    await expect(choice).toHaveValue('default');
-    await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
-    await expect(row.locator('input')).toBeHidden();
-    await choice.selectOption('chord');
-    const chord = row.locator('input');
-    await expect(chord).toBeVisible();
-    await chord.fill('fn+ctrl+k');
-    await chord.press('Enter');
-    await expect(page.locator('#error')).toContainText('overlaps the dictation key');
-    await choice.selectOption('chord');
-    await row.locator('input').fill('cmd+shift+k');
-    await row.locator('input').press('Enter');
-    await choice.selectOption('off');
-    await choice.selectOption('default');
-    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-    expect(saved).toEqual([
-      { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
-      { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
-      { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
-      { section: 'dictation', key: 'sheet_hotkey', value: '' },
-    ]);
+// Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
+// quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check refuses (it
+// clashes with the dictation key) says why; a default that clashes says so on the row.
+test('settings-sheet-shortcut', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      settings_set: ({ key, value }) => {
+        if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
+        return null;
+      },
+    };
   });
-}
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
+  await expect(row).toContainText('Quick sheet (press)');
+  const choice = row.locator('select');
+  await expect(choice).toHaveValue('default');
+  await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
+  await expect(row.locator('input')).toBeHidden();
+  await choice.selectOption('chord');
+  const chord = row.locator('input');
+  await expect(chord).toBeVisible();
+  await chord.fill('fn+ctrl+k');
+  await chord.press('Enter');
+  await expect(page.locator('#error')).toContainText('overlaps the dictation key');
+  await choice.selectOption('chord');
+  await row.locator('input').fill('cmd+shift+k');
+  await row.locator('input').press('Enter');
+  await choice.selectOption('off');
+  await choice.selectOption('default');
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([
+    { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
+    { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
+    { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
+    { section: 'dictation', key: 'sheet_hotkey', value: '' },
+  ]);
+});
 
 // AC-17: a default shortcut that clashes with the dictation key (Right Option) is not listened
 // to, and the row says so.
 test('settings-sheet-shortcut-clash', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockSettingsPatch = { config: { hotkey: 'right_option', preview_v0_2: true, sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
+    window.__mockSettingsPatch = { config: { hotkey: 'right_option', sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('shortcuts'));
   await expect(page.locator('#shortcuts .row[data-words^="quick sheet"] .bad')).toHaveText('Shares a key with your dictation key, so it is off: choose another chord.');
 });
 
-// Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
-// days and Clear chats beside the history settings; Clear chats asks once, then calls
-// `chat_clear`. Off, none of it shows.
-for (const on of [false, true]) {
-  test(`privacy-chats-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = { preview_v0_2: on };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('privacy'));
-    const rows = page.locator('#privacy .row[data-words^="chats"]');
-    if (!on) {
-      await expect(page.locator('#privacy .row[data-words^="history dictation"]')).toBeVisible();
-      await expect(rows).toHaveCount(0);
-      return;
-    }
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0)).toContainText('Keep chats');
-    await expect(rows.nth(0).locator('input[type="checkbox"]')).toBeChecked();
-    await expect(rows.nth(1).locator('select')).toHaveValue('30');
-    await rows.nth(1).locator('select').selectOption('unlimited');
-    const clear = rows.nth(2);
-    await expect(clear).toContainText('Clearing history leaves chats');
-    await clear.getByRole('button', { name: 'Clear chats' }).click();
-    expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_clear');
-    await clear.getByRole('button', { name: 'Clear all chats' }).click();
-    expect(await page.evaluate(() => window.__mockCalls)).toContain('chat_clear');
-    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-    expect(saved).toEqual([{ section: 'history', key: 'chats_retention_days', value: 'unlimited' }]);
-    expect(await layoutProblems(page, '.settings')).toEqual([]);
-  });
-}
+// Spec 271, slice 1 (R-19, R-19a, AC-10): Privacy has Keep chats, its days and Clear chats
+// beside the history settings; Clear chats asks once, then calls `chat_clear`.
+test('privacy-chats', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const rows = page.locator('#privacy .row[data-words^="chats"]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Keep chats');
+  await expect(rows.nth(0).locator('input[type="checkbox"]')).toBeChecked();
+  await expect(rows.nth(1).locator('select')).toHaveValue('30');
+  await rows.nth(1).locator('select').selectOption('unlimited');
+  const clear = rows.nth(2);
+  await expect(clear).toContainText('Clearing history leaves chats');
+  await clear.getByRole('button', { name: 'Clear chats' }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_clear');
+  await clear.getByRole('button', { name: 'Clear all chats' }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('chat_clear');
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'history', key: 'chats_retention_days', value: 'unlimited' }]);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
 
-// AC-8: the connect dialog's "Hyper, what's on my … calendar?" example is a 0.2 command, so it
-// shows only with the switch on.
-for (const on of [false, true]) {
-  test(`connect-dialog-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = {
-        preview_v0_2: on,
-        connectors_view: {
-          rows: [], setup: [], pages: [], privacy: null,
-          choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
-          sheets: [{
-            connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [],
-            features: [{ id: 'calendar', label: 'Calendar', on_by_default: true }],
-          }],
-        },
-      };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('connectors'));
-    await page.getByRole('button', { name: '+ Add connector' }).click();
-    await page.getByRole('button', { name: 'Set up' }).click();
-    const dialog = page.locator('#connectors-oauth');
-    await expect(dialog).toContainText('Step 2 of 2');
-    await dialog.getByLabel('Personal').check();
-    const say = dialog.locator('.say');
-    if (on) await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
-    else await expect(say).toHaveText('');
-    if (!on) await expect(dialog).not.toContainText('Hyper,');
+// AC-8: the connect dialog shows the "Hyper, what's on my … calendar?" example.
+test('connect-dialog-example', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      connectors_view: {
+        rows: [], setup: [], pages: [], privacy: null,
+        choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
+        sheets: [{
+          connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [],
+          features: [{ id: 'calendar', label: 'Calendar', on_by_default: true }],
+        }],
+      },
+    };
   });
-}
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors'));
+  await page.getByRole('button', { name: '+ Add connector' }).click();
+  await page.getByRole('button', { name: 'Set up' }).click();
+  const dialog = page.locator('#connectors-oauth');
+  await expect(dialog).toContainText('Step 2 of 2');
+  await dialog.getByLabel('Personal').check();
+  const say = dialog.locator('.say');
+  await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
+});
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
@@ -1453,7 +1380,7 @@ test('sheet-touched', async ({ page }) => {
 });
 
 // Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
-// tab; the others work. With the 0.2 preview off Rust refuses every sheet read: nothing is drawn.
+// tab; the others work.
 test('sheet-failures', async ({ page }) => {
   await openSheet(page, undefined, {
     sheet_open: {
@@ -1610,9 +1537,10 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
-test('sheet-preview-off', async ({ page }) => {
+// A sheet that cannot open (Rust refuses its read) draws nothing.
+test('sheet-open-fails', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet is part of the 0.2 preview'); } };
+    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet could not be read'); } };
   });
   await open(page, 'pill.html', { width: 420, height: 520 });
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
@@ -1848,17 +1776,6 @@ test('insights-empty', async ({ page }) => {
   await expect(page.locator('.bar')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '26 weeks earlier' })).toBeDisabled();
   expect(await layoutProblems(page)).toEqual([]);
-});
-
-// AC-7 (R-12): with the 0.2 preview off, Insights is not listed and its address opens Home.
-test('insights-preview-off', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__mockOverrides = { preview_v0_2: false };
-  });
-  await open(page, 'home.html#insights');
-  await expect(page.locator('nav a[data-id="insights"]')).toHaveCount(0);
-  await expect(page.locator('#insights')).toHaveCount(0);
-  await expect(page.locator('#greeting')).toBeVisible();
 });
 
 // R-3: Reset stats asks once, then empties the counts.
@@ -2274,6 +2191,20 @@ test('calendar', async ({ page }) => {
   await expect(page.locator('.strip .allday')).toHaveText(['Offsite planning']);
   await expect(page.locator('.strip .task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
   await expect(page.locator('.column')).toHaveCount(1);
+  // The hour window at 09:30 is 06:00 to 16:00 (R-3a): the 17:00 dentist and the 16:00 task are
+  // counted below it, not drawn (R-3d).
+  expect(await hourWindow(page)).toMatchObject({ start: 6, hours: 10 });
+  await expect(page.locator('.block')).toHaveCount(4);
+  await expect(page.locator('.edge.later .note')).toHaveText(['2 later']);
+  // The now line at 09:30, on today; Stand-up is past.
+  await expect(page.locator('.now')).toHaveCount(1);
+  expect(await nowAt(page)).toBeCloseTo(9.5, 2);
+  await expect(page.locator('[data-key="google:personal/a"]')).toHaveClass(/past/);
+  await expect(page).toHaveScreenshot('calendar.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Two hours later (08:00 to 18:00) shows them.
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
   await expect(page.locator('.block')).toHaveCount(5);
   await expect(page.locator('.chip')).toHaveText(['Send the weekly update']);
   // Overlapping blocks share the column side by side.
@@ -2286,12 +2217,6 @@ test('calendar', async ({ page }) => {
     const box = await b.boundingBox();
     expect(chip.y >= box.y + box.height || chip.y + chip.height <= box.y).toBe(true);
   }
-  // The now line at 09:30, on today; Stand-up is past.
-  await expect(page.locator('.now')).toHaveCount(1);
-  expect(await page.locator('.now').evaluate((el) => el.style.top)).toBe('456px');
-  await expect(page.locator('[data-key="google:personal/a"]')).toHaveClass(/past/);
-  await expect(page).toHaveScreenshot('calendar.png');
-  expect(await layoutProblems(page)).toEqual([]);
   // R-12: opening read the cache only.
   expect((await calendarCalls(page)).map((a) => a.fetch)).toEqual([false]);
   // R-14, R-22: leaving Calendar drops the fetched range in Rust at once.
@@ -2394,16 +2319,16 @@ test('calendar-now-line', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('home.html#calendar');
   await expect(page.locator('.now')).toHaveCount(1);
-  const top = () => page.locator('.now').evaluate((el) => el.style.top);
-  expect(await top()).toBe('456px');
+  const top = () => nowAt(page);
+  expect(await top()).toBeCloseTo(9.5, 3);
   await page.clock.runFor(60_000);
-  expect(await top()).toBe('456.8px');
+  expect(await top()).toBeCloseTo(9.5 + 1 / 60, 3);
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.clock.runFor(180_000);
-  expect(await top()).toBe('456.8px');
+  expect(await top()).toBeCloseTo(9.5 + 1 / 60, 3);
 });
 
 // AC-10 (spec 98 R-24): the Calendar pages keep nothing in web storage.
@@ -2422,11 +2347,10 @@ test('calendar-no-web-storage', async () => {
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
 
-// #478 (AC-12): the grid scroller is the only extra layer Calendar adds. WebKit drew another layer
-// for the sticky head inside the scroller and for the scroller's own border, so the head sits
-// above the scroller and nothing inside it is sticky, fixed, promoted (will-change, 3D transform)
-// or blurred. The head still stays put while the hours scroll, and its columns line up with the
-// grid's.
+// #478 (AC-12): Calendar adds no layer of its own. WebKit drew one for a sticky head inside the
+// grid, one for the grid's border and, while it scrolled, kept all 24 hours drawn; so nothing in
+// the grid is sticky, fixed, promoted (will-change, 3D transform) or blurred, it has no border,
+// it does not scroll (R-3a), and the head's columns line up with the grid's.
 test('calendar-grid-layers', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
@@ -2452,11 +2376,14 @@ test('calendar-grid-layers', async ({ page }) => {
     return found;
   });
   expect(promoted).toEqual([]);
-  // The head is outside the scroller and stays in place while the hours scroll.
+  // The head is outside the grid, and the grid does not scroll at all (R-3a): a script setting
+  // its scroll position moves nothing.
   expect(await page.locator('.grid .top, .grid .heads').count()).toBe(0);
-  const before = await page.locator('.week .heads').boundingBox();
-  await page.locator('.grid').evaluate((g) => { g.scrollTop = g.scrollHeight; });
-  expect(await page.locator('.week .heads').boundingBox()).toEqual(before);
+  expect(await page.locator('.grid').evaluate((g) => { g.scrollTop = 500; return g.scrollTop; })).toBe(0);
+  // With scrollbars that take room (Always show scroll bars), the grid still has none, so the
+  // head needs no gutter to line up (review of PR 484).
+  await page.addStyleTag({ content: '.grid::-webkit-scrollbar { width: 15px; }' });
+  expect(await page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth)).toBe(0);
   // Each day head lines up with its column.
   for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
     const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
@@ -2466,67 +2393,205 @@ test('calendar-grid-layers', async ({ page }) => {
   }
 });
 
-// #478, review of PR 484: with scrollbars that take room (System Settings → Always show scroll bars;
-// CI has overlay ones), the head leaves the scrollbar's width on its right and still lines up with
-// the columns, also when the setting changes while the page is open.
-test('calendar-grid-scrollbar-gutter', async ({ page }) => {
+// The hour window (R-3a to R-3e, D-10): what the grid shows and where an item sits in it.
+const hourWindow = (page) =>
+  page.locator('.grid').evaluate((g) => ({ start: Number(g.dataset.start), hours: Number(g.dataset.hours), hour: g.clientHeight / Number(g.dataset.hours) }));
+const hourLabels = (page) => page.locator('.grid .hour').allTextContents();
+const nowAt = async (page) => {
+  const w = await hourWindow(page);
+  const top = await page.locator('.now').evaluate((el) => parseFloat(el.style.top));
+  return w.start + top / w.hour;
+};
+const openWeekAt = async (page, time, size = { width: 1100, height: 800 }, ready = '.grid .block') => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
   }, withWeek(withCalendar));
-  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
-  await expect(page.locator('.grid .block').first()).toBeVisible();
-  const lined = async () => {
-    for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
-      const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
-      const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
-      expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
-      expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
-    }
-  };
-  const padding = () => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
-  const scrollbar = () => page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth);
-  expect(await scrollbar()).toBe(0);
-  expect(await padding()).toBe(0);
-  await lined();
-  // The setting changes while the page is open: macOS rebuilds the scrollbars, and a 15 pt one
-  // takes room (WebKit applies a new scrollbar style only to a rebuilt scrollbar).
-  await page.addStyleTag({ content: '.grid::-webkit-scrollbar { width: 15px; }' });
-  await page.locator('.grid').evaluate(async (g) => {
-    g.style.overflowY = 'hidden';
-    await new Promise((r) => requestAnimationFrame(() => r()));
-    g.style.overflowY = '';
-  });
-  await expect.poll(scrollbar).toBe(15);
-  await expect.poll(padding).toBe(15);
-  await lined();
+  await page.clock.install({ time: new Date(time) });
+  await page.setViewportSize(size);
+  await page.goto('home.html#calendar');
+  await expect(page.locator(ready).first()).toBeVisible();
+};
+
+// AC-21 (R-3a, R-3e): today's window runs from 3 hours before the current hour to 7 after and
+// moves with the clock; a week without today shows 08:00 to 18:00; the grid never scrolls and
+// draws no hour outside its window.
+test('calendar-hour-window', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  expect(await hourWindow(page)).toMatchObject({ start: 8, hours: 10 });
+  expect(await hourLabels(page)).toEqual(['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00']);
+  expect(await nowAt(page)).toBeCloseTo(8 + 200 / 60, 2);
+  expect(await page.locator('.grid').evaluate((g) => g.scrollHeight <= g.clientHeight && getComputedStyle(g).overflowY !== 'auto' && getComputedStyle(g).overflowY !== 'scroll')).toBe(true);
+  // At 12:00 the tick moves the window to 09:00 to 19:00.
+  await page.clock.runFor(40 * 60_000);
+  await expect.poll(() => hourWindow(page).then((w) => w.start)).toBe(9);
+  // The next week has no today: 08:00 to 18:00.
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('30 November – 6 December 2026');
+  await expect.poll(() => hourWindow(page).then((w) => w.start)).toBe(8);
+  await expect(page.locator('.now')).toHaveCount(0);
 });
 
-// The same with the scrollbar there before the page loads.
-test('calendar-grid-scrollbar-gutter-at-load', async ({ page }) => {
-  await page.addInitScript((overrides) => {
-    window.__mockOverrides = overrides;
-    document.addEventListener('DOMContentLoaded', () => {
-      const s = document.createElement('style');
-      s.textContent = '.grid::-webkit-scrollbar { width: 15px; }';
-      document.head.append(s);
-    });
-  }, withWeek(withCalendar));
-  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
-  await expect(page.locator('.grid .block').first()).toBeVisible();
-  expect(await page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth)).toBe(15);
-  await expect.poll(() => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))).toBe(15);
-  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
-    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
-    const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
-    expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
-    expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
-  }
+// AC-21 (R-3a): late in the day the window keeps its 10 hours inside the day; Day view too.
+test('calendar-hour-window-late', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T22:30:00+01:00');
+  expect(await hourWindow(page)).toMatchObject({ start: 14, hours: 10 });
+  expect(await nowAt(page)).toBeCloseTo(22.5, 2);
+  await page.keyboard.press('d');
+  await expect(page.locator('.grid .column')).toHaveCount(1);
+  expect(await hourWindow(page)).toMatchObject({ start: 14, hours: 10 });
+  // Another day in Day view: 08:00 to 18:00.
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => hourWindow(page).then((w) => w.start)).toBe(8);
 });
+
+// R-3e, R-5 (the owner did not see the now line in a test copy that had walked 20 weeks ahead):
+// the red line is on today's column at the current time in Week and Day, stays there while the
+// window is shifted and still holds the time, goes when the time leaves the window, and is back
+// with T.
+test('calendar-hour-window-now-line', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  const line = page.locator('.column[data-day="2026-11-27"] .now');
+  await expect(page.locator('.now')).toHaveCount(1);
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
+  expect((await hourWindow(page)).start).toBe(12);
+  await expect(page.locator('.now')).toHaveCount(0);
+  // T brings today's window back, and the line with it; Day view shows it too.
+  await page.keyboard.press('t');
+  await expect(line).toBeVisible();
+  await page.keyboard.press('d');
+  await expect(page.locator('.column')).toHaveCount(1);
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await page.getByRole('button', { name: 'Earlier hours' }).click();
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+});
+
+// AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
+// it stops at 00:00 and 24:00; another week, or T, resets it.
+test('calendar-hour-window-shift', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  const start = () => hourWindow(page).then((w) => w.start);
+  await page.getByRole('button', { name: 'Earlier hours' }).click();
+  expect(await start()).toBe(7);
+  await page.getByRole('button', { name: 'Later hours' }).click();
+  await page.keyboard.press('Shift+ArrowDown');
+  expect(await start()).toBe(9);
+  await page.keyboard.press('Shift+ArrowUp');
+  expect(await start()).toBe(8);
+  const { hour } = await hourWindow(page);
+  await page.locator('.grid').hover();
+  await page.mouse.wheel(0, hour + 1);
+  await expect.poll(start).toBe(9);
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowUp');
+  expect(await start()).toBe(0);
+  await expect(page.getByRole('button', { name: 'Earlier hours' })).toBeDisabled();
+  for (let i = 0; i < 20; i++) await page.keyboard.press('Shift+ArrowDown');
+  expect(await start()).toBe(14);
+  await expect(page.getByRole('button', { name: 'Later hours' })).toBeDisabled();
+  // T goes back to today's window.
+  await page.keyboard.press('t');
+  await expect.poll(start).toBe(8);
+  // Another week resets it too.
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(start).toBe(8);
+});
+
+// AC-23 (R-3d, R-22a): items wholly outside the window are counted at the column's edge, not drawn;
+// one partly inside is cut at the edge; a note shows its nearest item; ↓ to a hidden item shows it.
+test('calendar-hour-window-hidden', async ({ page }) => {
+  // 09:30: today's window is 06:00 to 16:00.
+  await openWeekAt(page, '2026-11-27T09:30:00+01:00');
+  expect(await hourWindow(page)).toMatchObject({ start: 6, hours: 10 });
+  const fri = '2026-11-27', thu = '2026-11-26';
+  const note = (day, edge) => page.locator(`.edge.${edge} .note[data-day="${day}"]`);
+  await expect(note(fri, 'earlier')).toHaveText('1 earlier');
+  await expect(note(fri, 'later')).toHaveText('1 later');
+  await expect(note(thu, 'later')).toHaveText('2 later');
+  await expect(note(thu, 'earlier')).toHaveText('');
+  await expect(page.locator('[data-key="google:work/deploy"]')).toHaveCount(0);
+  await expect(page.locator('.chip', { hasText: 'Send the weekly update' })).toHaveCount(0);
+  await expect(page.locator(`[data-key="google:work/${thu}-one"]`)).toHaveCount(1);
+  // Four hours earlier (02:00 to 12:00): the 11:30 to 12:30 review is cut at 12:00.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowUp');
+  const w = await hourWindow(page);
+  expect(w.start).toBe(2);
+  const review = await page.locator(`[data-key="google:work/${fri}-review"]`).boundingBox();
+  const grid = await page.locator('.grid').boundingBox();
+  expect(review.y + review.height).toBeLessThanOrEqual(grid.y + grid.height + 0.5);
+  expect(review.height).toBeCloseTo(w.hour / 2, 0);
+  // From 11:00 (five hours later than 06:00): Tuesday's 10:00 to 11:30 planning starts before the
+  // window and is drawn from its top, half an hour tall.
+  await page.keyboard.press('t');
+  await expect.poll(() => hourWindow(page).then((x) => x.start)).toBe(6);
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowDown');
+  const late = await hourWindow(page);
+  expect(late.start).toBe(11);
+  const plan = page.locator('[data-key="google:work/2026-11-24-plan"]');
+  const [planTop, planHeight] = await plan.evaluate((el) => [parseFloat(el.style.top), parseFloat(el.style.height)]);
+  expect(planTop).toBe(0);
+  expect(planHeight / late.hour).toBeCloseTo(0.5, 3);
+  await expect(page.locator('.edge.earlier .note[data-day="2026-11-24"]')).toHaveText('1 earlier');
+  // Back to today's window; "1 earlier" on Friday shows the night deploy.
+  await page.keyboard.press('t');
+  await expect.poll(() => hourWindow(page).then((x) => x.start)).toBe(6);
+  await note(fri, 'earlier').getByRole('button').click();
+  await expect(page.locator('[data-key="google:work/deploy"]')).toHaveCount(1);
+  expect((await hourWindow(page)).start).toBe(0);
+  // ↓ through the week reaches Friday's 16:00 task chip, and the window moves to show it.
+  await page.keyboard.press('t');
+  await expect.poll(() => hourWindow(page).then((x) => x.start)).toBe(6);
+  for (let i = 0; i < 40 && !(await page.locator('.chip.on', { hasText: 'Send the weekly update' }).count()); i++) {
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(page.locator('.chip.on', { hasText: 'Send the weekly update' })).toBeVisible();
+  expect((await hourWindow(page)).start).toBeGreaterThan(6);
+});
+
+// AC-24 (R-3b): in a short page the window shows as many whole hours as fit at 24 pt, at least 4.
+test('calendar-hour-window-short', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00', { width: 900, height: 480 });
+  const w = await hourWindow(page);
+  expect(w.hours).toBeGreaterThanOrEqual(4);
+  expect(w.hours).toBeLessThanOrEqual(10);
+  expect(w.hour).toBeGreaterThanOrEqual(24);
+  if (w.hours < 10) expect(w.hour * (w.hours + 1)).toBeGreaterThan(await page.locator('.grid').evaluate((g) => g.clientHeight));
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-24 (R-3b), review of PR 498: a shorter window on today still holds the current time, late
+// and early in the day, in Week and Day.
+for (const [name, time, hour] of [['late', '2026-11-27T23:30:00+01:00', 23.5], ['early', '2026-11-27T01:00:00+01:00', 1]]) {
+  test(`calendar-hour-window-short-${name}`, async ({ page }) => {
+    // Wait for the columns: at 01:00 the window holds no event.
+    await openWeekAt(page, time, { width: 720, height: 480 }, '.grid .column');
+    await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+    const w = await hourWindow(page);
+    expect(w.hours).toBeLessThan(10);
+    expect(w.start).toBeLessThanOrEqual(Math.floor(hour));
+    expect(w.start + w.hours).toBeGreaterThan(hour);
+    await expect(page.locator('.column[data-day="2026-11-27"] .now')).toBeVisible();
+    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+    await page.keyboard.press('d');
+    await expect(page.locator('.column')).toHaveCount(1);
+    await expect(page.locator('.now')).toBeVisible();
+    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+  });
+}
 
 // AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
 // untimed tasks in its own strip, up to four rows; timed events and task chips in their day's
 // column at their time, overlaps side by side, account words; the now line in today's column
-// only; the grid opens at 07:00; one cache read for the whole week.
+// only; the hour window of R-3a; one cache read for the whole week.
 test('calendar-week', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
@@ -2553,19 +2618,26 @@ test('calendar-week', async ({ page }) => {
   // Seven columns of the hour grid; each item in its own day.
   const column = (day) => page.locator(`.column[data-day="${day}"]`);
   await expect(page.locator('.column')).toHaveCount(7);
-  await expect(column('2026-11-27').locator('.block .title')).toHaveText(['Night deploy', 'Stand-up', 'Team call', 'Design review', 'Lunch with Sam']);
-  await expect(column('2026-11-27').locator('.chip')).toHaveText(['Send the weekly update']);
+  // The hour window at 09:30 is 06:00 to 16:00 (R-3a): Friday's night deploy is counted above
+  // it and the 16:00 task below (R-3d).
+  const w = await hourWindow(page);
+  expect(w).toMatchObject({ start: 6, hours: 10 });
+  await expect(column('2026-11-27').locator('.block .title')).toHaveText(['Stand-up', 'Team call', 'Design review', 'Lunch with Sam']);
+  await expect(page.locator('.edge.earlier .note[data-day="2026-11-27"]')).toHaveText('1 earlier');
+  await expect(page.locator('.edge.later .note[data-day="2026-11-27"]')).toHaveText('1 later');
   await expect(column('2026-11-24').locator('.block .title')).toHaveText(['Stand-up', 'Sprint planning']);
   await expect(column('2026-11-28').locator('.block .title')).toHaveText(['Long run']);
   await expect(column('2026-11-29').locator('.block, .chip')).toHaveCount(0);
-  // At its time and length: Sprint planning, 10:00–11:30, is 480 px down and 72 px tall.
+  // At its time and length: Sprint planning, 10:00–11:30, is 4 hours below 06:00 and 1.5 hours tall.
   const plan = column('2026-11-24').locator('.block', { hasText: 'Sprint planning' });
-  expect(await plan.evaluate((el) => [el.style.top, el.style.height])).toEqual(['480px', '72px']);
+  const [planTop, planHeight] = await plan.evaluate((el) => [parseFloat(el.style.top), parseFloat(el.style.height)]);
+  expect(planTop / w.hour).toBeCloseTo(4, 3);
+  expect(planHeight / w.hour).toBeCloseTo(1.5, 3);
   // Overlapping events share Friday's column side by side.
   const call = await page.locator('[data-key="google:work/2026-11-27-call"]').boundingBox();
   const review = await page.locator('[data-key="google:work/2026-11-27-review"]').boundingBox();
   expect(review.x).toBeGreaterThan(call.x + call.width - 2);
-  expect(Math.abs(review.y - call.y - 24)).toBeLessThan(2);
+  expect(Math.abs(review.y - call.y - w.hour / 2)).toBeLessThan(2);
   // Two accounts: the account word on the block, never colour alone (R-6).
   await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(' · personal');
   // Heads, strip cells and columns line up.
@@ -2580,10 +2652,8 @@ test('calendar-week', async ({ page }) => {
   // The now line at 09:30 in today's column, and in no other (R-5).
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(column('2026-11-27').locator('.now')).toHaveCount(1);
-  expect(await page.locator('.now').evaluate((el) => el.style.top)).toBe('456px');
+  expect(await nowAt(page)).toBeCloseTo(9.5, 2);
   await expect(page.locator('[data-key="google:work/2026-11-27-standup"]')).toHaveClass(/past/);
-  // The grid opens at 07:00 (R-3).
-  expect(await page.locator('.grid').evaluate((el) => el.scrollTop)).toBe(312);
   await expect(page).toHaveScreenshot('calendar-week.png');
   expect(await layoutProblems(page)).toEqual([]);
   // "+2 more" opens that day in Day view.
@@ -2637,16 +2707,16 @@ test('calendar-week-now-line', async ({ page }) => {
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(page.locator('.column[data-day="2026-11-24"] .now')).toHaveCount(1);
   await expect(page.locator('.week .head .date.today')).toHaveText(['24']);
-  const top = () => page.locator('.now').evaluate((el) => el.style.top);
-  expect(await top()).toBe('544px');
+  const top = () => nowAt(page);
+  expect(await top()).toBeCloseTo(11 + 20 / 60, 3);
   await page.clock.runFor(60_000);
-  expect(await top()).toBe('544.8px');
+  expect(await top()).toBeCloseTo(11 + 21 / 60, 3);
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.clock.runFor(180_000);
-  expect(await top()).toBe('544.8px');
+  expect(await top()).toBeCloseTo(11 + 21 / 60, 3);
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));

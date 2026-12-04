@@ -5,7 +5,7 @@ IN-3 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md
 **Issue:** [#235](https://github.com/AndresHG/hyperme/issues/235). **Size:** L (a new Home section
 and a new store of daily totals that outlives the history's retention).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
-([plan](../../docs/plans/2026-11-29-v0-2.md)).
+([plan](../../docs/plans/2026-11-29-v0-2.md)); the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"), so Insights is always on.
 **Traces to:** spec [98](../98-home-window/spec.md) R-7 (words this week and time saved on the Home
 page, `history.rs` `stats`); spec [27](../27-voice-commands/spec.md) R-28 (commands in history);
 spec [92](../92-daily-tasks/spec.md) (the task store's `day_log`); spec

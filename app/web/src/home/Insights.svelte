@@ -1,8 +1,7 @@
 <script lang="ts">
   // Home → Insights (specs/235-insights, R-7 to R-16): usage stats counted on this Mac. Every
   // number comes from one command, `insights` (R-15); the grid and bars are plain elements drawn
-  // from the tokens, no charting library (R-13). Behind the 0.2 preview switch: the section is
-  // listed only with it on.
+  // from the tokens, no charting library (R-13).
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type InsightsView } from '../lib/ipc';
   import { Button, Card } from '../lib/ui';

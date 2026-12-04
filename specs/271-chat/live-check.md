@@ -11,7 +11,7 @@ your Mac: traces hold numbers and model names only, never your questions or the 
    first. When it opens, macOS asks for your login password once to let it read its keys: click
    **Always Allow**.
 2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced →
-   turn on **0.2 preview**, and restart HyperMe.
+   turn on **0.2 preview**, and restart HyperMe. The 0.2 preview row is gone (#497): skip this step.
 3. **Keep timing traces** stays on (Settings → Privacy, on by default): the script reads them.
 4. **Accessibility:** if System Settings asks again after the new build, allow HyperMe. Card keys
    need it.

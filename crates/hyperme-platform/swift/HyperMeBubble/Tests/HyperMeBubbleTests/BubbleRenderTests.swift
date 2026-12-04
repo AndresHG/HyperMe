@@ -1,5 +1,5 @@
 // Spec 391, AC-20, R-46, R-51: the bubble's drawing (Hyper and the ring's placeholder) rendered
-// offscreen in each state at the 60 pt cell, on a light and a dark desktop, against reference
+// offscreen in each state at the 96 pt cell (D-15), on a light and a dark desktop, against reference
 // images (OffscreenRender.swift). The state is reached through the bubble's own commands, so these
 // render what the bubble draws, not Hyper on its own. To write the references again after a
 // deliberate change of look:
@@ -18,7 +18,10 @@ final class BubbleRenderTests: XCTestCase {
         ("working", [.activity(.listening), .activity(.working)]),
         ("done", [.activity(.working), .activity(.done)]),
         ("error", [.activity(.working), .activity(.error)]),
-        ("sheet-open", [.sheetOpen(true)]),
+        // The sheet's side from Rust (R-54): up and to the left, and below, so both families of
+        // pose (the hand raised, the hand lowered) are covered.
+        ("sheet-open", [.sheetOpen(true, side: 1)]),
+        ("sheet-below", [.sheetOpen(true, side: 5)]),
         ("ringed", [.ring(on: true, breathe: true)]),
     ]
 

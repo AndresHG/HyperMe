@@ -122,12 +122,31 @@ const DICTATION: &str = "dictation";
 impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     /// Understands `command`, the words with the name stripped.
     pub async fn understand(&self, command: &str, context: &Context) -> Understood<'a> {
-        tokio::time::timeout(self.deadline, self.run(command, context))
+        self.understand_noting(command, context, &|_, _| {}).await
+    }
+
+    /// As [`understand`](Self::understand), and `noted` hears the tools stage 1 or the
+    /// classifier chose as soon as they are chosen, before stage 3's model is asked, and whether
+    /// the router is sure of them: a keyword at the start of the words or the classifier's row,
+    /// not a keyword further on. The app opens a ticket's similar-search session then, while the
+    /// fields are filled (#476). Words that paste name nothing.
+    pub async fn understand_noting(
+        &self,
+        command: &str,
+        context: &Context,
+        noted: &(dyn Fn(&[String], bool) + Sync),
+    ) -> Understood<'a> {
+        tokio::time::timeout(self.deadline, self.run(command, context, noted))
             .await
             .unwrap_or(Understood::TooLong)
     }
 
-    async fn run(&self, command: &str, context: &Context) -> Understood<'a> {
+    async fn run(
+        &self,
+        command: &str,
+        context: &Context,
+        noted: &(dyn Fn(&[String], bool) + Sync),
+    ) -> Understood<'a> {
         use tracing::Instrument;
         // Each stage is a span in the dictation's trace when the engine runs this inside its
         // `command` span (spec 27, R-29); numbers and names only, never the words.
@@ -159,6 +178,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
                 Err(error) => return Understood::Failed(error),
             },
         };
+        noted(&tools, sure);
         let fields = tracing::info_span!(
             "fields",
             tools_offered = tools.len() as u64,

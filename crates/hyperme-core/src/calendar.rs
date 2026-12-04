@@ -15,8 +15,6 @@ use crate::tasks::{Status, Task};
 pub const DAY_MINUTES: u16 = 24 * 60;
 /// A task with a due time is laid out as an item this long (design.md).
 pub const TASK_MINUTES: u16 = 30;
-/// The grid opens at 07:00 unless an item starts earlier (R-3).
-pub const OPENING_MINUTE: u16 = 7 * 60;
 
 /// The section's two views (R-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,11 +267,4 @@ fn key(t: &Timed) -> (u8, &str, &str, i64) {
         Entry::Event(e) => (0, e.title.as_str(), e.id.as_str(), 0),
         Entry::Task(task) => (1, task.title.as_str(), "", task.id),
     }
-}
-
-/// The minute the grid opens at: 07:00, or the earliest timed item of the range (R-3).
-pub fn opening_minute(days: &[Day]) -> u16 {
-    days.iter()
-        .flat_map(|d| d.timed.iter().map(|t| t.start))
-        .fold(OPENING_MINUTE, u16::min)
 }

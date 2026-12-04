@@ -964,21 +964,19 @@ fn the_connectors_share_the_schedulers_store() {
     assert!(Arc::ptr_eq(&shared, &store));
 }
 
-/// AC-3: the scheduler runs only with the 0.2 preview on; a config that fails to load counts
-/// as off.
+/// AC-3: the scheduler runs with a config; a config that fails to load counts as off.
 #[test]
-fn the_scheduler_runs_only_with_the_preview_on() {
-    let mut config = hyperme_core::config::Config::default();
-    assert!(!should_run_scheduler(Some(&config)));
+fn the_scheduler_runs_with_a_config() {
+    assert!(should_run_scheduler(Some(
+        &hyperme_core::config::Config::default()
+    )));
     assert!(!should_run_scheduler(None));
-    config.preview.v0_2 = true;
-    assert!(should_run_scheduler(Some(&config)));
 }
 
-/// AC-7: with the preview off, the store stays shared with the connectors but every daily-task
-/// path (Home's Today, add and act, the connector review and its pull into tasks) refuses.
+/// AC-7: with daily tasks off (no config at start-up), the store stays shared with the
+/// connectors but every daily-task path (Home's Today, add and act, the connector review and its pull into tasks) refuses.
 #[test]
-fn daily_tasks_refuse_with_the_preview_off() {
+fn daily_tasks_refuse_while_off() {
     use tauri::Manager;
     for on in [false, true] {
         let app = tauri::test::mock_app();
@@ -1003,8 +1001,7 @@ fn daily_tasks_refuse_with_the_preview_off() {
     }
 }
 
-/// The registry this version reads for a Google account, with the 0.2 preview on and the 0.3
-/// preview as given.
+/// The registry this version reads for a Google account, with the 0.3 preview as given.
 fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
     let mut config = hyperme_core::config::Config::parse(
         &format!(
@@ -1014,7 +1011,6 @@ fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
         std::path::Path::new("c.toml"),
     )
     .unwrap();
-    config.preview.v0_2 = true;
     config.preview.v0_3 = v0_3;
     let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
     hyperme_core::preview::gate_pulls(registry, &config)
@@ -1078,7 +1074,6 @@ fn linear_config(v0_3: bool) -> hyperme_core::config::Config {
         std::path::Path::new("c.toml"),
     )
     .unwrap();
-    config.preview.v0_2 = true;
     config.preview.v0_3 = v0_3;
     config
 }

@@ -22,9 +22,7 @@ const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \
                       destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
 
 fn config(v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG
-        .replace("v0_2 = false", "v0_2 = true")
-        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
     Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
 }
 
@@ -255,4 +253,59 @@ fn links_stay_on_the_trackers_host_and_text_is_capped() {
     let words = similar::title_words(&"overflow ".repeat(60));
     assert!(words.chars().count() <= 200, "{}", words.len());
     assert!(words.split(' ').all(|w| w == "overflow"));
+}
+
+/// #476 (owner, 4 December 2026: connect early only to the tracker the user names, or the
+/// default): the account a ticket's search session opens for before the ticket is planned.
+/// The tracker named in the words; else a team or repository named; else the default, or the
+/// last used with two trackers (R-16a, R-16b); never both. On the server its plan uses.
+#[test]
+fn the_likely_account_is_the_one_named_or_the_default() {
+    let both = config(true, &format!("{GITHUB}{LINEAR}"));
+    let reg = registry(&both);
+    let likely = |words: &str, last: Option<&str>| {
+        similar::likely_target(&reg, &both.connectors, words, last, true).map(|t| t.account)
+    };
+    assert_eq!(
+        likely("a Linear ticket for the crash", None).as_deref(),
+        Some("linear:test")
+    );
+    assert_eq!(
+        likely("a ticket in GitHub for the crash", None).as_deref(),
+        Some("github:work")
+    );
+    assert_eq!(
+        likely("ticket for Mobile: the crash", None).as_deref(),
+        Some("linear:test")
+    );
+    assert_eq!(
+        likely("ticket in rocket for the crash", None).as_deref(),
+        Some("github:work")
+    );
+    // Nothing named: the first connected, or the last used.
+    assert_eq!(
+        likely("ticket for the crash", None).as_deref(),
+        Some("github:work")
+    );
+    assert_eq!(
+        likely("ticket for the crash", Some("linear:test")).as_deref(),
+        Some("linear:test")
+    );
+    // On the server the plan, and so the search, uses.
+    let target =
+        similar::likely_target(&reg, &both.connectors, "a Linear ticket", None, true).unwrap();
+    let plan = plan(&both, json!({"title": "Crash", "tracker": "linear"}));
+    assert_eq!((target.account, target.server), (plan.account, plan.server));
+
+    let off = config(false, &format!("{GITHUB}{LINEAR}"));
+    assert!(
+        similar::likely_target(
+            &registry(&off),
+            &off.connectors,
+            "a Linear ticket",
+            None,
+            false
+        )
+        .is_none()
+    );
 }

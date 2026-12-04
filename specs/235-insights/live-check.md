@@ -13,7 +13,7 @@ app names.
    for your login password once so HyperMe can read its keys: click **Always Allow**.
 2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced →
    turn on **0.2 preview**, and restart HyperMe. Insights appears in Home's sidebar, after the
-   Dictionary.
+   Dictionary. The 0.2 preview row is gone (#497): skip this step.
 3. **For Part C only**, the session prepares two release builds before the sitting, so you build
    nothing:
    - "before": `master` at `7c76e75`, the last commit before Insights;

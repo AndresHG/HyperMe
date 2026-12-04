@@ -41,21 +41,21 @@ pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
     store: Arc<SqliteTaskStore>,
     rules: DayRules,
-    /// The 0.2 preview switch as it was at start-up (it applies after a restart).
+    /// Whether daily tasks run: the config loaded at start-up.
     on: bool,
     /// The 0.3 preview switch as it was at start-up: the morning card's mail part and Reply
     /// in Today (spec 381 R-1).
     v0_3: bool,
 }
 
-/// Whether the scheduler and the daily tasks run: only with the 0.2 preview on, and a config
-/// that does not load counts as off (AC-3).
+/// Whether the scheduler and the daily tasks run: a config that does not load counts as off
+/// (AC-3). The 0.2 switch they once waited for was removed on 4 December 2026.
 pub(crate) fn should_run_scheduler(config: Option<&hyperme_core::config::Config>) -> bool {
-    hyperme_core::preview::v0_2_or_off(config)
+    config.is_some()
 }
 
-/// The managed daily-task state, or why there is none: the store could not open, or the 0.2
-/// preview is off. Every daily-task path (Home's Today, the connector review) asks this.
+/// The managed daily-task state, or why there is none: the store could not open, or the config
+/// did not load at start-up. Every daily-task path (Home's Today, the connector review) asks this.
 fn tasks_on<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<tauri::State<'_, Tasks>, String> {
@@ -75,7 +75,7 @@ pub fn done_totals(app: &tauri::AppHandle, from: time::Date) -> Option<(u64, u64
     tasks_on(app).ok()?.store.done_totals(from).ok()
 }
 
-/// Whether daily tasks run in this app: the store opened and the 0.2 preview is on.
+/// Whether daily tasks run in this app: the store opened and the config loaded.
 pub fn daily_tasks_on<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     tasks_on(app).is_ok()
 }
@@ -106,7 +106,7 @@ pub fn connector_registry(
     registry(app, &*config(app)?)
 }
 
-/// The task store for a voice command: only while daily tasks run (the 0.2 preview is on).
+/// The task store for a voice command: only while daily tasks run.
 pub fn task_store(app: &tauri::AppHandle) -> Result<Arc<SqliteTaskStore>, String> {
     Ok(tasks_on(app)?.store.clone())
 }
@@ -125,8 +125,8 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
 }
 
 /// Starts the scheduler (R-30). Called once from setup, on the main thread, where the presence
-/// observers must live. Without a store the app runs without daily tasks; with the 0.2 preview
-/// off it opens the store and starts nothing else.
+/// observers must live. Without a store the app runs without daily tasks; with no config it
+/// opens the store and starts nothing else.
 pub fn start(app: &tauri::AppHandle) {
     use hyperme_platform::presence::{MacClock, MacPresence};
     use tauri::Manager;
@@ -155,9 +155,8 @@ pub fn start(app: &tauri::AppHandle) {
         on,
         v0_3,
     });
-    // The 0.2 preview switch (crate docs of `hyperme_core::preview`): with it off, no scheduler,
-    // no roll-over, no morning card and no nudges, as in 0.1. Dropping the receiver makes every
-    // command to the scheduler a no-op.
+    // With no config: no scheduler, no roll-over, no morning card and no nudges. Dropping the
+    // receiver makes every command to the scheduler a no-op.
     if !on {
         drop(commands_rx);
         return;

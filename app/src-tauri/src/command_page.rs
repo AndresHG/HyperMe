@@ -1,6 +1,6 @@
 //! Home's Commands page (#231; docs/ux/commands-page.md): every command Hyper ran, what it
 //! understood and did, with Undo until midnight for local actions. Read and written only through
-//! these commands; behind the 0.2 preview switch.
+//! these commands.
 
 use hyperme_platform::history::{CommandGroup, CommandOutcome, CommandRow, UndoEnd};
 use serde::Serialize;
@@ -73,14 +73,6 @@ fn group(name: &str) -> CommandGroup {
     }
 }
 
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref()) {
-        Ok(())
-    } else {
-        Err("Commands is part of the 0.2 preview".to_owned())
-    }
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,7 +89,6 @@ pub fn commands_page(
     filter: String,
     query: String,
 ) -> Result<Vec<RowView>, String> {
-    preview_on(&app)?;
     let now = now_ms();
     crate::runtime::with_history(&app, |h| {
         h.commands(before, limit.min(MAX_LIMIT), group(&filter), &query, now)
@@ -123,7 +114,6 @@ pub enum UndoOutcome {
 #[specta::specta]
 pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoOutcome, String> {
     use hyperme_core::commands::task_actions::{self, Undo, UndoError};
-    preview_on(&app)?;
     // Mark, then apply, then end: the record stays in the history until the end, so a quit
     // between the two stores loses nothing, and the next Undo retries it.
     let take = crate::runtime::with_history_mut(&app, |h| h.begin_command_undo(id, now_ms()))?
@@ -193,7 +183,6 @@ pub fn start_undo_expiry(app: &AppHandle) {
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
-    preview_on(&app)?;
     let row = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
         .ok_or("This command is no longer in the list")?;
     let retryable = matches!(
@@ -221,7 +210,6 @@ pub fn command_trace(
     app: AppHandle,
     id: i64,
 ) -> Result<Option<crate::diagnostics::TraceView>, String> {
-    preview_on(&app)?;
     let Some(key) = crate::runtime::with_history(&app, |h| h.command(id, now_ms()))?
         .and_then(|row| row.trace_key)
     else {
@@ -238,7 +226,6 @@ pub fn command_trace(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn command_delete(app: AppHandle, id: i64) -> Result<(), String> {
-    preview_on(&app)?;
     crate::runtime::with_history_mut(&app, |h| h.delete_command(id))
 }
 

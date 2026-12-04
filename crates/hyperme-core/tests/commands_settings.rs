@@ -11,10 +11,6 @@ fn parse(text: &str) -> Config {
     Config::parse(text, Path::new("config.toml")).unwrap()
 }
 
-fn preview_on() -> String {
-    DEFAULT_CONFIG.replace("v0_2 = false", "v0_2 = true")
-}
-
 /// AC-12: the Commands row lists only providers whose chat endpoint takes tools, and each of
 /// their models it offers is marked as calling tools; speech providers and the server on this
 /// Mac are not offered.
@@ -97,7 +93,7 @@ fn ac12_a_choice_writes_the_commands_section() {
         Config::default().commands.keywords
     );
 
-    let back = parse(&reset_to_recommended(&out.replace("v0_2 = false", "v0_2 = true")).unwrap());
+    let back = parse(&reset_to_recommended(&out).unwrap());
     assert_eq!(
         (
             back.commands.provider.as_str(),
@@ -116,14 +112,10 @@ fn a_provider_without_tools_is_refused_for_commands() {
     assert!(error.contains("commands.provider"), "{error}");
 }
 
-/// R-30 (Privacy): with the 0.2 preview on, the Commands provider is listed where data goes;
-/// with it off, it is not.
+/// R-30 (Privacy): the Commands provider is listed where data goes.
 #[test]
-fn privacy_lists_the_commands_provider_only_with_the_preview() {
-    let off = Config::default();
-    assert!(!off.destinations().iter().any(|d| d.role == Role::Commands));
-    let on = parse(&preview_on());
-    let commands: Vec<_> = on
+fn privacy_lists_the_commands_provider() {
+    let commands: Vec<_> = Config::default()
         .destinations()
         .into_iter()
         .filter(|d| d.role == Role::Commands)
@@ -150,22 +142,6 @@ fn ac12_an_older_file_gains_the_section() {
         Config::default().commands.keywords
     );
     assert!(reset_to_recommended(older).is_ok());
-}
-
-/// Review of PR 360: with the preview off, Reset to recommended writes exactly what it did in
-/// 0.1: it never touches `[commands]`, nor adds the section to an older file.
-#[test]
-fn reset_with_the_preview_off_leaves_commands_alone() {
-    let chosen = choose_provider(DEFAULT_CONFIG, Role::Commands, "openai", "gpt-6-luna").unwrap();
-    let reset = reset_to_recommended(&chosen).unwrap();
-    assert_eq!(
-        parse(&reset).commands.model,
-        "gpt-6-luna",
-        "untouched with the preview off"
-    );
-    let older = include_str!("fixtures/config-before-96.toml");
-    let reset = reset_to_recommended(older).unwrap();
-    assert!(!reset.lines().any(|l| l.trim() == "[commands]"), "{reset}");
 }
 
 /// Review of PR 360 (R-25): a catalogue model marked as not calling tools is refused for

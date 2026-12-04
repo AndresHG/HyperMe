@@ -5,7 +5,7 @@
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
-  let { sections, current, attention, preview }: { sections: Section[]; current: string; attention: boolean; preview: boolean } =
+  let { sections, current, attention }: { sections: Section[]; current: string; attention: boolean } =
     $props();
 
 
@@ -30,8 +30,7 @@
     {/each}
   </div>
   <div class="spacer"></div>
-  <!-- Commands are 0.2: their hint shows only with the preview on. -->
-  <p class="hint">Hold <kbd class="key">fn</kbd> to dictate.{#if preview} Say "Hyper, …" for a command.{/if}</p>
+  <p class="hint">Hold <kbd class="key">fn</kbd> to dictate. Say "Hyper, …" for a command.</p>
   <div class="bottom">
     <a href="#settings" id="open-settings" onclick={(e) => open(e, settingsSection)}><Icon name="settings" /><span class="label">Settings</span><kbd>⌘,</kbd></a>
     <a href="#help" id="open-help" onclick={(e) => open(e, 'about')}><Icon name="help" /><span class="label">Help</span></a>

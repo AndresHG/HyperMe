@@ -70,13 +70,12 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
   day holds that day's all-day events, then that day's tasks without a due time (R-7). Below, a time
   grid with an hour per row shows timed events as blocks from start to end, and tasks with a due
   time as a short task chip at that time; items that overlap share the column's width side by side.
-  The grid scrolls up and down inside the page; on opening it shows 07:00 at the top, or the first
-  event of the week if earlier.
+  The grid shows the hour window of R-3a, not the whole day.
 - R-4. **Day** shall show one day as an hour grid with one column, as Google Calendar's day view
   (D-6): a head with the weekday and date, a strip above the hours with the day's all-day events
   and then its tasks without a due time, and the same grid, blocks, task chips and overlap columns
   as one Week column, wider, so a block shows its place and account as well as its title and time.
-  The grid opens as Week's does.
+  The grid shows the hour window of R-3a, as Week's does.
 - R-5. While today is in the shown range, the view shall draw the current-time line: in Week, a
   line across today's column at the current time, with a dot at its left end; in Day, the same
   line across the day's column. Past events of today show in the tertiary label colour.
@@ -87,6 +86,40 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 - R-7. Tasks shall show by their day only (CAL-2): no task is tied to an event, and the section adds
   no link between them. To-dos reach meetings only through contexts, after 1.0 (`CLAUDE.md`,
   "Notes and contexts", 27 November 2026). The calendar mirror (every event as a task) stays off.
+
+#### The hour window
+
+The owner, 4 December 2026, after #478 found that the scrolling 24-hour grid is most of Calendar's
+memory: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming
+five, six hours, seven is enough. I don't think we need to present everything." He chose the shape
+below (D-10).
+
+- R-3a. The hour grid shall show a window of 10 hours, never all 24, and shall not scroll. When
+  the shown range holds today, the window runs from 3 hours before the current hour to 7 hours
+  after it (at 11:20, 08:00 to 18:00), and it moves with the clock at the once-a-minute tick
+  (R-5). When the shown range does not hold today, it runs from 08:00 to 18:00. A window that
+  would start before 00:00 or end after 24:00 keeps its 10 hours inside the day (at 22:30, 14:00 to
+  24:00). In Week view the seven columns share one window, so the hours line up: the week that holds
+  today uses today's window, any other week 08:00 to 18:00 (this follows from the owner's rule for
+  today and for other days, D-10: one window per week keeps the hours in line). Day view uses today's window for today
+  and 08:00 to 18:00 for any other day.
+- R-3b. The window's 10 hours shall fill the grid's height. Where the page is too short for 10
+  hours of 24 pt each, the window shows as many whole hours as fit at 24 pt, centred on the same
+  hours, and never fewer than 4. On today the window always holds the current time: a shorter
+  window moves, if it must, so that the current hour is inside it.
+- R-3c. The user shall shift the window by an hour with **Earlier** and **Later** buttons at the
+  top and bottom of the grid, with **⇧↑** and **⇧↓**, or by scrolling the grid up or down (a
+  scroll of one hour's height shifts it one hour). The window never starts before 00:00 or ends
+  after 24:00. A shift lasts while the range is shown: moving to another day or week, or **T**,
+  goes back to the window of R-3a. While shifted on today, the window still moves with the clock,
+  keeping the shift.
+- R-3d. A timed event or task chip that lies wholly before the window shall not be drawn; the
+  column shows "2 earlier" at its top instead, and one wholly after shows "1 later" at its bottom.
+  An item partly inside is drawn cut at the window's edge. Clicking a note shifts the window just
+  far enough to show the nearest hidden item. Selecting a hidden item with ↑ ↓ (R-22a) shifts the
+  window to show it.
+- R-3e. The current-time line and the all-day and task strip stay as R-3 to R-5 say. The line is
+  drawn when the current time is inside the window.
 
 #### Acting on events and tasks
 
@@ -144,8 +177,8 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 #### Keyboard
 
 - R-22a. Every action shall have a key and be reachable by Tab (DESIGN.md "Keyboard"): D and W
-  views; ← → or J K previous and next; T today; ↑ ↓ move between events and tasks of the shown
-  range; Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
+  views; ← → or J K previous and next; T today; ⇧↑ ⇧↓ the hour window earlier and later (R-3c);
+  ↑ ↓ move between events and tasks of the shown range; Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
   item's actions with their keys, as History does (spec 98 R-13). The single-letter keys work only
   while no text field has focus.
 
@@ -154,8 +187,9 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 - R-22. The section shall add nothing while Home is closed: no timer, no listener, no memory held
   (spec 98 R-2). While it is open, its only timer is the once-a-minute tick of R-5, stopped while
   the page is hidden. Fetched events live only as long as R-14 says. Idle memory after Home closes
-  stays under the 100 MB budget, and Home open on Calendar, after moving through 20 weeks, stays
-  under 130 MB once settled, 10 s after the last move (spec 98 AC-2; settled: D-9).
+  stays under the 100 MB budget. Home open on Calendar stays under 130 MB on opening, once settled,
+  10 s after ⌘7 (spec 98 AC-2; settled: D-9), and under 160 MB after moving through 20 weeks, read
+  30 s after the last move (D-11; #499 looks for the way back toward 130 MB).
 - R-23. Reading the shown range from the cache and the task store shall take under 20 ms on 1,000
   events and 10,000 tasks on the owner's Mac.
 
@@ -292,9 +326,9 @@ as steps and timings only, with no event titles.
 - AC-11 *(fake)*: The range query reads 1,000 events and 10,000 tasks in under 20 ms in CI's release
   build; the owner's Mac number goes in `docs/results/`. (R-23)
 - AC-12 *(live)*: ⌘7 to rows under 100 ms; footprint 30 seconds after Home closes under 100 MB and
-  Home's WebContent process gone; Home open on Calendar after moving through 20 weeks under 130 MB,
-  read 10 seconds after the last move; five open and close cycles grow it by no more than 5 MB.
-  (R-12, R-22, spec 98 AC-2, D-9)
+  Home's WebContent process gone; Home open on Calendar under 130 MB on opening, read 10 seconds
+  after ⌘7; under 160 MB after moving through 20 weeks, read 30 seconds after the last move; five
+  open and close cycles grow it by no more than 5 MB. (R-12, R-22, spec 98 AC-2, D-9, D-11)
 - AC-13 *(fake)*: "Put lunch with Sam on my calendar on Thursday at one" said on Tuesday 1 December
   2026 in Europe/Madrid gives a card for Thursday 3 December 13:00–13:30 on the default account;
   "in my work calendar" picks the work account; "in my gym calendar" stops with the no-calendar
@@ -327,6 +361,20 @@ as steps and timings only, with no event titles.
 - AC-20 *(live)*: On the owner's account, once: signing in again asks Google for the write scope
   with the read scopes; an event said aloud appears in Google Calendar only after ↵ on the card, at
   the time shown; Esc leaves nothing. Recorded as steps and timings only. (R-27, R-32)
+
+- AC-21 *(fake)*: With a fake clock at 11:20 on Friday, Week and Day views of today show 08:00 to
+  18:00 with the now line at 11:20; at 22:30 they show 14:00 to 24:00; a week or day without today
+  shows 08:00 to 18:00; at 12:00 the window of today moves to 09:00 to 19:00 at the tick; the grid
+  has no scroller and draws no hour outside its window. (R-3a, R-3e)
+- AC-22 *(fake)*: Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window one hour;
+  it stops at 00:00 and 24:00; moving to the next week and back, or T, resets it. (R-3c)
+- AC-23 *(fake)*: An event at 06:00 and two at 19:00 with the window 08:00 to 18:00 show "1 earlier"
+  and "2 later" in their column and are not drawn; an event 17:00 to 19:00 is drawn cut at 18:00;
+  an event 10:00 to 11:30 with the window from 11:00 is drawn from the window's top, half an hour
+  tall; clicking "1 earlier" shows the 06:00 event; ↑ ↓ reaching a hidden item shifts the window to it.
+  (R-3d, R-22a)
+- AC-24 *(fake)*: In a page 480 pt tall the window shows as many whole hours as fit at 24 pt, at
+  least 4, and on today at 23:30 and at 01:00 it still shows the now line. (R-3b)
 
 ## Non-goals
 
@@ -385,6 +433,8 @@ as steps and timings only, with no event titles.
 | D-7 | Who may call Calendar's write tools | Only the built-in event plan, which needs the gate's Confirm; update, answer and delete forbidden by the preset | Google's tools offered to the router as connector tools: the schema has attendees, and a switch could turn delete on | Coordinator's review, 2 December 2026 |
 | D-8 | Which accounts may add events | Saved write feature (off by default) and the write scope among the scopes Google granted | Saved switches only: an empty list means the defaults and would count an old account as allowed | Coordinator's review, 2 December 2026 |
 | D-9 | When "open on Calendar" is measured (AC-12) | Settled: 10 s after the last move | 3 s after the last move: while weeks change, WebKit holds a second copy of the redrawn grid and frees it a few seconds later, so the reading depends on timing, not on what the page keeps (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026 |
+| D-10 | How much of the day the grid shows | A 10-hour window: 3 hours before now to 7 after on today, 08:00 to 18:00 on other days; shifted an hour at a time; hidden items counted at the edges | The whole 24 hours in a scroller, as Google Calendar: #478 found it was most of the page's memory. Note: he asked for the window to shift with ↑/↓ or by scrolling at the edge; R-3c lets a scroll anywhere over the grid shift it, since nothing else there scrolls | Owner, 4 December 2026: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming five, six hours, seven is enough. I don't think we need to present everything"; he chose this shape |
+| D-11 | The memory limit after a 20-week walk (AC-12), amending D-9 for that reading | Under 160 MB, read 30 s after the last move; on opening still under 130 MB, 10 s after ⌘7; closing frees everything, no growth over five cycles | 130 MB at 10 s: after a walk WebKit keeps memory the page no longer uses (31 to 57 MB) while the page is idle, and frees it only when Home closes; graphics drain within 20 s (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026: "Allow 160 MB + investigate"; the investigation is #499 |
 
 ## Questions for the owner
 

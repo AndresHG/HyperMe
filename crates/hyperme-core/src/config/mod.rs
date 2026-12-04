@@ -440,9 +440,9 @@ impl Config {
                     .map(|c| (c.provider, c.model, c.endpoint)),
             ),
         ];
-        // Spec 27 (R-30): with the 0.2 preview on, commands send to their own model too; a failing
-        // one falls back to the cleanup fallback, listed above.
-        let commands = crate::preview::v0_2(self).then_some((
+        // Spec 27 (R-30): commands send to their own model too; a failing one falls back to the
+        // cleanup fallback, listed above.
+        let commands = Some((
             Role::Commands,
             &self.commands.provider,
             &self.commands.model,

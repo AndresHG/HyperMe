@@ -75,20 +75,11 @@ impl<I: Inserter + Send> Inserter for AskBoxInserter<I> {
     }
 }
 
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref()) {
-        Ok(())
-    } else {
-        Err("The ask box is part of the 0.2 preview".to_owned())
-    }
-}
-
 /// The box was clicked (R-24): it takes the cursor, the sheet's keys let go (AC-10), and the
 /// pill's panel becomes key without activating the app. Refused unless the sheet is open.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_ask_focus(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
     crate::runtime::ask_take_cursor(&app)
 }
 
@@ -111,7 +102,6 @@ pub async fn sheet_ask(
     thread: Option<i64>,
     text: String,
 ) -> Result<SheetAsked, String> {
-    preview_on(&app)?;
     let text = text.trim();
     if text.is_empty() {
         return Err("Type a question or a command".to_owned());

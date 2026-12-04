@@ -7,7 +7,7 @@
 ## Before you start
 
 1. **The build.** HyperMe from `master` at commit `aee6abc` (PR 365, the command log) or later, installed with `scripts/bundle-macos.sh`: it has commands by voice (PR 355), the Settings rows (PRs 360, 361) and the Commands page with real rows (PRs 358, 365). Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
-2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe.
+2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe. The 0.2 preview row is gone (#497): skip this step.
 3. **Timing traces:** Settings → Privacy → **Keep timing traces** stays on (it is by default).
 4. **For the ticket:** GitHub connected in Settings → Connectors, with a default repository you can make a test issue in.
 5. **Accessibility:** if System Settings asks again after the new build, allow HyperMe.
