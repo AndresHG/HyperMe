@@ -414,6 +414,9 @@ a good look por positioning in the side". How it works
   Transcribing, `activity(working)`: the dot breathes slowly until the dictation ends. On Done,
   Idle, a cancel or an error, `activity(idle)`. These are three states, not a voice level sent
   many times a second; the pill shows the voice.
+  *Amended 4 December 2026 (spec D-12, D-14, R-51):* with Hyper, listening is the recording pill
+  with a red dot and bars following a voice level, and working is the violet dot circling Hyper's
+  head; done and error are drawn too.
 - **Key-down to recording stays under 50 ms (R-52).** The recorder starts on the hotkey; the engine
   then sends the Recording status, and `show_statuses` (`runtime.rs:708`) shows the pill and, with
   this change, tells the bubble. Neither is on the recorder's path, and the pill's frame is computed
