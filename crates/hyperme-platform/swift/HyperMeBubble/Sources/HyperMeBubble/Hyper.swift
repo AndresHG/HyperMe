@@ -268,6 +268,8 @@ final class HyperLayer: CALayer {
     func setMode(_ next: HyperMode, animated: Bool = true) {
         let wasLying = mode == .listening
         mode = next
+        // A new dictation starts from silence, never with the last one's tall bars.
+        if wasLying, next != .listening { level = 0 }
         stopAlive()
         stopLevel()
         CATransaction.begin()
@@ -355,16 +357,19 @@ final class HyperLayer: CALayer {
         gestureTimer?.invalidate()
         gestureTimer = nil
         guard idleGestures, mode != .listening else { return }
+        // The timer holds a target that holds Hyper weakly, so a Hyper that is gone stops
+        // rescheduling.
         let timer = Timer(
-            timeInterval: Double.random(in: gestureInterval), target: self,
-            selector: #selector(gestureDue), userInfo: nil, repeats: false)
+            timeInterval: Double.random(in: gestureInterval), target: WeakGestureTarget(self),
+            selector: #selector(WeakGestureTarget.fire), userInfo: nil, repeats: false)
         RunLoop.main.add(timer, forMode: .common)
         gestureTimer = timer
     }
 
-    @objc private func gestureDue() {
+    fileprivate func gestureDue() {
         gestureTimer = nil
-        if !reduceMotion(), let kind = HyperGesture.allCases.randomElement() {
+        // Not while hidden (the spike shows Hyper only after its first phase), nor with Reduce motion.
+        if !isHidden, !reduceMotion(), let kind = HyperGesture.allCases.randomElement() {
             gesture(kind)
             onGesture?(kind)
         }
@@ -456,6 +461,14 @@ final class HyperLayer: CALayer {
         walk(self)
         return out
     }
+}
+
+/// The small movements' timer target: it holds Hyper weakly (review of PR 440).
+@MainActor
+private final class WeakGestureTarget: NSObject {
+    weak var hyper: HyperLayer?
+    init(_ hyper: HyperLayer) { self.hyper = hyper }
+    @objc func fire() { hyper?.gestureDue() }
 }
 
 /// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
