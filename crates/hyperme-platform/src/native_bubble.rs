@@ -1,0 +1,302 @@
+//! The bubble behind one small trait (spec 391, design.md "Linux and Windows"): the native Swift
+//! bubble on macOS with the 0.2 preview on ([`macos::NativeBubble`]), and the web bead the pill's
+//! page draws everywhere else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
+//! [`Event`]s and takes the commands of [`Bubble`].
+
+/// What the native bubble reports (R-47). Coordinates are AppKit screen points, bottom-left
+/// origin; the app converts them where `hyperme_core::geometry` needs top-left ones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    Entered,
+    Left,
+    Click,
+    /// A right-click or a Control-click, at this point.
+    RightClick {
+        x: f64,
+        y: f64,
+    },
+    DragStarted,
+    /// Let go with the bubble's panel at this frame `(x, y, width, height)`, on the screen with
+    /// this display id (0 if none).
+    DragEnded {
+        frame: (f64, f64, f64, f64),
+        screen: u32,
+    },
+    ScreensChanged,
+}
+
+impl Event {
+    /// The event of the C callback's fields (`BubbleEventKind` in Bubble.swift); `None` for a kind
+    /// this build does not know.
+    pub fn from_raw(kind: u8, x: f64, y: f64, w: f64, h: f64, screen: u32) -> Option<Event> {
+        Some(match kind {
+            1 => Event::Entered,
+            2 => Event::Left,
+            3 => Event::Click,
+            4 => Event::RightClick { x, y },
+            5 => Event::DragStarted,
+            6 => Event::DragEnded {
+                frame: (x, y, w, h),
+                screen,
+            },
+            7 => Event::ScreensChanged,
+            _ => return None,
+        })
+    }
+}
+
+/// Idle, listening or working (R-51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Activity {
+    Idle = 0,
+    Listening = 1,
+    Working = 2,
+}
+
+/// The commands of R-47 and nothing else: none of them can activate the app or make a panel key
+/// (R-2). Implementations that draw natively run on the main thread only.
+pub trait Bubble {
+    /// The native Swift bubble, rather than the bead the pill's page draws.
+    fn is_native(&self) -> bool;
+    fn show(&self, on: bool);
+    /// The cell's origin in AppKit screen points, at once or with a glide.
+    fn place(&self, x: f64, y: f64, glide_ms: u32);
+    /// The hover label's text; `None` hides it.
+    fn set_label(&self, text: Option<&str>);
+    fn set_ring(&self, on: bool, breathe: bool);
+    fn set_sheet_open(&self, open: bool);
+    fn set_activity(&self, activity: Activity);
+}
+
+/// Today's bead, drawn by the pill's page: Linux, Windows and the Mac with the preview off. The
+/// page draws it from the pill's view, so every command here does nothing.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WebBead;
+
+impl Bubble for WebBead {
+    fn is_native(&self) -> bool {
+        false
+    }
+    fn show(&self, _on: bool) {}
+    fn place(&self, _x: f64, _y: f64, _glide_ms: u32) {}
+    fn set_label(&self, _text: Option<&str>) {}
+    fn set_ring(&self, _on: bool, _breathe: bool) {}
+    fn set_sheet_open(&self, _open: bool) {}
+    fn set_activity(&self, _activity: Activity) {}
+}
+
+/// What a click on the web bead opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeadClick {
+    /// Settings at General: the Mac with the preview off, as in 0.1 (R-37).
+    SettingsGeneral,
+    /// The Home window: Linux and Windows, whatever the preview (R-49).
+    Home,
+}
+
+/// R-37, R-49: the web bead's click, by platform.
+pub fn web_bead_click(mac: bool) -> BeadClick {
+    if mac {
+        BeadClick::SettingsGeneral
+    } else {
+        BeadClick::Home
+    }
+}
+
+/// Hands one event from the Swift callback to `sink`. Catches any panic, so none crosses into
+/// Swift; the sink must only queue the event and return (AC-21: no lock, no effect).
+pub fn deliver(sink: &(dyn Fn(Event) + Send + Sync), raw: (u8, f64, f64, f64, f64, u32)) {
+    let (kind, x, y, w, h, screen) = raw;
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(event) = Event::from_raw(kind, x, y, w, h, screen) {
+            sink(event);
+        }
+    }));
+}
+
+#[cfg(target_os = "macos")]
+pub mod macos {
+    //! The Swift bubble's C functions and their main-thread wrappers.
+    #![allow(unsafe_code)]
+
+    use std::sync::OnceLock;
+
+    use objc2::MainThreadMarker;
+
+    use super::{Activity, Bubble, Event};
+
+    type Callback = extern "C" fn(u8, f64, f64, f64, f64, u32);
+    /// Pointer x, y, the panel's new origin x, y, the event's timestamp and when the panel moved.
+    pub type DragProbe = extern "C" fn(f64, f64, f64, f64, f64, f64);
+
+    unsafe extern "C" {
+        fn hm_bubble_create(callback: Option<Callback>) -> bool;
+        fn hm_bubble_show(on: bool);
+        fn hm_bubble_place(x: f64, y: f64, glide_ms: u32);
+        fn hm_bubble_set_label(bytes: *const u8, length: isize);
+        fn hm_bubble_set_ring(on: bool, breathe: bool);
+        fn hm_bubble_set_sheet_open(open: bool);
+        fn hm_bubble_set_activity(activity: u8);
+        fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
+        fn hm_bubble_focus() -> u8;
+    }
+
+    type Sink = Box<dyn Fn(Event) + Send + Sync>;
+    static SINK: OnceLock<Sink> = OnceLock::new();
+
+    extern "C" fn on_event(kind: u8, x: f64, y: f64, w: f64, h: f64, screen: u32) {
+        if let Some(sink) = SINK.get() {
+            super::deliver(sink.as_ref(), (kind, x, y, w, h, screen));
+        }
+    }
+
+    /// Who has the focus (the gate's checks, AC-23).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Focus {
+        pub bubble_key: bool,
+        pub app_active: bool,
+        pub any_key: bool,
+    }
+
+    /// The native bubble. It holds a [`MainThreadMarker`], so it is made on the main thread and
+    /// can never leave it: every command below runs there, as the Swift side requires.
+    #[derive(Debug, Clone, Copy)]
+    pub struct NativeBubble {
+        _main: MainThreadMarker,
+    }
+
+    impl NativeBubble {
+        /// Creates the hidden panel and sends its events to `sink`, which must only queue them.
+        /// Only once per process, and only on the main thread: `None` otherwise.
+        pub fn create(sink: Sink) -> Option<NativeBubble> {
+            let main = MainThreadMarker::new()?;
+            SINK.set(sink).ok()?;
+            // SAFETY: on the main thread (the marker); `on_event` is a plain C function that lives
+            // as long as the process.
+            unsafe { hm_bubble_create(Some(on_event)) }.then_some(NativeBubble { _main: main })
+        }
+
+        /// The gate's drag probe (AC-23); `None` turns it off.
+        pub fn set_drag_probe(&self, probe: Option<DragProbe>) {
+            // SAFETY: main thread; `probe` is a plain C function.
+            unsafe { hm_bubble_set_drag_probe(probe) }
+        }
+
+        /// AC-23's checks: the bubble's panel is key, HyperMe is active, any HyperMe window is
+        /// key.
+        pub fn focus(&self) -> Focus {
+            // SAFETY: main thread.
+            let bits = unsafe { hm_bubble_focus() };
+            Focus {
+                bubble_key: bits & 1 != 0,
+                app_active: bits & 2 != 0,
+                any_key: bits & 4 != 0,
+            }
+        }
+    }
+
+    impl Bubble for NativeBubble {
+        fn is_native(&self) -> bool {
+            true
+        }
+        fn show(&self, on: bool) {
+            // SAFETY: main thread (see `create`).
+            unsafe { hm_bubble_show(on) }
+        }
+        fn place(&self, x: f64, y: f64, glide_ms: u32) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_place(x, y, glide_ms) }
+        }
+        fn set_label(&self, text: Option<&str>) {
+            // SAFETY: main thread; Swift copies the bytes before it returns.
+            match text {
+                Some(text) => unsafe { hm_bubble_set_label(text.as_ptr(), text.len() as isize) },
+                None => unsafe { hm_bubble_set_label(std::ptr::null(), 0) },
+            }
+        }
+        fn set_ring(&self, on: bool, breathe: bool) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_ring(on, breathe) }
+        }
+        fn set_sheet_open(&self, open: bool) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_sheet_open(open) }
+        }
+        fn set_activity(&self, activity: Activity) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_activity(activity as u8) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// AC-20, AC-21: each kind the Swift callback sends becomes its event, with its fields.
+    #[test]
+    fn raw_events_become_events_with_their_fields() {
+        assert_eq!(
+            Event::from_raw(1, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::Entered)
+        );
+        assert_eq!(Event::from_raw(2, 0.0, 0.0, 0.0, 0.0, 0), Some(Event::Left));
+        assert_eq!(
+            Event::from_raw(3, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::Click)
+        );
+        assert_eq!(
+            Event::from_raw(4, 7.0, 9.0, 0.0, 0.0, 0),
+            Some(Event::RightClick { x: 7.0, y: 9.0 })
+        );
+        assert_eq!(
+            Event::from_raw(5, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::DragStarted)
+        );
+        assert_eq!(
+            Event::from_raw(6, 600.0, 80.0, 22.0, 22.0, 3),
+            Some(Event::DragEnded {
+                frame: (600.0, 80.0, 22.0, 22.0),
+                screen: 3
+            })
+        );
+        assert_eq!(
+            Event::from_raw(7, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::ScreensChanged)
+        );
+        assert_eq!(Event::from_raw(0, 0.0, 0.0, 0.0, 0.0, 0), None);
+        assert_eq!(Event::from_raw(99, 0.0, 0.0, 0.0, 0.0, 0), None);
+    }
+
+    /// AC-21: a sink that panics never unwinds into Swift; an unknown kind reaches no sink.
+    #[test]
+    fn delivery_catches_a_panicking_sink() {
+        let seen = Mutex::new(Vec::new());
+        let sink = |event: Event| seen.lock().unwrap().push(event);
+        deliver(&sink, (3, 0.0, 0.0, 0.0, 0.0, 0));
+        deliver(&sink, (42, 0.0, 0.0, 0.0, 0.0, 0));
+        assert_eq!(*seen.lock().unwrap(), vec![Event::Click]);
+        let panics = |_: Event| panic!("a bug in the sink");
+        deliver(&panics, (3, 0.0, 0.0, 0.0, 0.0, 0));
+    }
+
+    /// AC-22, R-37, R-49: the web bead is not native, and its click opens Settings at General on
+    /// the Mac (the preview off) and Home on Linux and Windows.
+    #[test]
+    fn the_web_bead_opens_settings_on_the_mac_and_home_elsewhere() {
+        assert!(!WebBead.is_native());
+        assert_eq!(web_bead_click(true), BeadClick::SettingsGeneral);
+        assert_eq!(web_bead_click(false), BeadClick::Home);
+        assert_eq!(
+            web_bead_click(cfg!(target_os = "macos")),
+            if cfg!(target_os = "macos") {
+                BeadClick::SettingsGeneral
+            } else {
+                BeadClick::Home
+            }
+        );
+    }
+}

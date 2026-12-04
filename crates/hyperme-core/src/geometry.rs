@@ -7,8 +7,9 @@
 //! so a click on the grip, on a screen where `fitted` shrank the sheet, never overwrites the
 //! remembered size (R-41).
 
-/// The bubble's panel cell, which holds the 14 pt bead; distances in spec 391 are to this cell.
-pub const CELL: f64 = 22.0;
+/// The bubble's panel cell; distances in spec 391 are to this cell. 60 pt since the owner asked for
+/// a big orb of about 56 to 64 pt (3 December 2026); the 0.1 bead does not use it.
+pub const CELL: f64 = 60.0;
 /// How far the bubble, the cards and the sheet stay inside the usable area (R-9, R-10).
 pub const MARGIN: f64 = 12.0;
 /// The gap between the bubble and the sheet (R-10).
@@ -117,7 +118,7 @@ pub enum Corner {
     BottomRight,
 }
 
-/// Where the bubble sits: its edge and the top-left of its 22 pt cell.
+/// Where the bubble sits: its edge and the top-left of its cell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub edge: Edge,
@@ -125,7 +126,7 @@ pub struct Place {
 }
 
 impl Place {
-    /// The bubble's 22 pt cell.
+    /// The bubble's cell.
     pub fn cell(&self) -> Rect {
         Rect {
             x: self.origin.x,
@@ -773,12 +774,12 @@ mod tests {
     fn from_the_bottom_centre_the_sheet_is_centred_above() {
         let place = Place::bottom_centre(LAPTOP);
         let s = sheet(place, LAPTOP, SHEET_DEFAULT).frame;
-        // Cell at y 938 - 12 - 22 = 904; sheet bottom 8 pt above it.
+        // Cell at y 938 - 12 - CELL; sheet bottom 8 pt above it.
         assert_eq!(
             s,
             Rect {
                 x: 546.0,
-                y: 376.0,
+                y: 938.0 - MARGIN - CELL - GAP - 520.0,
                 width: 420.0,
                 height: 520.0
             }
@@ -942,13 +943,13 @@ mod tests {
             limits(place, LAPTOP),
             Limits {
                 min: SHEET_MIN,
-                max: size(1488.0, 913.0 - 12.0 - 22.0 - 8.0 - 12.0),
+                max: size(1488.0, 913.0 - 12.0 - CELL - 8.0 - 12.0),
             }
         );
         let right = snap_on(LAPTOP, pt(LAPTOP.right() - 1.0, 400.0));
         assert_eq!(
             limits(right, LAPTOP).max,
-            size(1512.0 - 12.0 - 22.0 - 8.0 - 12.0, 913.0 - 24.0)
+            size(1512.0 - 12.0 - CELL - 8.0 - 12.0, 913.0 - 24.0)
         );
     }
 
@@ -963,7 +964,7 @@ mod tests {
             height: 420.0,
         };
         let place = Place::bottom_centre(short);
-        let room = 420.0 - 12.0 - 22.0 - 8.0 - 12.0;
+        let room = 420.0 - 12.0 - CELL - 8.0 - 12.0;
         let s = sheet(place, short, SHEET_DEFAULT);
         assert_eq!(s.frame.size(), size(420.0, room));
         assert_close(s.frame.y, short.y + MARGIN, "top");
@@ -988,16 +989,19 @@ mod tests {
         assert_eq!(SHEET_DEFAULT, size(420.0, 520.0));
     }
 
-    /// AC-18: a saved 1600 by 900 opens at 1488 by 859 on the laptop and 1600 by 900 on the
+    /// AC-18: a saved 1600 by 900 opens at 1488 by 821 on the laptop and 1600 by 900 on the
     /// desk screen, and stays saved as 1600 by 900 (R-41).
     #[test]
     fn a_large_saved_size_is_fitted_per_screen_and_kept() {
         let saved = size(1600.0, 900.0);
         let on_laptop = sheet(Place::bottom_centre(LAPTOP), LAPTOP, saved);
-        assert_eq!(on_laptop.frame.size(), size(1488.0, 859.0));
+        assert_eq!(
+            on_laptop.frame.size(),
+            size(1488.0, 913.0 - 12.0 - CELL - 8.0 - 12.0)
+        );
         assert_eq!(
             fitted(saved, Place::bottom_centre(LAPTOP), LAPTOP),
-            size(1488.0, 859.0)
+            size(1488.0, 913.0 - 12.0 - CELL - 8.0 - 12.0)
         );
         let on_desk = sheet(Place::bottom_centre(DESK), DESK, saved);
         assert_eq!(on_desk.frame.size(), saved);

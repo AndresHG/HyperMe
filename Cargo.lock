@@ -1801,6 +1801,7 @@ dependencies = [
  "rusqlite",
  "security-framework",
  "serde_json",
+ "swift-rs",
  "time",
  "tokio",
  "tracing",
