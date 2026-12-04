@@ -104,17 +104,8 @@ fn walk(
                     continue;
                 };
                 let model = map.get(iso_key).and_then(Value::as_str);
-                let check = match (resolve(words, now), model) {
-                    (Some(ours), Some(model)) if agrees(ours, model) => {
-                        DateCheck::Agree(ours.to_string())
-                    }
-                    (Some(ours), Some(model)) => DateCheck::Disagree {
-                        ours: ours.to_string(),
-                        model: model.to_owned(),
-                    },
-                    (None, Some(model)) => DateCheck::ModelOnly(model.to_owned()),
-                    (Some(ours), None) => DateCheck::WordsOnly(ours.to_string()),
-                    (None, None) => continue,
+                let Some(check) = compare(resolve(words, now), model) else {
+                    continue;
                 };
                 found.push(CheckedDate {
                     field: format!("{at}/{words_key}"),
@@ -133,6 +124,38 @@ fn walk(
         }
         _ => {}
     }
+}
+
+/// Our reading against the model's value; `None` when neither has one.
+fn compare(ours: Option<Said>, model: Option<&str>) -> Option<DateCheck> {
+    Some(match (ours, model) {
+        (Some(ours), Some(model)) if agrees(ours, model) => DateCheck::Agree(ours.to_string()),
+        (Some(ours), Some(model)) => DateCheck::Disagree {
+            ours: ours.to_string(),
+            model: model.to_owned(),
+        },
+        (None, Some(model)) => DateCheck::ModelOnly(model.to_owned()),
+        (Some(ours), None) => DateCheck::WordsOnly(ours.to_string()),
+        (None, None) => return None,
+    })
+}
+
+/// One date field checked as [`check_dates`] checks the task tools' (R-11), read as `reading`
+/// says: `None` when its words were not said in `said` or neither side has a value.
+pub fn check_one(
+    words: Option<&str>,
+    model: Option<&str>,
+    said: &str,
+    now: PrimitiveDateTime,
+    reading: Reading,
+) -> Option<DateCheck> {
+    let words = words.filter(|w| was_said(w, &tokens(said)))?;
+    compare(resolve_as(words, now, reading), model)
+}
+
+/// Whether `words` occur, word for word, in `said` (case and accents aside).
+pub fn said_in(words: &str, said: &str) -> bool {
+    was_said(words, &tokens(said))
 }
 
 /// `words` occur, word for word, in `said`.
@@ -172,11 +195,27 @@ const FILLER: [&str; 9] = ["on", "at", "the", "el", "la", "las", "a", "de", "by"
 /// Friday", "next Friday", "el próximo viernes", "el viernes que viene": the next Friday after
 /// today.
 pub fn resolve(words: &str, now: PrimitiveDateTime) -> Option<Said> {
+    resolve_as(words, now, Reading::Task)
+}
+
+/// How a bare hour is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// A task's day and due time, as since 0.2: "at 1" is 01:00, and an hour must be digits.
+    Task,
+    /// A calendar event (spec 232 R-25): an hour may be a word after "at" or "a las" ("at one",
+    /// "a la una"), and a bare hour from 1 to 6 with no "am", "pm" or part of the day is in the
+    /// afternoon, as people book them: "lunch at one" is 13:00 (AC-13).
+    Event,
+}
+
+/// [`resolve`], with a bare hour read as `reading` says.
+pub fn resolve_as(words: &str, now: PrimitiveDateTime, reading: Reading) -> Option<Said> {
     let tokens = tokens(words);
     let mut used = vec![false; tokens.len()];
     let today = now.date();
     let day = day(&tokens, &mut used, today)?;
-    let time = time_of(&tokens, &mut used)?;
+    let time = time_of(&tokens, &mut used, reading)?;
     let whole = tokens
         .iter()
         .zip(&used)
@@ -313,7 +352,7 @@ fn weekday(token: &str) -> Option<Weekday> {
     })
 }
 
-fn number(token: &str) -> Option<i64> {
+pub(super) fn number(token: &str) -> Option<i64> {
     if let Ok(n) = token.parse::<i64>() {
         return (1..=365).contains(&n).then_some(n);
     }
@@ -338,7 +377,7 @@ enum Half {
 
 /// The time said, if any: `Some(None)` for none, `None` when it is not understood (two times,
 /// an hour out of range).
-fn time_of(tokens: &[String], used: &mut [bool]) -> Option<Option<Time>> {
+fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Option<Time>> {
     let mut half = None;
     // A part of the day: "por la tarde", "de la mañana", "in the evening".
     for (phrase, h) in [
@@ -371,7 +410,15 @@ fn time_of(tokens: &[String], used: &mut [bool]) -> Option<Option<Time>> {
             continue;
         }
         let after_marker = i > 0 && matches!(tokens[i - 1].as_str(), "at" | "las" | "la");
-        let Some((mut hour, mut minute, mut said_half)) = clock(t, after_marker) else {
+        // "once" is eleven only after "a las" or "la", never in "at once".
+        let spanish_marker = i > 0 && matches!(tokens[i - 1].as_str(), "las" | "la");
+        let word_hour = (reading == Reading::Event && after_marker)
+            .then(|| hour_word(t))
+            .flatten()
+            .filter(|_| t != "once" || spanish_marker);
+        let Some((mut hour, mut minute, mut said_half)) =
+            clock(t, after_marker).or(word_hour.map(|h| (h, 0, None)))
+        else {
             continue;
         };
         used[i] = true;
@@ -406,6 +453,8 @@ fn time_of(tokens: &[String], used: &mut [bool]) -> Option<Option<Time>> {
             Some(Half::Pm) if hour < 12 => hour += 12,
             // 12am is midnight, 12:30am half past it.
             Some(Half::Am) if hour == 12 => hour = 0,
+            // An event "at 1" is at 13:00 (spec 232 AC-13).
+            None if reading == Reading::Event && (1..=6).contains(&hour) => hour += 12,
             _ => {}
         }
         if minute > 59 || hour > 23 {
@@ -441,4 +490,24 @@ fn clock(token: &str, after_marker: bool) -> Option<(u8, u8, Option<Half>)> {
         return (h <= 23).then_some((h, 0, half));
     }
     None
+}
+
+/// An hour said as a word, after "at" or "a las" (events only): "one" to "twelve", "una" to
+/// "doce".
+fn hour_word(token: &str) -> Option<u8> {
+    Some(match token {
+        "one" | "una" => 1,
+        "two" | "dos" => 2,
+        "three" | "tres" => 3,
+        "four" | "cuatro" => 4,
+        "five" | "cinco" => 5,
+        "six" | "seis" => 6,
+        "seven" | "siete" => 7,
+        "eight" | "ocho" => 8,
+        "nine" | "nueve" => 9,
+        "ten" | "diez" => 10,
+        "eleven" | "once" => 11,
+        "twelve" | "doce" => 12,
+        _ => return None,
+    })
 }
