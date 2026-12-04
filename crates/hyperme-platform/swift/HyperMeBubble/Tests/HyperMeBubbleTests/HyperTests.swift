@@ -46,10 +46,25 @@ final class HyperTests: XCTestCase {
     }
 
     /// The system tells the workspace's notification center that an accessibility display option
-    /// changed (the notification Hyper listens to while alive).
-    private func postDisplayOptionsChanged() {
-        NSWorkspace.shared.notificationCenter.post(
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
+    /// changed (the notification Hyper listens to while alive). Hyper hears it on the main queue,
+    /// so this waits for a block queued after it: the observers' blocks have run by then.
+    private func postDisplayOptionsChanged(fromBackground: Bool = false) {
+        let post: @Sendable () -> Void = {
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                object: NSWorkspace.shared)
+        }
+        if fromBackground {
+            let done = expectation(description: "posted")
+            let t = Thread { post(); done.fulfill() }
+            t.start()
+            wait(for: [done], timeout: 5)
+        } else {
+            post()
+        }
+        let flushed = expectation(description: "main queue flushed")
+        DispatchQueue.main.async { flushed.fulfill() }
+        wait(for: [flushed], timeout: 5)
     }
 
     private let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
@@ -88,7 +103,13 @@ final class HyperTests: XCTestCase {
         var reduce = false
         hyper.reduceMotion = { reduce }
         hyper.setMode(.alive, animated: false)
-        hyper.gesture(.hop)
+        // A movement under way. Kept on completion, because Core Animation drops a finished
+        // animation on a layer that is on no screen as soon as the run loop turns.
+        let movement = CABasicAnimation(keyPath: "transform.rotation.z")
+        movement.toValue = 0.1
+        movement.duration = 100
+        movement.isRemovedOnCompletion = false
+        hyper.pose.add(movement, forKey: "gesture")
         reduce = true
         postDisplayOptionsChanged()
         XCTAssertEqual(animations(hyper), ["gesture"])
@@ -131,6 +152,18 @@ final class HyperTests: XCTestCase {
         hyper.setMode(.alive, animated: false)
         XCTAssertEqual(hyper.face.opacity, 1)
         XCTAssertEqual(animations(hyper), [])
+    }
+
+    /// R-46: the system may post the notification from any thread; Hyper changes on the main one.
+    func testAPostFromAnotherThreadIsHandledOnMain() {
+        let hyper = makeHyper()
+        var reduce = true
+        hyper.reduceMotion = { reduce }
+        hyper.setMode(.alive, animated: false)
+        reduce = false
+        postDisplayOptionsChanged(fromBackground: true)
+        XCTAssertEqual(animations(hyper).count, 5)
+        hyper.setMode(.still, animated: false)
     }
 
     /// R-46: a Hyper that is gone while alive is not kept alive by its listening to the setting.
@@ -292,6 +325,7 @@ final class HyperTests: XCTestCase {
     /// Never while dictating; waiting again schedules the next one.
     func testNoMovementWhileDictating() {
         let hyper = makeHyper()
+        hyper.reduceMotion = { false }
         hyper.idleGestures = true
         hyper.setMode(.listening, animated: false)
         XCTAssertFalse(hyper.gestureScheduled)

@@ -62,7 +62,7 @@ final class HyperLayer: CALayer {
     private var handLayers: [CALayer] = []
     private var levelTimer: Timer?
     /// Listens for the Reduce motion setting changing, only while alive (nil otherwise).
-    private var motionListener: WeakHyperTarget?
+    private var motionListener: NSObjectProtocol?
     private var level: CGFloat = 0
     private var phase: CGFloat = 0
     private var fakeClock: Double = 0
@@ -299,13 +299,16 @@ final class HyperLayer: CALayer {
     /// Alive follows the Reduce motion setting (spec 391, R-46): on, nothing is attached and Hyper
     /// looks as in still; off, the loops run. The system's notification says when the setting
     /// changes, so nothing polls; it is listened to only while alive, and the listener holds Hyper
-    /// weakly, so a Hyper that is gone is not kept alive by it.
+    /// weakly, so a Hyper that is gone is not kept alive by it. The notification is delivered on the
+    /// main queue whichever thread posts it (Apple does not say which does), so the handler never
+    /// runs off the main actor.
     private func listenForReduceMotion() {
-        let listener = WeakHyperTarget(self)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            listener, selector: #selector(WeakHyperTarget.displayOptionsChanged),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        motionListener = listener
+        let target = WeakHyperTarget(self)
+        motionListener = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { target.hyper?.applyReduceMotion() }
+        }
         applyReduceMotion()
     }
 
@@ -343,7 +346,8 @@ final class HyperLayer: CALayer {
         hands.add(loop("transform.translation.y", [0, 1.6, 0], 3.6, offset: 0.7), forKey: "hands")
     }
 
-    /// Only the loops: a movement or a wave under way finishes.
+    /// Only the loops: a movement or a wave under way finishes. A loop that stops mid-cycle snaps
+    /// back to rest in one frame; that is intended (no extra animation under Reduce motion).
     private func stopAliveLoops() {
         for (layer, key) in zip([pose, eyes, dotGroup, trails, hands], Self.aliveKeys) {
             layer.removeAnimation(forKey: key)
@@ -498,14 +502,13 @@ final class HyperLayer: CALayer {
     }
 }
 
-/// What the small movements' timer and the Reduce motion notification call: it holds Hyper
-/// weakly, so neither keeps a Hyper that is gone alive (review of PR 440).
+/// What the small movements' timer and the Reduce motion observer's block hold: Hyper only weakly,
+/// so neither keeps a Hyper that is gone alive (review of PR 440).
 @MainActor
 private final class WeakHyperTarget: NSObject {
     weak var hyper: HyperLayer?
     init(_ hyper: HyperLayer) { self.hyper = hyper }
     @objc func fire() { hyper?.gestureDue() }
-    @objc func displayOptionsChanged() { hyper?.applyReduceMotion() }
 }
 
 /// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
