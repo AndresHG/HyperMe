@@ -1,15 +1,16 @@
 #!/bin/sh
-# Spec 391, slice 1a: the owner's gate for the native bubble (AC-23, R-33 to R-36, R-50). Two
-# short test copies of a measuring build, one after the other, each stopped by its own pid; the
-# owner's installed HyperMe keeps running (and keeps dictating: the copies' own hotkey presses go
-# nowhere).
+# Spec 391, slice 1a: the owner's gate for the native bubble (AC-23, R-33 to R-36, R-50). One
+# short test copy of a measuring build, stopped by its own pid; the owner's installed HyperMe keeps
+# running (and keeps dictating: the copy's own hotkey presses go nowhere). About 8 minutes:
+# 20 hotkey taps in the app (`HYPERME_PERF_TAPS`), 100 s idle, 100 s idle with the ring on, then
+# 3 minutes of gestures by the owner with TextEdit in front (a notification says when to start and
+# stop): hover the bubble, click it, drag it, and one long drag of about 30 s.
 #
-#   1. bead (0.2 preview off, 0.1 exactly), about 3 minutes, nothing to do:
-#      20 hotkey taps in the app (`HYPERME_PERF_TAPS`), then 100 s idle.
-#   2. native (preview on), about 8 minutes:
-#      20 taps, 100 s idle, 100 s idle with the ring on, then 3 minutes of gestures by the owner
-#      with TextEdit in front (a notification says when to start and stop): hover the bubble,
-#      click it, drag it, and one long drag of about 30 s.
+# The 0.1 bead is no longer measured here: it ran with the 0.2 preview switch off, and that
+# switch was removed on 4 December 2026 (#497). The reference is the bead row recorded in
+# docs/results/2026-12-04-hyper-gate-3.md (per process, the corrected method): the copy 26.0 MB, the copy
+# and its new WebKit helpers 66.4 MB, idle CPU 2.02%; tap to recording 60.3 ms and to the pill's
+# first frame 87.0 ms (medians). Not gate 1 or 2's totals, which counted every new WebKit process.
 #
 # Memory is the physical footprint (`footprint`) of the copy and the WebKit helpers new since it
 # started; CPU is the CPU time they used over each 100 s, from `ps`. Key-down to recording and to
@@ -17,7 +18,7 @@
 # Focus and drag steps come from the gate's own log (app/src-tauri/src/gate391.rs).
 #
 #   cargo build --release -p hyperme-app --features custom-protocol,gate391
-#   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures|hyper] [--watch] [path/to/hyperme]
+#   scripts/gate-391.sh [--out FILE] [--only native|gestures|hyper|sheet] [--watch] [path/to/hyperme]
 #
 # `--only hyper` is the owner's gate for Hyper in the native bubble (Hyper.swift, the gate plan of
 # `HyperSpike`): one copy, the bubble in the middle of the main screen, about 6 minutes measured
@@ -41,8 +42,7 @@
 # done (6 minutes at most). It prints only the focus and drag tables and sends no notification.
 #
 # Local only, never in CI: it needs a display and the Microphone permission. Numbers only.
-# It sets `[preview] v0_2` in the test copies' config ("HyperMe Dev") for each run and puts the
-# file back as it was at the end. Stopped early (Ctrl-C or TERM), it stops the copy, writes the
+# It keeps a copy of the test copies' config ("HyperMe Dev") and puts it back at the end. Stopped early (Ctrl-C or TERM), it stops the copy, writes the
 # report with what it measured so far (marked as stopped), puts the config back and exits.
 set -eu
 
@@ -62,8 +62,6 @@ done
 
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 [ -f "$config" ] || { echo "No test-copy config at $config: run a test copy once first." >&2; exit 1; }
-# Each run sets the preview by rewriting this line; without it every run would be 0.1.
-grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $config: add one." >&2; exit 1; }
 work=$(mktemp -d)
 cp "$config" "$work/config.backup"
 app_pid=""
@@ -159,10 +157,9 @@ since() { echo $(( $(date +%s) - started )); }
 until_s() { while [ "$(since)" -lt "$1" ]; do sleep 1; done; }
 notify() { osascript -e "display notification \"$1\" with title \"HyperMe gate\"" >/dev/null 2>&1 || true; }
 
-# One copy: preview on or off; writes "$work/<name>.*".
+# The native copy; writes "$work/<name>.*".
 run() {
-  name=$1 preview=$2
-  sed -i '' "s/^v0_2 = .*/v0_2 = $preview/" "$config"
+  name=$1
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/$name.marks" HYPERME_PERF_TAPS=20 \
     HYPERME_GATE_391="$work/$name.gate" "$app" >/dev/null 2>&1 &
@@ -174,16 +171,14 @@ run() {
   until_s 60
   c0=$(cpu); until_s 160; c1=$(cpu)
   echo "idle $(memory "$name-idle") $(echo "scale=3; ($c1 - $c0)" | bc)" > "$work/$name.idle"
-  if [ "$preview" = true ]; then
-    # gate391.rs turns the ring on at 170 s and off at 290 s.
-    until_s 180; c0=$(cpu); until_s 280; c1=$(cpu)
-    echo "ringed $(memory "$name-ringed") $(echo "scale=3; ($c1 - $c0)" | bc)" >> "$work/$name.idle"
-    until_s 300
-    notify "Start: hover, click and drag the bubble, with one long drag of about 30 s. 3 minutes."
-    echo "$name: gestures for 3 minutes" >&2
-    until_s 480
-    notify "Done, thank you. The test copy stops now."
-  fi
+  # gate391.rs turns the ring on at 170 s and off at 290 s.
+  until_s 180; c0=$(cpu); until_s 280; c1=$(cpu)
+  echo "ringed $(memory "$name-ringed") $(echo "scale=3; ($c1 - $c0)" | bc)" >> "$work/$name.idle"
+  until_s 300
+  notify "Start: hover, click and drag the bubble, with one long drag of about 30 s. 3 minutes."
+  echo "$name: gestures for 3 minutes" >&2
+  until_s 480
+  notify "Done, thank you. The test copy stops now."
   kill "$app_pid" 2>/dev/null || { echo "$name: the copy stopped before the end of its run." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
   sleep 2
@@ -211,7 +206,6 @@ print(f"{min(n['entered'], 10)}/10 {min(n['click'], 10)}/10 {min(n['drag_ended']
 PY2
 }
 gestures() {
-  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
     "$app" >/dev/null 2>&1 &
   app_pid=$!
@@ -241,7 +235,6 @@ live_count() {
 hyper() {
   nm "$app" 2>/dev/null | grep -q HyperSpike ||
     { echo "hyper: $app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
-  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=20 \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
@@ -273,7 +266,6 @@ hyper() {
 
 # Slice 3's quick sheet, by the owner (see the header).
 sheet() {
-  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
     HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 HYPERME_GATE_391_SHEET=1 \
     "$app" >/dev/null 2>&1 &
@@ -403,9 +395,10 @@ that started during the run are listed but left out):
 
 $procs_table
 
-Budgets: idle within 2 MB of the bead (74.3 MB, gate of 3 December 2026) and 0.0% CPU (R-34,
-R-35); key-down to recording under 50 ms and the first listening frame no slower than 0.1's pill
-(111.9 ms median, same gate) (R-50, R-52); never active or key (R-2).
+Budgets: idle within 2 MB of the 0.1 bead (the copy 26.0 MB, with its new WebKit helpers
+66.4 MB, per process, docs/results/2026-12-04-hyper-gate-3.md) and 0.0% CPU (R-34, R-35); key-down to recording
+under 50 ms and the first listening frame no slower than 0.1's pill (87.0 ms median, same file)
+(R-50, R-52); never active or key (R-2).
 "
   emit
   return 0
@@ -457,15 +450,15 @@ report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
 
 | Idle, 100 s (app and its new WebKit helpers) | Footprint | CPU time (share) |
 | --- | --- | --- |
-| 0.1 bead (preview off) | $(idle_row bead idle) |
+| 0.1 bead, recorded (docs/results/2026-12-04-hyper-gate-3.md) | 66.4 MB (the copy 26.0 MB) | 2.020% |
 | Native bubble with Hyper (size $(native_size)) | $(idle_row native idle) |
 | Native bubble with Hyper (size $(native_size)), ringed | $(idle_row native ringed) |
 
 | Hotkey tap to | Median | 90th | Slowest | Timed |
 | --- | --- | --- | --- | --- |
-| Recording, 0.1 bead | $(presses bead recording) |
+| Recording, 0.1 bead (recorded) | 60.3 | - | - | - |
 | Recording, $native_label | $(presses native recording) |
-| Pill's first frame, 0.1 bead | $(presses bead 'drawn recording') |
+| Pill's first frame, 0.1 bead (recorded) | 87.0 | - | - | - |
 | Pill's first frame, $native_label | $(presses native 'drawn recording') |
 
 $analysis
@@ -475,7 +468,8 @@ that started during the run are listed but left out):
 
 $procs_table
 
-Budgets: idle within 2 MB of the bead and 0.0% CPU (R-34, R-35); key-down to recording under
+Budgets: idle within 2 MB of the recorded 0.1 bead (per process, docs/results/2026-12-04-hyper-gate-3.md) and 0.0%
+CPU (R-34, R-35); key-down to recording under
 50 ms and the pill's first frame no slower than 0.1 (R-50, R-52); the bubble under the pointer at
 the display's rate (R-33); never active or key (R-2).
 "
@@ -486,9 +480,8 @@ case "$only" in
   sheet) sheet ;;
   gestures) gestures ;;
   hyper) hyper ;;
-  native) run native true ;;
-  bead) run bead false ;;
-  *) run bead false; run native true ;;
+  bead) echo "The bead run is gone with the 0.2 preview switch (#497): compare against docs/results/2026-12-04-hyper-gate-3.md." >&2; exit 1 ;;
+  *) run native ;;
 esac
 
 report_all
