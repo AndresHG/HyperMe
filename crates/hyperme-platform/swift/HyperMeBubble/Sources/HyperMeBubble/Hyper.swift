@@ -348,6 +348,8 @@ final class HyperLayer: CALayer {
     var gestureScheduled: Bool { gestureTimer != nil }
     /// How many movements have played (tests).
     private(set) var gesturesPlayed = 0
+    /// Told of each movement that falls due and plays (the gate logs them).
+    var onGesture: (@MainActor (HyperGesture) -> Void)?
 
     private func scheduleGesture() {
         gestureTimer?.invalidate()
@@ -362,7 +364,10 @@ final class HyperLayer: CALayer {
 
     @objc private func gestureDue() {
         gestureTimer = nil
-        if !reduceMotion() { gesture(HyperGesture.allCases.randomElement()!) }
+        if !reduceMotion(), let kind = HyperGesture.allCases.randomElement() {
+            gesture(kind)
+            onGesture?(kind)
+        }
         scheduleGesture()
     }
 
@@ -535,6 +540,7 @@ final class HyperSpike {
         host.layer?.addSublayer(hyper)
         // The small movements while waiting are on, so the gate measures them (still and alive).
         hyper.idleGestures = true
+        hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
         let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]

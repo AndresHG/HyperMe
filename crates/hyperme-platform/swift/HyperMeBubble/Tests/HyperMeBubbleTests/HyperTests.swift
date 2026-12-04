@@ -207,9 +207,12 @@ final class HyperTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(hyper.gesturesPlayed, 0)
         XCTAssertTrue(hyper.gestureScheduled)
+        var told: [HyperGesture] = []
+        hyper.onGesture = { told.append($0) }
         hyper.reduceMotion = { false }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertGreaterThan(hyper.gesturesPlayed, 0)
+        XCTAssertEqual(told.count, hyper.gesturesPlayed, "each movement that plays is told")
         hyper.idleGestures = false
     }
 }
