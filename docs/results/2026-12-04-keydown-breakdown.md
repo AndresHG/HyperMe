@@ -219,3 +219,26 @@ On a Mac where the permission was never given, the status reads "not determined"
 device is touched at launch and the first dictation's start brings up macOS's prompt as before
 (test `without_permission_prepare_opens_nothing`). That state could not be run here without
 resetting the owner's permissions.
+
+## Prepare at launch: idle footprint (run 7)
+
+One test copy of this branch (4cb69b4, release with `custom-protocol,gate391`, the "HyperMe Dev"
+config), no taps and no microphone use beyond the stream prepared at launch. After 20 s, the
+physical footprint (`footprint`, as `scripts/gate-391.sh` reads it) of the copy and the three
+WebKit helpers that started with it was sampled every 10 s for 60 s. The copy was then stopped
+by its pid. Load average was 75 to 131 from other sessions' builds; memory free 30%.
+
+| Process | Footprint, 6 samples |
+| --- | --- |
+| HyperMe (the copy), AVFoundation linked and the stream prepared | 20 to 21 MB |
+| WebKit GPU | 3.2 MB |
+| WebKit Networking | 3.8 MB |
+| WebKit WebContent | 4.0 MB |
+| Total | 31 to 32 MB |
+
+Against gate 3 the same day (`2026-12-04-hyper-gate-3.md`, 96f279b, without prepare), whose
+copy read 26.0 MB (0.1 bead, idle) and 24.0 MB (Hyper): the app's own footprint shows no growth
+from linking AVFoundation and holding a prepared, never-started input stream. The helpers are
+not comparable: this copy never showed the pill or took a tap, so its web page did little, while
+gate 3 measured after its taps. The idle budget (under 100 MB) holds either way. A same-commit
+"without" would need a second copy built without prepare; it was not run.
