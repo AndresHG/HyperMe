@@ -858,12 +858,42 @@ fn invisible(c: char) -> bool {
     get_general_category(c) == GeneralCategory::Format
 }
 
-/// `text` as a model reads it, for the tag-absence check: format characters dropped, the
+/// Variation selectors (category Mn, so not caught by [`invisible`]): U+FE00 to U+FE0F and the
+/// supplement U+E0100 to U+E01EF. Most screens show nothing for them, so a text could put them
+/// between the letters of a word such as `untrusted` while a model still reads them (#443).
+fn selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// `text` without what it could hide from the user, as it goes to a model: every [`invisible`]
+/// character and every [`selector`] dropped, except one emoji presentation selector (U+FE0E text
+/// style, U+FE0F emoji style) right after an emoji base, so the model sees the emoji meant. An
+/// emoji base here is an Other Symbol (category So), which holds the emoji, `©` and `®`; a
+/// second selector after it, or one after any other character, is dropped. A keycap such as
+/// `1️⃣` loses its selector and reaches the model as `1⃣`. The kept selector cannot hide a
+/// letter: it sits only after a symbol, never inside a word or a tag name, and [`as_read`] drops
+/// every selector for the tag-absence check. Stored and displayed text is untouched (#443).
+fn shown(text: &str) -> String {
+    use unicode_general_category::{GeneralCategory, get_general_category};
+    let mut out = String::with_capacity(text.len());
+    let mut after_base = false;
+    for c in text.chars().filter(|&c| !invisible(c)) {
+        let keep = !selector(c) || (after_base && matches!(c, '\u{FE0E}' | '\u{FE0F}'));
+        if keep {
+            out.push(c);
+        }
+        after_base = !selector(c) && get_general_category(c) == GeneralCategory::OtherSymbol;
+    }
+    out
+}
+
+/// `text` as a model reads it, for the tag-absence check: format characters and every
+/// variation selector dropped (the emoji ones too, so this is stricter than [`shown`]), the
 /// full-width forms of ASCII (U+FF01 to U+FF5E) folded to ASCII, and lowercase. A random part
-/// absent from this cannot be written by the text in any hidden or wide form (#416).
+/// absent from this cannot be written by the text in any hidden or wide form (#416, #443).
 fn as_read(text: &str) -> String {
     text.chars()
-        .filter(|&c| !invisible(c))
+        .filter(|&c| !invisible(c) && !selector(c))
         .map(|c| match c {
             '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFF01 + 0x21).unwrap_or(c),
             c => c,
@@ -877,16 +907,15 @@ fn absent(part: &str, texts: &[&str]) -> bool {
     texts.iter().all(|t| !as_read(t).contains(part))
 }
 
-/// `text` with every tag that could end a wrapper defused. Invisible characters are dropped and
-/// full-width `＜`, `／` and `＞` folded to `<`, `/` and `>` first; then a `<`, any spacing, an
+/// `text` with every tag that could end a wrapper defused. Hidden characters are dropped as
+/// [`shown`] does and full-width `＜`, `／` and `＞` folded to `<`, `/` and `>` first; then a `<`, any spacing, an
 /// optional `/` and any spacing, then `untrusted` or `user_words` in any case gets a hyphen after
 /// that word (in place of an underscore), so no wrapper tag survives (#389; spec 381's tag gap). Other text,
 /// `<` included, is left as it was. A look-alike letter is not caught here: the random part of
 /// [`Fence`] is what it cannot guess.
 fn defuse(text: &str) -> String {
-    let folded: String = text
+    let folded: String = shown(text)
         .chars()
-        .filter(|&c| !invisible(c))
         .map(|c| match c {
             '\u{FF1C}' => '<',
             '\u{FF0F}' => '/',
@@ -1796,5 +1825,21 @@ mod tests {
         }
         // Tag characters are dropped, not folded: they hold no copy a model reads as the part.
         assert!(absent(part, &[&tags]));
+    }
+
+    /// #443: a random part written with variation selectors between its digits, the emoji
+    /// presentation ones included, counts as present.
+    #[test]
+    fn a_part_hidden_with_variation_selectors_counts_as_present() {
+        let part = "1a2b3c4d";
+        for hidden in [
+            "1a2b\u{FE0F}3c4d",
+            "1\u{FE0E}a2b3c4d",
+            "1a\u{FE00}2b3c4d",
+            "1a2b3c\u{E0100}\u{E01EF}4d",
+            "\u{2764}\u{FE0F}1a2b3c4d",
+        ] {
+            assert!(!absent(part, &[hidden]), "{hidden:?}");
+        }
     }
 }

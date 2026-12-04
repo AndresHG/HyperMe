@@ -75,10 +75,6 @@ struct Shared {
 /// Key-down timing marks (#441), written only when `HYPERME_PERF_LOG` is set (macOS).
 mod perf {
     #[cfg(target_os = "macos")]
-    pub fn mark(name: &str) {
-        crate::perf_marks::mark(name);
-    }
-    #[cfg(target_os = "macos")]
     pub fn mark_at(name: &str, ns: u64) {
         crate::perf_marks::mark_at(name, ns);
     }
@@ -86,8 +82,6 @@ mod perf {
     pub fn now() -> u64 {
         crate::perf_marks::uptime_ns()
     }
-    #[cfg(not(target_os = "macos"))]
-    pub fn mark(_: &str) {}
     #[cfg(not(target_os = "macos"))]
     pub fn mark_at(_: &str, _: u64) {}
     #[cfg(not(target_os = "macos"))]
@@ -196,6 +190,35 @@ impl CpalMicrophone {
             }),
         }
     }
+
+    /// Builds the stream for the current choice on a short-lived thread and leaves it paused,
+    /// so the first dictation after launch does not pay for the build on key-down (90 to
+    /// 100 ms, #441; the owner's yes, 4 December 2026). Only when `granted` (the microphone
+    /// permission, read without prompting): opening the device before that would bring up
+    /// macOS's prompt at launch. Building initialises the audio unit and never starts it, so
+    /// the microphone indicator stays off. Returns whether it began.
+    pub fn prepare(&self, granted: bool) -> bool {
+        if !granted {
+            return false;
+        }
+        let core = self.core.clone();
+        std::thread::Builder::new()
+            .name("hyperme-mic-prepare".into())
+            .spawn(move || {
+                // Under the lock, so a key-down meanwhile waits for this build and reuses it.
+                let mut state = core.lock();
+                if state.stream.is_some() || state.recording {
+                    return;
+                }
+                let built = choose(&core.preference.get(), None).and_then(|d| core.build(&d));
+                match built {
+                    Ok(built) => state.stream = Some(built),
+                    // The first start tries again and reports it.
+                    Err(e) => tracing::warn!("microphone: not prepared: {}", e.message),
+                }
+            })
+            .is_ok()
+    }
 }
 
 impl Core {
@@ -288,17 +311,55 @@ impl Core {
     }
 }
 
-/// The marks of a dictation's first buffer (#441), once it has stopped: when the first callback
-/// arrived, and its first sample, which is the arrival less the buffer's length.
-fn first_buffer_marks(shared: &Shared, device_rate: u32) {
+/// A stream that can be started; the seam `play_or_rebuild` is tested through.
+trait Playable {
+    fn play(&self) -> Result<(), String>;
+}
+
+impl Playable for Built {
+    fn play(&self) -> Result<(), String> {
+        self.stream.play().map_err(|e| e.to_string())
+    }
+}
+
+/// Starts the stream in `slot`. A reused one (prepared at launch or kept from the last
+/// dictation; `fresh` is false) that fails, as after sleep and wake or a Bluetooth reconnect,
+/// is dropped and `rebuild` runs once, so that dictation still starts (reviews of #466). A
+/// stream that fails to start is never kept.
+fn play_or_rebuild<S: Playable>(
+    slot: &mut Option<S>,
+    fresh: bool,
+    rebuild: impl FnOnce() -> Result<S, Error>,
+) -> Result<(), Error> {
+    let failed = |e: String| device_error(format!("could not start the microphone: {e}"));
+    let Some(stream) = slot.as_ref() else {
+        return Err(device_error("the microphone stream is missing"));
+    };
+    let Err(e) = stream.play() else {
+        return Ok(());
+    };
+    *slot = None;
+    if fresh {
+        return Err(failed(e));
+    }
+    tracing::warn!("microphone: the kept stream did not start ({e}); building a new one");
+    let stream = rebuild()?;
+    stream.play().map_err(failed)?;
+    *slot = Some(stream);
+    Ok(())
+}
+
+/// The times of a dictation's first buffer (#441), once it has stopped: when the first callback
+/// arrived, and its first sample, which is the arrival less the buffer's length. Taken once:
+/// `None` until a callback has come, and after they were taken.
+fn first_buffer_times(shared: &Shared, device_rate: u32) -> Option<(u64, u64)> {
     let at = shared.first_at.swap(0, Ordering::SeqCst);
     if at == 0 || device_rate == 0 {
-        return;
+        return None;
     }
     let frames = shared.first_frames.load(Ordering::SeqCst);
     let length = frames * 1_000_000_000 / u64::from(device_rate);
-    perf::mark_at("first buffer", at);
-    perf::mark_at("first sample", at.saturating_sub(length));
+    Some((at, at.saturating_sub(length)))
 }
 
 fn device_error(what: impl fmt::Display) -> Error {
@@ -310,7 +371,9 @@ fn device_error(what: impl fmt::Display) -> Error {
 
 impl Microphone for CpalMicrophone {
     fn start(&mut self) -> Result<(), Error> {
-        perf::mark("mic start");
+        // The marks' times are taken here and written once the lock is released: file work
+        // under the lock would delay the start it measures (review of #459).
+        let entered = perf::now();
         let core = &self.core;
         let preferred = core.preference.get();
         let mut state = core.lock();
@@ -322,6 +385,7 @@ impl Microphone for CpalMicrophone {
             .as_ref()
             .filter(healthy)
             .is_some_and(|built| preferred.first() == Some(&built.name));
+        let mut fresh = false;
         if !on_first {
             let device = choose(&preferred, None)?;
             let reusable =
@@ -331,36 +395,47 @@ impl Microphone for CpalMicrophone {
             if !reusable {
                 state.stream = None;
                 state.stream = Some(core.build(&device)?);
+                fresh = true;
             }
         }
-        let Some(built) = &state.stream else {
-            return Err(device_error("the microphone stream is missing"));
-        };
-        built.shared.first_at.store(0, Ordering::SeqCst);
-        built.shared.reset.store(true, Ordering::SeqCst);
-        perf::mark("mic play");
-        let played = built.stream.play();
-        perf::mark("mic started");
-        if let Err(e) = played {
-            state.stream = None;
-            return Err(device_error(format!("could not start the microphone: {e}")));
+        if let Some(built) = &state.stream {
+            built.shared.first_at.store(0, Ordering::SeqCst);
+            built.shared.reset.store(true, Ordering::SeqCst);
         }
-        state.recording = true;
-        Ok(())
+        let playing = perf::now();
+        let result = play_or_rebuild(&mut state.stream, fresh, || {
+            choose(&preferred, None).and_then(|device| core.build(&device))
+        });
+        let started = perf::now();
+        if result.is_ok() {
+            state.recording = true;
+        }
+        drop(state);
+        perf::mark_at("mic start", entered);
+        perf::mark_at("mic play", playing);
+        perf::mark_at("mic started", started);
+        result
     }
 
     fn stop(&mut self) {
         let mut state = self.core.lock();
         state.recording = false;
-        if let Some(built) = &state.stream {
-            first_buffer_marks(&built.shared, built.device_rate);
-        }
+        let first = state
+            .stream
+            .as_ref()
+            .and_then(|built| first_buffer_times(&built.shared, built.device_rate));
         // Up to 20 ms of audio still in the framer is dropped by the next start's reset.
         // A stream that cannot pause would keep the microphone in use: release it.
         if let Some(built) = &state.stream
             && built.stream.pause().is_err()
         {
             state.stream = None;
+        }
+        drop(state);
+        // After the pause and outside the lock (review of #459).
+        if let Some((arrived, sampled)) = first {
+            perf::mark_at("first buffer", arrived);
+            perf::mark_at("first sample", sampled);
         }
     }
 }
@@ -473,6 +548,93 @@ mod tests {
     fn microphone_is_send() {
         fn send<T: Send>() {}
         send::<CpalMicrophone>();
+    }
+
+    /// Review of #459: the first buffer's times are read under the lock and written to the file
+    /// after it, so the arrival and the first sample come back as numbers, once per dictation.
+    #[test]
+    fn first_buffer_times_are_taken_once() {
+        let shared = Shared::default();
+        assert_eq!(first_buffer_times(&shared, 48_000), None);
+        shared.first_at.store(1_000_000_000, Ordering::SeqCst);
+        // 480 frames at 48 kHz is 10 ms.
+        shared.first_frames.store(480, Ordering::SeqCst);
+        assert_eq!(
+            first_buffer_times(&shared, 48_000),
+            Some((1_000_000_000, 990_000_000))
+        );
+        assert_eq!(first_buffer_times(&shared, 48_000), None);
+    }
+
+    /// A stream that plays or fails, for `play_or_rebuild`.
+    struct FakeStream {
+        fails: bool,
+    }
+
+    impl Playable for FakeStream {
+        fn play(&self) -> Result<(), String> {
+            if self.fails {
+                Err("the device is gone".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// Reviews of #466: a reused stream (prepared at launch, or kept from the last dictation)
+    /// may fail to start after sleep and wake or a Bluetooth reconnect. It is dropped, a new
+    /// one is built once and started, and the dictation goes on.
+    #[test]
+    fn a_reused_stream_that_fails_is_rebuilt_once() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, false, || {
+            builds += 1;
+            Ok(FakeStream { fails: false })
+        });
+        assert!(started.is_ok());
+        assert_eq!(builds, 1);
+        assert!(slot.is_some_and(|s| !s.fails));
+    }
+
+    /// A stream built for this very start that fails is not built again: the device is the
+    /// trouble, and the error goes to the user at once.
+    #[test]
+    fn a_fresh_stream_that_fails_is_not_rebuilt() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, true, || {
+            builds += 1;
+            Ok(FakeStream { fails: false })
+        });
+        assert!(started.is_err());
+        assert_eq!(builds, 0);
+        assert!(slot.is_none());
+    }
+
+    /// One retry only: when the rebuilt stream fails too, the error comes back and no stream
+    /// is kept.
+    #[test]
+    fn a_rebuilt_stream_that_fails_too_gives_the_error() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, false, || {
+            builds += 1;
+            Ok(FakeStream { fails: true })
+        });
+        assert!(started.is_err());
+        assert_eq!(builds, 1);
+        assert!(slot.is_none());
+    }
+
+    /// #441: without the microphone permission, preparing touches no device, so a launch never
+    /// brings up macOS's prompt.
+    #[test]
+    fn without_permission_prepare_opens_nothing() {
+        let (tx, _rx) = mpsc::channel(1);
+        let mic = CpalMicrophone::new(tx, 24_000);
+        assert!(!mic.prepare(false));
+        assert!(mic.core.lock().stream.is_none());
     }
 
     #[test]
