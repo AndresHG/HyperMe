@@ -192,3 +192,15 @@ MB and 15 MB in the other runs).
   time makes the reading after a walk reliable.
 - Fix 2 meets 130 MB when Calendar opens (119.4 MB). After a 20-week walk it does not: 131.5 to
   157.5 MB from 20 s on, and 166 to 195 MB at 10 s.
+
+### Against AC-12 as amended (D-11, owner, 4 December 2026)
+
+| AC-12 | Fix 2 | Verdict |
+| --- | --- | --- |
+| On opening, under 130 MB, 10 s after ⌘7 | 119.4 MB | Passes |
+| After a 20-week walk, under 160 MB, 30 s after the last move | 135.4, 157.5, 131.5 MB (three cycles of the drain run) | Passes, with 2.5 MB to spare in the worst cycle |
+| 30 s after close: under 100 MB, Home's page process gone | 70.4 to 70.5 MB, gone every time | Passes |
+| Five cycles grow it by no more than 5 MB | +0.0 MB | Passes |
+
+The drain run's copy idled about 18 MB higher than the other runs (above). #499 looks for less
+work per step, to bring the after-walk reading back toward 130 MB.
