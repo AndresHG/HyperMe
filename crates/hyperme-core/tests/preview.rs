@@ -33,6 +33,40 @@ fn a_retired_v0_2_line_still_loads_and_is_ignored() {
     }
 }
 
+/// Security review of PR 505: a 0.1 file with the 0.2 switch off and a stale `v0_3 = true` keeps
+/// 0.3 off after the upgrade, as it was before, so no mail pull or Linear starts by surprise.
+/// `v0_2 = true` (the owner's copy) leaves 0.3 to its own switch. Turning 0.3 on in Settings
+/// takes the old line out, so the choice counts.
+#[test]
+fn a_0_1_file_with_0_2_off_keeps_0_3_off() {
+    let stale = |v0_2: &str| {
+        DEFAULT_CONFIG
+            .replacen("v0_3 = false", "v0_3 = true", 1)
+            .replacen("[preview]\n", &format!("[preview]\nv0_2 = {v0_2}\n"), 1)
+    };
+    let off = parse(&stale("false"));
+    assert!(off.preview.v0_3);
+    assert!(!preview::v0_3(&off));
+    assert!(!preview::v0_3_or_off(Some(&off)));
+    let calendar_only = ["sync:google-calendar"];
+    let with_google = |text: &str| {
+        parse(&format!(
+            "{text}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n"
+        ))
+    };
+    assert_eq!(job_names(&with_google(&stale("false"))), calendar_only);
+    assert!(preview::v0_3(&parse(&stale("true"))));
+
+    let chosen = preview::set_v0_3(&stale("false"), true).unwrap();
+    assert!(
+        !chosen.lines().any(|l| l.trim_start().starts_with("v0_2")),
+        "{chosen}"
+    );
+    assert!(preview::v0_3(&parse(&chosen)));
+    let off_again = preview::set_v0_3(&chosen, false).unwrap();
+    assert!(!preview::v0_3(&parse(&off_again)));
+}
+
 fn with(v0_3: bool) -> Config {
     let text = DEFAULT_CONFIG.replacen("v0_3 = false", &format!("v0_3 = {v0_3}"), 1);
     parse(&format!(

@@ -571,7 +571,7 @@ async fn the_router_names_its_tools_before_stage_three() {
 
 /// The tools with GitHub connected, so the ticket row is offered.
 fn ticket_world() -> World {
-    let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_2 = false", "v0_2 = true")
+    let text = hyperme_core::config::DEFAULT_CONFIG.to_owned()
         + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
            default_repo = \"octo-org/rocket\"\n";
     let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();

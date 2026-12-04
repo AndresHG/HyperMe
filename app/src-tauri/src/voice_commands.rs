@@ -2128,9 +2128,7 @@ mod tests {
     /// Linear ticket" builds no GitHub client and reads no GitHub Keychain item.
     #[test]
     fn the_warm_up_targets_the_account_the_ticket_likely_goes_to() {
-        let text = hyperme_core::config::DEFAULT_CONFIG
-            .replace("v0_2 = false", "v0_2 = true")
-            .replace("v0_3 = false", "v0_3 = true")
+        let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
             + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
                default_repo = \"octo-org/rocket\"\n\
                [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
@@ -2163,9 +2161,7 @@ mod tests {
 
         // GitHub alone: the history is never read (R-16a).
         let alone = hyperme_core::config::Config::parse(
-            &(hyperme_core::config::DEFAULT_CONFIG
-                .replace("v0_2 = false", "v0_2 = true")
-                .replace("v0_3 = false", "v0_3 = true")
+            &(hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
                 + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
                    default_repo = \"octo-org/rocket\"\n"),
             std::path::Path::new("config.toml"),

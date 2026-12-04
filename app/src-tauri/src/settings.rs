@@ -185,7 +185,7 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
-    /// The 0.3 preview switch (`hyperme_core::preview::v0_3`).
+    /// The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`).
     preview_v0_3: bool,
 }
 
@@ -257,7 +257,7 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
-        preview_v0_3: config.preview.v0_3,
+        preview_v0_3: hyperme_core::preview::v0_3(config),
     }
 }
 
@@ -416,6 +416,14 @@ pub fn settings_set(
         && value.as_str() == Some("")
     {
         return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
+    }
+    // The 0.3 row: a retired `v0_2 = false` would keep 0.3 off whatever the row says, so it goes
+    // with the choice (security review of PR 505).
+    if section == "preview" && key == "v0_3" {
+        let on = value
+            .as_bool()
+            .ok_or("preview.v0_3 must be true or false")?;
+        return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
     }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;

@@ -1070,7 +1070,7 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.3 preview switch (`hyperme_core::preview::v0_3`). */
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
 	preview_v0_3: boolean,
 };
 
@@ -1110,7 +1110,7 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.3 preview switch (`hyperme_core::preview::v0_3`). */
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
 	preview_v0_3: boolean,
 };
 
