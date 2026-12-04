@@ -81,9 +81,16 @@ for p in sys.argv[1:]: print(p, f(int(p)))' "$@"
 }
 # shellcheck disable=SC2046 # one pid per word
 new_webkit() { responsible $(webkit | comm -13 "$work/before" -); }
-pids() { { echo "$app_pid"; pgrep -P "$app_pid" || true; new_webkit | awk -v a="$app_pid" '$2 == a { print $1 }'; } | sort -u; }
+# A copy started from a terminal is the terminal's responsibility, and so are its helpers (gate 3
+# of 4 December 2026 listed them as another app's): a helper is the copy's when it shares the
+# copy's responsible process, or names the copy itself.
+own() { responsible "$app_pid" | awk '{ print $2 }'; }
+pids() {
+  { echo "$app_pid"; pgrep -P "$app_pid" || true
+    new_webkit | awk -v a="$app_pid" -v o="$(own)" '$2 == a || $2 == o { print $1 }'; } | sort -u
+}
 # New WebKit processes that belong to other apps: left out of the totals, listed in the report.
-others() { new_webkit | awk -v a="$app_pid" '$2 != a { print $1 }'; }
+others() { new_webkit | awk -v a="$app_pid" -v o="$(own)" '$2 != a && $2 != o { print $1 }'; }
 kib() {
   footprint -p "$1" 2>/dev/null | awk '/Footprint:/ {
     v=$0; sub(/.*Footprint: /, "", v); split(v, a, " ");
