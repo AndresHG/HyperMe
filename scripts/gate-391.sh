@@ -68,30 +68,45 @@ work=$(mktemp -d)
 cp "$config" "$work/config.backup"
 app_pid=""
 stopped=""
+reported=""
+# Puts the config back (atomically: a copy renamed over it, so it is never left half-written)
+# and removes the work folder. Signals are ignored from here on.
 # shellcheck disable=SC2329 # called by the trap below
 cleanup() {
+  trap '' INT TERM
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null
-  cp "$work/config.backup" "$config"
+  cp "$work/config.backup" "$config.restore" && mv "$config.restore" "$config"
   rm -rf "$work"
 }
-# Ctrl-C or TERM: stop the copy, report what was measured, then exit (the EXIT trap puts the
-# config back). Before, the EXIT/INT/TERM trap ran the cleanup and the script went on waiting.
-# shellcheck disable=SC2329 # called by the trap below
+# Whether $app_pid still names the binary under test (a pid can be reused once it exits).
+# shellcheck disable=SC2329 # called by stop(), which the traps call
+is_copy() {
+  [ -n "$app_pid" ] && [ "$(basename "$(ps -o comm= -p "$app_pid" 2>/dev/null)")" = "$(basename "$app")" ]
+}
+# Ctrl-C (130) or TERM (143): stop the copy, report what was measured, then exit; the EXIT trap
+# puts the config back.
+# shellcheck disable=SC2329 # called by the traps below
 stop() {
-  trap - INT TERM
+  trap '' INT TERM
   set +e
   stopped=1
-  if [ -n "$app_pid" ]; then
+  if is_copy; then
     kill "$app_pid" 2>/dev/null
+    n=0
+    while [ "$n" -lt 50 ] && kill -0 "$app_pid" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+    is_copy && kill -9 "$app_pid" 2>/dev/null
     wait "$app_pid" 2>/dev/null
-    app_pid=""
   fi
-  echo "Stopped before the end: writing what was measured." >&2
-  report_all
-  exit 143
+  app_pid=""
+  if [ -z "$reported" ]; then
+    echo "Stopped before the end: writing what was measured." >&2
+    report_all
+  fi
+  exit "$1"
 }
 trap cleanup EXIT
-trap stop INT TERM
+trap 'stop 130' INT
+trap 'stop 143' TERM
 
 webkit() { pgrep -f 'com.apple.WebKit' | sort; }
 # Each pid with the process macOS holds responsible for it (Activity Monitor's "HyperMe Web
@@ -287,12 +302,14 @@ idle_row() { awk -v w="$2" '$1==w { printf "%s MB | %.2f s (%.3f%%)", $2, $3, $3
 # Prints the report, and writes it to --out; a stopped run's report says so at the top.
 emit() {
   if [ -n "$stopped" ]; then
-    report="> Stopped before the end: these are the numbers measured so far; windows not reached are empty.
-
-$report"
+    report="$(printf '%s\n' "$report" | awk 'NR == 1 { print $0 " (stopped before the end)"
+      print ""; print "> Stopped before the end: the numbers measured so far; windows not reached are empty."
+      next } { print }')
+"
   fi
   printf '%s' "$report"
   if [ -n "$out" ]; then printf '%s' "$report" > "$out"; fi
+  reported=1
 }
 
 # The report from the files in $work, whatever was reached: defined before the run starts, so a
@@ -398,9 +415,9 @@ if [ "$only" = sheet ]; then
     $1=="click" { click=$2; open=1; next }
     $1=="drawn sheet" && open { printf "%.1f\n", ($2-click)/1e6; open=0 }' | sort -n | awk '
     { a[NR]=$1 } END { if (NR==0) { print "- | - | - | 0"; exit }
-      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }')
+      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }' || true)
   closes=$( [ -f "$work/sheet.marks" ] && awk -F '\t' '$1 ~ /^closed / { sub(/^closed /, "", $1); n[$1]++ }
-    END { for (c in n) printf "| %s | %d |\n", c, n[c] }' "$work/sheet.marks" | sort)
+    END { for (c in n) printf "| %s | %d |\n", c, n[c] }' "$work/sheet.marks" | sort || true)
   report="# Quick sheet live check (spec 391, slice 3), $(date +%Y-%m-%d)
 
 - Machine: $(sysctl -n hw.model), macOS $(sw_vers -productVersion)
