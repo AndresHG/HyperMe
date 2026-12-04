@@ -249,17 +249,20 @@ final class HyperTests: XCTestCase {
     }
 
     /// R-46, R-51, AC-22: each activity from Rust has its own mode; idle is the waiting mode,
-    /// which in the bubble is alive (breath, blink, the small movements).
+    /// `bubbleWaitingMode` in the bubble, for either value the owner may choose (alive or still).
     func testEachActivityHasItsMode() {
+        XCTAssertEqual(HyperActivity().base, bubbleWaitingMode)
         let expected: [(BubbleActivity, HyperMode)] = [
             (.listening, .listening), (.working, .working), (.done, .done), (.error, .error),
         ]
-        for (activity, mode) in expected {
-            var modes = HyperActivity()
-            XCTAssertEqual(modes.shown, .alive, "the bubble waits alive")
-            XCTAssertEqual(modes.activity(activity), mode, "\(activity)")
-            XCTAssertEqual(modes.shown, mode)
-            XCTAssertEqual(modes.activity(.idle), .alive, "back to waiting after \(activity)")
+        for waiting in [HyperMode.alive, .still] {
+            for (activity, mode) in expected {
+                var modes = HyperActivity(base: waiting)
+                XCTAssertEqual(modes.shown, waiting)
+                XCTAssertEqual(modes.activity(activity), mode, "\(activity)")
+                XCTAssertEqual(modes.shown, mode)
+                XCTAssertEqual(modes.activity(.idle), waiting, "back to waiting after \(activity)")
+            }
         }
     }
 
@@ -267,7 +270,7 @@ final class HyperTests: XCTestCase {
     /// once), working, done or error, then idle back to waiting. Swift only follows.
     func testADictationInRustsOrder() {
         for end in [BubbleActivity.done, .error] {
-            var modes = HyperActivity()
+            var modes = HyperActivity(base: .alive)
             XCTAssertEqual(modes.activity(.listening), .listening, "Recording")
             XCTAssertNil(modes.activity(.listening), "Locked changes nothing")
             XCTAssertEqual(modes.activity(.working), .working)
@@ -276,7 +279,7 @@ final class HyperTests: XCTestCase {
             XCTAssertNil(modes.activity(.idle), "idle twice changes nothing")
         }
         // A cancelled dictation goes straight back to waiting.
-        var modes = HyperActivity()
+        var modes = HyperActivity(base: .alive)
         _ = modes.activity(.listening)
         XCTAssertEqual(modes.activity(.idle), .alive)
     }

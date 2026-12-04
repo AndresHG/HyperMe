@@ -940,8 +940,10 @@ private final class WeakHyperTarget: NSObject {
 /// transitions are tested on their own (review of PR 429). Each call returns the mode to switch
 /// to, or nil when nothing changes.
 struct HyperActivity: Equatable, Sendable {
-    private(set) var base = HyperMode.alive
+    private(set) var base: HyperMode
     private(set) var current = BubbleActivity.idle
+
+    init(base: HyperMode = bubbleWaitingMode) { self.base = base }
 
     var shown: HyperMode {
         switch current {
@@ -968,13 +970,20 @@ struct HyperActivity: Equatable, Sendable {
 }
 
 #if HYPER_SPIKE
-/// The panel's and Hyper's side in a measuring build (`HyperSpike.side`).
-let panelSide: CGFloat = HyperSpike.side(environment: ProcessInfo.processInfo.environment)
+/// The panel's and Hyper's side in a measuring build (`HyperSpike.size`). A value of
+/// `HYPERME_HYPER_SIZE` that is not used is said on stderr at start-up (and in the spike's log).
+let panelSide: CGFloat = {
+    let choice = HyperSpike.size(environment: ProcessInfo.processInfo.environment)
+    if let problem = choice.problem { FileHandle.standardError.write(Data("HyperMe: \(problem)\n".utf8)) }
+    return choice.side
+}()
 
 /// The spike's timeline (developer use, only in a gate391 build, switched on at run time by
 /// `HYPERME_HYPER_SPIKE=<log file>`). It drives the Hyper the bubble owns (`BubbleView.hyper`) by
-/// setting the bubble's waiting mode. Each phase's start goes to the log as "<phase> <seconds
-/// since boot>"; an existing log is appended to, never truncated.
+/// setting the bubble's waiting mode. Each line of the log is "<name> <seconds since boot>"; an
+/// existing log is appended to, never truncated. The first line is the side in use, as
+/// "size-<points>" (the gate takes its second field as the start time, so it stays a time), then
+/// "size-ignored-..." if `HYPERME_HYPER_SIZE` held a value that was not used, then the phases.
 ///
 /// - Default plan: from the bubble's creation, 90 s each of the bubble with Hyper hidden ("dot":
 ///   the placeholder dot is gone, so this is the empty bubble), Hyper still, Hyper alive and Hyper
@@ -997,18 +1006,36 @@ final class HyperSpike {
         ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE_PLAN"] == "gate"
     }
 
-    /// The side of the panel and of Hyper, read once at start-up: `HYPERME_HYPER_SIZE` in points
-    /// (40 to 240) for the owner's size test (72 or 96, one test copy each); otherwise 120 pt in a
-    /// spike run, as the gate has measured, and the 60 pt cell in any other run. Rust's geometry
-    /// (`hyperme_core::geometry::CELL`) still assumes 60 pt, so at another side the snapping
-    /// margins and the label's place are slightly off.
-    nonisolated static func side(environment: [String: String]) -> CGFloat {
-        if let text = environment["HYPERME_HYPER_SIZE"], let points = Double(text), (40...240).contains(points) {
-            return CGFloat(points)
-        }
-        let spike = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false
-        return spike ? 120 : cell
+    /// The side in use, and what was wrong with `HYPERME_HYPER_SIZE` if it was set and not used.
+    struct SizeChoice: Equatable, Sendable {
+        var side: CGFloat
+        var problem: String?
     }
+
+    /// The side of the panel and of Hyper, read once at start-up. `HYPERME_HYPER_SIZE` set to a
+    /// whole number of points from 40 to 240 is used (the owner's size test: 72, then 96);
+    /// anything else it holds ("72pt", "nan", empty, out of range) is not used and is reported.
+    /// Unset or not used, the side is 120 pt in a spike run (`HYPERME_HYPER_SPIKE`, what the gate
+    /// has measured so far) and the 60 pt cell otherwise.
+    ///
+    /// What a run at another side looks like: Rust's geometry (`hyperme_core::geometry::CELL`)
+    /// still assumes the 60 pt cell and places that cell's bottom-left corner, and the panel grows
+    /// up and to the right from it. At 96 pt, Hyper at the bottom centre sits 18 pt right of the
+    /// centre; on the right edge 24 pt of it is off screen; and the pill, a card, the sheet and
+    /// the hover label, placed for the 60 pt cell, can overlap it by up to 28 pt (about 4 pt at
+    /// 72). So the size is judged only in the centred run, `scripts/gate-391.sh --only hyper
+    /// --watch`.
+    nonisolated static func size(environment: [String: String]) -> SizeChoice {
+        let fallback: CGFloat = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false ? 120 : cell
+        guard let text = environment["HYPERME_HYPER_SIZE"] else { return SizeChoice(side: fallback) }
+        if let points = Int(text), (40...240).contains(points) { return SizeChoice(side: CGFloat(points)) }
+        return SizeChoice(
+            side: fallback,
+            problem: "HYPERME_HYPER_SIZE=\"\(text)\" is not a whole number of points from 40 to 240; "
+                + "using \(Int(fallback)) pt")
+    }
+
+    nonisolated static func side(environment: [String: String]) -> CGFloat { size(environment: environment).side }
 
     private let view: BubbleView
     private let log: FileHandle?
@@ -1018,13 +1045,20 @@ final class HyperSpike {
     /// the Mac from sleeping when idle.
     private var activityToken: NSObjectProtocol?
 
-    init(view: BubbleView, log path: String) {
+    init(
+        view: BubbleView, log path: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
         self.view = view
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: nil)
         }
         log = FileHandle(forWritingAtPath: path)
         log?.seekToEndOfFile()
+        mark("size-\(Int(panelSide))")
+        if let problem = Self.size(environment: environment).problem {
+            mark("size-ignored-HYPERME_HYPER_SIZE: \(problem)")
+        }
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }

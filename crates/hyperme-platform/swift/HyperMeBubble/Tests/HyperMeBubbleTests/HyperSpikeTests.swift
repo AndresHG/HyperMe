@@ -17,9 +17,38 @@ final class HyperSpikeTests: XCTestCase {
         XCTAssertEqual(HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": "72"]), 72)
         XCTAssertEqual(
             HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": "96", "HYPERME_HYPER_SPIKE": "/tmp/x"]), 96)
-        for nonsense in ["", "big", "0", "-5", "10000"] {
-            XCTAssertEqual(HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": nonsense]), 60, nonsense)
+        XCTAssertNil(HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": "96"]).problem)
+        XCTAssertNil(HyperSpike.size(environment: [:]).problem)
+        for nonsense in ["", "big", "0", "-5", "10000", "72pt", "nan", "72.5", " 72", "39", "241"] {
+            let choice = HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": nonsense])
+            XCTAssertEqual(choice.side, 60, nonsense)
+            let problem = choice.problem ?? ""
+            XCTAssertTrue(problem.contains("\"\(nonsense)\""), "names the bad value: \(problem)")
+            XCTAssertTrue(problem.contains("using 60 pt"), "names the size used: \(problem)")
         }
+        let spike = HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": "72pt", "HYPERME_HYPER_SPIKE": "/tmp/x"])
+        XCTAssertEqual(spike.side, 120)
+        XCTAssertTrue(spike.problem?.contains("using 120 pt") ?? false)
+    }
+
+    /// The spike's log starts with the side in use as "size-<points> <seconds>" (the gate reads the
+    /// first line's second field as the start time), then the ignored value, if any.
+    func testTheLogStartsWithTheSideAndTheIgnoredValue() throws {
+        _ = NSApplication.shared
+        let controller = BubbleController(emit: { _ in })
+        let path = NSTemporaryDirectory() + "hyper-spike-\(UUID().uuidString).log"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let spike = HyperSpike(view: controller.view, log: path, environment: ["HYPERME_HYPER_SIZE": "72pt"])
+        let lines = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").map(String.init)
+        withExtendedLifetime(spike) {}
+        XCTAssertGreaterThanOrEqual(lines.count, 3)
+        let first = lines[0].split(separator: " ")
+        XCTAssertEqual(first.count, 2)
+        XCTAssertEqual(first[0], "size-\(Int(panelSide))")
+        XCTAssertNotNil(Double(first[1]), "the second field is a time")
+        XCTAssertTrue(lines[1].hasPrefix("size-ignored-HYPERME_HYPER_SIZE:"))
+        XCTAssertTrue(lines[1].contains("\"72pt\""))
+        XCTAssertTrue(lines[2].hasPrefix("dot "))
     }
 
     /// The spike's phases set the bubble's waiting mode; its listening phase plays the made-up
@@ -64,7 +93,7 @@ final class HyperSpikeTests: XCTestCase {
         XCTAssertTrue(view.hyper.allSublayers().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
         view.blank = false
         XCTAssertFalse(view.hyper.isHidden)
-        XCTAssertEqual(view.hyper.mode, .alive)
+        XCTAssertEqual(view.hyper.mode, bubbleWaitingMode)
         controller.apply(.show(false))
     }
 }
