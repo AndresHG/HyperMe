@@ -863,3 +863,17 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     );
     assert_eq!(rows(&db), before);
 }
+
+/// #474: a task column that cannot be read as text (here a blob) says which column, as
+/// `Row::get` does.
+#[tokio::test]
+async fn a_bad_task_column_is_named_by_its_index() {
+    let path = temp_db("bad_column");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let id = store.add(new("Planned")).await.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE task SET day = x'01' WHERE id = ?1", [id])
+        .unwrap();
+    let err = store.task(id).await.unwrap_err().to_string();
+    assert!(err.contains("index: 4"), "{err}");
+}
