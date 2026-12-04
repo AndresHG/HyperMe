@@ -13,7 +13,9 @@ version"), size, feet, the dictating look, a reaction to the open panel and the 
 owner as questions 12 to 18 ("Asked by the owner, 4 December 2026 (round five)" below). He
 answered the same day ("Decided by the owner, 4 December 2026 (round five)" below): more volume, no
 feet, today's bars, presenting the panel with a hand, the dot circling while working, the panel up
-and to the left; the size (72 or 96 pt) is picked later on his own desktop. Questions 4 and 6 stay
+and to the left; the size (72 or 96 pt) is picked later on his own desktop. On 4 December 2026,
+after the test copy, he chose 96 pt and alive waiting ("Decided by the owner, 4 December 2026 (the
+test copy)" below). Questions 4 and 6 stay
 open. Spec 391 is amended separately, agreed with the 0.2 coordinator.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
@@ -261,7 +263,9 @@ amended separately, agreed with the 0.2 coordinator.
 ## Decided by the owner, 4 December 2026 (the test copy)
 
 Said directly to the style coordinator, after Hyper went into the real bubble (PR 483) and he
-watched it in test copies at 60, 72 and 96 pt:
+watched it in test copies at 60, 72 and 96 pt. The size sentence about "midium size" and the red-dot
+sentence were said while the 60 pt run was on screen; "96 pt, the bigger one" while the last 96 pt
+run was on screen.
 
 - **Waiting:** offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or
   "Still, small movements only", he first chose "Decide in the test copy (Recommended)". After the
@@ -274,12 +278,14 @@ watched it in test copies at 60, 72 and 96 pt:
 - **Dictating:** "when we are dictating, we should change the purple ball to red one. the other
   things can remain the same way". The dot is the pill's recording red while dictating (D-14).
 
-The numbers at 60 pt are in `docs/results/2026-12-04-hyper-gate-60.md`. The 72 and 96 pt runs were
-for looking only and measured nothing. Still open:
+The numbers at 60 pt are in [the gate's results](../results/2026-12-04-hyper-gate-60.md). The 72 and
+96 pt runs were stopped at 270 s and wrote no report. Still open:
 
 - the ring's look (a placeholder in the bubble);
 - the hover label's look;
 - the two sets of bars while dictating (Hyper's pill and the web pill beside it);
+- the side of the open sheet: Hyper presents it straight up until Rust sends the side with the
+  sheet-open command (PR 487);
 - the numbers at 96 pt;
 - questions 4 and 6 above.
 
@@ -595,10 +601,11 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 
 1. **Which character?** *Answered, 3 December 2026: "A: Hyper".*
 2. **How big?** 72, 96 or 120 pt. *Asked again as question 13; answered 4 December 2026: 72 or 96 pt,
-   picked later on his own desktop.*
+   picked later on his own desktop. After the test copy the same day: "96 pt, the bigger one" (D-15).*
 3. **Alive or still when nothing happens?** Still costs nothing. Alive blinks and waves now and then,
    at a small, steady battery cost that we would measure on your Mac first. Recommended: still to
-   start, and alive as a setting once measured.
+   start, and alive as a setting once measured. *Answered, 4 December 2026, after the test copy:
+   "Breathe and blink" (D-13).*
 4. **Speaking aloud later?** In 0.2 it tells you things in a bubble. Saying them out loud comes
    after, with a setting. Recommended: yes, later.
 5. **Who makes the finished character?** *Answered, 3 December 2026: "By week refine and remix a
@@ -628,10 +635,11 @@ answered the same day ("Decided by the owner, 4 December 2026 (round five)" abov
 
 12. **How solid should Hyper look?** *Answered: B, more volume.*
 13. **How big?** (Question 2 again.) *Answered: "On my desktop, later (Recommended)": 72 or 96 pt,
-    picked from a test copy on his desktop.*
+    picked from a test copy on his desktop. After the test copy: "96 pt, the bigger one" (D-15).*
 14. **Small feet, and which foot movement while waiting?** *Answered: no feet; the small movements
     stay as they are.*
-15. **What replaces the fast bars while dictating?** *Answered: nothing; today's bars stay (D-11).*
+15. **What replaces the fast bars while dictating?** *Answered: nothing; today's bars stay (D-11).
+    Later the same day, watching the test copy, he asked for the dot to be red while dictating (D-14).*
 16. **How should Hyper react when the panel opens?** *Answered: B, looks and presents it with a hand.*
 17. **How should Hyper look while it works?** *Answered: A, the dot circles its head.*
 18. **Where should the panel sit?** *Answered: up and to the left when Hyper is at the bottom right,
