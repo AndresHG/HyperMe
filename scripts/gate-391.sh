@@ -1,0 +1,238 @@
+#!/bin/sh
+# Spec 391, slice 1a: the owner's gate for the native bubble (AC-23, R-33 to R-36, R-50). Two
+# short test copies of a measuring build, one after the other, each stopped by its own pid; the
+# owner's installed HyperMe keeps running (and keeps dictating: the copies' own hotkey presses go
+# nowhere).
+#
+#   1. bead (0.2 preview off, 0.1 exactly), about 3 minutes, nothing to do:
+#      20 hotkey taps in the app (`HYPERME_PERF_TAPS`), then 100 s idle.
+#   2. native (preview on), about 8 minutes:
+#      20 taps, 100 s idle, 100 s idle with the ring on, then 3 minutes of gestures by the owner
+#      with TextEdit in front (a notification says when to start and stop): hover the bubble,
+#      click it, drag it, and one long drag of about 30 s.
+#
+# Memory is the physical footprint (`footprint`) of the copy and the WebKit helpers new since it
+# started; CPU is the CPU time they used over each 100 s, from `ps`. Key-down to recording and to
+# the pill's first frame come from the perf marks (`HYPERME_PERF_LOG`, as scripts/measure-pill.sh).
+# Focus and drag steps come from the gate's own log (app/src-tauri/src/gate391.rs).
+#
+#   cargo build --release -p hyperme-app --features custom-protocol,gate391
+#   scripts/gate-391.sh [--out FILE] [--only bead|native|gestures] [path/to/hyperme]
+#
+# `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
+# windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
+# count of hovers, clicks, drags and the slow drag on the terminal, and it stops once all are
+# done (6 minutes at most). It prints only the focus and drag tables and sends no notification.
+#
+# Local only, never in CI: it needs a display and the Microphone permission. Numbers only.
+# It sets `[preview] v0_2` in the test copies' config ("HyperMe Dev") for each run and puts the
+# file back as it was at the end.
+set -eu
+
+out=""
+only=""
+app="target/release/hyperme"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    --only) only="$2"; shift 2 ;;
+    *) app="$1"; shift ;;
+  esac
+done
+[ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol,gate391." >&2; exit 1; }
+
+config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
+[ -f "$config" ] || { echo "No test-copy config at $config: run a test copy once first." >&2; exit 1; }
+# Each run sets the preview by rewriting this line; without it every run would be 0.1.
+grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $config: add one." >&2; exit 1; }
+work=$(mktemp -d)
+cp "$config" "$work/config.backup"
+app_pid=""
+# shellcheck disable=SC2329 # called by the trap below
+cleanup() {
+  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null
+  cp "$work/config.backup" "$config"
+  rm -rf "$work"
+}
+trap cleanup EXIT INT TERM
+
+webkit() { pgrep -f 'com.apple.WebKit' | sort; }
+pids() { { echo "$app_pid"; pgrep -P "$app_pid" || true; webkit | comm -13 "$work/before" -; } | sort -u; }
+kib() {
+  footprint -p "$1" 2>/dev/null | awk '/Footprint:/ {
+    v=$0; sub(/.*Footprint: /, "", v); split(v, a, " ");
+    n=a[1]; u=a[2]; if (u=="MB") n*=1024; else if (u=="GB") n*=1048576; else if (u=="B") n/=1024;
+    printf "%d", n; exit }'
+}
+memory() { t=0; for p in $(pids); do k=$(kib "$p"); t=$((t + ${k:-0})); done; echo "scale=1; $t / 1024" | bc; }
+# CPU seconds used so far by the copy and its helpers (ps prints [[dd-]hh:]mm:ss.cc).
+cpu() {
+  for p in $(pids); do ps -o time= -p "$p" 2>/dev/null; done | awk '{
+    n=split($1, a, ":"); s=0; for (i=1; i<=n; i++) s=s*60+a[i]; t+=s } END { printf "%.2f", t }'
+}
+since() { echo $(( $(date +%s) - started )); }
+until_s() { while [ "$(since)" -lt "$1" ]; do sleep 1; done; }
+notify() { osascript -e "display notification \"$1\" with title \"HyperMe gate\"" >/dev/null 2>&1 || true; }
+
+# One copy: preview on or off; writes "$work/<name>.*".
+run() {
+  name=$1 preview=$2
+  sed -i '' "s/^v0_2 = .*/v0_2 = $preview/" "$config"
+  webkit > "$work/before"
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/$name.marks" HYPERME_PERF_TAPS=20 \
+    HYPERME_GATE_391="$work/$name.gate" "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  echo "$name: pid $app_pid" >&2
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "$name: the copy stopped at launch (see ~/Library/Logs/DiagnosticReports)." >&2; app_pid=""; exit 1; }
+  until_s 60
+  c0=$(cpu); until_s 160; c1=$(cpu)
+  echo "idle $(memory) $(echo "scale=3; ($c1 - $c0)" | bc)" > "$work/$name.idle"
+  if [ "$preview" = true ]; then
+    # gate391.rs turns the ring on at 170 s and off at 290 s.
+    until_s 180; c0=$(cpu); until_s 280; c1=$(cpu)
+    echo "ringed $(memory) $(echo "scale=3; ($c1 - $c0)" | bc)" >> "$work/$name.idle"
+    until_s 300
+    notify "Start: hover, click and drag the bubble, with one long drag of about 30 s. 3 minutes."
+    echo "$name: gestures for 3 minutes" >&2
+    until_s 480
+    notify "Done, thank you. The test copy stops now."
+  fi
+  kill "$app_pid" 2>/dev/null || { echo "$name: the copy stopped before the end of its run." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
+  sleep 2
+}
+
+# The owner's gestures alone: the bubble in the middle of the main screen, a live count of each
+# step on this terminal, and the copy stopped once every count is reached (or after 6 minutes).
+count() {
+  /usr/bin/python3 -I - "$work/native.gate" <<'PY2'
+import json, sys
+n = {"entered": 0, "click": 0, "drag_ended": 0}
+longest, start, prev = 0.0, None, None
+try:
+    for line in open(sys.argv[1]):
+        o = json.loads(line)
+        if o.get("after_ms") == 0 and o.get("event") in n: n[o["event"]] += 1
+        if "drag" in o:
+            m = o["drag"][5]
+            if prev is None or m - prev > 0.1: start = m
+            prev = m; longest = max(longest, m - start)
+except FileNotFoundError:
+    pass
+print(f"{min(n['entered'], 10)}/10 {min(n['click'], 10)}/10 {min(n['drag_ended'], 10)}/10 {min(longest, 30):.0f}/30",
+      "done" if n["entered"] >= 10 and n["click"] >= 10 and n["drag_ended"] >= 10 and longest >= 25 else "")
+PY2
+}
+gestures() {
+  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 \
+    "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
+  echo "gestures: pid $app_pid. The dark dot is in the middle of the screen." >&2
+  echo "Live count: hovers  clicks  drags  slow drag (seconds)" >&2
+  while [ "$(since)" -lt 360 ]; do
+    line=$(count)
+    printf '\r%s   ' "$line" >&2
+    case "$line" in *done*) break ;; esac
+    sleep 1
+  done
+  echo >&2
+  kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
+  echo "All done, thank you. The test dot is gone." >&2
+}
+
+case "$only" in
+  gestures) gestures ;;
+  native) run native true ;;
+  bead) run bead false ;;
+  *) run bead false; run native true ;;
+esac
+
+# Press to "recording" and to "drawn recording", in ms, per run: median, 90th, slowest, timed.
+presses() {
+  [ -f "$work/$1.marks" ] || { echo "- | - | - | 0"; return; }
+  sort -t "$(printf '\t')" -k2,2n "$work/$1.marks" | awk -F '\t' -v want="$2" '
+    $1=="press" { press=$2; open=1; next }
+    $1==want && open { printf "%.1f\n", ($2-press)/1e6; open=0 }' | sort -n | awk '
+    { a[NR]=$1 } END { if (NR==0) { print "- | - | - | 0"; exit }
+      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }'
+}
+idle_row() { awk -v w="$2" '$1==w { printf "%s MB | %.2f s (%.3f%%)", $2, $3, $3 }' "$work/$1.idle" 2>/dev/null; }
+
+gate="$work/native.gate"
+analysis=$( [ -f "$gate" ] && /usr/bin/python3 -I - "$gate" <<'PY' || echo "No gate log."
+import json, statistics, sys
+events, drags = [], []
+for line in open(sys.argv[1]):
+    o = json.loads(line)
+    if "event" in o: events.append(o)
+    elif "drag" in o: drags.append(o["drag"])
+checks = len(events)
+bad = [e for e in events if e["app_active"] or e["bubble_key"] or e["any_key"]]
+names = {}
+for e in events:
+    if e["after_ms"] == 0: names[e["event"]] = names.get(e["event"], 0) + 1
+lat = sorted((m - ev) * 1000 for *_, ev, m in drags if m > ev)
+gaps, runs, start, prev = [], [], None, None
+for *_, ev, m in drags:
+    if prev is None or m - prev > 0.1:
+        if start is not None: runs.append(prev - start)
+        start = m
+    else:
+        gaps.append((m - prev) * 1000)
+    prev = m
+if start is not None: runs.append(prev - start)
+q = lambda xs, p: sorted(xs)[min(len(xs) - 1, int((len(xs) - 1) * p + 0.5))] if xs else float("nan")
+print("| Focus | |\n| --- | --- |")
+print(f"| Gestures | {', '.join(f'{k} {v}' for k, v in sorted(names.items()))} |")
+print(f"| Focus checks (at once and 300 ms later) | {checks} |")
+print(f"| HyperMe active, bubble key or any HyperMe window key | {len(bad)} |")
+print(f"| Drags started / ended | {names.get('drag_started', 0)} / {names.get('drag_ended', 0)} |")
+print()
+print("| Drag | ms |\n| --- | --- |")
+print(f"| Pointer event to bubble moved, median / 95th / slowest | {q(lat, .5):.2f} / {q(lat, .95):.2f} / {q(lat, 1):.2f} |")
+print(f"| Between moves, median / 95th | {q(gaps, .5):.2f} / {q(gaps, .95):.2f} |")
+print(f"| Steps / drags / longest drag | {len(drags)} / {len(runs)} / {max(runs, default=0):.1f} s |")
+PY
+)
+
+if [ "$only" = gestures ]; then
+  printf '%s\n' "$analysis"
+  [ -n "$out" ] && printf '%s\n' "$analysis" > "$out"
+  exit 0
+fi
+
+report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
+
+- Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
+- Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
+- Tool: \`scripts/gate-391.sh\` (\`footprint\`, \`ps\`, perf marks, the gate's log)
+
+| Idle, 100 s (app and its new WebKit helpers) | Footprint | CPU time (share) |
+| --- | --- | --- |
+| 0.1 bead (preview off) | $(idle_row bead idle) |
+| Native bubble | $(idle_row native idle) |
+| Native bubble, ringed | $(idle_row native ringed) |
+
+| Hotkey tap to | Median | 90th | Slowest | Timed |
+| --- | --- | --- | --- | --- |
+| Recording, 0.1 bead | $(presses bead recording) |
+| Recording, native bubble | $(presses native recording) |
+| Pill's first frame, 0.1 bead | $(presses bead 'drawn recording') |
+| Pill's first frame, native bubble | $(presses native 'drawn recording') |
+
+$analysis
+
+Budgets: idle within 2 MB of the bead and 0.0% CPU (R-34, R-35); key-down to recording under
+50 ms and the pill's first frame no slower than 0.1 (R-50, R-52); the bubble under the pointer at
+the display's rate (R-33); never active or key (R-2).
+"
+printf '%s' "$report"
+[ -n "$out" ] && printf '%s' "$report" > "$out"
+exit 0

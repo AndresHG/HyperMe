@@ -56,6 +56,13 @@ mod sheet;
 // Developer builds only: release builds do not contain the spike harness.
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod spike391;
+// Spec 391, slice 1a: the owner's gate for the native bubble (a measuring build only).
+#[cfg(all(target_os = "macos", feature = "gate391"))]
+mod gate391;
+// Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
+// crate, which the app links on macOS only.
+#[cfg(target_os = "macos")]
+mod native_bubble;
 #[cfg(target_os = "macos")]
 mod tasks;
 #[cfg(any(target_os = "macos", test))]
@@ -189,6 +196,19 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             tray(app.handle())?;
             pill(app.handle())?;
+            // Spec 391: the native bubble, with the 0.2 preview, before the runtime first settles
+            // the pill (so the page never draws the bead beside it).
+            #[cfg(target_os = "macos")]
+            {
+                let config = runtime::config(app.handle()).ok();
+                native_bubble::mac::install(
+                    app.handle(),
+                    hyperme_core::preview::v0_2_or_off(config.as_deref()),
+                    config
+                        .as_deref()
+                        .is_none_or(|c| c.dictation.show_while_idle),
+                );
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or

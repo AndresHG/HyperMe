@@ -124,7 +124,7 @@ pub(crate) fn show_hint(app: &AppHandle, label: &str) {
         return;
     }
     shared.generation += 1;
-    shared.view = Some(view.clone());
+    set_view(&mut shared, Some(view.clone()));
     shadow(app, pill::wants_shadow(view.kind));
     place(app, pill::width_for(&view));
     let _ = events::Pill(view).emit_to(app, PILL);
@@ -144,7 +144,7 @@ pub(crate) fn end_hint(app: &AppHandle) {
     let generation = shared.generation;
     match change {
         Change::Show(view) => {
-            shared.view = Some(view.clone());
+            set_view(&mut shared, Some(view.clone()));
             shadow(app, pill::wants_shadow(view.kind));
             let _ = events::Pill(view.clone()).emit_to(app, PILL);
             drop(shared);
@@ -159,9 +159,10 @@ pub(crate) fn end_hint(app: &AppHandle) {
             });
         }
         _ => {
-            shared.view = None;
+            set_view(&mut shared, None);
             let _ = events::PillHidden.emit_to(app, PILL);
-            on_panel(app, |panel| panel.hide());
+            drop(shared);
+            sync_panel(app);
         }
     }
 }
@@ -425,9 +426,19 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let (events, events_rx) = mpsc::channel(1024);
     // The microphone's frames pass through a task that feeds the level meter.
     let (mic_tx, mic_rx) = mpsc::channel(1024);
-    let hotkey =
-        HotkeyListener::start(&config.dictation.hotkey, events.clone()).map_err(|e| e.message)?;
-    let command_hotkey = command_key_listener(&config, &events);
+    // The gate's measuring build (spec 391, slice 1a) runs beside the owner's copy: it keeps its
+    // key listeners, so idle costs compare with 0.1, but sends the presses of both keys nowhere.
+    #[cfg(feature = "gate391")]
+    let hotkey_events = if crate::gate391::on() {
+        mpsc::channel(1).0
+    } else {
+        events.clone()
+    };
+    #[cfg(not(feature = "gate391"))]
+    let hotkey_events = events.clone();
+    let hotkey = HotkeyListener::start(&config.dictation.hotkey, hotkey_events.clone())
+        .map_err(|e| e.message)?;
+    let command_hotkey = command_key_listener(&config, &hotkey_events);
     let (microphones, mute) = {
         let shared = lock(app);
         (shared.microphones.clone(), shared.mute.clone())
@@ -785,6 +796,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
+            // Key-down to recording for `scripts/measure-pill.sh` and spec 391's gate: the
+            // engine sends Recording once the recorder has started. Nothing without
+            // HYPERME_PERF_LOG.
+            hyperme_platform::perf_marks::mark("recording");
             // Spec 27 (review of PR 355): a new dictation disarms any command card.
             let (held, pending) = {
                 let mut shared = lock(&app);
@@ -885,7 +900,7 @@ fn show(app: &AppHandle, view: View) {
         let mut shared = lock(app);
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
-        shared.view = Some(view.clone());
+        set_view(&mut shared, Some(view.clone()));
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
@@ -924,7 +939,7 @@ fn show(app: &AppHandle, view: View) {
         place(app, width);
         let _ = events::Pill(view.clone()).emit_to(app, PILL);
     }
-    on_panel(app, |panel| panel.show());
+    sync_panel(app);
     if let Some(ms) = view.hide_after_ms {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -976,12 +991,15 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             shared.question_card = question;
         }
         shared.generation += 1;
-        shared.view = Some(View {
-            kind: "card",
-            label: String::new(),
-            hide_after_ms: None,
-            retry: false,
-        });
+        set_view(
+            &mut shared,
+            Some(View {
+                kind: "card",
+                label: String::new(),
+                hide_after_ms: None,
+                retry: false,
+            }),
+        );
         shared.card.show(card.clone(), update);
         // Another kind of card in a command card's place: the command's step goes with its card
         // (review of PR 355), so its timer can never hide the new one.
@@ -1015,7 +1033,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     if !update {
         hold_card_keys(app, &card);
     }
-    on_panel(app, |panel| panel.show());
+    sync_panel(app);
     shadow(app, pill::wants_shadow("card"));
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
     // screen, so it stays until Copy or Close instead of shrinking back after a minute.
@@ -1043,6 +1061,13 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
     // (review of PR 334).
     let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     let keys = pill::card_keys_for(card, preview);
+    // The gate's copy holds no keys: they would be taken from the owner's own copy.
+    #[cfg(feature = "gate391")]
+    let keys = if crate::gate391::on() {
+        Vec::new()
+    } else {
+        keys
+    };
     let mut shared = lock(app);
     if keys.is_empty() {
         shared.card.keys().card_gone();
@@ -1164,8 +1189,12 @@ pub fn open_answer_thread(app: &AppHandle) -> Option<i64> {
     }
 }
 
-/// Where a card of `size` goes: bottom centre, like the pill.
+/// Where a card of `size` goes: bottom centre, like the pill; beside the native bubble while it
+/// shows, so it never covers it (spec 391, slice 1; slice 6b's `Alongside` comes later).
 fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
+    if let Some(spot) = crate::native_bubble::mac::spot() {
+        return crate::native_bubble::beside(spot, size);
+    }
     match app.primary_monitor() {
         Ok(Some(monitor)) => {
             let scale = monitor.scale_factor();
@@ -1471,10 +1500,11 @@ fn shadow(app: &AppHandle, on: bool) {
     });
 }
 
-/// After a state: the bead when "Show while idle" is on, otherwise hidden.
+/// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
+/// (spec 391, the preview on) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
     let show_while_idle = lock(app).show_while_idle;
-    match pill::rest(show_while_idle) {
+    match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
         Change::Show(view) => show(app, view),
         _ => hide(app),
     }
@@ -1484,7 +1514,7 @@ fn hide(app: &AppHandle) {
     let (closed, dropped) = {
         let mut shared = lock(app);
         shared.generation += 1;
-        shared.view = None;
+        set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
         (shared.card.clear(), dropped)
@@ -1500,7 +1530,51 @@ fn hide(app: &AppHandle) {
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
-    on_panel(app, |panel| panel.hide());
+    if crate::native_bubble::mac::active() {
+        // Spec 391, R-52: the empty panel stays on screen, at the pill's size beside the bubble,
+        // so no invisible card-sized window is left and the next pill shows at once.
+        place(app, geometry::PILL_SIZE.0);
+    }
+    sync_panel(app);
+}
+
+/// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and
+/// read by `sync_panel` on the main thread, without the lock (Tauri runs a main-thread task at
+/// once when it is asked from the main thread, which may hold the lock).
+static PANEL_SHOWING: AtomicBool = AtomicBool::new(false);
+
+fn set_view(shared: &mut Shared, view: Option<View>) {
+    PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
+    shared.view = view;
+}
+
+struct PillPanel<'a>(&'a dyn tauri_nspanel::Panel);
+
+impl pill::PanelOps for PillPanel<'_> {
+    fn order(&self, ordered_in: bool) {
+        if ordered_in {
+            self.0.show();
+        } else {
+            self.0.hide();
+        }
+    }
+    fn ignore_mouse(&self, on: bool) {
+        self.0.set_ignores_mouse_events(on);
+    }
+    fn shadow_off(&self) {
+        self.0.set_has_shadow(false);
+    }
+}
+
+/// Brings the panel in line with what shows when the main thread runs it (review of PR 413):
+/// every show and hide path calls this instead of queueing its own decision, so queued work
+/// running in either order ends the same way.
+fn sync_panel(app: &AppHandle) {
+    on_panel(app, |panel| {
+        let showing = PANEL_SHOWING.load(Ordering::SeqCst);
+        let native = crate::native_bubble::mac::active();
+        pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+    });
 }
 
 /// Runs `action` on the pill panel on the main thread. AppKit windows may only be ordered in or
@@ -1570,6 +1644,12 @@ pub fn pill_clicked(app: AppHandle) {
     if retry && let Some(events) = events {
         let _ = events.try_send(Event::Retry(None));
     }
+}
+
+/// A click on the native bubble (spec 391): the bead's 0.1 click, Settings at General, until the
+/// sheet comes (slice 3). Its events are handled after the Swift callback returned, with no lock.
+pub fn bubble_clicked(app: &AppHandle) {
+    crate::settings::open(app, "general");
 }
 
 /// Tells Home how a retry it asked for is going, and that the history changed after any other
