@@ -45,7 +45,7 @@ final class HyperTests: XCTestCase {
     }
 
     /// Dictating (owner, 3 December 2026): the recording pill in Hyper's glass, the violet dot on
-    /// the left, no trails, no face, the waves showing.
+    /// the left, no trails, no face, the bars showing.
     func testDictatingIsTheRecordingPill() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
@@ -55,23 +55,33 @@ final class HyperTests: XCTestCase {
         XCTAssertEqual(hyper.face.opacity, 0)
         XCTAssertEqual(hyper.trails.opacity, 0)
         XCTAssertEqual(hyper.hands.opacity, 0)
-        XCTAssertEqual(hyper.waves.opacity, 1)
+        XCTAssertEqual(hyper.bars.opacity, 1)
         hyper.setMode(.still, animated: false)
         XCTAssertEqual(hyper.body.frame, CGRect(x: 32, y: 28, width: 56, height: 74))
-        XCTAssertEqual(hyper.waves.opacity, 0)
+        XCTAssertEqual(hyper.bars.opacity, 0)
         XCTAssertEqual(hyper.face.opacity, 1)
     }
 
-    /// The voice level moves the waves: louder is taller; silence is nearly flat.
-    func testTheLevelMovesTheWaves() {
+    /// Dictating is bars (owner, 4 December 2026, "B. Bars"): eleven rounded bars beside the dot;
+    /// louder is taller, silence is short, and the dot pulses with the voice.
+    func testTheLevelMovesTheBars() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
+        XCTAssertEqual(hyper.barLayers.count, 11)
         hyper.setLevel(0)
-        let quiet = hyper.waveLayers[2].path!.boundingBoxOfPath.height
+        let quiet = hyper.barLayers.map(\.bounds.height).max()!
+        let quietDot = hyper.dotGroup.transform.m11
         hyper.setLevel(1)
-        let loud = hyper.waveLayers[2].path!.boundingBoxOfPath.height
-        XCTAssertGreaterThan(loud, quiet * 3)
-        XCTAssertLessThanOrEqual(loud, 40)
+        let loud = hyper.barLayers.map(\.bounds.height).max()!
+        XCTAssertGreaterThan(loud, quiet * 2.5)
+        XCTAssertLessThanOrEqual(loud, 30)
+        XCTAssertGreaterThan(hyper.dotGroup.transform.m11, quietDot)
+        // Every bar sits right of the dot, inside the pill, centred on its middle line.
+        for bar in hyper.barLayers {
+            XCTAssertGreaterThan(bar.frame.minX, 40)
+            XCTAssertLessThan(bar.frame.maxX, 104)
+            XCTAssertEqual(bar.frame.midY, 60, accuracy: 0.01)
+        }
     }
 
     /// Leaving dictation stops everything that ran for it.

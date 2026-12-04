@@ -1,9 +1,10 @@
 // Hyper, the HyperMe companion, as Core Animation layers (spec 391; the look agreed by the owner on
 // 3 December 2026 in docs/ux/hyper.html, the route in docs/research/2026-12-03-companion-avatar.md).
-// This is the spike: the body, face, dot, scarf, hands and waves, and three modes to measure:
+// This is the spike: the body, face, dot, scarf, hands and voice bars, and three modes to measure:
 // still (nothing attached, nothing drawn), alive (repeating animations that Core Animation runs on
 // its own, so this process does no work per frame) and listening (the morph into the recording
-// pill, with the waves following a voice level set up to 30 times a second).
+// pill, with bars following a voice level set up to 30 times a second; the owner chose bars on
+// 4 December 2026).
 //
 // Every part is laid out in the preview's 120-unit space, y down, and scaled to the layer's size.
 import AppKit
@@ -36,8 +37,10 @@ private enum Pose {
     static let dotScale = (stand: CGFloat(1), lie: CGFloat(1.25))
     static let gloss = (stand: CGRect(x: 38, y: 33, width: 22, height: 10), lie: CGRect(x: 26, y: 42.3, width: 52, height: 6.4))
     static let ground = (stand: CGRect(x: 30, y: 104.5, width: 60, height: 9), lie: CGRect(x: 10, y: 84, width: 100, height: 8))
-    /// The waves' span inside the pill, right of the dot.
-    static let waveSpan: ClosedRange<CGFloat> = 42...102
+    /// The bars' span inside the pill, right of the dot.
+    static let barSpan: ClosedRange<CGFloat> = 45...99
+    static let barCount = 11
+    static let barWidth: CGFloat = 3.6
 }
 
 @MainActor
@@ -53,8 +56,8 @@ final class HyperLayer: CALayer {
     private(set) lazy var face = CALayer()
     private(set) lazy var eyes = CALayer()
     private(set) lazy var dotGroup = CALayer()
-    private(set) lazy var waves = CALayer()
-    private(set) var waveLayers: [CAShapeLayer] = []
+    private(set) lazy var bars = CALayer()
+    private(set) var barLayers: [CALayer] = []
     private var trailLayers: [CALayer] = []
     private var handLayers: [CALayer] = []
     private var levelTimer: Timer?
@@ -142,18 +145,17 @@ final class HyperLayer: CALayer {
         buildFace()
         pose.addSublayer(face)
 
-        for (color, width) in [(rgb(0xc9bbff, 0.9), 2.2), (rgb(0xa58fff, 0.9), 2.2), (rgb(0x7c5cff), 2.6)] {
-            let wave = CAShapeLayer()
-            wave.fillColor = nil
-            wave.strokeColor = color
-            wave.lineWidth = width
-            wave.lineCap = .round
-            waves.addSublayer(wave)
-            waveLayers.append(wave)
+        // The voice: rounded bars, violet and lilac in turn, centred on the pill's middle line.
+        for i in 0..<Pose.barCount {
+            let bar = CALayer()
+            bar.backgroundColor = i % 2 == 0 ? rgb(0x8f74ff) : rgb(0xc9bbff)
+            bar.cornerRadius = Pose.barWidth / 2
+            bars.addSublayer(bar)
+            barLayers.append(bar)
         }
-        waves.frame = pose.bounds
-        waves.opacity = 0
-        pose.addSublayer(waves)
+        bars.frame = pose.bounds
+        bars.opacity = 0
+        pose.addSublayer(bars)
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
@@ -259,7 +261,7 @@ final class HyperLayer: CALayer {
         face.opacity = lie ? 0 : 1
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
-        waves.opacity = lie ? 1 : 0
+        bars.opacity = lie ? 1 : 0
     }
 
     /// Switches mode. Recording never waits on this: Rust tells the bubble after it has started.
@@ -394,28 +396,26 @@ final class HyperLayer: CALayer {
     // MARK: Voice level
 
     /// The voice level, 0 to 1 (Rust sends it at most 30 times a second while recording). Each call
-    /// redraws the three waves once, without implicit animation; nothing runs between calls.
+    /// sets the bars' heights and the dot's pulse once, without implicit animation; nothing runs
+    /// between calls. Bars near the middle reach higher, and each jumps on its own beat.
     func setLevel(_ value: CGFloat) {
         level = min(max(value, 0), 1)
         guard mode == .listening else { return }
         phase += 0.42
-        let amplitude = 2 + level * 13
-        let specs: [(freq: CGFloat, speed: CGFloat, amp: CGFloat)] = [(1.6, 1.3, 0.55), (2.3, -1.9, 0.75), (1.9, 2.6, 1)]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (i, wave) in waveLayers.enumerated() {
-            let spec = specs[i]
-            let path = CGMutablePath()
-            let steps = 44
-            for k in 0...steps {
-                let u = CGFloat(k) / CGFloat(steps)
-                let x = Pose.waveSpan.lowerBound + (Pose.waveSpan.upperBound - Pose.waveSpan.lowerBound) * u
-                let envelope = pow(sin(.pi * u), 1.6)
-                let y = 60 + amplitude * spec.amp * envelope * sin(2 * .pi * spec.freq * u + phase * spec.speed + CGFloat(i))
-                k == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
-            }
-            wave.path = path
+        let span = Pose.barSpan.upperBound - Pose.barSpan.lowerBound
+        for (i, bar) in barLayers.enumerated() {
+            let u = CGFloat(i) / CGFloat(Pose.barCount - 1)
+            let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))
+            let jig = 0.35 + 0.65 * abs(sin(phase * (1.5 + CGFloat(i) * 0.17) + CGFloat(i) * 1.9))
+            let height = 5 + level * 22 * envelope * jig
+            bar.frame = CGRect(
+                x: Pose.barSpan.lowerBound + span * u - Pose.barWidth / 2, y: 60 - height / 2,
+                width: Pose.barWidth, height: height)
         }
+        let pulse = Pose.dotScale.lie * (1 + level * 0.12)
+        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
         CATransaction.commit()
     }
 
