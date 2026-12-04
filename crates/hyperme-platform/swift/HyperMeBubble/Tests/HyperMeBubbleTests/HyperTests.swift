@@ -248,41 +248,136 @@ final class HyperTests: XCTestCase {
         XCTAssertEqual(animations(hyper), [])
     }
 
-    /// Review of PR 429: a dictation's activity against the waiting mode, as the spike follows it.
-    func testListeningThenWorkingOrIdleReturnsToTheBase() {
-        for end in [BubbleActivity.working, .idle] {
-            var modes = HyperActivity()
-            XCTAssertEqual(modes.wait(.alive), .alive)
-            XCTAssertEqual(modes.activity(.listening), .listening)
-            XCTAssertEqual(modes.activity(end), .alive)
-            XCTAssertEqual(modes.activity(.idle), nil, "idle after working changes nothing")
+    /// R-51, the owner on 4 December 2026 ("when we are dictating, we should change the purple
+    /// ball to red one"): the dot is red, the recording red, while Hyper is the recording pill, and
+    /// violet in every other mode; its core and glow both change.
+    func testTheDotIsRedOnlyWhileDictating() {
+        let hyper = makeHyper()
+        for mode in [HyperMode.still, .alive, .listening, .working, .done, .error, .still] {
+            hyper.setMode(mode, animated: false)
+            let red = mode == .listening
+            XCTAssertEqual(hyper.dotCore.colors as? [CGColor], red ? HyperLayer.redDot : HyperLayer.violetDot, "\(mode)")
+            XCTAssertEqual(hyper.dotGlow.colors as? [CGColor], red ? HyperLayer.redGlow : HyperLayer.violetGlow, "\(mode)")
+        }
+        XCTAssertEqual(HyperLayer.redDot[2], CGColor(srgbRed: 1, green: 0x4d / 255.0, blue: 0x4f / 255.0, alpha: 1),
+                       "the pill's recording red, --color-recording #ff4d4f")
+    }
+
+    /// R-51: the dot's colour blends during the morph into and out of the pill, finite, from the
+    /// colours it leaves to the ones it takes, and nothing of it stays attached; a pose change
+    /// that keeps the colour (the panel, working) blends nothing; with Reduce motion the colour
+    /// changes at once under the fade. What cannot be read off screen is the in-flight case: a
+    /// second change replacing a blend under way, which starts from the presentation layer's
+    /// colours (none on no screen, and Core Animation drops a second animated change's
+    /// animations there at once). It is covered by `dotColourBlend`, which takes the start
+    /// colours, tested with colours part-way between the two; each case below uses a fresh Hyper.
+    func testTheDotsColourBlendsOnlyDuringTheMorph() {
+        func blends(from start: HyperMode, to next: HyperMode, panel: HyperPanel? = nil) -> [CABasicAnimation] {
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(start, animated: false)
+            hyper.setPanel(panel, animated: false)
+            hyper.setMode(next, animated: true)
+            let found = [hyper.dotCore, hyper.dotGlow].compactMap {
+                $0.animation(forKey: HyperLayer.dotColourKey) as? CABasicAnimation
+            }
+            XCTAssertTrue(turnRunLoop { hyper.dotCore.animation(forKey: HyperLayer.dotColourKey) == nil
+                && hyper.dotGlow.animation(forKey: HyperLayer.dotColourKey) == nil }, "nothing stays attached")
+            return found
+        }
+        let cases: [(HyperMode, HyperMode, [[CGColor]], [[CGColor]])] = [
+            (.still, .listening, [HyperLayer.violetDot, HyperLayer.violetGlow], [HyperLayer.redDot, HyperLayer.redGlow]),
+            (.listening, .alive, [HyperLayer.redDot, HyperLayer.redGlow], [HyperLayer.violetDot, HyperLayer.violetGlow]),
+            (.listening, .working, [HyperLayer.redDot, HyperLayer.redGlow], [HyperLayer.violetDot, HyperLayer.violetGlow]),
+        ]
+        for (start, next, from, to) in cases {
+            let found = blends(from: start, to: next)
+            XCTAssertEqual(found.count, 2, "\(start) to \(next): core and glow")
+            for (i, blend) in found.enumerated() {
+                XCTAssertEqual(blend.repeatCount, 0)
+                XCTAssertEqual(blend.duration, 0.35, accuracy: 0.001, "the morph's length")
+                XCTAssertEqual(blend.fromValue as? [CGColor], from[i], "\(start) to \(next): from")
+                XCTAssertEqual(blend.toValue as? [CGColor], to[i], "\(start) to \(next): to")
+            }
+        }
+        XCTAssertTrue(blends(from: .alive, to: .working).isEmpty, "violet to violet: no blend")
+        XCTAssertTrue(blends(from: .still, to: .alive, panel: .above).isEmpty, "with the panel: no blend")
+
+        // In flight: the blend starts from whatever colours it is given (on screen, the
+        // presentation layer's), not from a fixed palette.
+        let between = zip(HyperLayer.violetDot, HyperLayer.redDot).map { a, b in
+            CGColor(srgbRed: (a.components![0] + b.components![0]) / 2, green: (a.components![1] + b.components![1]) / 2,
+                    blue: (a.components![2] + b.components![2]) / 2, alpha: 1)
+        }
+        let blend = HyperLayer.dotColourBlend(from: between, to: HyperLayer.violetDot)
+        XCTAssertEqual(blend.fromValue as? [CGColor], between)
+        XCTAssertEqual(blend.toValue as? [CGColor], HyperLayer.violetDot)
+        XCTAssertEqual(blend.keyPath, "colors")
+
+        // A change without the morph ends a blend under way.
+        let cut = makeHyper()
+        cut.reduceMotion = { false }
+        cut.setMode(.listening, animated: true)
+        XCTAssertNotNil(cut.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        cut.setMode(.alive, animated: false)
+        XCTAssertNil(cut.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertNil(cut.dotGlow.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertEqual(cut.dotCore.colors as? [CGColor], HyperLayer.violetDot)
+
+        let reduced = makeHyper()
+        reduced.reduceMotion = { true }
+        reduced.setMode(.listening, animated: true)
+        XCTAssertNil(reduced.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertEqual(reduced.dotCore.colors as? [CGColor], HyperLayer.redDot)
+        XCTAssertNotNil(reduced.animation(forKey: HyperEffect.fadeKey), "the colour comes with the fade")
+    }
+
+    /// R-46, R-51, AC-22: each activity from Rust has its own mode; idle is the waiting mode,
+    /// `bubbleWaitingMode` in the bubble, for either value the owner may choose (alive or still).
+    func testEachActivityHasItsMode() {
+        XCTAssertEqual(HyperActivity().base, bubbleWaitingMode)
+        let expected: [(BubbleActivity, HyperMode)] = [
+            (.listening, .listening), (.working, .working), (.done, .done), (.error, .error),
+        ]
+        for waiting in [HyperMode.alive, .still] {
+            for (activity, mode) in expected {
+                var modes = HyperActivity(base: waiting)
+                XCTAssertEqual(modes.shown, waiting)
+                XCTAssertEqual(modes.activity(activity), mode, "\(activity)")
+                XCTAssertEqual(modes.shown, mode)
+                XCTAssertEqual(modes.activity(.idle), waiting, "back to waiting after \(activity)")
+            }
         }
     }
 
-    /// Recording then Locked (hands-free) enters listening once.
-    func testRecordingThenLockedEntersOnce() {
-        var modes = HyperActivity()
-        XCTAssertEqual(modes.activity(.listening), .listening)
-        XCTAssertEqual(modes.activity(.listening), nil)
-        XCTAssertEqual(modes.shown, .listening)
-    }
-
-    /// Working or idle with no dictation listening changes nothing.
-    func testWorkingOrIdleWithoutListeningChangesNothing() {
-        var modes = HyperActivity()
-        XCTAssertEqual(modes.activity(.working), nil)
-        XCTAssertEqual(modes.activity(.idle), nil)
-        XCTAssertEqual(modes.shown, .still)
-    }
-
-    /// A phase that starts mid-dictation is kept, and shown when the dictation ends.
-    func testAPhaseMidDictationWaitsForItsEnd() {
-        var modes = HyperActivity()
+    /// R-51, AC-22: a dictation in the order Rust sends it: Recording then Locked (listening
+    /// once), working, done or error, then idle back to waiting. Swift only follows.
+    func testADictationInRustsOrder() {
+        for end in [BubbleActivity.done, .error] {
+            var modes = HyperActivity(base: .alive)
+            XCTAssertEqual(modes.activity(.listening), .listening, "Recording")
+            XCTAssertNil(modes.activity(.listening), "Locked changes nothing")
+            XCTAssertEqual(modes.activity(.working), .working)
+            XCTAssertEqual(modes.activity(end), end == .done ? .done : .error)
+            XCTAssertEqual(modes.activity(.idle), .alive)
+            XCTAssertNil(modes.activity(.idle), "idle twice changes nothing")
+        }
+        // A cancelled dictation goes straight back to waiting.
+        var modes = HyperActivity(base: .alive)
         _ = modes.activity(.listening)
-        XCTAssertEqual(modes.wait(.alive), nil)
+        XCTAssertEqual(modes.activity(.idle), .alive)
+    }
+
+    /// A waiting mode set mid-dictation (the spike's phases) is kept and shown at the next idle.
+    func testAWaitingModeMidDictationWaitsForIdle() {
+        var modes = HyperActivity()
+        XCTAssertEqual(modes.wait(.still), .still)
+        _ = modes.activity(.listening)
+        XCTAssertNil(modes.wait(.alive))
         XCTAssertEqual(modes.shown, .listening)
-        XCTAssertEqual(modes.activity(.working), .alive)
-        XCTAssertEqual(modes.shown, .alive)
+        XCTAssertEqual(modes.activity(.working), .working)
+        XCTAssertNil(modes.wait(.still))
+        XCTAssertEqual(modes.activity(.idle), .still)
     }
 
     /// Every part is drawn at the screen's scale, and follows a change of scale.
