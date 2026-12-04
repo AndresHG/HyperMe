@@ -179,3 +179,66 @@ Relayed by the 0.2 coordinator, the owner's words:
 - On the first dictation: "Yes, prepare at launch (Recommended)", only if it's proven not to
   light the microphone indicator or prompt. That is option 4. It comes as a separate change
   stacked on this one.
+
+## Prepare at launch: run 6
+
+The stream is built at launch, on a short-lived thread, only when macOS reports the microphone
+permission as granted (`AVCaptureDevice authorizationStatusForMediaType:`, a read that never
+prompts). It is left paused: building initialises the audio unit (`playing: false` in `cpal`
+0.18) and only `play()` starts it.
+
+One test copy (Hyper in the native bubble, 20 taps from 10 s after the runtime started, about
+50 s, stopped by its pid), load average 24. Alongside, for the same minute, each stopped by its
+pid:
+
+- A read-only watcher of Core Audio's per-process `kAudioProcessPropertyIsRunningInput` (the
+  state the microphone indicator follows), every 250 ms. It opened no device.
+- `log stream` on `com.apple.TCC`. Only the test copy's own requests are counted below.
+
+| Check | Result |
+| --- | --- |
+| The test copy running input from launch to the first tap (about 20 s, the stream prepared) | never (0 of 78 samples) |
+| The test copy running input during the taps | yes, as expected |
+| Microphone requests from the test copy | 2, both `preflight=yes` (a status read), both allowed; no prompt |
+| Prompts from the test copy (any permission) | 0 |
+| `mic play` (the stream build before `play()`), slowest of the taps | 2.0 ms; the first tap 0.5 ms (87 to 98 ms before, 112 ms in run 5) |
+
+Pass: building the stream lights no indicator and brings up no prompt, and the first dictation
+no longer pays for the build. Median / 90th / slowest of the 18 complete taps, at load 24. Of
+the 20 taps, the 20th was never sent: the copy was stopped at 50 s, and its slow start under
+load put the first tap about 20 s after launch. The 12th was sent while the engine was still
+ending the 11th (that tap's stop wrote its marks about 0.8 s late), so it started nothing:
+
+| Mark | Median / 90th / slowest |
+| --- | --- |
+| `mic play` | 0.4 / 0.8 / 2.0 |
+| `mic started` | 49.8 / 56.9 / 94.3 |
+| **`recording`** | **54.2 / 69.5 / 111.2** |
+
+On a Mac where the permission was never given, the status reads "not determined", so no
+device is touched at launch and the first dictation's start brings up macOS's prompt as before
+(test `without_permission_prepare_opens_nothing`). That state could not be run here without
+resetting the owner's permissions.
+
+## Prepare at launch: idle footprint (run 7)
+
+One test copy of this branch (4cb69b4, release with `custom-protocol,gate391`, the "HyperMe Dev"
+config), no taps and no microphone use beyond the stream prepared at launch. After 20 s, the
+physical footprint (`footprint`, as `scripts/gate-391.sh` reads it) of the copy and the three
+WebKit helpers that started with it was sampled every 10 s for 60 s. The copy was then stopped
+by its pid. Load average was 75 to 131 from other sessions' builds; memory free 30%.
+
+| Process | Footprint, 6 samples |
+| --- | --- |
+| HyperMe (the copy), AVFoundation linked and the stream prepared | 20 to 21 MB |
+| WebKit GPU | 3.2 MB |
+| WebKit Networking | 3.8 MB |
+| WebKit WebContent | 4.0 MB |
+| Total | 31 to 32 MB |
+
+Against gate 3 the same day (`2026-12-04-hyper-gate-3.md`, 96f279b, without prepare), whose
+copy read 26.0 MB (0.1 bead, idle) and 24.0 MB (Hyper): the app's own footprint shows no growth
+from linking AVFoundation and holding a prepared, never-started input stream. The helpers are
+not comparable: this copy never showed the pill or took a tap, so its web page did little, while
+gate 3 measured after its taps. The idle budget (under 100 MB) holds either way. A same-commit
+"without" would need a second copy built without prepare; it was not run.

@@ -38,26 +38,33 @@ impl Sounds for SystemSounds {
     }
 }
 
-/// Plays `sound` through `NSSound` on the calling thread.
+/// Plays `sound` through `NSSound` on the calling thread. The thread has no run loop to drain
+/// autoreleased objects, so each sound gets its own pool.
 fn play_now(sound: Sound) {
-    if let Some(player) = NSSound::soundNamed(&NSString::from_str(sound_name(sound))) {
-        // A sound still playing from the last dictation is restarted.
-        player.stop();
-        player.setVolume(VOLUME);
-        player.play();
-    }
+    objc2::rc::autoreleasepool(|_| {
+        if let Some(player) = NSSound::soundNamed(&NSString::from_str(sound_name(sound))) {
+            // A sound still playing from the last dictation is restarted.
+            player.stop();
+            player.setVolume(VOLUME);
+            player.play();
+        }
+    });
     // Key-down timing (#441): when the sound has been handed to the system.
     crate::perf_marks::mark("sound played");
 }
 
-/// A thread that runs `play` for each sound sent, in order, until the sender is dropped.
+/// A thread that runs `play` for each sound sent, in order, until the sender is dropped. A
+/// start sound with a stop already queued behind it is skipped (`still_due`).
 fn hand_off(play: impl Fn(Sound) + Send + 'static) -> Sender<Sound> {
     let (tx, rx) = std::sync::mpsc::channel::<Sound>();
     let spawned = std::thread::Builder::new()
         .name("hyperme-sounds".into())
         .spawn(move || {
             while let Ok(sound) = rx.recv() {
-                play(sound);
+                let queued: Vec<Sound> = std::iter::once(sound).chain(rx.try_iter()).collect();
+                for sound in still_due(queued) {
+                    play(sound);
+                }
             }
         });
     if let Err(e) = spawned {
@@ -65,6 +72,18 @@ fn hand_off(play: impl Fn(Sound) + Send + 'static) -> Sender<Sound> {
         tracing::warn!("sounds: no thread to play them: {e}");
     }
     tx
+}
+
+/// The queued sounds worth playing: a start whose dictation has already stopped (a stop comes
+/// later in the queue) is late, so it is dropped.
+fn still_due(queued: Vec<Sound>) -> Vec<Sound> {
+    let last_stop = queued.iter().rposition(|&s| s == Sound::Stop);
+    queued
+        .into_iter()
+        .enumerate()
+        .filter(|&(i, sound)| sound != Sound::Start || last_stop.is_none_or(|stop| i > stop))
+        .map(|(_, sound)| sound)
+        .collect()
 }
 
 #[cfg(test)]
@@ -77,18 +96,59 @@ mod tests {
     #[test]
     fn handing_off_never_waits_for_the_player() {
         let (played_tx, played) = std::sync::mpsc::channel();
+        let (took_tx, took) = std::sync::mpsc::channel();
         let hold = std::time::Duration::from_secs(2);
         let sounds = hand_off(move |sound| {
+            let _ = took_tx.send(sound);
             std::thread::sleep(hold);
             let _ = played_tx.send(sound);
         });
+        let wait = std::time::Duration::from_secs(10);
         let started = std::time::Instant::now();
         sounds.send(Sound::Start).unwrap();
+        assert!(started.elapsed() < hold / 2, "{:?}", started.elapsed());
+        // The player has taken the start before the stop is queued: a stop queued behind a
+        // start that has not played would drop it.
+        assert_eq!(took.recv_timeout(wait), Ok(Sound::Start));
+        let started = std::time::Instant::now();
         sounds.send(Sound::Stop).unwrap();
         assert!(started.elapsed() < hold / 2, "{:?}", started.elapsed());
-        let wait = std::time::Duration::from_secs(10);
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Start));
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
+    }
+
+    /// Review of #459: a start sound still queued when its dictation has already stopped is
+    /// dropped, so a stalled player never plays a late "Tink" after the "Pop".
+    #[test]
+    fn a_queued_start_with_a_stop_behind_it_is_dropped() {
+        let (played_tx, played) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel::<()>();
+        let (took_tx, took) = std::sync::mpsc::channel();
+        let sounds = hand_off(move |sound| {
+            let _ = took_tx.send(sound);
+            // The first sound holds the player until the test has queued the rest.
+            let _ = release.recv();
+            let _ = played_tx.send(sound);
+        });
+        sounds.send(Sound::Stop).unwrap();
+        // The player has taken the first sound before the rest are queued behind it.
+        let wait = std::time::Duration::from_secs(10);
+        assert_eq!(took.recv_timeout(wait), Ok(Sound::Stop));
+        sounds.send(Sound::Start).unwrap();
+        sounds.send(Sound::Stop).unwrap();
+        sounds.send(Sound::Start).unwrap();
+        for _ in 0..3 {
+            release_tx.send(()).unwrap();
+        }
+        assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
+        assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
+        // The last Start has no Stop behind it: a dictation that is still going.
+        assert_eq!(played.recv_timeout(wait), Ok(Sound::Start));
+        assert!(
+            played
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err()
+        );
     }
 
     /// R-32: two different sounds, both present on every Mac.
