@@ -61,6 +61,8 @@ final class HyperLayer: CALayer {
     private var trailLayers: [CALayer] = []
     private var handLayers: [CALayer] = []
     private var levelTimer: Timer?
+    /// Listens for the Reduce motion setting changing, only while alive (nil otherwise).
+    private var motionListener: WeakHyperTarget?
     private var level: CGFloat = 0
     private var phase: CGFloat = 0
     private var fakeClock: Double = 0
@@ -288,12 +290,33 @@ final class HyperLayer: CALayer {
         }
         if next == .listening { setLevel(level) }
         CATransaction.commit()
-        if next == .alive { startAlive() }
+        if next == .alive { listenForReduceMotion() }
         scheduleGesture()
+    }
+
+    private static let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
+
+    /// Alive follows the Reduce motion setting (spec 391, R-46): on, nothing is attached and Hyper
+    /// looks as in still; off, the loops run. The system's notification says when the setting
+    /// changes, so nothing polls; it is listened to only while alive, and the listener holds Hyper
+    /// weakly, so a Hyper that is gone is not kept alive by it.
+    private func listenForReduceMotion() {
+        let listener = WeakHyperTarget(self)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            listener, selector: #selector(WeakHyperTarget.displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        motionListener = listener
+        applyReduceMotion()
+    }
+
+    fileprivate func applyReduceMotion() {
+        guard mode == .alive else { return }
+        if reduceMotion() { stopAliveLoops() } else { startAlive() }
     }
 
     /// Alive when waiting: a breath, a blink, the dot floating a beat behind, the scarf swaying,
     /// the hands floating. All repeat forever inside Core Animation; nothing here runs per frame.
+    /// Attaching again under the same keys replaces the loops, so a repeat adds no copy.
     private func startAlive() {
         func loop(_ keyPath: String, _ values: [CGFloat], _ duration: Double, offset: Double = 0)
             -> CAKeyframeAnimation
@@ -320,7 +343,18 @@ final class HyperLayer: CALayer {
         hands.add(loop("transform.translation.y", [0, 1.6, 0], 3.6, offset: 0.7), forKey: "hands")
     }
 
+    /// Only the loops: a movement or a wave under way finishes.
+    private func stopAliveLoops() {
+        for (layer, key) in zip([pose, eyes, dotGroup, trails, hands], Self.aliveKeys) {
+            layer.removeAnimation(forKey: key)
+        }
+    }
+
     private func stopAlive() {
+        if let listener = motionListener {
+            NSWorkspace.shared.notificationCenter.removeObserver(listener)
+            motionListener = nil
+        }
         [pose, eyes, dotGroup, trails, hands].forEach { $0.removeAllAnimations() }
     }
 
@@ -361,8 +395,8 @@ final class HyperLayer: CALayer {
         // The timer holds a target that holds Hyper weakly, so a Hyper that is gone stops
         // rescheduling.
         let timer = Timer(
-            timeInterval: Double.random(in: gestureInterval), target: WeakGestureTarget(self),
-            selector: #selector(WeakGestureTarget.fire), userInfo: nil, repeats: false)
+            timeInterval: Double.random(in: gestureInterval), target: WeakHyperTarget(self),
+            selector: #selector(WeakHyperTarget.fire), userInfo: nil, repeats: false)
         RunLoop.main.add(timer, forMode: .common)
         gestureTimer = timer
     }
@@ -464,12 +498,14 @@ final class HyperLayer: CALayer {
     }
 }
 
-/// The small movements' timer target: it holds Hyper weakly (review of PR 440).
+/// What the small movements' timer and the Reduce motion notification call: it holds Hyper
+/// weakly, so neither keeps a Hyper that is gone alive (review of PR 440).
 @MainActor
-private final class WeakGestureTarget: NSObject {
+private final class WeakHyperTarget: NSObject {
     weak var hyper: HyperLayer?
     init(_ hyper: HyperLayer) { self.hyper = hyper }
     @objc func fire() { hyper?.gestureDue() }
+    @objc func displayOptionsChanged() { hyper?.applyReduceMotion() }
 }
 
 /// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
