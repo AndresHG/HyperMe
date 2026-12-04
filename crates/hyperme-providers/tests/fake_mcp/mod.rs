@@ -28,6 +28,8 @@ use tokio::net::TcpListener;
 /// The tools the fake offers: one that reads, one that writes.
 pub const READ_TOOL: &str = "list_events";
 pub const WRITE_TOOL: &str = "create_draft";
+/// Gmail's thread read (spec 381 R-14): scripted like the read tool, so it can ask for approval.
+pub const THREAD_TOOL: &str = "get_thread";
 
 /// Decides which bearer tokens the server accepts.
 pub type Accept = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -91,7 +93,7 @@ impl ServerHandler for Tools {
         seen.arguments.push(serde_json::Value::Object(
             request.arguments.clone().unwrap_or_default(),
         ));
-        if name == READ_TOOL
+        if (name == READ_TOOL || name == THREAD_TOOL)
             && let Some(scripted) = seen.script.pop_front()
         {
             let response = if scripted["resultType"] == "input_required" {
@@ -227,7 +229,8 @@ impl FakeMcp {
         self.seen.lock().unwrap().arguments.clone()
     }
 
-    /// Queues scripted answers to the read tool (result objects, see `Seen::script`).
+    /// Queues scripted answers to the read tool or the thread read (result objects, see
+    /// `Seen::script`).
     pub fn script(&self, answers: Vec<serde_json::Value>) {
         self.seen.lock().unwrap().script.extend(answers);
     }

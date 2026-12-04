@@ -36,6 +36,10 @@ specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
 # R-10): built-in tools and the schemas connector servers list. No HTTP or file resolvers, so
 # a schema's remote $ref is never fetched.
 jsonschema = { version = "0.63", default-features = false }
+# The Unicode general category of a character, so the untrusted-text wrapper drops every format
+# character (Cf), the tag block included (#416). Already in the tree through jsonschema and rmcp;
+# Apache-2.0.
+unicode-general-category = "1.1.0"
 
 [features]
 specta = ["dep:specta"]
