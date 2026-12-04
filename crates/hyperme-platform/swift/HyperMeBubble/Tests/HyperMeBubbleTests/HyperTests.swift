@@ -199,33 +199,46 @@ final class HyperTests: XCTestCase {
     }
 
     /// With Reduce motion the movement is skipped when it falls due, and the next is scheduled.
+    /// The timers are fired by hand (a 1000 s interval never fires on its own), so no test
+    /// depends on how fast the machine is (CI's macOS runner, 4 December 2026).
     func testReduceMotionSkipsTheMovement() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
         hyper.reduceMotion = { true }
-        hyper.gestureInterval = 0.01...0.02
+        hyper.gestureInterval = 1000...1000
         hyper.idleGestures = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        hyper.gestureTimer?.fire()
         XCTAssertEqual(hyper.gesturesPlayed, 0)
         XCTAssertTrue(hyper.gestureScheduled)
         var told: [HyperGesture] = []
         hyper.onGesture = { told.append($0) }
         hyper.reduceMotion = { false }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertGreaterThan(hyper.gesturesPlayed, 0)
-        XCTAssertEqual(told.count, hyper.gesturesPlayed, "each movement that plays is told")
+        hyper.gestureTimer?.fire()
+        XCTAssertEqual(hyper.gesturesPlayed, 1)
+        XCTAssertEqual(told.count, 1, "each movement that plays is told")
+        XCTAssertTrue(hyper.gestureScheduled, "the next one is scheduled")
         hyper.idleGestures = false
     }
 
-    /// Review of PR 440: mode changes in quick succession leave one timer, so one movement.
+    /// Review of PR 440: mode changes in quick succession leave one live timer, so one movement:
+    /// every timer replaced is invalidated, and firing them all plays exactly one.
     func testQuickModeChangesPlayOneMovement() {
         let hyper = makeHyper()
         hyper.reduceMotion = { false }
-        hyper.gestureInterval = 0.05...0.06
+        hyper.gestureInterval = 1000...1000
         hyper.idleGestures = true
-        for mode in [HyperMode.alive, .still, .alive, .still, .alive] { hyper.setMode(mode, animated: false) }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.09))
+        var timers: [Timer] = []
+        for mode in [HyperMode.alive, .still, .alive, .still, .alive] {
+            hyper.setMode(mode, animated: false)
+            if let timer = hyper.gestureTimer { timers.append(timer) }
+        }
+        XCTAssertEqual(timers.count, 5)
+        XCTAssertEqual(timers.filter(\.isValid).count, 1, "only the last timer is live")
+        XCTAssertTrue(timers.last!.isValid)
+        let live = timers.last!
+        timers.forEach { $0.fire() }
         XCTAssertEqual(hyper.gesturesPlayed, 1)
+        XCTAssertFalse(live.isValid)
         hyper.idleGestures = false
     }
 
@@ -234,9 +247,9 @@ final class HyperTests: XCTestCase {
         let hyper = makeHyper()
         hyper.isHidden = true
         hyper.reduceMotion = { false }
-        hyper.gestureInterval = 0.01...0.02
+        hyper.gestureInterval = 1000...1000
         hyper.idleGestures = true
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        hyper.gestureTimer?.fire()
         XCTAssertEqual(hyper.gesturesPlayed, 0)
         XCTAssertTrue(hyper.gestureScheduled)
         hyper.idleGestures = false
