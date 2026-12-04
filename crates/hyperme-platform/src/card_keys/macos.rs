@@ -40,6 +40,12 @@ pub fn input_is_ascii() -> bool {
     crate::ax::input_is_ascii()
 }
 
+/// Starts keeping `input_is_ascii` current: call once on the main thread at launch (#480).
+/// Returns false, and watches nothing, anywhere else.
+pub fn watch_input_source() -> bool {
+    crate::ax::watch_input_source()
+}
+
 fn front_pid() -> Option<i32> {
     crate::paste::macos::frontmost().map(|(pid, _)| pid)
 }
@@ -394,8 +400,8 @@ mod tests {
         )));
     }
 
-    /// Second review of PR 334: the input source check runs, and a plain keyboard layout (the
-    /// test machines' English or Spanish layouts) types ASCII, so cards take keys there.
+    /// Second review of PR 334, #480: before the main thread has looked, cards take keys, as
+    /// on a plain layout; asking from this (non-main) thread does not touch TIS.
     #[test]
     fn a_plain_layout_types_ascii() {
         assert!(input_is_ascii());

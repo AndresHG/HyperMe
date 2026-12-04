@@ -6,9 +6,13 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use core_foundation::base::TCFType;
 use core_foundation::string::{CFString, CFStringRef};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_foundation::{NSDistributedNotificationCenter, NSNotificationCenter, NSString};
 
 pub(crate) mod ffi {
     use std::ffi::c_void;
@@ -66,13 +70,41 @@ pub(crate) mod ffi {
         /// `CFBoolean`: the source can type ASCII (false while an input method composes kana
         /// or hanzi, for example).
         pub static kTISPropertyInputSourceIsASCIICapable: CFStringRef;
+        /// Posted on the distributed center when the keyboard input source changes.
+        pub static kTISNotifySelectedKeyboardInputSourceChanged: CFStringRef;
     }
 }
 
-/// Whether the keyboard input source in use types ASCII. Not while an input method such as
-/// Japanese kana or Chinese pinyin is on, whose ↵ may confirm a candidate: cards then take no
-/// keys (card keys, second review of PR 334). True when it cannot be told.
-pub(crate) fn input_is_ascii() -> bool {
+/// Whether the keyboard input source in use types ASCII, remembered so that any thread can ask
+/// (#480): macOS 26 asserts that the Text Input Sources calls run on the main queue, and asking
+/// from a tokio worker or the card-key tap crashed the app on a bubble click.
+pub(crate) struct InputSource {
+    ascii: AtomicBool,
+}
+
+impl InputSource {
+    pub(crate) const fn new() -> Self {
+        InputSource {
+            ascii: AtomicBool::new(true),
+        }
+    }
+
+    pub(crate) fn ascii(&self) -> bool {
+        self.ascii.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set(&self, ascii: bool) {
+        self.ascii.store(ascii, Ordering::Relaxed);
+    }
+}
+
+static INPUT_SOURCE: InputSource = InputSource::new();
+
+/// Asks Text Input Sources whether the source in use types ASCII. Not while an input method
+/// such as Japanese kana or Chinese pinyin is on, whose ↵ may confirm a candidate: cards then
+/// take no keys (card keys, second review of PR 334). True when it cannot be told. The marker
+/// proves the caller is on the main thread, the only one TIS may run on.
+fn read_ascii(_main: MainThreadMarker) -> bool {
     // SAFETY: the source is copied with a +1 count and released once below; the property is
     // read while the source is alive and is a CFBoolean per TextInputSources.h, or null.
     unsafe {
@@ -84,6 +116,41 @@ pub(crate) fn input_is_ascii() -> bool {
             ffi::TISGetInputSourceProperty(source.0, ffi::kTISPropertyInputSourceIsASCIICapable);
         ascii.is_null() || ffi::CFBooleanGetValue(ascii) != 0
     }
+}
+
+/// Reads the input source now and again on every change, on the main thread. Call it on the
+/// main thread at launch; elsewhere it refuses and returns false. The observer lives as long as
+/// the app.
+pub(crate) fn watch_input_source() -> bool {
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    let Some(main) = MainThreadMarker::new() else {
+        tracing::warn!("input source: not watched, not on the main thread");
+        return false;
+    };
+    INPUT_SOURCE.set(read_ascii(main));
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let center: Retained<NSNotificationCenter> =
+        Retained::into_super(NSDistributedNotificationCenter::defaultCenter());
+    // SAFETY: a CFString constant HIToolbox exports; CFString and NSString are toll-free
+    // bridged, and the constant lives as long as the process.
+    let name: &NSString =
+        unsafe { &*ffi::kTISNotifySelectedKeyboardInputSourceChanged.cast::<NSString>() };
+    let token = crate::presence::on_main_queue(&center, name, move || {
+        // The block runs on the main queue, so the marker is always there.
+        if let Some(main) = MainThreadMarker::new() {
+            INPUT_SOURCE.set(read_ascii(main));
+        }
+    });
+    std::mem::forget(token);
+    true
+}
+
+/// Whether the keyboard input source in use types ASCII, from any thread (see `InputSource`).
+/// True until `watch_input_source` has run.
+pub(crate) fn input_is_ascii() -> bool {
+    INPUT_SOURCE.ascii()
 }
 
 /// `kAXErrorNoValue`: the attribute exists and has no value.
@@ -197,4 +264,32 @@ pub(crate) fn application(pid: i32, timeout_s: f32) -> Owned {
 pub(crate) fn set_timeout(element: ffi::Element, timeout_s: f32) {
     // SAFETY: the element is valid; a failure leaves the default timeout.
     unsafe { ffi::AXUIElementSetMessagingTimeout(element, timeout_s) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #480: the remembered value is read from any thread, and never by asking TIS there:
+    /// macOS 26 asserts that TIS runs on the main queue.
+    #[test]
+    fn the_input_source_is_read_from_any_thread() {
+        static SOURCE: InputSource = InputSource::new();
+        assert!(SOURCE.ascii(), "ASCII until the main thread has looked");
+        SOURCE.set(false);
+        assert!(!std::thread::spawn(|| SOURCE.ascii()).join().unwrap());
+        SOURCE.set(true);
+        assert!(std::thread::spawn(|| SOURCE.ascii()).join().unwrap());
+    }
+
+    /// #480: off the main thread (a test thread is one), watching refuses and asks TIS nothing.
+    #[test]
+    fn only_the_main_thread_may_watch_the_input_source() {
+        assert!(!watch_input_source());
+        assert!(
+            std::thread::spawn(watch_input_source)
+                .join()
+                .is_ok_and(|ok| !ok)
+        );
+    }
 }

@@ -116,7 +116,7 @@ pub struct Observers {
 }
 
 /// What `addObserverForName:...` returns, needed to remove the observer.
-type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
+pub(crate) type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
 impl std::fmt::Debug for Observers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -269,15 +269,25 @@ fn observe(
     send: impl Fn(&mpsc::UnboundedSender<PresenceEvent>) + 'static,
 ) {
     let tx = tx.clone();
-    let block = RcBlock::new(move |_note: NonNull<NSNotification>| send(&tx));
-    let queue = NSOperationQueue::mainQueue();
-    // SAFETY: no object filter; the main queue runs blocks on the main thread; the block only
-    // sends on a channel, which is thread-safe.
-    #[allow(unsafe_code)]
-    let token = unsafe {
-        center.addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block)
-    };
+    let token = on_main_queue(center, name, move || send(&tx));
     observers.tokens.push((center.clone(), token));
+}
+
+/// Runs `run` on the main thread each time `center` posts `name`. Keep the token to stop
+/// observing (`removeObserver:`); while it is kept, the observer lives.
+pub(crate) fn on_main_queue(
+    center: &NSNotificationCenter,
+    name: &NSNotificationName,
+    run: impl Fn() + 'static,
+) -> Token {
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| run());
+    let queue = NSOperationQueue::mainQueue();
+    // SAFETY: no object filter; the main queue runs the block on the main thread, so `run`
+    // needs no `Send`.
+    #[allow(unsafe_code)]
+    unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block)
+    }
 }
 
 impl Presence for MacPresence {
