@@ -477,3 +477,37 @@ fn a_title_is_kept_in_the_users_words() {
     };
     assert_eq!(tasks[0].title, "Llamar a Alex de Acme");
 }
+
+/// #390: GitHub's `issue_write` is marked `plan_only` in the preset, so the router never sees
+/// it with the server's own schema (repository, assignees), whatever its switch says. Only the
+/// built-in `create_ticket` plan calls it; the other GitHub tools are offered as before.
+#[test]
+fn plan_only_tools_never_reach_the_router() {
+    let mut github = hyperme_core::registry::Registry::load(None, &[])
+        .unwrap()
+        .get("github")
+        .unwrap()
+        .clone();
+    let ticket = github.actions.iter().find(|a| a.ticket).unwrap();
+    assert_eq!(ticket.tool, "issue_write");
+    assert!(ticket.plan_only);
+    let tools = [
+        listed("issue_write", issue_schema()),
+        listed("issue_read", json!({"type": "object"})),
+        listed("add_issue_comment", json!({"type": "object"})),
+    ];
+    let registry = ToolRegistry::built_in().with_connector(&github, &tools);
+    assert!(registry.get("github__issue_write").is_none());
+    assert_eq!(
+        registry.get("github__issue_read").unwrap().class,
+        ToolClass::Read
+    );
+    assert_eq!(
+        registry.get("github__add_issue_comment").unwrap().class,
+        ToolClass::Outside
+    );
+    // A user's switch does not bring it back.
+    github.user_tools.read = vec!["issue_write".to_owned()];
+    let registry = ToolRegistry::built_in().with_connector(&github, &tools);
+    assert!(registry.get("github__issue_write").is_none());
+}

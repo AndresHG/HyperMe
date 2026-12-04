@@ -7,6 +7,7 @@ pub mod handler;
 pub mod keywords;
 pub mod questions;
 pub mod route;
+pub mod similar;
 pub mod stages;
 pub mod task_actions;
 pub mod ticket;

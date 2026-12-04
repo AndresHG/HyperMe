@@ -22,7 +22,7 @@ In conversation, "version 3" means 0.3.
 
 | Version | Phase | Features | Gate (from ROADMAP.md) | Target |
 | --- | --- | --- | --- | --- |
-| **0.1** | 1 and 2 | Dictation as good as Wispr Flow: hold or hands-free, cleanup levels, personal dictionary with Wispr Flow import, provider settings with any key or a local server, Home and History, local traces and **Report a problem**, in-app updates; tone per app (#219), microphone handling (#221); samples: correct a dictation in History and keep it, with its audio, as ground truth for the quality harness (#267, owner, 28 November 2026); History in day cards with the whole text, Play, Copy and Correct on hover and details in a sheet (V0.1 polish, owner, 28 November 2026; Send feedback is Later, #295). First public release | Edits per 100 characters at or below Wispr Flow's 11.6, internal names right, a week of daily use | mid-December 2026, under review after #219 and #221 are sized |
+| **0.1** | 1 and 2 | Dictation as good as Wispr Flow: hold or hands-free, cleanup levels, personal dictionary with Wispr Flow import, provider settings with any key or a local server, Home and History, local traces and **Report a problem**, in-app updates; tone per app (#219), microphone handling (#221); samples: correct a dictation in History and keep it, with its audio, as ground truth for the quality harness (#267, owner, 28 November 2026); History in day cards with the whole text, Play, Copy and Correct on hover and details in a sheet (V0.1 polish, owner, 28 November 2026; Send feedback is Later, #295). First public release | Edits per 100 characters at or below Wispr Flow's 11.6, internal names right, a week of daily use | **Done: 0.1.0 released 3 December 2026.** The owner closed the version on his daily use; the open live checks, five small bugs and PR 378 moved to 0.2 (owner, 3 December 2026) |
 | **0.2** | 3 and 4 (tasks) | Voice commands and the to-do list: one key for dictation, questions and commands; "Hyper, remind me to …"; the task list with dependencies, the morning card and nudges, with calendar events; voice edits of selected text; answers in a card; GitHub tickets; Home sidebar: Commands, the commands run and what the agent did (#231); Insights, usage stats modeled on Wispr Flow's plus commands run and tasks done (#235, needs a spec first) | Commands and the to-do list every day for two weeks | late January 2027 |
 | **0.3** | 4 (email) | Email: Google mail triage, draft-only replies, approvals from connector servers; research on cleaning text while the user speaks (#220); Home sidebar: Calendar with list and board views (#232); Linear as a tracker with sign-in (decided 29 November 2026); people-data hooks for the later people work (#353) | A week of daily mail drafts | late February 2027 |
 | **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | April 2027 |
@@ -40,11 +40,11 @@ gantt
   dateFormat YYYY-MM-DD
   axisFormat %b %Y
   section 0.1 Dictation
-  Wispr-level quality, dictionary, providers :a1, 2026-11-20, 2026-12-08
-  Traces, Report a problem, first public build :a2, 2026-11-27, 2026-12-15
-  Tone per app, mic handling :a3, 2026-12-01, 2026-12-15
-  Samples, corrections as ground truth :a4, 2026-11-28, 2026-12-12
-  0.1.0 release :milestone, 2026-12-15, 0d
+  Wispr-level quality, dictionary, providers :done, a1, 2026-11-20, 2026-12-03
+  Traces, Report a problem, first public build :done, a2, 2026-11-27, 2026-12-03
+  Tone per app, mic handling :done, a3, 2026-11-27, 2026-11-28
+  Samples, corrections as ground truth :done, a4, 2026-11-28, 2026-11-29
+  0.1.0 released :milestone, done, 2026-12-03, 0d
   section 0.2 Commands and to-do list
   One key routes, commands, GitHub tickets :b1, 2026-12-15, 2027-01-20
   To-do list, morning card, nudges, calendar :b2, 2026-11-26, 2027-01-27

@@ -28,7 +28,10 @@ in the way:
 
 GitHub's behaviour is 0.2 and must not change.
 
-## What Linear offers (checked 1 December 2026)
+## What Linear offers (checked 1 December 2026; live check 3 December 2026)
+
+The live check of slice 1 ([results](../../docs/results/2026-12-03-linear-live-check.md)) confirmed
+the points below or corrected them where marked "slice 1".
 
 - **Server.** `https://mcp.linear.app/mcp`, streamable HTTP; `/mcp/readonly` offers read tools
   only; `/sse` is deprecated ([Linear docs: MCP server](https://linear.app/docs/mcp), read
@@ -46,30 +49,44 @@ GitHub's behaviour is 0.2 and must not change.
     on `mcp.linear.app`; PKCE `S256` only; `token_endpoint_auth_methods_supported` includes
     `none` (a public client, no secret); `authorization_response_iss_parameter_supported: true`
     ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)); `client_id_metadata_document_supported:
-    true`; `revocation_endpoint` is `https://mcp.linear.app/token` (as published; unusual, checked
-    in slice 1).
+    true`; `revocation_endpoint` is `https://mcp.linear.app/token`. Slice 1: revoking both tokens
+    there answers `200`, after which the access token gets `401` and the refresh token
+    `invalid_grant`. The metadata also lists the scopes `openid` and `email`, the `jwt-bearer`
+    grant and `client_secret_*` methods, which HyperMe does not use.
 - **Registration.** "The interactive setup flow uses OAuth 2.1 with dynamic client registration"
   ([Linear docs: MCP](https://linear.app/docs/mcp)), at the `register` endpoint
-  ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)). Whether it accepts a loopback redirect on
-  any port (RFC 8252, 7.3) is not documented: slice 1 checks it.
+  ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)). Slice 1: a client registered with
+  `http://127.0.0.1/` (no port) is accepted with a redirect on any port, at consent and at the
+  token exchange; another path or `localhost` is refused. No secret is issued. The redirect
+  carries `code`, `iss` and `state`.
 - **Token life.** Linear's OAuth access tokens last 24 hours; "All OAuth2 applications were
   migrated to the new refresh token system on April 1, 2026"
   ([Linear developers: OAuth 2.0](https://linear.app/developers/oauth-2-0-authentication)). The MCP
   page says MCP connections "start with a 25-day refresh window" that renews when the client
   refreshes; the developers page says 30 days for a refresh token. HyperMe designs for 25.
+  Slice 1: `expires_in` is 86,100 s; a refresh rotates the refresh token, and the old refresh
+  token was still accepted once right after (`200`); do not rely on it.
+  The access token is opaque, not a JWT.
 - **Consent.** The user may limit the connection to some teams; one connection per workspace
   ([Linear docs: MCP](https://linear.app/docs/mcp)).
 - **Tools** (the server's `tools/list` as seen through a connected session, 1 December 2026; only
   the schemas were read, no data):
-  - `save_issue` creates when no `id` is given: `team` required, `title` required, `description`
+  - `save_issue` creates when no `id` is given: `team` and `title` (the tool's description says
+    both are needed to create; slice 1: the schema marks no parameter required), `description`
     (Markdown), `labels`, `assignee`, `state` ("State type, name, or ID"), and more. With an `id`
-    it updates.
+    it updates. Its annotations say `destructiveHint: true`.
   - `list_issues`: `assignee` (`"me"`), `state`, `team`, `updatedAt`, `includeArchived`, `limit`
     (up to 250), `cursor` ("pass the previous response's cursor when hasNextPage is true") and a
     `fields` list (`id`, `uuid`, `title`, `url`, `updatedAt`, `statusType`, `assigneeId`, `team` …).
   - `get_issue` (`id`: an id or an identifier such as `MOB-42`), `list_teams`, `get_user`
     (`"me"`), `list_issue_statuses`, `list_issue_labels`.
-  - Answer shapes of `save_issue`, `list_issues` and `get_issue` are not checked yet (slice 1).
+  - Slice 1: 76 tools, 39 marked read-only and 37 not; answers come as JSON in the first text
+    item, with no `structuredContent`. `list_issues` answers `{ issues, cursor, hasNextPage }`,
+    each issue with `id` (the key, `MOB-42`), `uuid`, `title`, `url`, `statusType`, `assigneeId`
+    and more; `fields`, a `cursor` page and a state type in `state` are accepted. `get_issue` takes
+    the key or the `uuid` and answers the same item with more fields. `get_user("me")` answers
+    `{ id, … }`. The answer of `save_issue` is not checked live, checked later (the owner chose no
+    test issue, 3 December 2026): slice 7 records it on its live ticket.
 - **Limits.** OAuth apps get 5,000 requests an hour per user
   ([Linear developers: rate limiting](https://linear.app/developers/rate-limiting)); whether MCP
   calls count against it is not stated.
@@ -114,8 +131,8 @@ action: GitHub or Linear.
   stop, before the browser opens, and say the server's sign-in details look wrong.
 - R-5. The app shall register itself as a public client (RFC 7591, no client secret) at the
   first sign-in on each Mac (L-1 (a)) and keep the registered client id with the account in the Keychain. It shall reuse
-  that registration at the next sign-in when slice 1 shows Linear accepts a loopback redirect on
-  any port; otherwise it registers at each sign-in (design.md, "Loopback port"). A registration
+  that registration at the next sign-in: slice 1 showed Linear accepts a loopback redirect on any
+  port (design.md, "Loopback port"). A registration
   is only ever made as part of a sign-in in the browser: when the server refuses the client
   (`invalid_client`) on a refresh or a request, the account shows "Sign in again", and that
   sign-in registers anew.
@@ -141,8 +158,11 @@ action: GitHub or Linear.
 
 - R-11. Linear shall be a preset file, `presets/linear.toml`, with no Linear code in Rust: the
   server, pinned issuer, scopes, tool defaults, the ticket action and the mirror pull are data.
-- R-12. Tool defaults: list and get tools read; `save_issue` and `save_comment` ask before; every
-  other tool off, including tools the server adds later. Today a tool no list names asks before
+- R-12. Tool defaults: the nine list and get tools design.md names (`list_issues`, `get_issue`,
+  `list_teams`, `get_team`, `get_user`, `list_users`, `list_projects`, `list_issue_labels`,
+  `list_issue_statuses`) are read; `save_issue` and `save_comment` ask before; every other tool,
+  including other list and get tools, is off, and so are tools the server adds later (reworded
+  in slice 3 to match the preset and the owner's approval: read only what the feature needs). Today a tool no list names asks before
   (`ToolLists::access`); the preset gets a key, `unlisted = "off"`, that makes such tools off for
   Linear, and `merge_*` (Linear's diff tools) is forbidden outright. Presets without the key keep
   today's rule, so GitHub and Google are unchanged.
@@ -207,7 +227,8 @@ action: GitHub or Linear.
   digits and inner hyphens, and `OR`, `AND`, `NOT`, qualifiers (`repo:`, `is:` …), quotes,
   brackets and leading `-` or `+` are removed, so a dictated title cannot widen the search to
   other repositories. Linear's `query` is plain text matched against titles and descriptions (its
-  tool's description; slice 1 confirms it has no operators). The search tool shall be a read tool in the preset; a preset without one
+  tool's description; whether it has operators is not checked live, checked later: the slice 1
+  check needed a test issue). Slice 1: median 184 ms over 7 searches, 168 to 1,190 ms. The search tool shall be a read tool in the preset; a preset without one
   shows no list.
 - R-31. When the user changes the title or the destination on the card (⌘K, Edit; spec 27), the
   app shall drop the running search, ignore its late answer, and run one new search for the new
@@ -298,7 +319,8 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
 - AC-7. Disconnect calls the revocation endpoint once and removes both Keychain items; with the
   endpoint down, the items are still removed and the message says so. (R-10)
 - AC-8. The Linear preset parses; a test lists each tool of the recorded `tools/list` with its
-  default (read, ask, off), and every write but `save_issue` and `save_comment` is off; a tool
+  default (read, ask, off): the nine read tools of R-12 are read, every other list and get tool is
+  off, and every write but `save_issue` and `save_comment` is off; a tool
   missing from the recorded list (`merge_diff`, `some_new_tool`) is off; `merge_diff` stays off
   even when the user switches it. GitHub's and Google's defaults for unlisted tools are
   unchanged. (R-11, R-12)
@@ -331,8 +353,9 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
 - AC-15. The Linear job is in the scheduler every 30 minutes while present and on the morning
   event, is asked to run once after a confirmed Linear ticket, and no card's path awaits it (the
   card finishes with the fake pull blocked). (R-21)
-- AC-16. `day_context` with a marked Linear mirror, a GitHub mirror and a local task: the Linear
-  title comes wrapped with its source named, the other two as in 0.2. With the 0.3 switch off and
+- AC-16. `day_context` with a marked Linear mirror, a GitHub mirror and a local task: both mirror
+  titles come wrapped (the GitHub one already since the 0.2 fix #389, which wraps every mirror and
+  meeting title in one wrapper per call), the local task plain. With the 0.3 switch off and
   the Linear preset not loaded, the stored Linear mirror still comes wrapped. A closing tag inside
   the title cannot end the wrapper. (R-26)
 - AC-17. Similar issues: with the fake answering five matches (one completed), the card lists

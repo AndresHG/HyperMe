@@ -6,7 +6,8 @@
   import { onMount } from 'svelte';
   import { commands, on, type ChatInfo, type ChatThread, type ChatTurn } from '../lib/ipc';
   import { Button, Menu, type MenuItem } from '../lib/ui';
-  import { dayLabel, timeFormat } from './format';
+  import { dayLabel, timeFormat } from '../lib/format';
+  import Turn from '../lib/pieces/ChatTurn.svelte';
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
@@ -122,17 +123,8 @@
     await show(threads[0]?.id ?? null);
   }
 
-  /** Plain text with its links: never HTML (R-18). */
-  function pieces(text: string): { text: string; href?: string }[] {
-    const out: { text: string; href?: string }[] = [];
-    let at = 0;
-    for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-      if (m.index > at) out.push({ text: text.slice(at, m.index) });
-      out.push({ text: m[0], href: m[0] });
-      at = m.index + m[0].length;
-    }
-    if (at < text.length) out.push({ text: text.slice(at) });
-    return out;
+  function openLink(href: string) {
+    commands.chatOpenLink(href).catch((why) => (error = String(why)));
   }
 
   function fieldKeys(e: KeyboardEvent) {
@@ -221,27 +213,18 @@
     <div class="thread-view">
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <div class="turn">
-            <p class="question">{t.question}</p>
-            {#if t.state === 'failed'}
-              <p class="answer failed">{t.message ?? 'The answer failed'}</p>
-            {:else}
-              <p class="answer">{#each pieces(t.answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); commands.chatOpenLink(p.href ?? '').catch((why) => (error = String(why))); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
-            {/if}
-            <div class="actions">
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} onlink={openLink}>
+            {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
               {#if i === turns.length - 1}
                 <Button size="small" variant="borderless" onclick={() => regenerate(null)}>Regenerate</Button>
                 <Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>
               {/if}
-            </div>
-          </div>
+            {/snippet}
+          </Turn>
         {/each}
         {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
-          <div class="turn pending" aria-busy={!asking.text || undefined}>
-            <p class="question">{asking.question}</p>
-            <p class="answer" class:thinking={!asking.text}>{asking.text || 'Thinking…'}</p>
-          </div>
+          <Turn pending question={asking.question} answer={asking.text} onlink={openLink} />
         {/if}
       </div>
       <p class="sr" aria-live="polite">{announce}</p>
@@ -293,11 +276,6 @@
   .thread .time { color: var(--color-label-tertiary); font-size: var(--text-subheadline); }
   .thread-view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .turns { flex: 1; overflow-y: auto; }
-  .turn { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-separator); }
-  .question { font-weight: 600; margin: 0 0 var(--space-1); }
-  .answer { margin: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
-  .answer.failed, .answer.thinking { color: var(--color-label-secondary); }
-  .actions { display: flex; gap: var(--space-1); margin-top: var(--space-1); }
   .ask { display: flex; align-items: flex-end; gap: var(--space-2); padding-top: var(--space-3); }
   textarea { flex: 1; resize: none; font: inherit; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-content-bg); color: var(--color-label); }
   textarea:focus { outline: none; border-color: var(--color-accent); }

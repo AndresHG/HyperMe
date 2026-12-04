@@ -85,7 +85,7 @@ pub async fn run_action<C: Confirmer + Sync>(
 pub enum TicketEnd {
     /// Esc on the card: nothing was sent (R-19).
     Dropped,
-    /// The issue was made; its number and link, for the done card.
+    /// The issue was made; its number or identifier and link, for the done card.
     Created(hyperme_core::commands::ticket::Created),
     /// The server took the write but its answer held no link.
     Made,
@@ -128,8 +128,9 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
         .await
         .map_err(|_| {
             ActionError::TimedOut(format!(
-                "No answer in {} s; check the repository before you ask again: it may have been made",
-                limit.as_secs().max(1)
+                "No answer in {} s; check {} before you ask again: it may have been made",
+                limit.as_secs().max(1),
+                plan.check_in
             ))
         })?
         .map_err(ActionError::Connector)?;
@@ -141,7 +142,7 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
         return Err(ActionError::Refused(text.chars().take(200).collect()));
     }
     Ok(
-        hyperme_core::commands::ticket::created(&answer)
+        hyperme_core::commands::ticket::created_with(&answer, &plan.created)
             .map_or(TicketEnd::Made, TicketEnd::Created),
     )
 }

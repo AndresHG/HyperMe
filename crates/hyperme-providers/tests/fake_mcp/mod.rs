@@ -49,6 +49,9 @@ struct Seen {
     script: std::collections::VecDeque<serde_json::Value>,
     /// The next this many requests get HTTP 503, as a server having a bad moment.
     fail_next: usize,
+    /// Fixed answers by tool name, as text, for tools other than the two canned ones (spec 382:
+    /// Linear's `save_issue`).
+    named: std::collections::HashMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -104,7 +107,11 @@ impl ServerHandler for Tools {
                 .clone()
                 .unwrap_or_else(|| "3 synthetic events".to_owned()),
             WRITE_TOOL => "synthetic draft".to_owned(),
-            _ => "unknown tool".to_owned(),
+            other => seen
+                .named
+                .get(other)
+                .cloned()
+                .unwrap_or_else(|| "unknown tool".to_owned()),
         };
         std::future::ready(Ok(CallToolResponse::Complete(CallToolResult::success(
             vec![ContentBlock::text(text)],
@@ -204,6 +211,15 @@ impl FakeMcp {
     /// Makes the read tool answer with this text, such as synthetic JSON.
     pub fn set_answer(&self, text: &str) {
         self.seen.lock().unwrap().answer = Some(text.to_owned());
+    }
+
+    /// Makes the tool `name` answer with this text, such as a recorded JSON answer.
+    pub fn answer_tool(&self, name: &str, text: &str) {
+        self.seen
+            .lock()
+            .unwrap()
+            .named
+            .insert(name.to_owned(), text.to_owned());
     }
 
     /// The arguments of each tool call, in order.

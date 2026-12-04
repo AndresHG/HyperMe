@@ -140,7 +140,7 @@ impl Endpoint {
     }
 
     /// Fields every request carries for this model's reasoning.
-    fn reasoning_fields(&self, body: &mut Value) {
+    pub(crate) fn reasoning_fields(&self, body: &mut Value) {
         if let Some(effort) = &self.effort {
             body["reasoning_effort"] = json!(effort);
         }
@@ -173,7 +173,12 @@ fn preset(provider: &str) -> Result<(&'static str, &'static str)> {
         // Anthropic's OpenAI-compatible endpoint, for a Haiku-class candidate.
         "anthropic" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
         "cerebras" => ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
-        other => bail!("unknown provider {other}: groq, openai, anthropic or cerebras"),
+        // Google's OpenAI compatibility endpoint (beta), as in the app's provider catalogue.
+        "gemini" => (
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "GEMINI_API_KEY",
+        ),
+        other => bail!("unknown provider {other}: groq, openai, anthropic, cerebras or gemini"),
     })
 }
 

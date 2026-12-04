@@ -73,9 +73,10 @@
   on('home://attention', (on) => (attention = on));
   // Only the section it names redraws: a command ending refreshes Commands, not the page you
   // are reading (#284).
-  // Commands reloads its own rows in place, keeping its filter, search and open sheet.
+  // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
+  // likewise keeps the day shown (spec 232, R-19).
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands') generation++;
+    if (target === route.id && target !== 'commands' && target !== 'calendar') generation++;
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -133,6 +134,12 @@
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
         {#await import('./Insights.svelte') then { default: Insights }}
           <Insights />
+        {/await}
+      {:else if route.id === 'calendar'}
+        <!-- Spec 232: its own chunk, fetched the first time Calendar opens, behind the 0.3 switch
+             (the section is listed only with it on). -->
+        {#await import('./Calendar.svelte') then { default: Calendar }}
+          <Calendar />
         {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->

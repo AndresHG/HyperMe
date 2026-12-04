@@ -5,11 +5,20 @@
 //! cargo run -p hyperme-providers --example google_live_check
 //! ```
 //!
-//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, account
-//! `google-client`), signs in through the system browser with the read scopes only, lists each
+//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, key
+//! `google-client`, in its own item or in the app's shared item `HyperMe keys`), signs in through the system browser with the read scopes only, lists each
 //! Google MCP server's tools on `/mcp/v1` and `/mcp/v1self`, runs the preset's two pulls, and
-//! disconnects. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
+//! removes its sign-in. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
 //! never a token, an event, a mail, an address or any other content.
+//!
+//! Removing the sign-in deletes only the check's own Keychain entry (`google:livecheck`) and
+//! does not revoke it at Google: Google's revoke ends the whole grant for the user and OAuth
+//! client, not one token, so with the owner's own client and account it would also sign out his
+//! installed HyperMe. `REVOKE=1` revokes as well.
+//!
+//! `SCHEMAS=1` also prints the input and output schemas of `list_events`, `search_threads`,
+//! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and removes its sign-in,
+//! reading no mail and no event (specs/381-mail-triage, slice 1).
 //!
 //! Approvals (specs/166-gmail-approvals, slice 1, AC-15), with `KEEP=1` between runs:
 //!
@@ -31,7 +40,7 @@ use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
 use hyperme_core::sync::{self, MemoryEvents, MemoryMail, ToolCaller};
 use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
-use hyperme_providers::oauth::{DEFAULT_LISTEN_TIMEOUT, SystemBrowser};
+use hyperme_providers::oauth::{DEFAULT_LISTEN_TIMEOUT, OAuthClient, SystemBrowser};
 use hyperme_providers::setup;
 use serde_json::Value;
 use time::{UtcDateTime, UtcOffset};
@@ -49,12 +58,30 @@ impl SecretStore for Keychain {
             .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
             .output()
             .map_err(|e| SecretError(e.to_string()))?;
+        if out.status.success() {
+            return Ok(Some(
+                String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
+            ));
+        }
+        // The app keeps all of a service's keys in one item (hyperme-platform's keychain.rs);
+        // macOS may ask once before this tool may read it.
+        let out = Command::new("security")
+            .args([
+                "find-generic-password",
+                "-s",
+                SERVICE,
+                "-a",
+                "HyperMe keys",
+                "-w",
+            ])
+            .output()
+            .map_err(|e| SecretError(e.to_string()))?;
         if !out.status.success() {
             return Ok(None);
         }
-        Ok(Some(
-            String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
-        ))
+        let keys: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| SecretError("the shared keychain item is not readable".into()))?;
+        Ok(keys[account].as_str().map(str::to_owned))
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
@@ -308,6 +335,24 @@ async fn approvals(
     }
 }
 
+/// Ends a run that kept no sign-in. Google's revoke ends the whole grant for the user and OAuth
+/// client, not one token, so with the owner's own client and account it would also sign out his
+/// installed HyperMe. By default only the local test entry (`google:livecheck`) is deleted;
+/// `REVOKE=1` revokes as well.
+async fn finish(oauth: &OAuthClient, store: &Keychain, mail: &MemoryMail) {
+    if std::env::var("REVOKE").is_ok_and(|v| v == "1") {
+        match setup::disconnect(oauth, store, mail, ACCOUNT).await {
+            Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
+            Err(e) => println!("\ndisconnect: {e}"),
+        }
+    } else {
+        match store.delete(ACCOUNT) {
+            Ok(()) => println!("\ntest sign-in removed from the keychain (not revoked)"),
+            Err(e) => println!("\nremoving the test sign-in: {e}"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let registry = cs::registry(None, &Connectors::default()).expect("built-in presets");
@@ -374,11 +419,7 @@ async fn main() {
         if keep {
             println!("\nsign-in kept for the next run (KEEP=1)");
         } else {
-            let mail = MemoryMail::default();
-            match setup::disconnect(&oauth, &*store, &mail, ACCOUNT).await {
-                Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
-                Err(e) => println!("\ndisconnect: {e}"),
-            }
+            finish(&oauth, &store, &MemoryMail::default()).await;
         }
         return;
     }
@@ -430,8 +471,13 @@ async fn main() {
                             })
                             .unwrap_or_default();
                         if std::env::var("SCHEMAS").is_ok_and(|v| v == "1")
-                            && ["list_events", "search_threads", "get_thread"]
-                                .contains(&tool.name.as_ref())
+                            && [
+                                "list_events",
+                                "search_threads",
+                                "get_thread",
+                                "create_draft",
+                            ]
+                            .contains(&tool.name.as_ref())
                         {
                             println!(
                                 "    input schema: {}",
@@ -477,6 +523,16 @@ async fn main() {
                 ),
             }
         }
+    }
+
+    // LIST_ONLY=1 stops after the tool lists: no pull, no mail or event read (spec 381, slice 1).
+    if std::env::var("LIST_ONLY").is_ok_and(|v| v == "1") {
+        if keep {
+            println!("\nsign-in kept for the next run (KEEP=1)");
+        } else {
+            finish(&oauth, &store, &MemoryMail::default()).await;
+        }
+        return;
     }
 
     // The preset's pulls, on /mcp/v1self, shapes and counts only.
@@ -568,14 +624,7 @@ async fn main() {
         println!("\nsign-in kept for the next run (KEEP=1)");
         return;
     }
-    let t = Instant::now();
-    match setup::disconnect(&oauth, &*store, &mail, ACCOUNT).await {
-        Ok(()) => println!(
-            "\ndisconnect (revoke + keychain): yes, {} ms",
-            t.elapsed().as_millis()
-        ),
-        Err(e) => println!("\ndisconnect: {e}"),
-    }
+    finish(&oauth, &store, &mail).await;
     println!(
         "refresh token left in keychain: {}",
         store.get(ACCOUNT).ok().flatten().is_some()

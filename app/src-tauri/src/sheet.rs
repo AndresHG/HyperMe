@@ -67,7 +67,7 @@ pub struct SheetOpen {
 }
 
 /// A place a waiting item's Review opens (R-19).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlaceView {
     Home,
@@ -88,6 +88,51 @@ impl From<Place> for PlaceView {
             Place::Chat { thread } => PlaceView::Chat { thread },
             Place::History => PlaceView::History,
         }
+    }
+}
+
+impl From<PlaceView> for Place {
+    fn from(place: PlaceView) -> Self {
+        match place {
+            PlaceView::Home => Place::Home,
+            PlaceView::Today { task } => Place::Today { task },
+            PlaceView::Account { account } => Place::Account { account },
+            PlaceView::Dictionary => Place::Dictionary,
+            PlaceView::Chat { thread } => Place::Chat { thread },
+            PlaceView::History => Place::History,
+        }
+    }
+}
+
+/// Where a place opens in the Home window: a Home target, Chat at a thread, or a Settings page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opening {
+    Home(&'static str),
+    Thread(i64),
+    Settings(String),
+}
+
+/// The Home window's target for a place (spec 98 R-6): Today is the block on Home's Home page,
+/// an account is its page in Settings → Connectors.
+pub fn opening(place: Place) -> Opening {
+    match place {
+        Place::Home => Opening::Home("home"),
+        Place::Today { .. } => Opening::Home("today"),
+        Place::Account { account } => Opening::Settings(format!("connectors/{account}")),
+        Place::Dictionary => Opening::Home("dictionary"),
+        Place::Chat {
+            thread: Some(thread),
+        } => Opening::Thread(thread),
+        Place::Chat { thread: None } => Opening::Home("chat"),
+        Place::History => Opening::Home("history"),
+    }
+}
+
+fn open_place(app: &AppHandle, place: Place) {
+    match opening(place) {
+        Opening::Home(target) => crate::home::open(app, target),
+        Opening::Thread(thread) => crate::home::open_thread(app, thread),
+        Opening::Settings(section) => crate::settings::open(app, &section),
     }
 }
 
@@ -249,6 +294,26 @@ pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
     ))
 }
 
+/// **Open in HyperMe ⌘↑** (R-27): the Home window at the tab's place, Chat on the thread shown.
+/// The page closes the sheet.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_pop_out(app: AppHandle, tab: SheetTab, thread: Option<i64>) -> Result<(), String> {
+    preview_on(&app)?;
+    open_place(&app, Tab::from(tab).pop_out(thread));
+    Ok(())
+}
+
+/// **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
+/// sheet itself never approves, sends or creates anything.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {
+    preview_on(&app)?;
+    open_place(&app, place.into());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +380,38 @@ mod tests {
                 serde_json::json!({"from": "proposals", "summary": "1 proposal",
                     "review": {"kind": "home"}}),
             ]
+        );
+    }
+
+    /// R-27 and AC-19's targets: Open in HyperMe ⌘↑ goes to the matching Home page (Chat on the
+    /// thread shown), and each waiting item's Review to where its question lives (R-19).
+    #[test]
+    fn pop_out_and_review_open_the_matching_place() {
+        let pop = |tab: SheetTab, thread| opening(Tab::from(tab).pop_out(thread));
+        assert_eq!(pop(SheetTab::Today, None), Opening::Home("home"));
+        assert_eq!(pop(SheetTab::Waiting, None), Opening::Home("home"));
+        assert_eq!(pop(SheetTab::Chat, Some(7)), Opening::Thread(7));
+        assert_eq!(pop(SheetTab::Chat, None), Opening::Home("chat"));
+        assert_eq!(pop(SheetTab::Dictations, None), Opening::Home("history"));
+
+        let review = |place: serde_json::Value| {
+            opening(serde_json::from_value::<PlaceView>(place).unwrap().into())
+        };
+        assert_eq!(
+            review(serde_json::json!({"kind": "today", "task": 9})),
+            Opening::Home("today")
+        );
+        assert_eq!(
+            review(serde_json::json!({"kind": "dictionary"})),
+            Opening::Home("dictionary")
+        );
+        assert_eq!(
+            review(serde_json::json!({"kind": "home"})),
+            Opening::Home("home")
+        );
+        assert_eq!(
+            review(serde_json::json!({"kind": "account", "account": "google:personal"})),
+            Opening::Settings("connectors/google:personal".to_owned())
         );
     }
 

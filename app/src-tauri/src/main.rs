@@ -11,6 +11,9 @@ mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
 #[cfg(any(target_os = "macos", test))]
 mod bubble;
+// Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod calendar;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -175,6 +178,8 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             #[cfg(target_os = "macos")]
             home::init(app.handle());
+            #[cfg(target_os = "macos")]
+            calendar::init(app.handle());
             #[cfg(target_os = "macos")]
             samples::init(app.handle());
             // The dictionary store, with the old text file imported once (spec 93, D2).

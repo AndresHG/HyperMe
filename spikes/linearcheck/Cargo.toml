@@ -1,0 +1,23 @@
+[package]
+name = "linearcheck"
+version = "0.1.0"
+edition = "2024"
+description = "Throwaway live check of Linear's MCP sign-in for HyperMe (spec 382, slice 1)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A spike: not a workspace member, its own lockfile, never shipped.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.22.1"
+getrandom = "0.3.4"
+# native-tls keeps the TLS stack on the system library (Security.framework on macOS).
+reqwest = { version = "0.13.5", default-features = false, features = ["form", "http2", "json", "native-tls"] }
+# The feature under test: discovery (RFC 9728, RFC 8414) and registration (RFC 7591).
+rmcp = { version = "=3.12.0", default-features = false, features = ["auth", "client", "reqwest-native-tls"] }
+serde_json = "1.0.154"
+sha2 = "0.11.0"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+url = "2.5.4"

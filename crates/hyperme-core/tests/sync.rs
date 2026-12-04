@@ -505,6 +505,7 @@ async fn mirrored_tasks_follow_their_source() {
             account: Some("google:work".to_owned()),
             reference: "m1".to_owned(),
             url: Some("https://meet.example/m1".to_owned()),
+            untrusted: false,
         }
     );
 

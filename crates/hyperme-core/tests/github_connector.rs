@@ -19,7 +19,8 @@ fn github() -> hyperme_core::registry::Connector {
 #[test]
 fn the_github_preset_is_built_in_data() {
     let github = github();
-    assert!(github.builtin && github.tools_verified && github.preview);
+    assert!(github.builtin && github.tools_verified);
+    assert_eq!(github.preview, hyperme_core::registry::Preview::V0_2);
     let Auth::Device(device) = &github.auth else {
         panic!("github signs in with the device flow: {:?}", github.auth);
     };
