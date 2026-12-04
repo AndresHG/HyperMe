@@ -41,11 +41,21 @@ R-35); key-down to recording under 50 ms and the first listening frame no slower
 - **R-35 passes for still** (0.020% of one core over 100 s, the app's own housekeeping; nothing is
   animated). Alive costs 0.062% (the render server runs the repeating animations); listening
   0.79%, which is during dictation and not idle.
-- **R-50 misses, as before Hyper.** Tap to recording is 60.2 ms median against 50 ms. Recording
+- **Key-down to recording misses (R-50, R-52), as before Hyper.** Tap to recording is 60.2 ms median against 50 ms. Recording
   comes before anything is drawn, and the native bubble gate of 3 December 2026 read 66.8 ms (the
   0.1 bead 70.2 ms), so the miss is in the path to recording, not in Hyper.
-- **R-52 passes.** Hyper's first listening frame is 60.6 ms median, 0.4 ms after recording and
+- **The first listening frame passes (R-50).** Hyper's first listening frame is 60.6 ms median, 0.4 ms after recording and
   51 ms faster than 0.1's pill (111.9 ms). The web pill, still drawn alongside, is 73.7 ms.
 - **R-2 passes.** 205 focus checks over 10 clicks and 21 drags: HyperMe was never active and no
   HyperMe window was key. Clicks only log in this copy.
 - Drags follow the pointer in 1.07 ms median (3.40 ms at the 95th), over 12,101 steps.
+
+## Owner's decision
+
+On the two numbers that are not 0.0% or under 50 ms, alive at 0.062% CPU (R-35) and key-down to
+recording at about 60 ms (R-50, R-52, already over before Hyper), the owner chose "Accept both
+(Recommended)": Hyper merges with these numbers, and a separate task works on getting recording
+under 50 ms (owner, 4 December 2026, relayed by the 0.2 coordinator). On the look: "Looks great. I
+think we want to change the dictation animation, and on waiting, I would like to include some
+Hyper small movement from time to time (small move and only from time to time) ... The rest looks
+great" (same day).
