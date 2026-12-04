@@ -69,14 +69,40 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 webkit() { pgrep -f 'com.apple.WebKit' | sort; }
-pids() { { echo "$app_pid"; pgrep -P "$app_pid" || true; webkit | comm -13 "$work/before" -; } | sort -u; }
+# Each pid with the process macOS holds responsible for it (Activity Monitor's "HyperMe Web
+# Content"): WebKit's helpers are XPC services, not children, so this is how they are told apart
+# from other apps' (gate 2 of 4 December 2026 counted every WebKit process new on the Mac).
+responsible() {
+  [ $# -gt 0 ] || return 0
+  /usr/bin/python3 -I -c 'import ctypes, sys
+f = ctypes.CDLL(None).responsibility_get_pid_responsible_for_pid
+f.restype, f.argtypes = ctypes.c_int, [ctypes.c_int]
+for p in sys.argv[1:]: print(p, f(int(p)))' "$@"
+}
+# shellcheck disable=SC2046 # one pid per word
+new_webkit() { responsible $(webkit | comm -13 "$work/before" -); }
+pids() { { echo "$app_pid"; pgrep -P "$app_pid" || true; new_webkit | awk -v a="$app_pid" '$2 == a { print $1 }'; } | sort -u; }
+# New WebKit processes that belong to other apps: left out of the totals, listed in the report.
+others() { new_webkit | awk -v a="$app_pid" '$2 != a { print $1 }'; }
 kib() {
   footprint -p "$1" 2>/dev/null | awk '/Footprint:/ {
     v=$0; sub(/.*Footprint: /, "", v); split(v, a, " ");
     n=a[1]; u=a[2]; if (u=="MB") n*=1024; else if (u=="GB") n*=1048576; else if (u=="B") n/=1024;
     printf "%d", n; exit }'
 }
-memory() { t=0; for p in $(pids); do k=$(kib "$p"); t=$((t + ${k:-0})); done; echo "scale=1; $t / 1024" | bc; }
+# The copy's footprint in MB; with a label, each process (the copy's and others') goes to
+# $work/procs as "<label> <copy|other> <pid> <name> <KiB>".
+memory() {
+  t=0
+  for p in $(pids); do
+    k=$(kib "$p"); t=$((t + ${k:-0}))
+    [ -n "${1:-}" ] && echo "$1 copy $p $(ps -o comm= -p "$p" | sed 's|.*/||') ${k:-0}" >> "$work/procs"
+  done
+  if [ -n "${1:-}" ]; then
+    for p in $(others); do echo "$1 other $p $(ps -o comm= -p "$p" | sed 's|.*/||') $(kib "$p")" >> "$work/procs"; done
+  fi
+  echo "scale=1; $t / 1024" | bc
+}
 # CPU seconds used so far by the copy and its helpers (ps prints [[dd-]hh:]mm:ss.cc).
 cpu() {
   for p in $(pids); do ps -o time= -p "$p" 2>/dev/null; done | awk '{
@@ -100,11 +126,11 @@ run() {
   kill -0 "$app_pid" 2>/dev/null || { echo "$name: the copy stopped at launch (see ~/Library/Logs/DiagnosticReports)." >&2; app_pid=""; exit 1; }
   until_s 60
   c0=$(cpu); until_s 160; c1=$(cpu)
-  echo "idle $(memory) $(echo "scale=3; ($c1 - $c0)" | bc)" > "$work/$name.idle"
+  echo "idle $(memory "$name-idle") $(echo "scale=3; ($c1 - $c0)" | bc)" > "$work/$name.idle"
   if [ "$preview" = true ]; then
     # gate391.rs turns the ring on at 170 s and off at 290 s.
     until_s 180; c0=$(cpu); until_s 280; c1=$(cpu)
-    echo "ringed $(memory) $(echo "scale=3; ($c1 - $c0)" | bc)" >> "$work/$name.idle"
+    echo "ringed $(memory "$name-ringed") $(echo "scale=3; ($c1 - $c0)" | bc)" >> "$work/$name.idle"
     until_s 300
     notify "Start: hover, click and drag the bubble, with one long drag of about 30 s. 3 minutes."
     echo "$name: gestures for 3 minutes" >&2
@@ -186,7 +212,7 @@ hyper() {
     until_s "$from"; c0=$(cpu); a0=$(app_cpu)
     until_s "$to"; c1=$(cpu); a1=$(app_cpu)
     secs=$((to - from))
-    echo "$mode $(memory) $(echo "scale=3; ($c1 - $c0) * 100 / $secs" | bc) $(echo "scale=1; $(kib "$app_pid") / 1024" | bc) $(echo "scale=3; ($a1 - $a0) * 100 / $secs" | bc) $secs" >> "$work/native.idle"
+    echo "$mode $(memory "hyper-$mode") $(echo "scale=3; ($c1 - $c0) * 100 / $secs" | bc) $(echo "scale=1; $(kib "$app_pid") / 1024" | bc) $(echo "scale=3; ($a1 - $a0) * 100 / $secs" | bc) $secs" >> "$work/native.idle"
     echo "hyper: $mode measured" >&2
   done < "$work/windows"
   if [ -z "$watch" ]; then
@@ -216,6 +242,11 @@ presses() {
       printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }'
 }
 idle_row() { awk -v w="$2" '$1==w { printf "%s MB | %.2f s (%.3f%%)", $2, $3, $3 }' "$work/$1.idle" 2>/dev/null; }
+
+# Footprint per process at the end of each window: the copy's, then other apps' new WebKit ones.
+procs_table=$( [ -f "$work/procs" ] && awk '
+  BEGIN { print "| Window | Whose | Process (pid) | Footprint |"; print "| --- | --- | --- | --- |" }
+  { printf "| %s | %s | %s (%s) | %.1f MB |\n", $1, ($2 == "copy" ? "the copy" : "another app"), $4, $3, $5 / 1024 }' "$work/procs" || echo "No per-process footprints.")
 
 gate="$work/native.gate"
 analysis=$( [ -f "$gate" ] && /usr/bin/python3 -I - "$gate" <<'PY' || echo "No gate log."
@@ -278,6 +309,11 @@ $hyper_rows
 
 $analysis
 
+Footprint per process (the totals above count only the copy's; WebKit processes of other apps
+that started during the run are listed but left out):
+
+$procs_table
+
 Budgets: idle within 2 MB of the bead (74.3 MB, gate of 3 December 2026) and 0.0% CPU (R-34,
 R-35); key-down to recording under 50 ms and the first listening frame no slower than 0.1's pill
 (111.9 ms median, same gate) (R-50, R-52); never active or key (R-2).
@@ -313,6 +349,11 @@ report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
 | Pill's first frame, native bubble | $(presses native 'drawn recording') |
 
 $analysis
+
+Footprint per process (the totals above count only each copy's; WebKit processes of other apps
+that started during the run are listed but left out):
+
+$procs_table
 
 Budgets: idle within 2 MB of the bead and 0.0% CPU (R-34, R-35); key-down to recording under
 50 ms and the pill's first frame no slower than 0.1 (R-50, R-52); the bubble under the pointer at
