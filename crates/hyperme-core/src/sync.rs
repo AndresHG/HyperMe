@@ -825,20 +825,42 @@ pub fn threads_to_answer(store: &dyn MailStore, now: UtcDateTime) -> Result<usiz
 /// The part of every wrapper tag name that text from outside may never write after a `<`.
 const UNTRUSTED: &str = "untrusted";
 
-/// Characters a text could hide inside a tag that a model still reads as one: format characters
-/// (zero-width spaces and joiners, direction marks and embeddings, the word joiner and invisible
-/// operators, the byte-order mark, the soft hyphen). They are dropped before matching (#389).
+/// Characters a text could hide from the user while a model still reads them: every format
+/// character (Unicode category Cf), such as zero-width spaces and joiners, direction marks,
+/// embeddings and isolates (U+2066 to U+2069), the Arabic letter mark, the Mongolian vowel
+/// separator, the word joiner, the byte-order mark, the soft hyphen and the tag block
+/// (U+E0000 to U+E007F), which can spell out a whole instruction nobody sees. They are dropped
+/// before matching and before wrapping (#389, #416). Every Cf character is dropped from text
+/// sent to a model, so tag-sequence flags (such as the England flag) and the Arabic number signs
+/// (U+0600 to U+0605, U+06DD) reach the model changed; stored and displayed text is untouched.
 fn invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
-    )
+    use unicode_general_category::{GeneralCategory, get_general_category};
+    get_general_category(c) == GeneralCategory::Format
+}
+
+/// `text` as a model reads it, for the tag-absence check: format characters dropped, the
+/// full-width forms of ASCII (U+FF01 to U+FF5E) folded to ASCII, and lowercase. A random part
+/// absent from this cannot be written by the text in any hidden or wide form (#416).
+fn as_read(text: &str) -> String {
+    text.chars()
+        .filter(|&c| !invisible(c))
+        .map(|c| match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFF01 + 0x21).unwrap_or(c),
+            c => c,
+        })
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Whether `part` appears in none of `texts`, read as a model reads them (#416).
+fn absent(part: &str, texts: &[&str]) -> bool {
+    texts.iter().all(|t| !as_read(t).contains(part))
 }
 
 /// `text` with every tag that could end a wrapper defused. Invisible characters are dropped and
 /// full-width `＜`, `／` and `＞` folded to `<`, `/` and `>` first; then a `<`, any spacing, an
-/// optional `/` and any spacing, then `untrusted` in any case gets a hyphen after `untrusted` (in
-/// place of an underscore), so no wrapper tag survives (#389; spec 381's tag gap). Other text,
+/// optional `/` and any spacing, then `untrusted` or `user_words` in any case gets a hyphen after
+/// that word (in place of an underscore), so no wrapper tag survives (#389; spec 381's tag gap). Other text,
 /// `<` included, is left as it was. A look-alike letter is not caught here: the random part of
 /// [`Fence`] is what it cannot guess.
 fn defuse(text: &str) -> String {
@@ -860,11 +882,12 @@ fn defuse(text: &str) -> String {
         let spaced = tag.trim_start();
         let name = spaced.strip_prefix('/').unwrap_or(spaced).trim_start();
         let start = tag.len() - name.len();
-        let named = name
-            .get(..UNTRUSTED.len())
-            .is_some_and(|word| word.eq_ignore_ascii_case(UNTRUSTED));
-        if named {
-            let end = start + UNTRUSTED.len();
+        let named = [UNTRUSTED, USER_WORDS].into_iter().find(|reserved| {
+            name.get(..reserved.len())
+                .is_some_and(|word| word.eq_ignore_ascii_case(reserved))
+        });
+        if let Some(reserved) = named {
+            let end = start + reserved.len();
             out.push_str(&tag[..end]);
             out.push('-');
             rest = tag[end..].strip_prefix('_').unwrap_or(&tag[end..]);
@@ -880,24 +903,34 @@ fn defuse(text: &str) -> String {
 /// absent from every text it will hold, so none of them can write its closing tag (spec 381
 /// R-25; #389). The random part comes from the standard library's per-process random hash keys;
 /// each new hasher differs.
+///
+/// One fence serves one whole request: [`Fence::wrap_as`] wraps another kind of data and
+/// [`Fence::words`] the user's own words with the same random part, checked absent from every
+/// text of the request (spec 381 R-25).
 #[derive(Debug)]
 pub struct Fence {
     name: String,
+    part: String,
 }
 
+/// The tag name that holds the user's own words in a request (spec 381 R-15, R-25): the
+/// instruction, never data. Defused in every text like `untrusted`, so no text can open one.
+const USER_WORDS: &str = "user_words";
+
 impl Fence {
-    /// A tag for `kind` (`mail`, `text`) whose random part appears in none of `texts`.
+    /// A tag for `kind` (`mail`, `text`) whose random part appears in none of `texts`, read as
+    /// a model reads them: format characters dropped and wide forms folded (#416).
     pub fn new(kind: &str, texts: &[&str]) -> Self {
         use std::hash::{BuildHasher, Hasher};
-        let lower: Vec<String> = texts.iter().map(|t| t.to_lowercase()).collect();
         loop {
             let bits = std::collections::hash_map::RandomState::new()
                 .build_hasher()
                 .finish();
             let part = format!("{:08x}", bits as u32);
-            if lower.iter().all(|t| !t.contains(&part)) {
+            if absent(&part, texts) {
                 return Self {
                     name: format!("{UNTRUSTED}_{kind}_{part}"),
+                    part,
                 };
             }
         }
@@ -908,10 +941,31 @@ impl Fence {
         &self.name
     }
 
+    /// The name of this request's tag for another kind of data, such as
+    /// `untrusted_turns_1a2b3c4d`.
+    pub fn name_as(&self, kind: &str) -> String {
+        format!("{UNTRUSTED}_{kind}_{}", self.part)
+    }
+
+    /// The name of this request's tag for the user's own words, `user_words_1a2b3c4d`.
+    pub fn words_name(&self) -> String {
+        format!("{USER_WORDS}_{}", self.part)
+    }
+
     /// `text` defused and between this tag, on one line, with no instruction: the caller says
     /// once that the tag holds data.
     pub fn wrap(&self, text: &str) -> String {
         format!("<{0}>{1}</{0}>", self.name, defuse(text))
+    }
+
+    /// `text` defused and between this request's tag for `kind`, on lines of its own.
+    pub fn wrap_as(&self, kind: &str, text: &str) -> String {
+        format!("<{0}>\n{1}\n</{0}>", self.name_as(kind), defuse(text))
+    }
+
+    /// The user's own words, defused, between this request's words tag (spec 381 R-15).
+    pub fn words(&self, text: &str) -> String {
+        format!("<{0}>\n{1}\n</{0}>", self.words_name(), defuse(text))
     }
 }
 
@@ -964,6 +1018,77 @@ pub async fn fetch_body<C: ToolCaller>(
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{tool}: no body text in the answer"))?;
     Ok(untrusted(text))
+}
+
+/// The most messages of one thread a mail request holds: the last three (spec 381 R-29).
+pub const THREAD_MESSAGES: usize = 3;
+
+/// One message of a thread read for a draft or a summary (spec 381 R-14): only the fields the
+/// preset's thread read names. It lives in memory only and is dropped with the request; its
+/// `Debug` leaves out everything a mail wrote (R-30).
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct ThreadMessage {
+    pub id: Option<String>,
+    pub sender: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub date: Option<String>,
+    pub subject: Option<String>,
+    pub body: String,
+}
+
+impl std::fmt::Debug for ThreadMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThreadMessage")
+            .field("id", &self.id)
+            .field("to", &self.to.len())
+            .field("cc", &self.cc.len())
+            .field("body", &self.body.chars().count())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reads one thread's last [`THREAD_MESSAGES`] messages on demand with the pull's body tool and
+/// its thread read (spec 381 R-14, design "Reading a thread"). The caller brings the approver:
+/// when the server asks for approval, the caller's card answers it (R-14a). Nothing is stored.
+pub async fn read_thread<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    thread: &str,
+) -> Result<Vec<ThreadMessage>, SyncError> {
+    let read = pull
+        .thread
+        .as_ref()
+        .ok_or("this connector cannot read a thread")?;
+    let tool = pull
+        .body_tool
+        .as_deref()
+        .ok_or("this connector cannot read a thread")?;
+    let arg = pull.body_arg.as_deref().unwrap_or("id");
+    let mut args: Map<String, Value> = read
+        .args
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    args.insert(arg.to_owned(), Value::String(thread.to_owned()));
+    let answer = caller.call(&pull.server, tool, Value::Object(args)).await?;
+    let list = lookup(&answer, &read.list)
+        .and_then(Value::as_array)
+        .filter(|list| !list.is_empty())
+        .ok_or_else(|| format!("{tool}: no messages in the answer"))?;
+    let fields = &read.fields;
+    Ok(list[list.len().saturating_sub(THREAD_MESSAGES)..]
+        .iter()
+        .map(|m| ThreadMessage {
+            id: text_at(m, fields, "id"),
+            sender: text_at(m, fields, "sender").unwrap_or_default(),
+            to: list_at(m, fields, "to"),
+            cc: list_at(m, fields, "cc"),
+            date: text_at(m, fields, "date"),
+            subject: text_at(m, fields, "subject"),
+            body: text_at(m, fields, "body").unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// The most pages an issues pull reads: 1,000 issues at GitHub's 100 a page. Past that the
@@ -1628,5 +1753,28 @@ mod tests {
         );
         assert_eq!(key_in_link("https://linear.app/acme-2/view/MOB-42"), None);
         assert!(!looks_like_key("acme-2") && !looks_like_key("1A-2") && !looks_like_key("MOB-"));
+    }
+
+    /// #416: the tag-absence check reads text as a model does, so a random part written with
+    /// format characters between its digits, in tag characters or in full-width forms counts as
+    /// present and is never used for the tag.
+    #[test]
+    fn a_hidden_or_wide_copy_of_the_part_counts_as_present() {
+        let part = "1a2b3c4d";
+        assert!(absent(part, &["nothing like it"]));
+        let tags: String = part
+            .chars()
+            .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+            .collect();
+        for hidden in [
+            "1a2b\u{200B}3c4d",
+            "1A2B\u{2066}3C4D",
+            "1a\u{E0001}2b3c\u{180E}4d",
+            "\u{FF11}\u{FF41}\u{FF12}\u{FF42}\u{FF13}\u{FF43}\u{FF14}\u{FF44}",
+        ] {
+            assert!(!absent(part, &["fine", hidden]), "{hidden:?}");
+        }
+        // Tag characters are dropped, not folded: they hold no copy a model reads as the part.
+        assert!(absent(part, &[&tags]));
     }
 }

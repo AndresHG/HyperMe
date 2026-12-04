@@ -24,6 +24,7 @@ pub mod geometry;
 pub mod health;
 pub mod hints;
 pub mod learning;
+pub mod mail;
 pub mod microphones;
 pub mod people;
 pub mod preview;
