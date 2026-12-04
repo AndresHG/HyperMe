@@ -53,6 +53,9 @@ mod samples;
 mod settings;
 #[cfg(target_os = "macos")]
 mod sheet;
+// Spec 391, slice 3: the quick sheet on screen beside the native bubble.
+#[cfg(target_os = "macos")]
+mod sheet_panel;
 // Developer builds only: release builds do not contain the spike harness.
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod spike391;

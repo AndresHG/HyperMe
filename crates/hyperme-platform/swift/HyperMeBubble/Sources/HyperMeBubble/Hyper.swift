@@ -1,9 +1,10 @@
 // Hyper, the HyperMe companion, as Core Animation layers (spec 391; the look agreed by the owner on
 // 3 December 2026 in docs/ux/hyper.html, the route in docs/research/2026-12-03-companion-avatar.md).
-// This is the spike: the body, face, dot, scarf, hands and waves, and three modes to measure:
+// This is the spike: the body, face, dot, scarf, hands and voice bars, and three modes to measure:
 // still (nothing attached, nothing drawn), alive (repeating animations that Core Animation runs on
 // its own, so this process does no work per frame) and listening (the morph into the recording
-// pill, with the waves following a voice level set up to 30 times a second).
+// pill, with bars following a voice level set up to 30 times a second; the owner chose bars on
+// 4 December 2026).
 //
 // Every part is laid out in the preview's 120-unit space, y down, and scaled to the layer's size.
 import AppKit
@@ -13,6 +14,14 @@ enum HyperMode: Equatable, Sendable {
     case still
     case alive
     case listening
+}
+
+/// The small movements Hyper makes now and then while waiting.
+enum HyperGesture: CaseIterable, Sendable {
+    case shake
+    case leanLeft
+    case leanRight
+    case hop
 }
 
 private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
@@ -28,8 +37,10 @@ private enum Pose {
     static let dotScale = (stand: CGFloat(1), lie: CGFloat(1.25))
     static let gloss = (stand: CGRect(x: 38, y: 33, width: 22, height: 10), lie: CGRect(x: 26, y: 42.3, width: 52, height: 6.4))
     static let ground = (stand: CGRect(x: 30, y: 104.5, width: 60, height: 9), lie: CGRect(x: 10, y: 84, width: 100, height: 8))
-    /// The waves' span inside the pill, right of the dot.
-    static let waveSpan: ClosedRange<CGFloat> = 42...102
+    /// The bars' span inside the pill, right of the dot.
+    static let barSpan: ClosedRange<CGFloat> = 45...99
+    static let barCount = 11
+    static let barWidth: CGFloat = 3.6
 }
 
 @MainActor
@@ -45,8 +56,8 @@ final class HyperLayer: CALayer {
     private(set) lazy var face = CALayer()
     private(set) lazy var eyes = CALayer()
     private(set) lazy var dotGroup = CALayer()
-    private(set) lazy var waves = CALayer()
-    private(set) var waveLayers: [CAShapeLayer] = []
+    private(set) lazy var bars = CALayer()
+    private(set) var barLayers: [CALayer] = []
     private var trailLayers: [CALayer] = []
     private var handLayers: [CALayer] = []
     private var levelTimer: Timer?
@@ -79,6 +90,8 @@ final class HyperLayer: CALayer {
     // MARK: Parts
 
     private func build() {
+        // Anchored at the feet, so a lean or a shake pivots there.
+        pose.anchorPoint = CGPoint(x: 0.5, y: 102.0 / 120)
         pose.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         addSublayer(pose)
 
@@ -132,18 +145,17 @@ final class HyperLayer: CALayer {
         buildFace()
         pose.addSublayer(face)
 
-        for (color, width) in [(rgb(0xc9bbff, 0.9), 2.2), (rgb(0xa58fff, 0.9), 2.2), (rgb(0x7c5cff), 2.6)] {
-            let wave = CAShapeLayer()
-            wave.fillColor = nil
-            wave.strokeColor = color
-            wave.lineWidth = width
-            wave.lineCap = .round
-            waves.addSublayer(wave)
-            waveLayers.append(wave)
+        // The voice: rounded bars, violet and lilac in turn, centred on the pill's middle line.
+        for i in 0..<Pose.barCount {
+            let bar = CALayer()
+            bar.backgroundColor = i % 2 == 0 ? rgb(0x8f74ff) : rgb(0xc9bbff)
+            bar.cornerRadius = Pose.barWidth / 2
+            bars.addSublayer(bar)
+            barLayers.append(bar)
         }
-        waves.frame = pose.bounds
-        waves.opacity = 0
-        pose.addSublayer(waves)
+        bars.frame = pose.bounds
+        bars.opacity = 0
+        pose.addSublayer(bars)
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
@@ -249,13 +261,15 @@ final class HyperLayer: CALayer {
         face.opacity = lie ? 0 : 1
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
-        waves.opacity = lie ? 1 : 0
+        bars.opacity = lie ? 1 : 0
     }
 
     /// Switches mode. Recording never waits on this: Rust tells the bubble after it has started.
     func setMode(_ next: HyperMode, animated: Bool = true) {
         let wasLying = mode == .listening
         mode = next
+        // A new dictation starts from silence, never with the last one's tall bars.
+        if wasLying, next != .listening { level = 0 }
         stopAlive()
         stopLevel()
         CATransaction.begin()
@@ -275,6 +289,7 @@ final class HyperLayer: CALayer {
         if next == .listening { setLevel(level) }
         CATransaction.commit()
         if next == .alive { startAlive() }
+        scheduleGesture()
     }
 
     /// Alive when waiting: a breath, a blink, the dot floating a beat behind, the scarf swaying,
@@ -319,31 +334,99 @@ final class HyperLayer: CALayer {
         hand.add(lift, forKey: "wave")
     }
 
+    // MARK: Small movements while waiting
+
+    /// While waiting, now and then, Hyper does one small movement to show it is alive (owner,
+    /// 4 December 2026). Between movements nothing is attached and nothing ticks: one timer that
+    /// fires once, 20 to 60 s later, then schedules the next. Never while dictating, never with
+    /// Reduce motion.
+    var idleGestures = false {
+        didSet { scheduleGesture() }
+    }
+    /// Reduce motion, read when a movement is due (a closure so tests can set it).
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var gestureInterval: ClosedRange<Double> = 20...60
+    /// The one pending movement's timer (read by tests, which fire it themselves).
+    private(set) var gestureTimer: Timer?
+    var gestureScheduled: Bool { gestureTimer != nil }
+    /// How many movements have played (tests).
+    private(set) var gesturesPlayed = 0
+    /// Told of each movement that falls due and plays (the gate logs them).
+    var onGesture: (@MainActor (HyperGesture) -> Void)?
+
+    private func scheduleGesture() {
+        gestureTimer?.invalidate()
+        gestureTimer = nil
+        guard idleGestures, mode != .listening else { return }
+        // The timer holds a target that holds Hyper weakly, so a Hyper that is gone stops
+        // rescheduling.
+        let timer = Timer(
+            timeInterval: Double.random(in: gestureInterval), target: WeakGestureTarget(self),
+            selector: #selector(WeakGestureTarget.fire), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
+        gestureTimer = timer
+    }
+
+    fileprivate func gestureDue() {
+        gestureTimer = nil
+        // Not while hidden (the spike shows Hyper only after its first phase), nor with Reduce motion.
+        if !isHidden, !reduceMotion(), let kind = HyperGesture.allCases.randomElement() {
+            gesture(kind)
+            onGesture?(kind)
+        }
+        scheduleGesture()
+    }
+
+    /// One short movement, about a second, removed when it ends. Additive, so the breath of alive
+    /// carries on under it. The body pivots on its feet (the pose's anchor, set in `build`).
+    func gesture(_ kind: HyperGesture) {
+        guard mode != .listening else { return }
+        let a = CAKeyframeAnimation()
+        switch kind {
+        case .shake:
+            a.keyPath = "transform.rotation.z"
+            a.values = [0, 0.07, -0.07, 0.045, -0.045, 0]
+            a.duration = 0.7
+        case .leanLeft, .leanRight:
+            let side: CGFloat = kind == .leanLeft ? -1 : 1
+            a.keyPath = "transform.rotation.z"
+            a.values = [0, 0.13 * side, 0.13 * side, 0]
+            a.keyTimes = [0, 0.3, 0.7, 1]
+            a.duration = 1.4
+        case .hop:
+            a.keyPath = "transform.translation.y"
+            a.values = [0, -6, 0, -2.5, 0]
+            a.duration = 0.65
+        }
+        a.calculationMode = .cubic
+        a.isAdditive = true
+        pose.add(a, forKey: "gesture")
+        gesturesPlayed += 1
+    }
+
     // MARK: Voice level
 
     /// The voice level, 0 to 1 (Rust sends it at most 30 times a second while recording). Each call
-    /// redraws the three waves once, without implicit animation; nothing runs between calls.
+    /// sets the bars' heights and the dot's pulse once, without implicit animation; nothing runs
+    /// between calls. Bars near the middle reach higher, and each jumps on its own beat.
     func setLevel(_ value: CGFloat) {
         level = min(max(value, 0), 1)
         guard mode == .listening else { return }
         phase += 0.42
-        let amplitude = 2 + level * 13
-        let specs: [(freq: CGFloat, speed: CGFloat, amp: CGFloat)] = [(1.6, 1.3, 0.55), (2.3, -1.9, 0.75), (1.9, 2.6, 1)]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (i, wave) in waveLayers.enumerated() {
-            let spec = specs[i]
-            let path = CGMutablePath()
-            let steps = 44
-            for k in 0...steps {
-                let u = CGFloat(k) / CGFloat(steps)
-                let x = Pose.waveSpan.lowerBound + (Pose.waveSpan.upperBound - Pose.waveSpan.lowerBound) * u
-                let envelope = pow(sin(.pi * u), 1.6)
-                let y = 60 + amplitude * spec.amp * envelope * sin(2 * .pi * spec.freq * u + phase * spec.speed + CGFloat(i))
-                k == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
-            }
-            wave.path = path
+        let span = Pose.barSpan.upperBound - Pose.barSpan.lowerBound
+        for (i, bar) in barLayers.enumerated() {
+            let u = CGFloat(i) / CGFloat(Pose.barCount - 1)
+            let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))
+            let jig = 0.35 + 0.65 * abs(sin(phase * (1.5 + CGFloat(i) * 0.17) + CGFloat(i) * 1.9))
+            let height = 5 + level * 22 * envelope * jig
+            bar.frame = CGRect(
+                x: Pose.barSpan.lowerBound + span * u - Pose.barWidth / 2, y: 60 - height / 2,
+                width: Pose.barWidth, height: height)
         }
+        let pulse = Pose.dotScale.lie * (1 + level * 0.12)
+        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
         CATransaction.commit()
     }
 
@@ -379,6 +462,14 @@ final class HyperLayer: CALayer {
         walk(self)
         return out
     }
+}
+
+/// The small movements' timer target: it holds Hyper weakly (review of PR 440).
+@MainActor
+private final class WeakGestureTarget: NSObject {
+    weak var hyper: HyperLayer?
+    init(_ hyper: HyperLayer) { self.hyper = hyper }
+    @objc func fire() { hyper?.gestureDue() }
 }
 
 /// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
@@ -461,6 +552,9 @@ final class HyperSpike {
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         host.layer?.addSublayer(hyper)
+        // The small movements while waiting are on, so the gate measures them (still and alive).
+        hyper.idleGestures = true
+        hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
         let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]

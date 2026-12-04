@@ -475,10 +475,19 @@ export const commands = {
 	 */
 	sheetPopOut: (tab: SheetTab, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_pop_out", { tab, thread }, options),
 	/**
-	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
-	 *  sheet itself never approves, sends or creates anything.
+	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives; it
+	 *  never approves, sends or creates anything. (The sheet closes a GitHub issue only on the
+	 *  owner's explicit yes to "Close … in GitHub too?", R-18.)
 	 */
 	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
+	/**
+	 *  The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
+	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
+	 *  off, so a page whose sheet could not open still goes away.
+	 */
+	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
+	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
+	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**

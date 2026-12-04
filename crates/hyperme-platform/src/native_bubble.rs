@@ -23,6 +23,8 @@ pub enum Event {
         screen: u32,
     },
     ScreensChanged,
+    /// A press in another app while the sheet is open (spec 391, R-43).
+    ClickedOutside,
 }
 
 impl Event {
@@ -40,6 +42,7 @@ impl Event {
                 screen,
             },
             7 => Event::ScreensChanged,
+            8 => Event::ClickedOutside,
             _ => return None,
         })
     }
@@ -266,6 +269,11 @@ mod tests {
         assert_eq!(
             Event::from_raw(7, 0.0, 0.0, 0.0, 0.0, 0),
             Some(Event::ScreensChanged)
+        );
+        // Spec 391, R-43: a click outside HyperMe while the sheet is open.
+        assert_eq!(
+            Event::from_raw(8, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::ClickedOutside)
         );
         assert_eq!(Event::from_raw(0, 0.0, 0.0, 0.0, 0.0, 0), None);
         assert_eq!(Event::from_raw(99, 0.0, 0.0, 0.0, 0.0, 0), None);
