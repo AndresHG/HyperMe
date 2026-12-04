@@ -5,7 +5,7 @@
   import { onDestroy, tick } from 'svelte';
   import { commands, on, type HomeInfo, type Item } from '../lib/ipc';
   import { Button, Menu, Sheet, type MenuItem } from '../lib/ui';
-  import { queryWords } from './format';
+  import { queryWords } from '../lib/format';
   import HistoryDetails from './HistoryDetails.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';

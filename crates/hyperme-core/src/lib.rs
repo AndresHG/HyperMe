@@ -5,6 +5,7 @@ pub mod actions;
 pub mod approval;
 pub mod audio;
 pub mod brief;
+pub mod calendar;
 pub mod chat;
 pub mod commands;
 pub mod config;

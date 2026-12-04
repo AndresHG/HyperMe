@@ -1,7 +1,9 @@
 <script lang="ts">
   // A connector account's page: on or off, its sign-in, the approvals its servers wait on
-  // (specs/166), today's requests, and each tool's access.
-  import { commands, type ConnectorPage, type ToolAccess } from '../../lib/ipc';
+  // (specs/166), today's requests, and each tool's access. A tracker that lists its teams
+  // (Linear, spec 382 R-15) shows them with a default and the name the user says.
+  import { onMount } from 'svelte';
+  import { commands, type ConnectorPage, type DestinationEntry, type ToolAccess } from '../../lib/ipc';
   import { tone, useSettings } from '../state.svelte';
 
   let { page, onsignin }: { page: ConnectorPage; onsignin: () => void } = $props();
@@ -24,6 +26,47 @@
       repoState = String(e);
     }
   }
+  // The teams: the saved ones, then any the account lists that are not saved yet.
+  type Team = DestinationEntry & { use: boolean };
+  // svelte-ignore state_referenced_locally
+  let teams = $state<Team[]>(page.destinations.map((d) => ({ ...d, said: d.said ?? '', use: true })));
+  // svelte-ignore state_referenced_locally
+  let defaultTeam = $state(page.default_destination);
+  let teamState = $state('');
+
+  async function loadTeams() {
+    teamState = 'Loading…';
+    try {
+      const { teams: listed, more } = await commands.connectorsDestinations(page.id);
+      for (const t of listed) {
+        const kept = teams.find((k) => k.id === t.id);
+        if (kept) kept.name = t.name;
+        else teams.push({ id: t.id, name: t.name, said: '', use: false });
+      }
+      teamState = !listed.length ? 'This account sees no teams.' : more ? `More teams than ${listed.length} were not shown.` : '';
+    } catch (e) {
+      teamState = String(e);
+    }
+  }
+
+  async function saveTeams() {
+    const used = teams.filter((t) => t.use);
+    // The default is always a ticked team: unticking it moves it to the next one (R-15).
+    if (!used.some((t) => t.id === defaultTeam)) defaultTeam = used[0]?.id ?? '';
+    try {
+      const picked = used.map((t) => ({ id: t.id, name: t.name, said: t.said?.trim() ? t.said.trim() : null }));
+      await commands.connectorsSetDestinations(page.id, defaultTeam, picked);
+      teamState = 'Saved';
+      await refresh();
+    } catch (e) {
+      teamState = String(e);
+    }
+  }
+  // The list is read when the page opens on an account with none saved yet (design.md,
+  // "Settings → Connectors" step 2).
+  onMount(() => {
+    if (page.account && page.destination_label && teams.length === 0) loadTeams();
+  });
   const reviewed = s.reviewed;
   let checking = $state<string | null>(null);
 
@@ -110,6 +153,28 @@
       <input type="text" placeholder="owner/other, team/mobile-app" autocomplete="off" bind:value={otherRepos} onchange={saveRepos} />
     </div>
   </div>
+  <div class:hidden={!(page.account && page.destination_label)}>
+    <div class="row" data-words="ticket issue teams default team spoken name">
+      <div class="what">
+        Tickets go to<small
+          >“Hyper, create a ticket for this in {page.title.split(' · ')[0]}” uses the default; say another {page.destination_label?.toLowerCase()} by
+          its name. {teamState}</small
+        >
+      </div>
+      <button onclick={loadTeams}>{teams.length ? 'Check for new teams' : 'Load teams'}</button>
+    </div>
+    {#each teams as t (t.id)}
+      <div class="row team" data-words="ticket team {t.name} {t.said ?? ''}">
+        <label class="what"
+          ><span><input type="checkbox" class="ui-checkbox" bind:checked={t.use} onchange={saveTeams} /> {t.name}</span><small>{t.id}</small></label
+        >
+        <span class="team-controls">
+          <input type="text" aria-label="Say {t.name} as" placeholder="Say it as" autocomplete="off" bind:value={t.said} onchange={saveTeams} />
+          <label><input type="radio" name="default-team-{page.id}" value={t.id} bind:group={defaultTeam} onchange={() => ((t.use = true), saveTeams())} /> Default</label>
+        </span>
+      </div>
+    {/each}
+  </div>
   <div>
     {#each page.approvals as line, i (i)}
       {#if !line.action}
@@ -151,3 +216,9 @@
     {/each}
   </div>
 </div>
+
+<style>
+  .team-controls { display: flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+  .team-controls label { display: flex; align-items: center; gap: var(--space-1); }
+  .team .what span { display: flex; align-items: center; gap: var(--space-2); }
+</style>

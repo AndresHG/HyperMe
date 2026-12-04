@@ -1227,7 +1227,7 @@ mod tests {
             panic!()
         };
         assert!(thinking.thread > 0);
-        let sections = crate::home::sections(false, true);
+        let sections = crate::home::sections(false, true, false);
         assert_eq!(
             crate::home::thread_hash(thinking.thread, &sections),
             format!("chat/{thread}")

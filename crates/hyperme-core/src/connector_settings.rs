@@ -36,6 +36,85 @@ pub struct AccountEntry {
     /// Other repositories a ticket may go to, picked by saying their name ("in mobile app").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<String>,
+    /// A tracker account whose destinations are not repositories (Linear: a team): the id of
+    /// the destination a ticket goes to when none is said (spec 382 R-15, D-3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_destination: Option<String>,
+    /// The destinations a ticket may go to, each with the name the tracker gives it and the
+    /// name the user says, when that differs ("the mobile team").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<DestinationEntry>,
+}
+
+/// A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+/// destinations"): Linear's team, by the key Linear accepts as `team`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct DestinationEntry {
+    /// What the tool takes, such as the team key `MOB`.
+    pub id: String,
+    /// The tracker's name for it, such as `Mobile` (from `list_teams` at setup).
+    pub name: String,
+    /// The user's spoken name, when it differs ("website").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+/// A destination the account can see, as the tracker lists it (Settings' team list).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DestinationChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The longest destination id, name or spoken name kept.
+const MAX_DESTINATION: usize = 80;
+
+/// The most pages of a destination list read for Settings.
+pub const MAX_DESTINATION_PAGES: usize = 10;
+
+/// The destinations an account can see, and whether the list was cut short (more pages than
+/// the bound, or more with no cursor to ask for them).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DestinationChoices {
+    pub teams: Vec<DestinationChoice>,
+    pub more: bool,
+}
+
+/// `text` cut to the longest name kept, on a character boundary.
+fn cut(text: &str) -> String {
+    text.chars().take(MAX_DESTINATION).collect()
+}
+
+impl DestinationEntry {
+    fn check(&self) -> Result<(), String> {
+        let id_ok = !self.id.is_empty()
+            && self.id.len() <= MAX_DESTINATION
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !id_ok {
+            return Err(format!("{:?} is not a team key", self.id));
+        }
+        let text_ok = |text: &str| {
+            !text.trim().is_empty()
+                && text.chars().count() <= MAX_DESTINATION
+                && !text.chars().any(char::is_control)
+        };
+        if !text_ok(&self.name) {
+            return Err(format!("team {} has no usable name", self.id));
+        }
+        if let Some(said) = &self.said
+            && !text_ok(said)
+        {
+            return Err(format!("{said:?} is not a name you can say"));
+        }
+        Ok(())
+    }
 }
 
 fn yes() -> bool {
@@ -75,6 +154,16 @@ impl AccountEntry {
         }
         for repo in self.default_repo.iter().chain(&self.repos) {
             crate::commands::ticket::check_repo(repo)?;
+        }
+        for destination in &self.destinations {
+            destination.check()?;
+        }
+        if let Some(default) = &self.default_destination
+            && !self.destinations.iter().any(|d| &d.id == default)
+        {
+            return Err(format!(
+                "default_destination {default:?} is not among the account's destinations"
+            ));
         }
         Ok(())
     }
@@ -165,7 +254,18 @@ fn account_rows(
         .iter()
         .filter(|entry| entry.connector == connector.id)
         .map(|entry| {
-            let (state, tone) = account_state(entry, health(&entry.connector, &entry.label), now);
+            let health = health(&entry.connector, &entry.label);
+            let (mut state, tone) = account_state(entry, health, now);
+            // A tracker with a team list says where tickets go (spec 382 design, Settings 3).
+            if entry.enabled
+                && matches!(health, AccountHealth::Works { .. })
+                && let Some(team) = entry
+                    .destinations
+                    .iter()
+                    .find(|d| Some(&d.id) == entry.default_destination.as_ref())
+            {
+                state.push_str(&format!(" · tickets to {}", team.name));
+            }
             Row {
                 id: entry.id(),
                 connector: connector.id.clone(),
@@ -190,6 +290,8 @@ fn custom_row(
         features: Vec::new(),
         default_repo: None,
         repos: Vec::new(),
+        default_destination: None,
+        destinations: Vec::new(),
     };
     let (state, tone) = account_state(&entry, health(&connector.id, ""), now);
     Row {
@@ -345,14 +447,18 @@ pub fn tool_rows(connector: &Connector) -> Vec<ToolRow> {
         .collect()
 }
 
-/// Sets the user's switch for `tool` on `connector` (R-5).
+/// Sets the user's switch for `tool` on `connector` (R-5). A 0.3 connector such as Linear is
+/// one only with the 0.3 switch on (spec 382 R-1).
 pub fn set_tool(
     connectors: &mut Connectors,
     connector: &str,
     tool: &str,
     access: ToolAccess,
+    v0_3: bool,
 ) -> Result<(), String> {
-    let known = registry(None, connectors).map_err(|e| e.to_string())?;
+    let known = registry(None, connectors)
+        .map_err(|e| e.to_string())?
+        .with_v0_3(v0_3);
     if known.get(connector).is_none() {
         return Err(format!("{connector} is not a connector"));
     }
@@ -409,12 +515,15 @@ pub fn add_choices(registry: &Registry, connectors: &Connectors, v0_2: bool) -> 
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
-        // A 0.2 connector waits for the preview switch (#339, AC-2).
-        .filter(|connector| v0_2 || !connector.preview)
+        // A 0.2 or 0.3 connector waits for its preview switch (#339, AC-2; spec 382 R-1); the
+        // registry knows the 0.3 one.
+        .filter(|connector| connector.preview.allowed(v0_2, registry.v0_3()))
         .map(|connector| {
             let (ready, note) = match connector.auth {
                 Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),
                 Auth::Device(_) => (true, "Sign in in your browser, or paste a token"),
+                // "Sign in with Linear": the server publishes its sign-in (spec 382 R-3).
+                Auth::Discovered { .. } => (true, "Sign in in your browser"),
                 _ => (false, "Added in config.toml for now"),
             };
             Choice {
@@ -486,9 +595,8 @@ pub fn add_custom(
         "bearer" => CustomAuth::Bearer,
         other => return Err(format!("{other:?} sign-in is set in config.toml for now")),
     };
-    let taken = |id: &str| {
-        registry.get(id).is_some() || connectors.custom.iter().any(|server| server.id == id)
-    };
+    let taken =
+        |id: &str| registry.id_taken(id) || connectors.custom.iter().any(|server| server.id == id);
     let id = new_id(&form.name, &taken);
     let server = CustomServer {
         id: id.clone(),
@@ -575,4 +683,145 @@ pub fn set_repos(
     entry.default_repo = default_repo;
     entry.repos = others;
     Ok(())
+}
+
+/// Saves a tracker account's destinations from Settings (spec 382 R-15): the teams a ticket
+/// may go to, each with the name the user says, and the default. A spoken name that only
+/// repeats the team's name is not kept; the default must be one of the teams, none given takes
+/// the first, and no teams clears it.
+pub fn set_destinations(
+    connectors: &mut Connectors,
+    account: &str,
+    default: &str,
+    destinations: &[DestinationEntry],
+) -> Result<(), String> {
+    let entry = connectors
+        .accounts
+        .iter_mut()
+        .find(|a| a.id() == account)
+        .ok_or_else(|| format!("{account} is not a connected account"))?;
+    use crate::dictionary::key;
+    let mut kept: Vec<DestinationEntry> = Vec::new();
+    for destination in destinations {
+        let name = cut(destination.name.trim());
+        let said = destination
+            .said
+            .as_deref()
+            .map(str::trim)
+            .filter(|said| !said.is_empty() && key(said) != key(&name))
+            .map(str::to_owned);
+        let destination = DestinationEntry {
+            id: destination.id.trim().to_owned(),
+            name,
+            said,
+        };
+        destination.check()?;
+        if !kept.iter().any(|k| k.id == destination.id) {
+            kept.push(destination);
+        }
+    }
+    // A spoken name fits one team only, compared as routing compares (R-17): never another
+    // team's name, never another team's spoken name.
+    for (i, team) in kept.iter().enumerate() {
+        let Some(said) = &team.said else { continue };
+        let clash = kept.iter().enumerate().any(|(j, other)| {
+            j != i
+                && (key(&other.name) == key(said)
+                    || other.said.as_deref().is_some_and(|o| key(o) == key(said)))
+        });
+        if clash {
+            return Err(format!(
+                "\"{said}\" would fit two teams; give {} another name",
+                team.name
+            ));
+        }
+    }
+    // An account with teams always has a default (R-15): none given takes the first.
+    let default = Some(default.trim().to_owned())
+        .filter(|d| !d.is_empty())
+        .or_else(|| kept.first().map(|d| d.id.clone()));
+    if let Some(id) = &default
+        && !kept.iter().any(|d| &d.id == id)
+    {
+        return Err(format!("{id} is not one of the teams picked"));
+    }
+    entry.default_destination = default;
+    entry.destinations = kept;
+    Ok(())
+}
+
+/// The destinations the account can see, from the tracker's own list tool named in the preset
+/// (Linear's `list_teams`, spec 382 R-15), read with the user's tool switch: a switched-off
+/// tool is not called.
+pub async fn destination_choices(
+    caller: &impl crate::sync::ToolCaller,
+    connector: &Connector,
+) -> Result<DestinationChoices, String> {
+    let action = connector
+        .actions
+        .iter()
+        .find(|a| a.ticket && a.destination.list.is_some())
+        .ok_or_else(|| format!("{} lists no teams", connector.name))?;
+    let Some(list) = &action.destination.list else {
+        return Err(format!("{} lists no teams", connector.name));
+    };
+    if connector.access(&list.tool) == ToolAccess::Off {
+        return Err(format!(
+            "{} is off in this account's tools; switch it on to list teams",
+            list.tool
+        ));
+    }
+    let server = action
+        .server
+        .clone()
+        .or_else(|| connector.servers.first().map(|s| s.id.clone()))
+        .ok_or_else(|| format!("{} has no server", connector.name))?;
+    let mut choices = DestinationChoices {
+        teams: Vec::new(),
+        more: false,
+    };
+    let mut args = serde_json::Map::new();
+    for page in 1..=MAX_DESTINATION_PAGES {
+        let answer = caller
+            .call(&server, &list.tool, serde_json::Value::Object(args.clone()))
+            .await
+            .map_err(|e| e.to_string())?;
+        let items = answer[list.list.as_str()]
+            .as_array()
+            .ok_or_else(|| format!("{} answered with no {}", list.tool, list.list))?;
+        for item in items {
+            let text = |key: &str| item[key].as_str().map(str::trim).filter(|t| !t.is_empty());
+            let (Some(id), Some(name)) = (text(&list.id), text(&list.name)) else {
+                continue;
+            };
+            if !choices.teams.iter().any(|t| t.id == id) {
+                choices.teams.push(DestinationChoice {
+                    id: id.to_owned(),
+                    // A long name is cut, so it never stops the list or the save.
+                    name: cut(name),
+                });
+            }
+        }
+        let Some(cursor) = &list.cursor else { break };
+        if answer[cursor.more.as_str()] != serde_json::Value::Bool(true) {
+            break;
+        }
+        match answer[cursor.next.as_str()]
+            .as_str()
+            .filter(|c| !c.is_empty())
+        {
+            Some(next) if page < MAX_DESTINATION_PAGES => {
+                args.insert(
+                    cursor.arg.clone(),
+                    serde_json::Value::String(next.to_owned()),
+                );
+            }
+            // More teams than the bound, or more with no cursor to ask for them.
+            _ => {
+                choices.more = true;
+                break;
+            }
+        }
+    }
+    Ok(choices)
 }

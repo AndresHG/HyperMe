@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperMe: the companion, round two (spec 391)</title>
+<style>
+  /* Colours from app/web/src/lib/ui/tokens.css and docs/brand (white speed pill, violet dot #8F74FF, dark tile #26262B to #111113). */
+  :root {
+    --accent: #7c5cff; --accent-strong: #6a48f5; --violet: #8f74ff; --violet-light: #c9bbff;
+    --pill-bg: #111113; --pill-border: #3a3a40; --red: #ff4d4f;
+    --label: #1d1d1f; --label-2: #6e6e73; --bg: #f5f5f7;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--label); background: var(--bg);
+  }
+  body { margin: 0; padding: 24px 32px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 32px 0 8px; }
+  p.lede { color: var(--label-2); margin: 0 0 12px; max-width: 980px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin: 12px 0 16px; }
+  .seg { display: inline-flex; background: #e3e3e8; border-radius: 8px; padding: 2px; flex-wrap: wrap; }
+  .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .ctl-label { color: var(--label-2); margin-right: 6px; }
+  .desk { position: relative; border-radius: 12px; overflow: hidden; }
+  .desk.dark, .cell.dark { background: radial-gradient(120% 90% at 30% 10%, #34364a 0%, #1a1b24 55%, #0f1015 100%); color: #e8e8ee; }
+  .desk.light, .cell.light { background: radial-gradient(120% 90% at 30% 10%, #ffffff 0%, #e6e9f1 55%, #d3d8e3 100%); color: var(--label); }
+  .note { position: absolute; left: 14px; top: 10px; font-size: 12px; opacity: .7; pointer-events: none; }
+  .stage { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; }
+  .stage .big { height: 400px; }
+  .zone { height: 192px; touch-action: none; }
+  .zone .av, .big .av { position: absolute; }
+  .zone .av { cursor: grab; }
+  .zone .av.dragging { cursor: grabbing; }
+  .matrix { display: grid; grid-template-columns: 120px repeat(7, 1fr); border-radius: 12px; overflow: hidden; }
+  .matrix .hd { font-size: 12px; color: var(--label-2); padding: 8px; background: #ebebf0; }
+  .matrix .rowname { padding: 10px; font-weight: 600; background: #ebebf0; display: flex; flex-direction: column; justify-content: center; }
+  .matrix .rowname small { font-weight: 400; color: var(--label-2); }
+  .matrix .cell { display: flex; align-items: center; justify-content: center; position: relative; padding: 18px 0; }
+  .matrix .cell .av { position: relative; }
+
+  /* ---------- The companion ---------- */
+  .av { --s: 96px; --lx: 0px; --ly: 0px; width: var(--s); height: var(--s); flex: none; }
+  .av svg { width: 100%; height: 100%; overflow: visible; display: block; }
+  .av svg * { transform-box: fill-box; transform-origin: center; }
+  .av .fade { transition: opacity .28s ease; }
+  .av .pose { transition: transform .45s cubic-bezier(.3,1.25,.5,1); transform-origin: 50% 90%; transform-box: view-box; }
+  .av .look { transform: translate(var(--lx), var(--ly)); transition: transform .25s ease-out; transform-box: view-box; }
+  .av .eye { transition: transform .22s cubic-bezier(.3,1.4,.5,1); }
+  .av .brow { transition: transform .3s cubic-bezier(.3,1.4,.5,1), opacity .25s; opacity: 0; }
+
+  /* Faces, one per state. */
+  .av .e-happy, .av .m-open, .av .m-flat, .av .m-o, .av .bars, .av .think, .av .spark, .av .tear { opacity: 0; }
+  .av.happy .e-norm { opacity: 0; } .av.happy .e-happy { opacity: 1; }
+  .av.happy .pose { transform: rotate(4deg) translateY(-2px); }
+  .av.happy .spark { opacity: 1; animation: spark 1s ease-out 2 forwards; }
+  .av.thinking .pose { transform: rotate(-6deg); }
+  .av.thinking .look { transform: translate(3px, -3px); }
+  .av.thinking .brow { opacity: 1; }
+  .av.thinking .brow.r { transform: translateY(-2px) rotate(-12deg); }
+  .av.thinking .m-smile { opacity: 0; } .av.thinking .m-flat { opacity: 1; }
+  .av.thinking .think { opacity: 1; }
+  .av.thinking .think circle { animation: think 1.2s ease-in-out infinite; }
+  .av.thinking .think circle:nth-child(2) { animation-delay: .2s; }
+  .av.thinking .think circle:nth-child(3) { animation-delay: .4s; }
+  .av.new .eye { transform: scale(1.18); }
+  .av.new .brow { opacity: 1; transform: translateY(-3px); }
+  .av.new .m-smile { opacity: 0; } .av.new .m-o { opacity: 1; }
+  .av.new .pose { animation: hop .55s cubic-bezier(.3,1.6,.5,1) 1; }
+  .av.telling .m-smile { opacity: 0; } .av.telling .m-open { opacity: 1; animation: talk .3s ease-in-out infinite alternate; }
+  .av.telling .pose { transform: rotate(3deg); }
+  .av.error .pose { transform: translateY(3px) scaleY(.97); }
+  .av.error .eye { transform: scaleY(.55) translateY(3px); }
+  .av.error .brow { opacity: 1; }
+  .av.error .brow.l { transform: rotate(-16deg); } .av.error .brow.r { transform: rotate(16deg); }
+  .av.error .m-smile { opacity: 0; } .av.error .m-flat { opacity: 1; }
+  .av.hover .eye { transform: scaleY(.82); }
+  .av.hover .hand-l { animation: wave .55s ease-in-out 2; }
+  .av.listening .face, .av.listening .hands, .av.listening .limbs { opacity: 0; }
+  .av.listening .bars { opacity: 1; }
+  .av.listening .gloss { opacity: 0; }
+  .av.listening .trail { animation: stream .55s linear infinite; }
+  .av.listening .trail.t2 { animation-delay: -.27s; }
+  /* Alive at rest: a breath, a blink, a lagging float of the dot and hands, a wave now and then. */
+  .idle-on .av.idle .breath { animation: breathe 3.6s ease-in-out infinite; }
+  .idle-on .av.idle .eye { animation: blink 5.2s ease-in-out infinite; }
+  .idle-on .av.idle .floaty { animation: float 3.6s ease-in-out infinite; animation-delay: -.5s; }
+  .idle-on .av.idle .trail { animation: sway 3.6s ease-in-out infinite; }
+  .idle-on .av.idle .trail.t2 { animation-delay: -.4s; }
+  .idle-on .av.idle .hand-l { animation: wave-soft 11s ease-in-out infinite; }
+  .av.hover .hand-l, .idle-on .av.idle.hover .hand-l { animation: wave .55s ease-in-out 2; }
+  @keyframes breathe { 50% { transform: translateY(-1.5px) scale(1.012); } }
+  @keyframes float { 50% { transform: translateY(-3px); } }
+  @keyframes sway { 50% { transform: translateX(-2px) rotate(-3deg); } }
+  @keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
+  @keyframes wave { 50% { transform: rotate(-30deg) translateY(-3px); } }
+  @keyframes wave-soft { 0%, 88%, 100% { transform: none; } 91%, 97% { transform: rotate(-24deg) translateY(-2px); } 94% { transform: rotate(4deg); } }
+  @keyframes talk { from { transform: scaleY(.3); } to { transform: scaleY(1.1); } }
+  @keyframes think { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+  @keyframes spark { from { opacity: 1; transform: scale(.3) rotate(0); } to { opacity: 0; transform: scale(1.4) rotate(45deg); } }
+  @keyframes hop { 40% { transform: translateY(-7px); } 70% { transform: translateY(1px); } }
+  @keyframes stream { from { transform: translateX(6px); opacity: .7; } to { transform: translateX(-14px); opacity: 0; } }
+
+  /* The red mark and the icon by the head. */
+  .av .mark { position: absolute; right: 8%; top: 4%; width: 18%; aspect-ratio: 1; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ff8a8b, var(--red) 60%, #d42c2e); box-shadow: 0 0 0 calc(var(--s) * 0.02) rgba(255,255,255,.9), 0 2px 6px rgba(0,0,0,.35);
+    opacity: 0; transform: scale(.3); transition: opacity .2s, transform .35s cubic-bezier(.3,1.7,.5,1); }
+  .av .chip { position: absolute; left: -4%; top: -2%; width: 28%; aspect-ratio: 1; border-radius: 28%;
+    background: linear-gradient(180deg, #fff, #ecebf3); box-shadow: 0 3px 10px rgba(0,0,0,.3), inset 0 0 0 .5px rgba(0,0,0,.08);
+    display: grid; place-items: center; opacity: 0; transform: translateY(25%) scale(.5); transition: opacity .2s, transform .4s cubic-bezier(.3,1.6,.5,1); }
+  .av .chip svg { width: 64%; height: 64%; }
+  .av.new .mark, .av.error .mark { opacity: 1; transform: scale(1); }
+  .av.new .chip { opacity: 1; transform: none; }
+
+  .bubble { position: absolute; max-width: 250px; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
+    background: rgba(17,17,19,.92); backdrop-filter: blur(12px); color: #fff; border: 1px solid var(--pill-border);
+    box-shadow: 0 8px 24px rgba(0,0,0,.32); animation: pop .25s cubic-bezier(.3,1.5,.5,1); }
+  .bubble .sub { color: #a1a1aa; font-size: 12px; margin-top: 3px; }
+  .bubble .btns { display: flex; gap: 6px; margin-top: 8px; }
+  .bubble .btns span { background: #26262b; border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+  .bubble .btns span.primary { background: var(--accent); }
+  @keyframes pop { from { opacity: 0; transform: scale(.9); } }
+
+  @media (prefers-reduced-motion: reduce) { .av *, .bubble { animation-duration: 0s !important; animation-iteration-count: 1 !important; } }
+  .reduce .av *, .reduce .bubble { animation: none !important; transition-duration: 0s !important; }
+
+  table.facts { border-collapse: collapse; margin-top: 8px; max-width: 1080px; }
+  table.facts td, table.facts th { text-align: left; vertical-align: top; padding: 6px 10px; border-top: 1px solid #ddd; }
+  table.facts th { font-weight: 600; color: var(--label-2); font-size: 12px; }
+  .q { background: #fff; border-radius: 10px; padding: 12px 16px; margin: 8px 0; max-width: 980px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .q b { color: var(--accent-strong); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Shared materials: glass, the violet dot's glow, rim light, soft ground shadow. -->
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eeeaff"/><stop offset="1" stop-color="#c8bcff"/></linearGradient>
+    <radialGradient id="glassShade" cx=".3" cy=".2" r="1"><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#5b3fe0" stop-opacity=".28"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#a08cff" stop-opacity=".8"/></linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a33"/><stop offset="1" stop-color="#09090c"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e4dcff"/><stop offset=".55" stop-color="#a990ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#cbbdff"/><stop offset=".7" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".7"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <radialGradient id="spiritShell" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".18" stop-color="#d9d0ff" stop-opacity=".9"/><stop offset=".62" stop-color="#8f74ff"/><stop offset="1" stop-color="#3b1fb8"/></radialGradient>
+    <radialGradient id="spiritCore" cx=".5" cy=".6" r=".5"><stop offset="0" stop-color="#ffd6f4" stop-opacity=".55"/><stop offset="1" stop-color="#ffd6f4" stop-opacity="0"/></radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a44"/><stop offset=".12" stop-color="#26262b"/><stop offset="1" stop-color="#101013"/></linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16161c"/><stop offset="1" stop-color="#050507"/></linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9d4ea"/></linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".35"/></filter>
+  </defs>
+</svg>
+
+<h1>HyperMe as a companion: round two</h1>
+<p class="lede">Spec 391, 3 December 2026. The owner liked round one's states and asked for characters that are more sophisticated: a real buddy, stylised, tied to HyperMe. Each one here carries the logo in its body: the white speed pill, the violet dot and the two trails. They have glass and light, eyes with catchlights and brows, a breath and a tilt of the head, and parts that follow a beat behind. While you dictate, each turns into the logo's pill with live voice waves. This is still an agent's sketch in SVG; the finished Hyper is refined by us in Rive, partly from a remixed community character (see <a href="../research/2026-12-03-companion-avatar.md">the scope note</a>). Hover the real-size one, move the pointer near it (its eyes follow), drag it, press the states.</p>
+
+<div class="controls">
+  <span><span class="ctl-label">Character</span><span class="seg" id="design">
+    <button data-v="a" aria-pressed="true">A · Hyper, the glass pill</button><button data-v="b">B · The violet spirit</button><button data-v="c">C · Byte, the little robot</button></span></span>
+  <span><span class="ctl-label">Size</span><span class="seg" id="size">
+    <button data-v="72">72 pt</button><button data-v="96" aria-pressed="true">96 pt</button><button data-v="120">120 pt</button></span></span>
+  <span><span class="ctl-label">At rest</span><span class="seg" id="idle">
+    <button data-v="off" aria-pressed="true">Still</button><button data-v="on">Alive (breath, blink, a wave now and then)</button></span></span>
+  <span><span class="ctl-label">Motion</span><span class="seg" id="motion">
+    <button data-v="full" aria-pressed="true">Full</button><button data-v="reduce">Reduce motion</button></span></span>
+</div>
+<div class="controls" style="margin-top:-6px">
+  <span><span class="ctl-label">State</span><span class="seg" id="state">
+    <button data-v="idle" aria-pressed="true">Waiting for you</button><button data-v="listening">Dictating (Fn held)</button><button data-v="thinking">Thinking</button><button data-v="new">Something new</button><button data-v="telling">Telling you</button><button data-v="happy">Done</button><button data-v="error">Something failed</button></span></span>
+</div>
+
+<div class="stage">
+  <div class="desk dark big" id="big"><span class="note">Enlarged ×2</span></div>
+  <div style="display:grid; gap:16px;">
+    <div class="desk dark zone" id="zone-dark"><span class="note">Real size, dark desktop: hover it, drag it</span></div>
+    <div class="desk light zone" id="zone-light"><span class="note">Real size, light desktop</span></div>
+  </div>
+</div>
+
+<h2>Every state at real size</h2>
+<div class="controls" style="margin:4px 0 10px"><span><span class="ctl-label">Desktop</span><span class="seg" id="mdesk">
+  <button data-v="dark" aria-pressed="true">Dark</button><button data-v="light">Light</button></span></span></div>
+<div class="matrix" id="matrix"></div>
+
+<h2>The three characters</h2>
+<table class="facts">
+  <tr><th></th><th>A · Hyper, the glass pill</th><th>B · The violet spirit</th><th>C · Byte, the little robot</th></tr>
+  <tr><td>Who it is</td><td>The logo come alive: the speed pill stands up as a glass body with a dark visor face; the violet dot floats over its head; the trails are its scarf</td><td>The violet dot grown into a soft glowing spirit; the white speed pill rests on its head like a cap; the trails stream behind like hair</td><td>A small robot: its head is the app icon's dark tile with a screen face, its body is the white speed pill with the violet dot as its heart light</td></tr>
+  <tr><td>Material</td><td>Frosted white glass, violet rim light, a glossy visor</td><td>Violet glass with a warm inner glow, a sheen on top</td><td>Dark glass tile with a bevel, a glossy white body</td></tr>
+  <tr><td>Personality</td><td>Calm and quick; eyes that squint into a smile</td><td>Warm and expressive; big eyes and brows</td><td>Playful; LED eyes and a heart light that pulses</td></tr>
+  <tr><td>Dictating</td><td>Lies down into the logo's pill; the dot slides into its end; waves inside; trails stream</td><td>Shrinks into the logo's pill; waves inside; its hair streams</td><td>Its screen becomes the voice waves; the heart light follows your voice</td></tr>
+</table>
+
+<h2>Questions for the owner</h2>
+<p class="lede">Numbered as in the scope note; its questions 4 (speaking aloud later) and 6 (live words) are unchanged from round one.</p>
+<div class="q"><b>1. Which character?</b> <i>Answered by the owner, 3 December 2026: "A: Hyper".</i></div>
+<div class="q"><b>2. How big?</b> 72, 96 or 120 pt.</div>
+<div class="q"><b>3. Alive or still at rest?</b> Still costs nothing. Alive breathes and blinks, at a small, steady battery cost that we measure on your Mac first. Recommended: still to start, alive as a setting once measured.</div>
+<div class="q"><b>5. Who makes the finished one?</b> <i>Answered by the owner, 3 December 2026: "By week refine and remix a community" (read by the 0.2 coordinator as: we refine Hyper ourselves and remix a community character; no designer for now). See <a href="../research/2026-12-03-companion-avatar.md">the scope note</a>.</i></div>
+
+<script>
+(() => {
+  const st = { design: 'a', state: 'idle', size: 96, idle: 'off', motion: 'full', mdesk: 'dark' };
+  const MAIL = '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2.5" fill="#7c5cff"/><path d="M4 8l8 6 8-6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+  const CAL = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3" fill="#7c5cff"/><rect x="3" y="5" width="18" height="5" rx="2" fill="#ff4d4f"/><text x="12" y="19" font-size="8" font-weight="700" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif">5</text></svg>';
+  const SAY = {
+    new: { text: 'Your 10:30 meeting starts in 5 minutes.', sub: '2 more things wait', btns: ['Open', 'Later'] },
+    telling: { text: 'You have three tasks left today; the next is due at 12:00.', sub: 'Open in Chat ⌘O', btns: ['Open in Chat', 'Close'] },
+    happy: { text: 'Done: the ticket is created in GitHub.', btns: ['Undo ⌘Z', 'Open'] },
+    error: { text: 'I couldn’t reach the speech service.', sub: 'Your words are saved; I will try again.', btns: ['Retry'] },
+    thinking: { text: 'Working on it…' },
+    listening: { text: 'Listening', sub: 'The short words of today’s pill show here afterwards' },
+  };
+
+  // A face: eyes with catchlights and brows, four mouths. (cx: face centre; d: eye distance.)
+  function face({ cx, ey, d, w, h, my, iris, mouth, brow }) {
+    const l = cx - d / 2, r = cx + d / 2;
+    const eye = (x, side) => `<g class="eye ${side}"><rect x="${x - w / 2}" y="${ey - h / 2}" width="${w}" height="${h}" rx="${w / 2}" fill="${iris}"/>
+      <circle cx="${x - w * 0.18}" cy="${ey - h * 0.22}" r="${w * 0.2}" fill="#fff" opacity=".95"/><circle cx="${x + w * 0.16}" cy="${ey + h * 0.18}" r="${w * 0.09}" fill="#fff" opacity=".6"/></g>`;
+    const happy = (x) => `<path d="M${x - w * 0.7} ${ey + 1.5} Q${x} ${ey - h * 0.55} ${x + w * 0.7} ${ey + 1.5}" stroke="${iris}" stroke-width="${w * 0.42}" fill="none" stroke-linecap="round"/>`;
+    return `<g class="face fade">
+      <g class="look">
+        <g class="e-norm fade">${eye(l, 'l')}${eye(r, 'r')}</g>
+        <g class="e-happy fade">${happy(l)}${happy(r)}</g>
+      </g>
+      <path class="brow l" d="M${l - w * 0.7} ${ey - h * 0.85} Q${l} ${ey - h * 1.15} ${l + w * 0.7} ${ey - h * 0.85}" stroke="${brow}" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path class="brow r" d="M${r - w * 0.7} ${ey - h * 0.85} Q${r} ${ey - h * 1.15} ${r + w * 0.7} ${ey - h * 0.85}" stroke="${brow}" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      <path class="m-smile fade" d="M${cx - 5} ${my} Q${cx} ${my + 4.5} ${cx + 5} ${my}" stroke="${mouth}" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+      <path class="m-open fade" d="M${cx - 4} ${my - .5} Q${cx} ${my + 6} ${cx + 4} ${my - .5} Z" fill="${mouth}"/>
+      <path class="m-flat fade" d="M${cx - 4} ${my + 1} Q${cx} ${my} ${cx + 4} ${my + 1}" stroke="${mouth}" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+      <ellipse class="m-o fade" cx="${cx}" cy="${my + 1}" rx="2.4" ry="2.9" fill="${mouth}"/>
+    </g>`;
+  }
+  const think = (x, y) => `<g class="think fade" fill="#d6ccff"><circle cx="${x}" cy="${y}" r="2.4"/><circle cx="${x + 7}" cy="${y - 3}" r="2.4"/><circle cx="${x + 14}" cy="${y - 6}" r="2.4"/></g>`;
+  const spark = (x, y) => `<g class="spark fade"><path d="M${x} ${y - 7}L${x + 1.6} ${y - 1.6}L${x + 7} ${y}L${x + 1.6} ${y + 1.6}L${x} ${y + 7}L${x - 1.6} ${y + 1.6}L${x - 7} ${y}L${x - 1.6} ${y - 1.6}Z" fill="#ffe27a" filter="url(#glow)"/><circle cx="${x + 9}" cy="${y + 8}" r="1.6" fill="#fff"/></g>`;
+  const bars = (n, x0, x1, col, w) => {
+    let s = '<g class="bars fade">';
+    for (let i = 0; i < n; i++) { const x = x0 + (x1 - x0) * (i / (n - 1)); s += `<rect class="bar" data-i="${i}" x="${x - w / 2}" y="56" width="${w}" height="8" rx="${w / 2}" fill="${col}"/>`; }
+    return s + '</g>';
+  };
+  const ground = (y, rx) => `<ellipse cx="60" cy="${y}" rx="${rx}" ry="4.5" fill="url(#ground)" class="fade"/>`;
+
+  const SVG = {
+    // A. Hyper: the speed pill standing up in frosted glass, a visor face, the violet dot floating above, the trails as a scarf.
+    a: () => `<svg viewBox="0 0 120 120">${ground(108, 30)}
+      <g class="pose"><g class="breath">
+        <g class="trails"><rect class="trail" x="8" y="52" width="22" height="9" rx="4.5" fill="#fff" opacity=".45"/><rect class="trail t2" x="16" y="66" width="15" height="9" rx="4.5" fill="#fff" opacity=".28"/></g>
+        <g class="hands fade floaty"><circle class="hand-l" cx="20" cy="80" r="7" fill="url(#glass)" stroke="url(#rim)" stroke-width="1" filter="url(#drop)"/><circle class="hand-r" cx="100" cy="80" r="7" fill="url(#glass)" stroke="url(#rim)" stroke-width="1" filter="url(#drop)"/></g>
+        <rect class="body" x="32" y="28" width="56" height="74" rx="28" fill="url(#glass)" filter="url(#drop)"/>
+        <rect class="bodyShade" x="32" y="28" width="56" height="74" rx="28" fill="url(#glassShade)"/>
+        <rect class="bodyRim" x="32.6" y="28.6" width="54.8" height="72.8" rx="27.4" fill="none" stroke="url(#rim)" stroke-width="1.2"/>
+        <ellipse class="gloss fade" cx="49" cy="38" rx="11" ry="5" fill="#fff" opacity=".85" filter="url(#soft)"/>
+        <g class="limbs fade"><rect x="38" y="44" width="44" height="30" rx="15" fill="url(#visor)"/><rect x="38" y="44" width="44" height="15" rx="7.5" fill="url(#visorGloss)"/>
+          <circle cx="40" cy="82" r="3.2" fill="#c9bbff" opacity=".45"/><circle cx="80" cy="82" r="3.2" fill="#c9bbff" opacity=".45"/></g>
+        ${face({ cx: 60, ey: 58, d: 18, w: 7, h: 11, my: 66.5, iris: 'url(#iris)', mouth: '#c9bbff', brow: '#c9bbff' })}
+        ${bars(9, 24, 74, '#16161c', 4.2)}
+        <g class="dotg floaty"><circle class="dotglow" cx="60" cy="14" r="11" fill="url(#dotGlow)"/><circle class="dot" cx="60" cy="14" r="6" fill="url(#dot)"/></g>
+        ${think(80, 18)}${spark(96, 30)}
+      </g></g></svg>`,
+    // B. The violet spirit: the violet dot as a glowing spirit, the white speed pill as a cap, the trails as hair.
+    b: () => `<svg viewBox="0 0 120 120">${ground(110, 28)}
+      <g class="pose"><g class="breath">
+        <g class="trails"><rect class="trail" x="6" y="30" width="26" height="9" rx="4.5" fill="#fff" opacity=".5"/><rect class="trail t2" x="12" y="44" width="18" height="9" rx="4.5" fill="#fff" opacity=".3"/></g>
+        <g class="hands fade floaty"><ellipse class="hand-l" cx="22" cy="84" rx="6.5" ry="5.5" fill="url(#spiritShell)" filter="url(#drop)"/><ellipse class="hand-r" cx="98" cy="84" rx="6.5" ry="5.5" fill="url(#spiritShell)" filter="url(#drop)"/></g>
+        <path class="ripple" d="" fill="url(#spiritShell)"/>
+        <rect class="body" x="24" y="32" width="72" height="72" rx="36" fill="url(#spiritShell)" filter="url(#drop)"/>
+        <circle class="limbs fade" cx="60" cy="78" r="22" fill="url(#spiritCore)"/>
+        <ellipse class="gloss fade" cx="47" cy="45" rx="12" ry="6" fill="#fff" opacity=".7" filter="url(#soft)"/>
+        <g class="limbs fade"><rect x="40" y="24" width="40" height="15" rx="7.5" fill="#fff" filter="url(#drop)"/><circle cx="72" cy="31.5" r="4.4" fill="url(#dot)"/>
+          <circle cx="40" cy="78" r="4" fill="#ffc2ea" opacity=".55"/><circle cx="80" cy="78" r="4" fill="#ffc2ea" opacity=".55"/></g>
+        ${face({ cx: 60, ey: 66, d: 22, w: 9, h: 13, my: 79, iris: '#1d1240', mouth: '#1d1240', brow: '#2a1a66' })}
+        ${bars(7, 32, 80, '#fff', 4.6)}
+        <circle class="dot fade" cx="88" cy="60" r="0" fill="url(#dot)"/>
+        ${think(82, 18)}${spark(98, 32)}
+      </g></g></svg>`,
+    // C. Byte: the app icon's dark tile as a screen head, the white speed pill as its body with the violet dot as a heart light.
+    c: () => `<svg viewBox="0 0 120 120">${ground(112, 26)}
+      <g class="pose"><g class="breath">
+        <g class="hands fade floaty"><rect class="hand-l" x="17" y="78" width="10" height="16" rx="5" fill="url(#belly)" filter="url(#drop)"/><rect class="hand-r" x="93" y="78" width="10" height="16" rx="5" fill="url(#belly)" filter="url(#drop)"/></g>
+        <g class="torso"><rect x="34" y="78" width="52" height="28" rx="14" fill="url(#belly)" filter="url(#drop)"/><rect x="34.5" y="78.5" width="51" height="27" rx="13.5" fill="none" stroke="url(#rim)"/>
+          <rect x="40" y="88" width="10" height="5" rx="2.5" fill="#fff" opacity=".9"/><circle class="heart" cx="74" cy="92" r="5" fill="url(#dot)" filter="url(#glow)"/></g>
+        <rect class="body" x="26" y="16" width="68" height="64" rx="17" fill="url(#tile)" stroke="#45454f" stroke-width="1.2" filter="url(#drop)"/>
+        <rect class="limbs fade" x="27" y="17" width="66" height="10" rx="9" fill="#fff" opacity=".07"/>
+        <rect class="screenEl" x="33" y="25" width="54" height="46" rx="12" fill="url(#screen)"/>
+        <ellipse class="gloss fade" cx="46" cy="30" rx="10" ry="3.2" fill="#fff" opacity=".18" filter="url(#soft)"/>
+        <circle class="limbs fade" cx="86" cy="12" r="0"/>
+        <g class="limbs fade"><path d="M60 16V8" stroke="#45454f" stroke-width="2.4" stroke-linecap="round"/></g>
+        <g class="dotg floaty"><circle class="dotglow" cx="60" cy="6" r="7" fill="url(#dotGlow)"/><circle class="dot" cx="60" cy="6" r="3.6" fill="url(#dot)"/></g>
+        <g filter="url(#glow)">${face({ cx: 60, ey: 45, d: 20, w: 8, h: 12, my: 58, iris: '#d6ccff', mouth: '#d6ccff', brow: '#a08cff' })}</g>
+        <g filter="url(#glow)">${bars(7, 40, 80, '#d6ccff', 4.4)}</g>
+        ${think(84, 14)}${spark(98, 26)}
+      </g></g></svg>`,
+  };
+
+  // The morph into the logo's pill while dictating: tweened, as a designer's state machine would blend it.
+  const GEO = {
+    a: { rest: { body: { x: 32, y: 28, width: 56, height: 74, rx: 28 }, bodyShade: { x: 32, y: 28, width: 56, height: 74, rx: 28 }, bodyRim: { x: 32.6, y: 28.6, width: 54.8, height: 72.8, rx: 27.4 }, dot: { cx: 60, cy: 14, r: 6 }, dotglow: { cx: 60, cy: 14, r: 11 } },
+         listening: { body: { x: 8, y: 42, width: 104, height: 36, rx: 18 }, bodyShade: { x: 8, y: 42, width: 104, height: 36, rx: 18 }, bodyRim: { x: 8.6, y: 42.6, width: 102.8, height: 34.8, rx: 17.4 }, dot: { cx: 94, cy: 60, r: 9 }, dotglow: { cx: 94, cy: 60, r: 15 } } },
+    b: { rest: { body: { x: 24, y: 32, width: 72, height: 72, rx: 36 }, dot: { r: 0 } },
+         listening: { body: { x: 10, y: 42, width: 100, height: 36, rx: 18 }, dot: { r: 8.5 } } },
+    c: { rest: {}, listening: {} },
+  };
+  function morph(el, state, instant) {
+    const g = GEO[el.dataset.design][state === 'listening' ? 'listening' : 'rest'];
+    Object.entries(g).forEach(([cls, attrs]) => {
+      const n = el.querySelector('.' + cls); if (!n) return;
+      const from = {}; Object.keys(attrs).forEach((k) => (from[k] = parseFloat(n.getAttribute(k)) || 0));
+      if (instant || document.body.classList.contains('reduce')) { Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); return; }
+      const tok = (n._tok = (n._tok || 0) + 1);
+      const t0 = performance.now(), dur = 420;
+      const step = (now) => {
+        if (n._tok !== tok) return;
+        const p = Math.min(1, (now - t0) / dur);
+        const e = p < 1 ? 1 - Math.pow(1 - p, 3) * Math.cos(p * Math.PI * 0.5) : 1; // a smooth ease out
+        Object.entries(attrs).forEach(([k, v]) => { let x = from[k] + (v - from[k]) * e; if (k === 'r' || k === 'rx' || k === 'width' || k === 'height') x = Math.max(0, x); n.setAttribute(k, x.toFixed(2)); });
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  function avatar(design, size, state) {
+    const el = document.createElement('div');
+    el.className = `av ${design} ${state}`;
+    el.dataset.design = design;
+    el.style.setProperty('--s', size + 'px');
+    el.innerHTML = SVG[design]() + `<div class="mark"></div><div class="chip">${CAL}</div>`;
+    morph(el, state, true);
+    return el;
+  }
+
+  function bubbleFor(state) {
+    const s = SAY[state]; if (!s) return null;
+    const b = document.createElement('div'); b.className = 'bubble';
+    b.innerHTML = `${s.text}${s.sub ? `<div class="sub">${s.sub}</div>` : ''}${s.btns ? `<div class="btns">${s.btns.map((x, i) => `<span class="${i ? '' : 'primary'}">${x}</span>`).join('')}</div>` : ''}`;
+    return b;
+  }
+
+  const big = document.getElementById('big');
+  const zones = [document.getElementById('zone-dark'), document.getElementById('zone-light')];
+  const pos = { x: null, y: null };
+
+  function setState(next) {
+    const prev = st.state; st.state = next;
+    document.querySelectorAll('#big .av, .zone .av').forEach((a) => {
+      a.className = `av ${a.dataset.design} ${next}`; void a.offsetWidth;
+      if ((prev === 'listening') !== (next === 'listening')) morph(a, next, false);
+    });
+    [big, ...zones].forEach(placeBubble);
+  }
+
+  function renderStage() {
+    big.querySelectorAll('.av, .bubble').forEach((n) => n.remove());
+    const b = avatar(st.design, st.size * 2, st.state);
+    big.appendChild(b); b.style.left = '40px'; b.style.top = (big.clientHeight - st.size * 2) / 2 + 10 + 'px';
+    hover(b);
+    zones.forEach((z) => {
+      z.querySelectorAll('.av, .bubble').forEach((n) => n.remove());
+      const a = avatar(st.design, st.size, st.state);
+      z.appendChild(a); place(z, a); hover(a); drag(z, a);
+    });
+    placeBubble(big);
+  }
+
+  function place(z, a) {
+    const w = z.clientWidth, h = z.clientHeight, s = st.size;
+    const x = pos.x == null ? (w - s) / 2 - 70 : Math.min(Math.max(pos.x, 12), w - s - 12);
+    const y = pos.y == null ? h - s - 12 : Math.min(Math.max(pos.y, 12), h - s - 12);
+    a.style.left = x + 'px'; a.style.top = y + 'px';
+    placeBubble(z);
+  }
+
+  // Bubbles open beside the companion, 8 pt away, on the side with more room (QS-12's rule).
+  function placeBubble(z) {
+    z.querySelectorAll('.bubble').forEach((n) => n.remove());
+    const a = z.querySelector('.av'); if (!a) return;
+    const b = bubbleFor(st.state); if (!b) return;
+    z.appendChild(b);
+    const s = a.offsetWidth, x = a.offsetLeft, y = a.offsetTop, w = z.clientWidth, h = z.clientHeight;
+    const right = w - (x + s) >= x;
+    b.style.maxWidth = Math.max(160, Math.min(260, (right ? w - x - s : x) - 24)) + 'px';
+    const bw = b.offsetWidth, bh = b.offsetHeight;
+    b.style.left = (right ? x + s + 8 : x - 8 - bw) + 'px';
+    b.style.top = Math.min(Math.max(y + s / 2 - bh / 2, 8), h - bh - 8) + 'px';
+  }
+
+  function hover(a) {
+    a.addEventListener('pointerenter', () => { if (!a.classList.contains('dragging')) a.classList.add('hover'); });
+    a.addEventListener('pointerleave', () => a.classList.remove('hover'));
+  }
+
+  // The eyes follow the pointer a little while it is near (only on pointer movement, nothing at rest).
+  function look(z) {
+    z.addEventListener('pointermove', (e) => {
+      const a = z.querySelector('.av'); if (!a) return;
+      const r = a.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const k = Math.min(1, 220 / (Math.hypot(dx, dy) + 1));
+      a.style.setProperty('--lx', (Math.max(-1, Math.min(1, dx / 120)) * 2.5 * k).toFixed(2) + 'px');
+      a.style.setProperty('--ly', (Math.max(-1, Math.min(1, dy / 120)) * 2 * k).toFixed(2) + 'px');
+    });
+    z.addEventListener('pointerleave', () => { const a = z.querySelector('.av'); if (a) { a.style.setProperty('--lx', '0px'); a.style.setProperty('--ly', '0px'); } });
+  }
+
+  function drag(z, a) {
+    a.addEventListener('pointerdown', (e) => {
+      const r = z.getBoundingClientRect(), ox = e.clientX - r.left - a.offsetLeft, oy = e.clientY - r.top - a.offsetTop;
+      a.setPointerCapture(e.pointerId); a.classList.add('dragging'); a.classList.remove('hover'); a.style.transition = 'none';
+      z.querySelectorAll('.bubble').forEach((n) => n.remove());
+      const move = (ev) => { a.style.left = ev.clientX - r.left - ox + 'px'; a.style.top = ev.clientY - r.top - oy + 'px'; };
+      const up = () => {
+        a.removeEventListener('pointermove', move); a.removeEventListener('pointerup', up); a.removeEventListener('pointercancel', up);
+        a.classList.remove('dragging');
+        const w = z.clientWidth, h = z.clientHeight, s = st.size; let x = a.offsetLeft, y = a.offsetTop;
+        const d = { left: x, right: w - x - s, top: y, bottom: h - y - s };
+        const edge = Object.keys(d).reduce((p, k) => (d[k] < d[p] ? k : p));
+        if (edge === 'left') x = 12; if (edge === 'right') x = w - s - 12; if (edge === 'top') y = 12; if (edge === 'bottom') y = h - s - 12;
+        pos.x = x; pos.y = y;
+        zones.forEach((zz) => { const aa = zz.querySelector('.av'); aa.style.transition = 'left .18s cubic-bezier(.2,.8,.2,1), top .18s cubic-bezier(.2,.8,.2,1)'; place(zz, aa); });
+        setTimeout(() => zones.forEach(placeBubble), 200);
+      };
+      a.addEventListener('pointermove', move); a.addEventListener('pointerup', up); a.addEventListener('pointercancel', up);
+    });
+  }
+
+  const matrix = document.getElementById('matrix');
+  const COLS = [['idle', 'Waiting'], ['listening', 'Dictating'], ['thinking', 'Thinking'], ['new', 'Something new'], ['telling', 'Telling you'], ['happy', 'Done'], ['error', 'Failed']];
+  const ROWS = [['a', 'A · Hyper', 'the glass pill'], ['b', 'B · Spirit', 'the violet dot'], ['c', 'C · Byte', 'the little robot']];
+  function renderMatrix() {
+    matrix.innerHTML = '<div class="hd"></div>' + COLS.map((c) => `<div class="hd">${c[1]}</div>`).join('');
+    ROWS.forEach(([d, n, sub]) => {
+      const rn = document.createElement('div'); rn.className = 'rowname'; rn.innerHTML = `${n}<small>${sub}</small>`; matrix.appendChild(rn);
+      COLS.forEach(([s]) => { const c = document.createElement('div'); c.className = 'cell ' + st.mdesk; c.appendChild(avatar(d, Math.min(st.size, 96), s)); matrix.appendChild(c); });
+    });
+  }
+
+  // A made-up voice level (the real one comes from the microphone).
+  function frame(now) {
+    const t = now / 1000;
+    const still = document.body.classList.contains('reduce');
+    const lvl = still ? 0.5 : Math.max(0, Math.min(1, 0.45 + 0.3 * Math.sin(t * 7.1) * Math.sin(t * 2.3) + 0.25 * Math.sin(t * 13.7 + 1)));
+    document.querySelectorAll('.av.listening').forEach((a) => {
+      a.querySelectorAll('.bar').forEach((b) => {
+        const i = +b.dataset.i, v = still ? 12 : 5 + 22 * lvl * (0.35 + 0.65 * Math.abs(Math.sin(t * 8 + i * 1.3)));
+        b.setAttribute('height', v.toFixed(1)); b.setAttribute('y', (60 - v / 2).toFixed(1));
+      });
+      const glow = a.querySelector('.dotglow, .heart');
+      if (glow) glow.style.opacity = (0.5 + lvl * 0.5).toFixed(2);
+      if (a.dataset.design === 'b' && !still) {
+        const rp = a.querySelector('.ripple'); let d = '';
+        for (let k = 0; k <= 60; k++) {
+          const th = (k / 60) * Math.PI * 2, rx = 52 + lvl * 3 * Math.sin(th * 6 + t * 7), ry = 19 + lvl * 3 * Math.sin(th * 4 - t * 5);
+          d += (k ? 'L' : 'M') + (60 + rx * Math.cos(th)).toFixed(1) + ' ' + (60 + ry * Math.sin(th)).toFixed(1);
+        }
+        rp.setAttribute('d', d + 'Z'); rp.style.opacity = '.5';
+      }
+    });
+    document.querySelectorAll('.av:not(.listening) .ripple').forEach((r) => r.setAttribute('d', ''));
+    document.querySelectorAll('.av:not(.listening) .dotglow, .av:not(.listening) .heart').forEach((g) => (g.style.opacity = ''));
+    requestAnimationFrame(frame);
+  }
+
+  function seg(id) {
+    const el = document.getElementById(id);
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      el.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const v = id === 'size' ? Number(b.dataset.v) : b.dataset.v;
+      if (id === 'state') { setState(v); return; }
+      st[id] = v;
+      document.body.classList.toggle('idle-on', st.idle === 'on');
+      document.body.classList.toggle('reduce', st.motion === 'reduce');
+      renderStage(); renderMatrix();
+    });
+  }
+  ['design', 'size', 'idle', 'motion', 'state', 'mdesk'].forEach(seg);
+  [big, ...zones].forEach(look);
+  renderStage(); renderMatrix(); requestAnimationFrame(frame);
+  window.addEventListener('resize', () => zones.forEach((z) => place(z, z.querySelector('.av'))));
+})();
+</script>
+</body>
+</html>

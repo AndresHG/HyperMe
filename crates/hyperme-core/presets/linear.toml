@@ -1,0 +1,94 @@
+# The Linear connector (spec 382): Linear's own remote MCP server, signed in with "Sign in with
+# Linear". Its sign-in pages are discovered at sign-in from the server (RFC 9728, RFC 8414) and
+# accepted only from the issuer pinned here; HyperMe registers itself once per Mac (RFC 7591).
+# A preset is data: there is no Linear code in Rust (R-11).
+#
+# Tool names, read-only hints and answer shapes come from the live check of 3 December 2026
+# (docs/results/2026-12-03-linear-live-check.md; the names are in
+# tests/fixtures/linear-tools.txt). The answer of save_issue was not checked live: slice 7
+# records it from its live ticket.
+
+id = "linear"
+name = "Linear"
+kind = "discovered-oauth-mcp"
+issuer = "https://mcp.linear.app"
+tools_verified = false
+# Behind the 0.3 preview switch (docs/plans/2026-12-01-v0-3.md): with it off, a Linear account
+# in the config is inert (R-1).
+preview = "v0_3"
+# A tool no list below names is off, not ask before, including tools the server adds later
+# (R-12). Linear's code review tools (merge_diff) never run, whatever the user switches.
+unlisted = "off"
+forbidden_tools = ["merge_*"]
+
+[[servers]]
+id = "linear"
+label = "Your Linear issues"
+url = "https://mcp.linear.app/mcp"
+scopes = ["read"]
+optional_scopes = { write = ["write"] }
+optional_labels = { write = "Create issues, and close them when you tick them done" }
+
+# "Hyper, create a ticket for this in Linear": the built-in create_ticket command calls
+# save_issue without an id, ever (R-13), to the team from Settings (or said aloud), with nobody
+# assigned (D-4). `plan_only`: the router never gets save_issue itself (#390).
+[[actions]]
+tool = "save_issue"
+server = "linear"
+ticket = true
+plan_only = true
+needs = "linear.write"
+title = "New Linear issue"
+enter = "Create issue"
+destination = { label = "Team", args = ["team"], list = { tool = "list_teams", list = "teams", id = "key", name = "name", cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" } } }
+text_arg = "description"
+# Linear turns "@name" in the text into a mention that notifies that person: the card says so
+# before ↵ (R-34).
+mentions = "@"
+# UNCONFIRMED until slice 7: list_issues and get_issue carry the identifier (MOB-42) in `id`,
+# but the save_issue answer was not checked live. (Not `key`: a preset key named so is refused
+# as a likely secret.)
+created = { url = "url", identifier = "id" }
+fields = [["title", "Title"], ["description", "Text"], ["labels", "Labels"]]
+
+# Open issues like the new one, listed under the title when the card opens (L-4, R-27): the
+# title as plain text, only in the chosen team, never holding the card. With the 0.3 switch only.
+[actions.similar]
+tool = "list_issues"
+args = { query = "{title}", team = "{destination}", limit = 10, fields = ["id", "title", "url", "statusType"] }
+list = "issues"
+fields = { identifier = "id", title = "title", url = "url", state = "statusType" }
+open = ["triage", "backlog", "unstarted", "started"]
+hosts = ["linear.app"]
+
+# The account's own issues in a "to do" or "in progress" state (L-3), mirrored as tasks keyed by
+# Linear's uuid, which survives a move to another team (R-22). list_issues answers
+# { issues, cursor, hasNextPage } (slice 1). An issue missing from a complete answer is read once
+# with get_issue before its task changes (R-23); ticking one done offers to close it (R-24).
+[[pull]]
+server = "linear"
+tool = "list_issues"
+args = { assignee = "me", includeArchived = false, limit = 100, fields = ["uuid", "id", "title", "url", "updatedAt", "statusType", "assigneeId"] }
+over = { arg = "state", values = ["unstarted", "started"] }
+cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }
+list = "issues"
+fields = { id = "uuid", identifier = "id", title = "title", url = "url", updated = "updatedAt", assignees = "assigneeId" }
+mirror = true
+check_tool = "get_issue"
+check_id = "id"
+check_args = { fields = ["uuid", "statusType", "assigneeId"] }
+done = { field = "statusType", done = ["completed"], dropped = ["canceled", "backlog", "triage"] }
+close_tool = "save_issue"
+close_id = "id"
+close_args = { state = "completed" }
+me = { tool = "get_user", args = { query = "me" }, path = "id" }
+# Issue titles are written by anyone in the workspace: each mirror is marked, so its title
+# reaches a model only as data (R-26).
+untrusted = true
+into = "issues"
+
+# Defaults; the user changes them per tool in Settings. Every other tool is off (unlisted).
+[tools]
+read = ["list_issues", "get_issue", "list_teams", "get_team", "get_user", "list_users",
+        "list_projects", "list_issue_labels", "list_issue_statuses"]
+ask = ["save_issue", "save_comment"]

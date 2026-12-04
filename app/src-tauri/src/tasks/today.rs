@@ -159,6 +159,9 @@ pub enum Act {
     Rename(String),
     /// Keep a stale task in today, asking no more (R-14).
     Keep,
+    /// Undo Done (⌘Z in the quick sheet, spec 391 R-18): the task is open again, and the day
+    /// log's done count is taken back.
+    Undone,
 }
 
 /// Adds a task for today from Home's one-line field (R-1, R-4).
@@ -209,13 +212,15 @@ pub async fn act(
         due: None,
     };
     match action {
-        Act::Done => {
-            store.finish(id, Finish::Done, now_ms).await.map_err(e)?;
-            store.count(today, DayCounter::Done, 1).map_err(e)?;
-        }
-        Act::Drop => {
-            store.finish(id, Finish::Dropped, now_ms).await.map_err(e)?;
-            store.count(today, DayCounter::Dropped, 1).map_err(e)?;
+        Act::Done | Act::Drop => {
+            let (how, counter) = match action {
+                Act::Done => (Finish::Done, DayCounter::Done),
+                _ => (Finish::Dropped, DayCounter::Dropped),
+            };
+            if !store.finish_open(id, how, now_ms).map_err(e)? {
+                return Err("This task is already done or dropped".to_owned());
+            }
+            store.count(today, counter, 1).map_err(e)?;
         }
         Act::Tomorrow | Act::Move(_) => {
             let to = match action {
@@ -249,6 +254,18 @@ pub async fn act(
                 .map_err(e)?;
         }
         Act::Keep => store.keep(id, today).map_err(e)?,
+        Act::Undone => {
+            let done = store
+                .task(id)
+                .await
+                .map_err(e)?
+                .is_some_and(|t| t.status == hyperme_core::tasks::Status::Done);
+            if !done {
+                return Err("Only a done task can be undone".to_owned());
+            }
+            store.reopen(id).await.map_err(e)?;
+            store.uncount(today, DayCounter::Done, 1).map_err(e)?;
+        }
     }
     Ok(())
 }

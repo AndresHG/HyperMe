@@ -91,6 +91,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 
 ## Current phase
 
+**0.1.0 released on 3 December 2026** (dictation, phases 1 and 2); the owner closed 0.1 on his daily use, and its open live checks moved to 0.2. Work now goes into 0.2 and 0.3 (`docs/RELEASES.md`).
+
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
 day the owner asked to start phase 2 work, and the design of the Google connector and daily tasks,
@@ -228,7 +230,14 @@ research checks are dropped.
 - API keys come from environment variables or the keychain. Never print, log or commit them.
 - Measure before optimising. Write numbers to `docs/results/` with date, machine and
   network.
-- Keep dependencies few. Say why each new crate is needed in the commit message.
+- Reuse before building (owner, 3 December 2026). Before writing new code, look in this
+  repository first: if a module already does the job, use it, and if one comes close, generalise
+  it so both places share it. Never duplicate code. Then look for a state-of-the-art library:
+  well known, maintained and widely used, not a small one-person project. Write our own only
+  when there is a strong reason, such as the existing option missing the budgets above, and say
+  why in the pull request. Keep code modular and follow the language's best practice.
+- Keep dependencies few: no weak or needless crates, but never a reason to rewrite what a strong
+  library already does. Say why each new crate is needed in the commit message.
 - When borrowing code, record the source repository, commit and licence in `NOTICE.md`.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and tests pass before every commit.
 - Changed files end in a pull request into `master` with its `## Lessons` filled in: never

@@ -165,6 +165,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (account, event_id, role, position),
         FOREIGN KEY (account, event_id) REFERENCES events (account, id) ON DELETE CASCADE
     ) WITHOUT ROWID;",
+    // 11: the untrusted mark on a mirror (#389): its title reaches a model only as data. GitHub
+    // mirrors already stored (source `issues`, the GitHub preset's server) are marked now, so
+    // they are wrapped before their next pull marks them.
+    "ALTER TABLE task ADD COLUMN source_untrusted INTEGER NOT NULL DEFAULT 0;
+    UPDATE task SET source_untrusted = 1 WHERE source = 'issues';",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -189,7 +194,7 @@ fn split_old_senders(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 const TASK_COLUMNS: &str = "id, title, notes, status, day, due_date, due_time, source, \
      source_account, source_ref, source_url, created_at, arrived_day, rolled, finished_at, \
-     check_date";
+     check_date, source_untrusted";
 
 /// The ids a snapshot needs: open tasks that belong to the day (?1), tasks finished since day
 /// start (?2), and the blockers of those.
@@ -290,22 +295,30 @@ fn status_text(status: Status) -> &'static str {
     }
 }
 
-/// The source columns: name, account, reference, link.
-type SourceColumns<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+/// The source columns: name, account, reference, link, untrusted mark.
+type SourceColumns<'a> = (
+    &'a str,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    bool,
+);
 
 fn source_columns(source: &Source) -> SourceColumns<'_> {
     match source {
-        Source::HyperMe => ("hyperme", None, None, None),
+        Source::HyperMe => ("hyperme", None, None, None, false),
         Source::Mirror {
             name,
             account,
             reference,
             url,
+            untrusted,
         } => (
             name,
             account.as_deref(),
             Some(reference.as_str()),
             url.as_deref(),
+            *untrusted,
         ),
     }
 }
@@ -323,6 +336,7 @@ struct RawTask {
     source_account: Option<String>,
     source_ref: Option<String>,
     source_url: Option<String>,
+    source_untrusted: bool,
     created_at: i64,
     arrived_day: String,
     rolled: u32,
@@ -349,6 +363,7 @@ impl RawTask {
             rolled: row.get(13)?,
             finished_at: row.get(14)?,
             check_date: row.get(15)?,
+            source_untrusted: row.get(16)?,
         })
     }
 
@@ -374,6 +389,7 @@ impl RawTask {
                 account: self.source_account,
                 reference: self.source_ref.unwrap_or_default(),
                 url: self.source_url,
+                untrusted: self.source_untrusted,
             }
         };
         Ok(Task {
@@ -406,11 +422,12 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
     for &blocker in &task.blocked_by {
         exists(tx, blocker)?;
     }
-    let (source, account, reference, url) = source_columns(&task.source);
+    let (source, account, reference, url, untrusted) = source_columns(&task.source);
     sql(tx.execute(
         "INSERT INTO task (title, notes, day, due_date, due_time, source, source_account,
-                           source_ref, source_url, created_at, arrived_day, check_date)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                           source_ref, source_url, created_at, arrived_day, check_date,
+                           source_untrusted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             task.title,
             task.notes,
@@ -424,6 +441,7 @@ fn insert(tx: &Transaction<'_>, task: &NewTask) -> Result<TaskId, TaskError> {
             task.created_at,
             date_text(task.arrived_day),
             task.check_date,
+            untrusted,
         ],
     ))?;
     let id = tx.last_insert_rowid();
@@ -563,6 +581,31 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    /// Finishes a task only while it is open, so a second Done or a Drop after it changes and
+    /// counts nothing (review of PR 425). Returns whether it was open.
+    pub fn finish_open(&self, id: TaskId, how: Finish, at_ms: i64) -> Result<bool, TaskError> {
+        let status = match how {
+            Finish::Done => Status::Done,
+            Finish::Dropped => Status::Dropped,
+        };
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'open'",
+            params![id, status_text(status), at_ms],
+        ))?;
+        Ok(changed > 0)
+    }
+
+    /// Takes `n` back from one counter of `day`'s line, never below zero: an undone Done
+    /// (spec 391, R-18).
+    pub fn uncount(&self, day: Date, counter: DayCounter, n: u32) -> Result<(), TaskError> {
+        let column = counter.column();
+        sql(self.db().execute(
+            &format!("UPDATE day_log SET {column} = MAX({column} - ?2, 0) WHERE day = ?1"),
+            params![date_text(day), n],
+        ))?;
+        Ok(())
+    }
+
     /// Tasks done from `from` on, and in all, from the day log (spec 235, R-6): Insights'
     /// tasks done this week and all time.
     pub fn done_totals(&self, from: Date) -> Result<(u64, u64), TaskError> {
@@ -642,6 +685,27 @@ impl SqliteTaskStore {
         let mut query = sql(db.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM task
              WHERE day BETWEEN ?1 AND ?2 OR due_date BETWEEN ?1 AND ?2 ORDER BY id"
+        )))?;
+        let raw: Vec<RawTask> = sql(sql(
+            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
+        )?
+        .collect())?;
+        raw.into_iter().map(RawTask::into_task).collect()
+    }
+
+    /// The tasks the Calendar section shows on the local days `[from, to)` (specs/232-calendar,
+    /// R-7, R-12): open and done tasks whose day is in the range, and those with no day whose
+    /// due day is, oldest first; their blockers are left out. No index of its own: with 10,000
+    /// of 50,000 tasks in the week (AC-11 test) a scan is faster than indexes on `day` and
+    /// `due_date` (about 12 ms against 16 ms for the whole read, release, 3 December 2026).
+    pub fn tasks_on_days(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
+        let db = self.db();
+        let mut query = sql(db.prepare(&format!(
+            "SELECT {TASK_COLUMNS} FROM task
+             WHERE status != 'dropped'
+               AND (day >= ?1 AND day < ?2
+                    OR day IS NULL AND due_date >= ?1 AND due_date < ?2)
+             ORDER BY id"
         )))?;
         let raw: Vec<RawTask> = sql(sql(
             query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
@@ -816,8 +880,8 @@ impl SqliteTaskStore {
         let mut db = self.db();
         let tx = sql(db.transaction())?;
         let id = match source_columns(&task.source) {
-            (_, _, None, _) => insert(&tx, task)?,
-            (source, account, Some(reference), url) => {
+            (_, _, None, _, _) => insert(&tx, task)?,
+            (source, account, Some(reference), url, untrusted) => {
                 let found: Option<TaskId> = sql(tx
                     .query_row(
                         "SELECT id FROM task
@@ -829,8 +893,10 @@ impl SqliteTaskStore {
                 match found {
                     Some(id) => {
                         sql(tx.execute(
+                            // The untrusted mark is set, never cleared (#389).
                             "UPDATE task SET title = ?2, notes = ?3, due_date = ?4,
-                                             due_time = ?5, source_url = ?6
+                                             due_time = ?5, source_url = ?6,
+                                             source_untrusted = source_untrusted OR ?7
                              WHERE id = ?1",
                             params![
                                 id,
@@ -839,6 +905,7 @@ impl SqliteTaskStore {
                                 task.due.map(|d| date_text(d.date)),
                                 task.due.and_then(|d| d.time).map(time_text),
                                 url,
+                                untrusted,
                             ],
                         ))?;
                         id
@@ -1411,6 +1478,47 @@ impl EventStore for SqliteTaskStore {
                     unix(now + hyperme_core::sync::KEEP_AHEAD)
                 ],
             )
+            .map_err(events_error)
+    }
+}
+
+impl SqliteTaskStore {
+    /// The cached events of every account that overlap `[from, to)`, an event of no length
+    /// when it starts inside, by start (specs/232-calendar, R-12): also one that began before
+    /// `from`, which [`EventStore::between`] leaves out. Organiser and attendees are not read;
+    /// the Calendar section does not show them.
+    pub fn events_overlapping(
+        &self,
+        from: UtcDateTime,
+        to: UtcDateTime,
+    ) -> Result<Vec<Event>, String> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT account, id, calendar, title, starts_at, ends_at, all_day, url, status
+                 FROM events
+                 WHERE starts_at < ?2 AND (ends_at > ?1 OR starts_at >= ?1)
+                 ORDER BY starts_at, account, id",
+            )
+            .map_err(events_error)?;
+        let rows = statement
+            .query_map(params![unix(from), unix(to)], |row| {
+                Ok(Event {
+                    account: row.get(0)?,
+                    id: row.get(1)?,
+                    calendar: row.get(2)?,
+                    title: row.get(3)?,
+                    start: from_unix(row.get(4)?)?,
+                    end: from_unix(row.get(5)?)?,
+                    all_day: row.get(6)?,
+                    url: row.get(7)?,
+                    status: row.get(8)?,
+                    organizer: None,
+                    attendees: Vec::new(),
+                })
+            })
+            .map_err(events_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(events_error)
     }
 }

@@ -216,6 +216,25 @@ impl AccountAuth {
         Ok(token)
     }
 
+    /// The access token held in memory while it is still fresh, else `None` (spec 382 R-32):
+    /// never a refresh, never the token endpoint, and never a wait on a refresh in progress.
+    /// A stored token (GitHub's) is the keychain item itself, read as it is, which renews
+    /// nothing.
+    pub fn cached(&self) -> Option<AccessToken> {
+        let current = self.token.try_lock().ok()?;
+        let held = current.as_ref().filter(|t| t.is_fresh()).cloned();
+        match &self.source {
+            Source::Refresh(_) => held,
+            Source::Stored(_) => held.or_else(|| {
+                self.store
+                    .get(&self.account)
+                    .ok()
+                    .flatten()
+                    .map(AccessToken::lasting)
+            }),
+        }
+    }
+
     /// A new token after the server refused `rejected`. When another call has already
     /// replaced it while this one waited for the lock, that token is used instead.
     pub async fn renew(&self, rejected: &AccessToken) -> Result<AccessToken, OAuthError> {
@@ -478,6 +497,44 @@ impl RemoteServer {
         Err(ConnectorError::TooManyRounds(name.to_owned()))
     }
 
+    /// Calls `name` with the account's cached access token only (spec 382 R-32): `Ok(None)`,
+    /// skipped, when there is no fresh token or the server refuses it (`401`). It never
+    /// refreshes or renews a token, so a search cut off at any point can never cut a refresh
+    /// that rotates a refresh token. For reads beside a card (similar issues); `allowlist` as
+    /// [`call_tool`](Self::call_tool).
+    pub async fn call_tool_cached(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        allowlist: &[String],
+    ) -> Result<Option<CallToolResult>, ConnectorError> {
+        if !allowlist.iter().any(|allowed| allowed == name) {
+            return Err(ConnectorError::NotAllowed(name.to_owned()));
+        }
+        let Some(token) = self.auth.cached() else {
+            return Ok(None);
+        };
+        let peer = match self.session_with(&token).await {
+            Ok(peer) => peer,
+            Err(Failure::Unauthorized(_)) => return Ok(None),
+            Err(Failure::Other(error)) => return Err(error),
+        };
+        let units = self.units.get(name).copied().unwrap_or(1);
+        self.log
+            .record(&self.auth.account, (self.today)(), &self.id, units)
+            .map_err(ConnectorError::Count)?;
+        let mut params = CallToolRequestParams::new(name.to_owned());
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        match peer.call_tool_once(params).await {
+            Ok(CallToolResponse::Complete(result)) => Ok(Some(result)),
+            Ok(_) => Err(ConnectorError::Server("unexpected answer".to_owned())),
+            Err(error) if error.is_authorization_required() => Ok(None),
+            Err(error) => Err(service_error(error)),
+        }
+    }
+
     /// Sends `request`; on an authorization failure, renews the token and tries once more.
     async fn send(&self, request: Request<'_>) -> Result<Reply, ConnectorError> {
         match self.attempt(&request, None).await {
@@ -533,25 +590,30 @@ impl RemoteServer {
             None => self.auth.token().await,
         }
         .map_err(ConnectorError::from)?;
+        let peer = self.session_with(&token).await?;
+        Ok((peer, token))
+    }
 
+    /// The open session if it was opened with `token`, else a new one with it.
+    async fn session_with(&self, token: &AccessToken) -> Result<Peer<RoleClient>, Failure> {
         let mut session = self.session.lock().await;
         if let Some(open) = session.as_ref()
             && open.token.secret() == token.secret()
             && !open.service.is_closed()
         {
-            return Ok((open.service.peer().clone(), token));
+            return Ok(open.service.peer().clone());
         }
         if let Some(old) = session.take() {
             // Ends the old session; its DELETE may fail with the old token, which is fine.
             let _ = old.service.cancel().await;
         }
-        let service = self.open(&token).await?;
+        let service = self.open(token).await?;
         let peer = service.peer().clone();
         *session = Some(Session {
             service,
             token: token.clone(),
         });
-        Ok((peer, token))
+        Ok(peer)
     }
 }
 

@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyper, the HyperMe companion (spec 391)</title>
+<style>
+  /* Colours from app/web/src/lib/ui/tokens.css and docs/brand: white speed pill, violet dot #8F74FF,
+     dark tile #26262B to #111113, Hyper violet #7C5CFF, red #FF383C. One CSS pixel is one point at 100% zoom. */
+  :root {
+    --accent: #7c5cff; --accent-strong: #6a48f5; --accent-text: #5b3fe0; --violet: #8f74ff;
+    --red: #ff383c; --label: #1d1d1f; --label-2: #6e6e73; --bg: #f5f5f7; --pill-border: #3a3a42;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--label); background: var(--bg);
+  }
+  body { margin: 0; padding: 24px 32px 56px; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; margin: 36px 0 6px; }
+  p { max-width: 920px; }
+  .lede { color: var(--label-2); margin: 0 0 14px; }
+  .muted { color: var(--label-2); }
+  .bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+    padding: 10px 0; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
+  .seg { display: inline-flex; flex-wrap: wrap; background: #e3e3e8; border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .lbl { color: var(--label-2); margin-right: 6px; }
+
+  /* Desktops. */
+  .desk { position: relative; border-radius: 12px; overflow: hidden; isolation: isolate; }
+  .desk.dark { background: radial-gradient(120% 90% at 25% 0%, #3b3560 0%, #1c1b2b 50%, #0d0d14 100%); color: #ececf2; }
+  .desk.light { background: radial-gradient(120% 90% at 25% 0%, #ffffff 0%, #e4e8f2 52%, #cfd6e4 100%); color: var(--label); }
+  .desk .win { position: absolute; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .desk.dark .win { background: #1f1f24; border: 1px solid #34343c; }
+  .desk.light .win { background: #fff; border: 1px solid rgba(0,0,0,.08); }
+  .win .tl { position: absolute; left: 10px; top: 9px; display: flex; gap: 6px; }
+  .win .tl i { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; display: block; }
+  .win .tl i:nth-child(2) { background: #febc2e; } .win .tl i:nth-child(3) { background: #28c840; }
+  .win .txt { position: absolute; left: 18px; right: 18px; top: 36px; font-size: 13px; line-height: 1.5; }
+  .win .txt .caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -2px; background: var(--accent); animation: caret 1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  .tag { position: absolute; left: 12px; top: 10px; font-size: 12px; opacity: .7; pointer-events: none; z-index: 2; }
+
+  /* The companion. */
+  .av { position: absolute; width: var(--s); height: var(--s); touch-action: none; cursor: pointer; z-index: 3; }
+  .av svg { width: 100%; height: 100%; overflow: visible; display: block; }
+  .av .chip { position: absolute; left: -10%; top: -6%; width: 30%; aspect-ratio: 1; border-radius: 26%;
+    background: linear-gradient(180deg, #fff, #ecebf3); box-shadow: 0 3px 10px rgba(0,0,0,.3), inset 0 0 0 .5px rgba(0,0,0,.08);
+    display: grid; place-items: center; opacity: 0; transform: translateY(30%) scale(.4); pointer-events: none;
+    transition: opacity .2s, transform .45s cubic-bezier(.3,1.6,.5,1); }
+  .av .chip svg { width: 66%; height: 66%; }
+  .av .mark { position: absolute; right: -14%; top: -14%; width: 44%; aspect-ratio: 1; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ff8a8b, var(--red) 60%, #d42c2e); color: #fff;
+    font: 700 calc(var(--s) * .07)/1 -apple-system, sans-serif; display: grid; place-items: center;
+    box-shadow: 0 0 0 calc(var(--s) * .012) #fff, 0 1px 3px rgba(0,0,0,.35); transform: scale(0); transition: transform .35s cubic-bezier(.3,1.8,.5,1) .15s; }
+  .av.show-chip .chip { opacity: 1; transform: none; }
+  .av.show-chip .chip .mark { transform: scale(1); }
+
+  .bubble { position: absolute; z-index: 4; max-width: 260px; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
+    background: rgba(17,17,19,.92); backdrop-filter: blur(14px); color: #fff; border: 1px solid var(--pill-border);
+    box-shadow: 0 8px 24px rgba(0,0,0,.32); transform-origin: var(--ox, 0%) 50%; animation: pop .28s cubic-bezier(.3,1.5,.5,1); pointer-events: none; }
+  .bubble .sub { color: #a1a1aa; font-size: 12px; margin-top: 3px; }
+  .bubble .btns { display: flex; gap: 6px; margin-top: 8px; }
+  .bubble .btns span { background: #2c2c33; border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+  .bubble .btns span.primary { background: var(--accent); }
+  .bubble.short { padding: 6px 11px; border-radius: 12px; }
+  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
+  .reduce .bubble { animation: none; }
+
+  /* Layouts. */
+  .hero { display: grid; grid-template-columns: minmax(520px, 1.4fr) 1fr; gap: 16px; align-items: stretch; }
+  .hero .desk { height: 440px; }
+  .facts { background: #fff; border-radius: 12px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .facts h3 { margin: 0 0 6px; font-size: 14px; }
+  .facts p, .facts li { margin: 4px 0; color: #3a3a3f; }
+  .facts ul { padding-left: 18px; margin: 4px 0; }
+  .sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .sizes .desk { height: 230px; }
+  .matrix { display: grid; grid-template-columns: repeat(8, 1fr); gap: 0; border-radius: 12px; overflow: hidden; }
+  .matrix .hd { font-size: 12px; color: var(--label-2); padding: 8px; background: #ebebf0; text-align: center; }
+  .matrix .desk { border-radius: 0; height: 170px; }
+  .matrix .tag { font-size: 11px; }
+  .scene { display: grid; grid-template-columns: 1fr 260px; gap: 12px; }
+  .scene .desk { height: 460px; }
+  .steps { background: #fff; border-radius: 12px; padding: 10px 6px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .steps ol { margin: 0; padding: 0 0 0 26px; }
+  .steps li { padding: 4px 6px; border-radius: 6px; color: var(--label-2); }
+  .steps li.on { background: rgba(124,92,255,.12); color: var(--accent-text); font-weight: 600; }
+  .q { background: #fff; border-radius: 10px; padding: 12px 16px; margin: 8px 0; max-width: 920px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .q b { color: var(--accent-strong); }
+  .r4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .r4 .desk { height: 220px; }
+  .r4 .opt { font-size: 13px; color: var(--label-2); margin: 6px 2px 0; line-height: 1.35; }
+  .r4 .opt b { color: var(--label); }
+  @media (max-width: 1100px) { .r4 { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 1100px) { .hero, .scene { grid-template-columns: 1fr; } .matrix { grid-template-columns: repeat(4, 1fr); } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Materials: frosted glass, rim light, the visor, violet eyes, the dot and its glow, a soft ground shadow. -->
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#f1eeff"/><stop offset="1" stop-color="#cfc4ff"/></linearGradient>
+    <radialGradient id="glassShade" cx=".28" cy=".18" r="1.05"><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#4f33d6" stop-opacity=".32"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#9c86ff" stop-opacity=".85"/></linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c36"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece6ff"/><stop offset=".5" stop-color="#ad96ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#cdbfff"/><stop offset=".68" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".75"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".38"/></filter>
+  </defs>
+</svg>
+
+<h1>Hyper</h1>
+<p class="lede">The HyperMe companion, round four (4 December 2026): your two changes from the test on your Mac are at the top; the rest is round three as you approved it. Hyper is the logo's white speed pill standing up in frosted glass, with a dark visor face, the violet dot floating over its head and the two trails as a scarf. When you dictate it lies down into a glass pill, like today's recording pill: the violet dot on the left, your voice as waves beside it. This page is a sketch in the browser: it settles the look, the states and the motion; the real one is drawn natively on the Mac. Hover Hyper, move the pointer near it (its eyes follow you) and press the states.</p>
+
+<div class="bar">
+  <span><span class="lbl">State</span><span class="seg" id="state">
+    <button data-v="idle" aria-pressed="true">Waiting</button><button data-v="hover">Hover</button><button data-v="listening">Dictating</button><button data-v="thinking">Thinking</button><button data-v="new">Something new</button><button data-v="telling">Telling you</button><button data-v="done">Done</button><button data-v="error">Error</button></span></span>
+  <span><span class="lbl">Alive when waiting</span><span class="seg" id="alive"><button data-v="on" aria-pressed="true">On</button><button data-v="off">Still</button></span></span>
+  <span><span class="lbl">Motion</span><span class="seg" id="motion"><button data-v="full" aria-pressed="true">Full</button><button data-v="reduce">Reduce motion</button></span></span>
+</div>
+
+<h2>Round four: your two changes</h2>
+<p class="muted">From your test of the real Hyper on 4 December 2026: "on waiting, I would like to include some Hyper small movement from time to time", and "we want to change the dictation animation".</p>
+
+<h3>1. A small movement now and then while waiting</h3>
+<p class="muted">One of four, at random, each about a second: a little shake, a lean to the left, a lean to the right, a small hop. On your Mac it comes every 20 to 60 seconds at random; here it is sped up to every 4 to 8 seconds so you can see it. Between movements nothing runs, so it costs nothing at rest. With Reduce motion there are none.</p>
+<div class="bar" style="position:static;padding:0 0 10px">
+  <span><span class="lbl">Show one now</span><span class="seg" id="gest"><button data-v="shake">Shake</button><button data-v="leanLeft">Lean left</button><button data-v="leanRight">Lean right</button><button data-v="hop">Hop</button></span></span>
+</div>
+<div class="sizes" style="grid-template-columns: 1fr 1fr">
+  <div class="desk dark" id="g1"><span class="tag">120 pt, waiting, Alive</span></div>
+  <div class="desk light" id="g2"><span class="tag">120 pt, waiting, Still: only the small movements</span></div>
+</div>
+
+<h3>2. Dictating: you chose B, bars</h3>
+<p class="muted">The same made-up voice in each. A is what you saw on your Mac; B, C and D were the options. You chose B on 4 December 2026, and the real Hyper now dictates with bars.</p>
+<div class="r4">
+  <div><div class="desk dark" id="d1"><span class="tag">A. Today: three waves</span></div><p class="opt"><b>A. Today.</b> Hyper lies down into the glass pill; three thin waves beside the violet dot.</p></div>
+  <div><div class="desk dark" id="d2"><span class="tag">B. Bars</span></div><p class="opt"><b>B. Bars.</b> The same pill, with rounded bars that jump with each syllable, and the dot pulses with your voice. Crisper, like a voice recorder.</p></div>
+  <div><div class="desk dark" id="d3"><span class="tag">C. Glow ribbon</span></div><p class="opt"><b>C. Glow ribbon.</b> The same pill, with one soft violet ribbon that swells with your voice. Calmer, less busy.</p></div>
+  <div><div class="desk dark" id="d4"><span class="tag">D. Hyper listens</span></div><p class="opt"><b>D. Hyper listens.</b> Hyper stays standing and listens: eyes up, mouth open a little, rings from the violet dot with your voice. No pill.</p></div>
+</div>
+
+<h2>Enlarged</h2>
+<div class="hero">
+  <div class="desk dark" id="hero"><span class="tag">Enlarged to 240 pt so you can see the detail</span></div>
+  <div class="facts">
+    <h3>What each state shows</h3>
+    <ul>
+      <li><b>Waiting:</b> breathes, blinks, the dot floats, the scarf sways; now and then it looks around or waves. With "Still" it does not move at all.</li>
+      <li><b>Hover:</b> squints happily and waves.</li>
+      <li><b>Dictating:</b> lies down into a glass pill, like today's recording pill: the violet dot on the left where the red one is today, your voice as waves beside it, and no trails.</li>
+      <li><b>Thinking:</b> looks up, and the violet dot circles its head.</li>
+      <li><b>Something new:</b> a small hop, an icon by its head (here, the calendar) with a red mark, and a speech bubble.</li>
+      <li><b>Telling you:</b> talks, leaning towards the speech bubble.</li>
+      <li><b>Done:</b> happy eyes, a spark, and the short word ("Pasted").</li>
+      <li><b>Error:</b> slumps, worried brows, the dot dims, and the bubble says what happened, with Retry.</li>
+    </ul>
+    <p class="muted">The speech bubbles are today's pill and cards, moved beside Hyper on the side with more room. Recording never waits for the morph: it starts on the key, and Hyper follows.</p>
+  </div>
+</div>
+
+<h2>Real size: 96 and 120 pt</h2>
+<div class="sizes">
+  <div class="desk dark" id="s96d"><span class="tag">96 pt on a dark desktop</span></div>
+  <div class="desk dark" id="s120d"><span class="tag">120 pt on a dark desktop</span></div>
+  <div class="desk light" id="s96l"><span class="tag">96 pt on a light desktop</span></div>
+  <div class="desk light" id="s120l"><span class="tag">120 pt on a light desktop</span></div>
+</div>
+
+<h2>Every state, at 96 pt</h2>
+<p class="muted">Without the speech bubbles, so the faces show; the bubbles are in the views above and in the play-through.</p>
+<div class="matrix" id="matrix"></div>
+
+<h2>A play-through</h2>
+<p class="muted">A few minutes of a day, sped up: you dictate a line, a meeting is about to start, Hyper tells you what is left today, and once the speech service fails.</p>
+<div class="bar" style="position:static;padding:0 0 10px">
+  <span><span class="lbl">Desktop</span><span class="seg" id="sdesk"><button data-v="dark" aria-pressed="true">Dark</button><button data-v="light">Light</button></span></span>
+  <span><span class="lbl">Size</span><span class="seg" id="ssize"><button data-v="96">96 pt</button><button data-v="120" aria-pressed="true">120 pt</button></span></span>
+  <span class="seg" id="splay"><button data-v="play" aria-pressed="true">Play</button><button data-v="pause">Pause</button><button data-v="restart">Start again</button></span>
+</div>
+<div class="scene">
+  <div class="desk dark" id="scene">
+    <div class="win" style="left:7%;top:8%;width:56%;height:58%"><div class="tl"><i></i><i></i><i></i></div><div class="txt" id="doc"></div></div>
+    <div class="win" style="left:58%;top:14%;width:34%;height:40%;opacity:.85"><div class="tl"><i></i><i></i><i></i></div></div>
+  </div>
+  <div class="steps"><ol id="steps"></ol></div>
+</div>
+
+<h2>What changed since round two</h2>
+<ul class="facts" style="max-width:900px;padding-left:34px">
+  <li>Only Hyper, as you chose. The violet spirit and Byte are gone.</li>
+  <li>Dictating is today's recording pill in Hyper's glass: the violet dot on the left where the red dot is now, smooth voice waves beside it, and no trails (your change, 3 December 2026).</li>
+  <li>Thinking has its own sign: the violet dot circles Hyper's head.</li>
+  <li>The icon by the head carries the red mark with a count, so the mark always says what it is about.</li>
+  <li>More life when waiting: blinks at random moments, sometimes twice; looks around; waves now and then; the dot and hands follow a beat behind the body.</li>
+  <li>Alive is on by default here. Its cost on your Mac is measured before it ships, and "Still" stays a setting.</li>
+</ul>
+
+<h2>Tell me what to change</h2>
+<div class="q"><b>1.</b> The small movements while waiting: are the four right (shake, lean left, lean right, hop), and is every 20 to 60 seconds about right?</div>
+
+<script>
+(() => {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const opts = { alive: true, reduce: false };
+  const CAL = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3.5" fill="#7c5cff"/><rect x="3" y="5" width="18" height="5.5" rx="2.5" fill="#ff383c"/><text x="12" y="19" font-size="8" font-weight="700" text-anchor="middle" fill="#fff" font-family="-apple-system,sans-serif">5</text></svg>';
+  const SAY = {
+    new: { text: 'Your 10:30 meeting starts in 5 minutes.', sub: '2 more things wait', btns: ['Open', 'Later'] },
+    telling: { text: 'You have three tasks left today. The next one is due at 12:00.', btns: ['Open in Chat', 'Close'] },
+    done: { text: 'Pasted', short: true },
+    error: { text: 'I couldn’t reach the speech service.', sub: 'Your words are saved.', btns: ['Retry'] },
+  };
+
+  // Each state's pose. The drawing eases from one pose to the next, as a state machine would blend them.
+  const BASE = { lie: 0, tilt: 0, dy: 0, eyeS: 1, happy: 0, wide: 1, lx: 0, ly: 0, worry: 0, browUp: 0, mSmile: 1, mOpen: 0, mFlat: 0, mO: 0, dim: 0, lean: 0 };
+  const POSE = {
+    idle: {},
+    hover: { happy: 1, mSmile: 1, tilt: 3 },
+    listening: { lie: 1, mSmile: 0 },
+    thinking: { tilt: -5, lx: 2.6, ly: -2.6, browUp: 1, mSmile: 0, mFlat: 1 },
+    new: { wide: 1.16, browUp: 1, mSmile: 0, mO: 1, lx: -2.4, ly: -1.6, tilt: -3 },
+    telling: { mSmile: 0, mOpen: 1, tilt: 3, lean: 1, lx: 2, browUp: .4 },
+    done: { happy: 1, tilt: 4, dy: -1.5 },
+    error: { eyeS: .62, worry: 1, mSmile: 0, mFlat: 1, dy: 3, dim: 1, ly: 2 },
+  };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const rr = (n, a) => { for (const k in a) n.setAttribute(k, typeof a[k] === 'number' ? a[k].toFixed(2) : a[k]); };
+  const el = (tag, a, parent) => { const n = document.createElementNS(NS, tag); rr(n, a || {}); if (parent) parent.appendChild(n); return n; };
+
+  // Geometry standing up and lying down (the logo's pill, stretched to hold the waves).
+  const G = {
+    body: [{ x: 32, y: 28, width: 56, height: 74, rx: 28 }, { x: 8, y: 40, width: 104, height: 40, rx: 20 }],
+    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 27, cy: 60, r: 7.5 }],
+    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: 14, y: 55.5, width: 12, height: 9, rx: 4.5 }],
+    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: 16, y: 55.5, width: 10, height: 9, rx: 4.5 }],
+    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 52, cy: 45.5, rx: 26, ry: 3.2 }],
+    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 60, cy: 88, rx: 50, ry: 4 }],
+  };
+  const mix = (pair, t) => { const o = {}; for (const k in pair[0]) o[k] = lerp(pair[0][k], pair[1][k], t); return o; };
+
+  let voiceLevel = 0;
+  const all = [];
+
+  class Hyper {
+    constructor(host, size, state = 'idle') {
+      this.host = host; this.size = size; this.state = state; this.hovering = false;
+      this.p = { ...BASE, ...POSE[state] };
+      this.blinkAt = 1 + Math.random() * 3; this.blink = 0; this.blinkTwice = false;
+      this.hop = 0; this.shake = 0; this.wave = 0; this.spark = 0; this.orbit = -Math.PI / 2;
+      this.gestureAt = 4 + Math.random() * 6; this.lookAround = 0; this.lookDir = 1;
+      this.pointer = null; this.seed = Math.random() * 100;
+      this.dict = 'waves'; this.gest = null; this.autoGest = 0; this.autoAt = 3 + Math.random() * 3;
+      this.build();
+      all.push(this);
+    }
+    build() {
+      const d = (this.div = document.createElement('div'));
+      d.className = 'av'; d.style.setProperty('--s', this.size + 'px');
+      const s = el('svg', { viewBox: '0 0 120 120' }); d.appendChild(s);
+      const r = (this.r = {});
+      r.ground = el('ellipse', { fill: 'url(#ground)' }, s);
+      r.pose = el('g', {}, s);
+      r.trails = el('g', {}, r.pose);
+      r.t1 = el('rect', { fill: '#fff', opacity: .5 }, r.trails);
+      r.t2 = el('rect', { fill: '#fff', opacity: .3 }, r.trails);
+      r.hands = el('g', {}, r.pose);
+      r.hl = el('circle', { r: 7, fill: 'url(#glass)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.hr = el('circle', { r: 7, fill: 'url(#glass)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.body = el('rect', { fill: 'url(#glass)', filter: 'url(#drop)' }, r.pose);
+      r.shade = el('rect', { fill: 'url(#glassShade)' }, r.pose);
+      r.rim = el('rect', { fill: 'none', stroke: 'url(#rim)', 'stroke-width': 1.2 }, r.pose);
+      r.gloss = el('ellipse', { fill: '#fff', opacity: .85, filter: 'url(#soft)' }, r.pose);
+      r.face = el('g', {}, r.pose);
+      el('rect', { x: 38, y: 44, width: 44, height: 30, rx: 15, fill: 'url(#visor)' }, r.face);
+      el('rect', { x: 38, y: 44, width: 44, height: 15, rx: 7.5, fill: 'url(#visorGloss)' }, r.face);
+      el('circle', { cx: 39.5, cy: 81, r: 3.3, fill: '#c9bbff', opacity: .5 }, r.face);
+      el('circle', { cx: 80.5, cy: 81, r: 3.3, fill: '#c9bbff', opacity: .5 }, r.face);
+      const clip = el('clipPath', { id: 'v' + all.length + '_' + Math.floor(this.seed * 1e4) }, s);
+      el('rect', { x: 38, y: 44, width: 44, height: 30, rx: 15 }, clip);
+      r.look = el('g', { 'clip-path': `url(#${clip.id})` }, r.face);
+      r.eyes = el('g', {}, r.look);
+      r.eyeL = this.eye(51, r.eyes); r.eyeR = this.eye(69, r.eyes);
+      r.happy = el('g', {}, r.look);
+      [51, 69].forEach((x) => el('path', { d: `M${x - 5} 59.5 Q${x} 52.5 ${x + 5} 59.5`, stroke: 'url(#iris)', 'stroke-width': 3, fill: 'none', 'stroke-linecap': 'round' }, r.happy));
+      r.browL = el('path', { d: 'M46 49.5 Q51 47 56 49.5', stroke: '#c9bbff', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' }, r.face);
+      r.browR = el('path', { d: 'M64 49.5 Q69 47 74 49.5', stroke: '#c9bbff', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' }, r.face);
+      r.mSmile = el('path', { d: 'M55 66.5 Q60 71 65 66.5', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.face);
+      r.mOpen = el('path', { d: 'M56 66 Q60 73 64 66 Z', fill: '#c9bbff' }, r.face);
+      r.mFlat = el('path', { d: 'M56 68 Q60 67 64 68', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.face);
+      r.mO = el('ellipse', { cx: 60, cy: 68, rx: 2.4, ry: 2.9, fill: '#c9bbff' }, r.face);
+      r.waves = el('g', { fill: 'none', 'stroke-linecap': 'round' }, r.pose);
+      r.w = [['#c9bbff', 2.2, .9], ['#a58fff', 2.2, .9], ['#7c5cff', 2.6, 1]].map(([c, w, o]) => el('path', { stroke: c, 'stroke-width': w, opacity: o }, r.waves));
+      r.bars = el('g', { fill: '#a58fff' }, r.pose);
+      r.b = Array.from({ length: 11 }, (_, i) => el('rect', { width: 3.6, rx: 1.8, fill: i % 2 ? '#c9bbff' : '#8f74ff' }, r.bars));
+      r.ribbon = el('path', { fill: '#8f74ff', opacity: .55, filter: 'url(#soft)' }, r.pose);
+      r.ribbonCore = el('path', { fill: 'none', stroke: '#6a4cf0', 'stroke-width': 1.6, 'stroke-linecap': 'round' }, r.pose);
+      r.rings = el('g', { fill: 'none', stroke: '#a58fff' }, r.pose);
+      r.ring = [0, 1].map(() => el('circle', { 'stroke-width': 1.4 }, r.rings));
+      r.dotg = el('g', {}, r.pose);
+      r.glow = el('circle', { fill: 'url(#dotGlow)' }, r.dotg);
+      r.dot = el('circle', { fill: 'url(#dot)' }, r.dotg);
+      r.pupil = el('circle', { fill: '#fff', opacity: 0 }, r.dotg);
+      r.spark = el('g', { opacity: 0 }, r.pose);
+      el('path', { d: 'M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z', fill: '#ffe27a', filter: 'url(#glow)' }, r.spark);
+      el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
+      el('circle', { cx: 88, cy: 20, r: 1.1, fill: '#fff' }, r.spark);
+      d.insertAdjacentHTML('beforeend', `<div class="chip">${CAL}<div class="mark">3</div></div>`);
+      d.addEventListener('pointerenter', () => { this.hovering = true; if (this.state === 'idle') this.wave = 1; });
+      d.addEventListener('pointerleave', () => { this.hovering = false; });
+      this.host.appendChild(d);
+      this.host.addEventListener('pointermove', (e) => { const b = d.getBoundingClientRect(); this.pointer = { x: e.clientX - (b.left + b.width / 2), y: e.clientY - (b.top + b.height / 2) }; });
+      this.host.addEventListener('pointerleave', () => (this.pointer = null));
+    }
+    eye(x, parent) {
+      const g = el('g', {}, parent);
+      el('rect', { x: x - 3.5, y: 52.5, width: 7, height: 11, rx: 3.5, fill: 'url(#iris)' }, g);
+      el('circle', { cx: x - 1.3, cy: 55.6, r: 1.45, fill: '#fff', opacity: .95 }, g);
+      el('circle', { cx: x + 1.1, cy: 60, r: .65, fill: '#fff', opacity: .6 }, g);
+      g._x = x; return g;
+    }
+    gesture(kind) { if (!opts.reduce && this.state === 'idle') this.gest = { kind, t: 0, dur: kind.startsWith('lean') ? 1.4 : kind === 'hop' ? .65 : .7 }; }
+    place(x, y) { this.div.style.left = x + 'px'; this.div.style.top = y + 'px'; this.x = x; this.y = y; }
+    set(state) {
+      if (state === this.state) return;
+      const prev = this.state; this.state = state;
+      if (state === 'new' || state === 'done') this.hop = 1;
+      if (state === 'error') this.shake = 1;
+      if (state === 'done') this.spark = 1;
+      if (state === 'hover') this.wave = 1;
+      this.div.classList.toggle('show-chip', state === 'new');
+      if (prev !== state) this.bubble();
+    }
+    bubble() {
+      this.host.querySelectorAll('.bubble').forEach((n) => { if (n._owner === this) n.remove(); });
+      const s = SAY[this.state]; if (!s || this.noBubble) return;
+      const b = document.createElement('div'); b._owner = this;
+      b.className = 'bubble' + (s.short ? ' short' : '');
+      b.innerHTML = `${s.text}${s.sub ? `<div class="sub">${s.sub}</div>` : ''}${s.btns ? `<div class="btns">${s.btns.map((x, i) => `<span class="${i ? '' : 'primary'}">${x}</span>`).join('')}</div>` : ''}`;
+      this.host.appendChild(b);
+      // Beside Hyper, 8 pt away, on the side with more room (spec 391's rule for cards).
+      const w = this.host.clientWidth, h = this.host.clientHeight, sz = this.size, x = this.x, y = this.y;
+      const right = w - (x + sz) >= x;
+      b.style.maxWidth = Math.max(150, Math.min(260, (right ? w - x - sz : x) - 20)) + 'px';
+      const bw = b.offsetWidth, bh = b.offsetHeight;
+      b.style.left = (right ? x + sz * .92 + 8 : x + sz * .08 - 8 - bw) + 'px';
+      b.style.top = clamp(y + sz * .42 - bh / 2, 6, h - bh - 6) + 'px';
+      b.style.setProperty('--ox', right ? '0%' : '100%');
+      this.lookSide = right ? 1 : -1;
+    }
+    tick(dt, t) {
+      const st = this.state === 'idle' && this.hovering ? 'hover' : this.state;
+      const target = { ...BASE, ...POSE[st] };
+      const still = opts.reduce;
+      const resting = st === 'idle' && (!opts.alive || this.resting);
+      if (st === 'telling') target.lx = 2 * (this.lookSide || 1);
+      const standListen = st === 'listening' && this.dict === 'stand';
+      if (standListen) Object.assign(target, { lie: 0, mSmile: 0, mO: .7, browUp: .7, ly: -2, tilt: -3 });
+      // The small movements now and then (sped up on this page).
+      if (this.autoGest && st === 'idle' && !still) {
+        this.autoAt -= dt;
+        if (this.autoAt <= 0) { this.gesture(['shake', 'leanLeft', 'leanRight', 'hop'][Math.floor(Math.random() * 4)]); this.autoAt = 4 + Math.random() * 4; }
+      }
+      let gRot = 0, gY = 0;
+      if (this.gest) {
+        const g = this.gest; g.t += dt; const u = clamp(g.t / g.dur);
+        if (g.kind === 'shake') gRot = Math.sin(u * Math.PI * 5) * 4 * (1 - u);
+        else if (g.kind === 'hop') gY = -Math.abs(Math.sin(u * Math.PI * 2)) * (u < .5 ? 6 : 2.5);
+        else { const side = g.kind === 'leanLeft' ? -1 : 1, e = u < .3 ? smooth(u / .3) : u > .7 ? smooth((1 - u) / .3) : 1; gRot = 7.5 * side * e; }
+        if (u >= 1 || still || st !== 'idle') this.gest = null;
+      }
+      // Eyes follow the pointer when it is near (only while it moves; nothing at rest).
+      if (this.pointer && (st === 'idle' || st === 'hover') && !still) {
+        const k = clamp(260 / (Math.hypot(this.pointer.x, this.pointer.y) + 1));
+        target.lx += clamp(this.pointer.x / 120, -1, 1) * 3 * k;
+        target.ly += clamp(this.pointer.y / 120, -1, 1) * 2.2 * k;
+      }
+      // Alive when waiting: now and then a look around or a small wave.
+      if (st === 'idle' && opts.alive && !this.resting && !still) {
+        this.gestureAt -= dt;
+        if (this.gestureAt <= 0) {
+          if (Math.random() < .55) { this.lookAround = 1.6; this.lookDir = Math.random() < .5 ? -1 : 1; } else this.wave = 1;
+          this.gestureAt = 7 + Math.random() * 8;
+        }
+        if (this.lookAround > 0) { this.lookAround -= dt; const a = Math.sin(clamp(1 - this.lookAround / 1.6) * Math.PI); target.lx += 3 * this.lookDir * a; target.tilt += -2 * this.lookDir * a; }
+      }
+      const p = this.p, kk = still ? 1 : 1 - Math.exp(-dt * 11);
+      for (const k in target) p[k] = lerp(p[k], target[k], k === 'lie' && !still ? 1 - Math.exp(-dt * 9) : kk);
+
+      // Blink: at random moments, sometimes twice; not while lying down, nor when still.
+      if (!still && !resting && p.lie < .3 && st !== 'error') {
+        this.blinkAt -= dt;
+        if (this.blinkAt <= 0) { this.blink = 1; this.blinkAt = this.blinkTwice ? 2.5 + Math.random() * 3.5 : (Math.random() < .25 ? .28 : 2.5 + Math.random() * 3.5); this.blinkTwice = !this.blinkTwice && this.blinkAt < .5; }
+      }
+      this.blink = Math.max(0, this.blink - dt * 7);
+      const blinkS = 1 - Math.sin(this.blink * Math.PI) * .92;
+      const breath = still || resting ? 0 : Math.sin(t * 1.75 + this.seed);
+      const fl = still || resting ? 0 : Math.sin(t * 1.75 + this.seed - .7);
+      this.hop = Math.max(0, this.hop - dt * 1.9); this.shake = Math.max(0, this.shake - dt * 2.2);
+      this.wave = Math.max(0, this.wave - dt * .95); this.spark = Math.max(0, this.spark - dt * .7);
+      if (still) { this.hop = this.shake = this.wave = 0; }
+      const hopY = -Math.sin(clamp(1 - this.hop) * Math.PI) * 7 * (this.hop > 0 ? 1 : 0);
+      const squash = this.hop > .85 ? 1 - (this.hop - .85) * .5 : 1 + Math.sin(clamp(1 - this.hop) * Math.PI) * .03;
+      const shakeX = Math.sin(t * 40) * 2.2 * this.shake;
+
+      const r = this.r, L = smooth(clamp(p.lie));
+      const body = mix(G.body, L);
+      rr(r.body, body); rr(r.shade, body);
+      rr(r.rim, { x: body.x + .6, y: body.y + .6, width: body.width - 1.2, height: body.height - 1.2, rx: body.rx - .6 });
+      rr(r.gloss, mix(G.gloss, L));
+      rr(r.ground, mix(G.ground, L));
+      r.ground.setAttribute('opacity', (1 + hopY / 14).toFixed(2));
+      const tilt = p.tilt * (1 - L);
+      r.pose.setAttribute('transform', `translate(${shakeX.toFixed(2)} ${(p.dy * (1 - L) + hopY + gY + breath * -1.1 * (1 - L)).toFixed(2)}) rotate(${(tilt + gRot).toFixed(2)} 60 102) translate(60 102) scale(1 ${(squash + breath * .008).toFixed(4)}) translate(-60 -102)`);
+
+      // Trails: a scarf that sways when standing, a stream behind the pill when lying.
+      const t1 = mix(G.t1, L), t2 = mix(G.t2, L);
+      const sway = (still ? 0 : Math.sin(t * 1.75 + this.seed - 1.1)) * (resting ? 0 : 1);
+      // Dictating: the trails tuck in behind the violet dot and disappear.
+      rr(r.t1, { ...t1, x: t1.x - sway * 1.5 * (1 - L) });
+      rr(r.t2, { ...t2, x: t2.x - sway * 1.1 * (1 - L) });
+      r.t1.setAttribute('opacity', (.5 * clamp(1 - L * 1.6)).toFixed(2));
+      r.t2.setAttribute('opacity', (.3 * clamp(1 - L * 1.6)).toFixed(2));
+
+      // Hands float a beat behind; the left one waves.
+      const handO = clamp(1 - L * 2);
+      r.hands.setAttribute('opacity', handO.toFixed(2));
+      const wv = this.wave > 0 ? Math.sin((1 - this.wave) * Math.PI * 4) * Math.sin(this.wave * Math.PI) : 0;
+      rr(r.hl, { cx: 19 + wv * 2 - p.lean * 1, cy: 80 + fl * 1.6 - Math.abs(wv) * 14 - this.wave * 3 });
+      rr(r.hr, { cx: 101 + p.lean * 2, cy: 80 + fl * 1.6 - p.lean * 6 });
+
+      // Face.
+      r.face.setAttribute('opacity', clamp(1 - L * 2.2).toFixed(2));
+      r.look.setAttribute('transform', `translate(${p.lx.toFixed(2)} ${p.ly.toFixed(2)})`);
+      const ey = p.eyeS * blinkS;
+      [r.eyeL, r.eyeR].forEach((g) => g.setAttribute('transform', `translate(${g._x} 58) scale(${p.wide.toFixed(3)} ${(ey * p.wide).toFixed(3)}) translate(${-g._x} -58)`));
+      r.eyes.setAttribute('opacity', (1 - p.happy).toFixed(2));
+      r.happy.setAttribute('opacity', p.happy.toFixed(2));
+      const bu = p.browUp, wo = p.worry;
+      r.browL.setAttribute('opacity', clamp(bu + wo).toFixed(2)); r.browR.setAttribute('opacity', clamp(bu + wo).toFixed(2));
+      r.browL.setAttribute('transform', `translate(0 ${(-bu * 1.5).toFixed(2)}) rotate(${(-wo * 14).toFixed(1)} 51 49)`);
+      r.browR.setAttribute('transform', `translate(0 ${(-bu * 2.2).toFixed(2)}) rotate(${(wo * 14 - bu * 8).toFixed(1)} 69 49)`);
+      const talk = st === 'telling' && !still ? .35 + .65 * Math.abs(Math.sin(t * 9) * Math.sin(t * 3.1 + 1)) : 1;
+      r.mSmile.setAttribute('opacity', p.mSmile.toFixed(2));
+      r.mOpen.setAttribute('opacity', p.mOpen.toFixed(2));
+      r.mOpen.setAttribute('transform', `translate(60 66) scale(1 ${talk.toFixed(2)}) translate(-60 -66)`);
+      r.mFlat.setAttribute('opacity', p.mFlat.toFixed(2));
+      r.mO.setAttribute('opacity', p.mO.toFixed(2));
+
+      // The violet dot: floats over the head, circles it while thinking, becomes the pill's eye when lying.
+      const dpos = mix(G.dot, L);
+      let dx = 0, dyy = fl * -2.4 * (1 - L);
+      const orbiting = st === 'thinking' && !still;
+      if (orbiting) this.orbit += dt * 3.4;
+      const ob = clamp(p.browUp * (st === 'thinking' ? 1 : 0));
+      if (st === 'thinking') { dx = Math.cos(this.orbit) * 30 * ob; dyy += (Math.sin(this.orbit) * 9 + 6) * ob; }
+      else this.orbit = -Math.PI / 2;
+      const behind = st === 'thinking' && Math.sin(this.orbit) < -.2;
+      r.dotg.setAttribute('transform', `translate(${(dx).toFixed(2)} ${(dyy).toFixed(2)})`);
+      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55);
+      const lv = L > .5 || standListen ? voiceLevel : 0;
+      rr(r.dot, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1 + lv * .12) });
+      rr(r.glow, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1) });
+      r.glow.setAttribute('opacity', ((1 - p.dim) * (.8 + lv * .6)).toFixed(2));
+      r.pupil.setAttribute('opacity', 0);
+      r.dot.style.filter = p.dim > .05 ? `saturate(${(1 - p.dim * .85).toFixed(2)})` : '';
+
+      // Voice waves inside the pill.
+      const inPill = clamp((L - .45) * 2.4);
+      r.waves.setAttribute('opacity', (this.dict === 'waves' ? inPill : 0).toFixed(2));
+      r.bars.setAttribute('opacity', (this.dict === 'bars' ? inPill : 0).toFixed(2));
+      r.ribbon.setAttribute('opacity', (this.dict === 'ribbon' ? inPill * .8 : 0).toFixed(2));
+      r.ribbonCore.setAttribute('opacity', (this.dict === 'ribbon' ? inPill : 0).toFixed(2));
+      if (L > .4 && this.dict === 'bars') {
+        r.b.forEach((b, i) => {
+          const u = i / 10, env = .45 + .55 * Math.sin(Math.PI * (.08 + u * .84));
+          const jig = still ? .5 : .35 + .65 * Math.abs(Math.sin(t * (6.3 + i * .7) + i * 1.9));
+          const h = 5 + (still ? 12 : voiceLevel * 22) * env * jig;
+          rr(b, { x: 45 + u * 54 - 1.8, y: 60 - h / 2, height: h });
+        });
+      }
+      if (L > .4 && this.dict === 'ribbon') {
+        const n = 40, A = still ? 7 : 3 + voiceLevel * 10; let top = '', bot = '', core = '';
+        for (let k = 0; k <= n; k++) {
+          const u = k / n, x = lerp(44, 102, u), env = Math.pow(Math.sin(Math.PI * u), 1.3);
+          const h = A * env * (.8 + .2 * Math.sin(u * 9 + (still ? 0 : t * 3)));
+          const c = 60 + (still ? 0 : 1.5 * env * Math.sin(u * 6 - t * 2.4));
+          top += (k ? 'L' : 'M') + x.toFixed(1) + ' ' + (c - h).toFixed(1);
+          bot = 'L' + x.toFixed(1) + ' ' + (c + h).toFixed(1) + bot;
+          core += (k ? 'L' : 'M') + x.toFixed(1) + ' ' + c.toFixed(1);
+        }
+        r.ribbon.setAttribute('d', top + bot + 'Z'); r.ribbonCore.setAttribute('d', core);
+      }
+      // D: rings from the dot while Hyper listens standing.
+      r.rings.setAttribute('opacity', standListen ? '1' : '0');
+      if (standListen) r.ring.forEach((c, i) => {
+        const ph = still ? .5 : (t * .9 + i * .5) % 1;
+        rr(c, { cx: dpos.cx, cy: dpos.cy + dyy, r: dpos.r * (1.3 + ph * (1.6 + voiceLevel * 1.6)), opacity: (1 - ph) * (.35 + voiceLevel * .65) });
+      });
+      if (L > .4 && this.dict === 'waves') {
+        const x0 = 42, x1 = 102, n = 44;
+        const A = still ? 7 : 2 + voiceLevel * 13;
+        const spec = [[1.6, 1.3, .55], [2.3, -1.9, .75], [1.9, 2.6, 1]];
+        r.w.forEach((path, i) => {
+          const [f, sp, amp] = spec[i]; let dd = '';
+          for (let k = 0; k <= n; k++) {
+            const u = k / n, x = lerp(x0, x1, u), env = Math.pow(Math.sin(Math.PI * u), 1.6);
+            const y = 60 + A * amp * env * Math.sin(Math.PI * 2 * f * u + (still ? i : t * sp * 4 + i));
+            dd += (k ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+          }
+          path.setAttribute('d', dd);
+        });
+      }
+      r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
+      r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
+    }
+  }
+
+  // A made-up voice: syllables in bursts, with short pauses (the real level comes from the microphone).
+  function voice(t) {
+    const phrase = (Math.sin(t * .9) + 1) / 2 > .18 ? 1 : .15;
+    const syl = Math.pow(Math.abs(Math.sin(t * 5.3) * Math.sin(t * 2.1 + 1.3)), .7);
+    return clamp((.2 + .8 * syl) * phrase * (.75 + .25 * Math.sin(t * 13.1)));
+  }
+
+  // ---------- Pages ----------
+  const heroDesk = document.getElementById('hero');
+  const hero = new Hyper(heroDesk, 240);
+  const placeHero = () => hero.place(Math.max(30, heroDesk.clientWidth * .5 - 240 - 30), (heroDesk.clientHeight - 240) / 2 + 20);
+  placeHero();
+
+  const sizeHosts = [['s96d', 96], ['s120d', 120], ['s96l', 96], ['s120l', 120]].map(([id, sz]) => {
+    const host = document.getElementById(id), h = new Hyper(host, sz);
+    h.placeFn = () => h.place(host.clientWidth * .3 - sz / 2, host.clientHeight - sz - 18);
+    h.placeFn(); return h;
+  });
+
+  const STATES = [['idle', 'Waiting'], ['hover', 'Hover'], ['listening', 'Dictating'], ['thinking', 'Thinking'], ['new', 'Something new'], ['telling', 'Telling you'], ['done', 'Done'], ['error', 'Error']];
+  const matrix = document.getElementById('matrix');
+  const cells = [];
+  ['dark', 'light'].forEach((desk) => STATES.forEach(([s, name]) => {
+    const c = document.createElement('div'); c.className = 'desk ' + desk; matrix.appendChild(c);
+    c.innerHTML = `<span class="tag">${name}</span>`;
+    const h = new Hyper(c, 96, s); h.fixed = s; h.noBubble = true; h.div.classList.toggle('show-chip', s === 'new');
+    h.placeFn = () => h.place((c.clientWidth - 96) / 2, (c.clientHeight - 96) / 2 + 6);
+    h.placeFn(); cells.push(h);
+  }));
+
+  // Round four.
+  const gHosts = ['g1', 'g2'].map((id, i) => {
+    const host = document.getElementById(id), h = new Hyper(host, 120);
+    h.autoGest = 1; h.resting = i === 1;
+    h.placeFn = () => h.place((host.clientWidth - 120) / 2, host.clientHeight - 120 - 18);
+    h.placeFn(); return h;
+  });
+  const dHosts = [['d1', 'waves'], ['d2', 'bars'], ['d3', 'ribbon'], ['d4', 'stand']].map(([id, style]) => {
+    const host = document.getElementById(id), h = new Hyper(host, 120, 'listening');
+    h.dict = style; h.noBubble = true;
+    h.placeFn = () => h.place((host.clientWidth - 120) / 2, (host.clientHeight - 120) / 2 + 8);
+    h.placeFn(); return h;
+  });
+
+  // The play-through.
+  const sceneDesk = document.getElementById('scene'), doc = document.getElementById('doc');
+  let sceneSize = 120;
+  let sceneHyper = new Hyper(sceneDesk, sceneSize);
+  const placeScene = () => sceneHyper.place((sceneDesk.clientWidth - sceneSize) / 2, sceneDesk.clientHeight - sceneSize - 14);
+  placeScene();
+  const LINE = 'Thanks for the notes. I’ll send the draft by Friday, and we can review it together on Monday.';
+  const SCRIPT = [
+    ['idle', 3.2, 'Waiting, alive'],
+    ['hover', 1.8, 'You point at Hyper: it waves'],
+    ['listening', 4.2, 'You hold the key and dictate'],
+    ['thinking', 1.1, 'Cleaning up your words'],
+    ['done', 2.2, 'Pasted into your note'],
+    ['idle', 2.6, 'Waiting'],
+    ['new', 3.6, 'Your meeting starts in 5 minutes'],
+    ['telling', 3.8, 'Hyper tells you what is left today'],
+    ['idle', 2.2, 'Waiting'],
+    ['listening', 2.4, 'You dictate again'],
+    ['error', 3.6, 'The speech service fails; your words are kept'],
+    ['idle', 2.0, 'Waiting'],
+  ];
+  const stepsEl = document.getElementById('steps');
+  stepsEl.innerHTML = SCRIPT.map((s) => `<li>${s[2]}</li>`).join('');
+  let sceneT = 0, playing = true, stepIdx = -1;
+  function sceneStep(dt) {
+    if (!playing) return;
+    sceneT += dt;
+    const total = SCRIPT.reduce((a, s) => a + s[1], 0);
+    if (sceneT >= total) { sceneT = 0; doc.innerHTML = ''; }
+    let acc = 0, i = 0;
+    for (; i < SCRIPT.length; i++) { if (sceneT < acc + SCRIPT[i][1]) break; acc += SCRIPT[i][1]; }
+    if (i !== stepIdx) {
+      stepIdx = i;
+      sceneHyper.set(SCRIPT[i][0]);
+      [...stepsEl.children].forEach((li, k) => li.classList.toggle('on', k === i));
+      if (i === 0) doc.innerHTML = '<span class="caret"></span>';
+      if (i === 4) doc.innerHTML = LINE + '<span class="caret"></span>';
+    }
+  }
+
+  // ---------- Controls ----------
+  function seg(id, fn) {
+    const box = document.getElementById(id);
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (!(id === 'splay' && b.dataset.v === 'restart')) box.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      fn(b.dataset.v);
+    });
+  }
+  seg('state', (v) => [hero, ...sizeHosts].forEach((h) => h.set(v)));
+  seg('alive', (v) => (opts.alive = v === 'on'));
+  seg('gest', (v) => gHosts.forEach((h) => h.gesture(v)));
+  seg('motion', (v) => { opts.reduce = v === 'reduce'; document.body.classList.toggle('reduce', opts.reduce); });
+  seg('sdesk', (v) => { sceneDesk.className = 'desk ' + v; });
+  seg('ssize', (v) => {
+    sceneSize = Number(v); sceneHyper.div.remove();
+    sceneDesk.querySelectorAll('.bubble').forEach((n) => n.remove());
+    all.splice(all.indexOf(sceneHyper), 1);
+    sceneHyper = new Hyper(sceneDesk, sceneSize); placeScene(); stepIdx = -1;
+  });
+  seg('splay', (v) => {
+    if (v === 'play') playing = true;
+    if (v === 'pause') playing = false;
+    if (v === 'restart') { sceneT = 0; stepIdx = -1; doc.innerHTML = ''; playing = true;
+      document.querySelectorAll('#splay button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === 'play'))); }
+  });
+  window.addEventListener('resize', () => { placeHero(); sizeHosts.forEach((h) => h.placeFn()); cells.forEach((h) => h.placeFn()); [...gHosts, ...dHosts].forEach((h) => h.placeFn()); placeScene();
+    [hero, ...sizeHosts, sceneHyper].forEach((h) => h.bubble()); });
+  cells.forEach((h) => { h.state = null; h.set(h.fixed); });
+
+  // ---------- Frame loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const real = Math.min(1, (now - last) / 1000), dt = Math.min(.05, real); last = now;
+    const t = now / 1000;
+    voiceLevel = opts.reduce ? .5 : voice(t);
+    sceneStep(real);
+    all.forEach((h) => h.tick(dt, t));
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

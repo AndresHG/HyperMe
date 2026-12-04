@@ -68,6 +68,10 @@ pub struct NewCommand {
     pub trace_key: Option<i64>,
     /// The row this command retried, for Retry from the page.
     pub retry_of: Option<i64>,
+    /// The tracker account a confirmed ticket went to (`linear:work`), so the next ticket with
+    /// no tracker named goes there too (spec 382 R-16b). With history off it is not kept, and
+    /// there is no last tracker.
+    pub account: Option<String>,
 }
 
 /// One row of the Commands page.
@@ -114,13 +118,19 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
             undo_started_ms INTEGER,
             search TEXT NOT NULL DEFAULT '',
             trace_key INTEGER,
-            retry_of INTEGER
+            retry_of INTEGER,
+            account TEXT
         );
         CREATE INDEX IF NOT EXISTS command_log_started ON command_log (started_ms, id);",
     )
     .map_err(|e| error(format!("creating the command log: {e}")))?;
     // Additive: a log from before these columns gets them (review of PR 365).
-    for (column, kind) in [("trace_key", "INTEGER"), ("retry_of", "INTEGER")] {
+    // `account`: spec 382 slice 5, the tracker account of a confirmed ticket (R-16b).
+    for (column, kind) in [
+        ("trace_key", "INTEGER"),
+        ("retry_of", "INTEGER"),
+        ("account", "TEXT"),
+    ] {
         let has: bool = db
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('command_log') WHERE name = ?1",
@@ -247,8 +257,9 @@ impl SqliteHistory {
         self.expire_undo(now)?;
         Self::sql(self.db.execute(
             "INSERT INTO command_log (started_ms, history_id, said, tool, label, field, class,
-                 outcome, link, undo, undo_until_ms, fields, steps, search, trace_key, retry_of)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 outcome, link, undo, undo_until_ms, fields, steps, search, trace_key, retry_of,
+                 account)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 now,
                 command.history_id,
@@ -266,6 +277,7 @@ impl SqliteHistory {
                 search,
                 command.trace_key,
                 command.retry_of,
+                command.account.filter(|_| keep_words),
             ],
         ))?;
         let id = self.db.last_insert_rowid();
@@ -316,6 +328,26 @@ impl SqliteHistory {
         let rows = Self::sql(statement.query_map(rusqlite::params_from_iter(values), row))?;
         let rows: Vec<(CommandRow, bool)> = Self::sql(rows.collect())?;
         Ok(rows.into_iter().map(|r| self.with_held(r)).collect())
+    }
+
+    /// The tracker account of the newest ticket that ended confirmed (spec 382 R-16b): "last
+    /// used". `None` with history off, or when no such row is left (none made yet, aged out or
+    /// deleted). Esc, a refused write and a timeout end otherwise, so they never change it.
+    pub fn last_ticket_account(&self, tool: &str) -> Result<Option<String>, Error> {
+        if !self.settings.enabled {
+            return Ok(None);
+        }
+        Self::sql(
+            self.db
+                .query_row(
+                    "SELECT account FROM command_log
+                     WHERE tool = ?1 AND outcome = 'confirmed' AND account IS NOT NULL
+                     ORDER BY started_ms DESC, id DESC LIMIT 1",
+                    [tool],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional(),
+        )
     }
 
     /// A row's Undo, counting a record held in memory with history off.

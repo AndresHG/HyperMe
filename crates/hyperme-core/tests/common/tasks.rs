@@ -146,7 +146,18 @@ impl TaskStore for MemoryTaskStore {
                     task.title = new.title;
                     task.notes = new.notes;
                     task.due = new.due;
+                    // The untrusted mark is set, never cleared (#389), as in the SQLite store.
+                    let was = matches!(
+                        task.source,
+                        Source::Mirror {
+                            untrusted: true,
+                            ..
+                        }
+                    );
                     task.source = new.source;
+                    if let Source::Mirror { untrusted, .. } = &mut task.source {
+                        *untrusted |= was;
+                    }
                     Ok::<_, TaskError>(())
                 })?;
                 id

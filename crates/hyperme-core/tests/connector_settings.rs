@@ -169,8 +169,22 @@ fn tool_switches_override_defaults_and_save() {
         "globs are not tools"
     );
 
-    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Off).unwrap();
-    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Ask).unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "list_events",
+        ToolAccess::Off,
+        false,
+    )
+    .unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "list_events",
+        ToolAccess::Ask,
+        false,
+    )
+    .unwrap();
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     let reloaded = Config::parse(&text, Path::new("config.toml")).unwrap();
     assert_eq!(reloaded.connectors, connectors);
@@ -184,7 +198,7 @@ fn tool_switches_override_defaults_and_save() {
     );
     assert!(google.job_allowlist(&["list_events".to_owned()]).is_err());
 
-    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off).is_err());
+    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off, false).is_err());
 }
 
 /// R-3: an account turns off without disconnecting, and back on.
@@ -201,6 +215,8 @@ fn an_account_turns_off_and_on() {
             features: Vec::new(),
             default_repo: None,
             repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
         }
     );
     cs::set_enabled(&mut connectors, "google:personal", true).unwrap();
@@ -264,7 +280,14 @@ fn writing_connectors_keeps_the_rest_of_the_file() {
     let mut connectors = config(ACCOUNTS).connectors;
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     assert!(text.starts_with(DEFAULT_CONFIG.trim_end()));
-    cs::set_tool(&mut connectors, "google", "get_thread", ToolAccess::Off).unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "get_thread",
+        ToolAccess::Off,
+        false,
+    )
+    .unwrap();
     let again = cs::write_connectors(&text, &connectors).unwrap();
     assert_eq!(again.matches("[[connectors.accounts]]").count(), 3);
     assert!(again.starts_with(DEFAULT_CONFIG.trim_end()));

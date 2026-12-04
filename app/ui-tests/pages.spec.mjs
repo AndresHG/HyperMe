@@ -128,7 +128,8 @@ test('settings-preview-switch', async ({ page }) => {
   await page.evaluate(() => window.openSettings('general'));
   await page.locator('#general .row[data-words="advanced"] input').check();
   await page.evaluate(() => window.openSettings('advanced'));
-  const row = page.locator('#advanced .row[data-words^="preview"]');
+  // One row: since PR 386 a 0.3 preview row sits beside it.
+  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.2"]');
   await expect(row).toContainText('0.2 preview');
   await expect(row).toContainText('Takes effect after a restart.');
   const box = row.locator('input[type="checkbox"]');
@@ -140,6 +141,24 @@ test('settings-preview-switch', async ({ page }) => {
     { section: 'preview', key: 'v0_2', value: false },
     { section: 'preview', key: 'v0_2', value: true },
   ]);
+});
+
+// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): with the 0.2 preview on (the fixture), it
+// is enabled, off by default, and switching it saves `[preview] v0_3`.
+test('settings-preview-0-3-switch', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await page.locator('#general .row[data-words="advanced"] input').check();
+  await page.evaluate(() => window.openSettings('advanced'));
+  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.3"]');
+  await expect(row).toContainText('0.3 preview');
+  await expect(row).toContainText('Needs the 0.2 preview.');
+  const box = row.locator('input[type="checkbox"]');
+  await expect(box).toBeEnabled();
+  await expect(box).not.toBeChecked();
+  await box.check();
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
 // Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
@@ -994,6 +1013,411 @@ test('pill-edited-card-keys', async ({ page }) => {
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
 });
 
+// --- The quick sheet (spec 391, slice 3) --------------------------------------------------------
+// Rust opens it with the pill's `sheet` view (slice 3's second PR wires the bubble); here a check
+// sends that view itself. Sheet keys come from Rust's card-keys tap as `sheet-key` events.
+
+const sheetNow = Date.UTC(2026, 10, 27, 9, 30);
+const sheetTurn = (id, question, answer) => ({ id, asked_ms: sheetNow, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false });
+const sheetItem = (id, minutes, text, app, state = 'done') => ({
+  id, started_ms: sheetNow - minutes * 60000, app, language: 'en', text, state, message: state === 'failed' ? 'No connection' : null,
+  has_audio: true, sample: false, audio_ms: 12000, heard: null, instruction: null, actions: [],
+});
+// The Chat and Dictations tabs read through Home's own commands (sheet.rs, D-7).
+const sheetFixtures = () => ({
+  chat_threads: [{ id: 2, started_ms: sheetNow - 60000, updated_ms: sheetNow - 60000, question: 'When is the dentist?', turns: 2 }],
+  chat_turns: [
+    sheetTurn(21, 'When is the dentist?', 'Tomorrow at 10. <img src=x onerror="window.__xss=1"> https://example.com/visit'),
+    sheetTurn(22, 'And the address?', 'Main Street 4, second floor.'),
+  ],
+  home_page: [
+    sheetItem(14, 3, 'Send the weekly update to the team before lunch.', 'Mail'),
+    sheetItem(13, 20, '', 'Slack', 'failed'),
+    sheetItem(12, 95, 'Remind me to review the design tokens pull request, and to book the room for the offsite next month.', 'Notes'),
+  ],
+});
+
+// `then` runs in the page after the fixtures are set, for overrides that are functions.
+async function openSheet(page, size = { width: 420, height: 520 }, overrides = {}, then = null) {
+  await page.addInitScript(({ fixtures, overrides }) => {
+    window.__mockOverrides = { ...fixtures, ...overrides };
+  }, { fixtures: sheetFixtures(), overrides });
+  if (then) await page.addInitScript(then);
+  await open(page, 'pill.html', size);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+}
+
+const sheetKey = (page, key) => page.evaluate((k) => window.__mockEmit('sheet-key', k), key);
+const invokes = (page, cmd) => page.evaluate((c) => window.__mockInvokes.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+
+// AC-15 (sheet images), R-15, R-16, R-18 to R-21: the sheet opens on the tab sheet_open names,
+// with the date, Open in HyperMe, four tabs with Today's and Waiting's counts, and each tab's
+// rows; dark in both appearances; tabs switch by click and by ⌘1 to ⌘4.
+test('sheet', async ({ page }) => {
+  const outside = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+  });
+  await openSheet(page);
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('header')).toContainText('Friday 27 November');
+  await expect(sheet.locator('header button.pop')).toHaveText('Open in HyperMe');
+  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today3', 'Waiting2', 'Chat', 'Dictations']);
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  // Today: the next event, the open tasks in Home's rows, and the done count folded.
+  await expect(sheet.locator('[data-piece="meeting-line"]')).toHaveCount(1);
+  await expect(sheet.locator('[data-piece="meeting-line"]')).toContainText('Design review');
+  await expect(sheet.locator('[data-piece="task-row"] .title')).toHaveText([
+    'Review the design tokens pull request', 'Send the weekly update', 'Book the team offsite room',
+  ]);
+  await expect(sheet.locator('.done-line')).toHaveText('2 done');
+  // Dark in both appearances (R-15): the sheet's root takes the dark scope.
+  expect(await sheet.evaluate((el) => getComputedStyle(el).getPropertyValue('--color-label').trim())).toMatch(/^(#ffffffd8|rgba\(255, 255, 255, 0\.847\))$/);
+  await expect(page).toHaveScreenshot('sheet-today.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // Waiting (R-19): each item with its source, one line and Review; ⌘2 shows it.
+  await sheetKey(page, 'tab-2');
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Waiting2');
+  await expect(sheet.locator('[data-piece="waiting-row"]')).toHaveCount(2);
+  await expect(sheet.locator('[data-piece="waiting-row"]').first()).toContainText('Allow HyperMe to create a draft?');
+  await expect(sheet.locator('[data-piece="waiting-row"] button')).toHaveText(['Review', 'Review']);
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('home_waiting');
+  await expect(page).toHaveScreenshot('sheet-waiting.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // Chat (R-20): the newest thread's turns as plain text, never HTML, and the way to older chats.
+  await sheet.locator('[role="tab"]', { hasText: 'Chat' }).click();
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  const answer = sheet.locator('[data-piece="chat-turn"] .answer').first();
+  await expect(answer).toContainText('<img src=x onerror=');
+  await expect(answer.locator('img')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  await expect(sheet.locator('button.older')).toHaveText('Older chats in HyperMe');
+  expect(await invokes(page, 'chat_threads')).toEqual([{ before: null, limit: 1 }]);
+  await expect(page).toHaveScreenshot('sheet-chat.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A link opens through Chat's own command (web links only).
+  await answer.locator('a').click();
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+
+  // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
+  await sheetKey(page, 'tab-4');
+  await expect(sheet.locator('.dictation')).toHaveCount(3);
+  expect(await invokes(page, 'home_page')).toEqual([{ before: null, limit: 10 }]);
+  const lines = await sheet.locator('.dictation .text').evaluateAll((els) => els.map((e) => e.scrollHeight <= parseFloat(getComputedStyle(e).lineHeight) * 1.5));
+  expect(lines).toEqual([true, true, true]);
+  await expect(sheet.locator('.dictation button.retry')).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-dictations.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await sheet.locator('.dictation button.retry').click();
+  expect(await invokes(page, 'home_retry')).toEqual([{ id: 13 }]);
+  await sheet.locator('.dictation').first().click();
+  expect(await invokes(page, 'home_copy')).toEqual([{ id: 14 }]);
+  await expect(sheet.locator('.note')).toHaveText('Copied');
+
+  // Back to Today reads it again (R-28).
+  await sheetKey(page, 'tab-1');
+  await expect(sheet.locator('[role="tab"][aria-selected="true"]')).toHaveText('Today3');
+  expect(await invokes(page, 'sheet_today')).toHaveLength(1);
+  expect(outside).toEqual([]);
+});
+
+// AC-15, R-22: each tab with nothing to show says its one line.
+test('sheet-empty', async ({ page }) => {
+  const emptyToday = { lines: [], done_today: 0, waiting: [], tomorrow: '2026-11-28', today: '2026-11-27', meetings: [], has_new: false };
+  await openSheet(page, undefined, {
+    sheet_open: {
+      tab: 'today', today: { page: emptyToday, count: 0 }, waiting: [],
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    },
+    sheet_today: { page: emptyToday, count: 0 },
+    home_waiting: [],
+    chat_threads: [],
+    home_page: [],
+  });
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('[role="tab"]')).toHaveText(['Today', 'Waiting', 'Chat', 'Dictations']);
+  const empties = ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'];
+  for (const [i, line] of empties.entries()) {
+    await sheetKey(page, `tab-${i + 1}`);
+    await expect(sheet.locator('.empty')).toHaveText(line);
+    await expect(page).toHaveScreenshot(`sheet-empty-${i + 1}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+  // No thread: Chat asks for no turns.
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_turns');
+});
+
+// AC-15, R-39: each tab at the smallest size (360 by 400) and at a large one (900 by 800), with
+// nothing clipped or overlapping.
+for (const [name, size] of [['small', { width: 360, height: 400 }], ['large', { width: 900, height: 800 }]]) {
+  test(`sheet-${name}`, async ({ page }) => {
+    await openSheet(page, size);
+    for (let tab = 1; tab <= 4; tab++) {
+      await sheetKey(page, `tab-${tab}`);
+      await expect(page.locator('#sheet [role="tab"]').nth(tab - 1)).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#sheet .content > *').first()).toBeVisible();
+      expect(await layoutProblems(page)).toEqual([]);
+      const box = await page.locator('#sheet').boundingBox();
+      expect([box.width, box.height]).toEqual([size.width, size.height]);
+    }
+    await sheetKey(page, 'tab-1');
+    await expect(page).toHaveScreenshot(`sheet-${name}.png`);
+  });
+}
+
+// AC-8, AC-10 (page half), R-25, R-27: ↑ and ↓ move between rows, ↵ does the row's main action
+// (a task: done through Home's own command, ⌘Z undoes it), ⌘↵ its second, ⌘1 to ⌘4 switch tabs,
+// ⌘↑ pops out to the same place in Home, Esc closes; the buttons show their keys only while the
+// sheet holds them, and say to click once the user typed.
+test('sheet-keys', async ({ page }) => {
+  // Done on a mirrored issue returns "Close … in GitHub too?"; the first ⌘Z fails once.
+  await openSheet(page, undefined, {}, () => {
+    let failOnce = true;
+    window.__mockOverrides.tasks_act = ({ id, action }) => {
+      if (action === 'undone' && failOnce) {
+        failOnce = false;
+        throw new Error('The task list could not be written');
+      }
+      return action === 'done' ? { task: id, question: 'Close #12 in GitHub too?' } : null;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const rows = sheet.locator('[data-piece="task-row"]');
+  // Review of PR 425: the sheet's rows offer only Done; no Tomorrow, Rename or Drop, and a
+  // double-click never opens a field that would take the keyboard (R-24).
+  await expect(rows.first().locator('.acts')).toHaveCount(0);
+  await rows.first().locator('.title').dblclick();
+  await expect(sheet.locator('input')).toHaveCount(0);
+  await sheetKey(page, 'down');
+  await expect(rows.nth(0)).toHaveClass(/sel/);
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'down');
+  await expect(rows.nth(2)).toHaveClass(/sel/);
+  await sheetKey(page, 'up');
+  await expect(rows.nth(1)).toHaveClass(/sel/);
+  await expect(rows.nth(2)).not.toHaveClass(/sel/);
+  // ↵ marks the selected task done, once even when pressed twice fast (review of PR 425), and
+  // ⌘Z puts it back, both through tasks_act. A ⌘Z that fails can be pressed again.
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'enter');
+    window.__mockEmit('sheet-key', 'enter');
+  });
+  await expect(sheet.locator('.note')).toHaveText('Done · ⌘Z to undo');
+  await sheetKey(page, 'undo');
+  await expect(sheet.locator('.note')).toContainText('could not be written');
+  await sheetKey(page, 'undo');
+  expect(await invokes(page, 'tasks_act')).toEqual([
+    { id: 2, action: 'done', value: null },
+    { id: 2, action: 'undone', value: null },
+    { id: 2, action: 'undone', value: null },
+  ]);
+  await expect(sheet.locator('.note')).toHaveText('');
+  // The GitHub offer is not answered from the sheet: never a silent No (review of PR 425).
+  expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
+  // Nothing more to undo.
+  await sheetKey(page, 'undo');
+  expect(await invokes(page, 'tasks_act')).toHaveLength(3);
+  // A click on a row's check does the same as Home's.
+  await rows.nth(0).locator('.check').click();
+  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 1, action: 'done', value: null });
+
+  // Waiting: ↵ is Review, which opens the item's place through Rust (R-19).
+  await sheetKey(page, 'tab-2');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  expect(await invokes(page, 'sheet_review')).toEqual([{ place: { kind: 'account', account: 'google:personal' } }]);
+
+  // Dictations: ↵ copies, ⌘↵ pastes again into the app in front (R-21).
+  await sheetKey(page, 'tab-4');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await sheetKey(page, 'cmd-enter');
+  expect(await invokes(page, 'home_copy')).toEqual([{ id: 14 }]);
+  expect(await invokes(page, 'home_paste')).toEqual([{ id: 14 }]);
+
+  // The keys show only while the sheet holds them (R-25).
+  const pop = sheet.locator('header button.pop');
+  await expect(pop).toHaveText('Open in HyperMe');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(pop).toHaveText('Open in HyperMe⌘↑');
+  await expect(sheet.locator('.hint')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(pop).toHaveText('Open in HyperMe');
+  await expect(sheet.locator('.hint')).toHaveText('Click to choose');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(sheet.locator('.hint')).toHaveText('Keys need Accessibility · click');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // ⌘↑ on Chat opens Home on the thread shown, and the sheet closes on that tab.
+  await sheetKey(page, 'tab-3');
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  await sheetKey(page, 'pop-out');
+  expect(await invokes(page, 'sheet_pop_out')).toEqual([{ tab: 'chat', thread: 2 }]);
+  await expect(sheet).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'chat' }]);
+});
+
+// R-26, R-27: Esc closes the sheet on the tab shown; the header's button pops out from Today to
+// Home's Home page; Older chats opens Home → Chat.
+test('sheet-close', async ({ page }) => {
+  await openSheet(page);
+  await sheetKey(page, 'tab-2');
+  await sheetKey(page, 'escape');
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }]);
+  // Opened again, Esc is no longer for the old sheet: one close per sheet.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await page.locator('#sheet header button.pop').click();
+  expect(await invokes(page, 'sheet_pop_out')).toEqual([{ tab: 'today', thread: null }]);
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await sheetKey(page, 'tab-3');
+  await page.locator('#sheet button.older').click();
+  expect((await invokes(page, 'sheet_pop_out')).at(-1)).toEqual({ tab: 'chat', thread: null });
+  expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }, { tab: 'today' }, { tab: 'chat' }]);
+  // A dictation's pill replaces the sheet, which closes on its tab too.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet')).toBeVisible();
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet')).toHaveCount(0);
+  expect(await invokes(page, 'sheet_closed')).toHaveLength(4);
+});
+
+// Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
+// tab; the others work. With the 0.2 preview off Rust refuses every sheet read: nothing is drawn.
+test('sheet-failures', async ({ page }) => {
+  await openSheet(page, undefined, {
+    sheet_open: {
+      tab: 'today', today: null, waiting: [],
+      empty: ['Nothing for today yet. Ask "Hyper, add a task …"', 'Nothing waiting', 'No chats yet', 'No dictations yet'],
+    },
+  }, () => {
+    window.__mockOverrides.home_page = () => { throw new Error('The history could not be read'); };
+  });
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('.unread')).toContainText('Could not load');
+  await sheet.locator('.unread button').click();
+  await expect(sheet.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await sheetKey(page, 'tab-4');
+  await expect(sheet.locator('.unread')).toContainText('Could not load');
+  await sheetKey(page, 'tab-3');
+  await expect(sheet.locator('[data-piece="chat-turn"]')).toHaveCount(2);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Review of PR 425: an answer still coming (a turn `asking`) says "Thinking…", as in Home.
+test('sheet-chat-thinking', async ({ page }) => {
+  await openSheet(page, undefined, {
+    chat_turns: [{ id: 31, asked_ms: sheetNow, question: 'Where is the offsite?', answer: null, state: 'asking', message: null, model: 'fake', has_audio: false }],
+  });
+  await sheetKey(page, 'tab-3');
+  await expect(page.locator('#sheet [data-piece="chat-turn"] .answer')).toHaveText('Thinking…');
+  await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveAttribute('aria-busy', 'true');
+});
+
+test('sheet-preview-off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet is part of the 0.2 preview'); } };
+  });
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('sheet_open');
+  await expect(page.locator('#sheet [role="tab"]')).toHaveCount(0);
+  await expect(page.locator('#sheet')).toHaveCount(0);
+});
+
+// AC-19 (R-44): the sheet draws Home's own pieces, never a copy. The sheet's source imports each
+// piece from lib/pieces and no other file draws one; at Home's width each piece in the sheet
+// matches its picture in Home (dark, as the sheet always is).
+test('sheet-pieces-are-home-pieces', async ({ page }) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const web = path.resolve(import.meta.dirname, '../web/src');
+  const sheetSrc = fs.readdirSync(path.join(web, 'pill/sheet')).map((f) => fs.readFileSync(path.join(web, 'pill/sheet', f), 'utf8')).join('\n');
+  for (const piece of ['TaskRow', 'MeetingLine', 'ChatTurn', 'DictationText', 'WaitingRow']) {
+    expect(sheetSrc).toContain(`lib/pieces/${piece}.svelte`);
+  }
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
+  const drawers = walk(web).filter((f) => f.endsWith('.svelte') && fs.readFileSync(f, 'utf8').includes('data-piece='));
+  expect(drawers.map((f) => path.relative(web, f)).sort()).toEqual([
+    'lib/pieces/ChatTurn.svelte', 'lib/pieces/DictationText.svelte', 'lib/pieces/MeetingLine.svelte',
+    'lib/pieces/TaskRow.svelte', 'lib/pieces/WaitingRow.svelte',
+  ]);
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript((fixtures) => {
+    window.__mockOverrides = {
+      ...fixtures,
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+    };
+  }, sheetFixtures());
+  // Home: one picture of each piece, and its width.
+  await open(page, 'home.html#home', { width: 1000, height: 700 });
+  const homeRow = page.locator('#today-root [data-piece="task-row"]').nth(2);
+  const homeMeet = page.locator('#today-root [data-piece="meeting-line"]').nth(1);
+  const width = async (l) => (await l.boundingBox()).width;
+  const rowW = await width(homeRow);
+  const meetW = await width(homeMeet);
+  const homeRowShot = await homeRow.screenshot();
+  const homeMeetShot = await homeMeet.screenshot();
+  await page.goto('home.html#chat');
+  await page.waitForLoadState('networkidle');
+  const homeQuestion = await page.locator('#chat [data-piece="chat-turn"] .question').first().screenshot();
+  const homeAnswer = await page.locator('#chat [data-piece="chat-turn"] .answer').nth(1).screenshot();
+  const answerW = await width(page.locator('#chat [data-piece="chat-turn"]').nth(1));
+  // A History row's text and app (review of PR 425), on a plain background: History's rows are
+  // cards and the sheet's are not, so only the piece's own drawing is compared.
+  const plain = '.row, .dictation { background: transparent !important; }';
+  await page.goto('home.html#history');
+  await page.waitForLoadState('networkidle');
+  await page.addStyleTag({ content: plain });
+  await page.mouse.move(0, 0);
+  const homeBody = page.locator('#history .row[data-id="14"] .body');
+  const bodyW = await width(homeBody);
+  const homeBodyShot = await homeBody.screenshot();
+
+  // The sheet, sized so each piece is as wide as in Home.
+  const sheetAt = async (pieceWidth, locate) => {
+    await page.goto('pill.html');
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+    await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+    const piece = await locate();
+    const extra = (await page.viewportSize()).width - (await width(piece));
+    await page.setViewportSize({ width: Math.round(pieceWidth + extra), height: 700 });
+    expect(await width(piece)).toBeCloseTo(pieceWidth, 0);
+    return piece;
+  };
+  const row = await sheetAt(rowW, async () => page.locator('#sheet [data-piece="task-row"]').nth(2));
+  expect(Buffer.compare(await row.screenshot(), homeRowShot)).toBe(0);
+  const meet = await sheetAt(meetW, async () => page.locator('#sheet [data-piece="meeting-line"]'));
+  expect(Buffer.compare(await meet.screenshot(), homeMeetShot)).toBe(0);
+  const turn = await sheetAt(answerW, async () => {
+    await sheetKey(page, 'tab-3');
+    await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveCount(2);
+    return page.locator('#sheet [data-piece="chat-turn"]').nth(1);
+  });
+  expect(Buffer.compare(await page.locator('#sheet [data-piece="chat-turn"] .question').first().screenshot(), homeQuestion)).toBe(0);
+  expect(Buffer.compare(await turn.locator('.answer').screenshot(), homeAnswer)).toBe(0);
+  const body = await sheetAt(bodyW, async () => {
+    await sheetKey(page, 'tab-4');
+    await expect(page.locator('#sheet .dictation')).toHaveCount(3);
+    await page.addStyleTag({ content: plain });
+    await page.mouse.move(0, 0);
+    return page.locator('#sheet .dictation').first().locator('.body');
+  });
+  expect(Buffer.compare(await body.screenshot(), homeBodyShot)).toBe(0);
+});
+
 // #327: keys a newer HyperMe wrote show in the Setup check, one line each, as kept and ignored;
 // with none, the row is absent.
 test('setup-config-warnings', async ({ page }) => {
@@ -1528,4 +1952,615 @@ test('dictionary-failed-save', async ({ page }) => {
   await expect.poll(() => saved(page).then((e) => e?.[0])).toEqual({ written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix', 'zen tricks'] });
   await expect(page.locator('#dict-error')).toHaveText('');
   await expect(page.getByLabel('Misspelling', { exact: true })).toHaveValue('');
+});
+
+// Spec 232, slice A2: the Calendar section's Day view, as the owner's copy shows it with the 0.3
+// preview on: Calendar seventh with ⌘7. Invented events only (mock-tauri.js).
+const withCalendar = [
+  { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+  { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+  { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+  { id: 'commands', title: 'Commands', page: 'home.html', shortcut: '⌘4' },
+  { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘5' },
+  { id: 'insights', title: 'Insights', page: 'home.html', shortcut: '⌘6' },
+  { id: 'calendar', title: 'Calendar', page: 'home.html', shortcut: '⌘7' },
+];
+const calendarCalls = (page) =>
+  page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_range').map((c) => c.args));
+
+// AC-1, AC-3 (UI), AC-4: the Day view: strip with the all-day event and untimed tasks, one
+// column with blocks side by side, a task chip at its time, the now line on today; the page
+// opens from the cache with no fetch.
+test('calendar', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('nav a[data-id="calendar"]')).toHaveClass(/on/);
+  await expect(page.locator('nav a[data-id="calendar"] kbd')).toHaveText('⌘7');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:12');
+  await expect(page.locator('.strip .allday')).toHaveText(['Offsite planning']);
+  await expect(page.locator('.strip .task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(page.locator('.column')).toHaveCount(1);
+  await expect(page.locator('.block')).toHaveCount(5);
+  await expect(page.locator('.chip')).toHaveText(['Send the weekly update']);
+  // Overlapping blocks share the column side by side.
+  const call = await page.locator('[data-key="google:personal/b"]').boundingBox();
+  const review = await page.locator('[data-key="google:personal/c"]').boundingBox();
+  expect(review.x).toBeGreaterThan(call.x + call.width - 2);
+  // No task inside an event (R-7): the chip lies under no block.
+  const chip = await page.locator('.chip').boundingBox();
+  for (const b of await page.locator('.block').all()) {
+    const box = await b.boundingBox();
+    expect(chip.y >= box.y + box.height || chip.y + chip.height <= box.y).toBe(true);
+  }
+  // The now line at 09:30, on today; Stand-up is past.
+  await expect(page.locator('.now')).toHaveCount(1);
+  expect(await page.locator('.now').evaluate((el) => el.style.top)).toBe('456px');
+  await expect(page.locator('[data-key="google:personal/a"]')).toHaveClass(/past/);
+  await expect(page).toHaveScreenshot('calendar.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // R-12: opening read the cache only.
+  expect((await calendarCalls(page)).map((a) => a.fetch)).toEqual([false]);
+  // R-14, R-22: leaving Calendar drops the fetched range in Rust at once.
+  await page.locator('nav a[data-id="history"]').click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'calendar_leave').length)).toBe(1);
+});
+
+// AC-1 (R-36): with the 0.3 preview off there is no Calendar item, its address opens Home, and
+// ⌘7 does nothing.
+test('calendar-preview-off', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections.slice(0, 6) };
+  }, withCalendar);
+  await open(page, 'home.html#calendar');
+  await expect(page.locator('nav a[data-id="calendar"]')).toHaveCount(0);
+  await expect(page.locator('#calendar')).toHaveCount(0);
+  await page.keyboard.press('Meta+7');
+  await expect(page.locator('#calendar')).toHaveCount(0);
+  expect(await calendarCalls(page)).toEqual([]);
+  // Nor is the remembered view asked for.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_view_get').length)).toBe(0);
+});
+
+// AC-6 (R-15): holding → across ten days fetches only the day stopped on, after 300 ms; the day
+// shows "Loading…" until then, never an empty day that looks free (R-16).
+test('calendar-fetch-on-stop', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      // Google answers after a second.
+      calendar_range: (args) =>
+        args.fetch ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1000)) : window.__fixtureCalendar(args),
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  await expect(page.locator('.loading')).toHaveText('Loading…');
+  await expect(page.locator('.block')).toHaveCount(5);
+  const fetched = (await calendarCalls(page)).filter((a) => a.fetch);
+  expect(fetched).toEqual([{ from: '2026-12-07', to: '2026-12-08', fetch: true }]);
+  await expect(page.locator('#calendar-status')).toContainText('Updated');
+  // T returns to today, from the cache.
+  await page.keyboard.press('t');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+});
+
+// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, connect and sign-in lines, with the
+// day's tasks still shown.
+test('calendar-states', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], offline: true }),
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-connect')).toContainText('Connect Google to see your calendar here');
+  await expect(page.locator('#calendar-sign-in')).toContainText('Google asked you to sign in again (work)');
+  await expect(page.locator('#calendar-failed')).toContainText('Could not reach Google Calendar (personal)');
+  await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
+  await expect(page.locator('.strip .task')).toHaveCount(2);
+  await page.locator('#calendar-failed button').click();
+  expect((await calendarCalls(page)).some((a) => a.fetch)).toBe(true);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-5 (R-8, R-9): ↵ on an event with a meeting link opens it through Rust by its key; a link
+// that is not a web link shows as text in the popover and opens nothing; Esc closes it.
+test('calendar-open', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const opened = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_open').map((c) => c.args.key));
+  // ↓ walks the strip (the all-day event, then the two tasks), then Stand-up and Team call.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-key="google:personal/b"]')).toHaveClass(/on/);
+  await page.keyboard.press('Enter');
+  expect(await opened()).toEqual(['google:personal/b']);
+  await page.locator('[data-key="google:personal/c"]').click();
+  await expect(page.locator('.details')).toContainText('zoommtg://example/123');
+  await expect(page.locator('.details button', { hasText: 'Join' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  expect(await opened()).toEqual(['google:personal/b']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.details')).toHaveCount(0);
+  await page.locator('[data-key="google:personal/b"]').click();
+  await expect(page.locator('.details')).toHaveScreenshot('calendar-details.png');
+});
+
+// AC-4 (R-5, R-22): the now line moves once a minute while the page is visible, and no tick
+// fires while it is hidden.
+test('calendar-now-line', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = { home_sections: sections };
+  }, withCalendar);
+  await page.clock.install({ time: new Date('2026-11-27T09:30:00+01:00') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('.now')).toHaveCount(1);
+  const top = () => page.locator('.now').evaluate((el) => el.style.top);
+  expect(await top()).toBe('456px');
+  await page.clock.runFor(60_000);
+  expect(await top()).toBe('456.8px');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(180_000);
+  expect(await top()).toBe('456.8px');
+});
+
+// AC-10 (spec 98 R-24): the Calendar pages keep nothing in web storage.
+test('calendar-no-web-storage', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('../web/src/home/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => /^(Calendar|EventDetails|calendar)/.test(f));
+  expect(files.length).toBeGreaterThanOrEqual(4);
+  for (const f of files) {
+    expect(readFileSync(new URL(f, dir), 'utf8')).not.toMatch(/localStorage|sessionStorage|indexedDB/);
+  }
+});
+
+// Spec 232, slice A3: the Week view. The page opens on the view Rust remembers (R-2); the
+// mock's week (23 to 29 November 2026, today Friday 27) has two accounts, so each block carries
+// its account word (R-6). Invented events only (mock-tauri.js).
+const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
+
+// AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
+// untimed tasks in its own strip, up to four rows; timed events and task chips in their day's
+// column at their time, overlaps side by side, account words; the now line in today's column
+// only; the grid opens at 07:00; one cache read for the whole week.
+test('calendar-week', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+  expect(await calendarCalls(page)).toEqual([{ from: '2026-11-23', to: '2026-11-30', fetch: false }]);
+  await expect(page.locator('#calendar-view input:checked')).toHaveValue('week');
+  // Day heads, Monday first; today's date marked.
+  await expect(page.locator('.week .head .weekday')).toHaveText(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+  await expect(page.locator('.week .head .date')).toHaveText(['23', '24', '25', '26', '27', '28', '29']);
+  await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
+  // The strip: each day's all-day events, then its tasks without a due time.
+  const cell = (day) => page.locator(`.cells .cell[data-day="${day}"]`);
+  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
+  await expect(cell('2026-11-27').locator('.task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(cell('2026-11-25').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
+  await expect(cell('2026-11-26').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
+  await expect(cell('2026-11-23').locator('.task .title')).toHaveText(['Pay the electricity bill']);
+  await expect(cell('2026-11-29').locator('.allday, .task')).toHaveCount(0);
+  // Five tasks on Tuesday: three rows and "+2 more" (four rows in all).
+  await expect(cell('2026-11-24').locator('.task')).toHaveCount(3);
+  await expect(cell('2026-11-24').locator('.more')).toHaveText('+2 more');
+  // Seven columns of the hour grid; each item in its own day.
+  const column = (day) => page.locator(`.column[data-day="${day}"]`);
+  await expect(page.locator('.column')).toHaveCount(7);
+  await expect(column('2026-11-27').locator('.block .title')).toHaveText(['Night deploy', 'Stand-up', 'Team call', 'Design review', 'Lunch with Sam']);
+  await expect(column('2026-11-27').locator('.chip')).toHaveText(['Send the weekly update']);
+  await expect(column('2026-11-24').locator('.block .title')).toHaveText(['Stand-up', 'Sprint planning']);
+  await expect(column('2026-11-28').locator('.block .title')).toHaveText(['Long run']);
+  await expect(column('2026-11-29').locator('.block, .chip')).toHaveCount(0);
+  // At its time and length: Sprint planning, 10:00–11:30, is 480 px down and 72 px tall.
+  const plan = column('2026-11-24').locator('.block', { hasText: 'Sprint planning' });
+  expect(await plan.evaluate((el) => [el.style.top, el.style.height])).toEqual(['480px', '72px']);
+  // Overlapping events share Friday's column side by side.
+  const call = await page.locator('[data-key="google:work/2026-11-27-call"]').boundingBox();
+  const review = await page.locator('[data-key="google:work/2026-11-27-review"]').boundingBox();
+  expect(review.x).toBeGreaterThan(call.x + call.width - 2);
+  expect(Math.abs(review.y - call.y - 24)).toBeLessThan(2);
+  // Two accounts: the account word on the block, never colour alone (R-6).
+  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(' · personal');
+  // Heads, strip cells and columns line up.
+  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+    const box = await column(day).boundingBox();
+    const strip = await cell(day).boundingBox();
+    expect(Math.abs(head.x - box.x)).toBeLessThan(2);
+    expect(Math.abs(head.width - box.width)).toBeLessThan(2);
+    expect(Math.abs(strip.x - box.x)).toBeLessThan(2);
+  }
+  // The now line at 09:30 in today's column, and in no other (R-5).
+  await expect(page.locator('.now')).toHaveCount(1);
+  await expect(column('2026-11-27').locator('.now')).toHaveCount(1);
+  expect(await page.locator('.now').evaluate((el) => el.style.top)).toBe('456px');
+  await expect(page.locator('[data-key="google:work/2026-11-27-standup"]')).toHaveClass(/past/);
+  // The grid opens at 07:00 (R-3).
+  expect(await page.locator('.grid').evaluate((el) => el.scrollTop)).toBe(312);
+  await expect(page).toHaveScreenshot('calendar-week.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // "+2 more" opens that day in Day view.
+  await cell('2026-11-24').locator('.more').click();
+  await expect(page.locator('#calendar-range')).toHaveText('Tuesday 24 November 2026');
+  await expect(page.locator('.column')).toHaveCount(1);
+});
+
+// AC-2: with one account connected, Rust sends no account word, and the week shows none.
+test('calendar-week-one-account', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          for (const e of d.all_day) e.account = null;
+          for (const t of d.timed) if (t.event) t.event.account = null;
+        }
+        return range;
+      },
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.column')).toHaveCount(7);
+  await expect(page.locator('.block')).not.toHaveCount(0);
+  await expect(page.locator('.block .account, .allday .account')).toHaveCount(0);
+});
+
+// AC-4 (R-5, R-22): at 11:20 on Tuesday, Week draws the line in Tuesday's column only, at
+// 11:20; it moves once a minute and not while the page is hidden. D shows Tuesday with the
+// line; → to Wednesday shows none.
+test('calendar-week-now-line', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          d.today = d.day === '2026-11-24';
+          d.now = d.today ? 680 : null;
+        }
+        return range;
+      },
+    };
+  }, withWeek(withCalendar));
+  await page.clock.install({ time: new Date('2026-11-24T11:20:00+01:00') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+  await expect(page.locator('.now')).toHaveCount(1);
+  await expect(page.locator('.column[data-day="2026-11-24"] .now')).toHaveCount(1);
+  await expect(page.locator('.week .head .date.today')).toHaveText(['24']);
+  const top = () => page.locator('.now').evaluate((el) => el.style.top);
+  expect(await top()).toBe('544px');
+  await page.clock.runFor(60_000);
+  expect(await top()).toBe('544.8px');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.runFor(180_000);
+  expect(await top()).toBe('544.8px');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.keyboard.press('d');
+  await expect(page.locator('#calendar-range')).toHaveText('Tuesday 24 November 2026');
+  await expect(page.locator('.column[data-day="2026-11-24"] .now')).toHaveCount(1);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Wednesday 25 November 2026');
+  await expect(page.locator('.now')).toHaveCount(0);
+});
+
+// AC-9 (R-2, R-11, R-22a): every action from the keyboard alone: D and W switch and are
+// remembered in Rust; ← → J K move a week; T today; ↑ ↓ walk the range; Space details; ⌘↵ marks a
+// task done; ⌘K lists the item's actions with their keys; ⌘R updates; a day head opens that day.
+test('calendar-week-keys', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const invokes = (cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+  const range = page.locator('#calendar-range');
+  await expect(range).toHaveText('23 – 29 November 2026');
+  await page.keyboard.press('ArrowRight');
+  await expect(range).toHaveText('30 November – 6 December 2026');
+  await page.keyboard.press('j');
+  await expect(range).toHaveText('23 – 29 November 2026');
+  await page.keyboard.press('k');
+  await expect(range).toHaveText('30 November – 6 December 2026');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(range).toHaveText('16 – 22 November 2026');
+  await page.keyboard.press('t');
+  await expect(range).toHaveText('23 – 29 November 2026');
+  const weeks = (await calendarCalls(page)).filter((a) => !a.fetch).map((a) => a.from);
+  expect(weeks).toEqual(['2026-11-23', '2026-11-30', '2026-11-23', '2026-11-30', '2026-11-23', '2026-11-16', '2026-11-23']);
+  // D and W switch the view, each remembered on the Rust side.
+  await page.keyboard.press('d');
+  await expect(range).toHaveText('Friday 27 November 2026');
+  await expect(page.locator('.column')).toHaveCount(1);
+  await expect(page.locator('#calendar-view input:checked')).toHaveValue('day');
+  await page.keyboard.press('w');
+  await expect(range).toHaveText('23 – 29 November 2026');
+  await expect(page.locator('.column')).toHaveCount(7);
+  expect(await invokes('calendar_view_set')).toEqual([{ view: 'day' }, { view: 'week' }]);
+  // ↓ walks Monday first, in the order shown: its strip task, Stand-up, the task chip at 12:00.
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-key="task/21"] .task')).toHaveClass(/sel/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-key="google:work/2026-11-23-standup"]')).toHaveClass(/on/);
+  await expect(page.locator('[data-key="task/21"] .task')).not.toHaveClass(/sel/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-key="task/27"]')).toHaveClass(/on/);
+  // ⌘K lists the task's actions with their keys; ⌘↵ marks it done.
+  await page.keyboard.press('Meta+k');
+  await expect(page.locator('.menu [role="menuitem"]')).toHaveText(['Done⌘↵']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu')).toHaveCount(0);
+  await page.keyboard.press('Meta+Enter');
+  expect(await invokes('tasks_act')).toEqual([{ id: 27, action: 'done', value: null }]);
+  // ↑ back to Stand-up; Space opens its details, Esc closes them.
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('[data-key="google:work/2026-11-23-standup"]')).toHaveClass(/on/);
+  await page.keyboard.press(' ');
+  await expect(page.locator('.details')).toContainText('Stand-up');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.details')).toHaveCount(0);
+  // ⌘K on an event: Details with Space; picking it opens them.
+  await page.keyboard.press('Meta+k');
+  await expect(page.locator('.menu [role="menuitem"]')).toHaveText(['DetailsSpace']);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.details')).toContainText('Stand-up');
+  await page.keyboard.press('Escape');
+  // ⌘R updates.
+  await page.keyboard.press('Meta+r');
+  await expect.poll(() => invokes('calendar_refresh').then((c) => c.length)).toBe(1);
+  // ↵ on an event with a meeting link joins it (R-9): Team call, picked by click.
+  await page.locator('[data-key="google:work/2026-11-27-call"]').click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  expect((await invokes('calendar_open')).map((a) => a.key)).toEqual(['google:work/2026-11-27-call']);
+  // ⌘K on a strip task opens beside it: ↑ from Team call passes Stand-up, the end of the night
+  // deploy and Friday's two tasks.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
+  await expect(page.locator('[data-key="task/11"] .task')).toHaveClass(/sel/);
+  await page.keyboard.press('Meta+k');
+  const near = await page.locator('[data-key="task/11"]').boundingBox();
+  const menuBox = await page.locator('.menu').boundingBox();
+  expect(Math.abs(menuBox.y - (near.y + near.height + 4))).toBeLessThan(2);
+  // Space while the menu is open is the menu's, not the page's.
+  await page.keyboard.press(' ');
+  await expect(page.locator('.details')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // A day head is reached by Tab (⌥Tab in WebKit, as for every button) and opens that day in Day
+  // view (R-11).
+  await page.locator('#calendar-today').focus();
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate(() => document.activeElement?.dataset.day === '2026-11-24')) break;
+    await page.keyboard.press('Alt+Tab');
+  }
+  await expect(page.locator('.week .head[data-day="2026-11-24"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(range).toHaveText('Tuesday 24 November 2026');
+  expect((await invokes('calendar_view_set')).at(-1)).toEqual({ view: 'day' });
+  // The segmented control switches too, by click.
+  await page.locator('#calendar-view label', { hasText: 'Week' }).click();
+  await expect(range).toHaveText('23 – 29 November 2026');
+  // With the control focused (a click does not focus a radio in WebKit), the single-letter keys
+  // still work...
+  await page.locator('#calendar-view input[value="week"]').focus();
+  await page.keyboard.press('j');
+  await expect(range).toHaveText('16 – 22 November 2026');
+  // ...and its arrows are its own: ← chooses Day, on the day the page is about (a week back).
+  await page.keyboard.press('ArrowLeft');
+  await expect(range).toHaveText('Tuesday 17 November 2026');
+  await expect(page.locator('.column')).toHaveCount(1);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// AC-9: D, W, T, J and K do nothing while a text field has focus.
+test('calendar-week-keys-in-a-field', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+  await page.evaluate(() => {
+    const field = document.createElement('input');
+    field.id = 'probe';
+    document.querySelector('#calendar').append(field);
+    field.focus();
+  });
+  for (const key of ['d', 'w', 't', 'j', 'k']) await page.keyboard.press(key);
+  await expect(page.locator('#probe')).toHaveValue('dwtjk');
+  await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+  expect(await calendarCalls(page)).toHaveLength(1);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_view_set').length)).toBe(0);
+});
+
+// R-15 (A2 follow-up): an answer for a fetch the user moved away from, even one for the same
+// day shown again, must not clear the running fetch: a reload while the second fetch runs asks
+// Google no third time.
+test('calendar-stale-fetch-keeps-the-running-one', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    let fetches = 0;
+    window.__mockOverrides = {
+      home_sections: sections,
+      // The first fetch answers late and stale, as Rust marks it; the second runs long.
+      calendar_range: (args) => {
+        if (!args.fetch) return window.__fixtureCalendar(args);
+        fetches += 1;
+        const first = fetches === 1;
+        return new Promise((done) =>
+          setTimeout(() => done({ ...window.__fixtureCalendar(args), stale: first }), first ? 800 : 4000),
+        );
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  const fetched = () => calendarCalls(page).then((c) => c.filter((a) => a.fetch).length);
+  await expect.poll(fetched).toBe(1);
+  // Away and back: the first fetch is dropped, a second starts after 300 ms.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(fetched).toBe(2);
+  // The first answers, stale, while the second runs; then a sync ends.
+  await page.waitForTimeout(800);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await page.waitForTimeout(600);
+  expect(await fetched()).toBe(2);
+});
+
+// R-14, R-22: leaving Calendar before Rust has said which view to open starts nothing after:
+// no read, no fetch, no timer.
+test('calendar-quick-leave-starts-nothing', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_view_get: () => new Promise((done) => setTimeout(() => done('week'), 1500)),
+    };
+  }, withCalendar);
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('#calendar')).toHaveCount(1);
+  await page.locator('nav a[data-id="history"]').click();
+  await expect(page.locator('#calendar')).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(await calendarCalls(page)).toEqual([]);
+});
+
+// AC-6 (R-15) in Week: holding → across ten weeks fetches only the week stopped on, once,
+// after 300 ms; until then it says "Loading…".
+test('calendar-week-fetch-on-stop', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.fetch ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1000)) : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('1 – 7 February 2027');
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  await expect(page.locator('#calendar-status')).toContainText('Updated');
+  const fetched = (await calendarCalls(page)).filter((a) => a.fetch);
+  expect(fetched).toEqual([{ from: '2027-02-01', to: '2027-02-08', fetch: true }]);
+  // ⌘R refetches it once, and a second ⌘R while that runs asks for nothing more.
+  await page.keyboard.press('Meta+r');
+  await page.keyboard.press('Meta+r');
+  await page.waitForTimeout(1500);
+  expect((await calendarCalls(page)).filter((a) => a.fetch)).toHaveLength(2);
+});
+
+// AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
+// in turn, day by day, and never jumps back to the first; only the copy reached is selected.
+test('calendar-week-multi-day-events', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const reached = () =>
+    page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
+  await page.locator('.cell[data-day="2026-11-25"] [data-key="google:personal/trip"]').click();
+  await page.keyboard.press('Escape');
+  expect(await reached()).toEqual(['2026-11-25/google:personal/trip']);
+  const walk = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('ArrowDown');
+    const now = await reached();
+    expect(now).toHaveLength(1);
+    walk.push(now[0]);
+  }
+  expect(new Set(walk).size).toBe(walk.length);
+  expect(walk.slice(0, 7)).toEqual([
+    '2026-11-25/google:work/2026-11-25-standup',
+    '2026-11-26/google:personal/trip',
+    '2026-11-26/google:work/2026-11-26-standup',
+    '2026-11-26/google:work/2026-11-26-one',
+    '2026-11-26/google:personal/2026-11-26-gym',
+    '2026-11-26/google:work/deploy',
+    '2026-11-27/google:personal/trip',
+  ]);
+  expect(walk).toContain('2026-11-27/google:work/deploy');
+  // ⌘K opens beside the copy reached, not the first one.
+  while ((await reached())[0] !== '2026-11-27/google:work/deploy') await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Meta+k');
+  const copy = await page.locator('[data-sel="2026-11-27/google:work/deploy"]').boundingBox();
+  const menuBox = await page.locator('.menu').boundingBox();
+  expect(Math.abs(menuBox.x - Math.max(12, copy.x))).toBeLessThan(2);
+});
+
+// R-3, R-5: after midnight, and after a long hidden stretch, the minute tick reads the range
+// again, so today's mark and the now line move to the new day; no new timer.
+test('calendar-week-after-midnight', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        const range = window.__fixtureCalendar(args);
+        const d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        for (const day of range.days) day.today = day.day === today;
+        return range;
+      },
+    };
+  }, withWeek(withCalendar));
+  await page.clock.install({ time: new Date('2026-11-27T23:59:10+01:00') });
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('home.html#calendar');
+  await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
+  await page.clock.runFor(60_000);
+  await expect(page.locator('.week .head .date.today')).toHaveText(['28']);
+  await expect(page.locator('.column[data-day="2026-11-28"] .now')).toHaveCount(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const reads = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'calendar_range').length);
+  const before = await reads();
+  await page.clock.runFor(24 * 3600_000);
+  expect(await reads()).toBe(before);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('.week .head .date.today')).toHaveText(['29']);
+});
+
+// While the next week's answer is on its way, the page never draws the week before under the
+// new title: it shows the loading state until the right answer comes.
+test('calendar-week-never-shows-the-week-before', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.from === '2026-11-30' ? new Promise((done) => setTimeout(() => done(window.__fixtureCalendar(args)), 1500)) : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .head .date')).toHaveText(['23', '24', '25', '26', '27', '28', '29']);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  await expect(page.locator('.week .head .date').first()).not.toHaveText('23');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });

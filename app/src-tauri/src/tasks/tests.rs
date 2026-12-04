@@ -31,6 +31,7 @@ struct FakeUi {
     refreshes: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
+    ended: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
@@ -42,6 +43,9 @@ impl Ui for Arc<FakeUi> {
     }
     fn nudge(&self, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
+    }
+    fn sync_ended(&self, job: &str) {
+        self.ended.lock().unwrap().push(job.to_owned());
     }
 }
 
@@ -192,6 +196,8 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+    // Spec 232, R-17: a job that is not a sync tells Calendar nothing.
+    assert!(s.ui.ended.lock().unwrap().is_empty());
 }
 
 /// AC-9 (app half), R-17, R-18: the morning card comes from the store before any sync:
@@ -290,6 +296,9 @@ fn a_sync_after_the_card_fills_in_the_meetings() {
     assert_eq!(meetings[0].start, Time::from_hms(10, 0, 0).unwrap());
     assert_eq!(card.mail_to_answer, Part::Pending, "mail has not synced");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 2);
+    // Spec 232, R-17, R-19: Calendar hears the end of a sync that succeeded; the morning job
+    // before it ended nothing.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 /// R-18: a sync the scheduler saved as OK, on an earlier day or before a restart, makes
@@ -326,6 +335,8 @@ fn a_failed_sync_is_returned_and_redraws_nothing() {
     let result = block_on(s.runner.run(&sync_job()));
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
+    // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 // --- Home's Today ---
@@ -463,6 +474,52 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
     assert_eq!(title(a).as_deref(), Some("Call the dentist"));
     assert_eq!(title(d).as_deref(), Some("Old thing, renamed"));
     assert!(title(c).is_none(), "moved to tomorrow, out of today");
+}
+
+/// Spec 391, AC-8 and R-18: a task marked done from the quick sheet goes through Home's own
+/// action, and ⌘Z there (`undone`) puts it back in today as it was, with the day log's done count
+/// taken back; undoing a task that is not done is refused.
+#[test]
+fn undone_puts_a_done_task_back() {
+    let store = store("undone");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+    let open = |store: &SqliteTaskStore| {
+        block_on(store.open())
+            .unwrap()
+            .into_iter()
+            .any(|t| t.id == a)
+    };
+    assert!(!open(&store));
+
+    block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).unwrap();
+    assert!(open(&store), "back in the open tasks");
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
+    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let back = tasks.iter().find(|t| t.id == a).expect("still today's");
+    assert_eq!(back.title, "Call the dentist");
+    assert_eq!(back.day, Some(day(FRI)));
+
+    assert!(
+        block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).is_err(),
+        "an open task has nothing to undo"
+    );
+}
+
+/// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
+/// refused and counts nothing, and Drop after Done neither; the day log counts one Done.
+#[test]
+fn done_counts_only_an_open_task() {
+    let store = store("done_once");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert!(block_on(act(&store, a, Act::Done, day(FRI), now_ms)).is_err());
+    assert!(block_on(act(&store, a, Act::Drop, day(FRI), now_ms)).is_err());
+    let log = store.day_log(day(FRI)).unwrap();
+    assert_eq!((log.done, log.dropped), (1, 0));
 }
 
 /// AC-7 (UI), R-14: keep on a stale task keeps it in today and stops asking.
@@ -953,6 +1010,86 @@ fn review_refuses_mail_before_0_3() {
     assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
 }
 
+/// Answers Linear's pull as its server would with nothing assigned: empty pages, and the
+/// account's user; records each tool called.
+#[derive(Default)]
+struct EmptyLinear(std::sync::Mutex<Vec<String>>);
+
+impl hyperme_core::sync::ToolCaller for EmptyLinear {
+    async fn call(
+        &self,
+        _server: &str,
+        tool: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        self.0.lock().unwrap().push(tool.to_owned());
+        match tool {
+            "list_issues" => {
+                Ok(serde_json::json!({"issues": [], "cursor": null, "hasNextPage": false}))
+            }
+            "get_user" => Ok(serde_json::json!({"id": "user-me"})),
+            other => Err(format!("{other} not expected").into()),
+        }
+    }
+}
+
+fn linear_config(v0_3: bool) -> hyperme_core::config::Config {
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_2 = true;
+    config.preview.v0_3 = v0_3;
+    config
+}
+
+/// Spec 382 slice 6, AC-12, AC-14, R-21: with the 0.3 switch on, Linear's server is a sync
+/// target, Review may check it with the pull's three read tools, and a server pull reads every
+/// state type through them. With the switch off it is none of these.
+#[test]
+fn a_linear_pull_runs_with_the_switch_on() {
+    use hyperme_core::health::PullEnd;
+    let config = linear_config(true);
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+        &config,
+    );
+    let linear = registry.get("linear").expect("shown with 0.3 on");
+    let server_of = linear.server("linear").unwrap();
+    assert!(server::sync_target(&registry, "linear-linear").is_some());
+    assert!(server::review_target(&registry, "linear", "linear").is_ok());
+    assert_eq!(
+        server::review_allowlist(linear, server_of),
+        ["list_issues", "get_issue", "get_user"]
+    );
+    let caller = EmptyLinear::default();
+    let store = store("linear-runs");
+    let pulled = block_on(pull_server(
+        &caller,
+        &store,
+        linear,
+        server_of,
+        "linear:test",
+        local(27, 9, 0),
+    ));
+    assert_eq!(*caller.0.lock().unwrap(), ["list_issues", "list_issues"]);
+    assert_eq!(pulled.items, 0);
+    assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
+    assert!(pulled.failures.is_empty());
+
+    let off = linear_config(false);
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &off.connectors).unwrap(),
+        &off,
+    );
+    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    assert!(server::review_target(&registry, "linear", "linear").is_err());
+}
+
 // --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
 
 /// Spec 391 AC-5, R-18, R-28: the sheet's Today is Home's Today block, built the same way from
@@ -1066,6 +1203,8 @@ fn needs_ok_registry(
             features: vec!["calendar".to_owned()],
             default_repo: None,
             repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
         }],
         ..hyperme_core::config::Connectors::default()
     };
