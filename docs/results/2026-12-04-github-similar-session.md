@@ -2,10 +2,10 @@
 
 - **Date:** 4 December 2026
 - **Machine:** Apple M1 Pro, 16 GB, macOS 26.6.2
-- **Network:** none: loopback only, against the fake MCP server
+- **Network:** loopback for the fake; the owner's home connection for the live run (not measured)
 - **Tool:** [`similar_session.rs`](../../crates/hyperme-providers/tests/similar_session.rs)
   (`cargo test -p hyperme-providers --test similar_session -- --nocapture`)
-- **Live calls:** none. Nothing reached GitHub
+- **Live calls:** one read-only run against GitHub and Linear (section "Live run")
 
 ## What was asked
 
@@ -65,29 +65,48 @@ It serves GitHub's and Linear's searches alike. Rules, each tested against the f
 - a new sign-in or a disconnect drops the account's clients
   (`clients_are_kept_per_key_and_forgotten_by_account`).
 
-## To confirm live (not run)
+## Live run (4 December 2026)
 
-#476 stays open until this runs. It is read only, and was not run here: a live call waits for the
-0.3 coordinator's yes and the owner.
+Run from master at `b16b4fc` (PR 492 merged), on the machine above, over the owner's home
+connection (not measured). Read only: Linear signed in with the `read` scope and was disconnected
+at the end (its own token revoked, its own Keychain items gone); GitHub used the `gh` token in
+memory. Nothing was created or changed, and the installed app was not touched.
 
 ```bash
-GITHUB=1 PAUSE_MINUTES=5 cargo run -p hyperme-providers --example linear_live_check
+CARGO_INCREMENTAL=0 GITHUB=1 PAUSE_MINUTES=5 cargo run -p hyperme-providers --example linear_live_check
 ```
 
-This signs in to Linear (the consent page, `read` only) and borrows the `gh` token for GitHub, as
-PR 473's run did. For each tracker it prints:
+### Searches on one kept client (R-29: 1.5 s)
 
-1. Four searches on one kept client: `cold`, then three `warm`, each with its time and whether it
-   was answered.
-2. After a 5 minute pause on the same client, one more search, its time and whether it was
-   answered. That tells whether the server still holds an idle session (fast), dropped it and
-   rmcp opened a new one (about the cold time), or the search failed.
-3. A probe by hand: whether `initialize` returns an `mcp-session-id`, the status of
-   `notifications/initialized`, whether a GET for the event stream on that session is accepted
-   (its status, and whether it is an event stream), and the DELETE's status.
+| Tracker | Cold | Warm (3 runs) | After 5 min idle | All answered |
+| --- | --- | --- | --- | --- |
+| GitHub | 1,795 ms | 1,002, 1,058, 994 ms | 1,381 ms | yes |
+| Linear | 212 ms | 100, 120, 132 ms | 924 ms | yes |
 
-Statuses, yes/no and timings only. With two trackers the pause runs twice, so the run takes
-about 12 minutes more. `GITHUB_ONLY=1` skips Linear, but it runs GitHub's checks three times,
-each with its own pause.
+GitHub's one-off similar search (a new client, as before PR 492) took 1,705 ms in the same run.
 
-If the warm searches still miss 1.5 s, changing R-29's cut-off for GitHub is the owner's call.
+### How each server holds a session
+
+| Tracker | `initialize` | `mcp-session-id` returned | `notifications/initialized` | GET event stream | DELETE |
+| --- | --- | --- | --- | --- | --- |
+| GitHub | 200 | yes | 202 | 405, not an event stream | 204 |
+| Linear | 200 | no | not probed (no session) | not probed | not probed |
+
+### What it shows
+
+- **GitHub, warm:** about 1.0 s, within 1.5 s in all 3 runs. Keeping the client saves about
+  0.8 s per search. The fake's estimate of about 0.5 s for a warm search was too low: GitHub's
+  search call itself takes about 1 s.
+- **GitHub, cold:** 1.7 to 1.8 s, still over 1.5 s. The first search after HyperMe starts, after
+  a new sign-in, or after 10 idle minutes (the kept client is dropped) still shows "Could not
+  check for similar issues".
+- **GitHub, after 5 idle minutes:** 1.38 s, answered, within 1.5 s. GitHub keeps sessions
+  (it returns `mcp-session-id`); this one run cannot tell whether that session was still held or
+  a new one was opened.
+- **GitHub refuses the GET event stream (405).** So a kept GitHub client holds no open stream
+  while idle; only the session id is kept.
+- **Linear is stateless:** no `mcp-session-id`, so there is no session to keep or end. Every
+  search was well within 1.5 s; the slower one after the pause (924 ms) still is.
+
+If the first, cold GitHub search must also meet 1.5 s, that needs either a change to R-29's
+cut-off for GitHub (the owner's call) or opening the client before the search is needed.
