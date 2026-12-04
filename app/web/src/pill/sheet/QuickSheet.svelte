@@ -11,6 +11,7 @@
     on,
     type ChatThread,
     type ChatTurn,
+    type CloseOfferView,
     type Item,
     type SheetTab,
     type SheetToday,
@@ -54,6 +55,10 @@
   // twice (review of PR 425).
   let busy = false;
   let note = $state('');
+  // "Close … in GitHub too?" after Done on a mirrored issue, asked in the note line (owner,
+  // 4 December 2026, R-18): ↵ or Yes closes it there; any other key, a tab switch or closing the
+  // sheet leaves the offer unanswered and the issue open. Never answered No for the owner.
+  let offer = $state<CloseOfferView | null>(null);
 
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
@@ -104,6 +109,7 @@
   }
 
   function show(t: SheetTab) {
+    offer = null;
     tab = t;
     selected = -1;
     read(t);
@@ -112,14 +118,13 @@
   async function act(id: number, action: TaskAction, value: string | null = null) {
     if (busy) return;
     busy = true;
+    offer = null;
     try {
-      // A mirrored issue's "Close … in GitHub too?" is not asked here (whether the sheet asks
-      // is the owner's call): it is not answered either, so Rust keeps the offer unanswered and
-      // the issue stays open in GitHub.
-      await commands.tasksAct(id, action, value);
+      const asked = await commands.tasksAct(id, action, value);
       if (action === 'done') {
         undo.push(id);
-        note = 'Done · ⌘Z to undo';
+        offer = asked;
+        note = asked ? '' : 'Done · ⌘Z to undo';
       }
     } catch (e) {
       note = String(e);
@@ -127,6 +132,12 @@
     await readToday();
     selected = Math.min(selected, lines.length - 1);
     busy = false;
+  }
+
+  /** Yes to the offer: the issue is closed in GitHub, through the command Home's Today uses. */
+  async function closeAtSource(asked: CloseOfferView) {
+    offer = null;
+    note = await commands.tasksCloseAtSource(asked.task, true).catch((e) => String(e));
   }
 
   async function undoDone() {
@@ -175,6 +186,17 @@
   }
 
   function key(k: string) {
+    commands.sheetTouched();
+    // While the offer is asked, ↵ answers it; any other key leaves it unanswered and does its
+    // own job.
+    if (offer) {
+      const asked = offer;
+      offer = null;
+      if (k === 'enter') {
+        closeAtSource(asked);
+        return;
+      }
+    }
     if (k === 'up') selected = rows ? Math.max(0, selected - 1) : -1;
     else if (k === 'down') selected = rows ? Math.min(rows - 1, selected + 1) : -1;
     else if (k === 'enter' || k === 'cmd-enter') main(k === 'cmd-enter');
@@ -185,6 +207,16 @@
       const t = TABS[Number(k.slice(4)) - 1];
       if (t) show(t.id);
     }
+  }
+
+  // A move or press on the sheet keeps it open for two more quiet minutes (R-26); at most one
+  // touch a second reaches Rust.
+  let touchedAt = 0;
+  function touched() {
+    const now = Date.now();
+    if (now - touchedAt < 1000) return;
+    touchedAt = now;
+    commands.sheetTouched();
   }
 
   onMount(() => {
@@ -211,7 +243,9 @@
 </script>
 
 {#if ready}
-  <div id="sheet" class="scheme-dark" aria-label="Quick sheet">
+  <!-- Pointer moves only keep the sheet open; nothing is chosen by them. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div id="sheet" class="scheme-dark" aria-label="Quick sheet" onpointermove={touched} onpointerdown={touched}>
     <header>
       <span class="date">{date}</span>
       <button class="pop" onclick={() => key('pop-out')}>Open in HyperMe{#if held}<kbd>⌘↑</kbd>{/if}</button>
@@ -285,7 +319,13 @@
       {/if}
     </div>
     <footer>
-      <span class="note" aria-live="polite">{note}</span>
+      {#if offer}
+        <!-- The offer's question is the app's own words around the issue's name: plain text. -->
+        <span class="note ask" aria-live="polite">{offer.question}</span>
+        <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held}<kbd>↵</kbd>{/if}</button>
+      {:else}
+        <span class="note" aria-live="polite">{note}</span>
+      {/if}
       {#if hint}<span class="hint">{hint}</span>{/if}
     </footer>
   </div>
@@ -300,6 +340,15 @@
     border-radius: var(--radius-sheet); background: var(--color-content-bg);
     box-shadow: inset 0 0 0 1px var(--color-separator); color: var(--color-label);
     font: var(--text-body) var(--font-system);
+    /* It rises from the bubble with the one spring (R-15); the panel took its size first. */
+    transform-origin: bottom center;
+    animation: rise var(--duration) var(--easing);
+  }
+  @keyframes rise { from { transform: translateY(8px) scale(0.96); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    /* Reduce motion: a short cross-fade instead of the spring. */
+    #sheet { animation: fade 120ms linear; }
+    @keyframes fade { from { opacity: 0; } }
   }
   header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4) 0; }
   .date { flex: 1; min-width: 0; font: var(--weight-semibold) var(--text-title3) var(--font-system); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -324,4 +373,6 @@
   footer { display: flex; align-items: center; gap: var(--space-2); height: var(--row-height); padding: 0 var(--space-4); border-top: 1px solid var(--color-separator); font-size: var(--text-subheadline); color: var(--color-label-secondary); }
   .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hint { flex: none; color: var(--color-label-tertiary); }
+  .ask { color: var(--color-label); }
+  .yes { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-accent-soft); color: var(--color-accent-text); }
 </style>

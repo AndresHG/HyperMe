@@ -201,6 +201,12 @@ proposal yet). 0.3 adds mail drafts.
   when under an hour, a Join link when it has one; absent without a calendar), then today's open
   tasks, overdue and timed first, each with a box to mark it done (⌘Z undoes it while the sheet is
   open), then today's done tasks folded into one line ("3 done").
+  Marking done a task mirrored from GitHub asks, in the sheet's note line, the question Home's
+  Today asks ("Close … in GitHub too?") with **Yes ↵**: ↵ or Yes closes the issue there; any
+  other key, a tab switch or closing the sheet leaves the offer unanswered and the issue open.
+  Nothing is closed in GitHub without that yes, and the sheet never answers No for the owner
+  (owner, 4 December 2026, choosing "Ask in the panel (Recommended)": a short line in the panel,
+  "Close it in GitHub too? ↵ Yes").
 - R-19. **Waiting** shall show each waiting item, newest first, with its source, a one-line
   summary and **Review**, which opens the place where its preview or question lives (Settings
   account page, Today, Dictionary, the draft's preview card). The sheet itself never approves,

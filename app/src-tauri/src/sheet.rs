@@ -314,6 +314,22 @@ pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {
     Ok(())
 }
 
+/// The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
+/// the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
+/// off, so a page whose sheet could not open still goes away.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_close(app: AppHandle) {
+    crate::runtime::close_sheet(&app, crate::sheet_panel::Close::Page);
+}
+
+/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_touched(app: AppHandle) {
+    crate::runtime::touch_sheet(&app);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

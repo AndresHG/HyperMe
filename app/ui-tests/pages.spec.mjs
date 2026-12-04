@@ -1014,7 +1014,7 @@ test('pill-edited-card-keys', async ({ page }) => {
 });
 
 // --- The quick sheet (spec 391, slice 3) --------------------------------------------------------
-// Rust opens it with the pill's `sheet` view (slice 3's second PR wires the bubble); here a check
+// Rust opens it with the pill's `sheet` view when the native bubble is clicked; here a check
 // sends that view itself. Sheet keys come from Rust's card-keys tap as `sheet-key` events.
 
 const sheetNow = Date.UTC(2026, 10, 27, 9, 30);
@@ -1046,6 +1046,8 @@ async function openSheet(page, size = { width: 420, height: 520 }, overrides = {
   await open(page, 'pill.html', size);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
   await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+  // The sheet's rise (R-15) ends before anything is measured.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 }
 
 const sheetKey = (page, key) => page.evaluate((k) => window.__mockEmit('sheet-key', k), key);
@@ -1207,9 +1209,12 @@ test('sheet-keys', async ({ page }) => {
     window.__mockEmit('sheet-key', 'enter');
     window.__mockEmit('sheet-key', 'enter');
   });
-  await expect(sheet.locator('.note')).toHaveText('Done · ⌘Z to undo');
+  // A mirrored issue: the note line asks the offer's question (owner, 4 December 2026).
+  await expect(sheet.locator('.note.ask')).toHaveText('Close #12 in GitHub too?');
+  // ⌘Z is another key: the offer is left unanswered, and the done is undone.
   await sheetKey(page, 'undo');
   await expect(sheet.locator('.note')).toContainText('could not be written');
+  await expect(sheet.locator('.note.ask')).toHaveCount(0);
   await sheetKey(page, 'undo');
   expect(await invokes(page, 'tasks_act')).toEqual([
     { id: 2, action: 'done', value: null },
@@ -1217,7 +1222,7 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
   ]);
   await expect(sheet.locator('.note')).toHaveText('');
-  // The GitHub offer is not answered from the sheet: never a silent No (review of PR 425).
+  // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
   await sheetKey(page, 'undo');
@@ -1267,9 +1272,15 @@ test('sheet-keys', async ({ page }) => {
 test('sheet-close', async ({ page }) => {
   await openSheet(page);
   await sheetKey(page, 'tab-2');
+  // AC-11 (review of PR 425): the sheet view sent again while open leaves it as it is.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Waiting/);
+  expect(await invokes(page, 'sheet_open')).toHaveLength(1);
   await sheetKey(page, 'escape');
   await expect(page.locator('#sheet')).toHaveCount(0);
   expect(await invokes(page, 'sheet_closed')).toEqual([{ tab: 'waiting' }]);
+  // The page's close asks Rust to hide the panel (review of PR 425).
+  expect(await invokes(page, 'sheet_close')).toHaveLength(1);
   // Opened again, Esc is no longer for the old sheet: one close per sheet.
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
   await page.locator('#sheet header button.pop').click();
@@ -1286,6 +1297,71 @@ test('sheet-close', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await expect(page.locator('#sheet')).toHaveCount(0);
   expect(await invokes(page, 'sheet_closed')).toHaveLength(4);
+});
+
+// R-18, the owner's decision of 4 December 2026 ("Ask in the panel"): after Done on a mirrored
+// issue the note line asks "Close … in GitHub too?" with Yes. ↵ or Yes closes it there through
+// Home's command; any other key, a tab switch or closing the sheet leaves the offer unanswered,
+// and the key does its own job. Nothing is closed in GitHub without that yes.
+test('sheet-github-close', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.tasks_act = ({ id, action }) => (action === 'done' ? { task: id, question: `Close #${id} in GitHub too?` } : null);
+  });
+  const sheet = page.locator('#sheet');
+  const ask = sheet.locator('.note.ask');
+  const closes = () => invokes(page, 'tasks_close_at_source');
+  // ↵ answers yes.
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await expect(ask).toHaveText('Close #1 in GitHub too?');
+  await expect(sheet.locator('footer button.yes')).toHaveText('Yes');
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(sheet.locator('footer button.yes')).toHaveText('Yes↵');
+  expect(await layoutProblems(page)).toEqual([]);
+  await sheetKey(page, 'enter');
+  await expect(ask).toHaveCount(0);
+  await expect(sheet.locator('.note')).toHaveText('Closed in GitHub');
+  expect(await closes()).toEqual([{ task: 1, close: true }]);
+  expect(await invokes(page, 'tasks_act')).toHaveLength(1);
+  // The click on Yes answers yes too.
+  await sheetKey(page, 'enter');
+  await expect(ask).toHaveText('Close #1 in GitHub too?');
+  await sheet.locator('footer button.yes').click();
+  expect(await closes()).toHaveLength(2);
+  // Another key leaves it unanswered and does its own job: ↓ moves the selection.
+  await sheetKey(page, 'enter');
+  await expect(ask).toBeVisible();
+  const before = await sheet.locator('[data-piece="task-row"].sel').count();
+  await sheetKey(page, 'down');
+  await expect(ask).toHaveCount(0);
+  expect(before).toBe(1);
+  // ↵ now marks the selected task done, not the old offer.
+  await sheetKey(page, 'enter');
+  expect((await invokes(page, 'tasks_act')).length).toBe(4);
+  // A tab switch leaves it unanswered.
+  await expect(ask).toBeVisible();
+  await sheetKey(page, 'tab-2');
+  await expect(ask).toHaveCount(0);
+  // Closing the sheet leaves it unanswered.
+  await sheetKey(page, 'tab-1');
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
+  await expect(ask).toBeVisible();
+  await page.evaluate(() => window.__mockEmit('pill-hidden', null));
+  await expect(sheet).toHaveCount(0);
+  expect(await closes()).toHaveLength(2);
+});
+
+// R-26: a key or a move of the pointer on the sheet tells Rust it is in use, so its two quiet
+// minutes start again; moves reach Rust at most once a second.
+test('sheet-touched', async ({ page }) => {
+  await openSheet(page);
+  await page.mouse.move(100, 200);
+  await page.mouse.move(120, 220);
+  await page.mouse.move(140, 240);
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
+  await sheetKey(page, 'down');
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
 });
 
 // Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
@@ -1391,6 +1467,7 @@ test('sheet-pieces-are-home-pieces', async ({ page }) => {
     await page.waitForLoadState('networkidle');
     await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
     await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
     const piece = await locate();
     const extra = (await page.viewportSize()).width - (await width(piece));
     await page.setViewportSize({ width: Math.round(pieceWidth + extra), height: 700 });

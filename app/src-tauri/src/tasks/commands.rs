@@ -68,12 +68,21 @@ pub async fn tasks_act(
     };
     let now = UtcDateTime::now();
     let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    if action == "undone" {
+        let clock = hyperme_platform::presence::MacClock;
+        undo_done(&store, id, |at_ms| {
+            let at = UtcDateTime::UNIX_EPOCH + time::SignedDuration::milliseconds(at_ms);
+            today_of(&clock, &rules, at).0
+        })
+        .await?;
+        plan_nudges(&app);
+        return Ok(None);
+    }
     let action = match (action.as_str(), value) {
         ("done", _) => Act::Done,
         ("drop", _) => Act::Drop,
         ("tomorrow", _) => Act::Tomorrow,
         ("keep", _) => Act::Keep,
-        ("undone", _) => Act::Undone,
         ("rename", Some(title)) => Act::Rename(title),
         ("move", Some(day)) => Act::Move(parse_day(&day).ok_or(format!("{day} is not a day"))?),
         (other, _) => return Err(format!("{other} is not a task action")),

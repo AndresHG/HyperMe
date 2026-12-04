@@ -474,6 +474,14 @@ export const commands = {
 	 *  sheet itself never approves, sends or creates anything.
 	 */
 	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
+	/**
+	 *  The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
+	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
+	 *  off, so a page whose sheet could not open still goes away.
+	 */
+	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
+	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
+	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**

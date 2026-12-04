@@ -40,6 +40,10 @@ turn and dictation text. The Waiting tab's row (`app/web/src/lib/pieces/WaitingR
 twin in Home yet: it joins that check when Home's Home page lists the waiting items
 (`home_waiting`) with the same piece.
 
+Slice 3's second pull request (#445) wires the sheet to the native bubble. Until slice 3b saves a
+size, the sheet opens at the default 420 × 520 pt fitted to the room (R-41). A card that would
+rise on its own while the sheet is open still replaces it; holding it back is slice 5 (R-53).
+
 Slices 1, 2 and 7 can start in parallel. Slices 1 and 1a carry the owner's gate: memory and
 smoothness of the native bubble measured before they merge (slice 1 must not merge before 1a's numbers are in; they merge together). Slice 7 alone already answers the owner's first ask
 (getting from an answer to its thread) and is the smallest.

@@ -192,6 +192,22 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(events[2].y, 9)
     }
 
+    /// Spec 391, R-43, AC-11: while the sheet is open, and only then, a click in another app
+    /// is reported as a click outside, once per press; at rest there is no monitor at all.
+    func testAClickOutsideIsReportedOnlyWhileTheSheetIsOpen() {
+        let controller = makeController()
+        XCTAssertFalse(controller.watchingOutside)
+        controller.apply(.sheetOpen(true))
+        XCTAssertTrue(controller.watchingOutside)
+        controller.apply(.sheetOpen(true))
+        controller.clickedOutside()
+        XCTAssertEqual(kinds, [.clickedOutside])
+        controller.apply(.sheetOpen(false))
+        XCTAssertFalse(controller.watchingOutside)
+        controller.clickedOutside()
+        XCTAssertEqual(kinds, [.clickedOutside], "no report once the sheet closed")
+    }
+
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
     /// create is refused (one bubble, R-45).
     func testTheCInterfaceDeliversEventsWithTheirFields() {
