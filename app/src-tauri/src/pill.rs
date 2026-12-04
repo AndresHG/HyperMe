@@ -288,14 +288,125 @@ pub struct CardView {
     pub mail: Option<String>,
     /// The stale question, once (R-14).
     pub stale: Option<String>,
+    /// Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today.
+    pub todos_more: Option<String>,
+    /// Spec 381 R-7, with the 0.3 preview on: mail waiting for you.
+    pub mail_part: Option<MailPartView>,
+}
+
+/// The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+/// first, then "n more" (opens Today).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MailPart")]
+pub struct MailPartView {
+    /// "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8).
+    pub title: String,
+    pub rows: Vec<MailRowView>,
+    pub more: Option<String>,
+}
+
+/// One thread waiting for you on the card, as plain text, with Reply (R-4, R-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MailRow")]
+pub struct MailRowView {
+    pub sender: String,
+    pub subject: String,
+    pub preview: String,
+    /// `09:12` today, `1 Dec` on an earlier day.
+    pub time: String,
+    /// What Reply opens: that thread in Gmail. The page sends back the row's index only.
+    pub link: Option<String>,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The morning card's words from its model (R-17).
+/// The morning card's words from its model (R-17), with every row it may show (spec 381:
+/// up to six to-dos and five mail items). The app fits the card to the screen with
+/// [`morning_view_in`]; tests read the whole card.
+#[cfg(test)]
 pub fn morning_view(card: &MorningCard) -> CardView {
+    morning_view_in(card, None)
+}
+
+/// The morning card's words, fitted to `room` points of screen height when given (spec 381
+/// R-7): to-dos drop first, then mail items, never below three of each. Without the 0.3
+/// preview (no mail part in the model) it is 0.2's card, whatever the room.
+pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
+    let mut view = base_view(card);
+    let Some(mail) = &card.mail else {
+        return view;
+    };
+    let items: &[hyperme_core::brief::MailLine] = match mail {
+        Part::Ready(list) => list,
+        Part::Pending => &[],
+    };
+    // Spec 92's other lines as one foot line (R-7): waiting on blockers, proposals, yesterday.
+    let mut footer = Vec::new();
+    if card.waiting_on > 0 {
+        footer.push(format!("{} waiting on blockers", card.waiting_on));
+    }
+    if card.proposals > 0 {
+        footer.push(plural(card.proposals as usize, "proposal", "proposals"));
+    }
+    footer.extend(view.yesterday.take());
+    view.footer = (!footer.is_empty()).then(|| footer.join(" · "));
+    view.mail = None;
+    let title = match mail {
+        Part::Pending => Some("Mail waiting for you · Updating…".to_owned()),
+        Part::Ready(list) if list.is_empty() => None,
+        Part::Ready(list) => Some(format!("Mail waiting for you · {}", list.len())),
+    };
+    let row = |m: &hyperme_core::brief::MailLine| MailRowView {
+        sender: m.sender.clone(),
+        subject: m.subject.clone(),
+        preview: m.preview.clone(),
+        time: if m.at.date() == card.date {
+            format!("{:02}:{:02}", m.at.hour(), m.at.minute())
+        } else {
+            let month = m.at.month().to_string();
+            format!("{} {}", m.at.day(), &month[..3])
+        },
+        link: m.link.clone(),
+    };
+    let tasks = view.tasks.clone();
+    let shown = |t: usize, m: usize, view: &mut CardView| {
+        view.tasks = tasks[..t].to_vec();
+        let more = card.more + (tasks.len() - t);
+        view.todos_more = (more > 0).then(|| format!("{more} more"));
+        view.mail_part = title.clone().map(|title| MailPartView {
+            title,
+            rows: items[..m].iter().map(row).collect(),
+            more: (items.len() > m).then(|| format!("{} more", items.len() - m)),
+        });
+    };
+    let (mut t, mut m) = (
+        tasks.len().min(hyperme_core::brief::MORNING_TODOS),
+        items.len().min(hyperme_core::brief::MORNING_MAIL),
+    );
+    if let Some(room) = room {
+        // What is not a row, with room kept for both "n more" lines whatever is dropped.
+        shown(t, m, &mut view);
+        view.todos_more.get_or_insert_with(String::new);
+        if let Some(part) = view.mail_part.as_mut() {
+            part.more.get_or_insert_with(String::new);
+        }
+        let fixed = card_size(&view).1 - t as f64 * CARD_ROW - m as f64 * MAIL_ROW;
+        (t, m) = hyperme_core::brief::fit_rows(
+            tasks.len(),
+            items.len(),
+            room - fixed,
+            CARD_ROW,
+            MAIL_ROW,
+        );
+    }
+    shown(t, m, &mut view);
+    view
+}
+
+/// 0.2's morning card (spec 92, R-17).
+fn base_view(card: &MorningCard) -> CardView {
     let title = format!("Good morning · {} {}", card.date.weekday(), card.date.day());
     let yesterday = card.yesterday.filter(|y| y.done + y.moved > 0).map(|y| {
         if y.moved > 0 {
@@ -369,15 +480,47 @@ pub fn morning_view(card: &MorningCard) -> CardView {
         footer: (!footer.is_empty()).then(|| footer.join(" · ")),
         mail,
         stale,
+        todos_more: None,
+        mail_part: None,
     }
+}
+
+/// Where Reply may go: Gmail's web app, nothing else (spec 381 R-5).
+pub const GMAIL_WEB: &str = "https://mail.google.com/";
+
+/// Reply on row `index` of the morning card's mail part (spec 381 R-5): hands that thread's
+/// Gmail link to `open` and does nothing else. No model, no MCP tool, nothing created.
+pub fn open_mail_reply(
+    card: Option<&Card>,
+    index: usize,
+    open: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let link = match card {
+        Some(Card::Morning(view)) => view
+            .mail_part
+            .as_ref()
+            .and_then(|p| p.rows.get(index))
+            .and_then(|r| r.link.clone()),
+        _ => None,
+    }
+    .ok_or("That mail is no longer on the card")?;
+    if !link.starts_with(GMAIL_WEB) {
+        return Err("Reply opens Gmail only".to_owned());
+    }
+    open(&link)
 }
 
 /// The morning card's content as the answer to a day question (spec 271, R-6; spec 92, R-20):
 /// the same parts, titled for any hour of the day.
 pub fn day_view(card: &MorningCard) -> CardView {
+    day_view_in(card, None)
+}
+
+/// [`day_view`] fitted to `room` points of screen height (spec 381 R-7).
+pub fn day_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     CardView {
         title: format!("Today · {} {}", card.date.weekday(), card.date.day()),
-        ..morning_view(card)
+        ..morning_view_in(card, room)
     }
 }
 
@@ -394,8 +537,11 @@ impl CardView {
                 format!("• {} ({})", t.title, t.mark)
             }
         }));
+        lines.extend(self.todos_more.as_ref().map(|m| format!("{m} in Today")));
         lines.extend(self.footer.clone());
         lines.extend(self.mail.clone());
+        // Spec 381 R-31a: the mail part as its count only; no sender, subject or preview.
+        lines.extend(self.mail_part.as_ref().map(|p| p.title.clone()));
         lines.extend(self.stale.clone());
         if lines.len() == 1 {
             lines.push("Nothing planned for today.".to_owned());
@@ -822,6 +968,9 @@ pub const CARD_TITLE: f64 = 24.0;
 pub const CARD_LINE: f64 = 20.0;
 pub const CARD_ROW: f64 = 32.0;
 pub const CARD_KEYS: f64 = 42.0;
+/// A mail item on the morning card (spec 381 R-4): two 20 pt lines in a raised row, and its
+/// gap (`.mail` in the page).
+pub const MAIL_ROW: f64 = 48.0;
 
 /// The panel's size for a card.
 pub fn card_size(view: &CardView) -> (f64, f64) {
@@ -831,12 +980,21 @@ pub fn card_size(view: &CardView) -> (f64, f64) {
         view.footer.is_some(),
         view.mail.is_some(),
         view.stale.is_some(),
+        view.todos_more.is_some(),
+        view.mail_part.is_some(),
+        view.mail_part.as_ref().is_some_and(|p| p.more.is_some()),
     ]
     .iter()
     .filter(|&&on| on)
     .count() as f64;
     let tasks = view.tasks.len() as f64;
-    let height = 2.0 * CARD_PAD + CARD_TITLE + lines * CARD_LINE + tasks * CARD_ROW + CARD_KEYS;
+    let mails = view.mail_part.as_ref().map_or(0, |p| p.rows.len()) as f64;
+    let height = 2.0 * CARD_PAD
+        + CARD_TITLE
+        + lines * CARD_LINE
+        + tasks * CARD_ROW
+        + mails * MAIL_ROW
+        + CARD_KEYS;
     (CARD_WIDTH, height)
 }
 
@@ -1244,6 +1402,7 @@ mod level_tests {
             rolled,
             stale: false,
             new: false,
+            mirror: None,
         }
     }
 
@@ -1258,6 +1417,7 @@ mod level_tests {
             mail_to_answer: Part::Pending,
             yesterday: None,
             stale: Vec::new(),
+            mail: None,
         }
     }
 
@@ -1865,5 +2025,228 @@ mod command_slot_tests {
         assert_eq!(slot.current(), None);
         assert_eq!(slot.take_for(serial), None);
         assert_eq!(slot.take_for(serial + 1), None);
+    }
+}
+
+/// Spec 381 slice 3: the morning card's mail part as the pill draws it.
+#[cfg(test)]
+mod mail_card_tests {
+    use super::{
+        CARD_KEYS, CARD_LINE, CARD_PAD, CARD_ROW, CARD_TITLE, MAIL_ROW, card_size, day_view,
+        morning_view, morning_view_in,
+    };
+    use hyperme_core::brief::{DayCounts, MailLine, MorningCard, Part, TaskLine};
+    use hyperme_core::tasks::Group;
+    use time::{Date, Month, PrimitiveDateTime, Time};
+
+    fn day(d: u8) -> Date {
+        Date::from_calendar_date(2026, Month::December, d).unwrap()
+    }
+
+    fn todo(i: usize) -> TaskLine {
+        TaskLine {
+            id: i as i64,
+            title: format!("To-do {i}"),
+            group: Group::Planned,
+            due: None,
+            rolled: 0,
+            stale: false,
+            new: false,
+            mirror: None,
+        }
+    }
+
+    fn mail(i: usize, d: u8) -> MailLine {
+        MailLine {
+            account: "google:personal".into(),
+            thread: format!("t{i}"),
+            sender: format!("Sender {i}"),
+            subject: format!("Invented subject {i}"),
+            preview: format!("Invented preview {i}"),
+            at: PrimitiveDateTime::new(day(d), Time::from_hms(9, 12, 0).unwrap()),
+            link: Some(format!("https://mail.google.com/mail/#all/t{i}")),
+        }
+    }
+
+    /// AC-4's store: two meetings are not needed here; six to-dos shown of nine, eight threads.
+    fn card() -> MorningCard {
+        MorningCard {
+            date: day(2),
+            meetings: Part::Ready(Vec::new()),
+            top: (1..=6).map(todo).collect(),
+            more: 3,
+            waiting_on: 3,
+            proposals: 1,
+            mail_to_answer: Part::Ready(8),
+            yesterday: Some(DayCounts {
+                captured: 5,
+                done: 4,
+                moved: 0,
+                dropped: 0,
+            }),
+            stale: Vec::new(),
+            mail: Some(Part::Ready((0..8).map(|i| mail(i, 2)).collect())),
+        }
+    }
+
+    /// AC-4, AC-2, R-4, R-7: six to-dos then "3 more", five mail items then "3 more", each with
+    /// sender, subject, preview and time, and spec 92's other lines as one foot line.
+    #[test]
+    fn the_three_part_card_lists_six_to_dos_and_five_mails() {
+        let view = morning_view(&card());
+        assert_eq!(view.tasks.len(), 6);
+        assert_eq!(view.todos_more.as_deref(), Some("3 more"));
+        let part = view.mail_part.as_ref().expect("a mail part");
+        assert_eq!(part.title, "Mail waiting for you · 8");
+        assert_eq!(part.rows.len(), 5);
+        assert_eq!(part.more.as_deref(), Some("3 more"));
+        assert_eq!(part.rows[0].sender, "Sender 0");
+        assert_eq!(part.rows[0].subject, "Invented subject 0");
+        assert_eq!(part.rows[0].preview, "Invented preview 0");
+        assert_eq!(part.rows[0].time, "09:12");
+        assert_eq!(
+            view.footer.as_deref(),
+            Some("3 waiting on blockers · 1 proposal · Yesterday: 4 done")
+        );
+        assert_eq!(view.mail, None, "no count line beside the mail part");
+        assert_eq!(view.yesterday, None, "yesterday is in the foot line");
+    }
+
+    /// AC-4, R-7: on a short screen the card shows fewer rows and larger "n more" counts, never
+    /// fewer than three to-dos and three mail items, and fits the room it was given.
+    #[test]
+    fn a_short_screen_drops_to_dos_first_then_mails_never_below_three() {
+        let full = card_size(&morning_view(&card())).1;
+        let view = morning_view_in(&card(), Some(full - 2.0 * CARD_ROW));
+        assert_eq!(view.tasks.len(), 4);
+        assert_eq!(view.todos_more.as_deref(), Some("5 more"));
+        assert_eq!(view.mail_part.as_ref().unwrap().rows.len(), 5);
+        assert!(card_size(&view).1 <= full - 2.0 * CARD_ROW);
+
+        let tiny = morning_view_in(&card(), Some(100.0));
+        assert_eq!(tiny.tasks.len(), 3);
+        assert_eq!(tiny.todos_more.as_deref(), Some("6 more"));
+        let part = tiny.mail_part.as_ref().unwrap();
+        assert_eq!(part.rows.len(), 3);
+        assert_eq!(part.more.as_deref(), Some("5 more"));
+    }
+
+    /// R-8: while the mail pull runs, the mail part says "Updating…"; with nothing waiting it
+    /// is not shown.
+    #[test]
+    fn the_mail_part_updates_and_hides_when_empty() {
+        let mut c = card();
+        c.mail = Some(Part::Pending);
+        let part = morning_view(&c).mail_part.unwrap();
+        assert_eq!(part.title, "Mail waiting for you · Updating…");
+        assert!(part.rows.is_empty());
+        c.mail = Some(Part::Ready(Vec::new()));
+        assert_eq!(morning_view(&c).mail_part, None);
+    }
+
+    /// R-4: a mail from an earlier day shows its date, not a time.
+    #[test]
+    fn an_older_mail_shows_its_date() {
+        let mut c = card();
+        c.mail = Some(Part::Ready(vec![mail(0, 1)]));
+        assert_eq!(morning_view(&c).mail_part.unwrap().rows[0].time, "1 Dec");
+    }
+
+    /// The panel fits the card: the mail part's title, rows and "n more" lines are counted.
+    #[test]
+    fn the_panel_fits_the_mail_part() {
+        let view = morning_view(&card());
+        let lines = 1.0 /* todos more */ + 1.0 /* footer */ + 1.0 /* mail title */ + 1.0;
+        assert_eq!(
+            card_size(&view).1,
+            2.0 * CARD_PAD
+                + CARD_TITLE
+                + lines * CARD_LINE
+                + 6.0 * CARD_ROW
+                + 5.0 * MAIL_ROW
+                + CARD_KEYS
+        );
+    }
+
+    /// AC-16 (morning-card half), R-31a: the day answer kept in Chat holds the mail count and
+    /// no sender, subject or preview line.
+    #[test]
+    fn the_day_answer_in_chat_keeps_the_mail_count_only() {
+        let text = day_view(&card()).text();
+        assert!(text.contains("Mail waiting for you · 8"), "{text}");
+        assert!(!text.contains("Sender"), "{text}");
+        assert!(!text.contains("Invented"), "{text}");
+    }
+
+    /// AC-1, R-1: with the switch off (no mail part in the model) the view has none of the new
+    /// fields, so the page draws 0.2's card.
+    #[test]
+    fn without_the_switch_the_view_is_0_2s() {
+        let mut c = card();
+        c.mail = None;
+        c.top.truncate(5);
+        let view = morning_view(&c);
+        assert_eq!(view.mail_part, None);
+        assert_eq!(view.todos_more, None);
+        assert_eq!(view.yesterday.as_deref(), Some("Yesterday: 4 done"));
+        assert_eq!(view.mail.as_deref(), Some("8 mails to answer"));
+        assert_eq!(
+            view.footer.as_deref(),
+            Some("3 waiting on blockers · 3 more in Today")
+        );
+    }
+}
+
+/// Spec 381 AC-3, R-5: Reply on the morning card opens that row's thread in Gmail and nothing
+/// else: no model, no MCP tool, only the opener.
+#[cfg(test)]
+mod mail_reply_tests {
+    use super::{Card, CardView, MailPartView, MailRowView, open_mail_reply};
+
+    fn card(link: &str) -> Card {
+        Card::Morning(CardView {
+            title: "Good morning · Wednesday 2".into(),
+            yesterday: None,
+            meetings: None,
+            tasks: Vec::new(),
+            footer: None,
+            mail: None,
+            stale: None,
+            todos_more: None,
+            mail_part: Some(MailPartView {
+                title: "Mail waiting for you · 1".into(),
+                rows: vec![MailRowView {
+                    sender: "Sender".into(),
+                    subject: "Invented".into(),
+                    preview: "Invented preview".into(),
+                    time: "09:12".into(),
+                    link: Some(link.into()),
+                }],
+                more: None,
+            }),
+        })
+    }
+
+    #[test]
+    fn reply_opens_the_rows_thread_and_only_that() {
+        let link = "https://mail.google.com/mail/#all/18c2f0";
+        let mut opened = Vec::new();
+        open_mail_reply(Some(&card(link)), 0, |l| {
+            opened.push(l.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened, vec![link.to_owned()]);
+
+        // A row that is not there, no card, or a link that is not Gmail's opens nothing.
+        let mut opened = Vec::new();
+        let mut open = |l: &str| {
+            opened.push(l.to_owned());
+            Ok(())
+        };
+        assert!(open_mail_reply(Some(&card(link)), 1, &mut open).is_err());
+        assert!(open_mail_reply(None, 0, &mut open).is_err());
+        assert!(open_mail_reply(Some(&card("https://evil.example/x")), 0, &mut open).is_err());
+        assert!(opened.is_empty());
     }
 }

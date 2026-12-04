@@ -815,11 +815,31 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 
 /// The count of threads to answer for the morning card (R-26), from the cache only.
 pub fn threads_to_answer(store: &dyn MailStore, now: UtcDateTime) -> Result<usize, String> {
-    Ok(store
+    Ok(waiting(store, now)?.len())
+}
+
+/// Mail waiting for you (spec 381 R-3): the threads to answer of the last 7 days (R-26), from
+/// the cache only, in [`order_waiting`]'s order. No model call.
+pub fn waiting(store: &dyn MailStore, now: UtcDateTime) -> Result<Vec<MailMeta>, String> {
+    let threads: Vec<MailMeta> = store
         .all(None)?
-        .iter()
+        .into_iter()
         .filter(|t| t.to_answer && t.received_at >= now - ANSWER_WINDOW)
-        .count())
+        .collect();
+    Ok(order_waiting(&threads).into_iter().cloned().collect())
+}
+
+/// The order of mail waiting for you (spec 381 R-6): newest first by the last message's date,
+/// and nothing else. The one hook a later sorting (rules, or a model) replaces; no job, table or
+/// model request is behind it.
+pub fn order_waiting(threads: &[MailMeta]) -> Vec<&MailMeta> {
+    let mut ordered: Vec<&MailMeta> = threads.iter().collect();
+    ordered.sort_by(|a, b| {
+        b.received_at
+            .cmp(&a.received_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    ordered
 }
 
 /// The part of every wrapper tag name that text from outside may never write after a `<`.

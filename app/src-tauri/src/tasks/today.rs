@@ -30,6 +30,9 @@ pub struct LineRow {
     /// Rolled over too often: ask keep, pick a day or drop (R-14).
     pub stale: bool,
     pub rolled: u32,
+    /// A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9, only with
+    /// the 0.3 preview on).
+    pub reply: bool,
 }
 
 /// A task under "Waiting on", with the blocker's title (R-10).
@@ -110,6 +113,7 @@ pub fn today_page(
                 marks,
                 stale: l.stale,
                 rolled: l.rolled,
+                reply: false,
             }
         })
         .collect::<Vec<_>>();
@@ -133,6 +137,28 @@ pub fn today_page(
         done_today: view.done_today,
         has_new,
     }
+}
+
+/// Marks the Reply tasks of `page` (spec 381 R-9): lines mirrored by a mail pull named in
+/// `mirrors`, which is empty with the 0.3 preview off. Today's order is untouched.
+pub fn mark_replies(page: &mut TodayPage, view: &TodayView, mirrors: &[String]) {
+    for row in &mut page.lines {
+        row.reply = view.lines.iter().any(|l| {
+            l.id == row.id && l.mirror.as_ref().is_some_and(|m| mirrors.contains(&m.name))
+        });
+    }
+}
+
+/// The link Reply opens for a mirrored mail (spec 381 R-5): its thread in Gmail, from the mail
+/// pull of the mirror's name (`pulls` holds each mail pull's server and link).
+pub fn reply_link(
+    mirror: &hyperme_core::brief::MirrorRef,
+    pulls: &[(String, Option<String>)],
+) -> Option<String> {
+    let (_, template) = pulls.iter().find(|(server, _)| *server == mirror.name)?;
+    // The account's address is not known yet: the owner's check decides how the account is
+    // chosen (spec 381 slice 3).
+    hyperme_core::mail::thread_link(template.as_deref()?, &mirror.reference, None)
 }
 
 /// A `YYYY-MM-DD` day, as the page's day picker sends it.

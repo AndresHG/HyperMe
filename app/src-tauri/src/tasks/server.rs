@@ -536,7 +536,15 @@ impl Syncer for McpSyncer {
                     }
                     let list = match pull.into.as_str() {
                         "events" => &mut feeds.events,
-                        "mail" => &mut feeds.mail,
+                        "mail" => {
+                            if pull.mirror && !feeds.mail_mirrors.contains(&pull.server) {
+                                feeds.mail_mirrors.push(pull.server.clone());
+                            }
+                            if feeds.mail_link.is_none() {
+                                feeds.mail_link = pull.link.clone();
+                            }
+                            &mut feeds.mail
+                        }
                         _ => continue,
                     };
                     if !list.contains(&job.name) {

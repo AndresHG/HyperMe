@@ -49,6 +49,7 @@ fn ready_sources() -> Sources {
         mail_to_answer: Part::Ready(0),
         proposals: 0,
         yesterday: None,
+        mail: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn parts_that_need_a_sync_are_pending_until_it_returns() {
         mail_to_answer: Part::Pending,
         proposals: 2,
         yesterday: None,
+        mail: None,
     };
     let card = morning(&snapshot, &now(), &pending);
     assert_eq!(card.meetings, Part::Pending);

@@ -43,6 +43,9 @@ pub struct Tasks {
     rules: DayRules,
     /// The 0.2 preview switch as it was at start-up (it applies after a restart).
     on: bool,
+    /// The 0.3 preview switch as it was at start-up: the morning card's mail part and Reply
+    /// in Today (spec 381 R-1).
+    v0_3: bool,
 }
 
 /// Whether the scheduler and the daily tasks run: only with the 0.2 preview on, and a config
@@ -143,12 +146,14 @@ pub fn start(app: &tauri::AppHandle) {
         .unwrap_or_default();
     let (commands, commands_rx) = tokio::sync::mpsc::unbounded_channel();
     let on = should_run_scheduler(loaded.as_deref());
+    let v0_3 = hyperme_core::preview::v0_3_or_off(loaded.as_deref());
     // The store stays open either way: the connectors keep their counts and cache in it.
     app.manage(Tasks {
         commands,
         store: store.clone(),
         rules,
         on,
+        v0_3,
     });
     // The 0.2 preview switch (crate docs of `hyperme_core::preview`): with it off, no scheduler,
     // no roll-over, no morning card and no nudges, as in 0.1. Dropping the receiver makes every
@@ -216,6 +221,7 @@ pub fn start(app: &tauri::AppHandle) {
                 store: store.clone(),
             },
             ui: AppUi(app.clone()),
+            v0_3,
         };
         hyperme_core::scheduler::run(hyperme_core::scheduler::Parts {
             clock: MacClock,
@@ -233,6 +239,7 @@ pub fn start(app: &tauri::AppHandle) {
 /// The morning card's content now, for a day question (spec 271, R-6).
 pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
     let (store, rules) = state(app)?;
+    let v0_3 = mail_on(app);
     let runner = DailyRunner {
         store: store.clone(),
         clock: hyperme_platform::presence::MacClock,
@@ -242,6 +249,7 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
             store,
         },
         ui: AppUi(app.clone()),
+        v0_3,
     };
     runner.day_card().await
 }
@@ -325,6 +333,11 @@ pub fn shared_store<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<
     app.try_state::<Tasks>().map(|tasks| tasks.store.clone())
 }
 
+/// Whether the 0.3 preview was on at start-up, with daily tasks running (spec 381 R-1).
+pub(crate) fn mail_on(app: &tauri::AppHandle) -> bool {
+    tasks_on(app).is_ok_and(|t| t.v0_3)
+}
+
 fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
     let tasks = tasks_on(app)?;
     Ok((tasks.store.clone(), tasks.rules))
@@ -361,7 +374,10 @@ impl Ui for AppUi {
     fn morning(&self, card: &MorningCard, update: bool) {
         crate::runtime::show_card(
             &self.0,
-            crate::pill::Card::Morning(crate::pill::morning_view(card)),
+            crate::pill::Card::Morning(crate::pill::morning_view_in(
+                card,
+                crate::runtime::card_room(&self.0),
+            )),
             update,
         );
     }
