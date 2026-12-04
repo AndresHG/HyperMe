@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use fake_mcp::FakeMcp;
 use hyperme_core::connectors::MemoryRequestLog;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
-use hyperme_providers::mcp::{AccountAuth, RemoteServer};
+use hyperme_providers::mcp::{AccountAuth, KeptKey, KeptServers, RemoteServer};
 
 const ACCOUNT: &str = "github:test";
 const TOKEN: &str = "invented-device-token";
@@ -117,4 +117,136 @@ async fn a_dropped_session_is_opened_again() {
         (requests, sent.as_slice()),
         (1, ["tools/call".to_owned()].as_slice())
     );
+}
+
+/// The key of the one kept client in these tests.
+fn key() -> KeptKey {
+    KeptKey {
+        account: ACCOUNT.to_owned(),
+        connector: "github".to_owned(),
+        server: "issues".to_owned(),
+        url: "https://example.test/x/issues".to_owned(),
+    }
+}
+
+fn build(url: &str) -> Result<RemoteServer, String> {
+    let store = Arc::new(MemorySecretStore::default());
+    store.set(ACCOUNT, TOKEN).map_err(|e| e.to_string())?;
+    Ok(RemoteServer::new(
+        "issues",
+        url,
+        Arc::new(AccountAuth::stored(store, ACCOUNT, None)),
+        Arc::new(MemoryRequestLog::default()),
+        Arc::new(|| time::Date::from_calendar_date(2026, time::Month::December, 4).unwrap()),
+    ))
+}
+
+/// One search on the kept client of [`key`] for `mcp`.
+async fn kept_search(
+    kept: &Arc<KeptServers>,
+    mcp: &FakeMcp,
+) -> Result<Option<rmcp::model::CallToolResult>, String> {
+    let client = kept.client(&key(), || build(mcp.url()))?;
+    kept.call_tool_cached(&key(), &client, SEARCH, None)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// #476: one client per account, connector, server and address, reused while kept; another
+/// address or account gets its own, and forgetting an account (a new sign-in, a disconnect)
+/// drops only its own.
+#[test]
+fn clients_are_kept_per_key_and_forgotten_by_account() {
+    let kept = KeptServers::new(Duration::from_secs(600));
+    let at = |account: &str, url: &str| KeptKey {
+        account: account.to_owned(),
+        url: url.to_owned(),
+        ..key()
+    };
+    let first = kept
+        .client(&at("github:work", "https://a.test"), || {
+            build("https://a.test")
+        })
+        .unwrap();
+    let again = kept
+        .client(&at("github:work", "https://a.test"), || {
+            Err("built twice".to_owned())
+        })
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &again));
+    kept.client(&at("github:work", "https://b.test"), || {
+        build("https://b.test")
+    })
+    .unwrap();
+    let home = kept
+        .client(&at("github:home", "https://a.test"), || {
+            build("https://a.test")
+        })
+        .unwrap();
+    assert!(
+        kept.client(&at("github:none", "https://a.test"), || Err::<
+            RemoteServer,
+            _,
+        >(
+            "no token"
+        ))
+        .is_err()
+    );
+    assert_eq!(kept.len(), 3);
+    kept.forget_account("github:work");
+    assert_eq!(kept.len(), 1);
+    let still = kept
+        .client(&at("github:home", "https://a.test"), || {
+            Err("built twice".to_owned())
+        })
+        .unwrap();
+    assert!(Arc::ptr_eq(&home, &still));
+}
+
+/// Review of PR 492 (3): a search that fails on a kept client drops that client, so the next
+/// search starts clean with a new client and a new session, not a broken one.
+#[tokio::test]
+async fn a_failed_search_drops_the_kept_client() {
+    let (mcp, _) = github_like().await;
+    mcp.set_delay(Duration::ZERO);
+    let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
+    assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
+    assert_eq!(kept.len(), 1);
+    mcp.fail_next(10);
+    assert!(!matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
+    assert_eq!(kept.len(), 0, "the failed client is not kept");
+    mcp.fail_next(0);
+    let before = methods(&mcp).len();
+    assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
+    let sent = methods(&mcp).split_off(before);
+    assert!(sent.iter().any(|m| m == "initialize"), "{sent:?}");
+    assert_eq!(kept.len(), 1);
+}
+
+/// Review of PR 492 (3): a kept client idle for the idle time is dropped and its session ended,
+/// so nothing stays open or reconnecting for the app's lifetime (idle CPU near 0); a search in
+/// between keeps it.
+#[tokio::test]
+async fn an_idle_kept_client_is_dropped_and_its_session_ended() {
+    let (mcp, _) = github_like().await;
+    mcp.set_delay(Duration::ZERO);
+    let idle = Duration::from_millis(300);
+    let kept = Arc::new(KeptServers::new(idle));
+    kept_search(&kept, &mcp).await.unwrap();
+    tokio::time::sleep(idle / 2).await;
+    kept_search(&kept, &mcp).await.unwrap();
+    tokio::time::sleep(idle * 2 / 3).await;
+    assert_eq!(kept.len(), 1, "used within the idle time: still kept");
+
+    tokio::time::sleep(idle * 2).await;
+    assert_eq!(kept.len(), 0);
+    // Its session is over: nothing more reaches the server while nobody searches...
+    let quiet = mcp.requests();
+    tokio::time::sleep(idle).await;
+    assert_eq!(mcp.requests(), quiet);
+    // ...and the next search opens a new one.
+    let before = methods(&mcp).len();
+    kept_search(&kept, &mcp).await.unwrap();
+    let sent = methods(&mcp).split_off(before);
+    assert!(sent.iter().any(|m| m == "initialize"), "{sent:?}");
 }

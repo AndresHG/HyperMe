@@ -9,7 +9,7 @@ use std::time::{Duration as Elapsed, Instant};
 use hyperme_core::calendar::{self, View};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, EventStore};
-use hyperme_core::tasks::{Due, Finish, NewTask, Source, TaskStore};
+use hyperme_core::tasks::{Due, Finish, NewTask, Source, Status, TaskStore};
 use hyperme_platform::task_store::SqliteTaskStore;
 use time::{Date, Duration, Month, Time, UtcDateTime, UtcOffset};
 
@@ -216,4 +216,56 @@ async fn a_busy_range_reads_fast() {
     };
     eprintln!("calendar range read: median {median:?} (bound {bound:?})");
     assert!(median < bound, "median {median:?}, bound {bound:?}");
+}
+
+/// AC-11, #474: on data shaped like the AC-11 week, with done, dropped and mirrored tasks,
+/// notes and due times, the range read returns exactly the tasks R-7 and R-12 name, field for
+/// field, oldest first: each as `task` reads it on its own, which shares no SQL with it.
+#[tokio::test]
+async fn range_read_matches_the_tasks_one_by_one() {
+    let store = SqliteTaskStore::open(&temp_db("same")).unwrap();
+    let (from, to) = calendar::range(View::Week, dec(2));
+    let mut ids = Vec::new();
+    for n in 0..3_000u32 {
+        let away = i64::from(n % 20) - 7;
+        let day = from + Duration::days(away);
+        let planned = (n % 5 != 0).then_some(day);
+        let due = (n % 3 == 0).then(|| Due {
+            date: from + Duration::days(i64::from(n % 11) - 2),
+            time: (n % 2 == 0).then(|| Time::from_hms((n % 24) as u8, 30, 0).unwrap()),
+        });
+        let mut new = task(&format!("Invented task {n}"), planned, due);
+        new.notes = (n % 4 == 0).then(|| format!("Invented notes {n}"));
+        if n % 7 == 0 {
+            new.source = Source::Mirror {
+                name: "issues".to_owned(),
+                account: Some("invented".to_owned()),
+                reference: format!("r{n}"),
+                url: Some(format!("https://example.com/{n}")),
+                untrusted: n % 2 == 0,
+            };
+        }
+        let id = store.add(new).await.unwrap();
+        match n % 6 {
+            1 => store.finish(id, Finish::Done, 1).await.unwrap(),
+            2 => store.finish(id, Finish::Dropped, 1).await.unwrap(),
+            _ => {}
+        }
+        ids.push(id);
+    }
+    let in_range = |d: Date| d >= from && d < to;
+    let mut expected = Vec::new();
+    for id in ids {
+        let t = store.task(id).await.unwrap().unwrap();
+        let shown = t.status != Status::Dropped
+            && match t.day {
+                Some(day) => in_range(day),
+                None => t.due.is_some_and(|d| in_range(d.date)),
+            };
+        if shown {
+            expected.push(t);
+        }
+    }
+    assert!(expected.len() > 500);
+    assert_eq!(store.tasks_on_days(from, to).unwrap(), expected);
 }

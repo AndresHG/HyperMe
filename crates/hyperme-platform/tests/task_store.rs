@@ -105,8 +105,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
-    // on mirrors (#389), 12 GitHub mirrors keyed by their link (#475).
-    assert_eq!(version, 12);
+    // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
+    // keyed by their link (#475).
+    assert_eq!(version, 13);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -832,14 +833,25 @@ fn mirror(name: &str, account: &str, reference: &str, url: Option<&str>, title: 
 /// `issues`) are keyed by their link from now on. The upgrade re-keys those stored under the
 /// old numeric id, open or finished, to their stored link, in place: same task, day and
 /// blockers, so the next pull updates them instead of adding a second task. Rows that are not
-/// GitHub mirrors, have no link, or whose link is already some task's key are left as they are.
-/// Invented data only.
+/// GitHub mirrors, have no link, or whose link is already some task's key are left as they are;
+/// of two old rows of one account with the same link, only one takes it (the open one, else the
+/// newest), so the store always opens (coordinator's review of PR 492). From version 11 (before
+/// #474's index) and from 12. Invented data only.
 #[tokio::test]
-async fn the_upgrade_keys_github_mirrors_by_their_link() {
-    let path = temp_db("github_link_keys");
+async fn the_upgrade_keys_github_mirrors_by_their_link_from_11() {
+    link_key_upgrade(11).await;
+}
+
+#[tokio::test]
+async fn the_upgrade_keys_github_mirrors_by_their_link_from_12() {
+    link_key_upgrade(12).await;
+}
+
+async fn link_key_upgrade(from: u32) {
+    let path = temp_db(&format!("github_link_keys_{from}"));
     let store = SqliteTaskStore::open(&path).unwrap();
     let url = |n: u32| format!("https://github.com/acme/app/issues/{n}");
-    let (u1, u2, u3, u4) = (url(1), url(2), url(3), url(4));
+    let (u1, u2, u3, u4, u5, u6) = (url(1), url(2), url(3), url(4), url(5), url(6));
     let open = store
         .add(mirror(
             "issues",
@@ -910,10 +922,48 @@ async fn the_upgrade_keys_github_mirrors_by_their_link() {
         ))
         .await
         .unwrap();
+    // Two old rows with one link: the open one takes it, though the done one is newer...
+    let twin_open = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9006",
+            Some(&u5),
+            "Twin open",
+        ))
+        .await
+        .unwrap();
+    let twin_done = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9007",
+            Some(&u5),
+            "Twin done",
+        ))
+        .await
+        .unwrap();
+    store.finish(twin_done, Finish::Done, 6).await.unwrap();
+    // ...and of two finished ones, the newest.
+    let older = store
+        .add(mirror("issues", "github:work", "9008", Some(&u6), "Older"))
+        .await
+        .unwrap();
+    let newer = store
+        .add(mirror("issues", "github:work", "9009", Some(&u6), "Newer"))
+        .await
+        .unwrap();
+    store.finish(older, Finish::Done, 7).await.unwrap();
+    store.finish(newer, Finish::Dropped, 8).await.unwrap();
     drop(store);
 
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("PRAGMA user_version = 11").unwrap();
+    // As the file was at `from`: 11 had no index on day and due date yet (#474).
+    if from == 11 {
+        db.execute_batch("DROP INDEX task_day_due").unwrap();
+    }
+    db.execute_batch(&format!("PRAGMA user_version = {from}"))
+        .unwrap();
     let count = |db: &rusqlite::Connection| -> i64 {
         db.query_row("SELECT count(*) FROM task", [], |r| r.get(0))
             .unwrap()
@@ -938,6 +988,10 @@ async fn the_upgrade_keys_github_mirrors_by_their_link() {
     );
     assert_eq!(reference_of(calendar).await, "12345");
     assert_eq!(reference_of(other).await, u4);
+    assert_eq!(reference_of(twin_open).await, u5);
+    assert_eq!(reference_of(twin_done).await, "9007");
+    assert_eq!(reference_of(older).await, "9008");
+    assert_eq!(reference_of(newer).await, u6);
     assert_eq!(
         store.task(done).await.unwrap().unwrap().status,
         Status::Done
@@ -964,4 +1018,55 @@ async fn the_upgrade_keys_github_mirrors_by_their_link() {
     drop(store);
     let db = rusqlite::Connection::open(&path).unwrap();
     assert_eq!(count(&db), before);
+}
+
+/// #474: migration 12 only adds the Calendar's index on day and due date. A file at version 11
+/// with tasks gains the index on open, and every row stays as it was.
+#[tokio::test]
+async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
+    let path = temp_db("calendar_index_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut planned = new("Planned");
+    planned.day = Some(day(THU));
+    store.add(planned).await.unwrap();
+    store.add(issue("301", "Mirrored")).await.unwrap();
+    let done = store.add(new("Done")).await.unwrap();
+    store.finish(done, Finish::Done, 1).await.unwrap();
+    drop(store);
+
+    let rows = |db: &rusqlite::Connection| -> Vec<Vec<rusqlite::types::Value>> {
+        let mut query = db.prepare("SELECT * FROM task ORDER BY id").unwrap();
+        let columns = query.column_count();
+        query
+            .query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let has_index = |db: &rusqlite::Connection| -> bool {
+        db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'task_day_due'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP INDEX task_day_due; PRAGMA user_version = 11;")
+        .unwrap();
+    assert!(!has_index(&db));
+    let before = rows(&db);
+    assert_eq!(before.len(), 3);
+    drop(db);
+
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert!(has_index(&db));
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        13
+    );
+    assert_eq!(rows(&db), before);
 }

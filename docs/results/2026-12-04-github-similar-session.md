@@ -52,14 +52,42 @@ measured: the live check timed whole searches only. Two limits stay either way:
 ## The change
 
 The app now keeps one search client per account, connector, server and address
-(`tasks::search_server`), dropped with the account's sign-in on a new sign-in or a disconnect.
-Each search after the first reuses its open session. Unit test:
-`search_clients_are_kept_per_account_and_server` (app).
+(`hyperme_providers::mcp::KeptServers`, used by `tasks::search_server` and `tasks::search_with`).
+It serves GitHub's and Linear's searches alike. Rules, each tested against the fake
+(`similar_session.rs`):
+
+- each search after the first reuses the open session (`a_warm_client_searches_in_one_request`);
+- a search that fails or is skipped drops its client, so the next starts with a new one
+  (`a_failed_search_drops_the_kept_client`);
+- a client unused for 10 minutes is dropped, which ends its session, so no session or event
+  stream stays open while nobody searches (`an_idle_kept_client_is_dropped_and_its_session_ended`,
+  with a short idle time);
+- a new sign-in or a disconnect drops the account's clients
+  (`clients_are_kept_per_key_and_forgotten_by_account`).
 
 ## To confirm live (not run)
 
-The live check now runs four searches on one kept client and prints each one's time, the first
-cold and the rest warm (`GITHUB=1 GITHUB_ONLY=1 cargo run -p hyperme-providers --example
-linear_live_check`). It is read only. It was not run here: a live call waits for the 0.3
-coordinator's yes. If the warm searches still miss 1.5 s, changing R-29's cut-off for GitHub is
-the owner's call.
+#476 stays open until this runs. It is read only, and was not run here: a live call waits for the
+0.3 coordinator's yes and the owner.
+
+```bash
+GITHUB=1 PAUSE_MINUTES=5 cargo run -p hyperme-providers --example linear_live_check
+```
+
+This signs in to Linear (the consent page, `read` only) and borrows the `gh` token for GitHub, as
+PR 473's run did. For each tracker it prints:
+
+1. Four searches on one kept client: `cold`, then three `warm`, each with its time and whether it
+   was answered.
+2. After a 5 minute pause on the same client, one more search, its time and whether it was
+   answered. That tells whether the server still holds an idle session (fast), dropped it and
+   rmcp opened a new one (about the cold time), or the search failed.
+3. A probe by hand: whether `initialize` returns an `mcp-session-id`, the status of
+   `notifications/initialized`, whether a GET for the event stream on that session is accepted
+   (its status, and whether it is an event stream), and the DELETE's status.
+
+Statuses, yes/no and timings only. With two trackers the pause runs twice, so the run takes
+about 12 minutes more. `GITHUB_ONLY=1` skips Linear, but it runs GitHub's checks three times,
+each with its own pause.
+
+If the warm searches still miss 1.5 s, changing R-29's cut-off for GitHub is the owner's call.
