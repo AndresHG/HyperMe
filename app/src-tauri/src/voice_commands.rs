@@ -1197,10 +1197,11 @@ fn with_similar(
 /// it was skipped (no fresh token, a `401`) or failed.
 async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
     // The client is built off the async threads: it may read the Keychain (review of PR 437).
-    let server = {
+    // It is kept between searches, so its MCP session stays open (#476).
+    let (key, server) = {
         let (app, search) = (app.clone(), search.clone());
         tokio::task::spawn_blocking(move || {
-            crate::tasks::account_server(&app, &search.connector, &search.server, &search.account)
+            crate::tasks::search_server(&app, &search.connector, &search.server, &search.account)
         })
         .await
         .ok()?
@@ -1209,15 +1210,9 @@ async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<Simi
     let serde_json::Value::Object(arguments) = search.arguments.clone() else {
         return None;
     };
-    let result = server
-        .call_tool_cached(
-            &search.tool,
-            Some(arguments),
-            std::slice::from_ref(&search.tool),
-        )
+    let answer = crate::tasks::search_with(&key, &server, &search.tool, arguments)
         .await
         .ok()??;
-    let answer = serde_json::to_value(&result).ok()?;
     if answer["isError"] == serde_json::Value::Bool(true) {
         return None;
     }

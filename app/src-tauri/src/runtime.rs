@@ -405,13 +405,12 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     } else {
         Duration::ZERO
     };
+    let mic = CpalMicrophone::with_preference(mic_tx, SAMPLE_RATE, microphones);
+    // The first dictation would otherwise build the stream on key-down (#441); only with the
+    // permission granted, so a launch never prompts.
+    mic.prepare(hyperme_platform::permissions::microphone().granted());
     let parts = Parts {
-        mic: Muting::new(
-            CpalMicrophone::with_preference(mic_tx, SAMPLE_RATE, microphones),
-            SystemOutputMute::default(),
-            mute,
-            mute_delay,
-        ),
+        mic: Muting::new(mic, SystemOutputMute::default(), mute, mute_delay),
         providers,
         inserter: ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER),
         focus: MacFocus,

@@ -105,8 +105,9 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
-    // on mirrors (#389).
-    assert_eq!(version, 11);
+    // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
+    // keyed by their link (#475).
+    assert_eq!(version, 13);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -811,4 +812,275 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     };
     assert!(mark(github));
     assert!(!mark(calendar));
+}
+
+/// A mirror with every source column given, for the #475 upgrade.
+fn mirror(name: &str, account: &str, reference: &str, url: Option<&str>, title: &str) -> NewTask {
+    NewTask {
+        source: Source::Mirror {
+            name: name.into(),
+            account: Some(account.into()),
+            reference: reference.into(),
+            url: url.map(str::to_owned),
+            untrusted: name == "issues",
+        },
+        day: Some(day(THU)),
+        ..new(title)
+    }
+}
+
+/// #475: GitHub's `search_issues` no longer sends the issue id, so GitHub mirrors (source
+/// `issues`) are keyed by their link from now on. The upgrade re-keys those stored under the
+/// old numeric id, open or finished, to their stored link, in place: same task, day and
+/// blockers, so the next pull updates them instead of adding a second task. Rows that are not
+/// GitHub mirrors, have no link, or whose link is already some task's key are left as they are;
+/// of two old rows of one account with the same link, only one takes it (the open one, else the
+/// newest), so the store always opens (coordinator's review of PR 492). From version 11 (before
+/// #474's index) and from 12. Invented data only.
+#[tokio::test]
+async fn the_upgrade_keys_github_mirrors_by_their_link_from_11() {
+    link_key_upgrade(11).await;
+}
+
+#[tokio::test]
+async fn the_upgrade_keys_github_mirrors_by_their_link_from_12() {
+    link_key_upgrade(12).await;
+}
+
+async fn link_key_upgrade(from: u32) {
+    let path = temp_db(&format!("github_link_keys_{from}"));
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let url = |n: u32| format!("https://github.com/acme/app/issues/{n}");
+    let (u1, u2, u3, u4, u5, u6) = (url(1), url(2), url(3), url(4), url(5), url(6));
+    let open = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9001",
+            Some(&u1),
+            "Open one",
+        ))
+        .await
+        .unwrap();
+    let done = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9002",
+            Some(&u2),
+            "Done one",
+        ))
+        .await
+        .unwrap();
+    store.finish(done, Finish::Done, 5).await.unwrap();
+    let linkless = store
+        .add(mirror("issues", "github:work", "9005", None, "No link"))
+        .await
+        .unwrap();
+    // Already keyed by its link, and an old row with the same link: the old row stays.
+    let new_key = store
+        .add(mirror("issues", "github:work", &u3, Some(&u3), "New key"))
+        .await
+        .unwrap();
+    let clash = store
+        .add(mirror("issues", "github:work", "9003", Some(&u3), "Clash"))
+        .await
+        .unwrap();
+    let linear = store
+        .add(mirror(
+            "linear",
+            "linear:work",
+            "5f0c2e9a-1111-4222-8333-944455556666",
+            Some("https://linear.app/acme/issue/MOB-4/x"),
+            "Linear one",
+        ))
+        .await
+        .unwrap();
+    let calendar = store
+        .add(mirror(
+            "calendar",
+            "google:work",
+            "12345",
+            Some("https://calendar.example/event/12345"),
+            "Event",
+        ))
+        .await
+        .unwrap();
+    // A local task blocked by the open mirror keeps its link through the upgrade.
+    let mut local = new("Write the release notes");
+    local.day = Some(day(THU));
+    local.blocked_by = vec![open];
+    let local = store.add(local).await.unwrap();
+    // The same mirror in another account keeps its own key and row.
+    let other = store
+        .add(mirror(
+            "issues",
+            "github:home",
+            "9004",
+            Some(&u4),
+            "Other account",
+        ))
+        .await
+        .unwrap();
+    // Two old rows with one link: the open one takes it, though the done one is newer...
+    let twin_open = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9006",
+            Some(&u5),
+            "Twin open",
+        ))
+        .await
+        .unwrap();
+    let twin_done = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9007",
+            Some(&u5),
+            "Twin done",
+        ))
+        .await
+        .unwrap();
+    store.finish(twin_done, Finish::Done, 6).await.unwrap();
+    // ...and of two finished ones, the newest.
+    let older = store
+        .add(mirror("issues", "github:work", "9008", Some(&u6), "Older"))
+        .await
+        .unwrap();
+    let newer = store
+        .add(mirror("issues", "github:work", "9009", Some(&u6), "Newer"))
+        .await
+        .unwrap();
+    store.finish(older, Finish::Done, 7).await.unwrap();
+    store.finish(newer, Finish::Dropped, 8).await.unwrap();
+    drop(store);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    // As the file was at `from`: 11 had no index on day and due date yet (#474).
+    if from == 11 {
+        db.execute_batch("DROP INDEX task_day_due").unwrap();
+    }
+    db.execute_batch(&format!("PRAGMA user_version = {from}"))
+        .unwrap();
+    let count = |db: &rusqlite::Connection| -> i64 {
+        db.query_row("SELECT count(*) FROM task", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = count(&db);
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let reference = |task: Task| match task.source {
+        Source::Mirror { reference, .. } => reference,
+        Source::HyperMe => panic!("a mirror"),
+    };
+    let reference_of = async |id| reference(store.task(id).await.unwrap().unwrap());
+    assert_eq!(reference_of(open).await, u1);
+    assert_eq!(reference_of(done).await, u2);
+    assert_eq!(reference_of(linkless).await, "9005");
+    assert_eq!(reference_of(new_key).await, u3);
+    assert_eq!(reference_of(clash).await, "9003");
+    assert_eq!(
+        reference_of(linear).await,
+        "5f0c2e9a-1111-4222-8333-944455556666"
+    );
+    assert_eq!(reference_of(calendar).await, "12345");
+    assert_eq!(reference_of(other).await, u4);
+    assert_eq!(reference_of(twin_open).await, u5);
+    assert_eq!(reference_of(twin_done).await, "9007");
+    assert_eq!(reference_of(older).await, "9008");
+    assert_eq!(reference_of(newer).await, u6);
+    assert_eq!(
+        store.task(done).await.unwrap().unwrap().status,
+        Status::Done
+    );
+    assert!(!store.ready(local).unwrap(), "still blocked by the mirror");
+
+    // The next pull, keyed by the link, finds the same rows: nothing added, nothing lost.
+    let pulled = store
+        .upsert_mirror(
+            mirror("issues", "github:work", &u1, Some(&u1), "Open one, renamed"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled, open);
+    let pulled = store
+        .upsert_mirror(
+            mirror("issues", "github:work", &u2, Some(&u2), "Done one"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled, done);
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(count(&db), before);
+}
+
+/// #474: migration 12 only adds the Calendar's index on day and due date. A file at version 11
+/// with tasks gains the index on open, and every row stays as it was.
+#[tokio::test]
+async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
+    let path = temp_db("calendar_index_upgrade");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let mut planned = new("Planned");
+    planned.day = Some(day(THU));
+    store.add(planned).await.unwrap();
+    store.add(issue("301", "Mirrored")).await.unwrap();
+    let done = store.add(new("Done")).await.unwrap();
+    store.finish(done, Finish::Done, 1).await.unwrap();
+    drop(store);
+
+    let rows = |db: &rusqlite::Connection| -> Vec<Vec<rusqlite::types::Value>> {
+        let mut query = db.prepare("SELECT * FROM task ORDER BY id").unwrap();
+        let columns = query.column_count();
+        query
+            .query_map([], |r| (0..columns).map(|i| r.get(i)).collect())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let has_index = |db: &rusqlite::Connection| -> bool {
+        db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'task_day_due'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+            == 1
+    };
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP INDEX task_day_due; PRAGMA user_version = 11;")
+        .unwrap();
+    assert!(!has_index(&db));
+    let before = rows(&db);
+    assert_eq!(before.len(), 3);
+    drop(db);
+
+    drop(SqliteTaskStore::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert!(has_index(&db));
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        13
+    );
+    assert_eq!(rows(&db), before);
+}
+
+/// #474: a task column that cannot be read as text (here a blob) says which column, as
+/// `Row::get` does.
+#[tokio::test]
+async fn a_bad_task_column_is_named_by_its_index() {
+    let path = temp_db("bad_column");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let id = store.add(new("Planned")).await.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE task SET day = x'01' WHERE id = ?1", [id])
+        .unwrap();
+    let err = store.task(id).await.unwrap_err().to_string();
+    assert!(err.contains("index: 4"), "{err}");
 }

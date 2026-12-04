@@ -170,6 +170,36 @@ const MIGRATIONS: &[&str] = &[
     // they are wrapped before their next pull marks them.
     "ALTER TABLE task ADD COLUMN source_untrusted INTEGER NOT NULL DEFAULT 0;
     UPDATE task SET source_untrusted = 1 WHERE source = 'issues';",
+    // 12: the Calendar's tasks of a range, open or done (specs/232-calendar, R-12; #474).
+    // Only adds an index: no row changes.
+    "CREATE INDEX IF NOT EXISTS task_day_due ON task (day, due_date);",
+    // 13: GitHub mirrors keyed by their link (#475): `search_issues` no longer sends the
+    // numeric issue id the key was. Each GitHub mirror (source `issues`, a github.com link)
+    // still keyed by a number takes its stored link as its key, in place, open or finished, so
+    // the next pull updates the same task and keeps its day and blockers. Never two tasks with
+    // one key, none removed: a row whose link is already some task's key keeps its old key, and
+    // of several number-keyed rows of one account with the same link only one takes it (the
+    // open one, else the newest); the others keep their old keys.
+    "UPDATE task SET source_ref = source_url
+     WHERE source = 'issues'
+       AND source_url LIKE 'https://github.com/%/issues/%'
+       AND source_ref <> '' AND source_ref NOT GLOB '*[^0-9]*'
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS other
+           WHERE other.source = task.source
+             AND other.source_account IS task.source_account
+             AND other.source_ref = task.source_url
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS twin
+           WHERE twin.source = task.source
+             AND twin.source_account IS task.source_account
+             AND twin.source_url = task.source_url
+             AND twin.id <> task.id
+             AND twin.source_ref <> '' AND twin.source_ref NOT GLOB '*[^0-9]*'
+             AND ((twin.status = 'open') > (task.status = 'open')
+                  OR ((twin.status = 'open') = (task.status = 'open') AND twin.id > task.id))
+       );",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
@@ -323,91 +353,103 @@ fn source_columns(source: &Source) -> SourceColumns<'_> {
     }
 }
 
-/// A task row as text, before its dates are parsed.
-struct RawTask {
-    id: TaskId,
-    title: String,
-    notes: Option<String>,
-    status: String,
-    day: Option<String>,
-    due_date: Option<String>,
-    due_time: Option<String>,
-    source: String,
-    source_account: Option<String>,
-    source_ref: Option<String>,
-    source_url: Option<String>,
-    source_untrusted: bool,
-    created_at: i64,
-    arrived_day: String,
-    rolled: u32,
-    finished_at: Option<i64>,
-    check_date: bool,
-}
-
-impl RawTask {
-    fn from_row(row: &Row<'_>) -> rusqlite::Result<RawTask> {
-        Ok(RawTask {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            notes: row.get(2)?,
-            status: row.get(3)?,
-            day: row.get(4)?,
-            due_date: row.get(5)?,
-            due_time: row.get(6)?,
-            source: row.get(7)?,
-            source_account: row.get(8)?,
-            source_ref: row.get(9)?,
-            source_url: row.get(10)?,
-            created_at: row.get(11)?,
-            arrived_day: row.get(12)?,
-            rolled: row.get(13)?,
-            finished_at: row.get(14)?,
-            check_date: row.get(15)?,
-            source_untrusted: row.get(16)?,
-        })
-    }
-
-    fn into_task(self) -> Result<Task, TaskError> {
-        let status = match self.status.as_str() {
+/// A task from a row of [`TASK_COLUMNS`]. The outer error is SQLite's; the inner one a value
+/// that does not parse. Text columns that become a status, a date or a time are read in
+/// place, not copied: with 10,000 rows (spec 232, AC-11) that saves about 2 ms (#474).
+fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
+    // A conversion error names its column, as `Row::get` does.
+    let failed = |i: usize, kind: rusqlite::types::Type| {
+        move |e| rusqlite::Error::FromSqlConversionFailure(i, kind, Box::new(e))
+    };
+    let text = |i: usize| {
+        let value = row.get_ref(i)?;
+        value.as_str().map_err(failed(i, value.data_type()))
+    };
+    let optional_text = |i: usize| {
+        let value = row.get_ref(i)?;
+        value.as_str_or_null().map_err(failed(i, value.data_type()))
+    };
+    let (status, day, due_date, due_time, source, arrived_day) = (
+        text(3)?,
+        optional_text(4)?,
+        optional_text(5)?,
+        optional_text(6)?,
+        text(7)?,
+        text(12)?,
+    );
+    let parsed = (|| {
+        let status = match status {
             "open" => Status::Open,
             "done" => Status::Done,
             "dropped" => Status::Dropped,
             other => return Err(store_error(format!("bad status {other:?}"))),
         };
-        let due = match self.due_date {
+        let due = match due_date {
             Some(date) => Some(Due {
-                date: parse_date(&date)?,
-                time: self.due_time.as_deref().map(parse_time).transpose()?,
+                date: parse_date(date)?,
+                time: due_time.map(parse_time).transpose()?,
             }),
             None => None,
         };
-        let source = if self.source == "hyperme" {
-            Source::HyperMe
-        } else {
-            Source::Mirror {
-                name: self.source,
-                account: self.source_account,
-                reference: self.source_ref.unwrap_or_default(),
-                url: self.source_url,
-                untrusted: self.source_untrusted,
-            }
-        };
-        Ok(Task {
-            id: self.id,
-            title: self.title,
-            notes: self.notes,
+        Ok((
             status,
-            day: self.day.as_deref().map(parse_date).transpose()?,
+            day.map(parse_date).transpose()?,
             due,
-            source,
-            created_at: self.created_at,
-            arrived_day: parse_date(&self.arrived_day)?,
-            rolled: self.rolled,
-            finished_at: self.finished_at,
-            blocked_by: Vec::new(),
-            check_date: self.check_date,
-        })
-    }
+            parse_date(arrived_day)?,
+        ))
+    })();
+    let (status, day, due, arrived_day) = match parsed {
+        Ok(parsed) => parsed,
+        Err(e) => return Ok(Err(e)),
+    };
+    let source = if source == "hyperme" {
+        Source::HyperMe
+    } else {
+        Source::Mirror {
+            name: source.to_owned(),
+            account: row.get(8)?,
+            reference: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            url: row.get(10)?,
+            untrusted: row.get(16)?,
+        }
+    };
+    Ok(Ok(Task {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        notes: row.get(2)?,
+        status,
+        day,
+        due,
+        source,
+        created_at: row.get(11)?,
+        arrived_day,
+        rolled: row.get(13)?,
+        finished_at: row.get(14)?,
+        blocked_by: Vec::new(),
+        check_date: row.get(15)?,
+    }))
+}
+
+/// Every task a query of [`TASK_COLUMNS`] returns, in its order.
+fn read_tasks(
+    query: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Task>, TaskError> {
+    sql(query.query_map(params, task_from_row))?
+        .map(|row| sql(row)?)
+        .collect()
+}
+
+/// One task by id, without its blockers.
+fn read_task(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
+    sql(db
+        .query_row(
+            &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
+            [id],
+            task_from_row,
+        )
+        .optional())?
+    .transpose()
 }
 
 fn exists(db: &Connection, id: TaskId) -> Result<(), TaskError> {
@@ -502,14 +544,7 @@ fn remove_in(tx: &Connection, id: TaskId) -> Result<(), TaskError> {
 
 /// One task, open or finished, with its blockers (oldest first).
 fn load(db: &Connection, id: TaskId) -> Result<Option<Task>, TaskError> {
-    let raw: Option<RawTask> = sql(db
-        .query_row(
-            &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
-            [id],
-            RawTask::from_row,
-        )
-        .optional())?;
-    let Some(mut task) = raw.map(RawTask::into_task).transpose()? else {
+    let Some(mut task) = read_task(db, id)? else {
         return Ok(None);
     };
     let mut links =
@@ -686,32 +721,26 @@ impl SqliteTaskStore {
             "SELECT {TASK_COLUMNS} FROM task
              WHERE day BETWEEN ?1 AND ?2 OR due_date BETWEEN ?1 AND ?2 ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> = sql(sql(
-            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
-        )?
-        .collect())?;
-        raw.into_iter().map(RawTask::into_task).collect()
+        read_tasks(&mut query, params![date_text(from), date_text(to)])
     }
 
     /// The tasks the Calendar section shows on the local days `[from, to)` (specs/232-calendar,
     /// R-7, R-12): open and done tasks whose day is in the range, and those with no day whose
-    /// due day is, oldest first; their blockers are left out. No index of its own: with 10,000
-    /// of 50,000 tasks in the week (AC-11 test) a scan is faster than indexes on `day` and
-    /// `due_date` (about 12 ms against 16 ms for the whole read, release, 3 December 2026).
+    /// due day is, oldest first; their blockers are left out. The ids come from two ranges of
+    /// `task_day_due` and the rows are read in id order, so nothing is sorted; with 10,000 of
+    /// 50,000 tasks in the week (AC-11 test) this beats a scan, and the `OR` or a `UNION ALL`
+    /// of whole rows, which scan or sort (#474, `docs/results/2026-12-04-tasks-on-days.md`).
     pub fn tasks_on_days(&self, from: Date, to: Date) -> Result<Vec<Task>, TaskError> {
         let db = self.db();
         let mut query = sql(db.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM task
-             WHERE status != 'dropped'
-               AND (day >= ?1 AND day < ?2
-                    OR day IS NULL AND due_date >= ?1 AND due_date < ?2)
+             WHERE id IN (SELECT id FROM task WHERE day >= ?1 AND day < ?2
+                          UNION ALL
+                          SELECT id FROM task WHERE day IS NULL AND due_date >= ?1 AND due_date < ?2)
+               AND status != 'dropped'
              ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> = sql(sql(
-            query.query_map(params![date_text(from), date_text(to)], RawTask::from_row)
-        )?
-        .collect())?;
-        raw.into_iter().map(RawTask::into_task).collect()
+        read_tasks(&mut query, params![date_text(from), date_text(to)])
     }
 
     /// `day`'s line of the day log; zeros for a day with none.
@@ -820,15 +849,7 @@ impl SqliteTaskStore {
     }
 
     fn task_now(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
-        let db = self.db();
-        let raw: Option<RawTask> = sql(db
-            .query_row(
-                &format!("SELECT {TASK_COLUMNS} FROM task WHERE id = ?1"),
-                [id],
-                RawTask::from_row,
-            )
-            .optional())?;
-        raw.map(RawTask::into_task).transpose()
+        read_task(&self.db(), id)
     }
 
     /// Every open task with its blockers, at once: for a caller already on a blocking thread.
@@ -837,11 +858,7 @@ impl SqliteTaskStore {
         let mut query = sql(db.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM task WHERE status = 'open' ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> = sql(sql(query.query_map([], RawTask::from_row))?.collect())?;
-        let mut tasks = raw
-            .into_iter()
-            .map(RawTask::into_task)
-            .collect::<Result<Vec<Task>, TaskError>>()?;
+        let mut tasks = read_tasks(&mut query, [])?;
         let mut links = sql(db.prepare(
             "SELECT blocked, blocker FROM task_block
              WHERE blocked IN (SELECT id FROM task WHERE status = 'open')
@@ -989,12 +1006,7 @@ impl SqliteTaskStore {
             "{WANTED} SELECT {TASK_COLUMNS} FROM task WHERE id IN (SELECT id FROM wanted)
              ORDER BY id"
         )))?;
-        let raw: Vec<RawTask> =
-            sql(sql(query.query_map(params![today, day_began_ms], RawTask::from_row))?.collect())?;
-        let mut tasks = raw
-            .into_iter()
-            .map(RawTask::into_task)
-            .collect::<Result<Vec<Task>, TaskError>>()?;
+        let mut tasks = read_tasks(&mut query, params![today, day_began_ms])?;
 
         let mut links = sql(db.prepare(&format!(
             "{WANTED} SELECT blocked, blocker FROM task_block

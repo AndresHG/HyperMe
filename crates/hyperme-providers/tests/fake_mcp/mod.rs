@@ -58,6 +58,11 @@ struct Seen {
     /// `create_event` without the write scope (spec 232, B1): with the RFC 6750 header, or with
     /// only a body naming it.
     scope_refused: Option<(String, ScopeRefusal)>,
+    /// Every request waits this long before it is answered, as a far server's round trip
+    /// (#476: the timing breakdown of a cold and a warm search).
+    delay: std::time::Duration,
+    /// Requests that name a session get HTTP 404, as a server that dropped its sessions.
+    forget_sessions: bool,
 }
 
 /// How the fake says a token lacks a scope.
@@ -260,6 +265,22 @@ impl FakeMcp {
         self.seen.lock().unwrap().fail_next = n;
     }
 
+    /// Makes every request wait `delay` before it is answered.
+    pub fn set_delay(&self, delay: std::time::Duration) {
+        self.seen.lock().unwrap().delay = delay;
+    }
+
+    /// From now on, a request that names a session gets HTTP 404 (the session is gone), until
+    /// a new session is opened; then sessions are kept again.
+    pub fn forget_sessions(&self) {
+        self.seen.lock().unwrap().forget_sessions = true;
+    }
+
+    /// How many HTTP requests reached the server, any method.
+    pub fn requests(&self) -> usize {
+        self.seen.lock().unwrap().auth.len()
+    }
+
     /// Every JSON-RPC message received, in order.
     pub fn messages(&self) -> Vec<serde_json::Value> {
         self.seen.lock().unwrap().messages.clone()
@@ -287,6 +308,24 @@ async fn answer(
     accept: &Accept,
     mode: Mode,
 ) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let delay = seen.lock().unwrap().delay;
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    let named_session = request.headers().contains_key("mcp-session-id");
+    {
+        let mut seen = seen.lock().unwrap();
+        if seen.forget_sessions {
+            if named_session {
+                seen.auth.push(String::new());
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Full::new(Bytes::new()).boxed())
+                    .unwrap();
+            }
+            seen.forget_sessions = false;
+        }
+    }
     let header = request
         .headers()
         .get("authorization")
