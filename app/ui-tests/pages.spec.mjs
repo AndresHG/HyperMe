@@ -2665,3 +2665,99 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date').first()).not.toHaveText('23');
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
+
+// Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
+// three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
+// subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread
+// id only (review of PR 451); "n more" opens Today. Invented data.
+test('pill-card-mail', async ({ page }) => {
+  const mail = (sender, subject, preview, time) => ({ thread: `t-${sender}`, sender, subject, preview, time, link: 'https://mail.google.com/mail/#all/x' });
+  const card = {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: null,
+    meetings: '2 meetings · first: Design review, 10:00',
+    tasks: [
+      { title: 'Send the quarterly numbers', tone: 'due', mark: 'due 12:00' },
+      { title: 'Book the flights', tone: '', mark: '' },
+      { title: 'Review the onboarding copy', tone: 'unblocked', mark: 'unblocked' },
+      { title: 'Renew the domain', tone: '', mark: '' },
+      { title: 'Call the venue', tone: '', mark: '' },
+      { title: 'Write the release notes', tone: '', mark: 'rolled 1' },
+    ],
+    todos_more: '3 more',
+    mail_part: {
+      title: 'Mail waiting for you · 8',
+      rows: [
+        mail('Alex Rivera', 'Invoice 1042', 'Could you confirm the payment date for invoice 1042?', '09:12'),
+        mail('Marta Gil', 'Agenda para el jueves', '¿Puedes revisar la agenda antes del jueves?', '08:40'),
+        mail('Sam Okafor', 'Offsite dates', 'Which of the two weekends works better for the team offsite?', '1 Dec'),
+        mail('Priya Nair', 'Contract question', 'One clause in section 4 needs a second look before we sign.', '30 Nov'),
+        mail('noreply-billing@example.test', 'Your receipt', 'Thanks for your payment.', '29 Nov'),
+      ],
+      more: '3 more',
+    },
+    footer: '3 waiting on blockers · 1 proposal · Yesterday: 4 done', mail: null, stale: null,
+  };
+  // 638 pt is pill.rs `card_size` for this card: the panel fits it exactly, keys included.
+  await open(page, 'pill.html', { width: 360, height: 638 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card);
+  await expect(page.locator('#card .mail')).toHaveCount(5);
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector('#card');
+    const keys = card.querySelector('.keys').getBoundingClientRect();
+    return { overflow: card.scrollHeight - card.clientHeight, keysBottom: keys.bottom, height: card.clientHeight };
+  });
+  expect(fits.overflow).toBe(0);
+  expect(fits.keysBottom).toBeLessThanOrEqual(fits.height - 20);
+  await expect(page).toHaveScreenshot('pill-card-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.locator('#card .mail').nth(1).getByRole('button', { name: 'Reply' }).click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'card_mail_reply').map((i) => i.args.thread)).toEqual(['t-Marta Gil']);
+  // Reply calls nothing else: no model and no connector tool from the page.
+  expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
+  await page.locator('#card .more-line').first().click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_open_today');
+});
+
+// Spec 381 AC-1 (R-1): with the 0.3 preview off the view has no new fields, and the card is
+// 0.2's: no mail part, no Reply, no "n more" line.
+test('pill-card-0-2', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: 'Yesterday: 4 done', meetings: null,
+    tasks: [{ title: 'Book the flights', tone: '', mark: '' }],
+    footer: '3 more in Today', mail: '8 mails to answer', stale: null, todos_more: null, mail_part: null,
+  }));
+  await expect(page.locator('#card .mail')).toHaveCount(0);
+  await expect(page.locator('#card .more-line')).toHaveCount(0);
+  await expect(page.locator('#card')).not.toContainText('Reply');
+  await expect(page.locator('#card')).toContainText('8 mails to answer');
+});
+
+// Spec 381 AC-5 (R-9, R-10): a Reply task in Today carries Reply, which sends its task id; other
+// lines do not; the sidebar gains no section.
+test('home-today-reply', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_today: {
+        lines: [
+          { id: 1, title: 'Review the design tokens pull request', marks: [], rolled: 0, stale: false, reply: false },
+          { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
+          { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
+        ],
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+      },
+    };
+  });
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root [data-piece="task-row"]');
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator('#today-root button.reply')).toHaveCount(1);
+  await expect(rows.nth(1).locator('button.reply')).toHaveText('Reply');
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(1).locator('button.reply').click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'tasks_reply').map((i) => i.args.id)).toEqual([7]);
+  await expect(page.locator('nav a')).not.toContainText(['Mail']);
+});

@@ -220,6 +220,11 @@ export const commands = {
 	/**  "Later" on the card. */
 	cardDismiss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_dismiss", undefined, options),
 	/**
+	 *  Reply on a mail of the morning card (spec 381 R-5): that thread in Gmail in the browser.
+	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
+	 */
+	cardMailReply: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { thread }, options),
+	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
 	 */
@@ -445,6 +450,11 @@ export const commands = {
 	 *  close it there too.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
+	/**
+	 *  Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
+	 *  Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+	 */
+	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
 	/**
@@ -1811,6 +1821,11 @@ export type LineRow = {
 	/**  Rolled over too often: ask keep, pick a day or drop (R-14). */
 	stale: boolean,
 	rolled: number,
+	/**
+	 *  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9, only with
+	 *  the 0.3 preview on).
+	 */
+	reply: boolean,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
@@ -1818,6 +1833,69 @@ export type LocalServerView = {
 	port: number,
 	endpoint: string,
 	models: string[],
+};
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart = MailPart_Serialize | MailPart_Deserialize;
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart_Deserialize = {
+	/**  "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8). */
+	title: string,
+	rows: MailRow_Deserialize[],
+	more?: string | null,
+};
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart_Serialize = {
+	/**  "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8). */
+	title: string,
+	rows: MailRow_Serialize[],
+	more: string | null,
+};
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow = MailRow_Serialize | MailRow_Deserialize;
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow_Deserialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
+	sender: string,
+	subject: string,
+	preview: string,
+	/**  `09:12` today, `1 Dec` on an earlier day. */
+	time: string,
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
+	link?: string | null,
+};
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow_Serialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
+	sender: string,
+	subject: string,
+	preview: string,
+	/**  `09:12` today, `1 Dec` on an earlier day. */
+	time: string,
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
+	link: string | null,
 };
 
 /**  One of today's meetings as Home lists it. */
@@ -1912,6 +1990,10 @@ export type MorningCard_Deserialize = {
 	mail?: string | null,
 	/**  The stale question, once (R-14). */
 	stale?: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	todos_more?: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	mail_part?: MailPart_Deserialize | null,
 };
 
 /**
@@ -1928,6 +2010,10 @@ export type MorningCard_Serialize = {
 	mail: string | null,
 	/**  The stale question, once (R-14). */
 	stale: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	todos_more: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	mail_part: MailPart_Serialize | null,
 };
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */

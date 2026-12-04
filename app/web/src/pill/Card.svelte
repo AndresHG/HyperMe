@@ -99,6 +99,23 @@
         {#if t.mark}<em>{t.mark}</em>{/if}
       </div>
     {/each}
+    <!-- Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, then mail waiting for
+         you (R-4: sender, subject, preview, time, Reply), then the foot line. Without it these
+         fields are empty and the card is 0.2's. -->
+    {#if card.todos_more}<button class="line more-line" onclick={() => commands.cardOpenToday()}>{card.todos_more}</button>{/if}
+    {#if card.mail_part}
+      <div class="line strong">{card.mail_part.title}</div>
+      {#each card.mail_part.rows as row (row.thread)}
+        <div class="mail">
+          <div class="mail-text">
+            <div class="mail-head"><span class="who">{row.sender}</span><span class="subject">{row.subject}</span><span class="at">{row.time}</span></div>
+            <div class="preview">{row.preview}</div>
+          </div>
+          <button class="reply" onclick={() => commands.cardMailReply(row.thread)}>Reply</button>
+        </div>
+      {/each}
+      {#if card.mail_part.more}<button class="line more-line" onclick={() => commands.cardOpenToday()}>{card.mail_part.more}</button>{/if}
+    {/if}
     {#if card.footer}<div class="line">{card.footer}</div>{/if}
     {#if card.mail}<div class="line strong">{card.mail}</div>{/if}
     {#if card.stale}<div class="line">{card.stale}</div>{/if}
@@ -137,6 +154,16 @@
   .task em { font-style: normal; font-size: var(--text-subheadline); color: var(--color-pill-label-tertiary); }
   .task.due em { color: var(--color-raw); }
   .task.unblocked em { color: var(--color-pill-accent-text); }
+  /* Spec 381: a mail item is MAIL_ROW (48 pt) in pill.rs: two 20 pt lines centred in 44 pt, 4 pt gap. */
+  .mail { height: 44px; margin-bottom: var(--space-1); padding: 0 var(--space-3); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); }
+  .mail-text { flex: 1; min-width: 0; }
+  .mail-head { height: 20px; line-height: 20px; display: flex; gap: var(--space-2); }
+  .mail-head .who { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail-head .subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-pill-label-secondary); }
+  .mail-head .at { flex: none; font-size: var(--text-subheadline); color: var(--color-pill-label-tertiary); }
+  .mail .preview { height: 20px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-subheadline); color: var(--color-pill-label-secondary); }
+  button.reply { flex: none; }
+  button.more-line { display: block; width: 100%; height: 20px; padding: 0; border-radius: 0; text-align: left; background: none; font-weight: 400; color: var(--color-pill-accent-text); }
   .keys { height: 42px; display: flex; align-items: flex-end; gap: var(--space-2); }
   button { font: 600 var(--text-subheadline) var(--font-system); height: 26px; padding: 0 var(--space-3); border-radius: var(--radius-control); border: 0; background: var(--color-pill-hover); color: var(--color-pill-label-secondary); }
   button.main { background: var(--color-accent); color: var(--color-on-accent); }
