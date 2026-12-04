@@ -231,6 +231,87 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(kinds, [.clickedOutside], "no report once the sheet closed")
     }
 
+    /// Spec 391, R-3, AC-1 (slice 1b): the hover label shows Rust's text beside the bubble while
+    /// the bubble shows, and goes when Rust sends none. Its panel never takes the keyboard, never
+    /// activates the app and lets clicks through (R-2).
+    func testTheLabelShowsRustsTextAndGoes() {
+        let controller = makeController()
+        let label = controller.labelPanel
+        XCTAssertTrue(label.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(label.canBecomeKey)
+        XCTAssertFalse(label.canBecomeMain)
+        XCTAssertTrue(label.ignoresMouseEvents)
+        XCTAssertEqual(label.level, controller.panel.level)
+        XCTAssertFalse(controller.labelShowing)
+
+        controller.apply(.label("Hold Fn to talk · Click to open"))
+        XCTAssertFalse(controller.labelShowing, "not while the bubble is hidden")
+        controller.apply(.show(true))
+        XCTAssertTrue(controller.labelShowing)
+        XCTAssertEqual(controller.labelText, "Hold Fn to talk · Click to open")
+        XCTAssertTrue(label.isVisible)
+        XCTAssertFalse(label.isKeyWindow)
+        XCTAssertFalse(NSApplication.shared.isActive && NSApplication.shared.keyWindow == label)
+
+        controller.apply(.label(nil))
+        XCTAssertFalse(controller.labelShowing)
+        XCTAssertFalse(label.isVisible)
+        controller.apply(.show(false))
+    }
+
+    /// Slice 1b: the label never trails behind a moving bubble: it hides while a drag runs and,
+    /// if Rust still wants it, comes back once the drag ends.
+    func testTheLabelHidesDuringADrag() {
+        let controller = makeController()
+        controller.apply(.show(true))
+        controller.apply(.label("2 waiting · Click to see"))
+        controller.pressBegan(at: NSPoint(x: 0, y: 0))
+        controller.pressMoved(to: NSPoint(x: 10, y: 0))
+        XCTAssertFalse(controller.labelShowing)
+        controller.pressEnded(at: NSPoint(x: 10, y: 0))
+        XCTAssertTrue(controller.labelShowing)
+        controller.apply(.show(false))
+        XCTAssertFalse(controller.labelShowing)
+    }
+
+    /// Slice 1b: the label sits beside the bubble, 8 pt away: above it in the lower half of the
+    /// usable area, below it in the upper half; centred on it and slid to stay 12 pt inside.
+    func testTheLabelSitsBesideTheBubbleInsideTheScreen() {
+        let visible = NSRect(x: 0, y: 72, width: 1512, height: 885)
+        let size = NSSize(width: 200, height: 24)
+        // Bottom centre: above, centred.
+        let bottom = labelFrame(
+            bubble: NSRect(x: 726, y: 84, width: 60, height: 60), size: size, visible: visible)
+        XCTAssertEqual(bottom, NSRect(x: 656, y: 152, width: 200, height: 24))
+        // Top right corner: below, slid left to stay 12 pt inside.
+        let top = labelFrame(
+            bubble: NSRect(x: 1440, y: 885, width: 60, height: 60), size: size, visible: visible)
+        XCTAssertEqual(top, NSRect(x: 1300, y: 853, width: 200, height: 24))
+        // Left edge, low: above, slid right.
+        let left = labelFrame(
+            bubble: NSRect(x: 12, y: 200, width: 60, height: 60), size: size, visible: visible)
+        XCTAssertEqual(left.minX, 12)
+        XCTAssertEqual(left.minY, 268)
+        for frame in [bottom, top, left] {
+            XCTAssertTrue(visible.contains(frame))
+        }
+    }
+
+    /// Issue 410: scrolling over the bubble does nothing: no event goes to Rust and it does not
+    /// move.
+    func testScrollingOverTheBubbleDoesNothing() throws {
+        let controller = makeController()
+        controller.apply(.place(x: 300, y: 300, glideMs: 0))
+        let cg = try XCTUnwrap(
+            CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 10, wheel2: 4,
+                wheel3: 0))
+        let scroll = try XCTUnwrap(NSEvent(cgEvent: cg))
+        controller.view.scrollWheel(with: scroll)
+        XCTAssertEqual(kinds, [])
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 300, y: 300))
+    }
+
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
     /// create is refused (one bubble, R-45).
     func testTheCInterfaceDeliversEventsWithTheirFields() {

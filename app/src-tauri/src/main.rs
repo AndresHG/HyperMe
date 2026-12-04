@@ -11,6 +11,9 @@ mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
 #[cfg(any(target_os = "macos", test))]
 mod bubble;
+// Spec 391, slice 6: the native bubble's saved place and the Dock's band; pure.
+#[cfg(any(target_os = "macos", test))]
+mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
@@ -212,6 +215,11 @@ fn main() {
                         .is_none_or(|c| c.dictation.show_while_idle),
                 );
             }
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::active() {
+                add_reset_position(app.handle(), &menu.menu)?;
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
@@ -385,6 +393,19 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         })
         .build(app)?;
     Ok(tray_menu(menu, status, retry))
+}
+
+/// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
+/// bubble's right-click menu too. Only with the native bubble (R-37: the preview off has none).
+#[cfg(target_os = "macos")]
+fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
+    let after = menu
+        .items()?
+        .iter()
+        .position(|i| i.id() == "settings")
+        .map_or(0, |i| i + 1);
+    menu.insert(&item, after)
 }
 
 #[cfg(target_os = "macos")]

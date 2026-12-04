@@ -1,13 +1,15 @@
-//! The native bubble's host (spec 391, slices 1 and 1a; D-8): whether it exists, where it is,
-//! and what each of its events does. The Swift side only reports and draws (R-47); the decisions
-//! are here, pure and tested with a fake bubble.
+//! The native bubble's host (spec 391, slices 1, 1a, 1b, 3 and 6; D-8): whether it exists, where
+//! it is, and what each of its events does. The Swift side only reports and draws (R-47); the
+//! decisions are here, pure and tested with a fake bubble.
 //!
 //! A click opens or closes the quick sheet beside the bubble (slice 3, decided by the runtime
 //! from the view on screen when it handles the click); a click in another app and the start of a
-//! drag close it. Until later slices: a drag leaves the bubble where it was let go (snapping is
-//! slice 6); hover and the menu come with slice 1b. Dictation statuses reach the bubble as its
-//! activity (`activity_for`, wired for Hyper's spike), and "listening" only from the Recording
-//! status, so nothing is ever sent to it between the hotkey's key-down and recording start (R-52).
+//! drag close it. Hover and a right-click go to `bubble` (the 400 ms label and the menu, slice
+//! 1b). A drag end snaps through `geometry::snap` and glides into place, saved per screen
+//! arrangement (`bubble_place`), and a screen change places the bubble again (slice 6).
+//! Dictation statuses reach the bubble as its activity (`activity_for`), and "listening" only
+//! from the Recording status, so nothing is ever sent to it between the hotkey's key-down and
+//! recording start (R-52).
 
 use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
@@ -52,6 +54,7 @@ impl ActivityFollower {
     }
 }
 
+use crate::bubble_place::Places;
 use crate::sheet_panel::Close;
 
 /// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
@@ -67,8 +70,9 @@ pub struct Spot {
     pub area: Rect,
 }
 
-/// The screens as the app sees them: usable areas in top-left logical points, which one is the
-/// main screen, and the main screen's full height (AppKit's coordinates flip on it).
+/// The screens as the app sees them: usable areas in top-left logical points (an auto-hidden
+/// Dock's band already kept out, `bubble_place::clear_of_dock`), which one is the main screen,
+/// and the main screen's full height (AppKit's coordinates flip on it).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Screens {
     pub areas: Vec<Rect>,
@@ -77,14 +81,26 @@ pub struct Screens {
 }
 
 impl Screens {
-    /// The bubble's first place: the bottom centre of the main screen (R-1; the saved place is
-    /// slice 6). `None` with no screen.
+    /// The default place: the bottom centre of the main screen (R-1, R-11). `None` with no
+    /// screen.
     pub fn start(&self) -> Option<Spot> {
         let area = *self.areas.get(self.main).or(self.areas.first())?;
         Some(Spot {
             place: Place::bottom_centre(area),
             area,
         })
+    }
+
+    /// Where the bubble goes for this arrangement (R-9): the place saved for it, else the bottom
+    /// centre of the main screen.
+    pub fn restored(&self, places: &Places) -> Option<Spot> {
+        match places.place_for(&self.areas, self.main) {
+            Some((index, place)) => Some(Spot {
+                place,
+                area: self.areas[index],
+            }),
+            None => self.start(),
+        }
     }
 }
 
@@ -101,26 +117,37 @@ pub fn from_appkit(x: f64, y: f64, height: f64, main_height: f64) -> Point {
     }
 }
 
+/// R-9: the glide into a snapped place.
+pub const GLIDE_MS: u32 = 180;
+
 /// What the app does for one event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
     Nothing,
+    /// The pointer came onto the bubble: the 400 ms label timer starts (R-3, `bubble`).
+    Hovered,
+    /// The pointer left: the label goes.
+    Unhovered,
+    /// A right-click or Control-click at this AppKit point: the menu (R-5, `bubble`).
+    Menu((f64, f64)),
     /// A click (R-4): the runtime opens or closes the sheet, deciding from the view on screen
-    /// when it handles it (issue 410), not here.
+    /// when it handles it (issue 410), not here. The label goes.
     Clicked,
-    /// Closes the sheet if it is still open (R-26, R-43).
+    /// Closes the sheet if it is still open (R-26, R-43); a drag start also takes the label.
     CloseSheet(Close),
-    /// The bubble was let go here, inside the usable area; it stays (snapping is slice 6), so
-    /// nothing is sent back.
-    Moved(Spot),
+    /// Let go: the bubble glides to this snapped place, which is saved for the arrangement (R-9).
+    Snapped(Spot),
     /// Put the bubble here, at once.
     Place(Spot),
 }
 
 /// AC-21: the action for `event` with the bubble at `spot`. Takes no lock and runs no effect;
 /// the host applies the action after the Swift callback has returned.
-pub fn on_event(event: Event, spot: Spot, screens: &Screens) -> Action {
+pub fn on_event(event: Event, spot: Spot, screens: &Screens, places: &Places) -> Action {
     match event {
+        Event::Entered => Action::Hovered,
+        Event::Left => Action::Unhovered,
+        Event::RightClick { x, y } => Action::Menu((x, y)),
         Event::Click => Action::Clicked,
         Event::ClickedOutside => Action::CloseSheet(Close::Outside),
         Event::DragStarted => Action::CloseSheet(Close::Drag),
@@ -128,55 +155,56 @@ pub fn on_event(event: Event, spot: Spot, screens: &Screens) -> Action {
             frame: (x, y, _, h),
             ..
         } => {
+            // The cell's centre where it was let go, in top-left points.
             let origin = from_appkit(x, y, h, screens.main_height);
             let centre = Point {
                 x: origin.x + geometry::CELL / 2.0,
                 y: origin.y + geometry::CELL / 2.0,
             };
-            let Some((index, snapped)) = geometry::snap(centre, &screens.areas) else {
-                return Action::Nothing;
-            };
-            // The edge it is nearest, for growing the pill and cards away from it; the place
-            // itself is where it was let go, kept inside the usable area so it never covers the
-            // menu bar (review of PR 413; slice 6 snaps).
-            let area = screens.areas[index];
-            let inside = Point {
-                x: origin.x.clamp(area.x, area.right() - geometry::CELL),
-                y: origin.y.clamp(area.y, area.bottom() - geometry::CELL),
-            };
-            let spot = Spot {
-                place: Place {
-                    edge: snapped.edge,
-                    origin: inside,
-                },
-                area,
-            };
-            if inside == origin {
-                Action::Moved(spot)
-            } else {
-                Action::Place(spot)
+            match geometry::snap(centre, &screens.areas) {
+                Some((index, place)) => Action::Snapped(Spot {
+                    place,
+                    area: screens.areas[index],
+                }),
+                None => Action::Nothing,
             }
         }
         Event::ScreensChanged => {
+            // The place saved for the new arrangement, if any; else the bubble stays where it is
+            // while its screen does; else the main screen's bottom centre.
+            let saved = places
+                .place_for(&screens.areas, screens.main)
+                .map(|(index, place)| Spot {
+                    place,
+                    area: screens.areas[index],
+                });
             let still_there = screens
                 .areas
                 .iter()
                 .any(|area| *area == spot.area && area.holds(&spot.place.cell(), 0.0));
-            match screens.start() {
-                Some(start) if !still_there => Action::Place(start),
+            let next = match saved {
+                Some(saved) => Some(saved),
+                None if still_there => None,
+                None => screens.start(),
+            };
+            match next {
+                Some(next) if next != spot => Action::Place(next),
                 _ => Action::Nothing,
             }
         }
-        Event::Entered | Event::Left | Event::RightClick { .. } => Action::Nothing,
     }
 }
 
-/// The bubble's side of an action: only `place` (R-47), and only for [`Action::Place`].
+/// The bubble's side of an action: only `place` (R-47), at once for [`Action::Place`] and with
+/// the 180 ms glide for [`Action::Snapped`].
 pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
-    if let Action::Place(spot) = action {
-        let (x, y) = to_appkit(spot.place.origin, geometry::CELL, main_height);
-        bubble.place(x, y, 0);
-    }
+    let (spot, glide) = match action {
+        Action::Place(spot) => (spot, 0),
+        Action::Snapped(spot) => (spot, GLIDE_MS),
+        _ => return,
+    };
+    let (x, y) = to_appkit(spot.place.origin, geometry::CELL, main_height);
+    bubble.place(x, y, glide);
 }
 
 /// Where a pill or card of `size` goes beside the bubble, so it never covers it: 8 pt beyond
@@ -208,6 +236,7 @@ pub mod mac {
     use tauri::AppHandle;
 
     use super::{Action, Screens, Spot};
+    use crate::bubble_place::{self, Dock, DockSide, Places};
     use hyperme_core::geometry::Rect;
 
     thread_local! {
@@ -217,6 +246,8 @@ pub mod mac {
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static SHOWN: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
+    /// The saved places (R-9), read once at install and written on each snap and reset.
+    static PLACES: Mutex<Places> = Mutex::new(Places::empty());
 
     /// The native bubble exists (macOS, the preview on): the pill's page draws no bead.
     pub fn active() -> bool {
@@ -239,8 +270,8 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
-    /// Creates the bubble when the preview is on, at the bottom centre of the main screen, shown
-    /// when "Show while idle" is on. Call from setup, on the main thread, before the runtime
+    /// Creates the bubble when the preview is on, at the place saved for this screen arrangement
+    /// or else the bottom centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on the main thread, before the runtime
     /// first settles the pill. With the preview off it creates nothing (R-37).
     pub fn install(app: &AppHandle, preview: bool, show: bool) {
         if !super::wanted(true, preview) {
@@ -249,9 +280,13 @@ pub mod mac {
         let Some(screens) = screens(app) else {
             return;
         };
-        let Some(start) = screens.start() else {
+        let places = load_places(app);
+        let Some(start) = screens.restored(&places) else {
             return;
         };
+        *PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = places;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
         // The callback only queues: no lock, no effect (AC-21).
         let Some(bubble) = NativeBubble::create(Box::new(move |event| {
@@ -349,10 +384,18 @@ pub mod mac {
         else {
             return;
         };
-        let action = super::on_event(event, spot, &screens);
+        let places = PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let action = super::on_event(event, spot, &screens, &places);
         match action {
             Action::Nothing => {}
+            Action::Hovered => crate::bubble::mac::pointer_entered(app),
+            Action::Unhovered => crate::bubble::mac::pointer_exited(app),
+            Action::Menu(at) => crate::bubble::mac::right_clicked(app, at),
             Action::Clicked => {
+                crate::bubble::mac::dismiss(app);
                 // The gate checks focus on clicks too, so its copy only logs them.
                 #[cfg(feature = "gate391")]
                 if crate::gate391::on() && !crate::gate391::sheet_check() {
@@ -362,20 +405,81 @@ pub mod mac {
                 hyperme_platform::perf_marks::mark("click");
                 crate::runtime::bubble_clicked(app);
             }
-            Action::CloseSheet(cause) => crate::runtime::close_sheet(app, cause),
-            Action::Moved(spot) => set_spot(spot),
-            Action::Place(spot) => {
-                set_spot(spot);
-                let main_height = screens.main_height;
-                let _ = app.run_on_main_thread(move || {
-                    NATIVE.with(|cell| {
-                        if let Some(bubble) = cell.get() {
-                            super::command(&action, &bubble, main_height);
-                        }
-                    });
-                });
+            Action::CloseSheet(cause) => {
+                if cause == crate::sheet_panel::Close::Drag {
+                    crate::bubble::mac::dismiss(app);
+                }
+                crate::runtime::close_sheet(app, cause);
             }
+            Action::Snapped(spot) => {
+                save_place(app, &screens, Some(spot));
+                place(app, action, spot, screens.main_height);
+            }
+            Action::Place(spot) => place(app, action, spot, screens.main_height),
         }
+    }
+
+    /// Records the bubble's new place and sends it, on the main thread.
+    fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
+        set_spot(spot);
+        let _ = app.run_on_main_thread(move || {
+            NATIVE.with(|cell| {
+                if let Some(bubble) = cell.get() {
+                    super::command(&action, &bubble, main_height);
+                }
+            });
+        });
+    }
+
+    /// R-11: "Reset position" in the menu puts the bubble back at the bottom centre of the main
+    /// screen, gliding, and forgets the place saved for this screen arrangement.
+    pub fn reset_position(app: &AppHandle) {
+        if !active() {
+            return;
+        }
+        let Some(screens) = screens(app) else {
+            return;
+        };
+        let Some(start) = screens.start() else {
+            return;
+        };
+        save_place(app, &screens, None);
+        crate::bubble::mac::dismiss(app);
+        place(app, Action::Snapped(start), start, screens.main_height);
+    }
+
+    fn places_path(app: &AppHandle) -> std::path::PathBuf {
+        crate::runtime::data_dir(app).join(bubble_place::FILE)
+    }
+
+    fn load_places(app: &AppHandle) -> Places {
+        std::fs::read_to_string(places_path(app))
+            .map(|text| Places::parse(&text))
+            .unwrap_or_default()
+    }
+
+    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. The file is
+    /// written after the lock is released.
+    fn save_place(app: &AppHandle, screens: &Screens, spot: Option<Spot>) {
+        let text = {
+            let mut places = PLACES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match spot {
+                Some(spot) => places.put(&screens.areas, spot.place, spot.area),
+                None => places.forget(&screens.areas),
+            }
+            places.to_json()
+        };
+        if let Err(error) = std::fs::write(places_path(app), text) {
+            tracing::warn!("could not save the bubble's place: {error}");
+        }
+    }
+
+    /// The main screen's full height in logical points (AppKit's coordinates flip on it).
+    pub fn main_height(app: &AppHandle) -> Option<f64> {
+        let main = app.primary_monitor().ok()??;
+        Some(f64::from(main.size().height) / main.scale_factor())
     }
 
     /// The screens in top-left logical points, as `runtime::card_origin` reads them.
@@ -396,10 +500,37 @@ pub mod mac {
             .iter()
             .position(|m| m.position() == main.position() && m.size() == main.size())
             .unwrap_or(0);
+        let frame = |m: &tauri::Monitor| {
+            let scale = m.scale_factor();
+            Rect {
+                x: f64::from(m.position().x) / scale,
+                y: f64::from(m.position().y) / scale,
+                width: f64::from(m.size().width) / scale,
+                height: f64::from(m.size().height) / scale,
+            }
+        };
+        let areas: Vec<Rect> = monitors.iter().map(logical).collect();
+        let frames: Vec<Rect> = monitors.iter().map(frame).collect();
         Some(Screens {
-            areas: monitors.iter().map(logical).collect(),
+            areas: bubble_place::clear_of_dock(&frames, &areas, main_index, dock()),
             main: main_index,
             main_height: f64::from(main.size().height) / main.scale_factor(),
+        })
+    }
+
+    /// The Dock's side, auto-hide and icon size, read from its settings.
+    fn dock() -> Option<Dock> {
+        let prefs = hyperme_platform::native_bubble::macos::dock_prefs();
+        let side = match prefs.orientation.as_deref() {
+            Some("left") => DockSide::Left,
+            Some("right") => DockSide::Right,
+            _ => DockSide::Bottom,
+        };
+        Some(Dock {
+            side,
+            auto_hide: prefs.auto_hide,
+            // macOS's own default icon size when the setting was never changed.
+            tile: prefs.tile.unwrap_or(48.0),
         })
     }
 }
@@ -527,73 +658,35 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
     }
 
+    fn on(event: Event, spot: Spot) -> Action {
+        on_event(event, spot, &screens(), &Places::default())
+    }
+
     /// AC-21, AC-11: a click is left to the runtime, which opens or closes the sheet from the
     /// view on screen when it handles it (issue 410); nothing is sent back to the bubble.
     #[test]
     fn a_click_goes_to_the_runtime_and_sends_the_bubble_nothing() {
-        let action = on_event(Event::Click, start(), &screens());
+        let action = on(Event::Click, start());
         assert_eq!(action, Action::Clicked);
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
     }
 
-    /// AC-21 (slice 1a): a drag end leaves the bubble where it was let go, converted to top-left
-    /// points, with the edge it is nearest for growing cards away from it; nothing is sent back
-    /// (snapping is slice 6).
+    /// AC-1, AC-21, slice 1b: the pointer's entry and exit go to the hover label's timer, and a
+    /// right-click (or Control-click) to the menu at the point the bubble reports; none sends the
+    /// bubble a place.
     #[test]
-    fn a_drag_end_keeps_the_bubble_where_it_was_let_go() {
-        let event = Event::DragEnded {
-            frame: (100.0, 500.0, 60.0, 60.0),
-            screen: 1,
-        };
-        let action = on_event(event, start(), &screens());
-        let want = Spot {
-            place: Place {
-                edge: Edge::Left,
-                // 982 - 500 - 60.
-                origin: Point { x: 100.0, y: 422.0 },
-            },
-            area: screens().areas[0],
-        };
-        assert_eq!(action, Action::Moved(want));
+    fn hover_and_right_click_go_to_the_label_and_the_menu() {
+        assert_eq!(on(Event::Entered, start()), Action::Hovered);
+        assert_eq!(on(Event::Left, start()), Action::Unhovered);
+        let action = on(Event::RightClick { x: 756.0, y: 80.0 }, start());
+        assert_eq!(action, Action::Menu((756.0, 80.0)));
         let fake = Fake::default();
-        command(&action, &fake, 982.0);
-        assert!(fake.0.borrow().is_empty());
-    }
-
-    /// Review of PR 413, until slice 6 snaps: a bubble let go partly over the menu bar or off the
-    /// screen's usable area is put back inside it, so it never covers menu-bar items; its place
-    /// is sent to Swift.
-    #[test]
-    fn a_drag_end_outside_the_usable_area_is_put_back_inside() {
-        // Over the menu bar and past the right edge: AppKit y 940 is top-left y -18.
-        let event = Event::DragEnded {
-            frame: (1490.0, 940.0, 60.0, 60.0),
-            screen: 1,
-        };
-        let action = on_event(event, start(), &screens());
-        let Action::Place(spot) = action else {
-            panic!("want a place, got {action:?}");
-        };
-        assert_eq!(spot.place.origin, Point { x: 1452.0, y: 25.0 });
-        assert!(spot.area.holds(&spot.place.cell(), 0.0));
-        let fake = Fake::default();
-        command(&action, &fake, 982.0);
-        // 982 - 25 - 60 = 897.
-        assert_eq!(*fake.0.borrow(), vec!["place 1452 897 0".to_owned()]);
-    }
-
-    /// Hover and right-click do nothing yet (slice 1b) and send nothing.
-    #[test]
-    fn hover_and_right_click_do_nothing_yet() {
-        for event in [
-            Event::Entered,
-            Event::Left,
-            Event::RightClick { x: 1.0, y: 2.0 },
-        ] {
-            assert_eq!(on_event(event, start(), &screens()), Action::Nothing);
+        for action in [Action::Hovered, Action::Unhovered, action] {
+            command(&action, &fake, 982.0);
         }
+        assert!(fake.0.borrow().is_empty());
     }
 
     /// AC-11, R-26, R-43: a click in another app and the start of a drag close the sheet (the
@@ -601,24 +694,139 @@ mod tests {
     #[test]
     fn a_click_outside_and_a_drag_start_close_the_sheet() {
         assert_eq!(
-            on_event(Event::ClickedOutside, start(), &screens()),
+            on(Event::ClickedOutside, start()),
             Action::CloseSheet(Close::Outside)
         );
-        let action = on_event(Event::DragStarted, start(), &screens());
+        let action = on(Event::DragStarted, start());
         assert_eq!(action, Action::CloseSheet(Close::Drag));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
     }
 
-    /// A screen change leaves a bubble that is still on its screen, and puts one whose screen
-    /// went (or changed size) back at the main screen's bottom centre with one place command.
+    /// A drag end with the cell's top-left at `origin` (top-left points) on `screens`.
+    fn let_go(origin: Point, screens: &Screens) -> Action {
+        let (x, y) = to_appkit(origin, geometry::CELL, screens.main_height);
+        let event = Event::DragEnded {
+            frame: (x, y, geometry::CELL, geometry::CELL),
+            screen: 1,
+        };
+        on_event(event, start(), screens, &Places::default())
+    }
+
+    /// AC-21, R-9: a drag end snaps through `geometry::snap` and sends exactly one place command,
+    /// with the 180 ms glide, in AppKit points.
     #[test]
-    fn a_screen_change_places_the_bubble_again_only_when_its_screen_went() {
-        assert_eq!(
-            on_event(Event::ScreensChanged, start(), &screens()),
-            Action::Nothing
-        );
+    fn a_drag_end_snaps_and_glides_with_one_place_command() {
+        // Let go at the left, a little below the middle.
+        let action = let_go(Point { x: 100.0, y: 422.0 }, &screens());
+        let want = Spot {
+            place: Place {
+                edge: Edge::Left,
+                origin: Point { x: 12.0, y: 422.0 },
+            },
+            area: screens().areas[0],
+        };
+        assert_eq!(action, Action::Snapped(want));
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        // 982 - 422 - 60 = 500.
+        assert_eq!(*fake.0.borrow(), vec!["place 12 500 180".to_owned()]);
+    }
+
+    /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
+    /// by side, a bubble let go in each corner, on each edge, at the centre, between the screens
+    /// and off every screen snaps where `geometry::snap` says, inside the usable area and 12 pt
+    /// in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
+    /// it, never over it and inside the area.
+    #[test]
+    fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
+        let small = screens().areas[0];
+        let large = Rect {
+            x: 1512.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1050.0,
+        };
+        let both = Screens {
+            areas: vec![small, large],
+            main: 0,
+            main_height: 982.0,
+        };
+        let half = geometry::CELL / 2.0;
+        let mut drops = Vec::new();
+        for area in [small, large] {
+            let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
+            let (cx, cy) = (area.centre().x, area.centre().y);
+            drops.extend([
+                (l + 5.0, t + 5.0),
+                (r - 5.0, t + 5.0),
+                (l + 5.0, b - 5.0),
+                (r - 5.0, b - 5.0),
+                (cx, t + 20.0),
+                (cx, b - 20.0),
+                (l + 20.0, cy),
+                (r - 20.0, cy),
+                (cx, cy),
+            ]);
+        }
+        // Between the two screens, and off every screen.
+        drops.extend([
+            (1512.0, 500.0),
+            (-300.0, -300.0),
+            (5000.0, 2000.0),
+            (700.0, 5000.0),
+        ]);
+        for (x, y) in drops {
+            let centre = Point { x, y };
+            let action = let_go(
+                Point {
+                    x: x - half,
+                    y: y - half,
+                },
+                &both,
+            );
+            let (index, place) = geometry::snap(centre, &both.areas).unwrap();
+            let area = both.areas[index];
+            assert_eq!(action, Action::Snapped(Spot { place, area }), "at {x},{y}");
+            let cell = place.cell();
+            assert!(area.holds(&cell, geometry::MARGIN - 1e-9), "at {x},{y}");
+
+            let sheet = crate::sheet_panel::frame(place, area);
+            assert!(!sheet.overlaps(&cell), "sheet at {x},{y}");
+            assert!(area.holds(&sheet, 0.0), "sheet at {x},{y}");
+            let gap = match place.edge {
+                Edge::Bottom => cell.y - sheet.bottom(),
+                Edge::Top => sheet.y - cell.bottom(),
+                Edge::Left => sheet.x - cell.right(),
+                Edge::Right => cell.x - sheet.right(),
+            };
+            assert!(
+                (gap - geometry::GAP).abs() <= 0.5,
+                "sheet gap {gap} at {x},{y}"
+            );
+
+            let spot = Spot { place, area };
+            for size in [crate::geometry::PILL_SIZE, (360.0, 200.0)] {
+                let (fx, fy) = beside(spot, size);
+                let frame = Rect {
+                    x: fx,
+                    y: fy,
+                    width: size.0,
+                    height: size.1,
+                };
+                assert!(!frame.overlaps(&cell), "{size:?} at {x},{y}");
+                assert!(area.holds(&frame, 0.0), "{size:?} at {x},{y}");
+            }
+        }
+    }
+
+    /// R-9, slice 6: a screen change puts the bubble at the place saved for the new arrangement;
+    /// with none saved, a bubble still on its screen stays, and one whose screen went (or changed
+    /// size) goes back to the main screen's bottom centre, each with one place command at once.
+    #[test]
+    fn a_screen_change_uses_the_saved_place_else_keeps_or_resets() {
+        assert_eq!(on(Event::ScreensChanged, start()), Action::Nothing);
         let gone = Spot {
             place: Place {
                 edge: Edge::Bottom,
@@ -634,11 +842,48 @@ mod tests {
                 height: 1080.0,
             },
         };
-        let action = on_event(Event::ScreensChanged, gone, &screens());
+        let action = on(Event::ScreensChanged, gone);
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+
+        // The owner left it top right on this arrangement before: it goes back there.
+        let area = screens().areas[0];
+        let saved = Place {
+            edge: Edge::Top,
+            origin: Point {
+                x: area.right() - 12.0 - geometry::CELL,
+                y: area.y + 12.0,
+            },
+        };
+        let mut places = Places::default();
+        places.put(&screens().areas, saved, area);
+        let action = on_event(Event::ScreensChanged, gone, &screens(), &places);
+        assert_eq!(action, Action::Place(Spot { place: saved, area }));
+        let already = Spot { place: saved, area };
+        assert_eq!(
+            on_event(Event::ScreensChanged, already, &screens(), &places),
+            Action::Nothing
+        );
+    }
+
+    /// R-9: after a restart the bubble starts at the place saved for this arrangement, else at
+    /// the main screen's bottom centre.
+    #[test]
+    fn the_bubble_starts_at_its_saved_place() {
+        assert_eq!(screens().restored(&Places::default()), Some(start()));
+        let area = screens().areas[0];
+        let saved = Place {
+            edge: Edge::Left,
+            origin: Point { x: 12.0, y: 300.0 },
+        };
+        let mut places = Places::default();
+        places.put(&screens().areas, saved, area);
+        assert_eq!(
+            screens().restored(&places),
+            Some(Spot { place: saved, area })
+        );
     }
 
     /// Never covered (slice 1, until 6b): the pill and a card open 8 pt above a bottom-edge

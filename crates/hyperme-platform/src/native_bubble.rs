@@ -154,6 +154,40 @@ pub mod macos {
         }
     }
 
+    /// The Dock's own settings (`com.apple.dock`), for keeping an auto-hidden Dock's band clear
+    /// of the bubble (spec 391, slice 6). Any thread.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct DockPrefs {
+        /// "bottom", "left" or "right"; `None` when never changed (the bottom).
+        pub orientation: Option<String>,
+        pub auto_hide: bool,
+        /// The icons' size in points; `None` when never changed.
+        pub tile: Option<f64>,
+    }
+
+    /// Reads the Dock's settings as they are now.
+    pub fn dock_prefs() -> DockPrefs {
+        use objc2_core_foundation::{
+            CFBoolean, CFNumber, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFString,
+        };
+        let domain = CFString::from_static_str("com.apple.dock");
+        // Another app's settings are cached in this process: read them fresh.
+        CFPreferencesAppSynchronize(&domain);
+        let value =
+            |key: &'static str| CFPreferencesCopyAppValue(&CFString::from_static_str(key), &domain);
+        DockPrefs {
+            orientation: value("orientation")
+                .and_then(|v| v.downcast::<CFString>().ok())
+                .map(|s| s.to_string()),
+            auto_hide: value("autohide")
+                .and_then(|v| v.downcast::<CFBoolean>().ok())
+                .is_some_and(|b| b.as_bool()),
+            tile: value("tilesize")
+                .and_then(|v| v.downcast::<CFNumber>().ok())
+                .and_then(|n| n.as_f64()),
+        }
+    }
+
     /// Who has the focus (the gate's checks, AC-23).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Focus {

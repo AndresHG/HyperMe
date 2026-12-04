@@ -1,32 +1,12 @@
-//! The bubble's hover label and right-click menu (spec 391, R-3, R-5), with the 0.2 preview only
-//! (R-37). This module decides what hover, the hover timer and a right-click do, so the decisions
-//! are tested without a window; the effects run after the lock is released.
-//!
-//! Spec 391 moved the bubble to a native Swift panel (tasks.md, "PR 405"): slice 1b feeds these
-//! decisions the native bubble's events. Until then nothing calls them outside the tests (hence
-//! the module's `dead_code` allowance, which goes with slice 1b), and the pill's panel only gets
-//! its non-resizable style with the preview on.
-#![allow(dead_code)]
+//! The native bubble's hover label and right-click menu (spec 391, R-3, R-5, slice 1b), with the
+//! 0.2 preview only (R-37: with it off the native bubble is never created, so nothing here runs).
+//! This module decides what hover, the hover timer and a right-click do, so the decisions are
+//! tested without a window; the effects run after the lock is released (review of PR 405).
 
 use hyperme_core::config::{Hotkey, Modifier};
 
 /// R-3: the pointer rests this long on the bubble before the label shows.
 pub const HOVER_MS: u64 = 400;
-
-/// The pill view kind of the bubble's label (the bead grown into a capsule with the label).
-pub const HINT: &str = "hint";
-
-/// R-37: with the preview off, the pill's panel is left exactly as 0.1 builds it.
-pub fn hooks_wanted(preview: bool) -> bool {
-    preview
-}
-
-/// What the panel shows when the label goes: the bead at rest, or nothing when "Show while idle"
-/// was turned off meanwhile. `None` when the label is not showing (a dictation took its place),
-/// so a late exit never settles a dictation away (review of PR 405).
-pub fn after_hint(kind: Option<&str>, show_while_idle: bool) -> Option<crate::pill::Change> {
-    (kind == Some(HINT)).then(|| crate::pill::rest(show_while_idle))
-}
 
 /// The user's dictation key as the label names it.
 pub fn key_name(hotkey: &Hotkey) -> String {
@@ -66,85 +46,58 @@ pub fn hover_label(key: &str, waiting: usize) -> String {
     }
 }
 
-/// A click on the bubble, or on its label, opens what the bead's click opens (R-4's sheet comes
-/// with slice 3; until then Settings, as in 0.1).
+/// With the 0.1 bead (the preview off), a click on the bead opens Settings at General.
 pub fn click_is_bead(kind: Option<&str>) -> bool {
-    matches!(kind, Some("idle") | Some(HINT))
+    kind == Some("idle")
 }
 
-/// A press the monitor saw on the panel.
+/// What the pill's panel holds when the bubble is asked to do something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PressKind {
-    Left { control: bool },
-    Right,
-    Other,
+pub struct Now {
+    /// A dictation records or works (R-7): hover and right-click do nothing.
+    pub busy: bool,
+    /// Nothing is on the pill's panel: no sheet, pill or card beside the bubble, which the
+    /// label would cover.
+    pub at_rest: bool,
 }
 
-/// The hover state: which pointer entry a timer belongs to.
-#[derive(Debug, Default)]
-pub struct Hover {
-    serial: u64,
-    inside: bool,
-}
-
-impl Hover {
-    /// The pointer entered the panel: returns the serial its timer must carry.
-    pub fn entered(&mut self) -> u64 {
-        self.serial += 1;
-        self.inside = true;
-        self.serial
-    }
-
-    /// The timer of `serial` ran out: show the label if the pointer is still in since that
-    /// entry and the bead is at rest (R-7: never over a dictation).
-    pub fn fire(&mut self, serial: u64, kind: Option<&str>) -> bool {
-        self.inside && serial == self.serial && kind == Some("idle")
-    }
-
-    /// The pointer left: whether the label goes.
-    pub fn exited(&mut self, kind: Option<&str>) -> bool {
-        self.serial += 1;
-        self.inside = false;
-        kind == Some(HINT)
-    }
-}
-
-/// R-5: a right-click or a Control-click on the bead, or on its label, shows the menu-bar menu;
-/// the press does not reach the page.
-pub fn shows_menu(press: PressKind, kind: Option<&str>) -> bool {
-    let menu_press = matches!(press, PressKind::Right | PressKind::Left { control: true });
-    menu_press && click_is_bead(kind)
-}
-
-/// What the bubble asks of the panel. Nothing here can activate the app or make the panel key
-/// (R-2): the real one grows the bead into the label, settles it back and pops up the menu.
+/// What the bubble asks of the native side and the app. Nothing here can activate the app or
+/// make a panel key (R-2): the label is drawn by the native bubble, and the menu pops up without
+/// activating the app.
 pub trait Effects {
     fn show_label(&self, label: &str);
     fn hide_label(&self);
-    fn show_menu(&self);
+    /// The menu-bar menu, at this point in AppKit screen points (R-5).
+    fn show_menu(&self, at: (f64, f64));
 }
 
 /// One thing the bubble decided to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     ShowLabel(String),
     HideLabel,
-    ShowMenu,
+    ShowMenu((f64, f64)),
 }
 
-/// Hover and presses. It only decides: every method returns what to do, and [`step`] does it
-/// after the lock is released, so an effect can never run while the bubble is held (review of
-/// PR 405: AppKit's menu loop runs other main-thread work, such as the hover timer, inside it).
+/// Hover and right-clicks. It only decides: every method returns what to do, and [`step`] does
+/// it after the lock is released, so an effect can never run while the bubble is held (review
+/// of PR 405: AppKit's menu loop runs other main-thread work inside it).
 #[derive(Debug)]
 pub struct Bubble {
-    hover: Hover,
+    /// Which pointer entry a hover timer belongs to.
+    serial: u64,
+    inside: bool,
+    /// The label is on screen.
+    shown: bool,
     label: String,
 }
 
 impl Bubble {
     pub fn new(label: String) -> Self {
         Bubble {
-            hover: Hover::default(),
+            serial: 0,
+            inside: false,
+            shown: false,
             label,
         }
     }
@@ -153,34 +106,52 @@ impl Bubble {
         self.label = label;
     }
 
+    /// The pointer came onto the bubble: returns the serial its timer must carry.
     pub fn pointer_entered(&mut self) -> u64 {
-        self.hover.entered()
+        self.serial += 1;
+        self.inside = true;
+        self.serial
     }
 
-    pub fn hover_timer(&mut self, serial: u64, kind: Option<&str>) -> Option<Act> {
-        self.hover
-            .fire(serial, kind)
-            .then(|| Act::ShowLabel(self.label.clone()))
+    /// The timer of `serial` ran out: the label shows if the pointer is still on the bubble
+    /// since that entry, no dictation runs (R-7) and nothing is beside the bubble.
+    pub fn hover_timer(&mut self, serial: u64, now: Now) -> Option<Act> {
+        let show = self.inside && serial == self.serial && !now.busy && now.at_rest;
+        (show && !self.shown).then(|| {
+            self.shown = true;
+            Act::ShowLabel(self.label.clone())
+        })
     }
 
-    pub fn pointer_exited(&mut self, kind: Option<&str>) -> Option<Act> {
-        self.hover.exited(kind).then_some(Act::HideLabel)
+    /// The pointer left: the label goes (R-3).
+    pub fn pointer_exited(&mut self) -> Option<Act> {
+        self.serial += 1;
+        self.inside = false;
+        self.dismiss()
     }
 
-    /// A press on the panel; an action means the press is taken from the page.
-    pub fn press(&mut self, press: PressKind, kind: Option<&str>) -> Option<Act> {
-        shows_menu(press, kind).then_some(Act::ShowMenu)
+    /// Something else takes the bubble (a click, a drag, a dictation): the label goes, and a
+    /// timer still running shows nothing until the pointer comes back.
+    pub fn dismiss(&mut self) -> Option<Act> {
+        self.serial += 1;
+        std::mem::take(&mut self.shown).then_some(Act::HideLabel)
+    }
+
+    /// R-5: a right-click or a Control-click (the native bubble reports both alike) shows the
+    /// menu at its point; nothing during a dictation (R-7).
+    pub fn right_click(&mut self, at: (f64, f64), now: Now) -> Option<Act> {
+        (!now.busy).then_some(Act::ShowMenu(at))
     }
 
     /// The menu closed: if the pointer left while it was open, the label goes too.
-    pub fn menu_closed(&mut self, kind: Option<&str>) -> Option<Act> {
-        (!self.hover.inside && kind == Some(HINT)).then_some(Act::HideLabel)
+    pub fn menu_closed(&mut self) -> Option<Act> {
+        if self.inside { None } else { self.dismiss() }
     }
 }
 
 /// Runs `decide` under the lock, releases it, then does what was decided. Returns whether
-/// anything was done (for a press: whether it is taken from the page).
-pub fn step<E: Effects>(
+/// anything was done.
+pub fn step<E: Effects + ?Sized>(
     bubble: &std::sync::Mutex<Option<Bubble>>,
     effects: &E,
     decide: impl FnOnce(&mut Bubble) -> Option<Act>,
@@ -194,7 +165,7 @@ pub fn step<E: Effects>(
     match &act {
         Some(Act::ShowLabel(label)) => effects.show_label(label),
         Some(Act::HideLabel) => effects.hide_label(),
-        Some(Act::ShowMenu) => effects.show_menu(),
+        Some(Act::ShowMenu(at)) => effects.show_menu(*at),
         None => {}
     }
     act.is_some()
@@ -209,62 +180,96 @@ pub fn enter(bubble: &std::sync::Mutex<Option<Bubble>>) -> u64 {
         .map_or(0, Bubble::pointer_entered)
 }
 
+/// Whether the menu may still pop up when its turn on the main thread comes (issue 410): a
+/// dictation that started since the right-click never gets a menu over its pill.
+pub fn menu_still_wanted(now: Now) -> bool {
+    !now.busy
+}
+
 /// The bubble's side in the app (macOS): the effects, and the entry points the native bubble's
-/// events come in through (slice 1b).
+/// events come in through.
 #[cfg(target_os = "macos")]
 pub mod mac {
     use std::sync::Mutex;
     use std::time::Duration;
 
     use hyperme_platform::bubble::Panel;
+    use hyperme_platform::native_bubble::Bubble as _;
     use tauri::{AppHandle, LogicalPosition, Manager};
     use tauri_nspanel::ManagerExt;
 
-    use super::{Bubble, Effects, HOVER_MS, PressKind, enter, hover_label, key_name, step};
+    use super::{Bubble, Effects, HOVER_MS, enter, hover_label, key_name, menu_still_wanted, step};
     use crate::{PILL, runtime};
 
-    /// The panel's side of the bubble: the label is a pill view, the menu the menu-bar menu.
-    pub struct AppEffects(AppHandle);
+    /// The native bubble's side: the label is its own command, the menu the menu-bar menu.
+    pub struct AppEffects(pub AppHandle);
 
     impl Effects for AppEffects {
         fn show_label(&self, label: &str) {
-            runtime::show_hint(&self.0, label);
+            let label = label.to_owned();
+            let _ = self.0.run_on_main_thread(move || {
+                crate::native_bubble::mac::with_native(|b| b.set_label(Some(&label)));
+            });
         }
 
         fn hide_label(&self) {
-            runtime::end_hint(&self.0);
+            let _ = self.0.run_on_main_thread(|| {
+                crate::native_bubble::mac::with_native(|b| b.set_label(None));
+            });
         }
 
-        fn show_menu(&self) {
-            queue_menu(&self.0, |app| {
-                let kind = runtime::view_kind(app);
-                step(&BUBBLE, &AppEffects(app.clone()), |b| b.menu_closed(kind));
+        fn show_menu(&self, at: (f64, f64)) {
+            queue_menu(&self.0, Some(at), |app| {
+                step(&BUBBLE, &AppEffects(app.clone()), Bubble::menu_closed);
             });
         }
     }
 
-    /// Shows the menu-bar menu beside the bubble without activating the app; its items go to the
-    /// tray's own handler, as from the menu bar. `closed` runs on the main thread once the menu
-    /// has closed.
+    /// Shows the menu-bar menu without activating the app; its items go to the tray's own
+    /// handler, as from the menu bar. `at` is the point in AppKit screen points (the window's
+    /// origin when `None`, the spike's use). `closed` runs on the main thread once the menu has
+    /// closed.
     ///
-    /// Queued from another thread, never run in place: on the main thread `run_on_main_thread`
-    /// runs its closure at once, so a menu asked for inside an event handler would run its own
-    /// loop there, with whatever that handler holds still held (review of PR 405).
-    pub fn queue_menu(app: &AppHandle, closed: impl FnOnce(&AppHandle) + Send + 'static) {
+    /// Popped from a block on the main dispatch queue (issue 410), never inside tao's event
+    /// callback: there the menu's own loop would hold up every other main-thread task (the
+    /// recording pill among them) until it closed, and with whatever that handler holds still
+    /// held. The view is checked again right before the menu pops. No lock is held while it runs.
+    pub fn queue_menu(
+        app: &AppHandle,
+        at: Option<(f64, f64)>,
+        closed: impl FnOnce(&AppHandle) + Send + 'static,
+    ) {
         let app = app.clone();
-        std::thread::spawn(move || {
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(window) = handle.get_webview_window(PILL) {
-                    // Blocks until the menu closes (muda's popUpMenuPositioningItem).
-                    let _ = window.popup_menu_at(
-                        &runtime::tray_menu(&handle),
-                        LogicalPosition::new(0.0, 0.0),
-                    );
-                }
-                closed(&handle);
-            });
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            if !menu_still_wanted(runtime::bubble_now(&app)) {
+                return;
+            }
+            if let Some(window) = app.get_webview_window(PILL) {
+                let position = at
+                    .and_then(|point| relative_to(&window, point))
+                    .unwrap_or(LogicalPosition::new(0.0, 0.0));
+                let menu = runtime::tray_menu(&app);
+                // Blocks until the menu closes (muda's popUpMenuPositioningItem).
+                let _ = window.popup_menu_at(&menu, position);
+            }
+            closed(&app);
         });
+    }
+
+    /// An AppKit screen point as a position in `window`'s own top-left logical points, which is
+    /// what the menu is popped at.
+    fn relative_to(
+        window: &tauri::WebviewWindow,
+        point: (f64, f64),
+    ) -> Option<LogicalPosition<f64>> {
+        let scale = window.scale_factor().ok()?;
+        let origin = window.outer_position().ok()?.to_logical::<f64>(scale);
+        let main_height = crate::native_bubble::mac::main_height(window.app_handle())?;
+        let top_left = crate::native_bubble::from_appkit(point.0, point.1, 0.0, main_height);
+        Some(LogicalPosition::new(
+            top_left.x - origin.x,
+            top_left.y - origin.y,
+        ))
     }
 
     static BUBBLE: Mutex<Option<Bubble>> = Mutex::new(None);
@@ -283,7 +288,7 @@ pub mod mac {
     /// every preview change, turning the switch off takes effect after a restart
     /// (`hyperme_core::preview`).
     pub fn install(app: &AppHandle, preview: bool) {
-        if !super::hooks_wanted(preview) {
+        if !preview {
             return;
         }
         // macOS tiles a resizable window dragged to a screen edge; the spike saw the panel tiled
@@ -303,30 +308,31 @@ pub mod mac {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(HOVER_MS)).await;
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                let kind = runtime::view_kind(&handle);
-                let label = label(&handle);
-                step(&BUBBLE, &AppEffects(handle.clone()), |b| {
-                    b.set_label(label);
-                    b.hover_timer(serial, kind)
-                });
+            let now = runtime::bubble_now(&app);
+            let label = label(&app);
+            step(&BUBBLE, &AppEffects(app.clone()), |b| {
+                b.set_label(label);
+                b.hover_timer(serial, now)
             });
         });
     }
 
     /// The pointer left the bubble: the label goes.
     pub fn pointer_exited(app: &AppHandle) {
-        let kind = runtime::view_kind(app);
-        step(&BUBBLE, &AppEffects(app.clone()), |b| {
-            b.pointer_exited(kind)
-        });
+        step(&BUBBLE, &AppEffects(app.clone()), Bubble::pointer_exited);
     }
 
-    /// A press on the bubble; true when the bubble took it (the menu shows, R-5).
-    pub fn pressed(app: &AppHandle, press: PressKind) -> bool {
-        let kind = runtime::view_kind(app);
-        step(&BUBBLE, &AppEffects(app.clone()), |b| b.press(press, kind))
+    /// A click, a drag or a dictation took the bubble: the label goes.
+    pub fn dismiss(app: &AppHandle) {
+        step(&BUBBLE, &AppEffects(app.clone()), Bubble::dismiss);
+    }
+
+    /// A right-click or Control-click at `at` (AppKit screen points): the menu (R-5).
+    pub fn right_clicked(app: &AppHandle, at: (f64, f64)) {
+        let now = runtime::bubble_now(app);
+        step(&BUBBLE, &AppEffects(app.clone()), |b| {
+            b.right_click(at, now)
+        });
     }
 }
 
@@ -338,130 +344,134 @@ mod tests {
     use std::time::Duration;
 
     #[derive(Default)]
-    struct FakePanel {
+    struct FakeBubble {
         calls: RefCell<Vec<String>>,
     }
 
-    impl Effects for FakePanel {
+    impl Effects for FakeBubble {
         fn show_label(&self, label: &str) {
             self.calls.borrow_mut().push(format!("label {label}"));
         }
         fn hide_label(&self) {
             self.calls.borrow_mut().push("hide".into());
         }
-        fn show_menu(&self) {
-            self.calls.borrow_mut().push("menu".into());
+        fn show_menu(&self, at: (f64, f64)) {
+            self.calls
+                .borrow_mut()
+                .push(format!("menu {} {}", at.0, at.1));
         }
     }
 
-    const IDLE: Option<&str> = Some("idle");
+    const REST: Now = Now {
+        busy: false,
+        at_rest: true,
+    };
+    const BUSY: Now = Now {
+        busy: true,
+        at_rest: false,
+    };
+    const SHEET: Now = Now {
+        busy: false,
+        at_rest: false,
+    };
 
     fn bubble() -> Mutex<Option<Bubble>> {
         Mutex::new(Some(Bubble::new(hover_label("Fn", 0))))
     }
 
-    fn timer(b: &Mutex<Option<Bubble>>, p: &FakePanel, serial: u64, kind: Option<&str>) {
-        step(b, p, |b| b.hover_timer(serial, kind));
+    fn timer(b: &Mutex<Option<Bubble>>, f: &FakeBubble, serial: u64, now: Now) {
+        step(b, f, |b| b.hover_timer(serial, now));
     }
 
-    fn exit(b: &Mutex<Option<Bubble>>, p: &FakePanel, kind: Option<&str>) {
-        step(b, p, |b| b.pointer_exited(kind));
+    fn exit(b: &Mutex<Option<Bubble>>, f: &FakeBubble) {
+        step(b, f, Bubble::pointer_exited);
     }
 
-    fn press(
-        b: &Mutex<Option<Bubble>>,
-        p: &FakePanel,
-        press: PressKind,
-        kind: Option<&str>,
-    ) -> bool {
-        step(b, p, |b| b.press(press, kind))
+    fn calls(f: &FakeBubble) -> Vec<String> {
+        f.calls.borrow().clone()
     }
 
-    /// AC-1 (preview off): nothing is installed, so no hover label, no menu and the panel as in 0.1.
+    /// AC-1 (preview off): a click on the 0.1 bead opens Settings; nothing else is the bead.
     #[test]
-    fn preview_off_installs_no_hooks() {
-        assert!(!hooks_wanted(false));
-        assert!(hooks_wanted(true));
-    }
-
-    /// Review of PR 405 (code, 1): the label settles back into the bead only while it is the
-    /// label that shows; a dictation that took its place stays.
-    #[test]
-    fn the_label_goes_only_while_it_shows() {
-        use crate::pill::{Change, rest};
-        assert_eq!(after_hint(Some(HINT), true), Some(rest(true)));
-        assert!(matches!(after_hint(Some(HINT), true), Some(Change::Show(v)) if v.kind == "idle"));
-        assert_eq!(after_hint(Some(HINT), false), Some(Change::Hide));
-        for kind in [Some("recording"), Some("working"), Some("idle"), None] {
-            assert_eq!(after_hint(kind, true), None, "{kind:?}");
-        }
-    }
-
-    /// AC-1 (preview off): a click on the bead opens Settings as in 0.1; the label is the bead too.
-    #[test]
-    fn a_click_on_the_bead_or_its_label_is_a_bead_click() {
-        assert!(click_is_bead(IDLE));
-        assert!(click_is_bead(Some(HINT)));
+    fn a_click_on_the_bead_is_a_bead_click() {
+        assert!(click_is_bead(Some("idle")));
         assert!(!click_is_bead(Some("done")));
+        assert!(!click_is_bead(Some("hint")));
         assert!(!click_is_bead(None));
     }
 
     /// AC-1: a hover of 399 ms shows no label and one of 400 ms does (R-3).
     #[tokio::test(start_paused = true)]
     async fn the_label_shows_after_400_ms_of_hover_not_before() {
-        let panel = FakePanel::default();
+        let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
         let start = tokio::time::Instant::now();
         tokio::time::sleep(Duration::from_millis(399)).await;
-        assert!(panel.calls.borrow().is_empty(), "nothing at 399 ms");
+        assert!(calls(&fake).is_empty(), "nothing at 399 ms");
         tokio::time::sleep_until(start + Duration::from_millis(HOVER_MS)).await;
-        timer(&b, &panel, serial, IDLE);
-        assert_eq!(
-            *panel.calls.borrow(),
-            ["label Hold Fn to talk · Click to open"]
-        );
+        timer(&b, &fake, serial, REST);
+        assert_eq!(calls(&fake), ["label Hold Fn to talk · Click to open"]);
     }
 
-    /// AC-1: the label goes when the pointer leaves (R-3).
+    /// AC-1: the label goes when the pointer leaves (R-3), once.
     #[test]
     fn the_label_goes_when_the_pointer_leaves() {
-        let panel = FakePanel::default();
+        let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
-        timer(&b, &panel, serial, IDLE);
-        exit(&b, &panel, Some(HINT));
+        timer(&b, &fake, serial, REST);
+        exit(&b, &fake);
+        exit(&b, &fake);
         assert_eq!(
-            panel.calls.borrow().last().map(String::as_str),
-            Some("hide")
+            calls(&fake),
+            ["label Hold Fn to talk · Click to open", "hide"]
         );
     }
 
     /// R-3: a pointer that left before 400 ms, or came back, starts over; a stale timer shows
-    /// nothing.
+    /// nothing, and a leave with no label sends nothing.
     #[test]
     fn a_timer_from_an_earlier_entry_shows_nothing() {
-        let panel = FakePanel::default();
+        let fake = FakeBubble::default();
         let b = bubble();
         let first = enter(&b);
-        exit(&b, &panel, IDLE);
-        timer(&b, &panel, first, IDLE);
+        exit(&b, &fake);
+        timer(&b, &fake, first, REST);
         let second = enter(&b);
-        timer(&b, &panel, first, IDLE);
-        assert!(panel.calls.borrow().is_empty());
-        timer(&b, &panel, second, IDLE);
-        assert_eq!(panel.calls.borrow().len(), 1);
+        timer(&b, &fake, first, REST);
+        assert!(calls(&fake).is_empty());
+        timer(&b, &fake, second, REST);
+        assert_eq!(calls(&fake).len(), 1);
     }
 
-    /// R-7: no label over a dictation; leaving a pill (not the label) changes nothing.
+    /// R-7: no label during a dictation; nor over the sheet, a pill or a card beside the bubble.
     #[test]
-    fn no_label_while_a_dictation_shows() {
-        let panel = FakePanel::default();
+    fn no_label_while_a_dictation_or_the_sheet_shows() {
+        let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
-        timer(&b, &panel, serial, Some("recording"));
-        exit(&b, &panel, Some("recording"));
-        assert!(panel.calls.borrow().is_empty());
+        timer(&b, &fake, serial, BUSY);
+        timer(&b, &fake, serial, SHEET);
+        exit(&b, &fake);
+        assert!(calls(&fake).is_empty());
+    }
+
+    /// A click, a drag or a dictation takes the label away, and the timer of the same hover
+    /// shows nothing after it.
+    #[test]
+    fn a_click_drag_or_dictation_dismisses_the_label() {
+        let fake = FakeBubble::default();
+        let b = bubble();
+        let serial = enter(&b);
+        timer(&b, &fake, serial, REST);
+        step(&b, &fake, Bubble::dismiss);
+        timer(&b, &fake, serial, REST);
+        step(&b, &fake, Bubble::dismiss);
+        assert_eq!(
+            calls(&fake),
+            ["label Hold Fn to talk · Click to open", "hide"]
+        );
     }
 
     /// AC-1, R-3: the label names the user's own key, and the waiting count when something waits.
@@ -492,82 +502,69 @@ mod tests {
         assert_eq!(key_name(&letter), "⇧⌘D");
     }
 
-    /// AC-3 (menu half), R-5: a right-click or Control-click on the bead or its label shows the
-    /// menu and is taken from the page; a plain click is left to the page.
+    /// AC-21, AC-3 (menu half), R-5: a right-click (or Control-click, which the native bubble
+    /// reports as one) shows the menu at the point it reports, at rest and with the sheet open.
     #[test]
-    fn right_and_control_clicks_show_the_menu() {
-        let panel = FakePanel::default();
+    fn a_right_click_shows_the_menu_at_its_point() {
+        let fake = FakeBubble::default();
         let b = bubble();
-        assert!(press(&b, &panel, PressKind::Right, IDLE));
-        assert!(press(
-            &b,
-            &panel,
-            PressKind::Left { control: true },
-            Some(HINT)
-        ));
-        assert!(!press(&b, &panel, PressKind::Left { control: false }, IDLE));
-        assert!(!press(&b, &panel, PressKind::Other, IDLE));
-        assert_eq!(*panel.calls.borrow(), ["menu", "menu"]);
+        assert!(step(&b, &fake, |b| b.right_click((700.0, 80.0), REST)));
+        assert!(step(&b, &fake, |b| b.right_click((10.5, 20.0), SHEET)));
+        assert_eq!(calls(&fake), ["menu 700 80", "menu 10.5 20"]);
     }
 
-    /// R-5, R-7: over a pill or a card the right-click is the page's.
+    /// R-7, issue 410: no menu during a dictation, neither on the right-click nor when its turn
+    /// on the main thread comes after a dictation started.
     #[test]
-    fn no_menu_over_a_pill_or_card() {
-        for kind in [Some("recording"), Some("working"), Some("done"), None] {
-            assert!(!shows_menu(PressKind::Right, kind), "{kind:?}");
-        }
+    fn no_menu_during_a_dictation() {
+        let fake = FakeBubble::default();
+        let b = bubble();
+        assert!(!step(&b, &fake, |b| b.right_click((1.0, 2.0), BUSY)));
+        assert!(calls(&fake).is_empty());
+        assert!(menu_still_wanted(REST));
+        assert!(menu_still_wanted(SHEET));
+        assert!(!menu_still_wanted(BUSY));
     }
 
     /// Review of PR 405 (security, 7): the pointer left while the menu was open; the label goes
     /// when the menu closes. With the pointer still on the bubble, it stays.
     #[test]
     fn the_label_goes_when_the_menu_closes_with_the_pointer_away() {
-        let panel = FakePanel::default();
+        let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
-        timer(&b, &panel, serial, IDLE);
-        press(&b, &panel, PressKind::Right, Some(HINT));
-        step(&b, &panel, |b| b.menu_closed(Some(HINT)));
-        assert_eq!(
-            panel.calls.borrow().last().map(String::as_str),
-            Some("menu")
-        );
-        exit(&b, &panel, IDLE); // the exit came while the menu held the pointer: nothing to hide
-        step(&b, &panel, |b| b.menu_closed(Some(HINT)));
-        assert_eq!(
-            panel.calls.borrow().last().map(String::as_str),
-            Some("hide")
-        );
+        timer(&b, &fake, serial, REST);
+        step(&b, &fake, |b| b.right_click((1.0, 1.0), REST));
+        step(&b, &fake, Bubble::menu_closed);
+        assert_eq!(calls(&fake).last().map(String::as_str), Some("menu 1 1"));
+        // The exit came while the menu held the pointer: the label is hidden then.
+        exit(&b, &fake);
+        assert_eq!(calls(&fake).last().map(String::as_str), Some("hide"));
+        step(&b, &fake, Bubble::menu_closed);
+        assert_eq!(calls(&fake).iter().filter(|c| *c == "hide").count(), 1);
     }
 
-    /// AC-2: hover, right-click and Control-click only ever grow the label, settle it and pop up
-    /// the menu: the effects have no call that activates the app or makes the panel key, and
-    /// these are all that were made (the spike measured the same on the real panel:
-    /// docs/results/2026-12-02-bubble-spike.md).
+    /// AC-2: hover and right-click only ever show the label, hide it and pop up the menu: the
+    /// effects have no call that activates the app or makes a panel key, and these are all that
+    /// were made.
     #[test]
     fn the_bubble_calls_nothing_that_takes_focus() {
-        let panel = FakePanel::default();
+        let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
-        timer(&b, &panel, serial, IDLE);
-        press(&b, &panel, PressKind::Right, Some(HINT));
-        press(&b, &panel, PressKind::Left { control: true }, Some(HINT));
-        press(&b, &panel, PressKind::Left { control: false }, Some(HINT));
-        exit(&b, &panel, Some(HINT));
+        timer(&b, &fake, serial, REST);
+        step(&b, &fake, |b| b.right_click((3.0, 4.0), REST));
+        exit(&b, &fake);
         assert_eq!(
-            *panel.calls.borrow(),
-            [
-                "label Hold Fn to talk · Click to open",
-                "menu",
-                "menu",
-                "hide"
-            ]
+            calls(&fake),
+            ["label Hold Fn to talk · Click to open", "menu 3 4", "hide"]
         );
     }
 
-    /// Review of PR 405 (security, 1): an effect may run anything, including code that comes
-    /// back to the bubble on the same thread (AppKit's menu loop runs the hover timer inside it).
-    /// No effect may run while the bubble's lock is held, or that re-entry deadlocks the app.
+    /// Review of PR 405 (security, 1), issue 410: an effect may run anything, including code that
+    /// comes back to the bubble on the same thread (AppKit's menu loop runs other main-thread
+    /// work inside it). No effect may run while the bubble's lock is held, or that re-entry
+    /// deadlocks the app.
     #[test]
     fn effects_run_after_the_lock_is_released() {
         use std::sync::Arc;
@@ -592,7 +589,7 @@ mod tests {
             fn hide_label(&self) {
                 self.reenter("hide");
             }
-            fn show_menu(&self) {
+            fn show_menu(&self, _: (f64, f64)) {
                 self.reenter("menu");
             }
         }
@@ -600,9 +597,9 @@ mod tests {
         let shared: Shared = Arc::new(bubble());
         *effects.bubble.lock().unwrap() = Some(shared.clone());
         let serial = enter(&shared);
-        step(&shared, &effects, |b| b.hover_timer(serial, IDLE));
-        step(&shared, &effects, |b| b.press(PressKind::Right, Some(HINT)));
-        step(&shared, &effects, |b| b.pointer_exited(Some(HINT)));
+        assert!(step(&shared, &effects, |b| b.hover_timer(serial, REST)));
+        assert!(step(&shared, &effects, |b| b.right_click((0.0, 0.0), REST)));
+        assert!(step(&shared, &effects, Bubble::pointer_exited));
         assert_eq!(*effects.blocked.lock().unwrap(), Vec::<&str>::new());
     }
 }

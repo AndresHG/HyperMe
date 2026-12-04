@@ -109,66 +109,13 @@ struct Shared {
 
 type State = Mutex<Shared>;
 
-/// The kind of view on the pill's panel, if any (spec 391: the bubble's hooks act only on the bead).
-pub(crate) fn view_kind(app: &AppHandle) -> Option<&'static str> {
-    lock(app).view.as_ref().map(|v| v.kind)
-}
-
-/// Spec 391, R-3: the bead grows into its hover label, only while it is at rest (R-7). The lock
-/// is held until the label is sent, so a dictation starting now sends its pill after it and is
-/// never covered by the label.
-pub(crate) fn show_hint(app: &AppHandle, label: &str) {
-    let view = View {
-        kind: crate::bubble::HINT,
-        label: label.to_owned(),
-        hide_after_ms: None,
-        retry: false,
-    };
-    let mut shared = lock(app);
-    if shared.view.as_ref().map(|v| v.kind) != Some("idle") {
-        return;
-    }
-    shared.generation += 1;
-    set_view(&mut shared, Some(view.clone()));
-    shadow(app, pill::wants_shadow(view.kind));
-    place(app, pill::width_for(&view));
-    let _ = events::Pill(view).emit_to(app, PILL);
-    drop(shared);
-}
-
-/// Spec 391, R-3: the label goes back into the bead when the pointer leaves. Checked and changed
-/// under one lock, like `show_hint`: a dictation that started since the label showed is never
-/// settled away (review of PR 405).
-pub(crate) fn end_hint(app: &AppHandle) {
-    let mut shared = lock(app);
-    let kind = shared.view.as_ref().map(|v| v.kind);
-    let Some(change) = crate::bubble::after_hint(kind, shared.show_while_idle) else {
-        return;
-    };
-    shared.generation += 1;
-    let generation = shared.generation;
-    match change {
-        Change::Show(view) => {
-            set_view(&mut shared, Some(view.clone()));
-            shadow(app, pill::wants_shadow(view.kind));
-            let _ = events::Pill(view.clone()).emit_to(app, PILL);
-            drop(shared);
-            // As in `show`: the page shrinks the capsule into the bead, then the panel follows.
-            let width = pill::width_for(&view);
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                if lock(&app).generation == generation {
-                    place(&app, width);
-                }
-            });
-        }
-        _ => {
-            set_view(&mut shared, None);
-            let _ = events::PillHidden.emit_to(app, PILL);
-            drop(shared);
-            sync_panel(app);
-        }
+/// What the native bubble's hover and right-click decide from (spec 391, R-3, R-5, R-7): whether
+/// a dictation records or works, and whether nothing is beside the bubble.
+pub(crate) fn bubble_now(app: &AppHandle) -> crate::bubble::Now {
+    let shared = lock(app);
+    crate::bubble::Now {
+        busy: shared.busy,
+        at_rest: shared.view.is_none(),
     }
 }
 
@@ -907,6 +854,10 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
 fn bubble_activity(app: &AppHandle, activity: hyperme_platform::native_bubble::Activity) {
     if !crate::native_bubble::mac::active() {
         return;
+    }
+    // A dictation takes the hover label away (R-7).
+    if activity != hyperme_platform::native_bubble::Activity::Idle {
+        crate::bubble::mac::dismiss(app);
     }
     let _ = app.run_on_main_thread(move || {
         crate::native_bubble::mac::with_native(|b| {
@@ -2148,6 +2099,7 @@ pub fn menu_action(app: &AppHandle, id: &str) {
             });
         }
         "settings" => crate::settings::open(app, "setup"),
+        "reset-position" => crate::native_bubble::mac::reset_position(app),
         "open-home" => crate::home::open(app, "home"),
         "dictionary" => crate::home::open(app, "dictionary"),
         "retry" => {

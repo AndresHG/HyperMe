@@ -80,10 +80,80 @@ final class BubblePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The hover label's distance from the bubble's cell, and its margin inside the usable area.
+let labelGap: CGFloat = 8
+let labelMargin: CGFloat = 12
+
+/// Where the hover label goes (R-3, slice 1b): above the bubble when the bubble is in the lower
+/// half of its screen's usable area, below it otherwise; centred on it and slid only as far as
+/// needed to stay 12 pt inside. All in AppKit screen points.
+func labelFrame(bubble: NSRect, size: NSSize, visible: NSRect) -> NSRect {
+    let above = bubble.midY < visible.midY
+    let y = above ? bubble.maxY + labelGap : bubble.minY - labelGap - size.height
+    let x = min(
+        max(bubble.midX - size.width / 2, visible.minX + labelMargin),
+        visible.maxX - labelMargin - size.width)
+    return NSRect(x: x, y: y, width: size.width, height: size.height)
+}
+
+/// The hover label: Rust's text in a small capsule, in its own panel beside the bubble that never
+/// takes the keyboard or a click (R-2, R-3). Its look is kept minimal for the style coordinator to
+/// restyle.
+final class LabelPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    let text = NSTextField(labelWithString: "")
+    private let padding = NSSize(width: 10, height: 5)
+
+    init() {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = true
+        hidesOnDeactivate = false
+        ignoresMouseEvents = true
+        level = bubbleLevel
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        animationBehavior = .none
+        let content = NSView()
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.13, alpha: 0.92)
+            .cgColor
+        text.font = .systemFont(ofSize: 12, weight: .medium)
+        text.textColor = .white
+        text.lineBreakMode = .byTruncatingTail
+        content.addSubview(text)
+        contentView = content
+    }
+
+    /// Sets the text and returns the capsule's size for it.
+    func fit(_ string: String) -> NSSize {
+        text.stringValue = string
+        let natural = text.intrinsicContentSize
+        let size = NSSize(
+            width: ceil(natural.width) + padding.width * 2,
+            height: ceil(natural.height) + padding.height * 2)
+        text.frame = NSRect(
+            x: padding.width, y: padding.height, width: ceil(natural.width),
+            height: ceil(natural.height))
+        contentView?.layer?.cornerRadius = size.height / 2
+        return size
+    }
+}
+
 @MainActor
 public final class BubbleController {
     let panel: BubblePanel
     let view: BubbleView
+    /// The hover label's panel, ordered in only while Rust sends a label (R-3).
+    let labelPanel = LabelPanel()
+    /// Whether the label is on screen: Rust sent one, the bubble shows and no drag runs.
+    var labelShowing: Bool { labelPanel.isVisible }
+    var labelText: String { labelPanel.text.stringValue }
     public private(set) var state = DrawnState()
     private let emit: (BubbleEvent) -> Void
     /// The press in progress: where it began and where the panel was then.
@@ -178,6 +248,22 @@ public final class BubbleController {
             #endif
         }
         view.draw(state)
+        updateLabel()
+    }
+
+    /// Shows the label beside the bubble while Rust wants it, the bubble shows and no drag runs;
+    /// hides it otherwise. Ordered in without being made key or activating the app (R-2).
+    private func updateLabel() {
+        guard let text = state.label, state.shown, !dragging else {
+            if labelPanel.isVisible { labelPanel.orderOut(nil) }
+            return
+        }
+        let size = labelPanel.fit(text)
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame.insetBy(
+            dx: -1000, dy: -1000)
+        let bubble = NSRect(origin: state.origin, size: NSSize(width: cell, height: cell))
+        labelPanel.setFrame(labelFrame(bubble: bubble, size: size, visible: visible), display: true)
+        labelPanel.orderFrontRegardless()
     }
 
     /// A global monitor sees presses that go to other apps only: a click on the bubble reaches
@@ -242,6 +328,7 @@ public final class BubbleController {
     func beginDrag() {
         guard press != nil, !dragging else { return }
         dragging = true
+        updateLabel()
         emit(BubbleEvent(kind: .dragStarted))
     }
 
@@ -294,6 +381,7 @@ public final class BubbleController {
         let queued = pending
         pending = []
         queued.forEach(apply)
+        updateLabel()
     }
 
     /// The animations running on the bubble's layers (AC-20: none at rest).
