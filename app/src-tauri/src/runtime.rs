@@ -940,7 +940,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             continue;
         }
-        match pill::change_for(&status) {
+        // Spec 391, R-48: while Hyper shows, it is the only recording and working look.
+        let hyper_shown = crate::native_bubble::mac::spot().is_some();
+        match pill::change_with(&status, hyper_shown) {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
             Change::Keep => {}

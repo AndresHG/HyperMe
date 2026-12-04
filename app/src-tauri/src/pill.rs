@@ -143,6 +143,23 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
     rest(show_while_idle && !native_bubble)
 }
 
+/// The pill for a status with the native bubble on screen or not (spec 391, R-48 amended
+/// 5 December 2026): Hyper draws the recording and the plain working state itself (R-51), so the
+/// pill shows neither and the owner never sees two dictation pills; every state with words or
+/// buttons still shows beside it. Without it (Linux, Windows, or Hyper hidden), [`change_for`].
+pub fn change_with(status: &Status, native_bubble: bool) -> Change {
+    match change_for(status) {
+        Change::Show(view)
+            if native_bubble
+                && view.label.is_empty()
+                && matches!(view.kind, "recording" | "working") =>
+        {
+            Change::Hide
+        }
+        other => other,
+    }
+}
+
 /// What the pill's panel does, from what is on it when the main thread gets to it (review of
 /// PR 413: a decision taken under the lock and queued could run after a later one and leave a
 /// card letting clicks through).
@@ -1185,6 +1202,51 @@ mod tests {
         assert_eq!(rest_for(false, true), Change::Hide);
         assert_eq!(rest_for(true, false), rest(true));
         assert_eq!(rest_for(false, false), rest(false));
+    }
+
+    /// Spec 391, R-48, AC-22 (owner, 5 December 2026: "I see the old black pill and the new
+    /// Avatar transformed into a dictation pill"): with the native bubble, Hyper draws the
+    /// recording and the plain working state itself, so the pill's page shows neither; every
+    /// state with words (done, errors, retry, hands-free with its buttons, "Still working",
+    /// "Editing…") still shows beside it. Without it (Linux, Windows), the pill as in 0.1.
+    #[test]
+    fn with_the_native_bubble_the_pill_draws_no_recording_look() {
+        let drawn_by_hyper = [
+            Status::Recording,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+        ];
+        for status in &drawn_by_hyper {
+            assert_eq!(change_with(status, true), Change::Hide, "{status:?}");
+            assert_eq!(change_with(status, false), change_for(status), "{status:?}");
+        }
+        let still_shown = [
+            Status::Locked,
+            Status::Done {
+                raw: false,
+                via: None,
+            },
+            Status::Copied { raw: false },
+            Status::NothingHeard,
+            Status::StillWorking,
+            Status::Editing,
+            Status::Question,
+            Status::Failed {
+                message: "no network".into(),
+                retry: true,
+            },
+            Status::Failed {
+                message: "no network".into(),
+                retry: false,
+            },
+            Status::Cancelled,
+            Status::Idle,
+        ];
+        for status in &still_shown {
+            assert_eq!(change_with(status, true), change_for(status), "{status:?}");
+            assert_eq!(change_with(status, false), change_for(status), "{status:?}");
+        }
     }
 
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an

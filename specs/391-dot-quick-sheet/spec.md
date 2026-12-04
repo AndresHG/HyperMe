@@ -361,6 +361,13 @@ its answers.
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
+  *Amended 5 December 2026 (owner, on the installed build: "I see the old black pill and the new
+  Avatar transformed into a dictation pill. So it's a bit weird."):* while the native bubble shows,
+  Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
+  and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
+  or buttons (done, raw, copied, nothing heard, errors and retry, hands-free with ✕ and ✓, "Still
+  working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
+  off), and on Linux and Windows, the pill is as in 0.1.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
@@ -602,7 +609,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
-  bubble; the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
+  bubble; the recording and plain working statuses show no pill while the native bubble shows and
+  the same pill as 0.1 without it (amended 5 December 2026, R-48); the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without
