@@ -872,21 +872,23 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
         return;
     }
     let activity = send.activity;
-    let count = BUBBLE_SENDS.fetch_add(1, Ordering::Relaxed) + 1;
+    let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
     // The level goes only while listening; anything else stops it at once.
     if activity != Activity::Listening {
-        BUBBLE_LISTENING.store(false, Ordering::Relaxed);
+        BUBBLE_LISTENING.store(false, Ordering::SeqCst);
     }
     // A dictation takes the hover label away (R-7).
     if activity != Activity::Idle {
         crate::bubble::mac::dismiss(app);
     }
+    // Checked on the main thread, where activities reach Swift in order: a held-back idle
+    // that a newer activity overtook on its way is dropped there (review of PR 462).
     let apply = move |app: &AppHandle| {
-        if BUBBLE_SENDS.load(Ordering::Relaxed) != count {
-            return;
-        }
-        BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::Relaxed);
         let _ = app.run_on_main_thread(move || {
+            if BUBBLE_SENDS.load(Ordering::SeqCst) != count {
+                return;
+            }
+            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
                 hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
             });
@@ -905,7 +907,7 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
 
 /// The voice level to the native bubble while it listens, through its 30-a-second gate.
 fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, level: f32) {
-    let listening = BUBBLE_LISTENING.load(Ordering::Relaxed);
+    let listening = BUBBLE_LISTENING.load(Ordering::SeqCst);
     let Some(level) = gate.level(listening, level, Instant::now()) else {
         return;
     };

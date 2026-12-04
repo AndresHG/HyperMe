@@ -253,8 +253,11 @@ public final class BubbleController {
             state.sheetOpen = open
             watchOutside(open)
         case .level(let level):
+            // Only while listening: a level queued before Listening or after it is dropped.
+            guard state.activity == .listening else { return }
             state.level = min(max(level, 0), 1)
         case .activity(let activity):
+            if activity != state.activity { state.level = 0 }
             state.activity = activity
             #if HYPER_SPIKE
             spike?.activity(activity)
@@ -334,8 +337,9 @@ public final class BubbleController {
         dragging = false
     }
 
-    /// R-7: the bubble is dragged only at rest, never during a dictation (the pill is beside it).
-    var mayDrag: Bool { state.activity == .idle }
+    /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
+    /// it); done and error come after it, so it may be.
+    var mayDrag: Bool { state.activity != .listening && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {

@@ -171,7 +171,6 @@ final class BubbleTests: XCTestCase {
         changed(.activity(.working)) { $0.activity = .working }
         changed(.activity(.done)) { $0.activity = .done }
         changed(.activity(.error)) { $0.activity = .error }
-        changed(.level(0.4)) { $0.level = 0.4 }
         changed(.show(false)) { $0.shown = false }
         XCTAssertTrue(events.isEmpty, "commands emit no events")
     }
@@ -371,22 +370,49 @@ final class BubbleTests: XCTestCase {
         }
     }
 
-    /// The voice level, like the activity, is shown at once even mid-drag (it would otherwise
-    /// queue 30 a second); it is kept between 0 and 1. Done and error draw nothing new on the
-    /// placeholder: the same fill as idle.
-    func testTheLevelIsAppliedAtOnceAndDoneAndErrorDrawNothingNew() {
+    /// The voice level is kept between 0 and 1 while listening. Done and error draw nothing new
+    /// on the placeholder: the same fill as idle.
+    func testTheLevelIsClampedAndDoneAndErrorDrawNothingNew() {
         let controller = makeController()
-        controller.pressBegan(at: NSPoint(x: 0, y: 0))
-        controller.pressMoved(to: NSPoint(x: 10, y: 0))
+        controller.apply(.activity(.listening))
         controller.apply(.level(0.7))
         XCTAssertEqual(controller.state.level, 0.7)
         controller.apply(.level(3))
         XCTAssertEqual(controller.state.level, 1)
         controller.apply(.level(-1))
         XCTAssertEqual(controller.state.level, 0)
-        controller.pressEnded(at: NSPoint(x: 10, y: 0))
         XCTAssertEqual(BubbleView.fill(.done), BubbleView.fill(.idle))
         XCTAssertEqual(BubbleView.fill(.error), BubbleView.fill(.idle))
+    }
+
+    /// Review of PR 462: a level that reaches Swift out of order with the activity is dropped
+    /// unless the bubble listens, and each activity change starts the level at 0, so no stale
+    /// level is ever drawn.
+    func testALevelCountsOnlyWhileListening() {
+        let controller = makeController()
+        controller.apply(.level(0.8))
+        XCTAssertEqual(controller.state.level, 0)
+        controller.apply(.activity(.listening))
+        controller.apply(.level(0.8))
+        XCTAssertEqual(controller.state.level, 0.8)
+        controller.apply(.activity(.working))
+        XCTAssertEqual(controller.state.level, 0)
+        controller.apply(.level(0.5))
+        XCTAssertEqual(controller.state.level, 0)
+    }
+
+    /// Review of PR 462: done and error are after the dictation, so the bubble may be dragged
+    /// then; only listening and working hold it (R-7).
+    func testTheBubbleMayBeDraggedDuringDoneAndError() {
+        let controller = makeController()
+        for activity in [BubbleActivity.idle, .done, .error] {
+            controller.apply(.activity(activity))
+            XCTAssertTrue(controller.mayDrag, "\(activity)")
+        }
+        for activity in [BubbleActivity.listening, .working] {
+            controller.apply(.activity(activity))
+            XCTAssertFalse(controller.mayDrag, "\(activity)")
+        }
     }
 
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
