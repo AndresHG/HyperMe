@@ -470,16 +470,9 @@ mod tests {
     #[test]
     fn the_shortcut_opens_the_sheet_in_the_box_or_closes_it() {
         for view in [None, Some("idle"), Some("hint"), Some("card")] {
-            assert_eq!(
-                on_shortcut(view, false),
-                Shortcut::OpenInBox,
-                "{view:?}"
-            );
+            assert_eq!(on_shortcut(view, false), Shortcut::OpenInBox, "{view:?}");
         }
-        assert_eq!(
-            on_shortcut(Some("sheet"), false),
-            Shortcut::CloseSheet
-        );
+        assert_eq!(on_shortcut(Some("sheet"), false), Shortcut::CloseSheet);
         assert_eq!(on_shortcut(Some("sheet"), true), Shortcut::CloseSheet);
         for view in [Some("recording"), Some("working"), Some("locked"), None] {
             assert_eq!(on_shortcut(view, true), Shortcut::Nothing, "{view:?}");

@@ -59,7 +59,7 @@ struct Shared {
     _hotkey: Option<HotkeyListener>,
     /// The optional command key's listener (spec 27, R-26).
     _command_hotkey: Option<HotkeyListener>,
-    /// The quick-sheet shortcut's listener (spec 391, R-6), with the 0.2 preview on.
+    /// The quick-sheet shortcut's listener (spec 391, R-6).
     _sheet_hotkey: Option<HotkeyListener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,

@@ -1,4 +1,4 @@
-//! The GitHub connector (#339): the preset as data, the 0.2 preview gate and the scopes the
+//! The GitHub connector (#339): the preset as data, where it is offered, and the scopes the
 //! device-flow sign-in asks for. Tests cite the issue's AC-n.
 
 use hyperme_core::config::Connectors;

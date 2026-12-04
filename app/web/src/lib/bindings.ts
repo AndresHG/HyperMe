@@ -486,8 +486,8 @@ export const commands = {
 	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
 	/**
 	 *  The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
-	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
-	 *  off, so a page whose sheet could not open still goes away.
+	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Never refused, so a page whose
+	 *  sheet could not open still goes away.
 	 */
 	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
 	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */

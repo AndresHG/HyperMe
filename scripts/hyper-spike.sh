@@ -1,6 +1,5 @@
 #!/bin/sh
-# Spec 391, the Hyper spike: one short test copy with the 0.2 preview on and
-# `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
+# Spec 391, the Hyper spike: one short test copy with `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
 # dot is gone since 4 December 2026), Hyper still, Hyper alive and Hyper listening (a voice level
 # 30 times a second); see Hyper.swift, `HyperSpike`. Hyper is the bubble's 96 pt cell (D-15) unless
 # HYPERME_HYPER_SIZE says otherwise; the report gives the size from the spike's log. The

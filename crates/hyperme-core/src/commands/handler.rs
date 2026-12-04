@@ -6,8 +6,6 @@
 //!
 //! Interactive cards never run inside the engine: the dictation ends as soon as the handler has
 //! decided, so the next dictation is never held up by a card waiting for a key.
-//!
-//! Given to the engine only while the 0.2 preview switch is on, like voice edits.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -60,7 +58,7 @@ pub trait CommandHandler: Send + Sync {
     fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>>;
 }
 
-/// Commands, while the 0.2 preview is on.
+/// Commands.
 pub struct Commands {
     pub handler: Arc<dyn CommandHandler>,
     table: KeywordTable,

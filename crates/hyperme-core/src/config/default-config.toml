@@ -12,7 +12,7 @@ hotkey = "fn"
 # Optional: hold this key to make a dictation a command without saying "Hyper" first. The same
 # values as hotkey, and not the same key. Unset by default.
 # command_hotkey = "right_option"
-# With the 0.2 preview: press this chord to open the quick sheet with the cursor in its ask box,
+# Press this chord to open the quick sheet with the cursor in its ask box,
 # or to close it. "option+space" when unset, "off" for none; not a key the two above use.
 # sheet_hotkey = "option+space"
 # A shorter hold is a tap: nothing is pasted. 50 to 2000.
@@ -86,12 +86,12 @@ size_limit_mb = 1024
 # Keep each dictation's timing trace (stage times and provider names, never text), even with
 # history off: 30 days then, or as long as its history item otherwise.
 keep_traces = true
-# Keep Chat's questions and answers after the answer card closes (0.2 preview).
+# Keep Chat's questions and answers after the answer card closes.
 keep_chats = true
 # Days to keep a chat, or "unlimited". 1 to 3650. Chats count toward the size limit above.
 chats_retention_days = 30
 # Keep daily usage totals for Insights (counts and app names, never text), even with history
-# off, until Reset stats or Clear history (0.2 preview).
+# off, until Reset stats or Clear history.
 keep_usage = true
 
 [timing]
@@ -190,7 +190,7 @@ words = [
 ]
 
 [edit]
-# Voice edits of selected text ("Hyper, make this shorter"), while the 0.2 preview is on.
+# Voice edits of selected text ("Hyper, make this shorter").
 # The prompt version that rewrites the selection, on the cleanup provider and model.
 prompt = "edit-v1"
 # A longer selection is not sent. 1 to 20000.
@@ -209,7 +209,7 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
   "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
   "mejora", "mejoralo"]
 
-# Questions to Hyper (0.2 preview): the answers model, a provider from the catalogue with an
+# Questions to Hyper: the answers model, a provider from the catalogue with an
 # OpenAI-compatible chat endpoint, and one of its models. A cheap, fast hosted model by default
 # (PRD Q-11); change it in Settings or here.
 [answers]

@@ -18,8 +18,7 @@ pub struct Dictation {
     #[serde(default, deserialize_with = "command_hotkey")]
     pub command_hotkey: Option<Hotkey>,
     /// Spec 391, R-6 (QS-4): pressed, it opens the quick sheet with the cursor in the ask box,
-    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none. Only with the 0.2 preview
-    /// on.
+    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none.
     #[serde(default, deserialize_with = "sheet_hotkey")]
     pub sheet_hotkey: Option<SheetHotkey>,
     /// R-5: a shorter hold pastes nothing.

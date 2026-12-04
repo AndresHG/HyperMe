@@ -297,8 +297,8 @@ pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {
 }
 
 /// The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
-/// the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
-/// off, so a page whose sheet could not open still goes away.
+/// the panel, the bubble settles, and it closes once (R-26, AC-11). Never refused, so a page whose
+/// sheet could not open still goes away.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_close(app: AppHandle) {
