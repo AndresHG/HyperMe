@@ -263,33 +263,66 @@ final class HyperTests: XCTestCase {
                        "the pill's recording red, --color-recording #ff4d4f")
     }
 
-    /// R-51: the dot's colour blends during the morph into and out of the pill, finite, and
-    /// nothing of it stays attached; a pose change that keeps the colour (the panel, working)
-    /// blends nothing; with Reduce motion the colour changes at once under the fade. Each case
-    /// starts from a fresh Hyper: on no screen, Core Animation drops a second animated change's
-    /// animations at once (the shadow's blend too), so only a first one can be read.
+    /// R-51: the dot's colour blends during the morph into and out of the pill, finite, from the
+    /// colours it leaves to the ones it takes, and nothing of it stays attached; a pose change
+    /// that keeps the colour (the panel, working) blends nothing; with Reduce motion the colour
+    /// changes at once under the fade. What cannot be read off screen is the in-flight case: a
+    /// second change replacing a blend under way, which starts from the presentation layer's
+    /// colours (none on no screen, and Core Animation drops a second animated change's
+    /// animations there at once). It is covered by `dotColourBlend`, which takes the start
+    /// colours, tested with colours part-way between the two; each case below uses a fresh Hyper.
     func testTheDotsColourBlendsOnlyDuringTheMorph() {
-        func blends(from start: HyperMode, to next: HyperMode, panel: HyperPanel? = nil) -> [CAAnimation] {
+        func blends(from start: HyperMode, to next: HyperMode, panel: HyperPanel? = nil) -> [CABasicAnimation] {
             let hyper = makeHyper()
             hyper.reduceMotion = { false }
             hyper.setMode(start, animated: false)
             hyper.setPanel(panel, animated: false)
             hyper.setMode(next, animated: true)
-            let found = [hyper.dotCore, hyper.dotGlow].compactMap { $0.animation(forKey: HyperLayer.dotColourKey) }
+            let found = [hyper.dotCore, hyper.dotGlow].compactMap {
+                $0.animation(forKey: HyperLayer.dotColourKey) as? CABasicAnimation
+            }
             XCTAssertTrue(turnRunLoop { hyper.dotCore.animation(forKey: HyperLayer.dotColourKey) == nil
                 && hyper.dotGlow.animation(forKey: HyperLayer.dotColourKey) == nil }, "nothing stays attached")
             return found
         }
-        for (start, next) in [(HyperMode.still, HyperMode.listening), (.listening, .alive), (.listening, .working)] {
+        let cases: [(HyperMode, HyperMode, [[CGColor]], [[CGColor]])] = [
+            (.still, .listening, [HyperLayer.violetDot, HyperLayer.violetGlow], [HyperLayer.redDot, HyperLayer.redGlow]),
+            (.listening, .alive, [HyperLayer.redDot, HyperLayer.redGlow], [HyperLayer.violetDot, HyperLayer.violetGlow]),
+            (.listening, .working, [HyperLayer.redDot, HyperLayer.redGlow], [HyperLayer.violetDot, HyperLayer.violetGlow]),
+        ]
+        for (start, next, from, to) in cases {
             let found = blends(from: start, to: next)
             XCTAssertEqual(found.count, 2, "\(start) to \(next): core and glow")
-            for blend in found {
+            for (i, blend) in found.enumerated() {
                 XCTAssertEqual(blend.repeatCount, 0)
                 XCTAssertEqual(blend.duration, 0.35, accuracy: 0.001, "the morph's length")
+                XCTAssertEqual(blend.fromValue as? [CGColor], from[i], "\(start) to \(next): from")
+                XCTAssertEqual(blend.toValue as? [CGColor], to[i], "\(start) to \(next): to")
             }
         }
         XCTAssertTrue(blends(from: .alive, to: .working).isEmpty, "violet to violet: no blend")
         XCTAssertTrue(blends(from: .still, to: .alive, panel: .above).isEmpty, "with the panel: no blend")
+
+        // In flight: the blend starts from whatever colours it is given (on screen, the
+        // presentation layer's), not from a fixed palette.
+        let between = zip(HyperLayer.violetDot, HyperLayer.redDot).map { a, b in
+            CGColor(srgbRed: (a.components![0] + b.components![0]) / 2, green: (a.components![1] + b.components![1]) / 2,
+                    blue: (a.components![2] + b.components![2]) / 2, alpha: 1)
+        }
+        let blend = HyperLayer.dotColourBlend(from: between, to: HyperLayer.violetDot)
+        XCTAssertEqual(blend.fromValue as? [CGColor], between)
+        XCTAssertEqual(blend.toValue as? [CGColor], HyperLayer.violetDot)
+        XCTAssertEqual(blend.keyPath, "colors")
+
+        // A change without the morph ends a blend under way.
+        let cut = makeHyper()
+        cut.reduceMotion = { false }
+        cut.setMode(.listening, animated: true)
+        XCTAssertNotNil(cut.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        cut.setMode(.alive, animated: false)
+        XCTAssertNil(cut.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertNil(cut.dotGlow.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertEqual(cut.dotCore.colors as? [CGColor], HyperLayer.violetDot)
 
         let reduced = makeHyper()
         reduced.reduceMotion = { true }

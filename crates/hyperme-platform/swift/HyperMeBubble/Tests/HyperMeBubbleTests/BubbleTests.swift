@@ -297,6 +297,9 @@ final class BubbleTests: XCTestCase {
         XCTAssertFalse(controller.view.hyperBuilt)
         controller.apply(.show(true))
         XCTAssertTrue(controller.view.hyperBuilt)
+        // Built on the first show without implicit animations: only what idle allows, the
+        // waiting mode's loops, is attached.
+        XCTAssertEqual(keys(controller), bubbleWaitingMode == .alive ? Self.aliveLoops.sorted() : [])
         controller.apply(.show(false))
     }
 
@@ -616,6 +619,10 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(hyper.gestureScheduled, "waiting again: the next small movement is armed")
         controller.apply(.show(false))
         XCTAssertFalse(hyper.gestureScheduled)
+        controller.apply(.show(true))
+        XCTAssertEqual(hyper.mode, bubbleWaitingMode)
+        XCTAssertEqual(hyper.dotCore.colors as? [CGColor], HyperLayer.violetDot, "R-51: violet while waiting")
+        controller.apply(.show(false))
     }
 
     /// R-47, R-51, AC-22: each level command draws the bars once while listening and shown, and
@@ -780,6 +787,7 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(view.levelsDrawn, 0, "hidden")
         controller.apply(.show(true))
         XCTAssertEqual(view.hyper.mode, .listening)
+        XCTAssertEqual(view.hyper.dotCore.colors as? [CGColor], HyperLayer.redDot, "R-51: red while dictating")
         XCTAssertEqual(view.levelsDrawn, 1)
         XCTAssertGreaterThan(view.hyper.barLayers.map(\.bounds.height).max()!, quiet)
         controller.apply(.show(false))

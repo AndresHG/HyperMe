@@ -616,7 +616,14 @@ final class HyperLayer: CALayer {
         }
         if dotColourChanged {
             dotColourChanged = false
-            if moving { blendDotColour(toRed: lying) }
+            if moving {
+                blendDotColour(toRed: lying)
+            } else {
+                // A change without the morph (Reduce motion, or not animated) ends any blend still
+                // under way, so the old colour cannot show for the rest of it.
+                dotCore.removeAnimation(forKey: Self.dotColourKey)
+                dotGlow.removeAnimation(forKey: Self.dotColourKey)
+            }
         }
         if moving, orbiting {
             dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
@@ -643,19 +650,28 @@ final class HyperLayer: CALayer {
     }
 
     /// The dot's colour eases from violet to red, or back, over the morph: a finite blend on the
-    /// core and the glow, removed when it ends (R-51).
+    /// core and the glow, removed when it ends (R-51). It starts from the colours on screen (the
+    /// presentation layer's, read before the commit), so a second change within 0.35 s, as a
+    /// dictation cancelled and started again at once, eases on from where the dot is instead of
+    /// jumping; with no presentation (a layer on no screen) it starts from the other palette.
     private func blendDotColour(toRed red: Bool) {
-        for (layer, from) in [
+        for (layer, fallback) in [
             (dotCore as CAGradientLayer, red ? Self.violetDot : Self.redDot),
             (dotGlow, red ? Self.violetGlow : Self.redGlow),
         ] {
-            let blend = CABasicAnimation(keyPath: "colors")
-            blend.fromValue = from
-            blend.toValue = layer.colors
-            blend.duration = 0.35
-            blend.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            layer.add(blend, forKey: Self.dotColourKey)
+            let from = (layer.presentation() as? CAGradientLayer)?.colors ?? fallback
+            layer.add(Self.dotColourBlend(from: from, to: layer.colors ?? []), forKey: Self.dotColourKey)
         }
+    }
+
+    /// One blend of the dot's colours from `from` (what is on screen) to `to`, over the morph.
+    static func dotColourBlend(from: [Any], to: [Any]) -> CABasicAnimation {
+        let blend = CABasicAnimation(keyPath: "colors")
+        blend.fromValue = from
+        blend.toValue = to
+        blend.duration = 0.35
+        blend.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        return blend
     }
 
     /// The quick-sheet panel opened in a direction from Hyper, moved, or closed (nil). Hyper turns
@@ -1071,7 +1087,13 @@ final class HyperSpike {
     nonisolated static func size(environment: [String: String]) -> SizeChoice {
         let fallback: CGFloat = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false ? 120 : cell
         guard let text = environment["HYPERME_HYPER_SIZE"] else { return SizeChoice(side: fallback) }
-        if let points = Int(text), (40...240).contains(points) { return SizeChoice(side: CGFloat(points)) }
+        // Plain digits only: `Int` would also take a sign ("+72"), which the gate script's own
+        // reading of the variable does not.
+        if !text.isEmpty, text.allSatisfy({ ("0"..."9").contains($0) }), let points = Int(text),
+            (40...240).contains(points)
+        {
+            return SizeChoice(side: CGFloat(points))
+        }
         return SizeChoice(
             side: fallback,
             problem: "HYPERME_HYPER_SIZE=\"\(text)\" is not a whole number of points from 40 to 240; "

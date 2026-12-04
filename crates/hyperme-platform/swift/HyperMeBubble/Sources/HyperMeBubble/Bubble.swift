@@ -423,6 +423,10 @@ final class BubbleView: NSView {
     /// idle off) never builds Hyper's layers and start-up does not pay for them.
     var hyper: HyperLayer {
         if let built { return built }
+        // Built without implicit animations: adding the layer and setting its scales attach
+        // nothing, so the first show attaches only what the state allows.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let hyper = HyperLayer(size: panelSide)
         hyper.frame = bounds
         hyper.reduceMotion = reduceMotion
@@ -433,6 +437,7 @@ final class BubbleView: NSView {
             $0.contentsScale = scale
             $0.rasterizationScale = scale
         }
+        CATransaction.commit()
         return hyper
     }
     private var built: HyperLayer?

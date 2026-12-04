@@ -19,7 +19,7 @@ final class HyperSpikeTests: XCTestCase {
             HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": "96", "HYPERME_HYPER_SPIKE": "/tmp/x"]), 96)
         XCTAssertNil(HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": "96"]).problem)
         XCTAssertNil(HyperSpike.size(environment: [:]).problem)
-        for nonsense in ["", "big", "0", "-5", "10000", "72pt", "nan", "72.5", " 72", "39", "241"] {
+        for nonsense in ["", "big", "0", "-5", "10000", "72pt", "nan", "72.5", " 72", "39", "241", "+72", "-72", "７２"] {
             let choice = HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": nonsense])
             XCTAssertEqual(choice.side, 60, nonsense)
             let problem = choice.problem ?? ""

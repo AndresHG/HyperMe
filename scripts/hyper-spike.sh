@@ -3,7 +3,8 @@
 # `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
 # dot is gone since 4 December 2026), Hyper still, Hyper alive and Hyper listening (a voice level
 # 30 times a second); see Hyper.swift, `HyperSpike`. Hyper is 120 pt unless HYPERME_HYPER_SIZE says
-# otherwise (60 is the bubble that ships); the report gives the size from the spike's log.
+# otherwise (60 is the bubble that ships); the report gives the size from the spike's log. The
+# first phase measures Hyper built but hidden, not a bubble that never built Hyper.
 # For each phase it measures, from 20 s to 80 s into it (60 s):
 #   - the physical footprint (`footprint`) of the copy alone, and with the WebKit helpers new
 #     since it started (as scripts/gate-391.sh);
