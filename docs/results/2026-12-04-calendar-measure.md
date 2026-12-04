@@ -99,3 +99,28 @@ comes from the 20 weeks.
 | → to the next week's rows (all outside the cache), 20 steps each | 546 to 582 ms; the 300 ms wait and the 200 ms fake fetch are part of each |
 | CPU while stepping the 20 weeks (about 25 s) | 2.75, 2.47, 1.80 s of CPU (7 to 11% of one core) |
 | CPU in the 30 s after close | 0.02, 0.04, 0.03 s (0.07 to 0.13%) |
+
+## Fix 1 of #478: the head and border stop adding layers
+
+The same test copy and invented data, with a driver (not kept) that ran five cycles of: open Home,
+⌘7, Week, 20 weeks with → (1.2 s apart), the reading **10 s after the last move** (AC-12 as
+amended, D-9), close, a reading 30 s later. Two copies, one after the other: master at fa9ea01, and
+the same with the Week head above the grid's scroller instead of sticky inside it and the
+scroller's top border on a wrapper. Two readings of master's run (before Home opened, and right after ⌘7) also
+caught WebKit processes of another session's development build. Those are left out.
+
+| Reading | Master (load 41 to 54) | Fix (load 5, rising to 39) |
+| --- | --- | --- |
+| Before Home opened | 54.3 MB | 54.5 MB |
+| Calendar right after ⌘7, Week, no moves: page process (malloc, graphics) | 58 MB (21, 28) | 57 MB (22, 25) |
+| Open on Calendar after 20 weeks, 10 s settled, five cycles | 168.2, 169.3, 170.3, 171.3, 173.2 MB | 156.4, 147.5, 141.4, 162.5, 148.5 MB |
+| Its page process: graphics | 27 to 28 MB | 20 MB in every cycle |
+| Its page process: WebKit malloc | 60 to 63 MB | 42 to 64 MB |
+| 30 s after close, five cycles | 65.3 to 70.3 MB | 61.5 to 78.4 MB |
+
+- The fix takes 7 to 8 MB of graphics off the settled page, the same in every cycle.
+- WebKit malloc 10 s after the walk is freed garbage that WebKit has not yet collected. It depended
+  on load in both copies: 29 to 32 MB in the probe of the same afternoon at load 4, and 42 to 64 MB
+  here. Chromium's forced collection showed no memory kept by the page.
+- AC-12 still fails with this fix alone: 141 to 162 MB against 130. The hour window (owner,
+  4 December 2026), which stops the grid drawing all 24 hours, follows in its own pull request.

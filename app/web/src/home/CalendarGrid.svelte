@@ -4,8 +4,10 @@
   // A3) passes seven. Events are blocks from start to end, tasks with a due time are chips at
   // their time, overlapping items share the column side by side, and today's column has the red
   // current-time line (R-5). Only this grid scrolls; the page never does (DESIGN.md). Week puts
-  // its day heads and strip in `head`, which stays at the top as the hours scroll, inside the same
-  // scroller so its columns line up with the grid's.
+  // its day heads and strip in `head`, which stays at the top as the hours scroll. The head sits
+  // above the scroller, not sticky inside it, and the scroller draws no border: each of those made
+  // WebKit draw another layer over the grid (#478). Its right edge leaves room for a scrollbar
+  // that takes space, so its columns still line up with the grid's.
   import type { Snippet } from 'svelte';
   import type { DayView, GridItem } from '../lib/ipc';
   import { keyOf, selOf } from './calendar';
@@ -42,6 +44,11 @@
     done: (id: number) => void;
   } = $props();
 
+  // A scrollbar that takes room (System Settings → Always show scroll bars); 0 with overlay ones.
+  let outer = $state(0);
+  let inner = $state(0);
+  const gutter = $derived(Math.max(0, outer - inner));
+
   const HOUR = 48;
   const hours = Array.from({ length: 24 }, (_, h) => h);
   const px = (minute: number) => (minute * HOUR) / 60;
@@ -53,86 +60,89 @@
   });
 </script>
 
-<div class="grid" bind:this={scroller} role="presentation">
-  {#if head}<div class="top">{@render head()}</div>{/if}
-  <div class="body" style:height="{HOUR * 24}px">
-    <div class="hours" aria-hidden="true">
-      {#each hours as h (h)}
-        {#if h > 0}<span class="hour" style:top="{h * HOUR}px">{label(h)}</span>{/if}
-      {/each}
-    </div>
-    <div class="columns" class:wide>
-      {#each days as day (day.day)}
-        <div class="column" data-day={day.day} role="list" aria-label="{day.weekday} {day.date}">
-          {#each hours as h (h)}<i class="line" style:top="{h * HOUR}px" aria-hidden="true"></i>{/each}
-          {#if loading}<span class="loading">Loading…</span>{/if}
-          {#each day.timed as item (keyOf(item))}
-            {@const key = keyOf(item)}
-            {@const sel = selOf(day.day, item)}
-            {@const left = `calc(${(item.column / item.columns) * 100}% + 1px)`}
-            {@const width = `calc(${100 / item.columns}% - 3px)`}
-            {#if item.event}
-              {@const e = item.event}
-              {@const height = Math.max(px(item.end - item.start), 18)}
-              <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-              <div
-                class="block"
-                class:past={item.past}
-                class:on={selected === sel}
-                class:short={height < 36}
-                role="listitem"
-                data-key={key}
-                data-sel={sel}
-                aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
-                style:top="{px(item.start)}px"
-                style:height="{height}px"
-                style:left
-                style:width
-                onclick={() => pick(item, day.day)}
-                ondblclick={() => open(item, day.day)}
-              >
-                <span class="text">
-                  <span class="title">{e.title}</span>
-                  <span class="meta">{e.time}{#if e.account}<span class="account"> · {e.account}</span>{/if}</span>
-                </span>
-                {#if wide && e.join}
-                  <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item, day.day); }}>Join</button>
-                {/if}
-              </div>
-            {:else if item.task}
-              {@const t = item.task}
-              <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-              <div
-                class="chip"
-                class:on={selected === sel}
-                role="listitem"
-                data-key={key}
-                data-sel={sel}
-                aria-label="Task: {t.title}"
-                style:top="{px(item.start)}px"
-                style:left
-                style:width
-                onclick={() => pick(item, day.day)}
-              >
-                <button class="check" aria-label="Done: {t.title}" onclick={(ev) => { ev.stopPropagation(); done(t.id); }}></button>
-                <span class="title">{t.title}</span>
-              </div>
+<div class="frame">
+  {#if head}<div class="top" style:padding-right="{gutter}px">{@render head()}</div>{/if}
+  <div class="grid" bind:this={scroller} bind:offsetWidth={outer} bind:clientWidth={inner} role="presentation">
+    <div class="body" style:height="{HOUR * 24}px">
+      <div class="hours" aria-hidden="true">
+        {#each hours as h (h)}
+          {#if h > 0}<span class="hour" style:top="{h * HOUR}px">{label(h)}</span>{/if}
+        {/each}
+      </div>
+      <div class="columns" class:wide>
+        {#each days as day (day.day)}
+          <div class="column" data-day={day.day} role="list" aria-label="{day.weekday} {day.date}">
+            {#each hours as h (h)}<i class="line" style:top="{h * HOUR}px" aria-hidden="true"></i>{/each}
+            {#if loading}<span class="loading">Loading…</span>{/if}
+            {#each day.timed as item (keyOf(item))}
+              {@const key = keyOf(item)}
+              {@const sel = selOf(day.day, item)}
+              {@const left = `calc(${(item.column / item.columns) * 100}% + 1px)`}
+              {@const width = `calc(${100 / item.columns}% - 3px)`}
+              {#if item.event}
+                {@const e = item.event}
+                {@const height = Math.max(px(item.end - item.start), 18)}
+                <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+                <div
+                  class="block"
+                  class:past={item.past}
+                  class:on={selected === sel}
+                  class:short={height < 36}
+                  role="listitem"
+                  data-key={key}
+                  data-sel={sel}
+                  aria-label="{e.title}, {e.time}{e.account ? `, ${e.account}` : ''}"
+                  style:top="{px(item.start)}px"
+                  style:height="{height}px"
+                  style:left
+                  style:width
+                  onclick={() => pick(item, day.day)}
+                  ondblclick={() => open(item, day.day)}
+                >
+                  <span class="text">
+                    <span class="title">{e.title}</span>
+                    <span class="meta">{e.time}{#if e.account}<span class="account"> · {e.account}</span>{/if}</span>
+                  </span>
+                  {#if wide && e.join}
+                    <button class="join" onclick={(ev) => { ev.stopPropagation(); open(item, day.day); }}>Join</button>
+                  {/if}
+                </div>
+              {:else if item.task}
+                {@const t = item.task}
+                <!-- Reached from the keyboard with ↑ ↓, Space and ↵ (R-22a). -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+                <div
+                  class="chip"
+                  class:on={selected === sel}
+                  role="listitem"
+                  data-key={key}
+                  data-sel={sel}
+                  aria-label="Task: {t.title}"
+                  style:top="{px(item.start)}px"
+                  style:left
+                  style:width
+                  onclick={() => pick(item, day.day)}
+                >
+                  <button class="check" aria-label="Done: {t.title}" onclick={(ev) => { ev.stopPropagation(); done(t.id); }}></button>
+                  <span class="title">{t.title}</span>
+                </div>
+              {/if}
+            {/each}
+            {#if day.today}
+              <div class="now" style:top="{px(nowMinute)}px" aria-label="Now"><i></i></div>
             {/if}
-          {/each}
-          {#if day.today}
-            <div class="now" style:top="{px(nowMinute)}px" aria-label="Now"><i></i></div>
-          {/if}
-        </div>
-      {/each}
+          </div>
+        {/each}
+      </div>
     </div>
   </div>
 </div>
 
 <style>
-  .grid { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--color-separator); }
-  .top { position: sticky; top: 0; z-index: 3; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
+  .frame { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--color-separator); }
+  .grid { flex: 1; min-height: 0; overflow-y: auto; }
+  .top { flex: none; background: var(--color-content-bg); border-bottom: 1px solid var(--color-separator); }
   .body { position: relative; display: grid; grid-template-columns: var(--hour-gutter) 1fr; }
   .hours { position: relative; }
   .hour { position: absolute; right: var(--space-2); transform: translateY(-50%); font-size: var(--text-caption); color: var(--color-label-secondary); }

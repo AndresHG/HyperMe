@@ -2236,6 +2236,50 @@ test('calendar-no-web-storage', async () => {
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
 
+// #478 (AC-12): the grid scroller is the only extra layer Calendar adds. WebKit drew another layer
+// for the sticky head inside the scroller and for the scroller's own border, so the head sits
+// above the scroller and nothing inside it is sticky, fixed, promoted (will-change, 3D transform)
+// or blurred. The head still stays put while the hours scroll, and its columns line up with the
+// grid's.
+test('calendar-grid-layers', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  const promoted = await page.evaluate(() => {
+    const grid = document.querySelector('.grid');
+    const found = [];
+    for (const el of [grid, ...grid.querySelectorAll('*')]) {
+      const cs = getComputedStyle(el);
+      const name = `${el.tagName.toLowerCase()}.${el.className}`;
+      if (['sticky', 'fixed'].includes(cs.position)) found.push(`${name}: position ${cs.position}`);
+      if (cs.willChange !== 'auto') found.push(`${name}: will-change ${cs.willChange}`);
+      if (cs.transform.startsWith('matrix3d')) found.push(`${name}: 3D transform`);
+      if (cs.backdropFilter && cs.backdropFilter !== 'none') found.push(`${name}: backdrop-filter`);
+      if (cs.filter !== 'none') found.push(`${name}: filter`);
+    }
+    const b = getComputedStyle(grid);
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (parseFloat(b[`border${side}Width`]) > 0) found.push(`.grid: border-${side.toLowerCase()}`);
+    }
+    return found;
+  });
+  expect(promoted).toEqual([]);
+  // The head is outside the scroller and stays in place while the hours scroll.
+  expect(await page.locator('.grid .top, .grid .heads').count()).toBe(0);
+  const before = await page.locator('.week .heads').boundingBox();
+  await page.locator('.grid').evaluate((g) => { g.scrollTop = g.scrollHeight; });
+  expect(await page.locator('.week .heads').boundingBox()).toEqual(before);
+  // Each day head lines up with its column.
+  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+    const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+    expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+    expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+  }
+});
+
 // AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
 // untimed tasks in its own strip, up to four rows; timed events and task chips in their day's
 // column at their time, overlaps side by side, account words; the now line in today's column
