@@ -155,7 +155,7 @@ pub struct PanelSync {
 
 /// With the native bubble the empty panel stays on screen at rest, transparent and letting
 /// clicks through, because WebKit stops drawing an ordered-out panel and is slow to wake for the
-/// next pill (spec 391, R-52). With the preview off: 0.1 exactly, the mouse setting untouched.
+/// next pill (spec 391, R-52). Without it (Linux, Windows): the mouse setting untouched.
 pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
     PanelSync {
         ordered_in: showing || native_bubble,
@@ -817,13 +817,6 @@ pub enum Card {
     Command(CommandView),
 }
 
-/// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
-/// the card is as in 0.1 (review of PR 334). macOS only, like the platform crate it names.
-#[cfg(target_os = "macos")]
-pub fn card_keys_for(card: &Card, preview: bool) -> Vec<hyperme_platform::card_keys::CardKey> {
-    if preview { card.keys() } else { Vec::new() }
-}
-
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
 /// nothing over a dictation in progress except that dictation's own question card (spec 271,
 /// R-1, R-6).
@@ -1185,7 +1178,7 @@ mod tests {
     }
 
     /// Spec 391, R-45, AC-1: never two bubbles. With the native bubble the pill's page draws no
-    /// bead and its panel goes; without it (the preview off), the 0.1 bead exactly.
+    /// bead and its panel goes; without it (Linux, Windows), the bead as before.
     #[test]
     fn with_the_native_bubble_the_page_draws_no_bead_at_rest() {
         assert_eq!(rest_for(true, true), Change::Hide);
@@ -1197,8 +1190,8 @@ mod tests {
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
     /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
     /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
-    /// the empty panel stays on screen at rest, letting clicks through. With the preview off the
-    /// mouse setting is never touched (review of PR 413), and the panel goes as in 0.1.
+    /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
+    /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
     #[test]
     fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
         let rest = panel_sync(false, true);
@@ -1426,18 +1419,13 @@ mod level_tests {
         }
     }
 
-    /// Review of PR 334: with the 0.2 preview switch off no card takes keys, so no tap is made;
-    /// with it on, the morning card and alerts take ↵ and Esc.
+    /// Review of PR 334: the morning card and alerts take ↵ and Esc.
     #[cfg(target_os = "macos")]
     #[test]
-    fn no_card_takes_keys_with_the_preview_off() {
+    fn the_morning_card_takes_return_and_escape() {
         use hyperme_platform::card_keys::CardKey;
         let morning = super::Card::Morning(morning_view(&card()));
-        assert!(super::card_keys_for(&morning, false).is_empty());
-        assert_eq!(
-            super::card_keys_for(&morning, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(morning.keys(), [CardKey::Return, CardKey::Escape]);
     }
 
     /// Spec 151, R-19a (amended with card keys): the edited-text card takes ↵ for Copy and Esc
@@ -1448,10 +1436,7 @@ mod level_tests {
         use super::CardAnswer;
         use hyperme_platform::card_keys::CardKey;
         let edited = super::edited_card("Shorter text.");
-        assert_eq!(
-            super::card_keys_for(&edited, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(edited.keys(), [CardKey::Return, CardKey::Escape]);
         assert_eq!(edited.answer(CardKey::Return), Some(CardAnswer::Copy));
         assert_eq!(edited.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
         let morning = super::Card::Morning(morning_view(&card()));
@@ -1753,7 +1738,7 @@ mod level_tests {
     }
 
     /// Spec 391, AC-13 (R-29): ⌘O on a one-line answer opens Chat, through the keys the answer
-    /// card already held (no new key is taken); with the 0.2 preview off it holds none.
+    /// card already held (no new key is taken).
     #[cfg(target_os = "macos")]
     #[test]
     fn command_o_opens_chat_from_a_one_line_answer() {
@@ -1762,7 +1747,7 @@ mod level_tests {
         let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
         assert_eq!(one_line.answer(CardKey::CmdO), Some(CardAnswer::OpenChat));
         assert_eq!(
-            super::card_keys_for(&one_line, true),
+            one_line.keys(),
             [
                 CardKey::Return,
                 CardKey::CmdReturn,
@@ -1771,7 +1756,6 @@ mod level_tests {
                 CardKey::Escape
             ]
         );
-        assert!(super::card_keys_for(&one_line, false).is_empty());
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.

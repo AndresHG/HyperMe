@@ -108,13 +108,13 @@ impl std::fmt::Debug for Questions {
 }
 
 impl Questions {
-    /// Questions for `config`, or `None` while the 0.2 preview switch is off.
-    pub fn from_config(config: &Config, handler: Arc<dyn QuestionHandler>) -> Option<Questions> {
-        crate::preview::v0_2(config).then(|| Questions {
+    /// Questions for `config`.
+    pub fn from_config(config: &Config, handler: Arc<dyn QuestionHandler>) -> Questions {
+        Questions {
             handler,
             table: KeywordTable::new(&config.commands.keywords),
             registry: ToolRegistry::built_in(),
-        })
+        }
     }
 
     /// Whether `command` (the name stripped) is a question: stage 1 picks a keyword row whose

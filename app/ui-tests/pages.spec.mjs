@@ -74,85 +74,38 @@ for (const [name, url] of home) {
   });
 }
 
-// The 0.2 preview switch (AC-4): off, Home is 0.1: no Today, no task list and no "Hyper, …"
-// hint anywhere, and nothing asks for the day; History and the Dictionary are as before.
-test('home-preview-off', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__mockOverrides = { preview_v0_2: false };
-  });
-  await open(page, 'home.html#home');
-  await expect(page.locator('#greeting')).toBeVisible();
-  await expect(page.locator('#today-root')).toHaveCount(0);
-  await expect(page.locator('nav .hint')).toHaveText(/^\s*Hold fn to dictate\.\s*$/);
-  await expect(page.locator('body')).not.toContainText('Hyper,');
-  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('home_today');
-  expect(await layoutProblems(page)).toEqual([]);
-  await page.goto('home.html#history');
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('body')).not.toContainText('Hyper,');
-  await expect(page.locator('nav a[data-id="history"]')).toHaveClass(/on/);
-});
-
-// AC-5: on, Home shows Today and both hints, as the approved home.png shows.
-test('home-preview-on', async ({ page }) => {
+// AC-5: Home shows Today and both hints, as the approved home.png shows.
+test('home-today-and-hints', async ({ page }) => {
   await open(page, 'home.html#home');
   await expect(page.locator('#today-root')).toBeVisible();
   await expect(page.locator('nav .hint')).toContainText('Say "Hyper, …" for a command.');
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
-// Spec 151, AC-16: with the 0.2 preview on, Privacy names the selected text, sent to the cleanup
-// provider only when you ask Hyper to edit it; off, the 0.1 words.
-for (const on of [true, false]) {
-  test(`settings-privacy-voice-edits-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((value) => {
-      window.__mockOverrides = { preview_v0_2: value };
-      window.__mockSettingsPatch = { destinations: [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }] };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('privacy'));
-    const rows = page.locator('#privacy');
-    if (on) {
-      await expect(rows).toContainText('the selected text when you ask Hyper to edit it go to');
-    } else {
-      await expect(rows).toContainText('The transcript, the app name and your dictionary go to');
-      await expect(rows).not.toContainText('selected text');
-    }
+// Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
+// ask Hyper to edit it.
+test('settings-privacy-voice-edits', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { destinations: [{ role: 'cleanup', name: 'Groq', model: 'llama-3.3-70b-versatile', fallback_for: null, on_this_mac: false }] };
   });
-}
-
-// AC-6: Settings → Advanced has the switch, showing the config's value (on in the fixture), and
-// switching it saves `[preview] v0_2` and says a restart applies it.
-test('settings-preview-switch', async ({ page }) => {
   await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('general'));
-  await page.locator('#general .row[data-words="advanced"] input').check();
-  await page.evaluate(() => window.openSettings('advanced'));
-  // One row: since PR 386 a 0.3 preview row sits beside it.
-  const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.2"]');
-  await expect(row).toContainText('0.2 preview');
-  await expect(row).toContainText('Takes effect after a restart.');
-  const box = row.locator('input[type="checkbox"]');
-  await expect(box).toBeChecked();
-  await box.uncheck();
-  await box.check();
-  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-  expect(saved).toEqual([
-    { section: 'preview', key: 'v0_2', value: false },
-    { section: 'preview', key: 'v0_2', value: true },
-  ]);
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
 });
 
-// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): with the 0.2 preview on (the fixture), it
-// is enabled, off by default, and switching it saves `[preview] v0_3`.
+// The 0.3 preview row (docs/plans/2026-12-01-v0-3.md): enabled, off by default, and switching it
+// saves `[preview] v0_3`. It is the only preview row: the 0.2 switch was removed on 4 December
+// 2026.
 test('settings-preview-0-3-switch', async ({ page }) => {
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('general'));
   await page.locator('#general .row[data-words="advanced"] input').check();
   await page.evaluate(() => window.openSettings('advanced'));
+  await expect(page.locator('#advanced .row[data-words^="preview"]')).toHaveCount(1);
+  await expect(page.locator('#advanced')).not.toContainText('0.2 preview');
   const row = page.locator('#advanced .row[data-words^="preview"][data-words*="0.3"]');
   await expect(row).toContainText('0.3 preview');
-  await expect(row).toContainText('Needs the 0.2 preview.');
+  await expect(row).toContainText('Takes effect after a restart.');
   const box = row.locator('input[type="checkbox"]');
   await expect(box).toBeEnabled();
   await expect(box).not.toBeChecked();
@@ -161,129 +114,103 @@ test('settings-preview-0-3-switch', async ({ page }) => {
   expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
-// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4, owner, 4 December 2026): with the 0.2 preview on,
-// Settings → Shortcuts has the quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check
-// refuses (it clashes with the dictation key) says why; a default that clashes says so on the
-// row. With the preview off there is no such row.
-for (const on of [false, true]) {
-  test(`settings-sheet-shortcut-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = {
-        settings_set: ({ key, value }) => {
-          if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
-          return null;
-        },
-      };
-      if (!on) window.__mockSettingsPatch = { config: { ...{ hotkey: 'fn', preview_v0_2: false, sheet_hotkey: null, sheet_hotkey_clash: null } } };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('shortcuts'));
-    const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
-    if (!on) {
-      await expect(page.locator('#shortcuts .row').first()).toBeVisible();
-      await expect(row).toHaveCount(0);
-      return;
-    }
-    await expect(row).toContainText('Quick sheet (press)');
-    const choice = row.locator('select');
-    await expect(choice).toHaveValue('default');
-    await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
-    await expect(row.locator('input')).toBeHidden();
-    await choice.selectOption('chord');
-    const chord = row.locator('input');
-    await expect(chord).toBeVisible();
-    await chord.fill('fn+ctrl+k');
-    await chord.press('Enter');
-    await expect(page.locator('#error')).toContainText('overlaps the dictation key');
-    await choice.selectOption('chord');
-    await row.locator('input').fill('cmd+shift+k');
-    await row.locator('input').press('Enter');
-    await choice.selectOption('off');
-    await choice.selectOption('default');
-    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-    expect(saved).toEqual([
-      { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
-      { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
-      { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
-      { section: 'dictation', key: 'sheet_hotkey', value: '' },
-    ]);
+// Spec 391, R-6, AC-1, AC-17 (QS-4, owner, 4 December 2026): Settings → Shortcuts has the
+// quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check refuses (it
+// clashes with the dictation key) says why; a default that clashes says so on the row.
+test('settings-sheet-shortcut', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      settings_set: ({ key, value }) => {
+        if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
+        return null;
+      },
+    };
   });
-}
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
+  await expect(row).toContainText('Quick sheet (press)');
+  const choice = row.locator('select');
+  await expect(choice).toHaveValue('default');
+  await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
+  await expect(row.locator('input')).toBeHidden();
+  await choice.selectOption('chord');
+  const chord = row.locator('input');
+  await expect(chord).toBeVisible();
+  await chord.fill('fn+ctrl+k');
+  await chord.press('Enter');
+  await expect(page.locator('#error')).toContainText('overlaps the dictation key');
+  await choice.selectOption('chord');
+  await row.locator('input').fill('cmd+shift+k');
+  await row.locator('input').press('Enter');
+  await choice.selectOption('off');
+  await choice.selectOption('default');
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([
+    { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
+    { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
+    { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
+    { section: 'dictation', key: 'sheet_hotkey', value: '' },
+  ]);
+});
 
 // AC-17: a default shortcut that clashes with the dictation key (Right Option) is not listened
 // to, and the row says so.
 test('settings-sheet-shortcut-clash', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockSettingsPatch = { config: { hotkey: 'right_option', preview_v0_2: true, sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
+    window.__mockSettingsPatch = { config: { hotkey: 'right_option', sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('shortcuts'));
   await expect(page.locator('#shortcuts .row[data-words^="quick sheet"] .bad')).toHaveText('Shares a key with your dictation key, so it is off: choose another chord.');
 });
 
-// Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
-// days and Clear chats beside the history settings; Clear chats asks once, then calls
-// `chat_clear`. Off, none of it shows.
-for (const on of [false, true]) {
-  test(`privacy-chats-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = { preview_v0_2: on };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('privacy'));
-    const rows = page.locator('#privacy .row[data-words^="chats"]');
-    if (!on) {
-      await expect(page.locator('#privacy .row[data-words^="history dictation"]')).toBeVisible();
-      await expect(rows).toHaveCount(0);
-      return;
-    }
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0)).toContainText('Keep chats');
-    await expect(rows.nth(0).locator('input[type="checkbox"]')).toBeChecked();
-    await expect(rows.nth(1).locator('select')).toHaveValue('30');
-    await rows.nth(1).locator('select').selectOption('unlimited');
-    const clear = rows.nth(2);
-    await expect(clear).toContainText('Clearing history leaves chats');
-    await clear.getByRole('button', { name: 'Clear chats' }).click();
-    expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_clear');
-    await clear.getByRole('button', { name: 'Clear all chats' }).click();
-    expect(await page.evaluate(() => window.__mockCalls)).toContain('chat_clear');
-    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
-    expect(saved).toEqual([{ section: 'history', key: 'chats_retention_days', value: 'unlimited' }]);
-    expect(await layoutProblems(page, '.settings')).toEqual([]);
-  });
-}
+// Spec 271, slice 1 (R-19, R-19a, AC-10): Privacy has Keep chats, its days and Clear chats
+// beside the history settings; Clear chats asks once, then calls `chat_clear`.
+test('privacy-chats', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const rows = page.locator('#privacy .row[data-words^="chats"]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Keep chats');
+  await expect(rows.nth(0).locator('input[type="checkbox"]')).toBeChecked();
+  await expect(rows.nth(1).locator('select')).toHaveValue('30');
+  await rows.nth(1).locator('select').selectOption('unlimited');
+  const clear = rows.nth(2);
+  await expect(clear).toContainText('Clearing history leaves chats');
+  await clear.getByRole('button', { name: 'Clear chats' }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('chat_clear');
+  await clear.getByRole('button', { name: 'Clear all chats' }).click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('chat_clear');
+  const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+  expect(saved).toEqual([{ section: 'history', key: 'chats_retention_days', value: 'unlimited' }]);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
 
-// AC-8: the connect dialog's "Hyper, what's on my … calendar?" example is a 0.2 command, so it
-// shows only with the switch on.
-for (const on of [false, true]) {
-  test(`connect-dialog-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
-    await page.addInitScript((on) => {
-      window.__mockOverrides = {
-        preview_v0_2: on,
-        connectors_view: {
-          rows: [], setup: [], pages: [], privacy: null,
-          choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
-          sheets: [{
-            connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [],
-            features: [{ id: 'calendar', label: 'Calendar', on_by_default: true }],
-          }],
-        },
-      };
-    }, on);
-    await open(page, 'home.html#home');
-    await page.evaluate(() => window.openSettings('connectors'));
-    await page.getByRole('button', { name: '+ Add connector' }).click();
-    await page.getByRole('button', { name: 'Set up' }).click();
-    const dialog = page.locator('#connectors-oauth');
-    await expect(dialog).toContainText('Step 2 of 2');
-    await dialog.getByLabel('Personal').check();
-    const say = dialog.locator('.say');
-    if (on) await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
-    else await expect(say).toHaveText('');
-    if (!on) await expect(dialog).not.toContainText('Hyper,');
+// AC-8: the connect dialog shows the "Hyper, what's on my … calendar?" example.
+test('connect-dialog-example', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      connectors_view: {
+        rows: [], setup: [], pages: [], privacy: null,
+        choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
+        sheets: [{
+          connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [],
+          features: [{ id: 'calendar', label: 'Calendar', on_by_default: true }],
+        }],
+      },
+    };
   });
-}
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors'));
+  await page.getByRole('button', { name: '+ Add connector' }).click();
+  await page.getByRole('button', { name: 'Set up' }).click();
+  const dialog = page.locator('#connectors-oauth');
+  await expect(dialog).toContainText('Step 2 of 2');
+  await dialog.getByLabel('Personal').check();
+  const say = dialog.locator('.say');
+  await expect(say).toHaveText('You’ll say it: “Hyper, what’s on my personal calendar?”');
+});
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
 // dictation's details with the whole text selected in an editor, never in the list row; Esc
@@ -1848,17 +1775,6 @@ test('insights-empty', async ({ page }) => {
   await expect(page.locator('.bar')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '26 weeks earlier' })).toBeDisabled();
   expect(await layoutProblems(page)).toEqual([]);
-});
-
-// AC-7 (R-12): with the 0.2 preview off, Insights is not listed and its address opens Home.
-test('insights-preview-off', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__mockOverrides = { preview_v0_2: false };
-  });
-  await open(page, 'home.html#insights');
-  await expect(page.locator('nav a[data-id="insights"]')).toHaveCount(0);
-  await expect(page.locator('#insights')).toHaveCount(0);
-  await expect(page.locator('#greeting')).toBeVisible();
 });
 
 // R-3: Reset stats asks once, then empties the counts.

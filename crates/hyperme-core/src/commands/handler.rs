@@ -73,12 +73,12 @@ impl std::fmt::Debug for Commands {
 }
 
 impl Commands {
-    /// Commands for `config`, or `None` while the 0.2 preview switch is off.
-    pub fn from_config(config: &Config, handler: Arc<dyn CommandHandler>) -> Option<Commands> {
-        crate::preview::v0_2(config).then(|| Commands {
+    /// Commands for `config`.
+    pub fn from_config(config: &Config, handler: Arc<dyn CommandHandler>) -> Commands {
+        Commands {
             handler,
             table: KeywordTable::new(&super::keywords::rows(config)),
-        })
+        }
     }
 
     /// Whether words said over a selection are a command rather than an edit (R-5): a keyword

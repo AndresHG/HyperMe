@@ -111,11 +111,9 @@ morning_from = "06:00"
 morning_latest = "09:30"
 
 [preview]
-# Early features of the next version, before it ships: voice commands and the to-do list (0.2).
-# Off by default; Settings → Advanced → 0.2 preview turns it on. Takes effect after a restart.
-v0_2 = false
-# Email (0.3): the mail pull, the mail count in the morning card and Reply tasks. It builds on
-# 0.2, so it works only with v0_2 on too. Settings → Advanced → 0.3 preview; after a restart.
+# Early features of the next version, before it ships.
+# Email (0.3): the mail pull, the mail count in the morning card and Reply tasks.
+# Off by default; Settings → Advanced → 0.3 preview turns it on. Takes effect after a restart.
 v0_3 = false
 
 # Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when

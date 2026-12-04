@@ -438,7 +438,7 @@ pub async fn review(
 ) -> Result<String, String> {
     use hyperme_core::health::after_review;
     use hyperme_providers::mcp::McpCaller;
-    // The pull into tasks is a 0.2 path: off with the preview off (AC-7).
+    // The pull into tasks runs only while daily tasks run (AC-7).
     let store = tasks_on(app)?.store.clone();
     let config = config(app)?;
     let registry = registry(app, &config)?;

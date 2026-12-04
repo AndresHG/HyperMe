@@ -1,32 +1,19 @@
-//! The preview switches: the one gate for every 0.2 surface (docs/plans/2026-11-29-v0-2.md) and
-//! every 0.3 one (docs/plans/2026-12-01-v0-3.md).
+//! The preview switch: the one gate for every 0.3 surface (docs/plans/2026-12-01-v0-3.md).
 //!
-//! Work merged before its version stays off or hidden (docs/RELEASES.md). Every 0.2 slice asks
-//! [`v0_2`] (the web pages ask `lib/preview.ts`, which reads the same value) before it starts a
-//! job, shows a page or hint, or changes the dictation path; with the switch off, HyperMe
-//! behaves as 0.1. The switch is `[preview] v0_2` in `config.toml`, off by default, and a row in
-//! Settings → Advanced. It takes effect after a restart.
-
+//! Work merged before its version stays off or hidden (docs/RELEASES.md). The 0.3 switch is
+//! `[preview] v0_3` in `config.toml`, off by default, and a row in Settings → Advanced. It takes
+//! effect after a restart.
 //!
-//! The 0.3 switch, `[preview] v0_3`, works the same way for email (0.3). 0.3 builds on 0.2, so
-//! [`v0_3`] is true only with both switches on.
+//! The 0.2 switch, `[preview] v0_2`, was removed on 4 December 2026, after 0.1 shipped: 0.2 is
+//! the default behaviour (owner: "the default code should be 0.2"). A `v0_2` line left in an
+//! existing `config.toml` still loads and is ignored.
 
 use crate::config::Config;
 use crate::registry::Registry;
 
-/// Voice commands and the to-do list (0.2) are on.
-pub fn v0_2(config: &Config) -> bool {
-    config.preview.v0_2
-}
-
-/// [`v0_2`] for a config that may not have loaded: a config error counts as off.
-pub fn v0_2_or_off(config: Option<&Config>) -> bool {
-    config.is_some_and(v0_2)
-}
-
-/// Email (0.3) is on: its own switch and the 0.2 one, which it builds on.
+/// Email (0.3) is on.
 pub fn v0_3(config: &Config) -> bool {
-    v0_2(config) && config.preview.v0_3
+    config.preview.v0_3
 }
 
 /// [`v0_3`] for a config that may not have loaded: a config error counts as off.

@@ -9,8 +9,7 @@
 //! - a question goes back to the engine for the question handler; anything else is pasted.
 //!
 //! The card is shown once the dictation is idle (the runtime's status loop), and its keys come
-//! from card keys; every card also works by click. Behind the 0.2 preview switch: the engine
-//! gets this handler only with the switch on.
+//! from card keys; every card also works by click.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -33,7 +32,7 @@ use tauri::AppHandle;
 
 use crate::pill::{CommandStep, CommandView};
 
-/// The command handler the engine is given while the 0.2 preview switch is on.
+/// The command handler the engine is given.
 pub struct AppCommands(pub AppHandle);
 
 impl CommandHandler for AppCommands {
@@ -1686,7 +1685,6 @@ mod tests {
     #[test]
     fn only_a_linear_ticket_asks_for_a_pull() {
         let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml")
-            .replace("v0_2 = false", "v0_2 = true")
             .replace("v0_3 = false", "v0_3 = true");
         let text = format!(
             "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\

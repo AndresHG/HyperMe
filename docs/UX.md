@@ -316,7 +316,8 @@ actions.
   6. **Insights** ⌘6 (0.2)
   7. **Calendar** ⌘7 (0.3, #232)
 
-  Without the 0.2 preview switch the sidebar is Home, History, Dictionary, ⌘1 to ⌘3. Another
+  The 0.2 preview switch that hid Chat, Commands and Insights was removed on 4 December 2026.
+  Another
   section only if the roadmap adds a job none of these fits, with the owner's word.
 - One mark of attention: a violet dot on Home in the sidebar when something waits for a yes. No
   counts.

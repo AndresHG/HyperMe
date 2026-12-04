@@ -542,15 +542,14 @@ pub struct Choice {
 }
 
 /// The Add connector sheet: the presets, then "Custom MCP server".
-pub fn add_choices(registry: &Registry, connectors: &Connectors, v0_2: bool) -> Vec<Choice> {
+pub fn add_choices(registry: &Registry, connectors: &Connectors) -> Vec<Choice> {
     use crate::registry::Auth;
     let mut choices: Vec<Choice> = registry
         .connectors()
         .iter()
         .filter(|connector| !is_custom(connectors, &connector.id))
-        // A 0.2 or 0.3 connector waits for its preview switch (#339, AC-2; spec 382 R-1); the
-        // registry knows the 0.3 one.
-        .filter(|connector| connector.preview.allowed(v0_2, registry.v0_3()))
+        // A 0.3 connector waits for its preview switch (spec 382 R-1); the registry knows it.
+        .filter(|connector| connector.preview.allowed(registry.v0_3()))
         .map(|connector| {
             let (ready, note) = match connector.auth {
                 Auth::OAuth(_) => (true, "Your own OAuth client, then sign in"),

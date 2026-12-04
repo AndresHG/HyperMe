@@ -11,8 +11,6 @@ id = "github"
 name = "GitHub"
 kind = "device-mcp"
 tools_verified = true
-# Behind the 0.2 preview switch (docs/plans/2026-11-29-v0-2.md).
-preview = true
 # `repo` includes `public_repo`: when both are switched on, only `repo` is asked for.
 scope_covers = { repo = ["public_repo"] }
 

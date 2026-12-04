@@ -22,9 +22,7 @@ const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \
                       destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
 
 fn config(v0_3: bool, extra: &str) -> Config {
-    let text = DEFAULT_CONFIG
-        .replace("v0_2 = false", "v0_2 = true")
-        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
     Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
 }
 

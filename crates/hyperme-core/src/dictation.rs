@@ -200,12 +200,12 @@ impl std::fmt::Debug for Edits {
 }
 
 impl Edits {
-    /// Edits for `config`, or `None` while the 0.2 preview switch is off (R-33).
-    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Option<Edits> {
-        crate::preview::v0_2(config).then(|| Edits {
+    /// Edits for `config` (R-33).
+    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Edits {
+        Edits {
             selection,
             config: config.edit.clone(),
-        })
+        }
     }
 }
 

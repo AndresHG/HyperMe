@@ -210,7 +210,9 @@ All in `crates/hyperme-core/src/registry.rs`; each new key has a default that re
   `app/src-tauri/src/connectors.rs` lines 265, 699, 986), and newly `trackers()` and
   `with_tickets` in `commands/ticket.rs`, `sync_jobs` and `close_offer` in `sync.rs`, and the
   connector tool list. A Linear account left in the config with the switch off is then inert
-  (R-1). Since `v0_3` implies `v0_2` (0.3 plan), a V0_3 preset needs both.
+  (R-1). Since `v0_3` implies `v0_2` (0.3 plan), a V0_3 preset needs both. *Since
+  the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"): `Preview { None, V0_3 }`, `allowed(v0_3)`, and `true` or `"v0_2"` in a preset parse
+  as no switch.*
 - `Action`: `destination` (label and argument names; default `Repository`, `["owner", "repo"]`
   split on `/`), `text_arg` (default `body`), `created` (paths; default `html_url|url` and the
   number from the link).

@@ -1374,19 +1374,14 @@ mod tests {
         assert!(!slot.lock().unwrap().holds_events());
     }
 
-    // R-36: every command refuses unless 0.2 and 0.3 are both on; a config that did not load
-    // counts as off.
+    // R-36: every command refuses unless 0.3 is on; a config that did not load counts as off.
     #[test]
     fn commands_need_the_0_3_switch() {
         let mut config = hyperme_core::config::Config::default();
         assert!(allowed(None).is_err());
         assert!(allowed(Some(&config)).is_err());
-        config.preview.v0_2 = true;
-        assert!(allowed(Some(&config)).is_err());
         config.preview.v0_3 = true;
         assert!(allowed(Some(&config)).is_ok());
-        config.preview.v0_2 = false;
-        assert!(allowed(Some(&config)).is_err());
     }
 
     // R-15, design.md: the slot keeps one range; every move outdates the fetch running.

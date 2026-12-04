@@ -8,7 +8,7 @@
 //!
 //! [`sheet_open`] says which tab to open on, with the counts and the empty lines, and
 //! [`sheet_closed`] keeps the tab it closed on. Every read is local; nothing leaves the Mac
-//! (R-28). Every command refuses with the 0.2 preview off.
+//! (R-28).
 
 use std::sync::Mutex;
 
@@ -177,19 +177,6 @@ fn last() -> std::sync::MutexGuard<'static, Option<LastClosed>> {
     LAST.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Every sheet command refuses with the 0.2 preview off, or with no config.
-fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(config) {
-        Ok(())
-    } else {
-        Err("The quick sheet is part of the 0.2 preview".to_owned())
-    }
-}
-
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    gate(crate::runtime::config(app).ok().as_deref())
-}
-
 /// The waiting items, newest first (R-17, R-19), as the page draws them.
 fn waiting_views(
     connectors: &[ConnectorWait],
@@ -244,7 +231,6 @@ async fn tasks(app: &AppHandle, limit: usize) -> Option<crate::tasks::SheetTasks
 #[tauri::command]
 #[specta::specta]
 pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, String> {
-    preview_on(&app)?;
     let tasks = tasks(&app, limit).await;
     Ok(open_view(
         tasks,
@@ -260,7 +246,6 @@ pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, Strin
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_closed(app: AppHandle, tab: SheetTab) -> Result<(), String> {
-    preview_on(&app)?;
     let day = crate::tasks::today_now(&app)?;
     *last() = Some(LastClosed {
         tab: tab.into(),
@@ -274,7 +259,6 @@ pub fn sheet_closed(app: AppHandle, tab: SheetTab) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::SheetToday, String> {
-    preview_on(&app)?;
     crate::tasks::sheet_tasks_now(&app, limit)
         .await
         .map(|t| t.today)
@@ -285,7 +269,6 @@ pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::S
 #[tauri::command]
 #[specta::specta]
 pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
-    preview_on(&app)?;
     let stale = tasks(&app, 0).await.map(|t| t.stale).unwrap_or_default();
     Ok(waiting_views(
         &crate::tasks::needs_ok_now(&app),
@@ -299,7 +282,6 @@ pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_pop_out(app: AppHandle, tab: SheetTab, thread: Option<i64>) -> Result<(), String> {
-    preview_on(&app)?;
     open_place(&app, Tab::from(tab).pop_out(thread));
     Ok(())
 }
@@ -310,7 +292,6 @@ pub fn sheet_pop_out(app: AppHandle, tab: SheetTab, thread: Option<i64>) -> Resu
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {
-    preview_on(&app)?;
     open_place(&app, place.into());
     Ok(())
 }
@@ -334,17 +315,6 @@ pub fn sheet_touched(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// AC-5 and the 0.2 rule: every sheet command refuses with the preview off or no config,
-    /// and goes on with it on.
-    #[test]
-    fn the_sheet_is_behind_the_preview_switch() {
-        let mut config = hyperme_core::config::Config::default();
-        assert!(gate(Some(&config)).is_err());
-        assert!(gate(None).is_err());
-        config.preview.v0_2 = true;
-        assert!(gate(Some(&config)).is_ok());
-    }
 
     /// R-16: the page's tab names round-trip to the core's tabs, in the strip's order.
     #[test]

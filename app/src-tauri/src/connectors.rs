@@ -237,7 +237,6 @@ fn build_view(
     store: &dyn SecretStore,
     local: &Local<'_>,
     now: UtcDateTime,
-    v0_2: bool,
 ) -> View {
     let health = |connector: &str, label: &str| health(registry, store, local, connector, label);
     let rows = cs::list_rows(registry, connectors, &health, now);
@@ -322,8 +321,8 @@ fn build_view(
     let sheets = registry
         .connectors()
         .iter()
-        // A 0.2 or 0.3 preset waits for its preview switch (spec 382 R-1).
-        .filter(|c| c.preview.allowed(v0_2, registry.v0_3()))
+        // A 0.3 preset waits for its preview switch (spec 382 R-1).
+        .filter(|c| c.preview.allowed(registry.v0_3()))
         .filter(|c| {
             (matches!(c.auth, Auth::OAuth(_)) && c.setup.is_some())
                 || matches!(c.auth, Auth::Device(_) | Auth::Discovered { .. })
@@ -381,7 +380,7 @@ fn build_view(
         .collect();
     View {
         setup: cs::setup_rows(registry, connectors, &health, now),
-        choices: cs::add_choices(registry, connectors, v0_2),
+        choices: cs::add_choices(registry, connectors),
         privacy: setup_core::privacy(registry, connectors),
         sheets,
         rows,
@@ -428,7 +427,6 @@ pub fn connectors_view(app: AppHandle) -> View {
                     servers: &*data,
                 },
                 UtcDateTime::now(),
-                hyperme_core::preview::v0_2(&config),
             ),
             Err(error) => empty(error),
         },
@@ -909,7 +907,7 @@ async fn finish_sign_in(
         };
         // A server with a pull is checked by running it, with the approval card answering
         // what the server asks, so background updates work from the start (specs/166, R-14).
-        // With the 0.2 preview off the pull into tasks never runs: a plain tool list (AC-7).
+        // With daily tasks off the pull into tasks never runs: a plain tool list (AC-7).
         // Mail before the 0.3 preview has no pull: a plain tool list too.
         let pulled = crate::tasks::connector_registry(&app)
             .is_ok_and(|registry| checked_by_pull(&registry, &preset.id, &server.id));
@@ -964,14 +962,13 @@ struct Pending {
 
 static DEVICE: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 
-/// A device-flow connector, refused with the 0.2 preview off (AC-2).
+/// A device-flow connector, refused while its preview switch is off (AC-2).
 fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Connector, String> {
     let preset = connector_of(app, id)?;
     let config = crate::runtime::config(app).ok();
-    let v0_2 = hyperme_core::preview::v0_2_or_off(config.as_deref());
     let v0_3 = hyperme_core::preview::v0_3_or_off(config.as_deref());
-    if !preset.preview.allowed(v0_2, v0_3) {
-        return Err(format!("{} needs the 0.2 preview", preset.name));
+    if !preset.preview.allowed(v0_3) {
+        return Err(format!("{} needs the 0.3 preview", preset.name));
     }
     if !matches!(preset.auth, Auth::Device(_)) {
         return Err(format!("{} does not sign in in the browser", preset.name));
@@ -1279,25 +1276,10 @@ pub fn link_target(url: &str) -> Option<LinkTarget> {
     cs::parse_link(url).map(|link| LinkTarget::Settings(link.hash()))
 }
 
-/// The Home targets 0.1 has: its sections. Any other Home target belongs to 0.2.
-const V0_1_HOME_TARGETS: [&str; 3] = ["home", "history", "dictionary"];
-
-/// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): with the switch off, a link to a
-/// 0.2-only Home target such as Today opens plain Home, as 0.1 would.
-pub fn gate_v0_2(target: Option<LinkTarget>, v0_2: bool) -> Option<LinkTarget> {
-    match target {
-        Some(LinkTarget::Home(t)) if !v0_2 && !V0_1_HOME_TARGETS.contains(&t.as_str()) => {
-            Some(LinkTarget::Home("home".into()))
-        }
-        other => other,
-    }
-}
-
 /// Opens a `hyperme://` link: an expired account's alert, a Setup check row (UX rule 5, R-6),
 /// or a link from outside the app through the URL scheme (#140). Anything else is refused.
 pub fn open_link(app: &AppHandle, url: &str) -> Result<(), String> {
-    let v0_2 = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    match gate_v0_2(link_target(url), v0_2).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
+    match link_target(url).ok_or_else(|| format!("{url} is not a HyperMe link"))? {
         LinkTarget::Home(target) => crate::home::open(app, &target),
         LinkTarget::Settings(hash) => crate::settings::open(app, &hash),
     }
@@ -1383,29 +1365,6 @@ mod tests {
         );
     }
 
-    /// #140 and the 0.2 plan: with the 0.2 preview off, a link to a 0.2-only Home target such as
-    /// Today opens plain Home; 0.1 sections and settings links are unchanged. With it on, the
-    /// target stands.
-    #[test]
-    fn links_to_v0_2_targets_open_plain_home_with_the_preview_off() {
-        let today = link_target(crate::tasks::TODAY_LINK);
-        assert_eq!(
-            gate_v0_2(today.clone(), false),
-            Some(LinkTarget::Home("home".into()))
-        );
-        assert_eq!(gate_v0_2(today.clone(), true), today);
-        for kept in [
-            "hyperme://home/history",
-            "hyperme://home/dictionary",
-            "hyperme://home/home",
-            "hyperme://settings/connectors/google:work",
-        ] {
-            let target = link_target(kept);
-            assert_eq!(gate_v0_2(target.clone(), false), target, "{kept}");
-        }
-        assert_eq!(gate_v0_2(None, false), None);
-    }
-
     /// #140: anything else is refused, so a web page cannot steer HyperMe with a made-up link.
     #[test]
     fn other_links_are_refused() {
@@ -1456,7 +1415,7 @@ mod tests {
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
 
-        let view = build_view(&connectors, &registry, &store, &local(), now, false);
+        let view = build_view(&connectors, &registry, &store, &local(), now);
         assert_eq!(view.rows[0].state, "Not signed in");
         assert_eq!(
             view.setup[1].link,
@@ -1464,7 +1423,7 @@ mod tests {
         );
 
         store.set("google:personal", "fake-refresh-token").unwrap();
-        let view = build_view(&connectors, &registry, &store, &local(), now, false);
+        let view = build_view(&connectors, &registry, &store, &local(), now);
         assert_eq!(view.rows[0].state, "Works · not synced yet");
         assert_eq!(view.pages[0].id, "google:personal");
         assert!(view.pages[0].account);
@@ -1487,28 +1446,24 @@ mod tests {
             &MemorySecretStore::default(),
             &local(),
             UtcDateTime::now(),
-            false,
         );
         let states: Vec<&str> = view.rows.iter().map(|r| r.state.as_str()).collect();
         assert_eq!(states, ["Works · not synced yet", "Not signed in"]);
         assert!(!view.pages[0].account);
     }
 
-    /// #339 AC-2, AC-9: the GitHub sheet is a device sheet with no client step, shown only
-    /// with the 0.2 preview on; a GitHub account's page says Disconnect cannot revoke at GitHub.
+    /// #339 AC-2, AC-9: the GitHub sheet is a device sheet with no client step; a GitHub
+    /// account's page says Disconnect cannot revoke at GitHub.
     #[test]
-    fn the_github_sheet_waits_for_the_preview() {
+    fn the_github_sheet_is_a_device_sheet() {
         let connectors =
             connectors("[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n");
         let registry = cs::registry(None, &connectors).unwrap();
         let store = MemorySecretStore::default();
         let now = UtcDateTime::now();
-        let off = build_view(&connectors, &registry, &store, &local(), now, false);
-        assert!(!off.sheets.iter().any(|x| x.connector == "github"));
-        assert!(!off.choices.iter().any(|c| c.id == "github"));
-
         store.set("github:work", "fake-gh-token").unwrap();
-        let on = build_view(&connectors, &registry, &store, &local(), now, true);
+        let on = build_view(&connectors, &registry, &store, &local(), now);
+        assert!(on.choices.iter().any(|c| c.id == "github"));
         let sheet = on.sheets.iter().find(|x| x.connector == "github").unwrap();
         assert!(sheet.device && sheet.client_saved);
         assert!(
@@ -1540,14 +1495,7 @@ mod tests {
         );
         let registry = cs::registry(None, &connectors).unwrap();
         let store = MemorySecretStore::default();
-        let view = build_view(
-            &connectors,
-            &registry,
-            &store,
-            &local(),
-            UtcDateTime::now(),
-            false,
-        );
+        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
         assert!(!view.sheets[0].client_saved);
 
         setup::save_client(
@@ -1559,14 +1507,7 @@ mod tests {
             },
         )
         .unwrap();
-        let view = build_view(
-            &connectors,
-            &registry,
-            &store,
-            &local(),
-            UtcDateTime::now(),
-            false,
-        );
+        let view = build_view(&connectors, &registry, &store, &local(), UtcDateTime::now());
         let sheet = &view.sheets[0];
         assert!(sheet.client_saved);
         assert_eq!(sheet.client_id.as_deref(), Some("fake-id.apps.example"));
@@ -1637,7 +1578,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1655,7 +1596,7 @@ mod tests {
         after_pull(&servers, "google:work", "gmail", deny, now.date()).unwrap();
         let block = PullEnd::NeedsUser(ServerState::Blocked);
         after_pull(&servers, "google:work", "calendar", block, now.date()).unwrap();
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         let lines: Vec<(&str, Option<&str>)> = view.pages[0]
             .approvals
             .iter()
@@ -1672,8 +1613,8 @@ mod tests {
         );
     }
 
-    /// A Google account's config with the 0.2 and 0.3 switches as given.
-    fn google_config(v0_2: bool, v0_3: bool) -> Config {
+    /// A Google account's config with the 0.3 switch as given.
+    fn google_config(v0_3: bool) -> Config {
         let mut config = Config::parse(
             &format!(
                 "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n"
@@ -1681,18 +1622,17 @@ mod tests {
             std::path::Path::new("c.toml"),
         )
         .unwrap();
-        config.preview.v0_2 = v0_2;
         config.preview.v0_3 = v0_3;
         config
     }
 
-    /// 0.3 AC-3: with 0.2 on and 0.3 off, the Google sign-in checks Mail with a plain tool list
+    /// 0.3 AC-3: with 0.3 off, the Google sign-in checks Mail with a plain tool list
     /// ("works, n tools") instead of the pull, which this version does not run; Calendar still
     /// runs its pull. With both on, Mail runs its pull again.
     #[test]
     fn the_sign_in_check_runs_no_mail_pull_before_0_3() {
         for (v0_3, mail_pulled) in [(false, false), (true, true)] {
-            let config = google_config(true, v0_3);
+            let config = google_config(v0_3);
             let registry = hyperme_core::preview::gate_pulls(
                 cs::registry(None, &config.connectors).unwrap(),
                 &config,
@@ -1713,7 +1653,7 @@ mod tests {
         use hyperme_core::health::{
             MemoryAccountStatus, MemoryServerStatus, PullEnd, ServerState, after_pull,
         };
-        let config = google_config(true, false);
+        let config = google_config(false);
         let registry = hyperme_core::preview::gate_pulls(
             cs::registry(None, &config.connectors).unwrap(),
             &config,
@@ -1740,14 +1680,14 @@ mod tests {
                 .map(|l| (l.text.clone(), l.action.clone()))
                 .collect()
         };
-        let view = build_view(&config.connectors, &registry, &store, &local, now, true);
+        let view = build_view(&config.connectors, &registry, &store, &local, now);
         assert_eq!(
             lines(view),
             [("Mail · Google held back 3 items".to_owned(), None)]
         );
         let ask = PullEnd::NeedsUser(ServerState::NeedsOk);
         after_pull(&servers, "google:work", "gmail", ask, now.date()).unwrap();
-        let view = build_view(&config.connectors, &registry, &store, &local, now, true);
+        let view = build_view(&config.connectors, &registry, &store, &local, now);
         assert!(lines(view).iter().all(|(_, action)| action.is_none()));
     }
 
@@ -1774,7 +1714,7 @@ mod tests {
             log: &log,
             servers: &servers,
         };
-        let view = build_view(&connectors, &registry, &store, &local, now, false);
+        let view = build_view(&connectors, &registry, &store, &local, now);
         assert_eq!(view.rows[0].state, "Sign in again");
         assert_eq!(view.rows[0].tone, cs::Tone::Bad);
         assert!(
@@ -1796,7 +1736,6 @@ mod tests {
             std::path::Path::new("c.toml"),
         )
         .unwrap();
-        config.preview.v0_2 = true;
         config.preview.v0_3 = v0_3;
         config
     }
@@ -1822,7 +1761,6 @@ mod tests {
                 &store,
                 &local(),
                 UtcDateTime::now(),
-                true,
             );
             let sheet = view.sheets.iter().find(|x| x.connector == "linear");
             let page = view.pages.iter().find(|p| p.id == "linear:test");
@@ -1915,7 +1853,7 @@ mod tests {
         let now = UtcDateTime::now();
         for v0_3 in [true, false] {
             let registry = cs::registry(None, &connectors).unwrap().with_v0_3(v0_3);
-            let view = build_view(&connectors, &registry, &store, &local(), now, true);
+            let view = build_view(&connectors, &registry, &store, &local(), now);
             let sheet = view
                 .sheets
                 .iter()

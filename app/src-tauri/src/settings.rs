@@ -185,10 +185,7 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
-    /// The 0.2 preview switch (`hyperme_core::preview`).
-    preview_v0_2: bool,
-    /// The 0.3 preview switch as written in the file; it counts only with 0.2 on
-    /// (`hyperme_core::preview::v0_3`).
+    /// The 0.3 preview switch (`hyperme_core::preview::v0_3`).
     preview_v0_3: bool,
 }
 
@@ -260,21 +257,18 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
-        preview_v0_2: hyperme_core::preview::v0_2(config),
         preview_v0_3: config.preview.v0_3,
     }
 }
 
 fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
-    // Spec 27, R-25: the Commands row, a 0.2 surface, only with the preview on.
-    let commands =
-        hyperme_core::preview::v0_2(config).then_some((Role::Commands, "Voice commands"));
+    // Spec 27, R-25: the Commands row.
     [
         (Role::Speech, "Dictation speech"),
         (Role::Cleanup, "Dictation cleanup"),
+        (Role::Commands, "Voice commands"),
     ]
     .into_iter()
-    .chain(commands)
     .map(|(role, label)| {
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),

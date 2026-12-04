@@ -1,6 +1,5 @@
-//! The native bubble's hover label and right-click menu (spec 391, R-3, R-5, slice 1b), with the
-//! 0.2 preview only (R-37: with it off the native bubble is never created, so nothing here runs).
-//! This module decides what hover, the hover timer and a right-click do, so the decisions are
+//! The native bubble's hover label and right-click menu (spec 391, R-3, R-5, slice 1b). This
+//! module decides what hover, the hover timer and a right-click do, so the decisions are
 //! tested without a window; the effects run after the lock is released (review of PR 405).
 
 use hyperme_core::config::{Hotkey, Modifier};
@@ -46,7 +45,8 @@ pub fn hover_label(key: &str, waiting: usize) -> String {
     }
 }
 
-/// With the 0.1 bead (the preview off), a click on the bead opens Settings at General.
+/// With the bead the pill's page draws (no native bubble), a click on it opens Settings at
+/// General.
 pub fn click_is_bead(kind: Option<&str>) -> bool {
     kind == Some("idle")
 }
@@ -343,14 +343,9 @@ pub mod mac {
         hover_label(&key, 0)
     }
 
-    /// With the 0.2 preview only (R-37): the pill's panel made non-resizable and the bubble's
-    /// decisions ready for the native bubble's events. Runs on the main thread during setup. Like
-    /// every preview change, turning the switch off takes effect after a restart
-    /// (`hyperme_core::preview`).
-    pub fn install(app: &AppHandle, preview: bool) {
-        if !preview {
-            return;
-        }
+    /// The pill's panel made non-resizable and the bubble's decisions ready for the native
+    /// bubble's events. Runs on the main thread during setup.
+    pub fn install(app: &AppHandle) {
         // macOS tiles a resizable window dragged to a screen edge; the spike saw the panel tiled
         // to two thirds of the screen (docs/results/2026-12-02-bubble-spike.md). HyperMe sets the
         // panel's size itself, so the window server never needs to resize it.
@@ -388,7 +383,7 @@ pub mod mac {
     }
 
     /// A view opened on the pill's panel (a pill, a card, the sheet): the label goes. Nothing
-    /// before [`install`] (the preview off). The runtime calls this under its own lock, so the
+    /// before [`install`]. The runtime calls this under its own lock, so the
     /// dismiss runs later on a task, never under that lock (issue 410; review of PR 456).
     pub fn dismiss_any() {
         if let Some(app) = APP.get() {
@@ -461,7 +456,7 @@ mod tests {
         f.calls.borrow().clone()
     }
 
-    /// AC-1 (preview off): a click on the 0.1 bead opens Settings; nothing else is the bead.
+    /// AC-1 (no native bubble): a click on the bead opens Settings; nothing else is the bead.
     #[test]
     fn a_click_on_the_bead_is_a_bead_click() {
         assert!(click_is_bead(Some("idle")));

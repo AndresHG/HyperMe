@@ -214,10 +214,12 @@ pub struct Timing {
 /// Read it through [`crate::preview`], never directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Preview {
-    /// Voice commands and the to-do list (0.2).
-    #[serde(default)]
-    pub v0_2: bool,
-    /// Email (0.3). Counts only with `v0_2` on: see [`crate::preview::v0_3`].
+    /// The 0.2 switch, removed on 4 December 2026: 0.2 is the default. Still read, so a file
+    /// that has the line loads without an unknown-key note (and is not refused as a near miss
+    /// of `v0_3`), and never used.
+    #[serde(default, rename = "v0_2")]
+    _retired_v0_2: bool,
+    /// Email (0.3).
     #[serde(default)]
     pub v0_3: bool,
 }

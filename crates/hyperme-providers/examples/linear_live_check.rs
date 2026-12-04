@@ -284,9 +284,7 @@ fn read_allowlist(linear: &Connector) -> Vec<String> {
 /// `team` as Linear's default destination. Features name the write switch so the planner sees
 /// a tracker; the sign-in itself asks `read` only.
 fn config(team: &str, github: bool) -> Config {
-    let text = DEFAULT_CONFIG
-        .replace("v0_2 = false", "v0_2 = true")
-        .replace("v0_3 = false", "v0_3 = true");
+    let text = DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true");
     let mut extra = format!(
         "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"{LABEL}\"\n\
          features = [\"linear\", \"linear.write\"]\ndefault_destination = \"{team}\"\n\

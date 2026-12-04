@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner, 29 November 2026 ("Approve all three"); its open question (how Steps read) answered by the owner the same day. **Size:** M: the acceptance criteria are at the end of this note and copied to the issue
 ([#231](https://github.com/AndresHG/hyperme/issues/231)).
-**Version:** 0.2, behind the "0.2 preview" switch. **Traces to:** spec
+**Version:** 0.2, behind the "0.2 preview" switch (removed on 4 December 2026: always on). **Traces to:** spec
 [27](../../specs/27-voice-commands/spec.md) R-15a, R-28, R-29 and C-5; spec
 [182](../../specs/182-trace-store/spec.md) (trace store); spec [98](../../specs/98-home-window/spec.md)
 (Home sections, History's day cards and details sheet). **Mockup:**
