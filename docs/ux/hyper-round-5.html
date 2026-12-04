@@ -81,7 +81,7 @@
     transition: opacity .18s, transform .3s cubic-bezier(.3,1.3,.5,1); pointer-events: none; display: flex; flex-direction: column; gap: 8px; }
   .panel.open { opacity: 1; transform: none; }
   .reduce .panel { transition: opacity .2s; transform: none; }
-  .panel .tabs { display: flex; gap: 10px; color: #8e8e99; } .panel .tabs b { color: #fff; font-weight: 600; }
+  .panel .tabs { display: flex; gap: 9px; color: #8e8e99; white-space: nowrap; } .panel .tabs b { color: #fff; font-weight: 600; }
   .panel .rows { flex: 1; display: flex; flex-direction: column; gap: 7px; padding-top: 2px; }
   .panel .rows i { display: block; height: 9px; border-radius: 5px; background: #2e2e36; } .panel .rows i:nth-child(2) { width: 72%; } .panel .rows i:nth-child(3) { width: 86%; } .panel .rows i:nth-child(4) { width: 55%; }
   .panel .ask { border-radius: 8px; background: #26262c; padding: 5px 9px; color: #8e8e99; }
@@ -166,14 +166,14 @@
 </div>
 
 <div class="bar">
-  <span><span class="lbl">Hyper drawn as</span><span class="seg" data-pick="depth"></span></span>
+  <span><span class="lbl">Hyper drawn as</span><span class="seg" data-pick="depth"></span> <span class="muted" id="c-note" hidden>C is an imitation wherever it is drawn.</span></span>
   <span><span class="lbl">Desktop</span><span class="seg" data-opt="desk"><button data-v="dark">Dark</button><button data-v="light">Light</button></span></span>
   <span><span class="lbl">Motion</span><span class="seg" data-opt="motion"><button data-v="full">Full</button><button data-v="reduce">Reduce motion</button></span></span>
   <span><span class="lbl">Waiting</span><span class="seg" data-opt="alive"><button data-v="on">Alive</button><button data-v="off">Still</button></span></span>
 </div>
 
 <h2 id="s1">1. Depth: how solid should Hyper look?</h2>
-<p class="muted">The same Hyper three ways, enlarged to 150 pt. Move the pointer near each one: in B and C the head turns towards it and the shine stays where the light is; in A only the eyes move. The buttons lean, turn, hop and lay Hyper down into the pill. Shown without feet, as today, so only the depth differs.</p>
+<p class="muted">The same Hyper three ways, enlarged to 150 pt. Move the pointer near each one: in B and C the head turns towards it and the shine stays where the light is; in A only the eyes move. Following the pointer is on this page only, so you can see the volume turn: the real Hyper does not follow the pointer, and that is not offered or costed here. The buttons lean, turn, hop and lay Hyper down into the pill. Shown without feet, as today, so only the depth differs.</p>
 <div class="bar local">
   <span><span class="lbl">Try</span><span class="seg acts"><button data-act="d-leanLeft">Lean left</button><button data-act="d-leanRight">Lean right</button><button data-act="d-turnLeft">Turn left</button><button data-act="d-turnRight">Turn right</button><button data-act="d-hop">Hop</button></span></span>
   <span><span class="lbl">Shape</span><span class="seg" data-opt="dshape"><button data-v="idle">Standing</button><button data-v="listening">Pill, dictating</button></span></span>
@@ -185,7 +185,7 @@
 </div>
 
 <h2 id="s2">2. Size</h2>
-<p class="muted">Hyper at 60, 72 and 96 pt, at real size when the browser zoom is 100%, waiting and dictating, on a dark and a light desktop. The bar at the bottom is a Dock-like bar with 48 pt icons, for scale. Hyper's body fills about half of its square: it is 28 pt wide at 60, 34 pt at 72 and 45 pt at 96. Drawn with your picks for depth, feet and the dictating look.</p>
+<p class="muted">Hyper at 60, 72 and 96 pt, at real size when the browser zoom is 100%, waiting and dictating, on a dark and a light desktop. The bar at the bottom is a Dock-like bar with 48 pt icons, for scale. Hyper's body fills about half of its square: it is 28 pt wide at 60, 34 pt at 72 and 45 pt at 96. Drawn with your picks for depth, feet and the dictating look. One thing to judge here: on the light desktop the white scarf nearly disappears at 60 and 72 pt with look A, as built today; B and C give it a thin violet edge.</p>
 <div class="desk dark" id="z-dark" style="height:250px"><span class="tag">Dark desktop</span></div>
 <div class="desk light" id="z-light" style="height:250px;margin-top:12px"><span class="tag">Light desktop</span></div>
 <div class="opts" id="o-size" style="margin-top:12px"></div>
@@ -193,7 +193,7 @@
 <h2 id="s3">3. Waiting: small feet, and a foot movement now and then</h2>
 <p class="muted">Hyper has no feet today. Here it gets two small glass feet tucked under the body; at rest they do not move. The rule stays as you set it: one short movement of about a second every 20 to 60 seconds, at random, and nothing running in between; none with Reduce motion. The new movement would join the four you already have (shake, lean left, lean right, hop). Enlarged to 120 pt. Press Play on each card.</p>
 <div class="bar local">
-  <span><span class="lbl">Also play them on their own</span><span class="seg" data-opt="auto"><button data-v="off">Off</button><button data-v="on">Sped up: every 4 to 8 s</button></span></span>
+  <span><span class="lbl">Also play them on their own</span><span class="seg" data-opt="auto"><button data-v="off">Off</button><button data-v="real">At the real pace: every 20 to 60 s</button><button data-v="fast">Sped up: every 4 to 8 s</button></span></span>
 </div>
 <div class="opts" id="o-wait" style="--n:4"></div>
 
@@ -281,14 +281,14 @@
   // ---------- The questions, their options and the recommendation (sections and section 8 are built from this) ----------
   const QS = [
     { key: 'depth', q: 'How solid should Hyper look?', opts: [
-      { v: 'flat', l: 'A', short: 'Flat', name: 'Flat, as today', text: 'What is on your Mac now: soft glass, with the face painted on the front. When Hyper looks somewhere, only the eyes move.', cost: 'Nothing. It is what runs today.' },
-      { v: 'vol', l: 'B', short: 'Volume', name: 'More volume', rec: true, text: 'The same character, drawn the same way, made to feel solid: deeper shading with a rim of light, a bright highlight that slides when Hyper leans, a shadow where it touches the ground, a violet glow from the dot on its head, and the face, hands and scarf sliding over each other when the head turns.', why: 'It gives most of the 3D feeling and keeps everything we measured on your Mac: nothing runs at rest, the same memory, and the change into the pill stays as it is.', cost: 'About two to four days of drawing work (an estimate). Nothing extra at rest: the shading is a handful of still layers, and a turn is one short eased movement.', tech: 'For the builder: gradient layers, a contact-shadow layer, and a 3D transform with a little perspective on the face, hands and scarf; all eased by Core Animation, nothing per frame in HyperMe.' },
-      { v: 'real', l: 'C', short: 'Real 3D', name: 'A real 3D model', text: 'Hyper built as a true model that the Mac lights and turns: the face wraps round the body, a hand can pass behind it, and it could turn all the way round. <b>What you see here is an imitation drawn in 2D:</b> the shading is painted, there are no true reflections, and it turns only about 40 degrees. At Hyper\'s real size the difference from B is small.', cost: 'Large, and it puts the budgets at risk. The list under the cards says what was checked.' },
+      { v: 'flat', l: 'A', short: 'Flat', name: 'Flat, as built today', text: 'The look you saw in the test copies: soft glass, with the face painted on the front. With this look, a glance to the side moves only the eyes.', cost: 'Nothing. It is the Hyper that is built today.' },
+      { v: 'vol', l: 'B', short: 'Volume', name: 'More volume', rec: true, text: 'The same character, drawn the same way, made to feel solid: deeper shading with a rim of light, a bright highlight that slides when Hyper leans, a shadow where it touches the ground, a violet glow from the dot on its head, the face, hands and scarf sliding over each other when the head turns, and a thin violet edge on the scarf so it shows on a light desktop.', why: 'It gives most of the 3D feeling and should keep what we measured on your Mac: nothing running at rest and the same memory (expected, not measured for B yet), and the change into the pill stays as it is.', cost: 'About two to four days of drawing work (an estimate). Nothing extra at rest is expected (not measured): the shading is a handful of still layers, and a turn is one short eased movement.', tech: 'For the builder: gradient layers, a contact-shadow layer, and a 3D transform with a little perspective on the face, hands and scarf; all eased by Core Animation, nothing per frame in HyperMe.' },
+      { v: 'real', l: 'C', short: 'Real 3D (2D imitation)', ans: 'Real 3D', name: 'A real 3D model (2D imitation)', text: 'Hyper built as a true model that the Mac lights and turns: the face wraps round the body, a hand can pass behind it, and it could turn all the way round. <b>What you see here is an imitation drawn in 2D:</b> the shading is painted, there are no true reflections, and it turns only about 40 degrees. At Hyper\'s real size the difference from B is small.', cost: 'Large, and it puts the budgets at risk. The list under the cards says what was checked.' },
     ] },
     { key: 'size', q: 'How big should Hyper be?', opts: [
       { v: '60', l: 'A', short: '60 pt', name: '60 pt', text: 'Today\'s size, the one you chose after dragging the first bubble. Small and out of the way; the feet, the hands and a look to the side are hard to see.', cost: 'Nothing.' },
       { v: '72', l: 'B', short: '72 pt', name: '72 pt', rec: true, text: 'A fifth bigger. The eyes, the hands, the feet and a turned head read clearly.', why: 'It is the smallest size where the new movements can be seen, and it still covers little of what is behind it.', cost: 'One number, the size of Hyper\'s square, which the behaviour side owns; dragging, snapping and where the cards open follow it. No drawing work: Hyper is made of shapes and stays sharp at any size.' },
-      { v: '96', l: 'C', short: '96 pt', name: '96 pt', text: 'The most presence, closest to the test copies you liked at 120 pt. It covers more of the window behind it, and the pill while dictating is 83 pt wide.', cost: 'The same one number.' },
+      { v: '96', l: 'C', short: '96 pt', name: '96 pt', text: 'The most presence, closest to the 120 pt of the test copies. It covers more of the window behind it, and the pill while dictating is 83 pt wide.', cost: 'The same one number.' },
     ] },
     { key: 'wait', q: 'Should Hyper get small feet, and which foot movement joins the small movements while waiting?', extra: [['all', 'All three'], ['none', 'No feet']], opts: [
       { v: 'shift', l: 'A', short: 'Weight shift', name: 'Weight shift', rec: true, text: 'Hyper leans a little to one side and lifts the other foot, then the same the other way, and settles. About a second and a half.', why: 'It is the calmest of the three and the one that reads best at a small size, because the whole body moves with the feet.', cost: 'Small: two more shapes for the feet and one short movement, about a day for the feet and all three movements (an estimate). It runs for a second, then nothing.' },
@@ -297,17 +297,17 @@
     ] },
     { key: 'dict', q: 'What should replace today\'s fast bars while you dictate?', opts: [
       { v: 'slowbars', l: 'A', short: 'Slower bars', name: 'Slower, smoothed bars', text: 'The bars you chose, calmed down: they rise quickly with your voice and fall slowly, and a slow ripple runs along them instead of each bar jumping on its own.', cost: 'The smallest change, about half a day (an estimate). Each new voice number sets the eleven heights once, and the Mac eases them over a third of a second.', tech: 'For the builder: one transaction per level with a 0.3 s duration on the bar bounds; the level is smoothed with a fast attack and a slow release.' },
-      { v: 'wave', l: 'B', short: 'Slow wave', name: 'Slow wave', rec: true, text: 'Two soft lines flowing slowly away from the violet dot. They keep flowing on their own; your voice sets how tall they are. Flat when you are silent.', why: 'It is what you described, slow waves, and it costs no more to run than the bars: the flow costs HyperMe nothing, and each voice number only sets a height.', cost: 'About a day (an estimate). The flow is a looping animation the Mac\'s compositor runs by itself, so HyperMe does nothing per frame; each new voice number changes the wave\'s height once, eased.', tech: 'For the builder: two shape layers wider than the pill, each with a repeating position animation in the render tree, under a gradient mask; each level animates the paths between same-point shapes of different height.' },
+      { v: 'wave', l: 'B', short: 'Slow wave', name: 'Slow wave', rec: true, text: 'Two soft lines flowing slowly away from the violet dot. They keep flowing on their own; your voice sets how tall they are. Flat when you are silent.', why: 'It is what you described, slow waves, and it should cost no more to run than the bars (expected, not measured): the flow is run by the Mac\'s compositor, not by HyperMe, and each voice number only sets a height.', cost: 'About a day (an estimate). The flow is a looping animation the Mac\'s compositor runs by itself, so HyperMe is expected to do nothing per frame (not measured); each new voice number changes the wave\'s height once, eased.', tech: 'For the builder: two shape layers wider than the pill, each with a repeating position animation in the render tree, under a gradient mask; each level animates the paths between same-point shapes of different height.' },
       { v: 'blobs', l: 'C', short: 'Soft shapes', name: 'Wide soft shapes', text: 'Three wide, soft violet shapes that swell with your voice one after another, like a slow ripple moving away from the dot.', cost: 'About a day (an estimate). Each new voice number sets three heights once, eased at three speeds; nothing flows on its own.', tech: 'For the builder: three rounded layers; one transaction per level with three durations.' },
     ] },
     { key: 'panel', q: 'How should Hyper react when the panel opens?', opts: [
       { v: 'look', l: 'A', short: 'Looks', name: 'Looks at the panel', text: 'Hyper turns its eyes, and with depth B or C its head, to the panel and keeps looking at it until it closes.', cost: 'Small: one more pose, about half a day (an estimate). One eased movement in, one out; still in between.' },
       { v: 'present', l: 'B', short: 'Presents', name: 'Looks and presents it with a hand', rec: true, text: 'Hyper looks at the panel and lifts the hand on that side towards it, with one small flourish, then holds the pose.', why: 'It is the one that answers both things you said, the hands and looking at the panel, and it reads even at 60 pt because the hand moves a long way.', cost: 'Small: one pose and one short hand movement, under a day (an estimate). Still while the panel is open.' },
-      { v: 'lean', l: 'C', short: 'Leans', name: 'Leans towards it', text: 'Hyper leans its whole body towards the panel and looks at it; when the panel is straight above, it stretches up a little.', cost: 'Small: one pose, about half a day (an estimate). The lean is easier to see than A, but the hands do nothing.' },
+      { v: 'lean', l: 'C', short: 'Leans', name: 'Leans towards it', text: 'Hyper leans its whole body towards the panel and looks at it; when the panel is straight above, it tips to one side and stretches up to look.', cost: 'Small: one pose, about half a day (an estimate). The lean is easier to see than A, but the hands do nothing.' },
     ] },
     { key: 'work', q: 'How should Hyper look while it works on your words?', opts: [
-      { v: 'orbit', l: 'A', short: 'Dot circles', name: 'Thinking: the dot circles its head', rec: true, text: 'Round four\'s thinking: Hyper looks up, and the violet dot circles its head until the work is done.', why: 'You have already seen and liked it, and it is the easiest to read at a small size.', cost: 'Already drawn in the page; natively one looping movement of the dot that the Mac\'s compositor runs by itself, about half a day (an estimate).' },
-      { v: 'breathe', l: 'B', short: 'Dot breathes', name: 'The dot breathes slowly', text: 'Hyper stands still and the violet dot over its head slowly grows and shrinks, as the spec says today. The quietest.', cost: 'The least: it is what the real Hyper does now.' },
+      { v: 'orbit', l: 'A', short: 'Dot circles', name: 'Thinking: the dot circles its head', rec: true, text: 'Round four\'s thinking: Hyper looks up, and the violet dot circles its head until the work is done.', why: 'You saw it on the earlier pages, and it is the easiest to read at a small size.', cost: 'Already drawn in the page; natively one looping movement of the dot that the Mac\'s compositor runs by itself, about half a day (an estimate).' },
+      { v: 'breathe', l: 'B', short: 'Dot breathes', name: 'The dot breathes slowly', text: 'Hyper stands still and the violet dot over its head slowly grows and shrinks. The quietest.', cost: 'The least, about half a day (an estimate). It is what the spec asks for today, but it is not built yet: the Hyper that is built goes back to its waiting look while it works.' },
       { v: 'sweep', l: 'C', short: 'Visor light', name: 'A light sweeps the visor', text: 'Hyper stands still, its eyes dim, and a soft violet light moves from side to side inside the visor, like something working behind the glass.', cost: 'Small: one more layer inside the visor with a looping movement, about half a day (an estimate).' },
     ] },
   ];
@@ -338,7 +338,7 @@
     above: {
       look: { pitch: 1, ly: -2.8, browUp: .5 },
       present: { pitch: .9, ly: -2.6, browUp: .6, tilt: -2, hrx: -4, hry: -40 },
-      lean: { pitch: 1, ly: -2.8, browUp: .5, stretch: .06, dy: -2, hly: -8, hry: -8 },
+      lean: { pitch: 1, ly: -2.8, browUp: .5, stretch: .07, dy: -2, tilt: -9, hly: -11, hry: -3 },
     },
     upleft: {
       look: { turn: -.85, pitch: .6, lx: -2.6, ly: -2.2, browUp: .4 },
@@ -388,7 +388,7 @@
       this.p = { ...BASE, ...this.poseFor(this.state) };
       this.blinkAt = 1 + Math.random() * 3; this.blink = 0; this.blinkTwice = false;
       this.hop = 0; this.shake = 0; this.spark = 0; this.flo = 0; this.orbit = -Math.PI / 2; this.fadeT = 1;
-      this.lookAt = 5 + Math.random() * 6; this.lookAround = 0; this.lookDir = 1; this.autoAt = 2 + Math.random() * 4;
+      this.autoAt = this.nextAuto();
       this.pointer = null; this.seed = Math.random() * 100; this.gest = null; this.vis = true;
       this.sm = 0; this.s1 = 0; this.s2 = 0; this.s3 = 0; this.wph = 0;
       this.build(); all.push(this);
@@ -400,6 +400,7 @@
     get work() { return this.o.work || pick.work; }
     get react() { return this.o.panel || pick.panel; }
     get where() { return pick.place; }
+    nextAuto() { return opts.auto === 'real' ? 20 + Math.random() * 40 : 4 + Math.random() * 4; }
     poseFor(st) { return st === 'working' ? WORK[this.work] : st === 'panel' ? PANEL[this.where][this.react] : POSE[st] || {}; }
     build() {
       const d = (this.div = document.createElement('div'));
@@ -413,8 +414,8 @@
       r.fR = el('ellipse', { stroke: 'url(#rim)', 'stroke-width': .8 }, r.feet);
       r.pose = el('g', {}, s);
       r.trails = el('g', {}, r.pose);
-      r.t1 = el('rect', { fill: '#fff', opacity: .5 }, r.trails);
-      r.t2 = el('rect', { fill: '#fff', opacity: .3 }, r.trails);
+      r.t1 = el('rect', { fill: '#fff', 'fill-opacity': .5 }, r.trails);
+      r.t2 = el('rect', { fill: '#fff', 'fill-opacity': .3 }, r.trails);
       r.hands = el('g', {}, r.pose);
       r.hl = el('circle', { stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
       r.hr = el('circle', { stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
@@ -462,6 +463,7 @@
       el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
       el('circle', { cx: 88, cy: 20, r: 1.1, fill: '#fff' }, r.spark);
       this.host.appendChild(d);
+      if (!this.o.pointer) return;   // section 1 only: a way to show the volume turn, not something the real Hyper does
       this.host.addEventListener('pointermove', (e) => { const b = d.getBoundingClientRect(); this.pointer = { x: e.clientX - (b.left + b.width / 2), y: e.clientY - (b.top + b.height / 2) }; });
       this.host.addEventListener('pointerleave', () => (this.pointer = null));
     }
@@ -474,6 +476,7 @@
       rr(r.rim, { stroke: flat ? 'url(#rim)' : 'url(#rimV)', 'stroke-width': flat ? 1.2 : 1.6 });
       [r.hl, r.hr, r.fL, r.fR].forEach((n) => n.setAttribute('fill', flat ? 'url(#glass)' : 'url(#ball)'));
       r.gloss.setAttribute('opacity', flat ? .85 : .7);
+      [r.t1, r.t2].forEach((n) => rr(n, { stroke: flat ? 'none' : '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }));   // B and C: the scarf keeps an edge on a light desktop
       [r.spec, r.dotLight, r.contact, r.visorRim].forEach((n) => show(n, !flat));
       [r.cylH, r.cylV].forEach((n) => show(n, real));
       r.eyes.setAttribute('filter', flat ? 'none' : 'url(#glow)');
@@ -514,10 +517,10 @@
       const target = { ...BASE, ...this.poseFor(st) };
       const resting = st === 'idle' && opts.alive === 'off';
 
-      // The small movements while waiting: on demand, or on their own when switched on (sped up on this page).
-      if (opts.auto === 'on' && this.o.auto && st === 'idle' && !still) {
+      // The small movements while waiting: on demand, or on their own when switched on (at the real pace, or sped up).
+      if (opts.auto !== 'off' && this.o.auto && st === 'idle' && !still) {
         this.autoAt -= dt;
-        if (this.autoAt <= 0) { this.gesture(this.o.auto[Math.floor(Math.random() * this.o.auto.length)]); this.autoAt = 4 + Math.random() * 4; }
+        if (this.autoAt <= 0) { this.gesture(this.o.auto[Math.floor(Math.random() * this.o.auto.length)]); this.autoAt = this.nextAuto(); }
       }
       const g = { rot: 0, x: 0, y: 0, fl: 0, fr: 0, turn: 0, ly: 0 };
       if (this.gest) {
@@ -525,17 +528,11 @@
         def.f(u, g);
         if (u >= 1 || still || this.state !== 'idle') { this.gest = null; g.rot = g.x = g.y = g.fl = g.fr = g.turn = g.ly = 0; }
       }
-      // The pointer, when it is near (only while it moves; nothing at rest): eyes in A, the head as well in B and C.
+      // Section 1 only: the pointer, when it is near, turns the eyes in A and the head as well in B and C.
       if (this.pointer && st === 'idle' && !still) {
         const k = clamp(260 / (Math.hypot(this.pointer.x, this.pointer.y) + 1));
         const px = clamp(this.pointer.x / 130, -1, 1) * k, py = clamp(this.pointer.y / 130, -1, 1) * k;
         if (flat) { target.lx += px * 3; target.ly += py * 2.2; } else { target.turn += px * .8; target.pitch -= py * .6; target.lx += px * 1.2; target.ly += py; }
-      }
-      // Alive when waiting: now and then a look around.
-      if (st === 'idle' && !resting && !still && !this.gest) {
-        this.lookAt -= dt;
-        if (this.lookAt <= 0) { this.lookAround = 1.6; this.lookDir = Math.random() < .5 ? -1 : 1; this.lookAt = 7 + Math.random() * 8; }
-        if (this.lookAround > 0) { this.lookAround -= dt; const a = Math.sin(clamp(1 - this.lookAround / 1.6) * Math.PI) * this.lookDir; target.lx += 3 * a; target.tilt += -2 * a; target.turn += .5 * a; }
       }
       const p = this.p, kk = still ? 1 : 1 - Math.exp(-dt * 11);
       for (const k in target) p[k] = lerp(p[k], target[k], k === 'lie' && !still ? 1 - Math.exp(-dt * 9) : kk);
@@ -587,9 +584,9 @@
       // Scarf (the logo's trails). It tucks in behind the dot and disappears while dictating.
       const t1 = mix(G.t1, L), t2 = mix(G.t2, L), sway = (still || resting ? 0 : Math.sin(t * 1.75 + this.seed - 1.1)) * up;
       const th = turn * .66, c = Math.cos(th);
-      [[r.t1, t1, 1.5, .5], [r.t2, t2, 1.1, .3]].forEach(([n, q, sw, o]) => {
+      [[r.t1, t1, 1.5], [r.t2, t2, 1.1]].forEach(([n, q, sw]) => {
         const x = real ? 60 - (60 - q.x) * c : q.x - turn * 4, w = real ? q.width * c : q.width;
-        rr(n, { ...q, x: x - sway * sw, width: w }); n.setAttribute('opacity', (o * clamp(1 - L * 1.6)).toFixed(2));
+        rr(n, { ...q, x: x - sway * sw, width: w }); n.setAttribute('opacity', clamp(1 - L * 1.6).toFixed(2));
       });
 
       // Hands float a beat behind the body. Presenting lifts one towards the panel, with one small flourish.
@@ -674,8 +671,7 @@
         r.w[1].setAttribute('transform', `translate(${((this.wph * 5.5) % 50).toFixed(2)} 60) scale(1 ${(a * .6).toFixed(2)})`);
       }
       if (L > .4 && kind === 'blobs') [this.s1, this.s2, this.s3].forEach((s, i) => {
-        const drift = still ? 0 : Math.sin(t * .9 + i * 2.1) * 1.6;
-        rr(r.bl[i], { cx: 57 + i * 17 + drift, rx: 13 - i, ry: 2 + s * (15 - i * 1.5) });
+        rr(r.bl[i], { cx: 57 + i * 17, rx: 13 - i, ry: 2 + s * (15 - i * 1.5) });
       });
       r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
       r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
@@ -707,12 +703,12 @@
   document.querySelectorAll('[data-pick]').forEach((n) => (n.innerHTML = segHTML(byKey[n.dataset.pick], true)));
 
   // 1. Depth.
-  const depthH = byKey.depth.opts.map((o) => put(card($('o-depth'), o, 250).querySelector('.desk'), 150, { depth: o.v, feet: false, noBubble: true }, .5, 'mid'));
+  const depthH = byKey.depth.opts.map((o) => put(card($('o-depth'), o, 250).querySelector('.desk'), 150, { depth: o.v, feet: false, noBubble: true, pointer: true }, .5, 'mid'));
   $('real3d-list').innerHTML = [
     '<b>Two ways to get it.</b> A live model drawn by one of Apple\'s 3D engines, or the model drawn ahead of time into pictures that are played back like a film.',
-    '<b>A live model draws inside HyperMe.</b> Today the Mac\'s own compositor moves Hyper\'s layers and HyperMe does nothing per frame. A 3D engine draws every frame in HyperMe\'s own process, so every movement counts against HyperMe\'s idle budget, and the engine adds memory on top of the 57 to 62 MB measured today. How much is not published; it would have to be measured on your Mac first.',
+    '<b>A live model draws inside HyperMe.</b> Today the Mac\'s own compositor moves Hyper\'s layers and HyperMe does nothing per frame. A 3D engine draws every frame in HyperMe\'s own process (as far as we can tell; not measured), so every movement counts against HyperMe\'s idle budget, and the engine adds memory on top of the 57 to 62 MB measured today. How much is not published; it would have to be measured on your Mac first.',
     '<b>Apple\'s older engine, SceneKit,</b> runs on every macOS HyperMe supports (13 and later) and draws only when something changes, so it can be still at rest. But Apple deprecated it in macOS 26: it keeps working and gets only critical fixes, and Apple says not to start new work in it.',
-    '<b>Apple\'s newer engine, RealityKit,</b> is where Apple is heading, but the parts Hyper would need (its view for a Mac window, and one shape changing into another) need macOS 15, above HyperMe\'s minimum of 13. On the Mac it draws at the screen\'s rate, and no documented way to pause it was found. One developer reported about 65% of a processor for an empty scene (March 2026; a developer\'s report, not Apple\'s figure).',
+    '<b>Apple\'s newer engine, RealityKit,</b> is where Apple is heading. Its older view for a Mac window works since macOS 10.15, but its newer view and the part that changes one shape into another, which the change into the pill needs, need macOS 15, above HyperMe\'s minimum of 13. On the Mac it draws at the screen\'s rate, and no documented way to pause it was found. One developer reported about 65% of a processor for an empty scene (March 2026; a developer\'s report, not Apple\'s figure).',
     '<b>Not checked:</b> whether either engine can draw on a see-through window like Hyper\'s. Apple\'s pages do not say; it would need a test. The sources and dates are in the research note.',
     '<b>The change into the pill</b> works today because Hyper is a rounded rectangle that changes size. A model needs that change sculpted into it as a second shape, and the voice inside the pill would still be flat layers on top.',
     '<b>Someone has to make the model.</b> With no paid tool that means Blender, which is free, and a person who can sculpt, rig and animate in it. It is days to weeks of a different kind of work from what we do now, and the result has to be redone whenever Hyper changes.',
@@ -734,7 +730,7 @@
   byKey.size.opts.forEach((o) => { const c = card($('o-size'), o, 0); c.querySelector('.desk').remove(); });
 
   // 3. Waiting.
-  const waitCards = [{ name: 'Today: no feet', text: 'Hyper as it is on your Mac, with the four movements you already have.', cost: 'Nothing.', kinds: OLD, feet: false },
+  const waitCards = [{ name: 'Today: no feet', text: 'Hyper as it is built today, with the four movements you saw in the test copy.', cost: 'Nothing.', kinds: OLD, feet: false },
     ...byKey.wait.opts.map((o) => ({ ...o, kinds: [o.v], feet: true }))];
   const waitH = waitCards.map((o) => {
     const c = card($('o-wait'), o, 210), h = put(c.querySelector('.desk'), 120, { feet: o.feet, auto: o.kinds, noBubble: true }, .5, 26);
@@ -744,7 +740,7 @@
   });
 
   // 4. Dictating.
-  const dictCards = [{ name: 'Today: fast bars', v: 'bars', text: 'What runs on your Mac now. Every bar jumps on its own, several times a second, which is why it feels too fast.', cost: 'Nothing.' }, ...byKey.dict.opts];
+  const dictCards = [{ name: 'Today: fast bars', v: 'bars', text: 'What is built today, as you saw in the test copy. Every bar jumps on its own, several times a second, which is why it feels too fast.', cost: 'Nothing.' }, ...byKey.dict.opts];
   dictCards.forEach((o) => put(card($('o-dict'), o, 190).querySelector('.desk'), 120, { state: 'listening', dict: o.v, noBubble: true }, .5, 'mid'));
 
   // 5. The panel.
@@ -759,7 +755,7 @@
   const panelCells = byKey.panel.opts.map((o) => {
     const host = card($('o-panel'), o, 330).querySelector('.desk');
     const h = put(host, 120, { panel: o.v, noBubble: true, state: 'panel' }, .5, 22), d = makePanel(host);
-    const base = h.placeFn; h.placeFn = () => { h.place(host.clientWidth * (pick.place === 'above' ? .5 : .72) - 60, host.clientHeight - 120 - 22); placePanel(d, h, 200, 150); }; h.placeFn();
+    const base = h.placeFn; h.placeFn = () => { h.place(host.clientWidth * (pick.place === 'above' ? .5 : .76) - 60, host.clientHeight - 120 - 22); placePanel(d, h, 232, 156); }; h.placeFn();
     d.classList.add('open'); return { h, d };
   });
 
@@ -778,7 +774,7 @@
   scene.placeFn = () => { scene.place((sceneDesk.clientWidth - scene.size) / 2, sceneDesk.clientHeight - scene.size - 72); placePanel(scenePanel, scene, 300, 200); };
   scene.placeFn(); placers.push(scene);
   $('scene-picks').innerHTML = [['depth', 'Depth'], ['size', 'Size'], ['wait', 'Feet'], ['dict', 'Dictating'], ['panel', 'Panel'], ['place', 'Panel sits'], ['work', 'Working']]
-    .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l || (o.v === 'above' ? 'Above' : 'Up-left')}</button>`).join('')}${(byKey[k].extra || []).map(([v, n2]) => `<button data-v="${v}">${n2}</button>`).join('')}</span></span>`).join('');
+    .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l ? o.l + (o.v === 'real' ? ' (2D imitation)' : '') : o.v === 'above' ? 'Above' : 'Up-left'}</button>`).join('')}${(byKey[k].extra || []).map(([v, n2]) => `<button data-v="${v}">${n2}</button>`).join('')}</span></span>`).join('');
   const LINE = 'Thanks for the notes. I’ll send the draft by Friday, and we can review it together on Monday.';
   const SCRIPT = [
     ['idle', 2.2, 'Waiting'],
@@ -826,7 +822,8 @@
       box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); });
     document.querySelectorAll('.desk.sw').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
     document.body.classList.toggle('reduce', reduce());
-    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return o ? (o.l ? o.l + ' (' + o.short + ')' : o.short) : (byKey[k].extra.find((e) => e[0] === pick[k]) || [])[1]; };
+    $('c-note').hidden = pick.depth !== 'real';
+    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return o ? (o.l ? o.l + ' (' + (o.ans || o.short) + ')' : o.short) : (byKey[k].extra.find((e) => e[0] === pick[k]) || [])[1]; };
     $('answers').value = `Hyper round five, my picks: 1 depth ${name('depth')}; 2 size ${name('size')}; 3 feet ${name('wait')}; 4 dictating ${name('dict')}; 5 panel ${name('panel')}; 6 working ${name('work')}; 7 panel sits: ${name('place')}.`;
   }
   const allPanel = () => { panelCells.forEach(({ h, d }) => { h.set(opts.popen === 'open' ? 'panel' : 'idle'); d.classList.toggle('open', opts.popen === 'open'); h.placeFn(); }); };
@@ -834,6 +831,7 @@
     dshape: (v) => depthH.forEach((h) => h.set(v)),
     popen: allPanel,
     big: (v) => big.set(v),
+    auto: () => all.forEach((h) => (h.autoAt = h.nextAuto())),
     motion: () => all.forEach((h) => { h.fadeT = 1; h.div.style.opacity = ''; }),
   };
   const onPick = {

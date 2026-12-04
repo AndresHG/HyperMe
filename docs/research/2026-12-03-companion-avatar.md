@@ -91,8 +91,8 @@ page. These are asks, not yet decisions; the options are in
   cool to do some extra animation, like Hyper looking. Like the panel should be in the top left of
   the head of Hyper. And I don't know, like doing some effect with hands or looking at the panel
   instead of looking at me."
-- "when it's weighting [waiting], like the shapes, yeah, like something like moving the legs a
-  little bit or something like that. It would also be great."
+- "when it's weighting, like the shapes, yeah, like something like moving the legs a little bit
+  or something like that. It would also be great." (Dictated: by "weighting" he means waiting.)
 - "the bars when I'm dictating they're moving too fast. They should be like slow waves or
   something like that I think."
 
@@ -113,18 +113,23 @@ same numbers.
 
 | Question | Options | Recommended, and why |
 | --- | --- | --- |
-| Depth | A, flat as today; B, more volume with the same technique; C, a real 3D model (shown as a 2D imitation, and said so on the page) | B: most of the 3D feeling, nothing new at rest, the same memory, and the morph into the pill unchanged |
+| Depth | A, flat as built today; B, more volume with the same technique; C, a real 3D model (shown as a 2D imitation, and labelled so wherever it is picked or drawn) | B: most of the 3D feeling; nothing new at rest and the same memory are expected, not measured; the morph into the pill unchanged |
 | Size | 60 pt (today), 72 pt, 96 pt, at real size on light and dark with a Dock-like bar | 72 pt: the smallest size where feet, hands and a turned head read |
 | Waiting | Two small feet, still at rest, and one more small movement: A, a weight shift; B, a foot tap; C, a small shuffle; or all three; or no feet | A: the calmest, and the whole body moves, so it reads when small |
-| Dictating | A, slower, smoothed bars; B, a slow wave that flows on its own, its height following the voice; C, three wide soft shapes | B: it is what he described, and each level only sets a height |
+| Dictating | A, slower, smoothed bars; B, a slow wave that flows on its own, its height following the voice; C, three wide soft shapes | B: it is what he described, and each level only sets a height (its cost is expected to match the bars; not measured) |
 | Panel open | A, looks at the panel; B, looks and presents it with a hand; C, leans towards it. Each is one short movement that settles into a still pose | B: it answers both the hands and the looking |
-| Working | A, round four's thinking (looks up, the dot circles its head); B, the dot breathes slowly (R-51 today); C, a light sweeps the visor | A: he has seen and liked it, and it reads when small |
+| Working | A, round four's thinking (looks up, the dot circles its head); B, the dot breathes slowly (what R-51 asks for; not built yet: `HyperActivity` returns Hyper to its waiting mode while working); C, a light sweeps the visor | A: he saw it on the earlier pages, and it reads when small |
 
 How each dictating option is driven from one level, set at most 30 times a second, each setting
 drawing once: A sets the eleven bar heights in one transaction and Core Animation eases them; B's
 flow is a repeating animation in the render tree and each level animates the wave's path between
 same-point shapes of different height; C sets three heights eased at three speeds. In every
 option the level is smoothed with a fast rise and a slow fall, and the violet dot pulses with it.
+
+Two things on the page are there only to show an option and are not offered or costed. In section
+1 Hyper follows the pointer, so the volume can be seen turning; the real Hyper does not follow the
+pointer, and nowhere else on the page does it. The comparisons called "built today" are the Hyper
+of the test copies: the normal build on the owner's Mac still shows the placeholder dot.
 
 ### Real 3D (option C): what was checked, 4 December 2026
 
@@ -163,12 +168,16 @@ under "Sources"). No measurement was made; anything not confirmed on a fetched p
   0% for the same scene in SceneKit (March 2026); about 1 GB for a simple cube on the macOS 13
   beta (August 2022); on iOS an empty RealityKit scene at about 330 MB against about 80 MB for
   SceneKit (November 2020). Hyper's whole app is 57 to 62 MB today.
-- **The morph into the pill.** SceneKit's `SCNMorpher` and RealityKit's blend shapes both need the
-  two shapes to share the same points, so the pill has to be sculpted into the model as a second
-  shape. The voice inside the pill would stay flat layers drawn on top (our reading, not tested).
-- **Pre-rendered frames.** A layer's `contents` is animatable, so a film of Hyper could be played by
-  Core Animation, but Apple's own guide warns: "You would typically not use Core Animation to
-  replace the content of a view 60 times a second, such as in a cartoon". Whether such a film costs
+- **The morph into the pill.** SceneKit's `SCNMorpher` needs its targets to be "topologically
+  identical" to the base shape (Apple's `SCNMorpher` page), so the pill has to be sculpted into the
+  model as a second shape with the same points. Whether RealityKit's blend shapes need the same is
+  unverified: the `BlendShapeWeightsComponent` page does not say. The voice inside the pill would
+  stay flat layers drawn on top (our reading, not tested).
+- **Pre-rendered frames.** A layer's `contents` is animatable (Apple's Core Animation guide,
+  "Animatable Properties"), so a film of Hyper could be played by Core Animation, but the guide's
+  [Core Animation Basics](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/CoreAnimationBasics/CoreAnimationBasics.html)
+  page warns: "You would typically not use Core Animation to replace the content of a view 60
+  times a second, such as in a cartoon". Whether such a film costs
   nothing in HyperMe's process is unverified. Memory by arithmetic: one frame at 120 pt on a 2x
   screen is 240 x 240 x 4 = 230,400 bytes, so 60 frames are about 13.8 MB, and a pill frame of
   480 x 240 doubles that; at 96 pt, 100 frames are about 14.7 MB. HEVC video with alpha plays in
@@ -569,7 +578,9 @@ were read through their data files, `https://developer.apple.com/tutorials/data/
 Also: [WWDC25 session 288, Bring your SceneKit project to RealityKit](https://developer.apple.com/videos/play/wwdc2025/288/),
 [WWDC19 session 506, HEVC video with alpha](https://developer.apple.com/videos/play/wwdc2019/506/),
 [Core Animation guide, animatable properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/AnimatableProperties/AnimatableProperties.html)
-(page dated 9 March 2015),
+(page dated 9 March 2015, for `contents` being animatable),
+[Core Animation guide, Core Animation Basics](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/CoreAnimationBasics/CoreAnimationBasics.html)
+(page dated 9 March 2015, for the warning about replacing a view's content 60 times a second),
 [Apple's AR tools page](https://developer.apple.com/augmented-reality/tools/),
 developer forum threads [712594](https://developer.apple.com/forums/thread/712594) (August 2022),
 [817695](https://developer.apple.com/forums/thread/817695) (March 2026),
