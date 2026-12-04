@@ -907,16 +907,20 @@ final class HyperLayer: CALayer {
     }
 
     /// Every layer of Hyper, masks included.
-    func allSublayers() -> [CALayer] {
-        var out: [CALayer] = []
-        func walk(_ layer: CALayer) {
-            out.append(layer)
-            if let mask = layer.mask { walk(mask) }
-            layer.sublayers?.forEach(walk)
-        }
-        walk(self)
-        return out
+    func allSublayers() -> [CALayer] { layerTree(self) }
+}
+
+/// A layer and every layer under it, masks included: the one walk of a layer tree, for Hyper, the
+/// bubble's view and the tests.
+func layerTree(_ root: CALayer) -> [CALayer] {
+    var out: [CALayer] = []
+    func walk(_ layer: CALayer) {
+        out.append(layer)
+        if let mask = layer.mask { walk(mask) }
+        layer.sublayers?.forEach(walk)
     }
+    walk(root)
+    return out
 }
 
 /// What the small movements' timer and the Reduce motion observer's block hold: Hyper only weakly,

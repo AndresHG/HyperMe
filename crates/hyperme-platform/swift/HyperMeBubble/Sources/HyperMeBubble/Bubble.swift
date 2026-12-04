@@ -400,11 +400,6 @@ public final class BubbleController {
         queued.forEach(apply)
         updateLabel()
     }
-
-    /// The animations running on the bubble's layers (AC-20: none at rest).
-    func runningAnimations() -> [String] {
-        view.allLayers().flatMap { $0.animationKeys() ?? [] }
-    }
 }
 
 /// PLACEHOLDER, to be replaced by the direction the behaviour side will send with the sheet-open
@@ -430,16 +425,18 @@ final class BubbleView: NSView {
     private var drawn: DrawnState?
     /// Whether Hyper is on screen and following the state (the bubble shows).
     private var live = false
+    #if DEBUG
     /// How many level commands drew the bars (tests: once each, only while listening).
     private(set) var levelsDrawn = 0
-    /// Told when a dictation's listening is shown (the measuring build marks its first frame).
-    var onListening: (() -> Void)?
+    #endif
     /// Reduce motion, for Hyper and the ring alike (a closure so tests can pin it).
     var reduceMotion: () -> Bool {
         get { hyper.reduceMotion }
         set { hyper.reduceMotion = newValue }
     }
     #if HYPER_SPIKE
+    /// Spike: told when a dictation's listening is shown, to mark its first frame.
+    var onListening: (() -> Void)?
     /// Spike: the waiting listening phase plays a made-up voice.
     var fakeLevel = false
     /// Spike: the default plan's first phase shows the bubble without Hyper.
@@ -471,6 +468,9 @@ final class BubbleView: NSView {
                 rect: .zero,
                 options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
                 owner: self))
+        // The panel is deferred, so AppKit's first backing-properties call may come late or not
+        // at all: start at the main screen's scale.
+        applyBackingScale(NSScreen.main?.backingScaleFactor ?? 2)
     }
 
     @available(*, unavailable)
@@ -506,15 +506,33 @@ final class BubbleView: NSView {
         }
         if let next { show(next, animated: true) }
         if state.sheetOpen != before.sheetOpen { hyper.setPanel(panel) }
-        if state.activity == .listening, state.level != before.level { drawLevel(state.level) }
+        // Each level command draws once (R-51), the same value again included: a level held at
+        // 1 still moves the bars. A level command changes the level or nothing at all, and every
+        // other command that changes something changes another field, so the bars are drawn when
+        // only the level changed or nothing did. The draw does not see the command itself (the
+        // controller passes only the state), so a repeated identical command while listening, as
+        // Locked after Recording, also draws the bars once, which is harmless.
+        if state.activity == .listening, onlyLevelChanged(state, before) { drawLevel(state.level) }
         // Hover: Rust sent a label (R-47), not the pointer's entry.
         if before.label == nil, state.label != nil { hyper.wave() }
+        // PLACEHOLDER contract for the ring (its look and Rust's contract are not decided): the
+        // breaths play only when the stored state turns to ring on with breathe while the bubble
+        // shows. A second ring(true, true) while the ring is already on and breathing does not
+        // breathe again, and a breath asked for while the bubble is hidden is dropped (shown
+        // again, the ring is still). The controller stores the state; which contract Rust follows
+        // is the behaviour side's to say.
         let breathing = state.ringOn && state.breathe
         if !breathing {
             ring.removeAnimation(forKey: Self.ringBreathKey)
         } else if !(before.ringOn && before.breathe) {
             breathe()
         }
+    }
+
+    private func onlyLevelChanged(_ state: DrawnState, _ before: DrawnState) -> Bool {
+        var same = before
+        same.level = state.level
+        return same == state
     }
 
     /// Hidden: nothing attached, nothing armed (R-46).
@@ -531,19 +549,25 @@ final class BubbleView: NSView {
         show(modes.shown, animated: false)
         if state.activity == .listening, state.level != 0 { drawLevel(state.level) }
         hyper.idleGestures = true
+        #if HYPER_SPIKE
+        // Shown already listening: its first frame is marked here.
+        if modes.current == .listening { onListening?() }
+        #endif
     }
 
     private func show(_ mode: HyperMode, animated: Bool) {
         hyper.setMode(mode, animated: animated)
-        if mode == .listening, modes.current == .listening, animated { onListening?() }
         #if HYPER_SPIKE
+        if mode == .listening, modes.current == .listening, animated { onListening?() }
         if mode == .listening, modes.current == .idle, fakeLevel { hyper.startFakeLevel() }
         #endif
     }
 
     private func drawLevel(_ level: Float) {
         hyper.setLevel(CGFloat(level))
+        #if DEBUG
         levelsDrawn += 1
+        #endif
     }
 
     /// The ring's placeholder breathes three times and stops; with Reduce motion it stays still.
@@ -552,7 +576,8 @@ final class BubbleView: NSView {
         let breath = CABasicAnimation(keyPath: "opacity")
         breath.fromValue = 1
         breath.toValue = 0.35
-        breath.duration = 0.6
+        // R-12: three breaths of 3.2 s each, 1.6 s each way.
+        breath.duration = 1.6
         breath.autoreverses = true
         breath.repeatCount = 3
         breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -573,19 +598,12 @@ final class BubbleView: NSView {
         applyBackingScale(window?.backingScaleFactor ?? 2)
     }
 
+    /// Every layer of the view, Hyper's masks included, drawn at `scale`.
     func applyBackingScale(_ scale: CGFloat) {
-        [layer, drawing, ring].forEach { $0?.contentsScale = scale }
-        hyper.setContentsScale(scale)
-    }
-
-    func allLayers() -> [CALayer] {
-        var out: [CALayer] = []
-        func walk(_ layer: CALayer) {
-            out.append(layer)
-            layer.sublayers?.forEach(walk)
+        layer.map(layerTree)?.forEach {
+            $0.contentsScale = scale
+            $0.rasterizationScale = scale
         }
-        if let layer { walk(layer) }
-        return out
     }
 
     // A click on the bubble while another app is in front reaches it at once (PR 405).
