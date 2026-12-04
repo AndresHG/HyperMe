@@ -504,6 +504,19 @@ mod tests {
         // AppKit asks, and false until the box is clicked.
         assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
         assert!(!crate::runtime::panel_may_become_key());
+        // Review of PR 461: every path that ends the sheet hands the keyboard back when the box
+        // had the cursor: a pill or card in its place, and a close (the panel stays ordered in
+        // beside the native bubble, so hiding the view is not enough).
+        let runtime = include_str!("runtime.rs");
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_when("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(body.contains("had_cursor"), "{path} reads the cursor");
+            assert!(
+                body.contains("give_keyboard_back(app)"),
+                "{path} gives the keyboard back"
+            );
+        }
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

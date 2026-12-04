@@ -64,11 +64,19 @@ impl Config {
         // Spec 391, AC-17: a quick-sheet shortcut the user set must share no key with the
         // dictation key or the command key, and must not be a macOS shortcut.
         if let Some(sheet) = &d.sheet_hotkey {
-            if !matches!(sheet, super::Hotkey::Chord { .. }) {
+            let pressed_alone = !matches!(
+                sheet,
+                super::Hotkey::Chord { modifiers, .. }
+                    if modifiers.iter().any(|m| matches!(
+                        m,
+                        super::Modifier::Cmd | super::Modifier::Ctrl | super::Modifier::Option
+                    ))
+            );
+            if pressed_alone {
                 invalid(
                     "dictation.sheet_hotkey",
-                    "must be a chord such as \"ctrl+option+space\": the shortcut is pressed, \
-                     not held"
+                    "must be a chord with cmd, ctrl or option, such as \"ctrl+option+space\": \
+                     the shortcut is pressed, so a held key or shift alone would fire while typing"
                         .to_owned(),
                 )?;
             }

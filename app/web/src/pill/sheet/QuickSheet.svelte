@@ -80,7 +80,7 @@
   let sending = false;
   // The question on its way and its answer so far, shown as the Chat tab's last turn until the
   // thread is read again.
-  let pending = $state<{ question: string; answer: string | null } | null>(null);
+  let pending = $state<{ question: string; answer: string | null; thread: number | null } | null>(null);
   let pointerDown = false;
 
   const date = dayFormat.format(new Date());
@@ -251,20 +251,25 @@
     sending = true;
     note = '';
     const thread = continuing();
+    const from = tab;
     try {
       // Shown at once on the Chat tab, in case it is a question; a command replaces the sheet.
       const asked = commands.sheetAsk(thread, text);
       draft = '';
-      pending = { question: text, answer: null };
-      fresh = false;
+      pending = { question: text, answer: null, thread };
       if (tab !== 'chat') show('chat');
       const outcome = await asked;
-      if (outcome.kind === 'thread') await readChat();
+      if (outcome.kind === 'thread') {
+        fresh = false;
+        await readChat();
+      }
       pending = null;
     } catch (e) {
-      // Nothing was asked: the words stay to try again, and the note says why.
+      // Nothing was asked: the words stay to try again, the tab it was asked from comes back,
+      // and the note says why.
       pending = null;
       draft = text;
+      if (from !== tab) show(from);
       note = String(e);
     }
     sending = false;
@@ -287,6 +292,7 @@
   }
 
   function askKeys(e: KeyboardEvent) {
+    touched();
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       send();
@@ -310,15 +316,24 @@
     const off = on('sheet-key', key);
     // A dictation while the box has the cursor: its words, and how it goes (R-23).
     const offText = on('ask-text', (text) => (draft = draft.trim() ? `${draft.trimEnd()} ${text}` : text));
-    const offStatus = on('ask-status', (status) => (askStatus = status));
-    // An answer streaming for the question asked from the box (R-23).
-    const offProgress = on('chat://progress', ([, text]) => {
-      if (pending) pending = { ...pending, answer: text };
+    // The status is the box's placeholder; with words already in the box, the note line says it.
+    const offStatus = on('ask-status', (status) => {
+      askStatus = status;
+      if (status && draft.trim()) note = status;
+    });
+    // An answer streaming for the question asked from the box (R-23): only for its own thread
+    // when it continues one, so an answer asked from Home never lands here.
+    const offProgress = on('chat://progress', ([thread, text]) => {
+      if (pending && (pending.thread === null || pending.thread === thread)) pending = { ...pending, answer: text };
     });
     const down = () => (pointerDown = true);
     const up = () => (pointerDown = false);
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointerup', up, true);
+    // The panel stopped being key some other way (⌘Tab to another app): the box lets go too, so
+    // the next dictation is pasted where the user now is (review of PR 461).
+    const away = () => askField?.blur();
+    window.addEventListener('blur', away);
     commands
       .sheetOpen(TODAY_LIMIT)
       .then((opened) => {
@@ -343,6 +358,7 @@
       for (const o of [off, offText, offStatus, offProgress]) o.then((u) => u());
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('blur', away);
     };
   });
 

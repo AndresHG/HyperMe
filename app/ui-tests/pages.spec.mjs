@@ -1553,14 +1553,19 @@ test('sheet-ask-streams-and-fails', async ({ page }) => {
     };
   });
   const box = askBox(page);
-  await sheetKey(page, 'tab-3');
+  // Asked from Today, a failure brings Today back with the words kept (review of PR 461).
   await box.click();
   await box.fill('fail');
   await box.press('Enter');
   await expect(page.locator('#sheet footer .note')).toContainText('Commands need the speech and cleanup keys');
   await expect(box).toHaveValue('fail');
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Today/);
+  // The box has the cursor, so ⌘3 is not taken: the tab is clicked.
+  await page.locator('#sheet [role="tab"]', { hasText: 'Chat' }).click();
   await box.fill('where is the offsite?');
   await box.press('Enter');
+  // Continuing thread 2: another thread's answer (asked from Home) does not land here.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [9, 'Elsewhere']));
   await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
   await expect(page.locator('#sheet [data-piece="chat-turn"]').last()).toContainText('where is the offsite?');
   await expect(page.locator('#sheet [data-piece="chat-turn"] .answer').last()).toHaveText('At the lake');

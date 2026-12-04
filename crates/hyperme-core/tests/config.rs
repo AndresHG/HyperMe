@@ -796,6 +796,8 @@ fn the_sheet_shortcut_is_ctrl_option_space_and_refuses_a_clash() {
         ("fn", "right_option"),
         ("cmd+space", "fn"),
         ("ctrl+space", "fn"),
+        ("shift+a", "fn"),
+        ("fn+k", "right_option"),
     ] {
         let msg = with(sheet, hotkey).unwrap_err().to_string();
         assert!(msg.contains("dictation.sheet_hotkey"), "{sheet:?}: {msg}");

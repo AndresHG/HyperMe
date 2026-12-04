@@ -78,6 +78,45 @@ pub fn dictation_keeps_sheet(view: Option<&str>, box_has_cursor: bool) -> bool {
     box_has_cursor && view == Some(KIND)
 }
 
+/// Where a dictation's words go (R-23).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    /// Into the ask box.
+    Box,
+    /// It was meant for the box, but the sheet is gone: kept on the clipboard, never pasted into
+    /// whatever is in front now (review of PR 461).
+    Clipboard,
+    /// Pasted into the app in front, as always.
+    Paste,
+}
+
+/// `latched`: the dictation started while the box had the cursor; `box_has_cursor`: it has it
+/// now. Words meant for the box go there while the sheet shows, even when the box lost the
+/// cursor during the dictation (a click on a row); with the sheet gone, to the clipboard.
+pub fn words_go(latched: bool, box_has_cursor: bool, sheet_shown: bool) -> Words {
+    match (latched || box_has_cursor, sheet_shown) {
+        (false, _) => Words::Paste,
+        (true, true) => Words::Box,
+        (true, false) => Words::Clipboard,
+    }
+}
+
+/// How a dictation into the box goes, in the box's words (R-23): `None` leaves what it says,
+/// so the `Idle` after a failure never wipes the failure (review of PR 461).
+pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
+    use hyperme_core::dictation::Status;
+    Some(match status {
+        Status::Recording | Status::Locked => "Listening…".to_owned(),
+        Status::Transcribing | Status::Cleaning | Status::Pasting | Status::StillWorking => {
+            "Writing…".to_owned()
+        }
+        Status::NothingHeard => "Nothing heard".to_owned(),
+        Status::Failed { message, .. } => message.clone(),
+        Status::Done { .. } | Status::Copied { .. } | Status::Cancelled => String::new(),
+        _ => return None,
+    })
+}
+
 /// Why the sheet closed (R-26). Holding the dictation hotkey needs no cause of its own: the
 /// recording pill takes the panel, which ends the sheet like any other view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,5 +524,42 @@ mod tests {
         assert!(!dictation_keeps_sheet(Some("sheet"), false));
         assert!(!dictation_keeps_sheet(Some("card"), true));
         assert!(!dictation_keeps_sheet(None, true));
+    }
+
+    /// Review of PR 461, R-23: a dictation started in the box lands there while the sheet
+    /// shows, even if a click took the cursor meanwhile; with the sheet gone it is only copied,
+    /// never pasted into the app in front; without the box it is pasted as always.
+    #[test]
+    fn words_meant_for_the_box_never_land_elsewhere() {
+        assert_eq!(words_go(true, true, true), Words::Box);
+        assert_eq!(words_go(true, false, true), Words::Box);
+        assert_eq!(words_go(false, true, true), Words::Box);
+        assert_eq!(words_go(true, false, false), Words::Clipboard);
+        assert_eq!(words_go(false, false, true), Words::Paste);
+        assert_eq!(words_go(false, false, false), Words::Paste);
+    }
+
+    /// Review of PR 461, R-23: the box says listening through a hands-free hold and writing
+    /// through cleanup; a failure stays (the `Idle` after it says nothing); a done dictation
+    /// clears the line.
+    #[test]
+    fn the_box_keeps_a_failure_until_the_next_dictation() {
+        use hyperme_core::dictation::Status;
+        assert_eq!(ask_status(&Status::Locked).as_deref(), Some("Listening…"));
+        assert_eq!(ask_status(&Status::Cleaning).as_deref(), Some("Writing…"));
+        assert_eq!(
+            ask_status(&Status::NothingHeard).as_deref(),
+            Some("Nothing heard")
+        );
+        let failed = Status::Failed {
+            message: "Speechmatics: offline".to_owned(),
+            retry: true,
+        };
+        assert_eq!(
+            ask_status(&failed).as_deref(),
+            Some("Speechmatics: offline")
+        );
+        assert_eq!(ask_status(&Status::Idle), None);
+        assert_eq!(ask_status(&Status::Cancelled).as_deref(), Some(""));
     }
 }

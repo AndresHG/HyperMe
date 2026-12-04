@@ -10,6 +10,8 @@
 use std::sync::Arc;
 
 use hyperme_core::traits::{Error, Inserter};
+
+use crate::sheet_panel::Words;
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -23,26 +25,36 @@ pub enum SheetAsked {
     Card,
 }
 
-/// The dictation's inserter, with the ask box in front of it: while the box has the cursor, a
-/// dictation's words go into the box (`to_box` returns true once it took them) instead of being
-/// pasted into the app in front (R-23). Everything else is the inner inserter's.
+/// The dictation's inserter, with the ask box in front of it: `to_box` says where the words go
+/// (`sheet_panel::words_go`). Into the box, they are pasted nowhere; meant for a box that has
+/// gone, they are only copied; otherwise pasted as always (R-23).
 pub struct AskBoxInserter<I> {
     inner: I,
-    to_box: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    to_box: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+    has_cursor: fn() -> bool,
 }
 
 impl<I> AskBoxInserter<I> {
-    pub fn new(inner: I, to_box: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
-        AskBoxInserter { inner, to_box }
+    pub fn new(
+        inner: I,
+        to_box: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+        has_cursor: fn() -> bool,
+    ) -> Self {
+        AskBoxInserter {
+            inner,
+            to_box,
+            has_cursor,
+        }
     }
 }
 
 impl<I: Inserter + Send> Inserter for AskBoxInserter<I> {
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
-        if (self.to_box)(text) {
-            return Ok(());
+        match (self.to_box)(text) {
+            Words::Box => Ok(()),
+            Words::Clipboard => self.inner.copy(text).await,
+            Words::Paste => self.inner.paste(text).await,
         }
-        self.inner.paste(text).await
     }
 
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
@@ -50,6 +62,11 @@ impl<I: Inserter + Send> Inserter for AskBoxInserter<I> {
     }
 
     async fn copy_selection(&mut self, wait: std::time::Duration) -> Option<String> {
+        // While the box has the cursor the panel is key, so a copy would read HyperMe's own
+        // page, not the app in front (review of PR 461): there is no selection to edit.
+        if (self.has_cursor)() {
+            return None;
+        }
         self.inner.copy_selection(wait).await
     }
 
@@ -122,40 +139,65 @@ mod tests {
 
     impl Inserter for Pasted {
         async fn paste(&mut self, text: &str) -> Result<(), Error> {
-            self.0.lock().unwrap().push(text.to_owned());
+            self.0.lock().unwrap().push(format!("pasted {text}"));
+            Ok(())
+        }
+        async fn copy(&mut self, text: &str) -> Result<(), Error> {
+            self.0.lock().unwrap().push(format!("copied {text}"));
+            Ok(())
+        }
+    }
+
+    /// AC-9, R-23 (review of PR 461): words for the box are pasted nowhere; meant for a box
+    /// that has gone they are only copied; otherwise pasted as before.
+    #[tokio::test]
+    async fn a_dictation_lands_in_the_box_and_never_in_another_app() {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let go = Arc::new(Mutex::new(Words::Box));
+        let next = go.clone();
+        let mut inserter = AskBoxInserter::new(
+            Pasted(done.clone()),
+            Arc::new(move |_: &str| *next.lock().unwrap()),
+            || false,
+        );
+        inserter.paste("when is the dentist").await.unwrap();
+        assert!(done.lock().unwrap().is_empty());
+        *go.lock().unwrap() = Words::Clipboard;
+        inserter.paste("call the bank").await.unwrap();
+        *go.lock().unwrap() = Words::Paste;
+        inserter.paste("hello there").await.unwrap();
+        assert_eq!(
+            *done.lock().unwrap(),
+            ["copied call the bank", "pasted hello there"]
+        );
+    }
+
+    struct Selected;
+
+    impl Inserter for Selected {
+        async fn paste(&mut self, _text: &str) -> Result<(), Error> {
             Ok(())
         }
         async fn copy(&mut self, _text: &str) -> Result<(), Error> {
             Ok(())
         }
+        async fn copy_selection(&mut self, _wait: std::time::Duration) -> Option<String> {
+            Some("the selection".to_owned())
+        }
     }
 
-    /// AC-9, R-23: a dictation while the box has the cursor lands in the box and is pasted
-    /// nowhere else; without the cursor it is pasted into the app in front as before.
+    /// Review of PR 461: while the box has the cursor HyperMe's panel is key, so no selection is
+    /// copied (it would be the page's own); without it the app in front's selection is read.
     #[tokio::test]
-    async fn a_dictation_lands_in_the_box_only_while_it_has_the_cursor() {
-        let pasted = Arc::new(Mutex::new(Vec::new()));
-        let boxed = Arc::new(Mutex::new(Vec::<String>::new()));
-        let cursor = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let (into, has) = (boxed.clone(), cursor.clone());
-        let mut inserter = AskBoxInserter::new(
-            Pasted(pasted.clone()),
-            Arc::new(move |text: &str| {
-                let took = has.load(std::sync::atomic::Ordering::SeqCst);
-                if took {
-                    into.lock().unwrap().push(text.to_owned());
-                }
-                took
-            }),
+    async fn no_selection_is_copied_while_the_box_has_the_cursor() {
+        let wait = std::time::Duration::from_millis(1);
+        let mut boxed = AskBoxInserter::new(Selected, Arc::new(|_: &str| Words::Paste), || true);
+        assert_eq!(boxed.copy_selection(wait).await, None);
+        let mut free = AskBoxInserter::new(Selected, Arc::new(|_: &str| Words::Paste), || false);
+        assert_eq!(
+            free.copy_selection(wait).await.as_deref(),
+            Some("the selection")
         );
-        inserter.paste("when is the dentist").await.unwrap();
-        assert_eq!(*boxed.lock().unwrap(), ["when is the dentist"]);
-        assert!(pasted.lock().unwrap().is_empty());
-
-        cursor.store(false, std::sync::atomic::Ordering::SeqCst);
-        inserter.paste("hello there").await.unwrap();
-        assert_eq!(*pasted.lock().unwrap(), ["hello there"]);
-        assert_eq!(boxed.lock().unwrap().len(), 1);
     }
 
     /// AC-9: the page learns what an ask came to as a tagged value.
