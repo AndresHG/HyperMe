@@ -78,7 +78,8 @@
   // A scroll of one hour's height moves the window an hour (R-3c).
   let wheel = 0;
   function onwheel(e: WheelEvent) {
-    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    // Pixels, lines (16 pt each) or pages (the grid's height).
+    const delta = e.deltaMode === 2 ? e.deltaY * room : e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     if (Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
     wheel += delta;
     while (Math.abs(wheel) >= hour) {
@@ -189,7 +190,7 @@
   .edge.earlier { border-bottom: 1px solid var(--color-separator); }
   .edge.later { border-top: 1px solid var(--color-separator); }
   .edge .gutter { display: flex; justify-content: flex-end; padding-right: var(--space-2); }
-  .shift { height: 18px; min-width: 22px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-small); background: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
+  .shift { height: 20px; min-width: 24px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-small); background: none; font-size: var(--text-caption); color: var(--color-label-secondary); }
   .shift:hover:not(:disabled) { background: var(--color-fill); color: var(--color-label); }
   .shift:disabled { color: var(--color-label-tertiary); }
   .note { min-width: 0; padding-left: var(--space-2); border-left: 1px solid var(--color-separator); }

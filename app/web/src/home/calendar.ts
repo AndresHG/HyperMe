@@ -55,10 +55,14 @@ export function hoursThatFit(room: number): number {
 const clampStart = (start: number, hours: number) => Math.max(0, Math.min(24 - hours, start));
 
 /** The window's first hour before any shift: 3 hours before the current hour when the range holds
- *  today, 08:00 otherwise; a shorter window keeps the same middle (R-3a, R-3b). */
+ *  today, 08:00 otherwise. A shorter window keeps the same middle, and on today it always holds
+ *  the current hour (R-3a, R-3b). */
 export function baseStart(today: boolean, nowMinute: number, hours: number): number {
-  const full = today ? clampStart(Math.floor(nowMinute / 60) - 3, WINDOW_HOURS) : 8;
-  return clampStart(full + Math.floor((WINDOW_HOURS - hours) / 2), hours);
+  const hour = Math.floor(nowMinute / 60);
+  const full = today ? clampStart(hour - 3, WINDOW_HOURS) : 8;
+  let start = full + Math.floor((WINDOW_HOURS - hours) / 2);
+  if (today) start = Math.max(Math.min(start, hour), hour - hours + 1);
+  return clampStart(start, hours);
 }
 
 /** The first hour once shifted by `shift`, inside the day (R-3c). */

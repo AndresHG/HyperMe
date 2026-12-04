@@ -195,12 +195,31 @@ MB and 15 MB in the other runs).
 
 ### Against AC-12 as amended (D-11, owner, 4 December 2026)
 
-| AC-12 | Fix 2 | Verdict |
-| --- | --- | --- |
-| On opening, under 130 MB, 10 s after ⌘7 | 119.4 MB | Passes |
-| After a 20-week walk, under 160 MB, 30 s after the last move | 135.4, 157.5, 131.5 MB (three cycles of the drain run) | Passes, with 2.5 MB to spare in the worst cycle |
-| 30 s after close: under 100 MB, Home's page process gone | 70.4 to 70.5 MB, gone every time | Passes |
-| Five cycles grow it by no more than 5 MB | +0.0 MB | Passes |
+Five cycles of fix 2, with the fixes from the review of PR 498 in the copy: open Home, ⌘7, Week,
+the opening reading 10 s after ⌘7, a 20-week walk, the walk reading 30 s after the last move,
+close, a reading 30 s later. The load was 13 to 15 for most of the run and 7.5 at its end.
 
-The drain run's copy idled about 18 MB higher than the other runs (above). #499 looks for less
-work per step, to bring the after-walk reading back toward 130 MB.
+| Cycle | Opening (10 s after ⌘7) | Walk (30 s after the last move) | Walk: page malloc, page graphics, GPU process | 30 s after close |
+| --- | --- | --- | --- | --- |
+| 1 | 108.4 MB | **203.5 MB** | 57, 25, 49 MB | 77.5 MB |
+| 2 | 118.5 MB | 134.5 MB | 34, 9.0, 18 MB | 77.6 MB |
+| 3 | 117.4 MB | 154.4 MB | 54, 8.6, 18 MB | 79.4 MB |
+| 4 | 119.5 MB | 125.5 MB | 26, 8.6, 18 MB | 78.5 MB |
+| 5 | 119.5 MB | 133.5 MB | 31, 8.6, 18 MB | 79.5 MB |
+
+| AC-12 | Measured | Verdict |
+| --- | --- | --- |
+| On opening, under 130 MB, 10 s after ⌘7 | 108.4 to 119.5 MB, all five | Passes |
+| After a 20-week walk, under 160 MB, 30 s after the last move | min 125.5, median 134.5, max 203.5 MB | **Fails in 1 of 5 cycles** |
+| 30 s after close: under 100 MB, Home's page process gone | 77.5 to 79.5 MB, gone every time | Passes |
+| Five cycles grow it by no more than 5 MB | +2.0 MB | Passes |
+
+- In cycle 1 the graphics had not drained 30 s after the walk: the page's graphics were still
+  25 MB and the GPU process 49 MB, where the other cycles were back to 8.6 to 9.0 MB and 18 MB.
+  In the drain run above, they drained by 20 s in all six cycles, at load 7 to 21. So 30 s is
+  usually, not always, enough for WebKit to free them.
+- Without that cycle, the walk readings are 125.5 to 154.4 MB, under 160 MB with 5.6 MB to
+  spare. The page's WebKit malloc still decides most of the spread (26 to 57 MB). #499 looks for
+  less work per step.
+- The pill's page went from 16 to 21 MB during cycle 1's walk and stayed there. That is outside
+  Calendar.

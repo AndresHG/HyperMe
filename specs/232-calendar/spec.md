@@ -100,12 +100,13 @@ below (D-10).
   (R-5). When the shown range does not hold today, it runs from 08:00 to 18:00. A window that
   would start before 00:00 or end after 24:00 keeps its 10 hours inside the day (at 22:30, 14:00 to
   24:00). In Week view the seven columns share one window, so the hours line up: the week that holds
-  today uses today's window, any other week 08:00 to 18:00 (how Week view applies the owner's
-  rule for today and other days, confirmed with the coordinator the same day). Day view uses today's window for today
+  today uses today's window, any other week 08:00 to 18:00 (this follows from the owner's rule for
+  today and for other days, D-10: one window per week keeps the hours in line). Day view uses today's window for today
   and 08:00 to 18:00 for any other day.
 - R-3b. The window's 10 hours shall fill the grid's height. Where the page is too short for 10
   hours of 24 pt each, the window shows as many whole hours as fit at 24 pt, centred on the same
-  hours, and never fewer than 4.
+  hours, and never fewer than 4. On today the window always holds the current time: a shorter
+  window moves, if it must, so that the current hour is inside it.
 - R-3c. The user shall shift the window by an hour with **Earlier** and **Later** buttons at the
   top and bottom of the grid, with **⇧↑** and **⇧↓**, or by scrolling the grid up or down (a
   scroll of one hour's height shifts it one hour). The window never starts before 00:00 or ends
@@ -369,10 +370,11 @@ as steps and timings only, with no event titles.
   it stops at 00:00 and 24:00; moving to the next week and back, or T, resets it. (R-3c)
 - AC-23 *(fake)*: An event at 06:00 and two at 19:00 with the window 08:00 to 18:00 show "1 earlier"
   and "2 later" in their column and are not drawn; an event 17:00 to 19:00 is drawn cut at 18:00;
-  clicking "1 earlier" shows the 06:00 event; ↑ ↓ reaching a hidden item shifts the window to it.
+  an event 10:00 to 11:30 with the window from 11:00 is drawn from the window's top, half an hour
+  tall; clicking "1 earlier" shows the 06:00 event; ↑ ↓ reaching a hidden item shifts the window to it.
   (R-3d, R-22a)
 - AC-24 *(fake)*: In a page 480 pt tall the window shows as many whole hours as fit at 24 pt, at
-  least 4. (R-3b)
+  least 4, and on today at 23:30 and at 01:00 it still shows the now line. (R-3b)
 
 ## Non-goals
 
@@ -431,7 +433,7 @@ as steps and timings only, with no event titles.
 | D-7 | Who may call Calendar's write tools | Only the built-in event plan, which needs the gate's Confirm; update, answer and delete forbidden by the preset | Google's tools offered to the router as connector tools: the schema has attendees, and a switch could turn delete on | Coordinator's review, 2 December 2026 |
 | D-8 | Which accounts may add events | Saved write feature (off by default) and the write scope among the scopes Google granted | Saved switches only: an empty list means the defaults and would count an old account as allowed | Coordinator's review, 2 December 2026 |
 | D-9 | When "open on Calendar" is measured (AC-12) | Settled: 10 s after the last move | 3 s after the last move: while weeks change, WebKit holds a second copy of the redrawn grid and frees it a few seconds later, so the reading depends on timing, not on what the page keeps (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026 |
-| D-10 | How much of the day the grid shows | A 10-hour window: 3 hours before now to 7 after on today, 08:00 to 18:00 on other days; shifted an hour at a time; hidden items counted at the edges | The whole 24 hours in a scroller, as Google Calendar: #478 found it was most of the page's memory | Owner, 4 December 2026: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming five, six hours, seven is enough. I don't think we need to present everything"; he chose this shape |
+| D-10 | How much of the day the grid shows | A 10-hour window: 3 hours before now to 7 after on today, 08:00 to 18:00 on other days; shifted an hour at a time; hidden items counted at the edges | The whole 24 hours in a scroller, as Google Calendar: #478 found it was most of the page's memory. Note: he asked for the window to shift with ↑/↓ or by scrolling at the edge; R-3c lets a scroll anywhere over the grid shift it, since nothing else there scrolls | Owner, 4 December 2026: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming five, six hours, seven is enough. I don't think we need to present everything"; he chose this shape |
 | D-11 | The memory limit after a 20-week walk (AC-12), amending D-9 for that reading | Under 160 MB, read 30 s after the last move; on opening still under 130 MB, 10 s after ⌘7; closing frees everything, no growth over five cycles | 130 MB at 10 s: after a walk WebKit keeps memory the page no longer uses (31 to 57 MB) while the page is idle, and frees it only when Home closes; graphics drain within 20 s (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026: "Allow 160 MB + investigate"; the investigation is #499 |
 
 ## Questions for the owner

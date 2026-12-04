@@ -2299,14 +2299,14 @@ const nowAt = async (page) => {
   const top = await page.locator('.now').evaluate((el) => parseFloat(el.style.top));
   return w.start + top / w.hour;
 };
-const openWeekAt = async (page, time, size = { width: 1100, height: 800 }) => {
+const openWeekAt = async (page, time, size = { width: 1100, height: 800 }, ready = '.grid .block') => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
   }, withWeek(withCalendar));
   await page.clock.install({ time: new Date(time) });
   await page.setViewportSize(size);
   await page.goto('home.html#calendar');
-  await expect(page.locator('.grid .block').first()).toBeVisible();
+  await expect(page.locator(ready).first()).toBeVisible();
 };
 
 // AC-21 (R-3a, R-3e): today's window runs from 3 hours before the current hour to 7 after and
@@ -2426,6 +2426,18 @@ test('calendar-hour-window-hidden', async ({ page }) => {
   const grid = await page.locator('.grid').boundingBox();
   expect(review.y + review.height).toBeLessThanOrEqual(grid.y + grid.height + 0.5);
   expect(review.height).toBeCloseTo(w.hour / 2, 0);
+  // From 11:00 (five hours later than 06:00): Tuesday's 10:00 to 11:30 planning starts before the
+  // window and is drawn from its top, half an hour tall.
+  await page.keyboard.press('t');
+  await expect.poll(() => hourWindow(page).then((x) => x.start)).toBe(6);
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowDown');
+  const late = await hourWindow(page);
+  expect(late.start).toBe(11);
+  const plan = page.locator('[data-key="google:work/2026-11-24-plan"]');
+  const [planTop, planHeight] = await plan.evaluate((el) => [parseFloat(el.style.top), parseFloat(el.style.height)]);
+  expect(planTop).toBe(0);
+  expect(planHeight / late.hour).toBeCloseTo(0.5, 3);
+  await expect(page.locator('.edge.earlier .note[data-day="2026-11-24"]')).toHaveText('1 earlier');
   // Back to today's window; "1 earlier" on Friday shows the night deploy.
   await page.keyboard.press('t');
   await expect.poll(() => hourWindow(page).then((x) => x.start)).toBe(6);
@@ -2452,6 +2464,26 @@ test('calendar-hour-window-short', async ({ page }) => {
   if (w.hours < 10) expect(w.hour * (w.hours + 1)).toBeGreaterThan(await page.locator('.grid').evaluate((g) => g.clientHeight));
   expect(await layoutProblems(page)).toEqual([]);
 });
+
+// AC-24 (R-3b), review of PR 498: a shorter window on today still holds the current time, late
+// and early in the day, in Week and Day.
+for (const [name, time, hour] of [['late', '2026-11-27T23:30:00+01:00', 23.5], ['early', '2026-11-27T01:00:00+01:00', 1]]) {
+  test(`calendar-hour-window-short-${name}`, async ({ page }) => {
+    // Wait for the columns: at 01:00 the window holds no event.
+    await openWeekAt(page, time, { width: 720, height: 480 }, '.grid .column');
+    await expect(page.locator('#calendar-range')).toHaveText('23 – 29 November 2026');
+    const w = await hourWindow(page);
+    expect(w.hours).toBeLessThan(10);
+    expect(w.start).toBeLessThanOrEqual(Math.floor(hour));
+    expect(w.start + w.hours).toBeGreaterThan(hour);
+    await expect(page.locator('.column[data-day="2026-11-27"] .now')).toBeVisible();
+    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+    await page.keyboard.press('d');
+    await expect(page.locator('.column')).toHaveCount(1);
+    await expect(page.locator('.now')).toBeVisible();
+    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+  });
+}
 
 // AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
 // untimed tasks in its own strip, up to four rows; timed events and task chips in their day's
