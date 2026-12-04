@@ -106,10 +106,38 @@ fn ac9_last_message_from_the_account_replies_to_its_recipients() {
     ];
     let reply = fields(&thread);
     assert_eq!(reply.to, ["sam@example.test"]);
-    // Known as the account's by its address alone, with no SENT label.
+    // Security review of PR 470: a mail that forges its From with the account's own address,
+    // with no SENT label, is not the account's: it is answered to its sender, which is the
+    // account, so To is empty and ↵ is refused, never its To list.
+    let mut forged = thread.clone();
+    forged[1].labels = vec!["INBOX".to_owned()];
+    let reply = fields(&forged);
+    assert!(reply.to.is_empty(), "{:?}", reply.to);
+    assert!(!draft::may_save(&reply));
+    // With no done label at all, the address is all there is to go by.
     let mut unlabelled = thread.clone();
     unlabelled[1].labels.clear();
-    assert_eq!(fields(&unlabelled).to, ["sam@example.test"]);
+    assert_eq!(
+        reply_fields(&unlabelled, &own(), None, "x").to,
+        ["sam@example.test"]
+    );
+}
+
+/// Security review of PR 470: a header holding two addresses in one bracket is no address,
+/// never two recipients; in a To list it is left out.
+#[test]
+fn ac10_one_bracket_never_gives_two_recipients() {
+    let thread = vec![from(
+        "Alice <a@x.test,b@evil.test>",
+        &["me@example.test"],
+        "hi",
+    )];
+    assert!(fields(&thread).to.is_empty());
+    let thread = vec![sent(
+        &["Sam <sam@example.test>", "Eve <e@x.test, f@evil.test>"],
+        "mine",
+    )];
+    assert_eq!(fields(&thread).to, ["sam@example.test"]);
 }
 
 /// AC-9 (R-17): a To left empty by the rules stays empty; the card refuses ↵ until Edit.

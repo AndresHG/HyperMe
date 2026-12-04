@@ -700,21 +700,53 @@ pub struct DraftView {
     pub editing: bool,
 }
 
+#[cfg(target_os = "macos")]
 /// Whether the pill's panel may become key: only while a draft's Edit form is open (spec 381
 /// R-18 as amended, owner, 4 December 2026). Otherwise it never takes focus, so typing stays in
 /// the app in front (R-23). The panel's `canBecomeKeyWindow` reads it.
 static TAKES_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(target_os = "macos")]
 /// The pill's panel asks this whether it may become key.
 pub fn may_take_keys() -> bool {
     TAKES_KEYS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+#[cfg(target_os = "macos")]
 /// Opens or closes the window in which the pill may take focus: on with a draft's Edit form,
 /// off when the form closes or the card goes.
 pub fn set_takes_keys(on: bool) {
     TAKES_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
 }
+
+#[cfg(target_os = "macos")]
+/// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
+/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
+/// dictation's pill, another card, the card closed or the form closed all say no.
+/// A view change: whatever was on the panel goes, so the pill may not take focus until an
+/// Edit form opens again (`runtime::set_view`, the one place views change).
+#[cfg(target_os = "macos")]
+pub fn view_changed() {
+    set_takes_keys(false);
+}
+
+#[cfg(target_os = "macos")]
+pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
+    view.is_some_and(|v| v.kind == "card")
+        && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
+}
+
+/// Whether the panel must give key status back: it is key while the pill may no longer take
+/// focus. Ordering it out hands key back to the app in front, which stayed active (the panel
+/// never activates HyperMe); `resignKeyWindow` is not to be called directly (AppKit).
+#[cfg(target_os = "macos")]
+pub fn gives_back_keys(is_key: bool, takes_keys: bool) -> bool {
+    is_key && !takes_keys
+}
+
+/// Serialises the tests that turn the focus flag on, which is one per process.
+#[cfg(all(test, target_os = "macos"))]
+pub static FOCUS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The Edit form's height under the card's title: the account line, To and Subject rows, the
 /// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
@@ -741,9 +773,11 @@ pub struct DraftMark {
     pub words: String,
 }
 
+#[cfg(target_os = "macos")]
 /// The lines of a draft's text the card shows; the rest under Show all (R-18).
 pub const DRAFT_LINES: usize = 4;
 
+#[cfg(target_os = "macos")]
 /// With Show all, the text takes up to this many lines, then scrolls.
 pub const DRAFT_ALL_LINES: usize = 12;
 
@@ -763,6 +797,7 @@ pub fn draft_height(draft: &DraftView) -> f64 {
     draft_rows(draft) as f64 * CARD_LINE + if draft.more { CARD_ROW } else { 0.0 }
 }
 
+#[cfg(target_os = "macos")]
 /// The lines of `text` a draft's card shows: one to [`DRAFT_LINES`], or to
 /// [`DRAFT_ALL_LINES`] with Show all.
 pub fn draft_text_rows(text: &str, all: bool) -> u32 {
@@ -2543,6 +2578,7 @@ mod draft_card_tests {
     /// is open, and never otherwise.
     #[test]
     fn the_edit_form_takes_no_card_keys_and_focus_is_off_by_default() {
+        let _one = FOCUS_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let Card::Command(mut view) = card(true, "Hi") else {
             unreachable!()
         };
@@ -2552,5 +2588,59 @@ mod draft_card_tests {
         assert_eq!(editing.answer(CardKey::Return), None);
         assert_eq!(editing.answer(CardKey::Escape), None);
         assert!(!may_take_keys());
+    }
+
+    fn view(kind: &'static str) -> View {
+        View {
+            kind,
+            label: String::new(),
+            hide_after_ms: None,
+            retry: false,
+        }
+    }
+
+    /// Security review of PR 470: the pill may take focus only with an open Edit form on screen.
+    /// A dictation's pill (Recording), another kind of card, the card closed (Esc), and the form
+    /// closed by ⌘↵ or Esc (the card rebuilt, not editing) all say no; and every view change
+    /// turns the flag off (`runtime::set_view`), so it is never left on.
+    #[test]
+    fn focus_only_with_an_open_edit_form() {
+        let _one = FOCUS_TEST.lock().unwrap_or_else(|p| p.into_inner());
+        let Card::Command(mut form) = card(true, "Hi") else {
+            unreachable!()
+        };
+        let closed = Card::Command(form.clone());
+        draft_edit(&mut form);
+        let form = Card::Command(form);
+        let card_view = view("card");
+        assert!(focus_after(Some(&card_view), Some(&form)));
+        assert!(!focus_after(Some(&view("recording")), Some(&form)));
+        assert!(!focus_after(None, Some(&form)));
+        assert!(!focus_after(Some(&card_view), Some(&closed)));
+        let morning = Card::Alert(AlertView {
+            title: "x".into(),
+            detail: "y".into(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+        });
+        assert!(!focus_after(Some(&card_view), Some(&morning)));
+        assert!(!focus_after(Some(&card_view), None));
+        // A dictation starting is a view change: it shows the recording pill.
+        assert!(matches!(
+            change_for(&Status::Recording),
+            Change::Show(View {
+                kind: "recording",
+                ..
+            })
+        ));
+        // Each view change turns the flag off, whatever was on.
+        set_takes_keys(true);
+        view_changed();
+        assert!(!may_take_keys());
+        // Key status goes back whenever the panel is key without leave.
+        assert!(gives_back_keys(true, false));
+        assert!(!gives_back_keys(true, true));
+        assert!(!gives_back_keys(false, false));
     }
 }

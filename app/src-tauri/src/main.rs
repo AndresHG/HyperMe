@@ -503,7 +503,14 @@ mod tests {
         // Key only while a draft's Edit form is open (spec 381, owner, 4 December 2026): the
         // flag is off by default, and only the form's open and close set it.
         assert!(pill.contains("can_become_key_window: crate::pill::may_take_keys()"));
-        assert!(!crate::pill::may_take_keys());
+        // The flag and its lock are macOS-only, as the pill's panel is.
+        #[cfg(target_os = "macos")]
+        {
+            let _one = crate::pill::FOCUS_TEST
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            assert!(!crate::pill::may_take_keys());
+        }
         let setters: Vec<&str> = [
             "runtime.rs",
             "mail_draft.rs",
@@ -527,7 +534,16 @@ mod tests {
         let edit = &runtime[runtime
             .find("pub fn card_draft_edit(")
             .expect("the Edit command")..];
-        assert!(edit[..edit.find("\n}\n").unwrap()].contains("set_takes_keys(true)"));
+        let edit = &edit[..edit.find("\n}\n").unwrap()];
+        assert!(edit.contains("set_takes_keys(true)"));
+        // Turned on only when the form is on screen, and every view change turns it off;
+        // nothing calls `resignKeyWindow` (security review of PR 470).
+        assert!(edit.contains("pill::focus_after(shared.view.as_ref(), card.as_ref())"));
+        let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(set_view[..set_view.find("\n}\n").unwrap()].contains("pill::view_changed()"));
+        assert!(!runtime.contains("resign_key_window"));
+        let sync = &runtime[runtime.find("fn sync_panel(").expect("sync_panel")..];
+        assert!(sync[..sync.find("\n}\n").unwrap()].contains("pill::gives_back_keys("));
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

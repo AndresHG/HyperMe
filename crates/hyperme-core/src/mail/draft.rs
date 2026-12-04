@@ -229,9 +229,11 @@ pub fn re_subject(subject: &str) -> String {
     }
 }
 
-/// The address of a header, `Name <a@b>` or bare.
+/// The address of a header, `Name <a@b>` or bare, only when it is one plain address: a header
+/// such as `Alice <a@x.test,b@evil.test>` gives none, never two recipients (security review of
+/// PR 470).
 fn address_of(header: &str) -> Option<String> {
-    Mailbox::parse(header).address
+    Mailbox::parse(header).address.filter(|a| is_address(a))
 }
 
 /// The recipients, subject and thread of a reply to `messages`, the thread's last ones (R-17):
@@ -257,8 +259,13 @@ pub fn reply_fields(
         };
     };
     let sender = address_of(&last.sender);
-    let by_account = done_label.is_some_and(|l| last.labels.iter().any(|x| x == l))
-        || sender.as_deref().is_some_and(|a| own.contains(a));
+    // Gmail's done label (SENT) alone says the account wrote it: a mail can forge its From
+    // with the account's own address. Only without a done label does the address decide
+    // (security review of PR 470).
+    let by_account = match done_label {
+        Some(label) => last.labels.iter().any(|x| x == label),
+        None => sender.as_deref().is_some_and(|a| own.contains(a)),
+    };
     let reply_to = last.reply_to.as_deref().and_then(address_of);
     let mut reply_to_differs = false;
     let candidates: Vec<String> = if by_account {

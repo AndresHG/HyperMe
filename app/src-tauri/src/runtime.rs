@@ -1679,17 +1679,30 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
         return;
     }
     change_command_card(&app, serial, pill::draft_edit);
-    if let Some(card) = lock(&app).card.card().cloned() {
-        hold_card_keys(&app, &card);
-    }
-    pill::set_takes_keys(true);
-    on_panel(&app, |panel| panel.make_key_window());
+    let form = {
+        let shared = lock(&app);
+        let card = shared.card.card().cloned();
+        // Only with the form on screen now: the update may not have shown.
+        let on = pill::focus_after(shared.view.as_ref(), card.as_ref());
+        if on {
+            pill::set_takes_keys(true);
+        }
+        card.filter(|_| on)
+    };
+    let Some(card) = form else {
+        return;
+    };
+    hold_card_keys(&app, &card);
+    on_panel(&app, |panel| {
+        if pill::may_take_keys() {
+            panel.make_key_window();
+        }
+    });
 }
 
-/// Leaves the Edit form: the pill gives focus back, and the card holds its keys again.
+/// Leaves the Edit form: the card shows again (a view change, so the pill gives focus back),
+/// and holds its keys again.
 fn end_edit(app: &AppHandle, view: pill::CommandView) {
-    pill::set_takes_keys(false);
-    on_panel(app, |panel| panel.resign_key_window());
     let card = pill::Card::Command(view);
     show_card(app, card.clone(), true);
     hold_card_keys(app, &card);
@@ -1701,10 +1714,7 @@ fn end_edit(app: &AppHandle, view: pill::CommandView) {
 pub fn card_draft_edit_cancel(app: AppHandle, serial: u64) {
     let view = match lock(&app).card.card() {
         Some(pill::Card::Command(view)) if view.serial == serial => view.clone(),
-        _ => {
-            pill::set_takes_keys(false);
-            return;
-        }
+        _ => return,
     };
     let mut view = view;
     pill::draft_edit_cancel(&mut view);
@@ -1837,9 +1847,6 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
-        // A draft's Edit form goes with its card: the pill never takes focus again until
-        // another form opens.
-        pill::set_takes_keys(false);
         (shared.card.clear(), dropped, sheet_ended)
     };
     if sheet_ended {
@@ -1882,6 +1889,10 @@ pub(crate) fn sheet_showing() -> bool {
 /// Returns whether the quick sheet ended: it was on the panel and another view (or nothing)
 /// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
 fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
+    // Security review of PR 470: every view change ends any draft Edit form's focus; only
+    // `card_draft_edit` turns it on again, once its form is on screen. `sync_panel`, which
+    // follows every view change, then hands key status back.
+    pill::view_changed();
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
     SHEET_SHOWING.store(
         crate::sheet_panel::closes(view.as_ref().map(|v| v.kind)),
@@ -1921,6 +1932,11 @@ impl pill::PanelOps for PillPanel<'_> {
 /// running in either order ends the same way.
 fn sync_panel(app: &AppHandle) {
     on_panel(app, |panel| {
+        // Key without leave (an Edit form gone): ordered out, which hands key status back to
+        // the app in front, then ordered in again below when something shows.
+        if pill::gives_back_keys(panel.as_panel().isKeyWindow(), pill::may_take_keys()) {
+            panel.hide();
+        }
         let showing = PANEL_SHOWING.load(Ordering::SeqCst);
         let native = crate::native_bubble::mac::active();
         pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
