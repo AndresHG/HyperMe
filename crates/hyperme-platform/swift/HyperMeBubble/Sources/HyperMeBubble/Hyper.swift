@@ -35,16 +35,17 @@ private enum Pose {
 @MainActor
 final class HyperLayer: CALayer {
     private(set) var mode = HyperMode.still
-    let pose = CALayer()
-    let ground = CAGradientLayer()
-    let trails = CALayer()
-    let hands = CALayer()
-    let body = CAGradientLayer()
-    let gloss = CAGradientLayer()
-    let face = CALayer()
-    let eyes = CALayer()
-    let dotGroup = CALayer()
-    let waves = CALayer()
+    // Lazy, so the copies Core Animation makes with `init(layer:)` build no parts of their own.
+    private(set) lazy var pose = CALayer()
+    private(set) lazy var ground = CAGradientLayer()
+    private(set) lazy var trails = CALayer()
+    private(set) lazy var hands = CALayer()
+    private(set) lazy var body = CAGradientLayer()
+    private(set) lazy var gloss = CAGradientLayer()
+    private(set) lazy var face = CALayer()
+    private(set) lazy var eyes = CALayer()
+    private(set) lazy var dotGroup = CALayer()
+    private(set) lazy var waves = CALayer()
     private(set) var waveLayers: [CAShapeLayer] = []
     private var trailLayers: [CALayer] = []
     private var handLayers: [CALayer] = []
@@ -61,6 +62,13 @@ final class HyperLayer: CALayer {
         sublayerTransform = CATransform3DMakeScale(size / 120, size / 120, 1)
         build()
         place(lie: false)
+        setContentsScale(NSScreen.main?.backingScaleFactor ?? 2)
+    }
+
+    /// Every part drawn at the screen's scale; the bubble's view calls this again when the
+    /// backing scale changes (a move to another screen).
+    func setContentsScale(_ scale: CGFloat) {
+        allSublayers().forEach { $0.contentsScale = scale }
     }
 
     override init(layer: Any) { super.init(layer: layer) }
@@ -71,7 +79,6 @@ final class HyperLayer: CALayer {
     // MARK: Parts
 
     private func build() {
-        contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         pose.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         addSublayer(pose)
 
@@ -374,11 +381,44 @@ final class HyperLayer: CALayer {
     }
 }
 
+/// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
+/// records. Pure, so its transitions are tested on their own (review of PR 429). Each call returns
+/// the mode to switch to, or nil when nothing changes.
+struct HyperActivity: Equatable, Sendable {
+    private(set) var base = HyperMode.still
+    private(set) var dictating = false
+
+    var shown: HyperMode { dictating ? .listening : base }
+
+    /// A dictation's activity from Rust. Listening enters once (Recording, then Locked); working
+    /// or idle returns to the base, and changes nothing if no dictation was listening.
+    mutating func activity(_ activity: BubbleActivity) -> HyperMode? {
+        switch activity {
+        case .listening:
+            guard !dictating else { return nil }
+            dictating = true
+            return .listening
+        case .idle, .working:
+            guard dictating else { return nil }
+            dictating = false
+            return base
+        }
+    }
+
+    /// A new waiting mode. Mid-dictation it is kept for later and nothing changes now.
+    mutating func wait(_ mode: HyperMode) -> HyperMode? {
+        base = mode
+        return dictating ? nil : mode
+    }
+}
+
+#if HYPER_SPIKE
 /// The panel's side: the 60 pt cell, or Hyper's 120 pt during the spike.
 let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
 
-/// The spike's timeline (developer use, `HYPERME_HYPER_SPIKE=<log file>`). Each phase's start
-/// goes to the log as "<phase> <seconds since boot>".
+/// The spike's timeline (developer use, only in a gate391 build, switched on at run time by
+/// `HYPERME_HYPER_SPIKE=<log file>`). Each phase's start goes to the log as "<phase> <seconds
+/// since boot>"; an existing log is appended to, never truncated.
 ///
 /// - Default plan: from the bubble's creation, 90 s each of today's placeholder, Hyper still,
 ///   Hyper alive and Hyper listening with a level 30 times a second (`scripts/hyper-spike.sh`).
@@ -386,12 +426,11 @@ let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
 ///   from the start, still until 160 s (the hotkey taps run in the first minute), alive until
 ///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
 ///
-/// In both, the dictation's activity from Rust wins over the phase: listening shows Hyper's
-/// pill, and the time of its first committed frame goes to `HYPERME_PERF_LOG` as
+/// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`): listening
+/// shows Hyper's pill, and the time of its first committed frame goes to `HYPERME_PERF_LOG` as
 /// "hyper listening", on the clock of `perf_marks.rs`; idle or working returns to the phase.
 @MainActor
 final class HyperSpike {
-    static let phaseSeconds = 90.0
     nonisolated static var logPath: String? {
         ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE"].flatMap { $0.isEmpty ? nil : $0 }
     }
@@ -403,18 +442,23 @@ final class HyperSpike {
     private let hyper = HyperLayer(size: 120)
     private let log: FileHandle?
     private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
-    /// The phase's mode, which the dictation's activity returns to.
-    private var base = HyperMode.still
-    private var dictating = false
-    /// Keeps App Nap from deferring the phase timers: in the first run the "still" phase started
-    /// 70 s late (3 December 2026), so its window measured the placeholder instead.
-    private let activityToken = ProcessInfo.processInfo.beginActivity(
-        options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
+    private var modes = HyperActivity()
+    /// The phase plays a made-up voice level while listening.
+    private var fakeLevel = false
+    /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
+    /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
+    /// the Mac from sleeping when idle.
+    private var activityToken: NSObjectProtocol?
 
     init(host: NSView, log path: String) {
         self.host = host
-        FileManager.default.createFile(atPath: path, contents: nil)
+        if !FileManager.default.fileExists(atPath: path) {
+            FileManager.default.createFile(atPath: path, contents: nil)
+        }
         log = FileHandle(forWritingAtPath: path)
+        log?.seekToEndOfFile()
+        activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         host.layer?.addSublayer(hyper)
         let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
@@ -430,40 +474,53 @@ final class HyperSpike {
             ]
             mark("dot")
         }
-        for step in plan {
+        for (index, step) in plan.enumerated() {
+            let last = index == plan.count - 1
             DispatchQueue.main.asyncAfter(deadline: .now() + step.at) { [weak self] in
-                MainActor.assumeIsolated { self?.enter(step.name, step.mode, fakeLevel: step.fakeLevel) }
+                MainActor.assumeIsolated {
+                    self?.enter(step.name, step.mode, fakeLevel: step.fakeLevel)
+                    if last { self?.endActivity() }
+                }
             }
         }
     }
 
+    private func endActivity() {
+        if let token = activityToken { ProcessInfo.processInfo.endActivity(token) }
+        activityToken = nil
+    }
+
     private func enter(_ name: String, _ mode: HyperMode?, fakeLevel: Bool) {
         hideDot()
+        let wasHidden = hyper.isHidden
         hyper.isHidden = false
-        if let mode { base = mode }
-        if !dictating {
-            hyper.setMode(base, animated: true)
-            if fakeLevel { hyper.startFakeLevel() }
+        self.fakeLevel = fakeLevel
+        let next = mode.flatMap { modes.wait($0) }
+        if let next {
+            show(next)
+        } else if wasHidden {
+            // Shown for the first time mid-dictation: it shows what the dictation is doing.
+            hyper.setMode(modes.shown, animated: false)
         }
         mark(name)
     }
 
     func activity(_ activity: BubbleActivity) {
-        guard !hyper.isHidden else { return }
-        switch activity {
-        case .listening:
-            guard !dictating else { return }
-            dictating = true
-            hyper.setMode(.listening)
+        // Followed even while Hyper is hidden, so it never shows the wrong thing when it appears.
+        guard let next = modes.activity(activity), !hyper.isHidden else { return }
+        show(next)
+        if next == .listening {
             hyper.setLevel(0.5)
             // The frame is handed to the render server here.
             CATransaction.flush()
             perfMark("hyper listening")
-        case .idle, .working:
-            guard dictating else { return }
-            dictating = false
-            hyper.setMode(base)
         }
+    }
+
+    /// Shows a mode; a waiting mode that is the listening phase plays the made-up voice again.
+    private func show(_ mode: HyperMode) {
+        hyper.setMode(mode, animated: true)
+        if mode == .listening, !modes.dictating, fakeLevel { hyper.startFakeLevel() }
     }
 
     func hovered() { hyper.wave() }
@@ -484,3 +541,7 @@ final class HyperSpike {
         try? file.close()
     }
 }
+#else
+/// The panel's side: the bubble's 60 pt cell.
+let panelSide: CGFloat = cell
+#endif

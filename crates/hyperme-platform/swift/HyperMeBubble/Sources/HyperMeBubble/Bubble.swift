@@ -42,6 +42,11 @@ public enum BubbleCommand: Equatable, Sendable {
     case ring(on: Bool, breathe: Bool)
     case sheetOpen(Bool)
     case activity(BubbleActivity)
+
+    var isActivity: Bool {
+        if case .activity = self { return true }
+        return false
+    }
 }
 
 /// What the bubble shows: each command changes its own field and nothing else (AC-20).
@@ -90,8 +95,10 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
-    /// The Hyper spike's driver, only with `HYPERME_HYPER_SPIKE` (developer use).
+    #if HYPER_SPIKE
+    /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
+    #endif
 
     public init(emit: @escaping (BubbleEvent) -> Void) {
         self.emit = emit
@@ -119,7 +126,9 @@ public final class BubbleController {
         panel.contentView = view
         view.controller = self
         view.draw(state)
+        #if HYPER_SPIKE
         if let log = HyperSpike.logPath { spike = HyperSpike(host: view, log: log) }
+        #endif
         screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil,
             queue: .main
@@ -131,7 +140,9 @@ public final class BubbleController {
     // MARK: Commands
 
     public func apply(_ command: BubbleCommand) {
-        if dragging {
+        // The activity only recolours the bubble, so it is shown at once, even mid-drag: the
+        // bubble never looks idle while a dictation records (review of PR 429).
+        if dragging, !command.isActivity {
             pending.append(command)
             return
         }
@@ -156,7 +167,9 @@ public final class BubbleController {
             state.sheetOpen = open
         case .activity(let activity):
             state.activity = activity
+            #if HYPER_SPIKE
             spike?.activity(activity)
+            #endif
         }
         view.draw(state)
     }
@@ -176,7 +189,9 @@ public final class BubbleController {
     // MARK: Pointer (screen points)
 
     func pointerEntered() {
+        #if HYPER_SPIKE
         spike?.hovered()
+        #endif
         emit(BubbleEvent(kind: .entered))
     }
     func pointerLeft() { emit(BubbleEvent(kind: .left)) }
@@ -283,18 +298,32 @@ final class BubbleView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// The placeholder: a dot filling the cell, its ring as a border, dimmed while the sheet is open, violet
-    /// while listening or working. Changes are never animated, so nothing moves at rest (R-46).
+    /// while listening and a paler violet while working, so the two never look alike (R-51; its
+    /// slow breath while working comes with the states slice). Changes are never animated, so
+    /// nothing moves at rest (R-46).
     func draw(_ state: DrawnState) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        dot.backgroundColor =
-            state.activity == .idle
-            ? NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
-            : NSColor(srgbRed: 0.49, green: 0.36, blue: 1, alpha: 1).cgColor
+        dot.backgroundColor = Self.fill(state.activity)
         dot.borderColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
         dot.borderWidth = state.ringOn ? 3 : 0
         dot.opacity = state.sheetOpen ? 0.6 : 1
         CATransaction.commit()
+    }
+
+    static func fill(_ activity: BubbleActivity) -> CGColor {
+        switch activity {
+        case .idle: NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
+        case .listening: NSColor(srgbRed: 0.49, green: 0.36, blue: 1, alpha: 1).cgColor
+        case .working: NSColor(srgbRed: 0.71, green: 0.64, blue: 1, alpha: 1).cgColor
+        }
+    }
+
+    /// Every layer redrawn at the new scale when the bubble moves to a screen with another one.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? 2
+        allLayers().forEach { $0.contentsScale = scale }
     }
 
     func allLayers() -> [CALayer] {

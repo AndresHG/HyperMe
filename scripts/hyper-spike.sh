@@ -10,7 +10,7 @@
 #     number is an upper bound that moves with whatever else is happening).
 # The owner's installed HyperMe keeps running. The copy is stopped by its own pid.
 #
-#   CARGO_INCREMENTAL=0 cargo build --release -p hyperme-app --features custom-protocol
+#   CARGO_INCREMENTAL=0 cargo build --release -p hyperme-app --features custom-protocol,gate391
 #   scripts/hyper-spike.sh [--out FILE] [path/to/hyperme]
 #
 # Local only, never in CI. It sets `[preview] v0_2 = true` in the test copies' config
@@ -25,7 +25,10 @@ while [ $# -gt 0 ]; do
     *) app="$1"; shift ;;
   esac
 done
-[ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol." >&2; exit 1; }
+[ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol,gate391." >&2; exit 1; }
+# The spike is compiled only into gate391 builds; a release build would show the plain dot.
+nm "$app" 2>/dev/null | grep -q HyperSpike ||
+  { echo "$app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $config." >&2; exit 1; }
 

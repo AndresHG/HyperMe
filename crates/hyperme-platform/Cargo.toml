@@ -7,6 +7,12 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+# Spec 391: builds the Hyper spike (`HyperSpike` in the Swift package, switched on at run time by
+# HYPERME_HYPER_SPIKE) into the native bubble. Only for the gate's measuring builds, through the
+# app's gate391; release builds have none of it.
+gate391 = []
+
 [dependencies]
 hyperme-core.workspace = true
 cpal.workspace = true

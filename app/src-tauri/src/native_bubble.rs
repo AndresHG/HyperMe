@@ -23,6 +23,34 @@ pub fn activity_for(status: &Status) -> Option<Activity> {
     }
 }
 
+/// The bubble's activity across one run of the status loop (review of PR 429): it follows each
+/// status as `activity_for` says, and when the loop ends (the engine's task is gone) a bubble
+/// left listening or working goes back to idle, so it never looks busy when nothing records.
+#[derive(Debug, Default)]
+pub struct ActivityFollower {
+    last: Option<Activity>,
+}
+
+impl ActivityFollower {
+    /// The activity to send for this status, if it changes anything.
+    pub fn status(&mut self, status: &Status) -> Option<Activity> {
+        let next = activity_for(status)?;
+        (self.last != Some(next)).then(|| {
+            self.last = Some(next);
+            next
+        })
+    }
+
+    /// The activity to send once the loop has ended: idle, unless the bubble already is.
+    pub fn ended(&mut self) -> Option<Activity> {
+        let busy = matches!(self.last, Some(Activity::Listening | Activity::Working));
+        busy.then(|| {
+            self.last = Some(Activity::Idle);
+            Activity::Idle
+        })
+    }
+}
+
 /// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
 /// off it is never created and the pill's page draws the 0.1 bead.
 pub fn wanted(mac: bool, preview: bool) -> bool {
@@ -343,6 +371,35 @@ mod tests {
         assert_eq!(activity_for(&Status::Idle), Some(Activity::Idle));
         assert_eq!(activity_for(&Status::Cancelled), None);
         assert_eq!(activity_for(&Status::StillWorking), None);
+    }
+
+    /// Review of PR 429: a cancelled dictation ends idle, Recording then Locked enters listening
+    /// once, and a loop that ends mid-dictation leaves the bubble idle, not listening.
+    #[test]
+    fn the_bubble_ends_idle_after_any_dictation() {
+        use hyperme_core::dictation::Status;
+        let mut follow = ActivityFollower::default();
+        let sent: Vec<_> = [
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cancelled,
+            Status::Idle,
+        ]
+        .iter()
+        .filter_map(|s| follow.status(s))
+        .collect();
+        assert_eq!(
+            sent,
+            [Activity::Listening, Activity::Working, Activity::Idle]
+        );
+        assert_eq!(follow.ended(), None);
+
+        let mut follow = ActivityFollower::default();
+        assert_eq!(follow.status(&Status::Recording), Some(Activity::Listening));
+        assert_eq!(follow.ended(), Some(Activity::Idle));
+        assert_eq!(follow.ended(), None);
+        assert_eq!(ActivityFollower::default().ended(), None);
     }
 
     /// A fake bubble that records every command.

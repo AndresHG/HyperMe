@@ -98,4 +98,55 @@ final class HyperTests: XCTestCase {
         hyper.wave()
         XCTAssertEqual(animations(hyper), [])
     }
+
+    /// Review of PR 429: a dictation's activity against the waiting mode, as the spike follows it.
+    func testListeningThenWorkingOrIdleReturnsToTheBase() {
+        for end in [BubbleActivity.working, .idle] {
+            var modes = HyperActivity()
+            XCTAssertEqual(modes.wait(.alive), .alive)
+            XCTAssertEqual(modes.activity(.listening), .listening)
+            XCTAssertEqual(modes.activity(end), .alive)
+            XCTAssertEqual(modes.activity(.idle), nil, "idle after working changes nothing")
+        }
+    }
+
+    /// Recording then Locked (hands-free) enters listening once.
+    func testRecordingThenLockedEntersOnce() {
+        var modes = HyperActivity()
+        XCTAssertEqual(modes.activity(.listening), .listening)
+        XCTAssertEqual(modes.activity(.listening), nil)
+        XCTAssertEqual(modes.shown, .listening)
+    }
+
+    /// Working or idle with no dictation listening changes nothing.
+    func testWorkingOrIdleWithoutListeningChangesNothing() {
+        var modes = HyperActivity()
+        XCTAssertEqual(modes.activity(.working), nil)
+        XCTAssertEqual(modes.activity(.idle), nil)
+        XCTAssertEqual(modes.shown, .still)
+    }
+
+    /// A phase that starts mid-dictation is kept, and shown when the dictation ends.
+    func testAPhaseMidDictationWaitsForItsEnd() {
+        var modes = HyperActivity()
+        _ = modes.activity(.listening)
+        XCTAssertEqual(modes.wait(.alive), nil)
+        XCTAssertEqual(modes.shown, .listening)
+        XCTAssertEqual(modes.activity(.working), .alive)
+        XCTAssertEqual(modes.shown, .alive)
+    }
+
+    /// Every part is drawn at the screen's scale, and follows a change of scale.
+    func testEveryPartFollowsTheScale() {
+        let hyper = makeHyper()
+        hyper.setContentsScale(3)
+        XCTAssertTrue(hyper.allSublayers().allSatisfy { $0.contentsScale == 3 })
+    }
+
+    /// The copies Core Animation makes for drawing carry no parts of their own.
+    func testACopyBuildsNoParts() {
+        let hyper = makeHyper()
+        let copy = HyperLayer(layer: hyper)
+        XCTAssertNil(copy.sublayers)
+    }
 }

@@ -161,6 +161,8 @@ live_count() {
 
 # Hyper in the native bubble: measured modes, then the owner's gestures (see the header).
 hyper() {
+  nm "$app" 2>/dev/null | grep -q HyperSpike ||
+    { echo "hyper: $app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
   sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
   webkit > "$work/before"
   env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/native.marks" HYPERME_PERF_TAPS=20 \

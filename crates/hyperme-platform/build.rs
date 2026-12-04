@@ -48,6 +48,9 @@ mod mac {
                  or the Command Line Tools (`xcode-select --install`)."
             );
         }
+        // The Hyper spike is compiled only for the gate's builds: `swift build` inherits Cargo's
+        // CARGO_FEATURE_GATE391, and Package.swift defines HYPER_SPIKE from it. Each feature set
+        // has its own OUT_DIR, so its own Swift build.
         swift_rs::SwiftLinker::new(MACOS_MIN)
             .with_package(PACKAGE, PATH)
             .link();
