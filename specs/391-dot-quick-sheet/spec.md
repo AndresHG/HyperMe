@@ -167,7 +167,8 @@ question (2 December 2026).
   and left; bottom left → up and right; top right → down and left; top left → down and right; at
   the middle of an edge it goes up (or down), leaning to the side with more room; always fully on
   screen, never over Hyper. (His reason: Hyper usually sits at the bottom right, so a panel up and
-  to the left does not block his view.) In geometry: on the bottom or top edge the outer thirds
+  to the left does not block his view.) *The coordinator's reading, not the owner's words, for him
+  to change after trying it on the install:* on the bottom or top edge the outer thirds
   are the corners, where the sheet sits beside the bubble toward the middle with their bottoms (or
   tops) level; in the middle third it goes straight up (or down), lined up with the bubble's side
   on the side with less room (the left on a tie) and sliding along the edge only once that side
