@@ -930,54 +930,60 @@ private final class WeakHyperTarget: NSObject {
     @objc func fire() { hyper?.gestureDue() }
 }
 
-/// Which mode Hyper shows: the waiting mode it was given (`base`), or listening while a dictation
-/// records. Pure, so its transitions are tested on their own (review of PR 429). Each call returns
-/// the mode to switch to, or nil when nothing changes.
+/// Which mode Hyper shows for the bubble's activity from Rust (spec 391, R-46, R-51, AC-22): the
+/// waiting mode while idle (alive in the bubble; a spike phase may set another), listening while a
+/// dictation records (Recording, then Locked), and working, done and error as drawn. Pure, so its
+/// transitions are tested on their own (review of PR 429). Each call returns the mode to switch
+/// to, or nil when nothing changes.
 struct HyperActivity: Equatable, Sendable {
-    private(set) var base = HyperMode.still
-    private(set) var dictating = false
+    private(set) var base = HyperMode.alive
+    private(set) var current = BubbleActivity.idle
 
-    var shown: HyperMode { dictating ? .listening : base }
-
-    /// A dictation's activity from Rust. Listening enters once (Recording, then Locked); working
-    /// or idle returns to the base, and changes nothing if no dictation was listening.
-    mutating func activity(_ activity: BubbleActivity) -> HyperMode? {
-        switch activity {
-        case .listening:
-            guard !dictating else { return nil }
-            dictating = true
-            return .listening
-        case .idle, .working, .done, .error:
-            guard dictating else { return nil }
-            dictating = false
-            return base
+    var shown: HyperMode {
+        switch current {
+        case .idle: base
+        case .listening: .listening
+        case .working: .working
+        case .done: .done
+        case .error: .error
         }
     }
 
-    /// A new waiting mode. Mid-dictation it is kept for later and nothing changes now.
+    /// The activity Rust sent. The same one again (Locked after Recording) changes nothing.
+    mutating func activity(_ next: BubbleActivity) -> HyperMode? {
+        guard next != current else { return nil }
+        current = next
+        return shown
+    }
+
+    /// A new waiting mode. During a dictation it is kept for the next idle and nothing changes now.
     mutating func wait(_ mode: HyperMode) -> HyperMode? {
         base = mode
-        return dictating ? nil : mode
+        return current == .idle ? mode : nil
     }
 }
 
 #if HYPER_SPIKE
-/// The panel's side: the 60 pt cell, or Hyper's 120 pt during the spike.
-let panelSide: CGFloat = HyperSpike.logPath == nil ? cell : 120
+/// The panel's and Hyper's side in a measuring build (`HyperSpike.side`).
+let panelSide: CGFloat = HyperSpike.side(environment: ProcessInfo.processInfo.environment)
 
 /// The spike's timeline (developer use, only in a gate391 build, switched on at run time by
-/// `HYPERME_HYPER_SPIKE=<log file>`). Each phase's start goes to the log as "<phase> <seconds
+/// `HYPERME_HYPER_SPIKE=<log file>`). It drives the Hyper the bubble owns (`BubbleView.hyper`) by
+/// setting the bubble's waiting mode. Each phase's start goes to the log as "<phase> <seconds
 /// since boot>"; an existing log is appended to, never truncated.
 ///
-/// - Default plan: from the bubble's creation, 90 s each of today's placeholder, Hyper still,
-///   Hyper alive and Hyper listening with a level 30 times a second (`scripts/hyper-spike.sh`).
+/// - Default plan: from the bubble's creation, 90 s each of the bubble with Hyper hidden ("dot":
+///   the placeholder dot is gone, so this is the empty bubble), Hyper still, Hyper alive and Hyper
+///   listening with a level 30 times a second (`scripts/hyper-spike.sh`).
 /// - `HYPERME_HYPER_SPIKE_PLAN=gate`, the owner's gate (`scripts/gate-391.sh --hyper`): Hyper
 ///   from the start, still until 160 s (the hotkey taps run in the first minute), alive until
 ///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
 ///
-/// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`): listening
-/// shows Hyper's pill, and the time of its first committed frame goes to `HYPERME_PERF_LOG` as
-/// "hyper listening", on the clock of `perf_marks.rs`; idle or working returns to the phase.
+/// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`), as in a
+/// normal build: listening shows Hyper's pill, and the time of its first committed frame goes to
+/// `HYPERME_PERF_LOG` as "hyper listening", on the clock of `perf_marks.rs`; idle returns to the
+/// phase. The small movements while waiting are on, as in a normal build, so the gate measures
+/// them; each one is logged as "gesture-<kind>".
 @MainActor
 final class HyperSpike {
     nonisolated static var logPath: String? {
@@ -987,20 +993,29 @@ final class HyperSpike {
         ProcessInfo.processInfo.environment["HYPERME_HYPER_SPIKE_PLAN"] == "gate"
     }
 
-    private let host: NSView
-    private let hyper = HyperLayer(size: 120)
+    /// The side of the panel and of Hyper, read once at start-up: `HYPERME_HYPER_SIZE` in points
+    /// (40 to 240) for the owner's size test (72 or 96, one test copy each); otherwise 120 pt in a
+    /// spike run, as the gate has measured, and the 60 pt cell in any other run. Rust's geometry
+    /// (`hyperme_core::geometry::CELL`) still assumes 60 pt, so at another side the snapping
+    /// margins and the label's place are slightly off.
+    nonisolated static func side(environment: [String: String]) -> CGFloat {
+        if let text = environment["HYPERME_HYPER_SIZE"], let points = Double(text), (40...240).contains(points) {
+            return CGFloat(points)
+        }
+        let spike = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false
+        return spike ? 120 : cell
+    }
+
+    private let view: BubbleView
     private let log: FileHandle?
     private let perfLog = ProcessInfo.processInfo.environment["HYPERME_PERF_LOG"]
-    private var modes = HyperActivity()
-    /// The phase plays a made-up voice level while listening.
-    private var fakeLevel = false
     /// Keeps App Nap from deferring the phase timers (in the first run the "still" phase started
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
     private var activityToken: NSObjectProtocol?
 
-    init(host: NSView, log path: String) {
-        self.host = host
+    init(view: BubbleView, log path: String) {
+        self.view = view
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: nil)
         }
@@ -1008,18 +1023,19 @@ final class HyperSpike {
         log?.seekToEndOfFile()
         activityToken = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
-        hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
-        host.layer?.addSublayer(hyper)
-        // The small movements while waiting are on, so the gate measures them (still and alive).
-        hyper.idleGestures = true
-        hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
-        let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
+        view.hyper.onGesture = { [weak self] kind in self?.mark("gesture-\(kind)") }
+        // The listening frame is handed to the render server here.
+        view.onListening = { [weak self] in
+            CATransaction.flush()
+            self?.perfMark("hyper listening")
+        }
+        let plan: [(at: Double, name: String, mode: HyperMode, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]
-            hideDot()
+            view.setWaiting(.still)
             mark("still")
         } else {
-            hyper.isHidden = true
+            view.blank = true
             plan = [
                 (90, "still", .still, false), (180, "alive", .alive, false),
                 (270, "listening", .listening, true), (360, "end", .still, false),
@@ -1042,43 +1058,11 @@ final class HyperSpike {
         activityToken = nil
     }
 
-    private func enter(_ name: String, _ mode: HyperMode?, fakeLevel: Bool) {
-        hideDot()
-        let wasHidden = hyper.isHidden
-        hyper.isHidden = false
-        self.fakeLevel = fakeLevel
-        let next = mode.flatMap { modes.wait($0) }
-        if let next {
-            show(next)
-        } else if wasHidden {
-            // Shown for the first time mid-dictation: it shows what the dictation is doing.
-            hyper.setMode(modes.shown, animated: false)
-        }
+    private func enter(_ name: String, _ mode: HyperMode, fakeLevel: Bool) {
+        view.blank = false
+        view.fakeLevel = fakeLevel
+        view.setWaiting(mode)
         mark(name)
-    }
-
-    func activity(_ activity: BubbleActivity) {
-        // Followed even while Hyper is hidden, so it never shows the wrong thing when it appears.
-        guard let next = modes.activity(activity), !hyper.isHidden else { return }
-        show(next)
-        if next == .listening {
-            hyper.setLevel(0.5)
-            // The frame is handed to the render server here.
-            CATransaction.flush()
-            perfMark("hyper listening")
-        }
-    }
-
-    /// Shows a mode; a waiting mode that is the listening phase plays the made-up voice again.
-    private func show(_ mode: HyperMode) {
-        hyper.setMode(mode, animated: true)
-        if mode == .listening, !modes.dictating, fakeLevel { hyper.startFakeLevel() }
-    }
-
-    func hovered() { hyper.wave() }
-
-    private func hideDot() {
-        host.layer?.sublayers?.first { $0 !== hyper }?.isHidden = true
     }
 
     private func mark(_ phase: String) {

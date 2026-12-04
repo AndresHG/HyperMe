@@ -1,7 +1,7 @@
 // The native bubble (spec 391, D-8, R-45 to R-47): a non-activating panel, its layers, its drag,
 // and the events it reports. It decides nothing about what HyperMe does: Rust says what a click
-// means, where the bubble goes and what it shows. Slice 1 draws a plain placeholder that fills the
-// 60 pt cell; the look is slice 9.
+// means, where the bubble goes and what it shows. It draws Hyper (Hyper.swift) in the 60 pt cell,
+// following the drawn state; the ring and the sheet's direction are placeholders for now.
 import AppKit
 import QuartzCore
 
@@ -75,8 +75,6 @@ public struct DrawnState: Equatable, Sendable {
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
 let cell: CGFloat = 60
-/// The placeholder's diameter, 2 pt inside the cell.
-let dotSize: CGFloat = cell - 4
 /// A press that moves no more than this is a click (R-8, `geometry::CLICK_SLOP`).
 let clickSlop: CGFloat = 4
 
@@ -213,7 +211,7 @@ public final class BubbleController {
         view.controller = self
         view.draw(state)
         #if HYPER_SPIKE
-        if let log = HyperSpike.logPath { spike = HyperSpike(host: view, log: log) }
+        if let log = HyperSpike.logPath { spike = HyperSpike(view: view, log: log) }
         #endif
         screens = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil,
@@ -260,9 +258,6 @@ public final class BubbleController {
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
             state.activity = activity
-            #if HYPER_SPIKE
-            spike?.activity(activity)
-            #endif
         }
         view.draw(state)
         updateLabel()
@@ -322,9 +317,6 @@ public final class BubbleController {
     // MARK: Pointer (screen points)
 
     func pointerEntered() {
-        #if HYPER_SPIKE
-        spike?.hovered()
-        #endif
         emit(BubbleEvent(kind: .entered))
     }
     func pointerLeft() { emit(BubbleEvent(kind: .left)) }
@@ -415,18 +407,65 @@ public final class BubbleController {
     }
 }
 
-/// The bubble's view: the placeholder's layers, the tracking area and the press loop.
+/// PLACEHOLDER, to be replaced by the direction the behaviour side will send with the sheet-open
+/// command (spec 391: the panel opens diagonally towards the screen's middle). Until then the
+/// sheet opens above a bubble on the bottom edge, so Hyper turns straight up. Swift computes no
+/// edges or screen geometry: where the sheet is stays Rust's to say.
+func sheetDirection() -> HyperPanel { .above }
+
+/// The bubble's view: Hyper and the ring's placeholder, the tracking area and the press loop.
 final class BubbleView: NSView {
     weak var controller: BubbleController?
-    private let dot = CALayer()
+    /// Hyper, sized to the panel: the 60 pt cell (a measuring build may set another side).
+    let hyper = HyperLayer(size: panelSide)
+    /// PLACEHOLDER for the ring when something waits, whose look is not decided: a still violet
+    /// ring around the cell, behind Hyper, with three finite breaths when Rust asks for them.
+    let ring = CAShapeLayer()
+    /// The ring and Hyper, in one layer so a test can render the bubble's drawing on its own.
+    let drawing = CALayer()
+    static let ringBreathKey = "ringBreath"
+    /// What Hyper shows for the activity, and the waiting mode (alive).
+    private var modes = HyperActivity()
+    /// The state drawn last, nil before the first draw.
+    private var drawn: DrawnState?
+    /// Whether Hyper is on screen and following the state (the bubble shows).
+    private var live = false
+    /// How many level commands drew the bars (tests: once each, only while listening).
+    private(set) var levelsDrawn = 0
+    /// Told when a dictation's listening is shown (the measuring build marks its first frame).
+    var onListening: (() -> Void)?
+    /// Reduce motion, for Hyper and the ring alike (a closure so tests can pin it).
+    var reduceMotion: () -> Bool {
+        get { hyper.reduceMotion }
+        set { hyper.reduceMotion = newValue }
+    }
+    #if HYPER_SPIKE
+    /// Spike: the waiting listening phase plays a made-up voice.
+    var fakeLevel = false
+    /// Spike: the default plan's first phase shows the bubble without Hyper.
+    var blank = false {
+        didSet {
+            guard blank != oldValue, let drawn else { return }
+            draw(drawn)
+        }
+    }
+    #endif
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let inset = (cell - dotSize) / 2
-        dot.frame = NSRect(x: inset, y: inset, width: dotSize, height: dotSize)
-        dot.cornerRadius = dotSize / 2
-        layer?.addSublayer(dot)
+        drawing.frame = bounds
+        let width: CGFloat = 2
+        ring.frame = bounds
+        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: width / 2 + 0.5, dy: width / 2 + 0.5), transform: nil)
+        ring.fillColor = nil
+        ring.strokeColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
+        ring.lineWidth = width
+        ring.isHidden = true
+        hyper.frame = bounds
+        drawing.addSublayer(ring)
+        drawing.addSublayer(hyper)
+        layer?.addSublayer(drawing)
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero,
@@ -437,34 +476,106 @@ final class BubbleView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The placeholder: a dot filling the cell, its ring as a border, dimmed while the sheet is open, violet
-    /// while listening and a paler violet while working, so the two never look alike (R-51; its
-    /// slow breath while working comes with the states slice). Changes are never animated, so
-    /// nothing moves at rest (R-46).
+    /// Draws the state through Hyper (R-46, R-47, R-51). Swift only follows the commands, and
+    /// recording never waits on this (AC-22): each command changes what it names and nothing else.
+    /// While the bubble is hidden Hyper rests: no animation attached, no timer armed; shown again,
+    /// it shows what the state says, without replaying effects.
     func draw(_ state: DrawnState) {
+        let before = drawn
+        drawn = state
+        let next = modes.activity(state.activity)
+        let wasLive = live
+        live = state.shown
+        #if HYPER_SPIKE
+        live = live && !blank
+        #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        dot.backgroundColor = Self.fill(state.activity)
-        dot.borderColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
-        dot.borderWidth = state.ringOn ? 3 : 0
-        dot.opacity = state.sheetOpen ? 0.6 : 1
+        hyper.isHidden = !live
+        ring.isHidden = !state.ringOn
         CATransaction.commit()
-    }
-
-    static func fill(_ activity: BubbleActivity) -> CGColor {
-        switch activity {
-        // Done and error draw nothing new on the placeholder; Hyper draws them.
-        case .idle, .done, .error: NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
-        case .listening: NSColor(srgbRed: 0.49, green: 0.36, blue: 1, alpha: 1).cgColor
-        case .working: NSColor(srgbRed: 0.71, green: 0.64, blue: 1, alpha: 1).cgColor
+        let panel = state.sheetOpen ? sheetDirection() : nil
+        guard live else {
+            if wasLive || before == nil { rest() }
+            hyper.setPanel(panel, animated: false)
+            return
+        }
+        guard wasLive, let before else {
+            resume(state, panel: panel)
+            return
+        }
+        if let next { show(next, animated: true) }
+        if state.sheetOpen != before.sheetOpen { hyper.setPanel(panel) }
+        if state.activity == .listening, state.level != before.level { drawLevel(state.level) }
+        // Hover: Rust sent a label (R-47), not the pointer's entry.
+        if before.label == nil, state.label != nil { hyper.wave() }
+        let breathing = state.ringOn && state.breathe
+        if !breathing {
+            ring.removeAnimation(forKey: Self.ringBreathKey)
+        } else if !(before.ringOn && before.breathe) {
+            breathe()
         }
     }
 
-    /// Every layer redrawn at the new scale when the bubble moves to a screen with another one.
+    /// Hidden: nothing attached, nothing armed (R-46).
+    private func rest() {
+        hyper.idleGestures = false
+        hyper.setMode(.still, animated: false)
+        hyper.allSublayers().forEach { $0.removeAllAnimations() }
+        ring.removeAllAnimations()
+    }
+
+    /// Shown again (or for the first time): the state's mode and the sheet, at once.
+    private func resume(_ state: DrawnState, panel: HyperPanel?) {
+        hyper.setPanel(panel, animated: false)
+        show(modes.shown, animated: false)
+        if state.activity == .listening, state.level != 0 { drawLevel(state.level) }
+        hyper.idleGestures = true
+    }
+
+    private func show(_ mode: HyperMode, animated: Bool) {
+        hyper.setMode(mode, animated: animated)
+        if mode == .listening, modes.current == .listening, animated { onListening?() }
+        #if HYPER_SPIKE
+        if mode == .listening, modes.current == .idle, fakeLevel { hyper.startFakeLevel() }
+        #endif
+    }
+
+    private func drawLevel(_ level: Float) {
+        hyper.setLevel(CGFloat(level))
+        levelsDrawn += 1
+    }
+
+    /// The ring's placeholder breathes three times and stops; with Reduce motion it stays still.
+    private func breathe() {
+        guard !reduceMotion() else { return }
+        let breath = CABasicAnimation(keyPath: "opacity")
+        breath.fromValue = 1
+        breath.toValue = 0.35
+        breath.duration = 0.6
+        breath.autoreverses = true
+        breath.repeatCount = 3
+        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        ring.add(breath, forKey: Self.ringBreathKey)
+    }
+
+    #if HYPER_SPIKE
+    /// Spike: the waiting mode of a phase (still, alive, or listening with the made-up voice).
+    func setWaiting(_ mode: HyperMode) {
+        guard let next = modes.wait(mode), live else { return }
+        show(next, animated: true)
+    }
+    #endif
+
+    /// Every part redrawn at the new scale when the bubble moves to a screen with another one.
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        let scale = window?.backingScaleFactor ?? 2
-        allLayers().forEach { $0.contentsScale = scale }
+        applyBackingScale(window?.backingScaleFactor ?? 2)
+    }
+
+    func applyBackingScale(_ scale: CGFloat) {
+        [layer, drawing, ring].forEach { $0?.contentsScale = scale }
+        hyper.setContentsScale(scale)
     }
 
     func allLayers() -> [CALayer] {
