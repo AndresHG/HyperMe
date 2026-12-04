@@ -1,0 +1,113 @@
+// Hyper's effects as Core Animation animations (spec 391, R-46 and R-51), sampled from the curves of
+// the page the owner decided from (docs/ux/hyper-round-5.html, its `tick`). Every one is finite
+// and removed when it ends, except the dot circling the head while working, which repeats inside
+// Core Animation's render tree for as long as working lasts: nothing here runs per frame in
+// HyperMe's process.
+import QuartzCore
+
+enum HyperEffect {
+    // Keys under which HyperLayer attaches each effect.
+    static let orbitKey = "orbit"
+    static let hopKey = "hop"
+    static let sparkKey = "spark"
+    static let shakeKey = "shake"
+    static let flourishKey = "flourish"
+    static let fadeKey = "fade"
+
+    /// Where the dot rests over the head, and the ellipse it circles while working: 30 wide each
+    /// way and 9 up and down, centred 6 below the rest (the page's `orbit`).
+    static let orbitCentre = CGPoint(x: 60, y: 19)
+    static let orbitRadius = CGSize(width: 30, height: 9)
+    /// One turn: the page advances the angle 3.4 radians a second.
+    static let orbitPeriod = 2 * Double.pi / 3.4
+
+    /// Values of `f` at `count` evenly spaced moments from 0 to 1.
+    private static func samples(_ count: Int, _ f: (CGFloat) -> CGFloat) -> [CGFloat] {
+        (0...count).map { f(CGFloat($0) / CGFloat(count)) }
+    }
+
+    private static func keyframes(_ keyPath: String, _ duration: Double, additive: Bool = false, _ values: [CGFloat])
+        -> CAKeyframeAnimation
+    {
+        let a = CAKeyframeAnimation(keyPath: keyPath)
+        a.values = values
+        a.duration = duration
+        a.isAdditive = additive
+        return a
+    }
+
+    /// Working: the dot circles the head, clockwise from the top, a little fainter while it passes
+    /// behind (the top half of the ellipse). One group, repeated forever in the render tree.
+    static func orbit() -> CAAnimationGroup {
+        let steps = 48
+        let angles = (0...steps).map { -CGFloat.pi / 2 + 2 * .pi * CGFloat($0) / CGFloat(steps) }
+        let position = CAKeyframeAnimation(keyPath: "position")
+        position.values = angles.map {
+            NSValue(
+                point: CGPoint(
+                    x: orbitCentre.x + cos($0) * orbitRadius.width, y: orbitCentre.y + sin($0) * orbitRadius.height))
+        }
+        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+        opacity.values = angles.map { sin($0) < -0.2 ? 0.55 : 1 }
+        let group = CAAnimationGroup()
+        group.animations = [position, opacity]
+        group.duration = orbitPeriod
+        position.duration = orbitPeriod
+        opacity.duration = orbitPeriod
+        group.repeatCount = .infinity
+        // Kept while it lasts: Core Animation would otherwise drop it from a layer on no screen.
+        group.isRemovedOnCompletion = false
+        return group
+    }
+
+    /// Done: one hop of 7 up and down, about half a second, added to the body's pose.
+    static func hop() -> CAKeyframeAnimation {
+        keyframes("transform.translation.y", 1 / 1.9, additive: true, samples(16) { -sin($0 * .pi) * 7 })
+    }
+
+    /// The contact shadow under a hop: narrower and fainter while Hyper is in the air.
+    static func hopShadow() -> CAAnimationGroup {
+        let air = samples(16) { 1 - sin($0 * .pi) * 7 / 14 }
+        let group = CAAnimationGroup()
+        group.animations = [
+            keyframes("transform.scale.x", 1 / 1.9, air), keyframes("opacity", 1 / 1.9, air.map { $0 * $0 }),
+        ]
+        group.duration = 1 / 1.9
+        return group
+    }
+
+    /// Done: a yellow spark by the head that turns, grows and fades, about a second and a half.
+    static func spark() -> CAAnimationGroup {
+        let duration = 1 / 0.7
+        let group = CAAnimationGroup()
+        group.animations = [
+            keyframes("opacity", duration, samples(20) { sin((1 - $0) * .pi) }),
+            keyframes("transform.rotation.z", duration, samples(20) { $0 * 50 * .pi / 180 }),
+            keyframes("transform.scale", duration, samples(20) { 0.6 + $0 * 0.6 }),
+        ]
+        group.duration = duration
+        return group
+    }
+
+    /// Error: a quick shake from side to side that dies away, under half a second.
+    static func shake() -> CAKeyframeAnimation {
+        let duration = 1 / 2.2
+        return keyframes(
+            "transform.translation.x", duration, additive: true,
+            samples(28) { sin($0 * CGFloat(duration) * 40) * 2.2 * (1 - $0) })
+    }
+
+    /// The panel opening: the raised hand's one small flourish, about three quarters of a second.
+    static func flourish() -> CAKeyframeAnimation {
+        keyframes("transform.translation.y", 1 / 1.3, additive: true, samples(24) { sin((1 - $0) * .pi * 3) * 5 * (1 - $0) })
+    }
+
+    /// Reduce motion: a change of state fades in instead of moving.
+    static func fade() -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0.3
+        a.toValue = 1
+        a.duration = 0.3
+        return a
+    }
+}
