@@ -1236,10 +1236,14 @@ fn card_origin(app: &AppHandle, size: (f64, f64)) -> (f64, f64) {
 /// Screen height kept clear of a card: the dot and the gap under it, and a margin above.
 const CARD_SCREEN_MARGIN: f64 = 96.0;
 
-/// How tall a card from the dot may be, in points: the visible height of the main screen less
-/// the dot's room, so the morning card shows as many rows as fit (spec 381 R-7). `None` when no
-/// screen is known; the card then lists every row it may.
+/// How tall a card from the dot may be, in points, so the morning card shows as many rows as
+/// fit (spec 381 R-7): the room beside the bubble on its own screen, where [`card_origin`]
+/// places the card (review of PR 451); without the bubble, the main screen's visible height
+/// less the dot's room. `None` when no screen is known; the card then lists every row it may.
 pub fn card_room(app: &AppHandle) -> Option<f64> {
+    if let Some(spot) = crate::native_bubble::mac::spot() {
+        return Some(crate::native_bubble::card_room(spot));
+    }
     let monitor = app.primary_monitor().ok().flatten()?;
     let height = f64::from(monitor.work_area().size.height) / monitor.scale_factor();
     Some(height - CARD_SCREEN_MARGIN)
@@ -1265,9 +1269,9 @@ pub fn card_open_today(app: AppHandle) {
 /// The card goes back into the dot; nothing reaches a model and nothing is created.
 #[tauri::command]
 #[specta::specta]
-pub fn card_mail_reply(app: AppHandle, index: u32) -> Result<(), String> {
+pub fn card_mail_reply(app: AppHandle, thread: String) -> Result<(), String> {
     let card = lock(&app).card.card().cloned();
-    pill::open_mail_reply(card.as_ref(), index as usize, |link| {
+    pill::open_mail_reply(card.as_ref(), &thread, |link| {
         crate::tasks::tasks_open_meeting(link.to_owned())
     })?;
     settle(&app);

@@ -2567,10 +2567,10 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
 
 // Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
 // three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
-// subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's index
-// only; "n more" opens Today. Invented data.
+// subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread
+// id only (review of PR 451); "n more" opens Today. Invented data.
 test('pill-card-mail', async ({ page }) => {
-  const mail = (sender, subject, preview, time) => ({ sender, subject, preview, time, link: 'https://mail.google.com/mail/#all/x' });
+  const mail = (sender, subject, preview, time) => ({ thread: `t-${sender}`, sender, subject, preview, time, link: 'https://mail.google.com/mail/#all/x' });
   const card = {
     kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: null,
     meetings: '2 meetings · first: Design review, 10:00',
@@ -2612,7 +2612,7 @@ test('pill-card-mail', async ({ page }) => {
 
   await page.locator('#card .mail').nth(1).getByRole('button', { name: 'Reply' }).click();
   const invokes = await page.evaluate(() => window.__mockInvokes);
-  expect(invokes.filter((i) => i.cmd === 'card_mail_reply').map((i) => i.args.index)).toEqual([1]);
+  expect(invokes.filter((i) => i.cmd === 'card_mail_reply').map((i) => i.args.thread)).toEqual(['t-Marta Gil']);
   // Reply calls nothing else: no model and no connector tool from the page.
   expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
   await page.locator('#card .more-line').first().click();

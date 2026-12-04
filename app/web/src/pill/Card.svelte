@@ -105,13 +105,13 @@
     {#if card.todos_more}<button class="line more-line" onclick={() => commands.cardOpenToday()}>{card.todos_more}</button>{/if}
     {#if card.mail_part}
       <div class="line strong">{card.mail_part.title}</div>
-      {#each card.mail_part.rows as row, i (i)}
+      {#each card.mail_part.rows as row (row.thread)}
         <div class="mail">
           <div class="mail-text">
             <div class="mail-head"><span class="who">{row.sender}</span><span class="subject">{row.subject}</span><span class="at">{row.time}</span></div>
             <div class="preview">{row.preview}</div>
           </div>
-          <button class="reply" onclick={() => commands.cardMailReply(i)}>Reply</button>
+          <button class="reply" onclick={() => commands.cardMailReply(row.thread)}>Reply</button>
         </div>
       {/each}
       {#if card.mail_part.more}<button class="line more-line" onclick={() => commands.cardOpenToday()}>{card.mail_part.more}</button>{/if}

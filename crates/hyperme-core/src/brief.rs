@@ -238,13 +238,23 @@ pub fn today(snapshot: &[Task], now: &Now) -> TodayView {
 pub fn morning(snapshot: &[Task], now: &Now, sources: &Sources) -> MorningCard {
     let view = today(snapshot, now);
     let mut top = view.lines;
-    // Spec 381 R-7: with the mail part, Reply tasks show there only, and up to six to-dos.
+    // Spec 381 R-7: with the mail part, up to six to-dos, and a Reply task shows in the mail
+    // part instead when that part lists its thread (same account and id). One the part does not
+    // list (older than the week, or the pull still running) stays a to-do, so it shows
+    // somewhere (review of PR 451).
     let cap = match &sources.mail {
         Some(mail) => {
+            let listed: &[MailLine] = match &mail.waiting {
+                Part::Ready(lines) => lines,
+                Part::Pending => &[],
+            };
             top.retain(|l| {
-                !l.mirror
-                    .as_ref()
-                    .is_some_and(|m| mail.mirrors.contains(&m.name))
+                !l.mirror.as_ref().is_some_and(|m| {
+                    mail.mirrors.contains(&m.name)
+                        && listed.iter().any(|t| {
+                            t.thread == m.reference && Some(&t.account) == m.account.as_ref()
+                        })
+                })
             });
             MORNING_TODOS
         }

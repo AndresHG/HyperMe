@@ -223,7 +223,7 @@ export const commands = {
 	 *  Reply on a mail of the morning card (spec 381 R-5): that thread in Gmail in the browser.
 	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
 	 */
-	cardMailReply: (index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { index }, options),
+	cardMailReply: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { thread }, options),
 	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
@@ -1859,23 +1859,33 @@ export type MailRow = MailRow_Serialize | MailRow_Deserialize;
 
 /**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
 export type MailRow_Deserialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
 	sender: string,
 	subject: string,
 	preview: string,
 	/**  `09:12` today, `1 Dec` on an earlier day. */
 	time: string,
-	/**  What Reply opens: that thread in Gmail. The page sends back the row's index only. */
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
 	link?: string | null,
 };
 
 /**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
 export type MailRow_Serialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
 	sender: string,
 	subject: string,
 	preview: string,
 	/**  `09:12` today, `1 Dec` on an earlier day. */
 	time: string,
-	/**  What Reply opens: that thread in Gmail. The page sends back the row's index only. */
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
 	link: string | null,
 };
 

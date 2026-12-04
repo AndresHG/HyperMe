@@ -309,12 +309,15 @@ pub struct MailPartView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "MailRow")]
 pub struct MailRowView {
+    /// The thread's id: what Reply sends back, so a card shown again with other rows never
+    /// opens another thread (review of PR 451).
+    pub thread: String,
     pub sender: String,
     pub subject: String,
     pub preview: String,
     /// `09:12` today, `1 Dec` on an earlier day.
     pub time: String,
-    /// What Reply opens: that thread in Gmail. The page sends back the row's index only.
+    /// What Reply opens: that thread in Gmail. The page sends back the thread's id only.
     pub link: Option<String>,
 }
 
@@ -359,6 +362,7 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
         Part::Ready(list) => Some(format!("Mail waiting for you · {}", list.len())),
     };
     let row = |m: &hyperme_core::brief::MailLine| MailRowView {
+        thread: m.thread.clone(),
         sender: m.sender.clone(),
         subject: m.subject.clone(),
         preview: m.preview.clone(),
@@ -488,18 +492,19 @@ fn base_view(card: &MorningCard) -> CardView {
 /// Where Reply may go: Gmail's web app, nothing else (spec 381 R-5).
 pub const GMAIL_WEB: &str = "https://mail.google.com/";
 
-/// Reply on row `index` of the morning card's mail part (spec 381 R-5): hands that thread's
-/// Gmail link to `open` and does nothing else. No model, no MCP tool, nothing created.
+/// Reply on the morning card's row for `thread` (spec 381 R-5): hands that thread's Gmail link
+/// to `open` and does nothing else. No model, no MCP tool, nothing created. The row is found by
+/// its thread id among the rows on screen, never by position (review of PR 451).
 pub fn open_mail_reply(
     card: Option<&Card>,
-    index: usize,
+    thread: &str,
     open: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let link = match card {
         Some(Card::Morning(view)) => view
             .mail_part
             .as_ref()
-            .and_then(|p| p.rows.get(index))
+            .and_then(|p| p.rows.iter().find(|r| r.thread == thread))
             .and_then(|r| r.link.clone()),
         _ => None,
     }
@@ -2216,6 +2221,7 @@ mod mail_reply_tests {
             mail_part: Some(MailPartView {
                 title: "Mail waiting for you · 1".into(),
                 rows: vec![MailRowView {
+                    thread: "18c2f0".into(),
                     sender: "Sender".into(),
                     subject: "Invented".into(),
                     preview: "Invented preview".into(),
@@ -2231,22 +2237,25 @@ mod mail_reply_tests {
     fn reply_opens_the_rows_thread_and_only_that() {
         let link = "https://mail.google.com/mail/#all/18c2f0";
         let mut opened = Vec::new();
-        open_mail_reply(Some(&card(link)), 0, |l| {
+        open_mail_reply(Some(&card(link)), "18c2f0", |l| {
             opened.push(l.to_owned());
             Ok(())
         })
         .unwrap();
         assert_eq!(opened, vec![link.to_owned()]);
 
-        // A row that is not there, no card, or a link that is not Gmail's opens nothing.
+        // A thread not on the card (it was shown again with other rows), no card, or a link
+        // that is not Gmail's opens nothing.
         let mut opened = Vec::new();
         let mut open = |l: &str| {
             opened.push(l.to_owned());
             Ok(())
         };
-        assert!(open_mail_reply(Some(&card(link)), 1, &mut open).is_err());
-        assert!(open_mail_reply(None, 0, &mut open).is_err());
-        assert!(open_mail_reply(Some(&card("https://evil.example/x")), 0, &mut open).is_err());
+        assert!(open_mail_reply(Some(&card(link)), "other", &mut open).is_err());
+        assert!(open_mail_reply(None, "18c2f0", &mut open).is_err());
+        assert!(
+            open_mail_reply(Some(&card("https://evil.example/x")), "18c2f0", &mut open).is_err()
+        );
         assert!(opened.is_empty());
     }
 }

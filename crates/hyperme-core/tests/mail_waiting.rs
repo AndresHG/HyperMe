@@ -254,3 +254,45 @@ fn today_lines_carry_their_mirror() {
     );
     assert_eq!(view.lines.iter().find(|l| l.id == 1).unwrap().mirror, None);
 }
+
+/// Review of PR 451, R-7: a Reply task whose thread the mail part does not list (older than the
+/// week, or the pull still running) stays among the to-dos, so it shows somewhere; only those the
+/// mail part lists are taken out.
+#[test]
+fn only_reply_tasks_the_mail_part_lists_leave_the_to_dos() {
+    let mut snapshot: Vec<Task> = (1..=2).map(|i| planned(i, &format!("To-do {i}"))).collect();
+    snapshot.push(reply_task(20, "t1"));
+    snapshot.push(reply_task(22, "t-older"));
+    let mail = MailSource {
+        waiting: Part::Ready(eight_threads()),
+        mirrors: vec!["gmail".to_owned()],
+    };
+    let card = morning(&snapshot, &now(), &sources(Some(mail)));
+    let titles: Vec<&str> = card.top.iter().map(|l| l.title.as_str()).collect();
+    assert!(titles.contains(&"Reply: Subject t-older"), "{titles:?}");
+    assert!(!titles.contains(&"Reply: Subject t1"), "{titles:?}");
+
+    // The same thread id in another account is another thread.
+    let mut other = reply_task(23, "t3");
+    other.source = Source::Mirror {
+        name: "gmail".to_owned(),
+        account: Some("google:personal".to_owned()),
+        reference: "t3".to_owned(),
+        url: None,
+        untrusted: true,
+    };
+    let mail = MailSource {
+        waiting: Part::Ready(eight_threads()),
+        mirrors: vec!["gmail".to_owned()],
+    };
+    let card = morning(&[other], &now(), &sources(Some(mail)));
+    assert_eq!(card.top.len(), 1);
+
+    // While the pull runs the mail part lists nothing, so every Reply task stays a to-do.
+    let pending = MailSource {
+        waiting: Part::Pending,
+        mirrors: vec!["gmail".to_owned()],
+    };
+    let card = morning(&snapshot, &now(), &sources(Some(pending)));
+    assert_eq!(card.top.len(), 4);
+}
