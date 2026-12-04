@@ -272,6 +272,7 @@ fn linear_tickets_use_save_issue_only_through_the_plan() {
 /// R-9: an action's `needs` names one of the connector's switches as the setup sheet saves it
 /// (`server.feature`, such as `linear.write`), so a real account can have it on. Review of the
 /// slice 6 PR: `needs = "write"` matched no account, so Linear's close offer never showed.
+/// An implied feature counts: the sign-in saves it with its server (spec 232 R-32).
 #[test]
 fn every_needs_names_a_switch() {
     let registry = Registry::load(None, &[]).unwrap().with_v0_3(true);
@@ -280,6 +281,7 @@ fn every_needs_names_a_switch() {
             .into_iter()
             .map(|f| f.id)
             .collect();
+        let switches = hyperme_core::connector_setup::sign_in_features(connector, &switches);
         for action in &connector.actions {
             if let Some(needs) = &action.needs {
                 assert!(

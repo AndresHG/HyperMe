@@ -153,7 +153,9 @@
     <div>
       {#each privacy?.accounts ?? [] as a (a.title)}
         <div class="row" data-words="connected account {a.title}">
-          <div class="what">{a.title}<small>{a.reads.join(' · ')}</small><small>{a.approvals || ''}</small></div>
+          <div class="what">
+            {a.title}<small>{a.reads.join(' · ')}</small><small>{a.approvals || ''}</small>{#each a.notes as n (n)}<small>{n}</small>{/each}
+          </div>
         </div>
       {/each}
     </div>

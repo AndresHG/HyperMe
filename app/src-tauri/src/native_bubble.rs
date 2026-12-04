@@ -249,6 +249,12 @@ pub fn beside(spot: Spot, size: (f64, f64)) -> (f64, f64) {
     (frame.x.round(), frame.y.round())
 }
 
+/// How tall a card beside the bubble at `spot` may be, in points: the room there on the bubble's
+/// own screen, as [`beside`] places it (review of PR 451; spec 381 R-7).
+pub fn card_room(spot: Spot) -> f64 {
+    geometry::room(spot.place, spot.area, Growth::Beside).height
+}
+
 #[cfg(target_os = "macos")]
 pub mod mac {
     //! The native bubble in the running app: created in setup on the main thread, its events
@@ -651,6 +657,40 @@ mod tests {
         assert_eq!(follow.ended(), Some(Activity::Idle));
         assert_eq!(follow.ended(), None);
         assert_eq!(ActivityFollower::default().ended(), None);
+    }
+
+    /// Review of PR 451: the morning card's rows are fitted to the screen the bubble is on, the
+    /// way the card is placed beside it: on a short second screen, the room above the bubble
+    /// there (600 pt less the bubble's cell, the gap and both margins), not the main screen's.
+    #[test]
+    fn a_card_fits_the_room_beside_the_bubble_on_its_screen() {
+        let short = Rect {
+            x: 1512.0,
+            y: 200.0,
+            width: 1280.0,
+            height: 600.0,
+        };
+        let spot = Spot {
+            place: Place::bottom_centre(short),
+            area: short,
+        };
+        let room = card_room(spot);
+        assert_eq!(room, 600.0 - 12.0 - 60.0 - 8.0 - 12.0);
+        // A card that tall placed beside the bubble stays on that screen.
+        let (_, y) = beside(spot, (360.0, room));
+        assert!(y >= short.y + 12.0, "{y}");
+        // A bubble on the left edge has the screen's height less both margins.
+        let left = Spot {
+            place: Place {
+                edge: Edge::Left,
+                origin: hyperme_core::geometry::Point {
+                    x: short.x + 12.0,
+                    y: 400.0,
+                },
+            },
+            area: short,
+        };
+        assert_eq!(card_room(left), 600.0 - 24.0);
     }
 
     /// A fake bubble that records every command.

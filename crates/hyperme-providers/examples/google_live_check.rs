@@ -20,6 +20,10 @@
 //! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and removes its sign-in,
 //! reading no mail and no event (specs/381-mail-triage, slice 1).
 //!
+//! `VIEW_URL=1` (specs/381-mail-triage, slice 3) lists the mail pull once, reads its first thread
+//! with `get_thread`, and prints only the outline of each `viewUrl` (addresses and ids masked)
+//! and the names of any profile or send-as tools: nothing of the mail itself.
+//!
 //! Approvals (specs/166-gmail-approvals, slice 1, AC-15), with `KEEP=1` between runs:
 //!
 //! - `APPROVE=ask` runs the mail pull's list call on Gmail's `/mcp/v1` (or `URL=...`) and, when
@@ -363,6 +367,138 @@ async fn approvals(
 /// client, not one token, so with the owner's own client and account it would also sign out his
 /// installed HyperMe. By default only the local test entry (`google:livecheck`) is deleted;
 /// `REVOKE=1` revokes as well.
+/// A link with what could name a person or a mail masked: a value with `@` becomes `<address>`,
+/// `id` itself `<thread id>`, any other run of 12 or more letters and digits `<id>`. Host, path
+/// words, `/u/<n>/` and query names stay, which is what the check needs (spec 381 slice 3).
+fn link_outline(link: &str, id: &str) -> String {
+    let link = if id.is_empty() {
+        link.to_owned()
+    } else {
+        link.replace(id, "<thread id>")
+    };
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        let decoded = word.replace("%40", "@");
+        if decoded.contains('@') {
+            out.push_str("<address>");
+        } else if word.len() >= 12 && word.chars().all(|c| c.is_ascii_alphanumeric()) {
+            out.push_str("<id>");
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in link.chars() {
+        if "/?#&=".contains(c) {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// `VIEW_URL=1` (spec 381 slice 3): lists one thread id of the mail pull, reads that thread
+/// with `get_thread` and prints only the outline of its `viewUrl` ([`link_outline`]), and the
+/// names of the Gmail tools that may report the account's address. Nothing of the mail is
+/// printed: no subject, sender, body or address.
+async fn view_url(
+    google: &hyperme_core::registry::Connector,
+    auth: Arc<AccountAuth>,
+    log: Arc<MemoryRequestLog>,
+) {
+    let gmail = google.server("gmail").expect("gmail in the preset");
+    let hyperme_core::registry::Transport::Http(preset_url) = &gmail.transport else {
+        return;
+    };
+    let url = preset_url.trim_end_matches("self").to_owned();
+    let pull = google
+        .pulls
+        .iter()
+        .find(|p| p.server == "gmail")
+        .expect("mail pull");
+    let remote = RemoteServer::new(
+        "gmail",
+        &url,
+        auth,
+        log,
+        Arc::new(|| UtcDateTime::now().date()),
+    );
+    match remote.list_tools().await {
+        Ok(tools) => {
+            let names: Vec<String> = tools
+                .iter()
+                .map(|t| t.name.to_string())
+                .filter(|n| n.contains("profile") || n.contains("send_as") || n.contains("alias"))
+                .collect();
+            println!("profile or send-as tools: {names:?}");
+        }
+        Err(e) => println!("tools/list failed: {e}"),
+    }
+    let terminal = TerminalApprover::default();
+    let args = sync::expand_args(&pull.args, UtcDateTime::now(), &Local);
+    let listed = remote
+        .call_tool_with(
+            &pull.tool,
+            args.as_object().cloned(),
+            std::slice::from_ref(&pull.tool),
+            &terminal,
+        )
+        .await;
+    let answer = match listed {
+        Ok(result) => answer_json(&result),
+        Err(e) => {
+            println!("{}: {e}", pull.tool);
+            return;
+        }
+    };
+    let Some(id) = answer
+        .get("threads")
+        .and_then(Value::as_array)
+        .and_then(|t| t.first())
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        println!("{}: no thread listed; nothing read", pull.tool);
+        return;
+    };
+    if let Some(link) = answer["threads"][0].get("viewUrl").and_then(Value::as_str) {
+        println!("search_threads viewUrl: {}", link_outline(link, &id));
+    } else {
+        println!("search_threads viewUrl: none");
+    }
+    let tool = pull.body_tool.as_deref().unwrap_or("get_thread");
+    let mut args = serde_json::Map::new();
+    args.insert(
+        pull.body_arg
+            .clone()
+            .unwrap_or_else(|| "threadId".to_owned()),
+        Value::String(id.clone()),
+    );
+    let read = remote
+        .call_tool_with(tool, Some(args), &[tool.to_owned()], &terminal)
+        .await;
+    match read {
+        Ok(result) => {
+            let answer = answer_json(&result);
+            match answer.get("viewUrl").and_then(Value::as_str) {
+                Some(link) => println!("{tool} viewUrl: {}", link_outline(link, &id)),
+                None => println!("{tool} viewUrl: none; answer keys {}", shape(&answer)),
+            }
+        }
+        Err(e) => println!("{tool}: {e}"),
+    }
+    // The click check: Gmail's own address bar shows another kind of id, so the API's id is
+    // printed for the person running the check to paste. An id, never content; do not record it.
+    println!("\nthread id for the click check (do not record): {id}");
+    println!("  A: https://mail.google.com/mail/?authuser=<this account's address>#all/{id}");
+    println!("  B: https://mail.google.com/mail/u/<n>/#all/{id}");
+}
+
 async fn finish(oauth: &OAuthClient, store: &Keychain, mail: &MemoryMail) {
     if std::env::var("REVOKE").is_ok_and(|v| v == "1") {
         match setup::disconnect(oauth, store, mail, ACCOUNT).await {
@@ -731,6 +867,7 @@ async fn main() {
             DEFAULT_LISTEN_TIMEOUT,
         )
         .await
+        .map(|signed| signed.access)
     };
     let token = match signed {
         Ok(token) => token,
@@ -767,6 +904,15 @@ async fn main() {
     let log = Arc::new(MemoryRequestLog::default());
     if let Ok(mode) = std::env::var("APPROVE") {
         approvals(&mode, &google, auth, log).await;
+        if keep {
+            println!("\nsign-in kept for the next run (KEEP=1)");
+        } else {
+            finish(&oauth, &store, &MemoryMail::default()).await;
+        }
+        return;
+    }
+    if std::env::var("VIEW_URL").is_ok_and(|v| v == "1") {
+        view_url(&google, auth, log).await;
         if keep {
             println!("\nsign-in kept for the next run (KEEP=1)");
         } else {

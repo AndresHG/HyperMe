@@ -111,9 +111,10 @@ fn labels_pick_the_account() {
         "google",
         "personal",
         &on(&["calendar", "gmail"]),
+        None,
     )
     .unwrap();
-    setup::add_account(&mut connectors, "google", "Work", &on(&["calendar"])).unwrap();
+    setup::add_account(&mut connectors, "google", "Work", &on(&["calendar"]), None).unwrap();
     assert_eq!(
         connectors.accounts[1].label, "work",
         "labels are lowercased"
@@ -157,12 +158,12 @@ fn labels_are_checked() {
     let mut connectors = Connectors::default();
     for bad in ["", "two words", "😀", "a-very-long-label-that-nobody-says"] {
         assert!(
-            setup::add_account(&mut connectors, "google", bad, &on(&["calendar"])).is_err(),
+            setup::add_account(&mut connectors, "google", bad, &on(&["calendar"]), None).is_err(),
             "{bad:?}"
         );
     }
-    setup::add_account(&mut connectors, "google", "home", &on(&["calendar"])).unwrap();
-    setup::add_account(&mut connectors, "google", "home", &on(&["gmail"])).unwrap();
+    setup::add_account(&mut connectors, "google", "home", &on(&["calendar"]), None).unwrap();
+    setup::add_account(&mut connectors, "google", "home", &on(&["gmail"]), None).unwrap();
     assert_eq!(connectors.accounts.len(), 1);
     assert_eq!(connectors.accounts[0].features, ["gmail"]);
 }

@@ -77,6 +77,18 @@ pub struct Page {
     destination_label: Option<String>,
     default_destination: String,
     destinations: Vec<cs::DestinationEntry>,
+    /// The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+    /// the connector offers no such default (Google with the 0.3 switch off).
+    default_events: Option<DefaultSwitch>,
+    /// "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33).
+    sign_in_lines: Vec<String>,
+}
+
+/// An account switch with its words, such as "Default for events".
+#[derive(Debug, Serialize, specta::Type)]
+pub struct DefaultSwitch {
+    label: String,
+    on: bool,
 }
 
 /// The setup sheet for one OAuth preset.
@@ -91,6 +103,9 @@ pub struct SetupSheet {
     production_url: Option<String>,
     commands: Vec<String>,
     features: Vec<setup_core::Feature>,
+    /// What else signing in lets HyperMe do, one line each, said before the user signs in
+    /// (spec 232 R-35a).
+    notes: Vec<String>,
     /// Signs in with the device flow, or a pasted token, instead of the user's own client
     /// (#339): no client step.
     device: bool,
@@ -253,6 +268,15 @@ fn build_view(
                     .and_then(|a| a.default_repo.clone())
                     .unwrap_or_default(),
                 repos: entry.map(|a| a.repos.clone()).unwrap_or_default(),
+                default_events: entry.and_then(|a| {
+                    setup_core::default_label(connector).map(|label| DefaultSwitch {
+                        label,
+                        on: a.default_events,
+                    })
+                }),
+                sign_in_lines: entry
+                    .map(|a| setup_core::missing(connector, a))
+                    .unwrap_or_default(),
                 disconnect_note: match &connector.auth {
                     Auth::Device(device) => Some(format!(
                         "{} still lists HyperMe until you revoke it at {}.",
@@ -315,6 +339,7 @@ fn build_view(
                     production_url: None,
                     commands: Vec::new(),
                     features: setup_core::features(c),
+                    notes: setup_core::notes(c),
                     device: false,
                     token_page: None,
                     discovered: true,
@@ -330,6 +355,7 @@ fn build_view(
                     production_url: None,
                     commands: Vec::new(),
                     features: setup_core::features(c),
+                    notes: setup_core::notes(c),
                     device: true,
                     token_page: Some(device.token_page.clone()),
                     discovered: false,
@@ -346,6 +372,7 @@ fn build_view(
                 production_url: help.production_url,
                 commands: help.commands,
                 features: setup_core::features(c),
+                notes: setup_core::notes(c),
                 device: false,
                 token_page: None,
                 discovered: false,
@@ -469,6 +496,25 @@ pub fn connectors_set_enabled(
     save(&app, |connectors, registry| {
         shown(registry, &account)?;
         cs::set_enabled(connectors, &account, enabled)
+    })
+}
+
+/// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
+/// connector that offers no such default, such as Google with the 0.3 switch off.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn connectors_set_default_events(
+    app: AppHandle,
+    account: String,
+    on: bool,
+) -> Result<(), String> {
+    save(&app, |connectors, registry| {
+        let connector = account.split(':').next().unwrap_or_default();
+        registry
+            .get(connector)
+            .and_then(setup_core::default_label)
+            .ok_or_else(|| format!("{connector} has no default for events"))?;
+        cs::set_default_events(connectors, &account, on)
     })
 }
 
@@ -692,6 +738,9 @@ pub async fn connectors_sign_in(
     // empty or unusable label (#216).
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = connector_of(&app, &connector).map_err(fail)?;
+    // The features with no switch of their own join their server here, never from the page:
+    // adding events with the calendar, only while the 0.3 switch is on (spec 232 R-32).
+    let features = setup_core::sign_in_features(&preset, &features);
     let store = std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
     if matches!(preset.auth, Auth::Discovered { .. }) {
         return sign_in_discovered(&app, preset, store, label, features).await;
@@ -721,15 +770,23 @@ pub async fn connectors_sign_in(
         })
     };
     wait_on(task);
-    let token = match receiver.await {
+    let signed = match receiver.await {
         Ok(signed) => signed.map_err(sign_in_error)?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
     let account = format!("{connector}:{label}");
     let auth = std::sync::Arc::new(
-        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(token),
+        hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(signed.access),
     );
-    finish_sign_in(&app, &preset, &label, &features, auth).await
+    finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        Some(&signed.granted),
+        auth,
+    )
+    .await
 }
 
 /// "Sign in with Linear" (spec 382 R-3 to R-9): the server's published sign-in, registering
@@ -778,7 +835,15 @@ async fn sign_in_discovered(
         hyperme_providers::mcp::AccountAuth::new(std::sync::Arc::new(done.client), store, &account)
             .with_token(done.signed.access),
     );
-    finish_sign_in(app, &preset, &label, &features, auth).await
+    finish_sign_in(
+        app,
+        &preset,
+        &label,
+        &features,
+        Some(&done.signed.granted),
+        auth,
+    )
+    .await
 }
 
 /// What the sheet says when a discovered sign-in stops, in plain words naming the step
@@ -800,13 +865,15 @@ fn discovered_error(name: &str, error: SetupError) -> String {
     }
 }
 
-/// After a sign-in: adds the account to the config, clears its old marks, and checks each
-/// switched-on server (a pull runs, otherwise `tools/list`).
+/// After a sign-in: adds the account to the config with the scopes granted, when the sign-in
+/// says (spec 232 R-33), clears its old marks, and checks each switched-on server (a pull
+/// runs, otherwise `tools/list`).
 async fn finish_sign_in(
     app: &AppHandle,
     preset: &hyperme_core::registry::Connector,
     label: &str,
     features: &[String],
+    granted: Option<&[String]>,
     auth: std::sync::Arc<hyperme_providers::mcp::AccountAuth>,
 ) -> Result<SignInResult, SignInError> {
     let fail = |message: String| SignInError {
@@ -817,7 +884,7 @@ async fn finish_sign_in(
     let (app, connector) = (app.clone(), preset.id.clone());
     let mut account = String::new();
     save(&app, |connectors, _| {
-        account = setup_core::add_account(connectors, &connector, label, features)?;
+        account = setup_core::add_account(connectors, &connector, label, features, granted)?;
         Ok(())
     })
     .map_err(fail)?;
@@ -987,8 +1054,16 @@ pub async fn connectors_device_wait(
     let account = format!("{connector}:{label}");
     setup::save_device_token(&*store, &account, &token).map_err(sign_in_error)?;
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
-    let mut done =
-        finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await?;
+    let granted = hyperme_providers::oauth::scope_list(&token.scope);
+    let mut done = finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        Some(&granted),
+        std::sync::Arc::new(auth),
+    )
+    .await?;
     let missing = setup::not_granted(&preset, &scopes, &token.scope);
     if !missing.is_empty() {
         done.checks.insert(
@@ -1042,7 +1117,16 @@ pub async fn connectors_paste_token(
             .collect(),
     };
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
-    finish_sign_in(&app, &preset, &label, &features, std::sync::Arc::new(auth)).await
+    // A pasted token says nothing of its scopes.
+    finish_sign_in(
+        &app,
+        &preset,
+        &label,
+        &features,
+        None,
+        std::sync::Arc::new(auth),
+    )
+    .await
 }
 
 /// Review, or Ask again, on the account page: runs the server's pulls now, with the approval
@@ -1813,6 +1897,63 @@ mod tests {
             said(OAuthError::Denied("access_denied".into())),
             "Sign-in did not finish"
         );
+    }
+
+    /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a, R-36: with 0.3 on, the Google sheet's calendar
+    /// line and note say Hyper may add events, each account row offers "Default for events",
+    /// and an older account shows the sign-in line; with 0.3 off, the 0.2 sheet and rows.
+    #[test]
+    fn google_rows_and_sheet_follow_the_0_3_switch() {
+        let connectors = connectors(
+            "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n\
+             features = [\"calendar\", \"calendar.events_write\"]\n\
+             granted_scopes = [\"https://www.googleapis.com/auth/calendar.events\"]\n\
+             default_events = true\n\
+             [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n",
+        );
+        let store = MemorySecretStore::default();
+        let now = UtcDateTime::now();
+        for v0_3 in [true, false] {
+            let registry = cs::registry(None, &connectors).unwrap().with_v0_3(v0_3);
+            let view = build_view(&connectors, &registry, &store, &local(), now, true);
+            let sheet = view
+                .sheets
+                .iter()
+                .find(|x| x.connector == "google")
+                .unwrap();
+            let calendar = sheet.features.iter().find(|f| f.id == "calendar").unwrap();
+            let page = |id: &str| view.pages.iter().find(|p| p.id == id).unwrap();
+            let (work, home) = (page("google:work"), page("google:home"));
+            if v0_3 {
+                assert!(calendar.label.ends_with("and add the ones you confirm"));
+                assert!(sheet.notes[0].contains("never invites anyone"));
+                let switch = work.default_events.as_ref().unwrap();
+                assert_eq!(
+                    (switch.label.as_str(), switch.on),
+                    ("Default for events", true)
+                );
+                assert!(!home.default_events.as_ref().unwrap().on);
+                assert!(work.sign_in_lines.is_empty());
+                assert_eq!(
+                    home.sign_in_lines,
+                    ["Sign in again to let Hyper add events"]
+                );
+                // Only the account that may add events gets the note (review of PR 450).
+                let notes: Vec<usize> = view
+                    .privacy
+                    .accounts
+                    .iter()
+                    .map(|a| a.notes.len())
+                    .collect();
+                assert_eq!(notes, [1, 0]);
+            } else {
+                assert_eq!(calendar.label, "Calendar: read your events");
+                assert!(sheet.notes.is_empty());
+                assert!(work.default_events.is_none() && home.default_events.is_none());
+                assert!(work.sign_in_lines.is_empty() && home.sign_in_lines.is_empty());
+                assert!(view.privacy.accounts.iter().all(|a| a.notes.is_empty()));
+            }
+        }
     }
 
     /// Spec 382 R-1: the account switches and repositories refuse a Linear account with the 0.3

@@ -80,8 +80,11 @@ pub async fn answer_day(
     from: Option<hyperme_core::traits::DictationId>,
 ) -> Result<i64, String> {
     preview_on(app)?;
-    let view = crate::pill::day_view(&crate::tasks::day_card(app).await?);
-    let text = view.text();
+    let card = crate::tasks::day_card(app).await?;
+    // Spec 381 R-31a: the thread keeps the mail part as its count only (`text`), and the card
+    // shows the rows that fit the screen (R-7).
+    let text = crate::pill::day_view(&card).text();
+    let view = crate::pill::day_view_in(&card, crate::runtime::card_room(app));
     let thread = crate::runtime::with_history_mut(app, |h| {
         let (thread, _) = h.ask_answered(None, question, from, &text)?;
         // The day card shows its own content and takes no follow-up yet, so its thread needs

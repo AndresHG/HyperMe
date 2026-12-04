@@ -117,6 +117,7 @@ fn calendar_feeds() -> Feeds {
     Feeds {
         events: vec!["sync:google-calendar".into()],
         mail: vec!["sync:google-gmail".into()],
+        ..Feeds::default()
     }
 }
 
@@ -141,6 +142,7 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
                 calls: Arc::clone(&calls),
             },
             ui: ui.clone(),
+            v0_3: false,
         },
         ui,
         calls,
@@ -260,6 +262,7 @@ fn without_a_mail_feed_the_card_counts_no_mail() {
     let feeds = Feeds {
         events: vec!["sync:google-calendar".into()],
         mail: Vec::new(),
+        ..Feeds::default()
     };
     let mut s = setup(store, at, feeds, false);
     block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
@@ -955,6 +958,7 @@ fn the_connectors_share_the_schedulers_store() {
         store: store.clone(),
         rules: DayRules::default(),
         on: true,
+        v0_3: false,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
@@ -985,6 +989,7 @@ fn daily_tasks_refuse_with_the_preview_off() {
             store: store.clone(),
             rules: DayRules::default(),
             on,
+            v0_3: false,
         });
         assert!(shared_store(app.handle()).is_some());
         assert_eq!(daily_tasks_on(app.handle()), on);
@@ -1236,6 +1241,8 @@ fn needs_ok_registry(
             repos: Vec::new(),
             default_destination: None,
             destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
         }],
         ..hyperme_core::config::Connectors::default()
     };
@@ -1394,4 +1401,165 @@ fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
         println!("Sheet {name}, 21 runs: median {median:.2} ms, max {max:.2} ms");
         assert!(median < bound, "{name}: {median:.2} ms");
     }
+}
+
+// ---- Spec 381 slice 3: the mail part of the morning card ----
+
+fn mail_feeds() -> Feeds {
+    Feeds {
+        events: vec!["sync:google-calendar".into()],
+        mail: vec!["sync:google-gmail".into()],
+        mail_mirrors: vec!["gmail".into()],
+        mail_link: Some("https://mail.google.com/mail/#all/{id}".into()),
+    }
+}
+
+fn mail_sync_job() -> Job {
+    let mut job = job("sync:google-gmail", JobKind::Sync("google-gmail".into()));
+    job.allowlist = vec!["search_threads".into()];
+    job
+}
+
+/// Eight invented threads waiting, at mixed times, and a Reply task for two of them.
+fn mail_store(name: &str, at: UtcDateTime) -> Arc<SqliteTaskStore> {
+    use hyperme_core::sync::{MailMeta, MailStore};
+    let store = store(name);
+    let hours = [5, 1, 30, 2, 50, 7, 3, 9];
+    let threads: Vec<MailMeta> = hours
+        .iter()
+        .enumerate()
+        .map(|(i, h)| MailMeta {
+            account: "google:personal".into(),
+            id: format!("t{i}"),
+            subject: format!("Invented subject {i}"),
+            sender: hyperme_core::people::Mailbox::parse(&format!(
+                "Sender {i} <s{i}@example.test>"
+            )),
+            snippet: format!("Invented preview {i}"),
+            received_at: at - SignedDuration::hours(*h),
+            labels: vec!["INBOX".into()],
+            to_answer: true,
+        })
+        .collect();
+    store.upsert(&threads).unwrap();
+    for i in 1..=9 {
+        block_on(store.add(task(&format!("To-do {i}"), day(FRI), day(THU)))).unwrap();
+    }
+    for thread in ["t1", "t3"] {
+        // As a pull makes them: no day, arrived today.
+        let mut reply = task(&format!("Reply: {thread}"), day(FRI), day(FRI));
+        reply.day = None;
+        block_on(store.upsert_mirror(
+            NewTask {
+                source: Source::Mirror {
+                    name: "gmail".into(),
+                    account: Some("google:personal".into()),
+                    reference: thread.into(),
+                    url: Some(format!("https://mail.google.com/mail/#all/{thread}")),
+                    untrusted: true,
+                },
+                ..reply
+            },
+            None,
+        ))
+        .unwrap();
+    }
+    store
+}
+
+/// Spec 381 AC-4, AC-2, R-7, R-8: with the 0.3 preview on, the card's mail part says
+/// "Updating…" until the mail pull returns, then holds every thread waiting newest first with
+/// Reply's link, and Reply tasks are not among the to-dos.
+#[test]
+fn with_0_3_the_card_has_a_mail_part_newest_first() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_mail_part", at);
+    let mut s = setup(store, at, mail_feeds(), false);
+    s.runner.v0_3 = true;
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    assert_eq!(cards[0].0.mail, Some(Part::Pending));
+    let Some(Part::Ready(items)) = &cards[1].0.mail else {
+        panic!("the mail part should be ready after the pull");
+    };
+    let ids: Vec<&str> = items.iter().map(|m| m.thread.as_str()).collect();
+    assert_eq!(ids, vec!["t1", "t3", "t6", "t0", "t5", "t7", "t2", "t4"]);
+    assert_eq!(items[0].sender, "Sender 1");
+    assert_eq!(
+        items[0].link.as_deref(),
+        Some("https://mail.google.com/mail/#all/t1")
+    );
+    let card = &cards[1].0;
+    assert_eq!(card.top.len(), hyperme_core::brief::MORNING_TODOS);
+    assert!(card.top.iter().all(|l| !l.title.starts_with("Reply:")));
+    assert_eq!(card.more, 3);
+}
+
+/// Spec 381 AC-1, R-1: with the 0.3 preview off the card is 0.2's, even with a mail feed and
+/// threads in the cache: no mail part, five to-dos.
+#[test]
+fn without_0_3_the_card_has_no_mail_part() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_no_mail_part", at);
+    let mut s = setup(store, at, mail_feeds(), false);
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    for (card, _) in cards.iter() {
+        assert_eq!(card.mail, None);
+        assert_eq!(card.top.len(), hyperme_core::brief::MORNING_TOP);
+    }
+}
+
+/// Spec 381 AC-5, R-9: with the 0.3 preview on, Reply tasks in Today carry Reply, and Today
+/// keeps its order; other lines do not. With it off (no mail mirrors), no line does.
+#[test]
+fn reply_tasks_in_today_carry_reply_with_0_3_only() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("today_reply", at);
+    let clock = FixedClock(at);
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
+    let before: Vec<String> = today_page(&view, &[], at, &clock)
+        .lines
+        .iter()
+        .map(|l| l.title.clone())
+        .collect();
+
+    let mut page = today_page(&view, &[], at, &clock);
+    mark_replies(&mut page, &view, &["gmail".to_owned()]);
+    let replies: Vec<&str> = page
+        .lines
+        .iter()
+        .filter(|l| l.reply)
+        .map(|l| l.title.as_str())
+        .collect();
+    assert_eq!(replies, vec!["Reply: t1", "Reply: t3"]);
+    let after: Vec<String> = page.lines.iter().map(|l| l.title.clone()).collect();
+    assert_eq!(after, before, "Today keeps its order");
+
+    let mut off = today_page(&view, &[], at, &clock);
+    mark_replies(&mut off, &view, &[]);
+    assert!(off.lines.iter().all(|l| !l.reply));
+}
+
+/// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link;
+/// a task that mirrors something else has none.
+#[test]
+fn a_reply_tasks_link_is_its_thread() {
+    let pulls = vec![(
+        "gmail".to_owned(),
+        Some("https://mail.google.com/mail/#all/{id}".to_owned()),
+    )];
+    let mirror = |name: &str| hyperme_core::brief::MirrorRef {
+        name: name.into(),
+        account: Some("google:personal".into()),
+        reference: "18c2f0".into(),
+        url: None,
+    };
+    assert_eq!(
+        reply_link(&mirror("gmail"), &pulls).as_deref(),
+        Some("https://mail.google.com/mail/#all/18c2f0")
+    );
+    assert_eq!(reply_link(&mirror("github"), &pulls), None);
 }

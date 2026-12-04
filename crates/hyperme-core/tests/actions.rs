@@ -17,6 +17,8 @@ fn account(features: &[&str]) -> AccountEntry {
         repos: Vec::new(),
         default_destination: None,
         destinations: Vec::new(),
+        granted_scopes: None,
+        default_events: false,
     }
 }
 

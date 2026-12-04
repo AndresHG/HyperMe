@@ -35,6 +35,7 @@ final class HyperTests: XCTestCase {
     /// Animation, so HyperMe does no work per frame.
     func testAliveIsRepeatingAnimationsOnly() {
         let hyper = makeHyper()
+        hyper.reduceMotion = { false }
         hyper.setMode(.alive, animated: false)
         let all = hyper.allSublayers().flatMap { layer in
             (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
@@ -42,6 +43,142 @@ final class HyperTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(all.count, 5)
         XCTAssertTrue(all.allSatisfy { $0.repeatCount == .infinity })
         XCTAssertFalse(hyper.levelTimerRunning)
+    }
+
+    /// The system tells the workspace's notification center that an accessibility display option
+    /// changed (the notification Hyper listens to while alive). Hyper hears it on the main queue,
+    /// so this waits for a block queued after it: the observers' blocks have run by then.
+    private func postDisplayOptionsChanged(fromBackground: Bool = false) {
+        let post: @Sendable () -> Void = {
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                object: NSWorkspace.shared)
+        }
+        if fromBackground {
+            let done = expectation(description: "posted")
+            let t = Thread { post(); done.fulfill() }
+            t.start()
+            wait(for: [done], timeout: 5)
+        } else {
+            post()
+        }
+        let flushed = expectation(description: "main queue flushed")
+        DispatchQueue.main.async { flushed.fulfill() }
+        wait(for: [flushed], timeout: 5)
+    }
+
+    private let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
+
+    /// R-46, AC-20 (issue 447): with Reduce motion on, alive attaches no repeating animation:
+    /// Hyper looks as in still.
+    func testAliveWithReduceMotionAttachesNothing() {
+        let hyper = makeHyper()
+        hyper.reduceMotion = { true }
+        hyper.setMode(.alive, animated: false)
+        XCTAssertEqual(animations(hyper), [])
+    }
+
+    /// R-46, AC-20: turning Reduce motion off while alive attaches the loops; turning it on
+    /// again removes them, and a second change to the same state changes nothing.
+    func testReduceMotionChangesWhileAlive() {
+        let hyper = makeHyper()
+        var reduce = true
+        hyper.reduceMotion = { reduce }
+        hyper.setMode(.alive, animated: false)
+        XCTAssertEqual(animations(hyper), [])
+        reduce = false
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper).sorted(), aliveKeys.sorted())
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper).sorted(), aliveKeys.sorted(), "no copy is added")
+        reduce = true
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper), [])
+        hyper.setMode(.still, animated: false)
+    }
+
+    /// R-46: turning Reduce motion on removes only the loops: a movement under way finishes.
+    func testReduceMotionKeepsAMovementUnderWay() {
+        let hyper = makeHyper()
+        var reduce = false
+        hyper.reduceMotion = { reduce }
+        hyper.setMode(.alive, animated: false)
+        // A movement under way. Kept on completion, because Core Animation drops a finished
+        // animation on a layer that is on no screen as soon as the run loop turns.
+        let movement = CABasicAnimation(keyPath: "transform.rotation.z")
+        movement.toValue = 0.1
+        movement.duration = 100
+        movement.isRemovedOnCompletion = false
+        hyper.pose.add(movement, forKey: "gesture")
+        reduce = true
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper), ["gesture"])
+        hyper.setMode(.still, animated: false)
+    }
+
+    /// R-46: the setting is listened to only while alive: still, dictating and the other modes
+    /// neither attach loops nor react to it; leaving alive stops the listening.
+    func testTheSettingMattersOnlyWhileAlive() {
+        let hyper = makeHyper()
+        var reduce = true
+        hyper.reduceMotion = { reduce }
+        for mode in [HyperMode.still, .listening] {
+            hyper.setMode(mode, animated: false)
+            reduce = false
+            postDisplayOptionsChanged()
+            XCTAssertEqual(animations(hyper), [], "\(mode)")
+            reduce = true
+        }
+        reduce = false
+        hyper.setMode(.alive, animated: false)
+        XCTAssertEqual(animations(hyper).count, 5)
+        hyper.setMode(.listening, animated: false)
+        XCTAssertEqual(animations(hyper), [])
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper), [], "no longer listening once not alive")
+        hyper.setMode(.still, animated: false)
+        postDisplayOptionsChanged()
+        XCTAssertEqual(animations(hyper), [])
+    }
+
+    /// R-46: dictating and the mode changes work as before with Reduce motion on.
+    func testModesStillWorkWithReduceMotion() {
+        let hyper = makeHyper()
+        hyper.reduceMotion = { true }
+        hyper.setMode(.alive, animated: false)
+        hyper.setMode(.listening, animated: false)
+        XCTAssertEqual(hyper.bars.opacity, 1)
+        XCTAssertEqual(hyper.face.opacity, 0)
+        hyper.setMode(.alive, animated: false)
+        XCTAssertEqual(hyper.face.opacity, 1)
+        XCTAssertEqual(animations(hyper), [])
+    }
+
+    /// R-46: the system may post the notification from any thread; Hyper changes on the main one.
+    func testAPostFromAnotherThreadIsHandledOnMain() {
+        let hyper = makeHyper()
+        var reduce = true
+        hyper.reduceMotion = { reduce }
+        hyper.setMode(.alive, animated: false)
+        reduce = false
+        postDisplayOptionsChanged(fromBackground: true)
+        XCTAssertEqual(animations(hyper).count, 5)
+        hyper.setMode(.still, animated: false)
+    }
+
+    /// R-46: a Hyper that is gone while alive is not kept alive by its listening to the setting.
+    func testListeningDoesNotKeepHyperAlive() {
+        weak var gone: HyperLayer?
+        autoreleasepool {
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(.alive, animated: false)
+            gone = hyper
+        }
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertNil(gone)
+        postDisplayOptionsChanged()  // delivered to nobody; must not crash
     }
 
     /// Dictating (owner, 3 December 2026): the recording pill in Hyper's glass, the violet dot on
@@ -188,6 +325,7 @@ final class HyperTests: XCTestCase {
     /// Never while dictating; waiting again schedules the next one.
     func testNoMovementWhileDictating() {
         let hyper = makeHyper()
+        hyper.reduceMotion = { false }
         hyper.idleGestures = true
         hyper.setMode(.listening, animated: false)
         XCTAssertFalse(hyper.gestureScheduled)

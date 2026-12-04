@@ -11,12 +11,17 @@
     act,
     selected = false,
     actions = ['done', 'tomorrow', 'rename', 'drop'],
+    reply = null,
   }: {
-    line: LineRow;
+    /** Calendar's task rows have no `reply`; only Today's lines carry it. */
+    line: Omit<LineRow, 'reply'> & { reply?: boolean };
     act: (action: TaskAction, value?: string) => void;
     selected?: boolean;
     /** What the row offers besides its check; Home offers them all. */
     actions?: TaskAction[];
+    /** Spec 381 R-9: Reply on a Reply task opens its thread in Gmail. Rust marks the line
+     *  (`line.reply`) only with the 0.3 preview on; Home's Today passes this. */
+    reply?: (() => void) | null;
   } = $props();
 
   const can = (action: TaskAction) => actions.includes(action);
@@ -78,6 +83,7 @@
     </span>
   {/if}
   {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
+  {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
 </div>
 
 <style>
@@ -91,5 +97,7 @@
   .task:hover .acts, .task:focus-within .acts { display: flex; }
   .acts button { font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
   .acts button:hover { border-color: var(--color-accent); }
+  .reply { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-content-bg); }
+  .reply:hover { border-color: var(--color-accent); }
   input { font: inherit; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-accent); background: var(--color-content-bg); color: inherit; flex: 1; outline: none; }
 </style>

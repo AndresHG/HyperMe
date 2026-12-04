@@ -2665,3 +2665,194 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date').first()).not.toHaveText('23');
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
+
+// Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
+// account page offers "Default for events" and, for an account signed in before, "Sign in again
+// to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
+// the calendar. With 0.3 off, Rust sends none of it and the pages show the 0.2 words. Invented
+// accounts only.
+const EVENTS_NOTE =
+  'HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone.';
+function googleView(on) {
+  const calendar = on ? 'Calendar: read your events and add the ones you confirm' : 'Calendar: read your events';
+  const page = {
+    id: 'google:work', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', account: true, enabled: true,
+    tools_verified: true, oauth: true, label: 'work', features: ['calendar', 'gmail'], requests: [`${calendar} · 31 requests today`],
+    approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
+    default_destination: '', destinations: [],
+    default_events: on ? { label: 'Default for events', on: true } : null,
+    sign_in_lines: on ? ['Sign in again to let Hyper add events'] : [],
+    tools: [
+      { name: 'list_events', access: 'read', default: 'read' },
+      { name: 'create_event', access: 'ask', default: 'ask' },
+    ],
+  };
+  return {
+    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', link: '' }],
+    setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
+    pages: [page],
+    sheets: [{
+      connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [], device: false, discovered: false,
+      features: [
+        { id: 'calendar', label: calendar, on_by_default: true },
+        { id: 'gmail', label: 'Mail: read your inbox', on_by_default: true },
+      ],
+      notes: on ? [EVENTS_NOTE] : [],
+    }],
+    privacy: {
+      accounts: [{ title: 'Google · work', reads: [calendar, 'Mail: read your inbox'], approvals: 'Google may ask for your OK before HyperMe reads some of it.', notes: on ? [EVENTS_NOTE] : [] }],
+      where_it_goes: 'Calendar and mail content leaves this Mac only for your own language model provider.',
+      kept: 'Events are kept from 1 day back to 7 days ahead.',
+    },
+    error: null,
+  };
+}
+for (const on of [true, false]) {
+  const name = on ? 'on' : 'off';
+  test(`connector-google-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('connectors/google:work'));
+    const account = page.locator('#connectors');
+    await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
+    const line = account.locator('.row[data-words^="sign in again add events"]');
+    const switchRow = account.locator('.row[data-words^="default events"]');
+    if (on) {
+      await expect(line).toContainText('Sign in again to let Hyper add events');
+      await expect(line.getByRole('button', { name: 'Sign in' })).toBeVisible();
+      await expect(switchRow.getByLabel('Default for events')).toBeChecked();
+      await expect(page).toHaveScreenshot('connector-google-events.png');
+      await switchRow.getByLabel('Default for events').uncheck();
+      const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'connectors_set_default_events').map((c) => c.args));
+      expect(saved).toEqual([{ account: 'google:work', on: false }]);
+    } else {
+      await expect(line).toHaveCount(0);
+      await expect(switchRow).toHaveCount(0);
+    }
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+
+  test(`connect-dialog-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('connectors'));
+    await page.getByRole('button', { name: '+ Add connector' }).click();
+    await page.getByRole('button', { name: 'Set up' }).click();
+    const dialog = page.locator('#connectors-oauth');
+    await expect(dialog).toContainText('Step 2 of 2');
+    if (on) {
+      await expect(dialog).toContainText('Calendar: read your events and add the ones you confirm');
+      await expect(dialog).toContainText(EVENTS_NOTE);
+      await expect(page).toHaveScreenshot('connect-dialog-events.png');
+    } else {
+      await expect(dialog).toContainText('Calendar: read your events');
+      await expect(dialog).not.toContainText('add events');
+    }
+    expect(await layoutProblems(page, '#connectors-oauth')).toEqual([]);
+  });
+
+  test(`privacy-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const account = page.locator('#privacy .row[data-words^="connected account"]');
+    if (on) await expect(account).toContainText(EVENTS_NOTE);
+    else await expect(account).not.toContainText('add events');
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+// Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
+// three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
+// subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread
+// id only (review of PR 451); "n more" opens Today. Invented data.
+test('pill-card-mail', async ({ page }) => {
+  const mail = (sender, subject, preview, time) => ({ thread: `t-${sender}`, sender, subject, preview, time, link: 'https://mail.google.com/mail/#all/x' });
+  const card = {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: null,
+    meetings: '2 meetings · first: Design review, 10:00',
+    tasks: [
+      { title: 'Send the quarterly numbers', tone: 'due', mark: 'due 12:00' },
+      { title: 'Book the flights', tone: '', mark: '' },
+      { title: 'Review the onboarding copy', tone: 'unblocked', mark: 'unblocked' },
+      { title: 'Renew the domain', tone: '', mark: '' },
+      { title: 'Call the venue', tone: '', mark: '' },
+      { title: 'Write the release notes', tone: '', mark: 'rolled 1' },
+    ],
+    todos_more: '3 more',
+    mail_part: {
+      title: 'Mail waiting for you · 8',
+      rows: [
+        mail('Alex Rivera', 'Invoice 1042', 'Could you confirm the payment date for invoice 1042?', '09:12'),
+        mail('Marta Gil', 'Agenda para el jueves', '¿Puedes revisar la agenda antes del jueves?', '08:40'),
+        mail('Sam Okafor', 'Offsite dates', 'Which of the two weekends works better for the team offsite?', '1 Dec'),
+        mail('Priya Nair', 'Contract question', 'One clause in section 4 needs a second look before we sign.', '30 Nov'),
+        mail('noreply-billing@example.test', 'Your receipt', 'Thanks for your payment.', '29 Nov'),
+      ],
+      more: '3 more',
+    },
+    footer: '3 waiting on blockers · 1 proposal · Yesterday: 4 done', mail: null, stale: null,
+  };
+  // 638 pt is pill.rs `card_size` for this card: the panel fits it exactly, keys included.
+  await open(page, 'pill.html', { width: 360, height: 638 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card);
+  await expect(page.locator('#card .mail')).toHaveCount(5);
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector('#card');
+    const keys = card.querySelector('.keys').getBoundingClientRect();
+    return { overflow: card.scrollHeight - card.clientHeight, keysBottom: keys.bottom, height: card.clientHeight };
+  });
+  expect(fits.overflow).toBe(0);
+  expect(fits.keysBottom).toBeLessThanOrEqual(fits.height - 20);
+  await expect(page).toHaveScreenshot('pill-card-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.locator('#card .mail').nth(1).getByRole('button', { name: 'Reply' }).click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'card_mail_reply').map((i) => i.args.thread)).toEqual(['t-Marta Gil']);
+  // Reply calls nothing else: no model and no connector tool from the page.
+  expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
+  await page.locator('#card .more-line').first().click();
+  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_open_today');
+});
+
+// Spec 381 AC-1 (R-1): with the 0.3 preview off the view has no new fields, and the card is
+// 0.2's: no mail part, no Reply, no "n more" line.
+test('pill-card-0-2', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 300 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'morning', title: 'Good morning · Wednesday 2', yesterday: 'Yesterday: 4 done', meetings: null,
+    tasks: [{ title: 'Book the flights', tone: '', mark: '' }],
+    footer: '3 more in Today', mail: '8 mails to answer', stale: null, todos_more: null, mail_part: null,
+  }));
+  await expect(page.locator('#card .mail')).toHaveCount(0);
+  await expect(page.locator('#card .more-line')).toHaveCount(0);
+  await expect(page.locator('#card')).not.toContainText('Reply');
+  await expect(page.locator('#card')).toContainText('8 mails to answer');
+});
+
+// Spec 381 AC-5 (R-9, R-10): a Reply task in Today carries Reply, which sends its task id; other
+// lines do not; the sidebar gains no section.
+test('home-today-reply', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_today: {
+        lines: [
+          { id: 1, title: 'Review the design tokens pull request', marks: [], rolled: 0, stale: false, reply: false },
+          { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
+          { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
+        ],
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+      },
+    };
+  });
+  await open(page, 'home.html#home');
+  const rows = page.locator('#today-root [data-piece="task-row"]');
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator('#today-root button.reply')).toHaveCount(1);
+  await expect(rows.nth(1).locator('button.reply')).toHaveText('Reply');
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(1).locator('button.reply').click();
+  const invokes = await page.evaluate(() => window.__mockInvokes);
+  expect(invokes.filter((i) => i.cmd === 'tasks_reply').map((i) => i.args.id)).toEqual([7]);
+  await expect(page.locator('nav a')).not.toContainText(['Mail']);
+});
