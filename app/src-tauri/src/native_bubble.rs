@@ -11,46 +11,112 @@
 //! from the Recording status, so nothing is ever sent to it between the hotkey's key-down and
 //! recording start (R-52).
 
+use std::time::Duration;
+
 use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
-/// recorder has already started) or hands-free; `None` leaves the bubble as it is.
+/// recorder has already started) or hands-free; "done" from a pasted or copied dictation, "error"
+/// from a failed one; `None` leaves the bubble as it is.
 pub fn activity_for(status: &Status) -> Option<Activity> {
     match status {
         Status::Recording | Status::Locked => Some(Activity::Listening),
         Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
+        Status::Done { .. } | Status::Copied { .. } => Some(Activity::Done),
+        Status::Failed { .. } => Some(Activity::Error),
         Status::Idle => Some(Activity::Idle),
         _ => None,
     }
 }
 
+/// How long "done" shows before the bubble goes back to idle (the engine sends Idle at once).
+pub const DONE_HOLD: Duration = Duration::from_millis(900);
+/// How long "error" shows before idle: a little longer, so it is seen.
+pub const ERROR_HOLD: Duration = Duration::from_millis(1500);
+
+/// One activity to send to the bubble, after a delay. A later send cancels a delayed one that
+/// has not gone yet (the runtime counts sends), so a new dictation is never turned idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Send {
+    pub activity: Activity,
+    pub after: Duration,
+}
+
+/// Whether a send still applies when its turn on the main thread comes: an immediate one always
+/// does (they all come from the one status task, in order); a held-back one only while no newer
+/// send was made since (`sent` was the count when it was made, `now` the count now).
+pub fn still_applies(send: Send, sent: u64, now: u64) -> bool {
+    send.after.is_zero() || sent == now
+}
+
 /// The bubble's activity across one run of the status loop (review of PR 429): it follows each
-/// status as `activity_for` says, and when the loop ends (the engine's task is gone) a bubble
-/// left listening or working goes back to idle, so it never looks busy when nothing records.
+/// status as `activity_for` says; idle right after done or error is held back so they show
+/// briefly; and when the loop ends (the engine's task is gone) a bubble left in any other state
+/// goes back to idle at once, so it never looks busy when nothing records.
 #[derive(Debug, Default)]
 pub struct ActivityFollower {
     last: Option<Activity>,
 }
 
 impl ActivityFollower {
-    /// The activity to send for this status, if it changes anything.
-    pub fn status(&mut self, status: &Status) -> Option<Activity> {
+    /// What to send for this status, if it changes anything.
+    pub fn status(&mut self, status: &Status) -> Option<Send> {
         let next = activity_for(status)?;
-        (self.last != Some(next)).then(|| {
-            self.last = Some(next);
-            next
+        if self.last == Some(next) {
+            return None;
+        }
+        let after = match (self.last, next) {
+            (Some(Activity::Done), Activity::Idle) => DONE_HOLD,
+            (Some(Activity::Error), Activity::Idle) => ERROR_HOLD,
+            _ => Duration::ZERO,
+        };
+        self.last = Some(next);
+        Some(Send {
+            activity: next,
+            after,
         })
     }
 
-    /// The activity to send once the loop has ended: idle, unless the bubble already is.
-    pub fn ended(&mut self) -> Option<Activity> {
-        let busy = matches!(self.last, Some(Activity::Listening | Activity::Working));
+    /// What to send once the loop has ended: idle at once, unless the bubble already is.
+    pub fn ended(&mut self) -> Option<Send> {
+        let busy = self.last.is_some_and(|a| a != Activity::Idle);
         busy.then(|| {
             self.last = Some(Activity::Idle);
-            Activity::Idle
+            Send {
+                activity: Activity::Idle,
+                after: Duration::ZERO,
+            }
         })
+    }
+}
+
+/// The bubble's voice level gate: at most 30 levels a second, and only while listening; never
+/// before the Recording status (so never on the key-down path). The level is the pill's own
+/// 0 to 1 number, never audio.
+#[derive(Debug, Default)]
+pub struct LevelGate {
+    last: Option<std::time::Instant>,
+}
+
+/// At most 30 a second.
+pub const LEVEL_EVERY: Duration = Duration::from_micros(1_000_000 / 30 + 1);
+
+impl LevelGate {
+    /// The level to send now, if any.
+    pub fn level(&mut self, listening: bool, level: f32, now: std::time::Instant) -> Option<f32> {
+        if !listening || !level.is_finite() {
+            return None;
+        }
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < LEVEL_EVERY)
+        {
+            return None;
+        }
+        self.last = Some(now);
+        Some(level.clamp(0.0, 1.0))
     }
 }
 
@@ -615,8 +681,9 @@ mod tests {
     use super::*;
 
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
-    /// started), "working" while the words are processed and "idle" once the dictation is over;
-    /// other statuses change nothing.
+    /// started), "working" while the words are processed, "done" for a pasted or copied
+    /// dictation, "error" for a failed one and "idle" once it is over; other statuses change
+    /// nothing.
     #[test]
     fn dictation_statuses_map_to_the_bubble_activity() {
         use hyperme_core::dictation::Status;
@@ -625,38 +692,160 @@ mod tests {
         assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        assert_eq!(activity_for(&done), Some(Activity::Done));
+        assert_eq!(
+            activity_for(&Status::Copied { raw: true }),
+            Some(Activity::Done)
+        );
+        let failed = Status::Failed {
+            message: "no network".into(),
+            retry: true,
+        };
+        assert_eq!(activity_for(&failed), Some(Activity::Error));
         assert_eq!(activity_for(&Status::Idle), Some(Activity::Idle));
         assert_eq!(activity_for(&Status::Cancelled), None);
+        assert_eq!(activity_for(&Status::NothingHeard), None);
         assert_eq!(activity_for(&Status::StillWorking), None);
     }
 
-    /// Review of PR 429: a cancelled dictation ends idle, Recording then Locked enters listening
-    /// once, and a loop that ends mid-dictation leaves the bubble idle, not listening.
-    #[test]
-    fn the_bubble_ends_idle_after_any_dictation() {
-        use hyperme_core::dictation::Status;
+    /// What the bubble ends showing after `statuses` and the loop's end: a later send cancels a
+    /// delayed one, as the runtime's count of sends does.
+    fn final_activity(statuses: &[hyperme_core::dictation::Status], ends: bool) -> Vec<Send> {
         let mut follow = ActivityFollower::default();
-        let sent: Vec<_> = [
-            Status::Recording,
-            Status::Locked,
-            Status::Transcribing,
-            Status::Cancelled,
-            Status::Idle,
-        ]
-        .iter()
-        .filter_map(|s| follow.status(s))
-        .collect();
-        assert_eq!(
-            sent,
-            [Activity::Listening, Activity::Working, Activity::Idle]
-        );
-        assert_eq!(follow.ended(), None);
+        let mut sent: Vec<Send> = statuses.iter().filter_map(|s| follow.status(s)).collect();
+        if ends {
+            sent.extend(follow.ended());
+        }
+        sent
+    }
 
+    /// Review of PR 429 and the coordinator's ask: every status sequence ends idle; done and
+    /// error show briefly first (idle is held back), a cancelled one and a loop that ends
+    /// mid-dictation go idle at once.
+    #[test]
+    fn every_dictation_ends_idle_with_done_and_error_shown_briefly() {
+        use hyperme_core::dictation::Status;
+        let done = Status::Done {
+            raw: false,
+            via: None,
+        };
+        let failed = Status::Failed {
+            message: "x".into(),
+            retry: false,
+        };
+        let now = Duration::ZERO;
+        let send = |activity, after| Send { activity, after };
+        assert_eq!(
+            final_activity(
+                &[
+                    Status::Recording,
+                    Status::Transcribing,
+                    Status::Pasting,
+                    done.clone(),
+                    Status::Idle
+                ],
+                true
+            ),
+            [
+                send(Activity::Listening, now),
+                send(Activity::Working, now),
+                send(Activity::Done, now),
+                send(Activity::Idle, DONE_HOLD),
+            ]
+        );
+        assert_eq!(
+            final_activity(
+                &[
+                    Status::Recording,
+                    Status::Transcribing,
+                    failed.clone(),
+                    Status::Idle
+                ],
+                true
+            )
+            .last(),
+            Some(&send(Activity::Idle, ERROR_HOLD))
+        );
+        let sequences: Vec<(Vec<Status>, bool)> = vec![
+            (
+                vec![Status::Recording, Status::Cancelled, Status::Idle],
+                true,
+            ),
+            (
+                vec![Status::Recording, Status::Locked, Status::Transcribing],
+                true,
+            ),
+            (vec![Status::Recording, done.clone()], true),
+            (vec![Status::Recording, failed.clone()], true),
+            (
+                vec![done.clone(), Status::Idle, Status::Recording, Status::Idle],
+                false,
+            ),
+            (
+                vec![Status::Recording, Status::NothingHeard, Status::Idle],
+                false,
+            ),
+        ];
+        for (statuses, ends) in sequences {
+            let sent = final_activity(&statuses, ends);
+            assert_eq!(
+                sent.last().map(|s| s.activity),
+                Some(Activity::Idle),
+                "{statuses:?}"
+            );
+        }
+        // A loop that ends mid-dictation goes idle at once, and only once.
         let mut follow = ActivityFollower::default();
-        assert_eq!(follow.status(&Status::Recording), Some(Activity::Listening));
-        assert_eq!(follow.ended(), Some(Activity::Idle));
+        follow.status(&Status::Recording);
+        assert_eq!(follow.ended(), Some(send(Activity::Idle, now)));
         assert_eq!(follow.ended(), None);
         assert_eq!(ActivityFollower::default().ended(), None);
+    }
+
+    /// Review of PR 462: done shows even though idle is sent straight after it (an immediate send
+    /// always applies), and a held-back idle is dropped once a newer send was made.
+    #[test]
+    fn only_a_held_back_send_can_be_overtaken() {
+        let done = Send {
+            activity: Activity::Done,
+            after: Duration::ZERO,
+        };
+        let held = Send {
+            activity: Activity::Idle,
+            after: DONE_HOLD,
+        };
+        assert!(
+            still_applies(done, 1, 2),
+            "idle was counted before done reached Swift"
+        );
+        assert!(still_applies(held, 2, 2));
+        assert!(!still_applies(held, 2, 3), "a new recording came meanwhile");
+    }
+
+    /// The voice level reaches the bubble at most 30 times a second, only while listening, as
+    /// a 0 to 1 number.
+    #[test]
+    fn the_level_is_sent_at_most_30_times_a_second_while_listening() {
+        let start = std::time::Instant::now();
+        let mut gate = LevelGate::default();
+        assert_eq!(gate.level(false, 0.5, start), None, "not before listening");
+        let sent = (0..100)
+            .filter(|i| {
+                let now = start + Duration::from_millis(10 * i);
+                gate.level(true, 0.5, now).is_some()
+            })
+            .count();
+        assert!(sent <= 30, "{sent} in one second");
+        assert!(sent >= 25, "{sent} in one second");
+        let mut gate = LevelGate::default();
+        assert_eq!(gate.level(true, 1.7, start), Some(1.0));
+        let later = start + Duration::from_secs(1);
+        assert_eq!(gate.level(true, -0.2, later), Some(0.0));
+        assert_eq!(gate.level(true, f32::NAN, later + LEVEL_EVERY), None);
     }
 
     /// Review of PR 451: the morning card's rows are fitted to the screen the bubble is on, the
@@ -720,6 +909,9 @@ mod tests {
         }
         fn set_activity(&self, activity: Activity) {
             self.0.borrow_mut().push(format!("activity {activity:?}"));
+        }
+        fn set_level(&self, level: f32) {
+            self.0.borrow_mut().push(format!("level {level}"));
         }
     }
 

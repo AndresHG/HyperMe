@@ -1206,11 +1206,12 @@ fn rfc3339_ms(text: &str) -> Option<i64> {
 }
 
 /// Runs an issues pull for one account (spec 92 slice 11). Each open issue becomes or updates
-/// its mirrored task, keyed by the issue's id; one finished before the issue last changed opens
-/// again. When the answer holds every issue, each mirrored task of this account whose issue is
-/// missing is read once with the check tool: done if closed (R-12, AC-6), dropped if open but no
-/// longer the account's, and left alone otherwise. Nothing is marked done from a missing issue
-/// alone, and a partial answer changes nothing (coordinator's review of PR 346).
+/// its mirrored task, keyed by the preset's `id` field (GitHub: the link, #475; Linear: the
+/// uuid); one finished before the issue last changed opens again. When the answer holds every
+/// issue, each mirrored task of this account whose issue is missing is read once with the check
+/// tool: done if closed (R-12, AC-6), dropped if open but no longer the account's, and left
+/// alone otherwise. Nothing is marked done from a missing issue alone, and a partial answer
+/// changes nothing (coordinator's review of PR 346).
 pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     caller: &C,
     tasks: &T,

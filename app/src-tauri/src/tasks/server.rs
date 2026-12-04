@@ -139,13 +139,27 @@ fn shared_auth(
 
 /// Forgets an account's shared sign-in, so the next call builds it from the Keychain anew:
 /// after a sign-in (which may keep the same registered client but brings a new token, or
-/// another workspace) and after a disconnect (review of PR 437).
+/// another workspace) and after a disconnect (review of PR 437). Its kept search clients go
+/// with it (#476).
 pub fn forget_auth(account: &str) {
     SHARED_AUTH
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(account);
+    SEARCH_CLIENTS.forget_account(account);
 }
+
+/// The clients of the similar-issues search beside a ticket's card (spec 382 R-27), GitHub's
+/// and Linear's, kept per account, connector, server and address, so each search after the
+/// first reuses its open MCP session (#476: GitHub's search with a new session each time missed
+/// R-29's 1.5 s cut-off in every run of PR 473's live check). A failed or skipped search drops
+/// its client; one unused for [`SEARCH_IDLE`] is dropped, ending its session.
+static SEARCH_CLIENTS: std::sync::LazyLock<Arc<hyperme_providers::mcp::KeptServers>> =
+    std::sync::LazyLock::new(|| Arc::new(hyperme_providers::mcp::KeptServers::new(SEARCH_IDLE)));
+
+/// How long a search client stays kept without a search (review of PR 492): no session or
+/// event stream stays open for the app's lifetime.
+const SEARCH_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// One account's client for one remote server, with its keychain sign-in and request counter;
 /// `None` for a server that is not remote.
@@ -214,6 +228,58 @@ pub fn account_server(
         .ok_or_else(|| format!("no server {server}"))?;
     remote_server(found, remote, account, &store)?
         .ok_or_else(|| format!("{server} is not a remote server"))
+}
+
+/// The kept client of `account` on `connector`'s `server` for the similar-issues search
+/// (#476, see [`SEARCH_CLIENTS`]), with its key; built as [`account_server`] builds one the first
+/// time. It may read the Keychain: call it off the async threads.
+pub fn search_server(
+    app: &tauri::AppHandle,
+    connector: &str,
+    server: &str,
+    account: &str,
+) -> Result<
+    (
+        hyperme_providers::mcp::KeptKey,
+        Arc<hyperme_providers::mcp::RemoteServer>,
+    ),
+    String,
+> {
+    let config = config(app)?;
+    let registry = registry(app, &config)?;
+    let url = match registry
+        .get(connector)
+        .and_then(|c| c.server(server))
+        .map(|s| &s.transport)
+    {
+        Some(hyperme_core::registry::Transport::Http(url)) => url.clone(),
+        _ => return Err(format!("{server} is not a remote server")),
+    };
+    let key = hyperme_providers::mcp::KeptKey {
+        account: account.to_owned(),
+        connector: connector.to_owned(),
+        server: server.to_owned(),
+        url,
+    };
+    let client = SEARCH_CLIENTS.client(&key, || account_server(app, connector, server, account))?;
+    Ok((key, client))
+}
+
+/// The similar-issues search on a kept client (see [`SEARCH_CLIENTS`]): its answer as JSON, or
+/// `None` when it was skipped.
+pub async fn search_with(
+    key: &hyperme_providers::mcp::KeptKey,
+    client: &Arc<hyperme_providers::mcp::RemoteServer>,
+    tool: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let answer = SEARCH_CLIENTS
+        .call_tool_cached(key, client, tool, Some(arguments))
+        .await
+        .map_err(|e| e.to_string())?;
+    answer
+        .map(|result| serde_json::to_value(&result).map_err(|e| e.to_string()))
+        .transpose()
 }
 
 /// What one server's pulls did for one account.
