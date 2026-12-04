@@ -338,7 +338,8 @@ public final class BubbleController {
     }
 
     /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
-    /// it); done and error come after it, so it may be.
+    /// it); done and error come after it, so it may be. Rust agrees: its busy flag clears with the
+    /// engine's Idle, which comes straight after Done or Failed.
     var mayDrag: Bool { state.activity != .listening && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).

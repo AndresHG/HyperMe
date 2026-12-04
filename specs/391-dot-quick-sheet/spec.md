@@ -319,8 +319,11 @@ its answers.
   moves less than 4 pt is a click; past it the window server drags the bubble, so it moves with
   the cursor in the same frame (amended 3 December 2026, after the owner found Swift's own loop slow
   to follow); every drag gives exactly one drag started and one drag ended (design.md says how).
-  Until slice 6 snaps, a drag end outside the screen's usable area is put back inside it. Commands that arrive during a drag are applied when
-  it ends.
+  A drag end snaps (R-9, slice 6). Commands that arrive during a drag are applied when it ends,
+  except the activity and the voice level, which are applied at once. *Proposed, PR 462, awaiting
+  the owner's yes:* the activity also has done (briefly after a pasted or copied dictation, held
+  900 ms) and error (after a failed one, held 1500 ms), each followed by idle; and the voice
+  level of R-51 is a command, sent only while the bubble shows listening.
 - R-48. While the native bubble is shown, the bubble shall stay on screen when the pill's panel
   shows a pill state or a card (a dictation's pill, its done, error or retry states, or any card,
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
@@ -338,7 +341,9 @@ its answers.
   itself shows in the pill. With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
-  from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between.
+  from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Proposed, PR 462, awaiting the owner's yes:* Rust also sets done
+  and error (R-47); every dictation still ends idle. How done and error look is the style
+  coordinator's; until drawn they look like idle.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's

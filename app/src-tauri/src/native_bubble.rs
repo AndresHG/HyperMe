@@ -44,6 +44,13 @@ pub struct Send {
     pub after: Duration,
 }
 
+/// Whether a send still applies when its turn on the main thread comes: an immediate one always
+/// does (they all come from the one status task, in order); a held-back one only while no newer
+/// send was made since (`sent` was the count when it was made, `now` the count now).
+pub fn still_applies(send: Send, sent: u64, now: u64) -> bool {
+    send.after.is_zero() || sent == now
+}
+
 /// The bubble's activity across one run of the status loop (review of PR 429): it follows each
 /// status as `activity_for` says; idle right after done or error is held back so they show
 /// briefly; and when the loop ends (the engine's task is gone) a bubble left in any other state
@@ -791,6 +798,26 @@ mod tests {
         assert_eq!(follow.ended(), Some(send(Activity::Idle, now)));
         assert_eq!(follow.ended(), None);
         assert_eq!(ActivityFollower::default().ended(), None);
+    }
+
+    /// Review of PR 462: done shows even though idle is sent straight after it (an immediate send
+    /// always applies), and a held-back idle is dropped once a newer send was made.
+    #[test]
+    fn only_a_held_back_send_can_be_overtaken() {
+        let done = Send {
+            activity: Activity::Done,
+            after: Duration::ZERO,
+        };
+        let held = Send {
+            activity: Activity::Idle,
+            after: DONE_HOLD,
+        };
+        assert!(
+            still_applies(done, 1, 2),
+            "idle was counted before done reached Swift"
+        );
+        assert!(still_applies(held, 2, 2));
+        assert!(!still_applies(held, 2, 3), "a new recording came meanwhile");
     }
 
     /// The voice level reaches the bubble at most 30 times a second, only while listening, as

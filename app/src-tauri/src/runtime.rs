@@ -882,10 +882,12 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
         crate::bubble::mac::dismiss(app);
     }
     // Checked on the main thread, where activities reach Swift in order: a held-back idle
-    // that a newer activity overtook on its way is dropped there (review of PR 462).
+    // that a newer activity overtook on its way is dropped there; an immediate send always
+    // applies (reviews of PR 462).
     let apply = move |app: &AppHandle| {
         let _ = app.run_on_main_thread(move || {
-            if BUBBLE_SENDS.load(Ordering::SeqCst) != count {
+            let now = BUBBLE_SENDS.load(Ordering::SeqCst);
+            if !crate::native_bubble::still_applies(send, count, now) {
                 return;
             }
             BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
