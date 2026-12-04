@@ -561,6 +561,10 @@ where
         if settings.sounds {
             sounds.play(Sound::Start);
         }
+        // The send above woke the app's status task onto this worker's next slot, which other
+        // workers cannot take: let it run before the blocking reads below (the frontmost app,
+        // the history row), or the pill shows Recording only after them (review of #459).
+        tokio::task::yield_now().await;
         // Spec 151, R-1: the selection is read on its own thread while recording, so key-down
         // to recording is untouched; only an edit waits for it.
         let probe = edits

@@ -21,6 +21,9 @@ async fn key_down_records_before_connections_complete() {
 
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
+    // Recording goes out before the engine opens the connections and the history row (it
+    // yields to the status task first, review of #459); let it run on, with no time passing.
+    h.settle().await;
     // Both connections started, neither finished, and no time has passed.
     assert!(log.has("mic start"));
     assert!(log.has("speech open start"));
@@ -65,6 +68,9 @@ async fn mic_starts_before_the_history_entry() {
     let mut h = Harness::start(&log, speech, cleanup, settings());
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
+    // Recording goes out before the engine opens the connections and the history row (it
+    // yields to the status task first, review of #459); let it run on, with no time passing.
+    h.settle().await;
     let begin = log
         .entries()
         .iter()
@@ -130,6 +136,8 @@ async fn esc_cancels_at_every_stage() {
 
         h.send(Event::KeyDown).await;
         h.until(&Status::Recording).await;
+        // The session is open before Esc, as a real Esc comes later than the next poll.
+        h.settle().await;
         if stage != Status::Recording {
             tokio::time::sleep(ms(500)).await;
             h.send(Event::KeyUp).await;
@@ -690,6 +698,41 @@ async fn recording_does_not_wait_for_the_start_sound() {
     assert!(
         waited < block / 2,
         "Recording took {waited:?}, the sound holds {block:?}"
+    );
+}
+
+/// Review of #459: the work after Recording on the engine's thread (the frontmost app, the
+/// history row) must not hold Recording back from the status task, which the engine's send
+/// woke onto the same worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recording_does_not_wait_for_the_work_after_it() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "ok then");
+    let block = std::time::Duration::from_secs(2);
+    let mut h = Harness::start_with(
+        &log,
+        speech,
+        FakeCleanup::new(&log, "x"),
+        settings(),
+        FakeFocus {
+            app_blocks: block,
+            ..FakeFocus::textedit()
+        },
+    );
+    // Read statuses on a spawned task, as the app does: the engine's send then wakes it onto
+    // the engine's own worker.
+    let waited = tokio::spawn(async move {
+        let pressed = std::time::Instant::now();
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        (pressed.elapsed(), h)
+    })
+    .await
+    .unwrap()
+    .0;
+    assert!(
+        waited < block / 2,
+        "Recording took {waited:?}, the frontmost app holds {block:?}"
     );
 }
 
