@@ -149,7 +149,8 @@ impl AccountData for NoData {
     }
 }
 
-/// The Mac's zone; the pull's arguments name no date.
+/// A fixed UTC+1 offset, not the Mac's zone: neither pull's arguments name a date, so the zone
+/// changes nothing here.
 struct Local;
 
 impl Zone for Local {

@@ -19,10 +19,10 @@ timings only: no team, user, issue or workspace data.
 
 | Check | Result |
 | --- | --- |
-| The installed app's accounts | Google only: no Linear and no GitHub account, so no `linear:*` item of the owner's existed |
+| The installed app's accounts (read by hand from its `config.toml`) | Google only: no Linear and no GitHub account, so no `linear:*` item of the owner's existed |
 | The app's Keychain layout | every entry under `ai.hyperme.connector` lives in one shared item (`HyperMe keys`, `hyperme-platform/src/keychain.rs`). A second process writing it reads, changes and rewrites that whole item, so a test copy with another label could still overwrite the installed app's entries |
 | What the check used instead | its own service, `ai.hyperme.livecheck`, one item per account (`linear:livecheck`, `linear:livecheck#client`); the app's service is never read or written |
-| macOS Keychain prompt | none |
+| macOS Keychain prompt (seen by hand) | none |
 | Items left after the run | none (`security find-generic-password -s ai.hyperme.livecheck`: not found) |
 
 ## Sign-in (the app's own path)
@@ -53,7 +53,7 @@ Linear's settings.
 | `cursor` in the answer when `hasNextPage` is false | no (the key is absent) |
 | `limit` 1: one team, `cursor` present, `hasNextPage` true | yes, yes, yes |
 | Page 2 with that `cursor` | accepted, one team, a different team |
-| Settings' team list (`connector_settings::destination_choices`) | ok, 160 ms, same teams as `list_teams`, `more` false |
+| Settings' team list (`connector_settings::destination_choices`) | ok, 160 ms, the same number of teams as `list_teams` (the count is compared, not the teams), `more` false |
 
 The preset's `cursor = { arg = "cursor", next = "cursor", more = "hasNextPage" }` matches.
 
@@ -70,7 +70,7 @@ Linear and GitHub accounts both in the check's config, `ticket::plan_with`:
 | none | none | Linear (first in the list) | "first connected" |
 | GitHub | Linear | GitHub | none |
 
-A Linear plan calls `save_issue` with no `id` (R-13): yes. All rows match R-16 to R-16b.
+A Linear plan calls `save_issue` with no `id` (R-13): yes. That all rows match R-16 to R-16b is read by hand from the printed rows.
 
 ## Similar issues (R-27 to R-30)
 
@@ -82,7 +82,7 @@ open issue of one of the owner's teams.
 | Search made, arguments | yes, `{ fields, limit, query, team }` |
 | Latency, 5 runs | median 396 ms, 309 to 1,483 ms |
 | Answered within the 1.5 s cut-off | 5 of 5 (the slowest by 17 ms) |
-| Issues on the card | at most 3, open only |
+| Issues on the card | 2 in the last run (the count is printed per run, not checked against the limit of 3 or the open states) |
 | The issue the title came from is listed | yes |
 
 GitHub: the same path, a title from an open issue of the project's own public repository.
@@ -116,7 +116,7 @@ Linear, the title can go as plain text, and a dictated "OR" cannot reach beyond 
 
 | Check | Result |
 | --- | --- |
-| Pull | ok, 469 ms, assigned open issues found, every one mapped, none skipped, one page per state |
+| Pull | ok, 469 ms, assigned open issues found, every one mapped, none skipped (pages per state not measured) |
 | `get_user("me")` has an `id` | yes |
 | `statusType` values in the pull | `started`, `unstarted` |
 | Every `assigneeId` equals `get_user("me").id` | yes |
@@ -140,10 +140,17 @@ was not checked (no write).
 
 The GitHub preset keys mirrors by `id` (`fields = { id = "id", … }`), which GitHub's
 `search_issues` no longer sends. Every assigned issue is skipped, so **GitHub mirrors mirror
-nothing**, and a skipped item marks the answer incomplete, so no mirrored task is closed either.
+nothing**. A skipped item also marks the answer incomplete, so no mirrored task is closed either
+(from reading `sync.rs`, not observed).
 This is a 0.2 regression from a change on GitHub's server (the preset says its shape was checked on
 29 November 2026). Seen with the `gh` token, not the app's device-flow token. The answer's shape
 should not depend on the token, but this is unverified. Not fixed here.
+
+## Known limit of the check
+
+The check's Keychain store calls the `security` tool with the value on its command line (`-w`), as
+`google_live_check` does. So the refresh token and the client entry are briefly visible to
+`ps` on this Mac while that command runs. The app itself uses the Keychain API, not this tool.
 
 ## Not checked (no test issue)
 
