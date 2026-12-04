@@ -77,7 +77,7 @@ impl Commands {
     pub fn from_config(config: &Config, handler: Arc<dyn CommandHandler>) -> Option<Commands> {
         crate::preview::v0_2(config).then(|| Commands {
             handler,
-            table: KeywordTable::new(&config.commands.keywords),
+            table: KeywordTable::new(&super::keywords::rows(config)),
         })
     }
 
