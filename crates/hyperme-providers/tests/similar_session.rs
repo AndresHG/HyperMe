@@ -265,7 +265,10 @@ async fn a_warm_up_during_the_plan_leaves_the_search_one_round_trip() {
     let started = Instant::now();
     let client = kept.client(&key(), || build(mcp.url())).unwrap();
     let key = key();
-    let (warmed, ()) = tokio::join!(kept.warm(&key, &client), tokio::time::sleep(PLAN));
+    let (warmed, ()) = tokio::join!(
+        kept.warm(&key, &client, client.cached_token()),
+        tokio::time::sleep(PLAN)
+    );
     let planned = started.elapsed();
     assert!(matches!(warmed, Ok(true)), "{warmed:?}");
     assert_eq!(
@@ -304,7 +307,7 @@ async fn a_search_during_the_warm_up_opens_one_session() {
     let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
     let client = kept.client(&key(), || build(mcp.url())).unwrap();
     let key = key();
-    let (warmed, searched) = tokio::join!(kept.warm(&key, &client), async {
+    let (warmed, searched) = tokio::join!(kept.warm(&key, &client, client.cached_token()), async {
         tokio::time::sleep(ROUND_TRIP / 2).await;
         kept_search(&kept, &mcp).await
     });
@@ -328,7 +331,10 @@ async fn a_failed_warm_up_drops_the_client() {
     let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
     mcp.fail_next(10);
     let client = kept.client(&key(), || build(mcp.url())).unwrap();
-    assert!(!matches!(kept.warm(&key(), &client).await, Ok(true)));
+    assert!(!matches!(
+        kept.warm(&key(), &client, client.cached_token()).await,
+        Ok(true)
+    ));
     assert_eq!(kept.len(), 0);
     mcp.fail_next(0);
     assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
@@ -352,7 +358,10 @@ async fn a_failed_warm_up_drops_the_client() {
         })
         .unwrap();
     let before = mcp.requests();
-    assert!(matches!(tokenless.warm(&key(), &client).await, Ok(false)));
+    assert!(matches!(
+        tokenless.warm(&key(), &client, client.cached_token()).await,
+        Ok(false)
+    ));
     assert_eq!(mcp.requests(), before, "nothing sent without a token");
     assert_eq!(tokenless.len(), 0);
 }
@@ -366,7 +375,11 @@ async fn an_unused_warm_up_is_dropped_when_idle() {
     let idle = Duration::from_millis(300);
     let kept = Arc::new(KeptServers::new(idle));
     let client = kept.client(&key(), || build(mcp.url())).unwrap();
-    assert!(kept.warm(&key(), &client).await.unwrap());
+    assert!(
+        kept.warm(&key(), &client, client.cached_token())
+            .await
+            .unwrap()
+    );
     drop(client);
     assert_eq!(kept.len(), 1);
     tokio::time::sleep(idle * 2).await;

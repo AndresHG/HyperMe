@@ -548,12 +548,18 @@ impl RemoteServer {
         }
     }
 
-    /// Opens the session with the account's cached token only, as
-    /// [`call_tool_cached`](Self::call_tool_cached) would, and calls no tool: `Ok(false)`,
-    /// skipped, when there is no fresh token or the server refuses it (R-32). The open session
-    /// is kept for the next call (#476).
-    pub async fn open_cached(&self) -> Result<bool, ConnectorError> {
-        let Some(token) = self.auth.cached() else {
+    /// The account's cached access token (R-32), as
+    /// [`call_tool_cached`](Self::call_tool_cached) reads it. A stored token (GitHub's) is a
+    /// Keychain read: call this off the async threads.
+    pub fn cached_token(&self) -> Option<AccessToken> {
+        self.auth.cached()
+    }
+
+    /// Opens the session with `token`, read by [`cached_token`](Self::cached_token), and calls
+    /// no tool: `Ok(false)`, skipped, with no token or when the server refuses it (R-32). The
+    /// open session is kept for the next call (#476). Nothing is counted and no words are sent.
+    pub async fn open_with(&self, token: Option<AccessToken>) -> Result<bool, ConnectorError> {
+        let Some(token) = token else {
             return Ok(false);
         };
         match self.session_with(&token).await {
@@ -731,14 +737,16 @@ impl KeptServers {
 
     /// Opens `client`'s session ahead of its first read (#476): when the router recognizes a
     /// ticket, so the session is open by the time the ticket is planned and its similar search
-    /// runs. `Ok(true)` when it opened; like a read, anything else drops the client, and an
-    /// open session is kept another `idle`.
+    /// runs. `token` is [`RemoteServer::cached_token`], read off the async threads. `Ok(true)`
+    /// when it opened; like a read, anything else drops the client, and an open session is kept
+    /// another `idle`.
     pub async fn warm(
         self: &Arc<Self>,
         key: &KeptKey,
         client: &Arc<RemoteServer>,
+        token: Option<AccessToken>,
     ) -> Result<bool, ConnectorError> {
-        let result = client.open_cached().await;
+        let result = client.open_with(token).await;
         self.settle(key, client, matches!(result, Ok(true)));
         result
     }

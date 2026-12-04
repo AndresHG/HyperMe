@@ -35,7 +35,8 @@ pub struct SimilarSearch {
     similar: Similar,
 }
 
-/// An account a ticket's similar search may go to, known before the ticket is planned (#476).
+/// The account a ticket's similar search will likely go to, known before the ticket is planned
+/// (#476).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchTarget {
     pub account: String,
@@ -43,31 +44,29 @@ pub struct SearchTarget {
     pub server: String,
 }
 
-/// The accounts a ticket's similar search may go to (#476): each tracker account whose ticket
-/// action has a similar search its preset reads, on the server [`search`] would use. None with
-/// the 0.3 switch off. The app opens their search sessions while the ticket is planned.
-pub fn targets(
+/// The account a ticket said in `words` most likely searches (#476), for its session to open
+/// while the ticket is planned: the one [`plan_with`](crate::commands::ticket::plan_with) would
+/// most likely pick (the tracker or team named, else the default or `last_used`), never every
+/// tracker. `None` with the 0.3 switch off, or when that account's preset reads no similar
+/// search.
+pub fn likely_target(
     registry: &Registry,
     connectors: &crate::config::Connectors,
+    words: &str,
+    last_used: Option<&str>,
     v0_3: bool,
-) -> Vec<SearchTarget> {
+) -> Option<SearchTarget> {
     if !v0_3 {
-        return Vec::new();
+        return None;
     }
-    crate::commands::ticket::tracker_accounts(registry, connectors)
-        .into_iter()
-        .filter(|(_, connector, action, _)| {
-            action
-                .similar
-                .as_ref()
-                .is_some_and(|s| connector.access(&s.tool) == ToolAccess::Read)
-        })
-        .map(|(account, connector, _, server)| SearchTarget {
-            account,
-            connector: connector.id.clone(),
-            server,
-        })
-        .collect()
+    let (account, connector, action, server) =
+        crate::commands::ticket::likely_tracker(registry, connectors, words, last_used)?;
+    let similar = action.similar.as_ref()?;
+    (connector.access(&similar.tool) == ToolAccess::Read).then(|| SearchTarget {
+        account,
+        connector: connector.id.clone(),
+        server,
+    })
 }
 
 /// One similar open issue: its key (`MOB-31`, `#42`), title and link.

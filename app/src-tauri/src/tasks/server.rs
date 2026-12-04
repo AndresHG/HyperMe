@@ -265,27 +265,35 @@ pub fn search_server(
     Ok((key, client))
 }
 
-/// Opens the kept search clients of `targets` ahead of the search (#476): called when the
-/// router recognizes a ticket, so each session opens while the ticket is planned. Nothing waits
-/// for it; a client that cannot open is dropped, as after a failed search, and one never
-/// searched is dropped after [`SEARCH_IDLE`].
-pub fn warm_search(
-    app: &tauri::AppHandle,
-    targets: &[hyperme_core::commands::similar::SearchTarget],
-) {
-    for target in targets.iter().cloned() {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            // Built off the async threads: it may read the Keychain.
-            let built = tokio::task::spawn_blocking(move || {
-                search_server(&app, &target.connector, &target.server, &target.account)
-            })
-            .await;
-            if let Ok(Ok((key, client))) = built {
-                let _ = SEARCH_CLIENTS.warm(&key, &client).await;
-            }
-        });
-    }
+/// Opens the kept search client of the account a ticket said in `words` most likely goes to,
+/// ahead of its search (#476; owner, 4 December 2026): called when the router is sure of a
+/// ticket, so the session opens while the ticket is planned. No words are sent. The config,
+/// history and Keychain reads happen off the async threads. Nothing waits for it; a client that
+/// cannot open is dropped, as after a failed search, and one never searched is dropped after
+/// [`SEARCH_IDLE`].
+pub fn warm_search(app: &tauri::AppHandle, words: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tokio::task::spawn_blocking(move || {
+            let config = config(&app).ok()?;
+            let registry = registry(&app, &config).ok()?;
+            let target = crate::voice_commands::warm_target(&registry, &config, &words, || {
+                crate::runtime::with_history(&app, |h| {
+                    h.last_ticket_account(hyperme_core::commands::ticket::CREATE_TICKET)
+                })
+                .ok()
+                .flatten()
+            })?;
+            let (key, client) =
+                search_server(&app, &target.connector, &target.server, &target.account).ok()?;
+            let token = client.cached_token();
+            Some((key, client, token))
+        })
+        .await;
+        if let Ok(Some((key, client, token))) = built {
+            let _ = SEARCH_CLIENTS.warm(&key, &client, token).await;
+        }
+    });
 }
 
 /// The similar-issues search on a kept client (see [`SEARCH_CLIENTS`]): its answer as JSON, or

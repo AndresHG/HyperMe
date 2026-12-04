@@ -240,6 +240,13 @@ action: GitHub or Linear.
   fresh, skips the search ("Could not check for similar issues") when there is none, and treats a
   `401` as the same skip with no renewal. Today's `RemoteServer::call_tool` refreshes before the
   request and renews on a `401` (`mcp.rs`), so the search needs its own call path (design.md).
+- R-32a. The search's session may open before the card, with no words sent: once the router is
+  sure the words are a ticket (a ticket keyword at their start, or the classifier's ticket row;
+  not a ticket keyword further on), the app may open the session of the one account the ticket
+  most likely goes to: the tracker or team named in the words, else the default or the last used
+  (R-16a, R-16b), never every tracker. It opens with the cached token only, as R-32, and is kept
+  for the search; it opens even when the ticket is then dropped, and is ended after 10 idle
+  minutes. A rare wasted connection is accepted (owner, 4 December 2026: "Yes, narrowed"; #476).
 - R-33. The search shall be skipped, with no line on the card, when the cleaned title has no
   words left.
 - R-34. When a Linear ticket's text contains `@name`, which Linear turns into a mention that
@@ -375,6 +382,10 @@ Every test runs offline against fakes: the fake OAuth server and the fake MCP se
   With an expired cached access token, or none, the search is skipped with the same line, with no
   request to the token endpoint or the MCP server. A title of only `OR "repo:x"` makes no search
   and shows no line. (R-32, R-33)
+- AC-20a. With GitHub and Linear connected, "ticket in Linear for …" (a ticket keyword at the
+  start) opens only Linear's search session before the card (no GitHub client is built and no
+  GitHub Keychain item is read); "is the bug in the release fixed" opens none; with the fake, the
+  search after a session opened during the plan costs one request. (R-32a)
 - AC-21. Editing the title with ⌘K during a search drops it: one new search runs with the new
   title, and the old answer, arriving later, changes nothing. (R-31)
 - AC-22. A Linear ticket whose text has `@sam` shows "Linear will notify: @sam" on the card; a

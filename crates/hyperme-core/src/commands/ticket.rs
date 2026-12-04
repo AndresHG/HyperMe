@@ -260,23 +260,50 @@ fn action_server(connector: &Connector, action: &Action) -> String {
         .unwrap_or_default()
 }
 
-/// Every account that can take a ticket, in the order they were added, with its connector,
-/// its ticket action and that action's server.
-pub(crate) fn tracker_accounts<'a>(
+/// The account a ticket said in `words` most likely goes to, before its fields are filled
+/// (#476), with its connector, ticket action and that action's server. As
+/// [`plan_with`]: a tracker named in the words, then a repository or team of it named in the
+/// words, else the default, or the last used (`last_used`, R-16a, R-16b). `None` with no
+/// tracker connected.
+pub(crate) fn likely_tracker<'a>(
     registry: &'a Registry,
     connectors: &'a Connectors,
-) -> Vec<(String, &'a Connector, &'a Action, String)> {
-    trackers(registry, connectors)
-        .into_iter()
-        .map(|t| {
-            (
-                t.account.id(),
-                t.connector,
-                t.action,
-                action_server(t.connector, t.action),
-            )
+    words: &str,
+    last_used: Option<&str>,
+) -> Option<(String, &'a Connector, &'a Action, String)> {
+    let all = trackers(registry, connectors);
+    let heard: Vec<&str> = words.split_whitespace().collect();
+    let named: Vec<Tracker<'a>> = all
+        .iter()
+        .filter(|t| said_in(&heard, &t.connector.name) || said_in(&heard, &t.connector.id))
+        .copied()
+        .collect();
+    let scope = if named.is_empty() { &all } else { &named };
+    let by_place: Vec<Tracker<'a>> = scope
+        .iter()
+        .filter(|t| {
+            places(**t)
+                .iter()
+                .flat_map(|p| p.exact.iter().chain(&p.loose))
+                .any(|name| said_in(&heard, name))
         })
-        .collect()
+        .copied()
+        .collect();
+    let chosen = match (by_place.as_slice(), scope.as_slice()) {
+        ([one], _) | (_, [one]) => *one,
+        _ if !named.is_empty() => scope
+            .iter()
+            .find(|t| default_place(**t).is_some())
+            .copied()
+            .unwrap_or(scope[0]),
+        _ => fallback(&all, last_used).ok()?.0.tracker,
+    };
+    Some((
+        chosen.account.id(),
+        chosen.connector,
+        chosen.action,
+        action_server(chosen.connector, chosen.action),
+    ))
 }
 
 /// GitHub is the only tracker (one or more accounts): the schema, matching, refusals and card

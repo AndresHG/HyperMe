@@ -114,9 +114,11 @@ cut-off for GitHub (the owner's call) or opening the client before the search is
 ## Opening the session while the ticket is planned (fake only)
 
 After the live run (PR 500), the cold search was the one left over 1.5 s. The app now opens the
-kept search client of every account a ticket may go to as soon as the router picks the ticket
-row (a stage 1 keyword hit, or the classifier's answer), while stage 3 fills the ticket in and
-it is planned (`Stages::understand_noting`, `similar::targets`, `KeptServers::warm`). The same
+kept search client of the one account a ticket most likely goes to (the tracker or team named,
+else the default or the last used) as soon as the router is sure of the ticket row (a ticket
+keyword at the start of the words, or the classifier's answer), while stage 3 fills the ticket
+in and it is planned (`Stages::understand_noting`, `similar::likely_target`,
+`KeptServers::warm`; owner, 4 December 2026, spec 382 R-32a). The same
 kept client, the 10-minute idle drop and the drop on failure apply to it.
 
 On the fake, with every request held 100 ms and the plan standing in at 600 ms
@@ -136,5 +138,7 @@ one never searched is dropped after the idle time (`an_unused_warm_up_is_dropped
 
 What it suggests live (an estimate, not measured): GitHub's cold opening took about 0.8 s of the
 1.8 s, which now overlaps the plan, so the first search would cost about the warm 1.0 s,
-provided the plan takes at least as long as the opening. With two trackers, both sessions open,
-and the one the ticket does not go to is dropped after 10 idle minutes. No live call was made.
+provided the plan takes at least as long as the opening. A ticket keyword further on in the
+words ("create a ticket for …") is not sure, so that phrasing opens nothing early and its first
+search stays cold. A session opened for a ticket that is then dropped, or that goes to another
+tracker, is ended after 10 idle minutes. No live call was made.
