@@ -2135,8 +2135,8 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 export type PillView_Deserialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
-	 *  391); the page picks the icon and colour from it.
+	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+	 *  and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -2151,8 +2151,8 @@ export type PillView_Deserialize = {
 export type PillView_Serialize = {
 	/**
 	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-	 *  `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
-	 *  391); the page picks the icon and colour from it.
+	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+	 *  and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */

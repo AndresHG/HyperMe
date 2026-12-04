@@ -11,6 +11,9 @@ mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
 #[cfg(any(target_os = "macos", test))]
 mod bubble;
+// Spec 391, slice 6: the native bubble's saved place and the Dock's band; pure.
+#[cfg(any(target_os = "macos", test))]
+mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
@@ -176,6 +179,10 @@ fn main() {
                     runtime::data_dir(app.handle()).join("config.toml"),
                 ),
             );
+            // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
+            // on; card keys then read the remembered answer from any thread.
+            #[cfg(target_os = "macos")]
+            hyperme_platform::card_keys::macos::watch_input_source();
             // R-22: a menu-bar app, no Dock icon until a window such as Home opens.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -211,6 +218,11 @@ fn main() {
                         .as_deref()
                         .is_none_or(|c| c.dictation.show_while_idle),
                 );
+            }
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::active() {
+                add_reset_position(app.handle(), &menu.menu)?;
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
@@ -387,6 +399,19 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     Ok(tray_menu(menu, status, retry))
 }
 
+/// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
+/// bubble's right-click menu too. Only with the native bubble (R-37: the preview off has none).
+#[cfg(target_os = "macos")]
+fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
+    let after = menu
+        .items()?
+        .iter()
+        .position(|i| i.id() == "settings")
+        .map_or(0, |i| i + 1);
+    menu.insert(&item, after)
+}
+
 #[cfg(target_os = "macos")]
 type Tray = TrayMenu;
 #[cfg(target_os = "macos")]
@@ -512,6 +537,35 @@ mod tests {
             "activate",
         ] {
             assert!(!install.contains(call), "install calls {call}");
+        }
+    }
+
+    /// R-2, issue 410 (item 5): the code behind the native bubble's hover, menu and moves never
+    /// makes a window key, orders one to the front or activates the app. Comments are left out,
+    /// since they say what is never done.
+    #[test]
+    fn the_bubbles_code_never_takes_focus() {
+        for (name, source) in [
+            ("bubble.rs", include_str!("bubble.rs")),
+            ("native_bubble.rs", include_str!("native_bubble.rs")),
+            ("bubble_place.rs", include_str!("bubble_place.rs")),
+        ] {
+            let code: String = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for call in [
+                "makeKey",
+                "make_key",
+                "orderFront",
+                "order_front",
+                "activate",
+                "set_focus",
+                "makeMain",
+            ] {
+                assert!(!code.contains(call), "{name} calls {call}");
+            }
         }
     }
 }
