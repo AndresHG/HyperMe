@@ -91,7 +91,7 @@ One test event was created on the primary calendar, 30 minutes on the next day, 
 - The test event was deleted with `delete_event` on `/mcp/v1`. Google asked an approval ("Allow
   HyperMe to use delete_event?"); the first choice was picked in the terminal (the calendar's
   first choice is `ALLOW_ONCE`, as in the 27 November check), and the answer was an empty object
-  with no error.
+  with no error. The owner then checked his calendar: the event is gone.
 - The `google:livecheck` Keychain entry was deleted after each scope's runs. Google's revoke
   endpoint was never called.
 - Signing in with `calendar.events` added that scope to the owner's grant for his own OAuth
