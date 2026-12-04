@@ -170,3 +170,45 @@ fn a_partly_read_phrase_keeps_the_model_value() {
     let checked = check_dates(&arguments, "Recuérdame MAÑANA llamar", NOW);
     assert_eq!(checked[0].check, DateCheck::Agree("2026-11-27".to_owned()));
 }
+
+fn read_event(words: &str) -> Option<String> {
+    dates::resolve_as(words, NOW, dates::Reading::Event).map(|s| s.to_string())
+}
+
+/// Spec 232 R-25, AC-13: an event's bare hour from 1 to 6 is in the afternoon, and an hour may
+/// be a word after "at" or "a las"; "am", "pm" and a part of the day still decide.
+#[test]
+fn an_event_reads_lunch_at_one_as_13_00() {
+    let cases = [
+        ("on Thursday at one", "2026-12-03T13:00"),
+        ("el jueves a la una", "2026-12-03T13:00"),
+        ("tomorrow at 1", "2026-11-27T13:00"),
+        ("tomorrow at 6:30", "2026-11-27T18:30"),
+        ("tomorrow at seven", "2026-11-27T07:00"),
+        ("tomorrow at 1 am", "2026-11-27T01:00"),
+        ("mañana a las tres de la mañana", "2026-11-27T03:00"),
+        ("mañana a las doce", "2026-11-27T12:00"),
+        ("Friday at 10", "2026-11-27T10:00"),
+    ];
+    for (words, expected) in cases {
+        assert_eq!(read_event(words).as_deref(), Some(expected), "{words}");
+    }
+    // A number word with no "at" before it is not an hour.
+    assert_eq!(read_event("Thursday one"), None);
+    // Spanish "once" is eleven after "a las", never in English "at once" (review of PR 468).
+    assert_eq!(
+        read_event("mañana a las once").as_deref(),
+        Some("2026-11-27T11:00")
+    );
+    assert_eq!(read_event("tomorrow at once"), None);
+}
+
+/// Spec 232 R-36: tasks read hours as before the event reading existed.
+#[test]
+fn tasks_read_hours_as_before() {
+    assert_eq!(
+        read("tomorrow at 1", NOW).as_deref(),
+        Some("2026-11-27T01:00")
+    );
+    assert_eq!(read("on Thursday at one", NOW), None);
+}

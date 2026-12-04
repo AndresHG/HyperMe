@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::tools::ToolRegistry;
+use crate::config::Config;
 use crate::dictionary;
 
 /// One row of `[[commands.keywords]]`.
@@ -17,7 +18,9 @@ pub struct KeywordRow {
     pub description: String,
     /// Words or short phrases. Case and punctuation never matter. A keyword written without
     /// accents matches with or without them; one written with accents needs them, so
-    /// "cuándo" (a question) is not "cuando" (a conjunction).
+    /// "cuándo" (a question) is not "cuando" (a conjunction). A phrase with "…" in it matches
+    /// with up to [`GAP`] words in place of each "…" ("put … on my calendar"), and wins over
+    /// another row's keywords said inside it ("add … to my calendar" over "add").
     pub words: Vec<String>,
     /// The tools offered when the row matches: names, or patterns with `*` for connector tools
     /// (`*__create_issue`).
@@ -46,11 +49,23 @@ pub enum Stage1 {
     Miss { rows: Vec<String> },
 }
 
-/// A keyword as compared: its words, and whether accents must match.
+/// A keyword as compared: its words (in parts split at "…"), and whether accents must match.
 #[derive(Debug, Clone)]
 struct Keyword {
-    words: Vec<String>,
+    parts: Vec<Vec<String>>,
     exact: bool,
+}
+
+/// The most words a "…" in a keyword stands for.
+pub const GAP: usize = 8;
+
+/// Where a keyword was found: the words `start..end` of the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Found {
+    start: usize,
+    end: usize,
+    /// A phrase with a gap ("put … on my calendar").
+    gapped: bool,
 }
 
 /// The keyword table, prepared once from config.
@@ -67,14 +82,41 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Where `keyword` first starts in `said` (its words and their folded forms), if anywhere.
-fn find(keyword: &Keyword, said: &[String], folded: &[String]) -> Option<usize> {
-    let haystack = if keyword.exact { said } else { folded };
-    let n = keyword.words.len();
+/// Where `part` starts in `haystack` at or after `from`, and before `until`, if anywhere.
+fn find_part(haystack: &[String], part: &[String], from: usize, until: usize) -> Option<usize> {
+    let n = part.len();
     if n == 0 || n > haystack.len() {
         return None;
     }
-    (0..=haystack.len() - n).find(|&at| haystack[at..at + n] == keyword.words[..])
+    (from..=(haystack.len() - n).min(until)).find(|&at| haystack[at..at + n] == part[..])
+}
+
+/// Where `keyword` first starts in `said` (its words and their folded forms), if anywhere.
+fn find(keyword: &Keyword, said: &[String], folded: &[String]) -> Option<Found> {
+    let haystack = if keyword.exact { said } else { folded };
+    let (first, rest) = keyword.parts.split_first()?;
+    let mut from = 0;
+    while let Some(start) = find_part(haystack, first, from, usize::MAX) {
+        let mut end = start + first.len();
+        let whole = rest
+            .iter()
+            .all(|part| match find_part(haystack, part, end, end + GAP) {
+                Some(at) => {
+                    end = at + part.len();
+                    true
+                }
+                None => false,
+            });
+        if whole {
+            return Some(Found {
+                start,
+                end,
+                gapped: !rest.is_empty(),
+            });
+        }
+        from = start + 1;
+    }
+    None
 }
 
 /// The tools of `row` that the registry has, each once.
@@ -88,6 +130,22 @@ fn row_tools(registry: &ToolRegistry, row: &KeywordRow) -> Vec<String> {
         }
     }
     tools
+}
+
+/// The built-in tools that exist only while the 0.3 preview is on (spec 232 R-36).
+const V0_3_TOOLS: [&str; 1] = [super::event::CREATE_EVENT];
+
+/// The keyword rows of `config`, without those whose every tool exists only in 0.3 while the
+/// 0.3 preview is off, so words such as "schedule" read as on 0.2 (spec 232 R-36).
+pub fn rows(config: &Config) -> Vec<KeywordRow> {
+    let v0_3 = crate::preview::v0_3(config);
+    config
+        .commands
+        .keywords
+        .iter()
+        .filter(|row| v0_3 || !row.tools.iter().all(|t| V0_3_TOOLS.contains(&t.as_str())))
+        .cloned()
+        .collect()
 }
 
 /// `tools` with `just_dictation` last, always offered (R-8a).
@@ -107,11 +165,19 @@ impl KeywordTable {
                     .words
                     .iter()
                     .map(|keyword| {
-                        let said = words(keyword);
-                        let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
+                        let said: Vec<Vec<String>> = keyword
+                            .split(['…'])
+                            .flat_map(|part| part.split("..."))
+                            .map(words)
+                            .filter(|part| !part.is_empty())
+                            .collect();
+                        let folded: Vec<Vec<String>> = said
+                            .iter()
+                            .map(|part| part.iter().map(|w| dictionary::key(w)).collect())
+                            .collect();
                         let exact = said != folded;
                         Keyword {
-                            words: if exact { said } else { folded },
+                            parts: if exact { said } else { folded },
                             exact,
                         }
                     })
@@ -153,20 +219,43 @@ impl KeywordTable {
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         let mut matched = Vec::new();
         for (row, keywords) in &self.rows {
-            let Some(at) = keywords
+            let found: Vec<Found> = keywords
                 .iter()
                 .filter_map(|k| find(k, &said, &folded))
-                .min()
-            else {
+                .collect();
+            let Some(at) = found.iter().map(|f| f.start).min() else {
                 continue;
             };
             let tools = row_tools(registry, row);
             if !tools.is_empty() {
-                matched.push((row, at, tools));
+                matched.push((row, at, tools, found));
+            }
+        }
+        // A gapped phrase that holds every keyword of the other rows it met wins alone: "add
+        // lunch to my calendar" is an event, not a task. One row at most can hold them all.
+        if matched.len() > 1 {
+            let covering = |i: usize| -> Option<usize> {
+                matched[i].3.iter().filter(|f| f.gapped).find_map(|span| {
+                    let holds = matched.iter().enumerate().all(|(j, other)| {
+                        j == i
+                            || other
+                                .3
+                                .iter()
+                                .all(|f| f.start >= span.start && f.end <= span.end)
+                    });
+                    holds.then_some(span.start)
+                })
+            };
+            let winners: Vec<(usize, usize)> = (0..matched.len())
+                .filter_map(|i| covering(i).map(|at| (i, at)))
+                .collect();
+            if let [(i, at)] = winners[..] {
+                let (row, _, tools, _) = matched.swap_remove(i);
+                matched = vec![(row, at, tools, Vec::new())];
             }
         }
         match matched.as_slice() {
-            [(row, at, tools)] => Stage1::Hit {
+            [(row, at, tools, _)] => Stage1::Hit {
                 command: row.command.clone(),
                 tools: with_dictation(tools.clone()),
                 confidence: if *at == 0 {
@@ -178,7 +267,7 @@ impl KeywordTable {
             _ => Stage1::Miss {
                 rows: matched
                     .iter()
-                    .map(|(row, _, _)| row.command.clone())
+                    .map(|(row, _, _, _)| row.command.clone())
                     .collect(),
             },
         }

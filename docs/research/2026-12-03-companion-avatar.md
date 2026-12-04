@@ -10,9 +10,11 @@ Animation ("How Hyper is built, with no paid plan"); the Rive sections further d
 record of the earlier recommendation. Rounds three and four, Hyper alone, are [hyper.html](../ux/hyper.html).
 **Round five, 4 December 2026:** [hyper-round-5.html](../ux/hyper-round-5.html) puts depth ("a 3D
 version"), size, feet, the dictating look, a reaction to the open panel and the working look to the
-owner as questions 12 to 18 ("Asked by the owner, 4 December 2026 (round five)" below). Nothing in
-round five is decided. Questions 2, 3, 4 and 6 are open too; question 2 (size) is asked again in round
-five. Spec 391 is amended only after they are answered.
+owner as questions 12 to 18 ("Asked by the owner, 4 December 2026 (round five)" below). He
+answered the same day ("Decided by the owner, 4 December 2026 (round five)" below): more volume, no
+feet, today's bars, presenting the panel with a hand, the dot circling while working, the panel up
+and to the left; the size (72 or 96 pt) is picked later on his own desktop. Questions 4 and 6 stay
+open. Spec 391 is amended separately, agreed with the 0.2 coordinator.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
 published CPU or memory figures were found for any option, so cost claims below come from how each
@@ -78,11 +80,18 @@ After testing the real Hyper on his Mac (`docs/results/2026-12-04-hyper-gate.md`
   session): rounded bars beside the violet dot that jump with each syllable, and the dot pulses with
   the voice. They replace the three waves.
 
+**Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
+name dropped from round two (it clashes with another company's product), still in one commit message
+on the branch, does not reach `master`.
+
 ## Asked by the owner, 4 December 2026 (round five)
 
 Said directly to the style coordinator (dictated), after he chose to see states and size on one
 page. These are asks, not yet decisions; the options are in
 [hyper-round-5.html](../ux/hyper-round-5.html), and spec 391 is amended only after he answers.
+*He answered the same day: see
+["Decided by the owner, 4 December 2026 (round five)"](#decided-by-the-owner-4-december-2026-round-five).
+This section stays as the record of what was asked.*
 
 - "I like the current Hyper version that we have, but I don't know if we could do some like a 3D
   version of it, to be a bit more, you know. Because the two dimensions are a bit meh. If we could
@@ -98,7 +107,8 @@ page. These are asks, not yet decisions; the options are in
 
 The last ask changes what he said earlier the same day: he had chosen "B. Bars" for dictating and
 said of the bars and the small movements "Good as they are" (D-11). It is recorded here as a new
-ask, not yet a decision; D-11 stands until he picks one of round five's options.
+ask, not yet a decision; D-11 stands until he picks one of round five's options. *He then kept
+today's bars and withdrew this ask himself, so D-11 stands (see the decisions below).*
 
 Where the panel sits ("the top left of the head of Hyper") is behaviour, which the 0.2 coordinator
 owns (spec 391, R-10: today the sheet is centred on the bubble). Round five shows Hyper's reaction
@@ -201,9 +211,52 @@ still wants it after seeing B on his Mac, the first step is a measured spike of 
 the transparent panel (does it draw on a see-through window, what it adds to memory, what it
 costs while a movement plays).
 
-**Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
-name dropped from round two (it clashes with another company's product), still in one commit message
-on the branch, does not reach `master`.
+## Decided by the owner, 4 December 2026 (round five)
+
+Dictated to the style coordinator directly. His first reply, on the letters of
+[hyper-round-5.html](../ux/hyper-round-5.html):
+
+> "So starting from the top first one like B, more volume I think it's fine. Then the size. I am
+> between 72 points and 96 points. I'm not sure if the size that I see here is like real, but
+> between one of those two. Then on the weight in a small fit, I think it's maybe better without
+> fit, I'm thinking now. It's like a robot that is floating in the air. I think it's maybe better
+> without fit. Then in number four, dictating I think today fast parse is better. I think I like
+> the current ones. And then on number five, when the panel opens, yes, the B, the recommended. I
+> think I like that one. I don't know if I would move the yes, I think that that one is fine.
+> Whenever it's working, yes, the recommended A is good."
+
+(Dictated: "weight" is waiting, "fit" is feet, "fast parse" is fast bars.)
+
+Then the style coordinator asked two questions. On size, offered "On my desktop, later
+(Recommended)", "72 pt" or "96 pt", he chose "On my desktop, later (Recommended)". On where the
+panel opens, offered "Centred above, as today (Recommended)" or "Up and to the left", he answered:
+
+> "I think,.I think it's better to do it up and left. with a rule as you mentioned when it is on the
+> left side. the reason is: Generally speaking I will have it on on the sides of the screen, so it's
+> not like blocking my view. So generally speaking it will be on the like Hyper will be on the right
+> bottom side of my screen. So that's why I think it's interesting to open it in the top left. And
+> yes, of course, you will have to be like flexible to depending on where Hyper is on the screen to
+> open the panel on a different place. But that's my reasoning."
+
+What that decides:
+
+1. **Depth:** B, more volume. Real 3D is not pursued.
+2. **Size:** 72 or 96 pt, picked on his own desktop from one short test copy when Hyper goes into
+   the real bubble. The cell stays 60 pt until then.
+3. **Feet:** none. The small movements while waiting stay as they are (shake, lean left or right,
+   hop). He withdrew his ask for leg movement himself ("a robot that is floating in the air").
+4. **Dictating:** today's bars stay. D-11 stands, and he withdrew the slow-waves ask himself.
+5. **When the panel opens:** B, Hyper looks at the panel and presents it with a hand, then holds
+   the pose while it is open.
+6. **Working:** A, Hyper looks up and the violet dot circles its head. This differs from spec 391
+   R-51's "the dot breathes slowly", which is amended with the spec.
+7. **Where the panel opens:** up and to the left of Hyper's head when Hyper is at the bottom right,
+   with a rule that follows where Hyper is on the screen. The rule, and spec 391 R-10, belong to the
+   behaviour side (the 0.2 coordinator), which has his words; he has not seen a rule yet.
+
+**What follows.** The looks (more volume, presenting the panel, the dot circling while working) are
+being built in `Hyper.swift` in their own pull request, not yet wired into the bubble. Spec 391 is
+amended separately, agreed with the 0.2 coordinator.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
@@ -516,7 +569,8 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 ## Questions for the owner
 
 1. **Which character?** *Answered, 3 December 2026: "A: Hyper".*
-2. **How big?** 72, 96 or 120 pt.
+2. **How big?** 72, 96 or 120 pt. *Asked again as question 13; answered 4 December 2026: 72 or 96 pt,
+   picked later on his own desktop.*
 3. **Alive or still when nothing happens?** Still costs nothing. Alive blinks and waves now and then,
    at a small, steady battery cost that we would measure on your Mac first. Recommended: still to
    start, and alive as a setting once measured.
@@ -544,21 +598,19 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 10. **Dictating:** *answered with question 9: the glass pill with the violet dot on the left.*
 11. **Motion when waiting:** *answered, 4 December 2026: a small movement every 20 to 60 s (D-11).*
 
-Round five, 4 December 2026, all open ([hyper-round-5.html](../ux/hyper-round-5.html), section 8):
+Round five, 4 December 2026 ([hyper-round-5.html](../ux/hyper-round-5.html), section 8), all
+answered the same day ("Decided by the owner, 4 December 2026 (round five)" above):
 
-12. **How solid should Hyper look?** Flat as today, more volume, or a real 3D model. Recommended:
-    more volume.
-13. **How big?** (Question 2 again.) 60, 72 or 96 pt. Recommended: 72 pt.
-14. **Small feet, and which foot movement while waiting?** A weight shift, a foot tap, a small
-    shuffle, all three, or no feet. Recommended: the weight shift.
-15. **What replaces the fast bars while dictating?** Slower bars, a slow wave, or wide soft shapes.
-    Recommended: the slow wave.
-16. **How should Hyper react when the panel opens?** Looks at it, looks and presents it with a
-    hand, or leans towards it. Recommended: looks and presents.
-17. **How should Hyper look while it works?** The dot circles its head, the dot breathes, or a
-    light sweeps the visor. Recommended: the dot circles its head.
-18. **Where should the panel sit?** Centred above Hyper as today, or up and to the left of its
-    head. Passed on to the 0.2 coordinator, who owns it; no recommendation from the look side.
+12. **How solid should Hyper look?** *Answered: B, more volume.*
+13. **How big?** (Question 2 again.) *Answered: "On my desktop, later (Recommended)": 72 or 96 pt,
+    picked from a test copy on his desktop.*
+14. **Small feet, and which foot movement while waiting?** *Answered: no feet; the small movements
+    stay as they are.*
+15. **What replaces the fast bars while dictating?** *Answered: nothing; today's bars stay (D-11).*
+16. **How should Hyper react when the panel opens?** *Answered: B, looks and presents it with a hand.*
+17. **How should Hyper look while it works?** *Answered: A, the dot circles its head.*
+18. **Where should the panel sit?** *Answered: up and to the left when Hyper is at the bottom right,
+    with a rule that follows where Hyper is; the rule is the 0.2 coordinator's.*
 
 ## Sources
 
