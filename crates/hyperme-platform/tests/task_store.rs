@@ -106,7 +106,7 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
     // on mirrors (#389).
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
