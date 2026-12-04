@@ -535,4 +535,33 @@ mod tests {
             assert!(!install.contains(call), "install calls {call}");
         }
     }
+
+    /// R-2, issue 410 (item 5): the code behind the native bubble's hover, menu and moves never
+    /// makes a window key, orders one to the front or activates the app. Comments are left out,
+    /// since they say what is never done.
+    #[test]
+    fn the_bubbles_code_never_takes_focus() {
+        for (name, source) in [
+            ("bubble.rs", include_str!("bubble.rs")),
+            ("native_bubble.rs", include_str!("native_bubble.rs")),
+            ("bubble_place.rs", include_str!("bubble_place.rs")),
+        ] {
+            let code: String = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for call in [
+                "makeKey",
+                "make_key",
+                "orderFront",
+                "order_front",
+                "activate",
+                "set_focus",
+                "makeMain",
+            ] {
+                assert!(!code.contains(call), "{name} calls {call}");
+            }
+        }
+    }
 }

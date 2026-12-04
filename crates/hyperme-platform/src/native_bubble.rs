@@ -197,6 +197,30 @@ pub mod macos {
         }
     }
 
+    /// Whether the menu bar is set to hide (`_HIHideMenuBar` in the global settings). Any thread.
+    pub fn menu_bar_hides() -> bool {
+        use objc2_core_foundation::{
+            CFBoolean, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFString,
+            kCFPreferencesAnyApplication,
+        };
+        // SAFETY: a constant CFString exported by CoreFoundation, valid for the process.
+        let any = unsafe { kCFPreferencesAnyApplication };
+        CFPreferencesAppSynchronize(any);
+        CFPreferencesCopyAppValue(&CFString::from_static_str("_HIHideMenuBar"), any)
+            .and_then(|v| v.downcast::<CFBoolean>().ok())
+            .is_some_and(|b| b.as_bool())
+    }
+
+    /// Whether a modal window (an alert, a sheet) is up in HyperMe; `false` off the main thread.
+    pub fn modal_window_up() -> bool {
+        let Some(main) = MainThreadMarker::new() else {
+            return false;
+        };
+        objc2_app_kit::NSApplication::sharedApplication(main)
+            .modalWindow()
+            .is_some()
+    }
+
     /// Who has the focus (the gate's checks, AC-23).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Focus {

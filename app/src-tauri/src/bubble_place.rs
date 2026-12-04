@@ -9,10 +9,6 @@ use hyperme_core::geometry::{self, Edge, Place, Point, Rect};
 use serde::{Deserialize, Serialize};
 
 /// The file in the app's data folder that holds the saved places.
-#[cfg_attr(
-    not(target_os = "macos"),
-    expect(dead_code, reason = "used by the macOS app only")
-)]
 pub const FILE: &str = "bubble-place.json";
 
 /// A screen arrangement: the screens' full frames, in order, rounded to the point. Two
@@ -146,6 +142,35 @@ impl Places {
         .cell();
         geometry::snap(cell.centre(), &[area]).map(|(_, place)| (saved.screen, place))
     }
+}
+
+/// The tallest menu bar, on a screen with a camera notch (37 pt), plus a point. With the menu
+/// bar set to hide, macOS gives the whole screen top to the usable area, and a bubble there
+/// would sit under the menu bar when it slides down. The notch's own height cannot be read off
+/// the main thread, so the tallest is kept clear on every screen.
+pub const MENU_BAR_BAND: f64 = 38.0;
+
+/// The usable areas with an auto-hidden menu bar's band kept out at the top of every screen.
+/// A menu bar that stays shown is already outside the usable area, so nothing changes.
+pub fn clear_of_menu_bar(frames: &[Rect], areas: &[Rect], hides: bool) -> Vec<Rect> {
+    let mut out = areas.to_vec();
+    if !hides {
+        return out;
+    }
+    for (area, frame) in out.iter_mut().zip(frames) {
+        let top = area.y.max(frame.y + MENU_BAR_BAND);
+        area.height = (area.bottom() - top).max(0.0);
+        area.y = top;
+    }
+    out
+}
+
+/// Writes `text` to `path` atomically: a temporary file beside it, renamed over it, so a crash
+/// or a second writer never leaves half a file.
+pub fn write_atomically(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// Which side of the screen the Dock is on (`com.apple.dock` `orientation`).
@@ -411,6 +436,44 @@ mod tests {
             ..small_frame()
         };
         assert_eq!(arrangement(&[nudged]), arrangement(&[small_frame()]));
+    }
+
+    /// Review of PR 456: a menu bar set to hide gets its band kept clear at the top of every
+    /// screen; one that stays shown is already out of the usable area.
+    #[test]
+    fn an_auto_hidden_menu_bar_is_kept_clear() {
+        let whole = frame();
+        let clear = clear_of_menu_bar(&[whole], &[whole], true);
+        assert_eq!(clear[0].y, MENU_BAR_BAND);
+        assert_eq!(clear[0].bottom(), whole.bottom());
+        let place = geometry::snap(Point { x: 700.0, y: 0.0 }, &clear)
+            .unwrap()
+            .1;
+        assert_eq!(place.origin.y, MENU_BAR_BAND + geometry::MARGIN);
+        // The second screen's top too.
+        let clear = clear_of_menu_bar(&[whole, large_frame()], &[whole, large()], true);
+        assert_eq!(clear[1].y, MENU_BAR_BAND);
+        assert_eq!(
+            clear_of_menu_bar(&[whole], &[small()], false),
+            vec![small()]
+        );
+        assert_eq!(
+            clear_of_menu_bar(&[whole], &[small()], true)[0].y,
+            MENU_BAR_BAND
+        );
+    }
+
+    /// Review of PR 456: the file is replaced whole, through a temporary file that does not stay.
+    #[test]
+    fn the_places_file_is_written_atomically() {
+        let dir = std::env::temp_dir().join(format!("hyperme-bubble-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        write_atomically(&path, "{\"a\":1}").unwrap();
+        write_atomically(&path, "{}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        assert!(!path.with_extension("json.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Reviews of PR 456: with magnification on, the band is as tall as the magnified icons.

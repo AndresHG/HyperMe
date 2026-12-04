@@ -76,7 +76,8 @@ pub trait Effects {
 pub enum Act {
     ShowLabel(String),
     HideLabel,
-    ShowMenu((f64, f64)),
+    /// The menu at this point; with `true`, the label goes first (it would sit under the menu).
+    ShowMenu((f64, f64), bool),
 }
 
 /// Hover and right-clicks. It only decides: every method returns what to do, and [`step`] does
@@ -153,7 +154,13 @@ impl Bubble {
     /// R-5: a right-click or a Control-click (the native bubble reports both alike) shows the
     /// menu at its point; nothing during a dictation (R-7).
     pub fn right_click(&mut self, at: (f64, f64), now: Now) -> Option<Act> {
-        (!now.busy).then_some(Act::ShowMenu(at))
+        if now.busy {
+            return None;
+        }
+        // The label goes while the menu is open, and a timer still running shows nothing.
+        self.serial += 1;
+        let hide = std::mem::take(&mut self.shown);
+        Some(Act::ShowMenu(at, hide))
     }
 
     /// The menu closed: if the pointer left while it was open, the label goes too.
@@ -178,7 +185,12 @@ pub fn step<E: Effects + ?Sized>(
     match &act {
         Some(Act::ShowLabel(label)) => effects.show_label(label),
         Some(Act::HideLabel) => effects.hide_label(),
-        Some(Act::ShowMenu(at)) => effects.show_menu(*at),
+        Some(Act::ShowMenu(at, hide)) => {
+            if *hide {
+                effects.hide_label();
+            }
+            effects.show_menu(*at);
+        }
         None => {}
     }
     act.is_some()
@@ -208,9 +220,10 @@ pub fn menu_position(point: (f64, f64), window: (f64, f64), main_height: f64) ->
 }
 
 /// Whether the menu may still pop up when its turn on the main thread comes (issue 410): a
-/// dictation that started since the right-click never gets a menu over its pill.
-pub fn menu_still_wanted(now: Now) -> bool {
-    !now.busy
+/// dictation that started since the right-click never gets a menu over its pill, and none pops
+/// over a modal window (review of PR 456).
+pub fn menu_still_wanted(now: Now, modal: bool) -> bool {
+    !now.busy && !modal
 }
 
 /// The bubble's side in the app (macOS): the effects, and the entry points the native bubble's
@@ -282,16 +295,23 @@ pub mod mac {
     ) {
         let app = app.clone();
         dispatch2::DispatchQueue::main().exec_async(move || {
-            if !menu_still_wanted(runtime::bubble_now(&app)) {
+            let modal = hyperme_platform::native_bubble::macos::modal_window_up();
+            if !menu_still_wanted(runtime::bubble_now(&app), modal) {
+                closed(&app);
                 return;
             }
             if let Some(window) = app.get_webview_window(PILL) {
-                let position = at
-                    .and_then(|point| relative_to(&window, point))
-                    .unwrap_or(LogicalPosition::new(0.0, 0.0));
-                let menu = runtime::tray_menu(&app);
-                // Blocks until the menu closes (muda's popUpMenuPositioningItem).
-                let _ = window.popup_menu_at(&menu, position);
+                // The reported point, or none at all if it cannot be placed in the window (a
+                // menu at the window's corner would open away from the bubble).
+                let position = match at {
+                    Some(point) => relative_to(&window, point),
+                    None => Some(LogicalPosition::new(0.0, 0.0)),
+                };
+                if let Some(position) = position {
+                    let menu = runtime::tray_menu(&app);
+                    // Blocks until the menu closes (muda's popUpMenuPositioningItem).
+                    let _ = window.popup_menu_at(&menu, position);
+                }
             }
             closed(&app);
         });
@@ -588,6 +608,14 @@ mod tests {
         assert!(step(&b, &fake, |b| b.right_click((700.0, 80.0), REST)));
         assert!(step(&b, &fake, |b| b.right_click((10.5, 20.0), SHEET)));
         assert_eq!(calls(&fake), ["menu 700 80", "menu 10.5 20"]);
+        // With the label showing, it goes first (review of PR 456).
+        let serial = enter(&b);
+        timer(&b, &fake, serial, REST);
+        step(&b, &fake, |b| b.right_click((5.0, 6.0), REST));
+        assert_eq!(
+            calls(&fake)[2..],
+            ["label Hold Fn to talk · Click to open", "hide", "menu 5 6"]
+        );
     }
 
     /// R-7, issue 410: no menu during a dictation, neither on the right-click nor when its turn
@@ -598,27 +626,30 @@ mod tests {
         let b = bubble();
         assert!(!step(&b, &fake, |b| b.right_click((1.0, 2.0), BUSY)));
         assert!(calls(&fake).is_empty());
-        assert!(menu_still_wanted(REST));
-        assert!(menu_still_wanted(SHEET));
-        assert!(!menu_still_wanted(BUSY));
+        assert!(menu_still_wanted(REST, false));
+        assert!(menu_still_wanted(SHEET, false));
+        assert!(!menu_still_wanted(BUSY, false));
+        // Review of PR 456: never over a modal window.
+        assert!(!menu_still_wanted(REST, true));
     }
 
-    /// Review of PR 405 (security, 7): the pointer left while the menu was open; the label goes
-    /// when the menu closes. With the pointer still on the bubble, it stays.
+    /// Review of PR 456: the label goes when the menu opens, and does not come back when it
+    /// closes, whether the pointer stayed or left; a timer from before the menu shows nothing.
     #[test]
-    fn the_label_goes_when_the_menu_closes_with_the_pointer_away() {
+    fn the_label_goes_when_the_menu_opens() {
         let fake = FakeBubble::default();
         let b = bubble();
         let serial = enter(&b);
         timer(&b, &fake, serial, REST);
         step(&b, &fake, |b| b.right_click((1.0, 1.0), REST));
         step(&b, &fake, Bubble::menu_closed);
-        assert_eq!(calls(&fake).last().map(String::as_str), Some("menu 1 1"));
-        // The exit came while the menu held the pointer: the label is hidden then.
+        timer(&b, &fake, serial, REST);
         exit(&b, &fake);
-        assert_eq!(calls(&fake).last().map(String::as_str), Some("hide"));
         step(&b, &fake, Bubble::menu_closed);
-        assert_eq!(calls(&fake).iter().filter(|c| *c == "hide").count(), 1);
+        assert_eq!(
+            calls(&fake),
+            ["label Hold Fn to talk · Click to open", "hide", "menu 1 1"]
+        );
     }
 
     /// AC-2: hover and right-click only ever show the label, hide it and pop up the menu: the
@@ -634,7 +665,7 @@ mod tests {
         exit(&b, &fake);
         assert_eq!(
             calls(&fake),
-            ["label Hold Fn to talk · Click to open", "menu 3 4", "hide"]
+            ["label Hold Fn to talk · Click to open", "hide", "menu 3 4"]
         );
     }
 
@@ -675,8 +706,11 @@ mod tests {
         *effects.bubble.lock().unwrap() = Some(shared.clone());
         let serial = enter(&shared);
         assert!(step(&shared, &effects, |b| b.hover_timer(serial, REST)));
-        assert!(step(&shared, &effects, |b| b.right_click((0.0, 0.0), REST)));
         assert!(step(&shared, &effects, Bubble::pointer_exited));
+        let serial = enter(&shared);
+        assert!(step(&shared, &effects, |b| b.hover_timer(serial, REST)));
+        // The menu with the label up: both the hide and the menu run after the lock is released.
+        assert!(step(&shared, &effects, |b| b.right_click((0.0, 0.0), REST)));
         assert_eq!(*effects.blocked.lock().unwrap(), Vec::<&str>::new());
     }
 }

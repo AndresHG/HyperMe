@@ -207,6 +207,21 @@ pub fn on_event(
     }
 }
 
+/// R-11: Reset position puts the bubble back at the main screen's bottom centre, gliding; not
+/// during a dictation (R-7), whose pill is beside the bubble (review of PR 456).
+pub fn reset(screens: &Screens, busy: bool) -> Action {
+    match screens.start() {
+        Some(start) if !busy => Action::Snapped(start),
+        _ => Action::Nothing,
+    }
+}
+
+/// Whether an action moves the bubble, so an open sheet, which opened beside the old place, is
+/// closed first (review of PR 456). A drag already closed it at its start.
+pub fn moves(action: &Action) -> bool {
+    matches!(action, Action::Place(_) | Action::Snapped(_))
+}
+
 /// The bubble's side of an action: only `place` (R-47), at once for [`Action::Place`] and with
 /// the 180 ms glide for [`Action::Snapped`].
 pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
@@ -260,6 +275,9 @@ pub mod mac {
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
     /// The saved places (R-9), read once at install and written on each snap and reset.
     static PLACES: Mutex<Places> = Mutex::new(Places::empty());
+    /// The count of saves made, and the last one written to the file.
+    static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static WRITTEN: Mutex<u64> = Mutex::new(0);
 
     /// The native bubble exists (macOS, the preview on): the pill's page draws no bead.
     pub fn active() -> bool {
@@ -432,10 +450,14 @@ pub mod mac {
         }
     }
 
-    /// Records the bubble's new place and sends it, on the main thread. The pill's panel, which
-    /// stays on screen at rest, follows to the bubble's side, so the menu popped from it opens
-    /// on the bubble's screen (review of PR 456).
+    /// Records the bubble's new place and sends it, on the main thread. An open sheet closes
+    /// first, once (it opened beside the old place). The pill's panel, which stays on screen at
+    /// rest, follows to the bubble's side, so the menu popped from it opens on the bubble's
+    /// screen (reviews of PR 456).
     fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
+        if super::moves(&action) {
+            crate::runtime::close_sheet(app, crate::sheet_panel::Close::Moved);
+        }
         set_spot(spot);
         let _ = app.run_on_main_thread(move || {
             NATIVE.with(|cell| {
@@ -448,20 +470,26 @@ pub mod mac {
     }
 
     /// R-11: "Reset position" in the menu puts the bubble back at the bottom centre of the main
-    /// screen, gliding, and forgets the place saved for this screen arrangement.
+    /// screen, gliding, and forgets the place saved for this screen arrangement; nothing during
+    /// a dictation. Run on a task: the menu's handler is on the main thread, and reading the
+    /// screens and writing the file belong off it.
     pub fn reset_position(app: &AppHandle) {
         if !active() {
             return;
         }
-        let Some(screens) = screens(app) else {
-            return;
-        };
-        let Some(start) = screens.start() else {
-            return;
-        };
-        save_place(app, &screens, None);
-        crate::bubble::mac::dismiss(app);
-        place(app, Action::Snapped(start), start, screens.main_height);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(screens) = screens(&app) else {
+                return;
+            };
+            let busy = crate::runtime::bubble_now(&app).busy;
+            let action = super::reset(&screens, busy);
+            if let Action::Snapped(start) = action {
+                save_place(&app, &screens, None);
+                crate::bubble::mac::dismiss(&app);
+                place(&app, action, start, screens.main_height);
+            }
+        });
     }
 
     fn places_path(app: &AppHandle) -> std::path::PathBuf {
@@ -474,25 +502,39 @@ pub mod mac {
             .unwrap_or_default()
     }
 
-    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. Written while
-    /// the lock is held, so two saves never land out of order; the file is small and nothing
-    /// else waits on this lock.
+    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. The file is
+    /// written on a blocking task, atomically (a temporary file renamed over it), and a write
+    /// older than the last one written is skipped, so saves never land out of order (review of
+    /// PR 456).
     fn save_place(app: &AppHandle, screens: &Screens, spot: Option<Spot>) {
-        let mut places = PLACES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match spot {
-            Some(spot) => {
-                let Some(index) = screens.areas.iter().position(|a| *a == spot.area) else {
-                    return;
-                };
-                places.put(&screens.frames, index, spot.place);
+        let (text, seq) = {
+            let mut places = PLACES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match spot {
+                Some(spot) => {
+                    let Some(index) = screens.areas.iter().position(|a| *a == spot.area) else {
+                        return;
+                    };
+                    places.put(&screens.frames, index, spot.place);
+                }
+                None => places.forget(&screens.frames),
             }
-            None => places.forget(&screens.frames),
-        }
-        if let Err(error) = std::fs::write(places_path(app), places.to_json()) {
-            tracing::warn!("could not save the bubble's place: {error}");
-        }
+            (places.to_json(), SAVES.fetch_add(1, Ordering::SeqCst) + 1)
+        };
+        let path = places_path(app);
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut written = WRITTEN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seq <= *written {
+                return;
+            }
+            match bubble_place::write_atomically(&path, &text) {
+                Ok(()) => *written = seq,
+                Err(error) => tracing::warn!("could not save the bubble's place: {error}"),
+            }
+        });
     }
 
     /// The main screen's full height in logical points (AppKit's coordinates flip on it).
@@ -530,8 +572,10 @@ pub mod mac {
         };
         let areas: Vec<Rect> = monitors.iter().map(logical).collect();
         let frames: Vec<Rect> = monitors.iter().map(frame).collect();
+        let areas = bubble_place::clear_of_dock(&frames, &areas, main_index, dock());
+        let hides = hyperme_platform::native_bubble::macos::menu_bar_hides();
         Some(Screens {
-            areas: bubble_place::clear_of_dock(&frames, &areas, main_index, dock()),
+            areas: bubble_place::clear_of_menu_bar(&frames, &areas, hides),
             frames,
             main: main_index,
             main_height: f64::from(main.size().height) / main.scale_factor(),
@@ -912,6 +956,53 @@ mod tests {
             on_event(Event::ScreensChanged, already, &screens(), &places, false),
             Action::Nothing
         );
+    }
+
+    /// R-11, R-7, review of PR 456: Reset position glides the bubble to the main screen's bottom
+    /// centre with one place command, and does nothing during a dictation.
+    #[test]
+    fn reset_position_glides_home_but_not_during_a_dictation() {
+        let action = reset(&screens(), false);
+        assert_eq!(action, Action::Snapped(start()));
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        assert_eq!(*fake.0.borrow(), vec!["place 726 56 180".to_owned()]);
+        assert_eq!(reset(&screens(), true), Action::Nothing);
+        assert_eq!(reset(&Screens::default(), false), Action::Nothing);
+    }
+
+    /// Review of PR 456: what moves the bubble (Reset position, a screen change, a snap) closes
+    /// an open sheet first (`Close::Moved`; the runtime closes it once); hover, menu and clicks
+    /// do not.
+    #[test]
+    fn moving_the_bubble_closes_the_sheet_first() {
+        let gone = Spot {
+            place: Place {
+                edge: Edge::Bottom,
+                origin: Point {
+                    x: 2000.0,
+                    y: 900.0,
+                },
+            },
+            area: Rect {
+                x: 1512.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+            },
+        };
+        assert!(moves(&on(Event::ScreensChanged, gone)));
+        assert!(moves(&reset(&screens(), false)));
+        for action in [
+            Action::Nothing,
+            Action::Hovered,
+            Action::Unhovered,
+            Action::Menu((1.0, 2.0)),
+            Action::Clicked,
+            Action::CloseSheet(Close::Drag),
+        ] {
+            assert!(!moves(&action), "{action:?}");
+        }
     }
 
     /// R-9: after a restart the bubble starts at the place saved for this arrangement, else at

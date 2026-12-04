@@ -346,6 +346,28 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 300, y: 300))
     }
 
+    /// R-2, issue 410 (item 5): the bubble's Swift never makes a window key or main, never orders
+    /// one to the front the activating way, and never activates the app. `orderFrontRegardless`
+    /// is the one ordering call, and it neither activates nor makes key. Comments are left out.
+    func testTheSourcesNeverTakeFocus() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/HyperMeBubble")
+        let files = try FileManager.default.contentsOfDirectory(
+            at: sources, includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let code = try String(contentsOf: file, encoding: .utf8)
+                .split(separator: "\n")
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            for call in ["makeKey", "makeMain", "orderFront(", "activate(", "becomeKey()"] {
+                XCTAssertFalse(code.contains(call), "\(file.lastPathComponent) calls \(call)")
+            }
+        }
+    }
+
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
     /// create is refused (one bubble, R-45).
     func testTheCInterfaceDeliversEventsWithTheirFields() {
