@@ -9,6 +9,14 @@ amendment records that choice; he answered its two new questions the same day: t
 the look (QS-11) and a bubble that stays while the pill opens beside it (QS-12). He read and approved the amended spec on 2 December 2026, after seeing
 the bubble-and-pill mockup ("Approve, start building", relayed by the 0.2 coordinator and
 confirmed by him directly): R-45 to R-53, AC-20 to AC-23 and the rewritten slices are approved.
+Amended on 3 December 2026 by slices 1 and 1a (PR 413), for what the skeleton and the gate
+taught: the native bubble's cell is 60 pt (R-9, R-46; the owner, after dragging the skeleton:
+"the bubble that I'm moving, it's extremely small and also like how it moves, feel like flacky,
+like slow following my drag", relayed by the 0.2 coordinator, who said he wants a big animated orb
+of about 56 to 64 pt); the window server drags the bubble (R-47, design.md; the same words); the
+pill's empty panel stays on screen at rest (R-50; the gate measured the first frame); and the
+bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look itself is being
+redesigned, so QS-11's answer stands until that work replaces it.
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -145,9 +153,9 @@ question (2 December 2026).
   it after a restart. In a corner it snaps to the nearer of the two edges (bottom on a tie with a
   side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
   bottom centre. Distances to the bubble in this spec are to its panel cell: the bubble plus the
-  room its ring needs (`geometry::CELL`). The cell is 22 pt square around today's 14 pt bead, and
-  the figures below in R-39 and AC-18 use that; with the native bubble the cell follows the look
-  chosen in QS-11 (slice 9 sets it and recomputes those figures). A bubble wider than it is tall
+  room its ring needs (`geometry::CELL`). The cell was 22 pt square around today's 14 pt bead; it
+  is 60 pt since 3 December 2026 for the native bubble, which alone uses it (R-46), and the figures
+  in R-39 and AC-18 are computed from it in `geometry`'s tests (slice 9 sets the final size). A bubble wider than it is tall
   stays horizontal on every edge, and the 12 pt margins are measured to its cell's nearest side.
 - R-10. The pill, every card and the sheet shall grow from the bubble, away from the edge it is on:
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
@@ -252,7 +260,7 @@ proposal yet). 0.3 adds mail drafts.
   bubble's screen, 12 pt in from every edge, less the bubble and the 8 pt gap on the bubble's side.
   The grip stops at the limits. The content reflows to the new size (more rows, wider lines);
   nothing is scaled. Where even the smallest size does not fit in that room (for a bubble on the
-  bottom edge, a usable area under 454 pt tall: 12 + 22 + 8 + 400 + 12), the sheet takes all the
+  bottom edge, a usable area under 492 pt tall with the 60 pt cell: 12 + 60 + 8 + 400 + 12), the sheet takes all the
   room there is: the minimum gives way,
   never the bubble or the screen's edge.
 - R-40. When the user lets go of the grip, the app shall remember that size (one size for the
@@ -279,13 +287,15 @@ its answers.
 
 - R-45. While the preview is on, on macOS, the bubble shall be drawn by a native Swift component in
   its own non-activating panel (AppKit `NSPanel`: never key or main, on every space and over
-  full-screen apps, not resizable), inside HyperMe's process. The pill, every card and the sheet
+  full-screen apps, not resizable, just below the Dock's level so a revealed auto-hide Dock and
+  the menu bar stay above it and keep their clicks), inside HyperMe's process. The pill, every card and the sheet
   stay the existing web page in the pill's panel, opened next to the bubble (R-10); the sheet stays
   built from Home's pieces (R-44). With the preview off, the native bubble is never created and the
   0.1 bead is drawn as today (R-37).
-- R-46. The native bubble shall be bigger than today's 14 pt bead (24 to 36 pt wide in the
-  mockups), with or without the HyperMe logo, in the look the owner picks (QS-11,
-  [mockups](../../docs/ux/native-bubble-looks.svg)). It is
+- R-46. The native bubble shall be much bigger than today's 14 pt bead: a 60 pt cell (amended
+  3 December 2026: the 24 to 36 pt of the mockups was "extremely small" to the owner, who wants a
+  big animated orb of about 56 to 64 pt), in the look the owner picks (QS-11,
+  [mockups](../../docs/ux/native-bubble-looks.svg); being redesigned). It is
   still at rest; its effects run only on an event (hover, the halo of R-12, appearing, listening
   and working of R-48), each finite or lasting only while that state lasts, and with Reduce motion
   each becomes a fade or a still state. *(QS-11: B, the logo pill.)*
@@ -297,8 +307,10 @@ its answers.
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
-  moves less than 4 pt is a click; every drag gives exactly one drag started and one drag ended
-  (design.md says how). Commands that arrive during a drag are applied when
+  moves less than 4 pt is a click; past it the window server drags the bubble, so it moves with
+  the cursor in the same frame (amended 3 December 2026, after the owner found Swift's own loop slow
+  to follow); every drag gives exactly one drag started and one drag ended (design.md says how).
+  Until slice 6 snaps, a drag end outside the screen's usable area is put back inside it. Commands that arrive during a drag are applied when
   it ends.
 - R-48. While the native bubble is shown, the bubble shall stay on screen when the pill's panel
   shows a pill state or a card (a dictation's pill, its done, error or retry states, or any card,
@@ -328,8 +340,11 @@ its answers.
   is the seam, not a shipped feature.
 - R-50. The native bubble shall keep the budgets: idle memory and CPU per R-34 and R-35 with the
   native bubble shown, dragging per R-33, key-down to recording under 50 ms (the bubble is not on
-  that path), and key-down to the pill's first frame no slower than 0.1 with the pill's panel now
-  ordered out at rest. They are measured on the owner's Mac before the native bubble
+  that path), and key-down to the pill's first frame no slower than 0.1. To keep that, the pill's
+  empty panel stays on screen at rest with the native bubble, transparent, without its shadow and
+  letting every click through, at the pill's size beside the bubble (amended 3 December 2026: with
+  the panel ordered out the first frame took 158 ms against 112 ms for the bead, because WebKit is
+  slow to wake an ordered-out panel; kept on screen, 87 ms against 94 ms). They are measured on the owner's Mac before the native bubble
   merges (owner, 2 December 2026). The Swift part is built by `cargo build` on macOS, also in CI's
   macOS job, and needs no Apple Developer account: it is linked into the same binary and signed as
   today (`docs/RELEASING.md`).
@@ -467,7 +482,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
-  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 859 (all the
+  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 821 with the 60 pt cell (all the
   room above the bubble) on the smaller area and at 1600 by 900 on the larger, and stays saved as
   1600 by 900. After
   the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with

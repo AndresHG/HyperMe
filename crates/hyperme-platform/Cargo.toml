@@ -39,6 +39,13 @@ objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std",
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFRunLoop", "CFString"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSEvent", "NSGraphicsContext", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSSound", "NSView", "NSWindow", "NSWorkspace"] }
 
+# Builds and links the native bubble's Swift package on macOS (build.rs; spec 391, D-8): runs
+# `swift build` and links the Swift runtime and compatibility libraries. MIT OR Apache-2.0,
+# already in Cargo.lock through Tauri at this version, so no new crate. A Mac-host table: Linux
+# and Windows builds never compile it.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+swift-rs = { version = "=1.0.9", features = ["build"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
