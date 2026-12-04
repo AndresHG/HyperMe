@@ -1205,6 +1205,8 @@ fn needs_ok_registry(
             repos: Vec::new(),
             default_destination: None,
             destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
         }],
         ..hyperme_core::config::Connectors::default()
     };

@@ -18,11 +18,16 @@ token_url = "https://oauth2.googleapis.com/token"
 revoke_url = "https://oauth2.googleapis.com/revoke"
 extra_auth_params = { access_type = "offline", prompt = "consent" }
 # Email is draft-only (CLAUDE.md, R-23): a tool that sends never runs, whatever is switched on.
-forbidden_tools = ["send_*", "*_send", "*_send_*", "reply", "forward"]
-# R-14: never asked for, whatever is switched on.
+# No path changes, answers or deletes a calendar event (spec 232 R-34), also in 0.2; `delete_*`
+# covers Gmail's delete tools too, which were already off.
+forbidden_tools = ["send_*", "*_send", "*_send_*", "reply", "forward",
+                   "update_event", "respond_to_event", "delete_*"]
+# R-14: never asked for, whatever is switched on. The full calendar scope neither (spec 232
+# R-32): adding events asks only calendar.events.
 forbidden_scopes = ["https://www.googleapis.com/auth/gmail.send",
                     "https://www.googleapis.com/auth/gmail.modify",
-                    "https://mail.google.com/"]
+                    "https://mail.google.com/",
+                    "https://www.googleapis.com/auth/calendar"]
 
 # G-1: the user's own Google Cloud client. The gcloud commands make the project and turn on the
 # APIs; the OAuth client itself is made on the console page. Personal mode (the client page)
@@ -44,6 +49,19 @@ url = "https://calendarmcp.googleapis.com/mcp/v1self"
 daily_units = 5000
 scopes = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly",
           "https://www.googleapis.com/auth/calendar.events.readonly"]
+# Spec 232 R-32, R-33: adding events. calendar.events is the narrowest scope the server's
+# create_event accepts (calendar.events.owned is refused; docs/results/2026-12-04-calendar-
+# create-event.md). No switch of its own: while the 0.3 preview is on it is asked with the
+# calendar and saved explicitly; off by default, so an account with no saved switches has not
+# got it. With the 0.3 preview off the registry leaves it out and the consent is the 0.2 one.
+optional_scopes = { events_write = ["https://www.googleapis.com/auth/calendar.events"] }
+off_by_default = ["events_write"]
+
+[servers.implied.events_write]
+preview = "v0_3"
+label = "Calendar: read your events and add the ones you confirm"
+note = "HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone."
+missing = "Sign in again to let Hyper add events"
 
 [[servers]]
 id = "gmail"
@@ -63,8 +81,7 @@ optional_labels = { drafts = "Mail: write drafts for you to send" }
 read = ["list_events", "get_event", "list_calendars", "search_events", "suggest_time",
         "search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft",
         "list_filters"]
-ask = ["create_draft", "update_draft", "respond_to_event", "create_event", "update_event",
-       "untrash_*", "unmark_*_spam"]
+ask = ["create_draft", "update_draft", "create_event", "untrash_*", "unmark_*_spam"]
 off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "create_label",
        "update_label", "update_message_labels", "create_filter", "delete_*"]
 
@@ -122,3 +139,16 @@ title = "New draft"
 enter = "Save draft"
 needs = "gmail.drafts"
 fields = [["to", "To"], ["cc", "Cc"], ["subject", "Subject"], ["body", "Text"]]
+
+# Spec 232 R-24, R-27, R-34: an event is added only by the built-in event plan (slice B3), after
+# its card and Enter; Google's own create_event, with its attendees field, never reaches the
+# router (plan_only). Needs the write feature saved and its scope granted (R-33).
+[[actions]]
+tool = "create_event"
+title = "New event"
+enter = "Add to calendar"
+needs = "calendar.events_write"
+plan_only = true
+server = "calendar"
+default_label = "Default for events"
+fields = [["summary", "What"], ["startTime", "When"], ["location", "Where"]]

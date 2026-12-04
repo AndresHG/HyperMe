@@ -346,6 +346,11 @@ export const commands = {
 	connectorsSetTool: (connector: string, tool: string, access: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_tool", { connector, tool, access }, options),
 	connectorsSetEnabled: (account: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_enabled", { account, enabled }, options),
 	/**
+	 *  "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
+	 *  connector that offers no such default, such as Google with the 0.3 switch off.
+	 */
+	connectorsSetDefaultEvents: (account: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_default_events", { account, on }, options),
+	/**
 	 *  Where a tracker account's tickets go (spec 27 slice 7, D-3): the default repository and
 	 *  the others the user may name.
 	 */
@@ -1122,6 +1127,13 @@ export type ConnectorPage_Deserialize = {
 	destination_label?: string | null,
 	default_destination: string,
 	destinations: DestinationEntry_Deserialize[],
+	/**
+	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 */
+	default_events?: DefaultSwitch | null,
+	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	sign_in_lines: string[],
 };
 
 /**  One account's or custom server's page. */
@@ -1167,6 +1179,13 @@ export type ConnectorPage_Serialize = {
 	destination_label: string | null,
 	default_destination: string,
 	destinations: DestinationEntry_Serialize[],
+	/**
+	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 */
+	default_events: DefaultSwitch | null,
+	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	sign_in_lines: string[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -1265,6 +1284,12 @@ export type DayView_Serialize = {
 	timed: GridItem_Serialize[],
 	/**  The current-time line, in minutes, on today only (R-5). */
 	now: number | null,
+};
+
+/**  An account switch with its words, such as "Default for events". */
+export type DefaultSwitch = {
+	label: string,
+	on: boolean,
 };
 
 /**  One provider dictation may send to (R-29), for the Privacy section. */
@@ -2075,6 +2100,8 @@ export type PrivacyAccount = {
 	 *  (specs/166-gmail-approvals, R-21).
 	 */
 	approvals: string,
+	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
+	notes: string[],
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */
@@ -2318,6 +2345,11 @@ export type SetupSheet_Deserialize = {
 	commands: string[],
 	features: Feature[],
 	/**
+	 *  What else signing in lets HyperMe do, one line each, said before the user signs in
+	 *  (spec 232 R-35a).
+	 */
+	notes: string[],
+	/**
 	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
 	 *  (#339): no client step.
 	 */
@@ -2342,6 +2374,11 @@ export type SetupSheet_Serialize = {
 	production_url: string | null,
 	commands: string[],
 	features: Feature[],
+	/**
+	 *  What else signing in lets HyperMe do, one line each, said before the user signs in
+	 *  (spec 232 R-35a).
+	 */
+	notes: string[],
 	/**
 	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
 	 *  (#339): no client step.

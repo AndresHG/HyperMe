@@ -2564,3 +2564,99 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date').first()).not.toHaveText('23');
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
+
+// Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
+// account page offers "Default for events" and, for an account signed in before, "Sign in again
+// to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
+// the calendar. With 0.3 off, Rust sends none of it and the pages show the 0.2 words. Invented
+// accounts only.
+const EVENTS_NOTE =
+  'HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone.';
+function googleView(on) {
+  const calendar = on ? 'Calendar: read your events and add the ones you confirm' : 'Calendar: read your events';
+  const page = {
+    id: 'google:work', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', account: true, enabled: true,
+    tools_verified: true, oauth: true, label: 'work', features: ['calendar', 'gmail'], requests: [`${calendar} · 31 requests today`],
+    approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
+    default_destination: '', destinations: [],
+    default_events: on ? { label: 'Default for events', on: true } : null,
+    sign_in_lines: on ? ['Sign in again to let Hyper add events'] : [],
+    tools: [
+      { name: 'list_events', access: 'read', default: 'read' },
+      { name: 'create_event', access: 'ask', default: 'ask' },
+    ],
+  };
+  return {
+    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', link: '' }],
+    setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
+    pages: [page],
+    sheets: [{
+      connector: 'google', name: 'Google', client_saved: true, client_id: 'id', commands: [], device: false, discovered: false,
+      features: [
+        { id: 'calendar', label: calendar, on_by_default: true },
+        { id: 'gmail', label: 'Mail: read your inbox', on_by_default: true },
+      ],
+      notes: on ? [EVENTS_NOTE] : [],
+    }],
+    privacy: {
+      accounts: [{ title: 'Google · work', reads: [calendar, 'Mail: read your inbox'], approvals: 'Google may ask for your OK before HyperMe reads some of it.', notes: on ? [EVENTS_NOTE] : [] }],
+      where_it_goes: 'Calendar and mail content leaves this Mac only for your own language model provider.',
+      kept: 'Events are kept from 1 day back to 7 days ahead.',
+    },
+    error: null,
+  };
+}
+for (const on of [true, false]) {
+  const name = on ? 'on' : 'off';
+  test(`connector-google-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('connectors/google:work'));
+    const account = page.locator('#connectors');
+    await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
+    const line = account.locator('.row[data-words^="sign in again add events"]');
+    const switchRow = account.locator('.row[data-words^="default events"]');
+    if (on) {
+      await expect(line).toContainText('Sign in again to let Hyper add events');
+      await expect(line.getByRole('button', { name: 'Sign in' })).toBeVisible();
+      await expect(switchRow.getByLabel('Default for events')).toBeChecked();
+      await expect(page).toHaveScreenshot('connector-google-events.png');
+      await switchRow.getByLabel('Default for events').uncheck();
+      const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'connectors_set_default_events').map((c) => c.args));
+      expect(saved).toEqual([{ account: 'google:work', on: false }]);
+    } else {
+      await expect(line).toHaveCount(0);
+      await expect(switchRow).toHaveCount(0);
+    }
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+
+  test(`connect-dialog-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('connectors'));
+    await page.getByRole('button', { name: '+ Add connector' }).click();
+    await page.getByRole('button', { name: 'Set up' }).click();
+    const dialog = page.locator('#connectors-oauth');
+    await expect(dialog).toContainText('Step 2 of 2');
+    if (on) {
+      await expect(dialog).toContainText('Calendar: read your events and add the ones you confirm');
+      await expect(dialog).toContainText(EVENTS_NOTE);
+      await expect(page).toHaveScreenshot('connect-dialog-events.png');
+    } else {
+      await expect(dialog).toContainText('Calendar: read your events');
+      await expect(dialog).not.toContainText('add events');
+    }
+    expect(await layoutProblems(page, '#connectors-oauth')).toEqual([]);
+  });
+
+  test(`privacy-events-${name}`, async ({ page }) => {
+    await page.addInitScript((view) => (window.__mockOverrides = { connectors_view: view }), googleView(on));
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const account = page.locator('#privacy .row[data-words^="connected account"]');
+    if (on) await expect(account).toContainText(EVENTS_NOTE);
+    else await expect(account).not.toContainText('add events');
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}

@@ -535,6 +535,8 @@ struct TokenResponse {
     access: AccessToken,
     refresh: Option<String>,
     refresh_expires_in: Option<u64>,
+    /// The `scope` field: what was granted, when the provider says (RFC 6749, 5.1).
+    scope: Option<String>,
 }
 
 /// What a sign-in gives besides the stored refresh token.
@@ -544,6 +546,19 @@ pub struct SignedIn {
     /// Seconds until the refresh token expires, when the provider says (Google does for a
     /// project in "Testing"; R-10a). `None`: it does not expire.
     pub refresh_expires_in: Option<u64>,
+    /// The scopes granted, from the token answer's `scope`; when the answer has none, the scopes
+    /// asked, as RFC 6749 (5.1) says (spec 232 R-33).
+    pub granted: Vec<String>,
+}
+
+/// A token answer's `scope` as a list: space-separated in the standard, comma-separated by
+/// some providers.
+pub fn scope_list(scope: &str) -> Vec<String> {
+    scope
+        .split([' ', ','])
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl OAuthClient {
@@ -684,6 +699,10 @@ impl OAuthClient {
         Ok(SignedIn {
             access: tokens.access,
             refresh_expires_in: tokens.refresh_expires_in,
+            granted: tokens.scope.as_deref().map_or_else(
+                || scopes.iter().map(|s| (*s).to_owned()).collect(),
+                scope_list,
+            ),
         })
     }
 
@@ -860,6 +879,7 @@ impl OAuthClient {
                 .filter(|token| !token.is_empty())
                 .map(str::to_owned),
             refresh_expires_in: json["refresh_token_expires_in"].as_u64(),
+            scope: json["scope"].as_str().map(str::to_owned),
         })
     }
 

@@ -112,6 +112,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::connectors::connectors_view,
         crate::connectors::connectors_set_tool,
         crate::connectors::connectors_set_enabled,
+        crate::connectors::connectors_set_default_events,
         crate::connectors::connectors_set_repos,
         crate::connectors::connectors_destinations,
         crate::connectors::connectors_set_destinations,

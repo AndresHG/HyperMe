@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::config::Connectors;
 use crate::connector_settings::AccountEntry;
-use crate::registry::{Connector, Registry};
+use crate::registry::{Connector, Implied, Registry, Server};
 
 /// The longest label: a word the user says aloud.
 const MAX_LABEL: usize = 20;
@@ -50,6 +50,100 @@ pub fn features(connector: &Connector) -> Vec<Feature> {
     features
 }
 
+/// The implied features a connector offers now (`calendar.events_write`), each with its entry:
+/// no switch of their own, asked whenever their server is on (spec 232 R-32). The registry
+/// leaves them out while their preview switch is off.
+fn implied(connector: &Connector) -> impl Iterator<Item = (String, &Server, &Implied)> {
+    connector.servers.iter().flat_map(|server| {
+        server
+            .implied
+            .iter()
+            .map(move |(feature, entry)| (format!("{}.{feature}", server.id), server, entry))
+    })
+}
+
+/// The features a sign-in saves: the switches the user left on, then each implied feature
+/// whose server is on (spec 232 R-32). Saved explicitly, so the account keeps them.
+pub fn sign_in_features(connector: &Connector, chosen: &[String]) -> Vec<String> {
+    let mut features = chosen.to_vec();
+    for (id, server, _) in implied(connector) {
+        if chosen.contains(&server.id) && !features.contains(&id) {
+            features.push(id);
+        }
+    }
+    features
+}
+
+/// Whether the provider granted every scope of the implied `feature` (`server.feature`) to
+/// `account`, a granted wider scope covering a narrower one (spec 232 R-33). An account with no
+/// scopes recorded signed in before they were, so it has not. A switch the user saved (drafts,
+/// Linear's write) is taken as granted, as before scopes were recorded.
+fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
+    let Some((server_id, optional)) = feature.split_once('.') else {
+        return true;
+    };
+    let Some(server) = connector.server(server_id) else {
+        return false;
+    };
+    if !server.implied.contains_key(optional) {
+        return true;
+    }
+    let Some(granted) = &account.granted_scopes else {
+        return false;
+    };
+    server
+        .optional_scopes
+        .get(optional)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .all(|scope| {
+            granted.contains(scope)
+                || granted.iter().any(|g| {
+                    connector
+                        .scope_covers
+                        .get(g)
+                        .is_some_and(|covered| covered.contains(scope))
+                })
+        })
+}
+
+/// Whether `account` may use `feature`: offered now (an implied one only while its preview
+/// switch is on), saved among its switches and granted by the provider (spec 232 R-33, R-36).
+/// An account with no saved switches has the defaults, which never hold an implied feature.
+pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
+    let offered = features(connector).iter().any(|f| f.id == feature)
+        || implied(connector).any(|(id, _, _)| id == feature);
+    offered
+        && features_on(connector, account).iter().any(|f| f == feature)
+        && granted(connector, account, feature)
+}
+
+/// The account row's lines for implied features it may not use yet, though their server is on:
+/// "Sign in again to let Hyper add events" (spec 232 R-33). The app never asks on its own.
+pub fn missing(connector: &Connector, account: &AccountEntry) -> Vec<String> {
+    let on = features_on(connector, account);
+    implied(connector)
+        .filter(|(id, server, _)| on.contains(&server.id) && !may_use(connector, account, id))
+        .map(|(_, _, entry)| entry.missing.clone())
+        .collect()
+}
+
+/// The implied features' lines for the setup sheet and Privacy (spec 232 R-35a).
+pub fn notes(connector: &Connector) -> Vec<String> {
+    implied(connector)
+        .filter_map(|(_, _, entry)| entry.note.clone())
+        .collect()
+}
+
+/// The words of the account switch for "the default when none is said", if an action of the
+/// connector has one ("Default for events", spec 232 R-26).
+pub fn default_label(connector: &Connector) -> Option<String> {
+    connector
+        .actions
+        .iter()
+        .find_map(|a| a.default_label.clone())
+}
+
 /// The switches that are on for an account: its saved ones, or the defaults.
 pub fn features_on(connector: &Connector, account: &AccountEntry) -> Vec<String> {
     if account.features.is_empty() {
@@ -78,8 +172,9 @@ pub fn consent_scopes(connector: &Connector, on: &[String]) -> Result<Vec<String
             }
         }
     };
+    let implied: Vec<String> = implied(connector).map(|(id, _, _)| id).collect();
     for id in on {
-        if !offered.iter().any(|f| &f.id == id) {
+        if !offered.iter().any(|f| &f.id == id) && !implied.contains(id) {
             return Err(format!("{} has no switch {id:?}", connector.name));
         }
         let (server_id, optional) = match id.split_once('.') {
@@ -154,14 +249,17 @@ fn label_of(label: &str) -> Result<String, String> {
     }
 }
 
-/// Adds the account after a sign-in, or replaces its switches when it signed in again.
+/// Adds the account after a sign-in, or replaces its switches when it signed in again, with
+/// the scopes the provider granted this time, when it said (spec 232 R-33).
 pub fn add_account(
     connectors: &mut Connectors,
     connector: &str,
     label: &str,
     features: &[String],
+    granted: Option<&[String]>,
 ) -> Result<String, String> {
     let label = label_of(label)?;
+    let granted_scopes = granted.map(<[String]>::to_vec);
     if let Some(entry) = connectors
         .accounts
         .iter_mut()
@@ -169,6 +267,7 @@ pub fn add_account(
     {
         entry.features = features.to_vec();
         entry.enabled = true;
+        entry.granted_scopes = granted_scopes;
         return Ok(entry.id());
     }
     let entry = AccountEntry {
@@ -180,6 +279,8 @@ pub fn add_account(
         repos: Vec::new(),
         default_destination: None,
         destinations: Vec::new(),
+        granted_scopes,
+        default_events: false,
     };
     let id = entry.id();
     connectors.accounts.push(entry);
@@ -237,6 +338,8 @@ pub struct PrivacyAccount {
     /// That the service may ask before HyperMe reads, and who keeps the choice
     /// (specs/166-gmail-approvals, R-21).
     pub approvals: String,
+    /// What else it lets HyperMe do, in plain words (spec 232 R-35a).
+    pub notes: Vec<String>,
 }
 
 /// Privacy → Connected accounts (R-24), in plain words.
@@ -269,6 +372,7 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
                      choice, not HyperMe.",
                     connector.name
                 ),
+                notes: notes(connector),
             })
         })
         .collect();

@@ -53,8 +53,12 @@ pub enum ConnectorError {
     NotAllowed(String),
     /// The account's refresh token was refused: mark it "Sign in again" (R-10).
     SignInAgain,
-    /// The server refused a freshly refreshed token too, for example for a missing scope.
+    /// The server refused a freshly refreshed token too.
     Unauthorized,
+    /// The token lacks a scope the tool needs: an HTTP 403 for an insufficient scope, before any
+    /// tool answer, as Google's Calendar server answers `create_event` without the write scope
+    /// (spec 232, B1). Only a new sign-in that grants the scope helps; never retried.
+    ScopeMissing,
     /// Signing in or refreshing failed for another reason.
     Auth(OAuthError),
     /// The server answered the request with an MCP error.
@@ -85,6 +89,12 @@ impl fmt::Display for ConnectorError {
             ConnectorError::SignInAgain => write!(f, "the account needs a new sign-in"),
             ConnectorError::Unauthorized => {
                 write!(f, "the server refused the account's access")
+            }
+            ConnectorError::ScopeMissing => {
+                write!(
+                    f,
+                    "the account's sign-in does not allow this: sign in again"
+                )
             }
             ConnectorError::Auth(error) => write!(f, "{error}"),
             ConnectorError::Server(reason) => write!(f, "the server answered: {reason}"),
@@ -839,10 +849,29 @@ fn finish(
 }
 
 fn service_error(error: ServiceError) -> ConnectorError {
+    if scope_missing(&error) {
+        return ConnectorError::ScopeMissing;
+    }
     match error {
         ServiceError::McpError(data) => ConnectorError::Server(data.message.to_string()),
         other => ConnectorError::Transport(other.to_string()),
     }
+}
+
+/// Whether a failed request was refused for a missing scope: the 403's RFC 6750 challenge
+/// says `insufficient_scope`, or, with no challenge, the transport error names it, as Google's
+/// does ("insufficient authentication scopes"; spec 232, B1). Never an MCP answer.
+fn scope_missing(error: &ServiceError) -> bool {
+    if let Some(challenge) = error.auth_challenge() {
+        return challenge.contains("insufficient_scope");
+    }
+    if !matches!(error, ServiceError::TransportSend(_)) {
+        return false;
+    }
+    let text = error.to_string().to_lowercase();
+    text.contains("insufficient_scope")
+        || text.contains("insufficient scope")
+        || text.contains("insufficient authentication scopes")
 }
 
 fn initialize_error(error: ClientInitializeError) -> ConnectorError {
@@ -904,7 +933,11 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .call_tool_with(tool, arguments, &self.allowlist, &*self.approver)
             .await
             .map_err(|e| match e {
-                ConnectorError::SignInAgain => SyncError::SignInAgain,
+                // A read refused for a missing scope (a scope unticked at consent) needs a
+                // new sign-in too (spec 232).
+                ConnectorError::SignInAgain | ConnectorError::ScopeMissing => {
+                    SyncError::SignInAgain
+                }
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),
                 ConnectorError::AdminBlocked(_) => SyncError::NeedsUser(ServerState::Blocked),

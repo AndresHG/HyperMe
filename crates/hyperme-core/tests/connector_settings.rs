@@ -217,6 +217,8 @@ fn an_account_turns_off_and_on() {
             repos: Vec::new(),
             default_destination: None,
             destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
         }
     );
     cs::set_enabled(&mut connectors, "google:personal", true).unwrap();

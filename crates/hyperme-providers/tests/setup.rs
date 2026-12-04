@@ -267,10 +267,16 @@ async fn two_labelled_accounts_both_work() {
             DEFAULT_LISTEN_TIMEOUT,
         )
         .await
+        .unwrap()
+        .access;
+        let account = core_setup::add_account(
+            &mut connectors,
+            &connector.id,
+            label,
+            &on(&["calendar"]),
+            None,
+        )
         .unwrap();
-        let account =
-            core_setup::add_account(&mut connectors, &connector.id, label, &on(&["calendar"]))
-                .unwrap();
         let auth =
             Arc::new(AccountAuth::new(client.clone(), store.clone(), &account).with_token(first));
         let Transport::Http(url) = &connector.server("calendar").unwrap().transport else {

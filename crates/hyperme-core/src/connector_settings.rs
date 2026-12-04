@@ -44,6 +44,13 @@ pub struct AccountEntry {
     /// name the user says, when that differs ("the mobile team").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destinations: Vec<DestinationEntry>,
+    /// The scopes the provider granted at the last sign-in, from its token answer; none for an
+    /// account signed in before they were recorded (spec 232 R-33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_scopes: Option<Vec<String>>,
+    /// Events said with no account named go to this one (spec 232 R-26, "Default for events").
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub default_events: bool,
 }
 
 /// A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
@@ -123,6 +130,10 @@ fn yes() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Lowercase letters, digits, `-` and `_`, starting with a letter.
@@ -292,6 +303,8 @@ fn custom_row(
         repos: Vec::new(),
         default_destination: None,
         destinations: Vec::new(),
+        granted_scopes: None,
+        default_events: false,
     };
     let (state, tone) = account_state(&entry, health(&connector.id, ""), now);
     Row {
@@ -477,6 +490,26 @@ pub fn set_tool(
         ToolAccess::Read => lists.read.push(tool.to_owned()),
         ToolAccess::Ask => lists.ask.push(tool.to_owned()),
         ToolAccess::Off => lists.off.push(tool.to_owned()),
+    }
+    Ok(())
+}
+
+/// Marks `account` (`google:work`) as the default for events, or clears it (spec 232 R-26).
+/// At most one account holds it, so marking one clears the others.
+pub fn set_default_events(
+    connectors: &mut Connectors,
+    account: &str,
+    on: bool,
+) -> Result<(), String> {
+    if !connectors.accounts.iter().any(|a| a.id() == account) {
+        return Err(format!("{account} is not a connected account"));
+    }
+    for entry in &mut connectors.accounts {
+        if entry.id() == account {
+            entry.default_events = on;
+        } else if on {
+            entry.default_events = false;
+        }
     }
     Ok(())
 }
