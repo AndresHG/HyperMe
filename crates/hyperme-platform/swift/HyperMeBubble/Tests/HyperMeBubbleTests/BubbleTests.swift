@@ -421,6 +421,21 @@ final class BubbleTests: XCTestCase {
         }
     }
 
+    /// Owner's rule of 4 December 2026: the sheet-open command carries where the sheet lies, kept
+    /// as the `HyperPanel` Hyper looks at; closing clears it. The C interface's byte maps 1 to 6 onto
+    /// upLeft, above, upRight, downLeft, below, downRight, and anything else onto none.
+    func testTheSheetCommandCarriesItsSide() {
+        let controller = makeController()
+        controller.apply(.sheetOpen(true, side: 1))
+        XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upLeft)
+        controller.apply(.sheetOpen(false, side: 1))
+        XCTAssertFalse(controller.state.sheetOpen)
+        XCTAssertNil(controller.state.sheetSide, "a closed sheet lies nowhere")
+        let sides: [HyperPanel?] = (0...7).map { HyperPanel(raw: UInt8($0)) }
+        XCTAssertEqual(sides, [nil, .upLeft, .above, .upRight, .downLeft, .below, .downRight, nil])
+    }
+
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
     /// create is refused (one bubble, R-45).
     func testTheCInterfaceDeliversEventsWithTheirFields() {
@@ -445,10 +460,11 @@ final class BubbleTests: XCTestCase {
         hmBubbleSetLabel(nil, 0)
         XCTAssertNil(controller.state.label)
         hmBubbleSetRing(true, false)
-        hmBubbleSetSheetOpen(true)
+        hmBubbleSetSheetOpen(true, 3)
         hmBubbleSetActivity(2)
         XCTAssertTrue(controller.state.ringOn)
         XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upRight)
         XCTAssertEqual(controller.state.activity, .working)
         hmBubbleSetActivity(9)
         XCTAssertEqual(controller.state.activity, .working, "an unknown activity is ignored")

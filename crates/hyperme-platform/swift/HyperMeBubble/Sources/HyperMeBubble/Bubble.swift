@@ -46,7 +46,9 @@ public enum BubbleCommand: Equatable, Sendable {
     case place(x: Double, y: Double, glideMs: UInt32)
     case label(String?)
     case ring(on: Bool, breathe: Bool)
-    case sheetOpen(Bool)
+    /// The sheet open or closed and, while open, where it lies from the bubble (R-10), so Hyper
+    /// can look at it: the C interface's byte, read with `HyperPanel(raw:)` (0 is none).
+    case sheetOpen(Bool, side: UInt8 = 0)
     case activity(BubbleActivity)
     /// The voice level while listening, 0 to 1, at most 30 times a second.
     case level(Float)
@@ -61,6 +63,22 @@ public enum BubbleCommand: Equatable, Sendable {
     }
 }
 
+extension HyperPanel {
+    /// The sheet's side as Rust sends it across the C interface: 1 to 6 for upLeft, above,
+    /// upRight, downLeft, below and downRight; anything else is none.
+    init?(raw: UInt8) {
+        switch raw {
+        case 1: self = .upLeft
+        case 2: self = .above
+        case 3: self = .upRight
+        case 4: self = .downLeft
+        case 5: self = .below
+        case 6: self = .downRight
+        default: return nil
+        }
+    }
+}
+
 /// What the bubble shows: each command changes its own field and nothing else (AC-20).
 public struct DrawnState: Equatable, Sendable {
     public var shown = false
@@ -69,6 +87,8 @@ public struct DrawnState: Equatable, Sendable {
     public var ringOn = false
     public var breathe = false
     public var sheetOpen = false
+    /// Where the open sheet lies from the bubble; nil while it is closed.
+    var sheetSide: HyperPanel?
     public var activity = BubbleActivity.idle
     public var level: Float = 0
 }
@@ -249,8 +269,9 @@ public final class BubbleController {
         case .ring(let on, let breathe):
             state.ringOn = on
             state.breathe = breathe
-        case .sheetOpen(let open):
+        case .sheetOpen(let open, let side):
             state.sheetOpen = open
+            state.sheetSide = open ? HyperPanel(raw: side) : nil
             watchOutside(open)
         case .level(let level):
             // Only while listening: a level queued before Listening or after it is dropped, and
