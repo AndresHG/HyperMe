@@ -18,7 +18,10 @@ final class BubbleRenderTests: XCTestCase {
         ("working", [.activity(.listening), .activity(.working)]),
         ("done", [.activity(.working), .activity(.done)]),
         ("error", [.activity(.working), .activity(.error)]),
-        ("sheet-open", [.sheetOpen(true)]),
+        // The sheet's side from Rust (R-54): up and to the left, and below, so both families of
+        // pose (the hand raised, the hand lowered) are covered.
+        ("sheet-open", [.sheetOpen(true, side: 1)]),
+        ("sheet-below", [.sheetOpen(true, side: 5)]),
         ("ringed", [.ring(on: true, breathe: true)]),
     ]
 
