@@ -1,5 +1,5 @@
 // Spec 391, AC-20, R-46, R-51: the bubble's drawing (Hyper and the ring's placeholder) rendered
-// offscreen in each state at the 60 pt cell, on a light and a dark desktop, against reference
+// offscreen in each state at the 96 pt cell (D-15), on a light and a dark desktop, against reference
 // images (OffscreenRender.swift). The state is reached through the bubble's own commands, so these
 // render what the bubble draws, not Hyper on its own. To write the references again after a
 // deliberate change of look:
