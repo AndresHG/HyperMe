@@ -500,6 +500,127 @@ fn bad_commands_config_is_refused() {
     }
 }
 
+/// #476: the router names the tools it chose as soon as stage 1 or the classifier decides,
+/// before stage 3's model is asked, and whether it is sure (a keyword at the start, or the
+/// classifier's row); words that paste name nothing.
+#[tokio::test]
+async fn the_router_names_its_tools_before_stage_three() {
+    let world = world();
+    let named: Mutex<Vec<(Vec<String>, bool, usize)>> = Mutex::new(Vec::new());
+
+    // A keyword at the start: sure.
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call(
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist"}]}),
+    )]);
+    let noted = |tools: &[String], sure: bool| {
+        named
+            .lock()
+            .unwrap()
+            .push((tools.to_vec(), sure, fields.asked().len()));
+    };
+    stages(&world, &classifier, &fields)
+        .understand_noting("remind me to call the dentist", &context(), &noted)
+        .await;
+    assert_eq!(
+        named.lock().unwrap().drain(..).collect::<Vec<_>>(),
+        [(
+            vec![
+                "add_tasks".to_owned(),
+                "update_task".to_owned(),
+                "finish_task".to_owned(),
+                "just_dictation".to_owned()
+            ],
+            true,
+            0
+        )],
+        "named once, before stage 3 was asked"
+    );
+
+    // The classifier's row: sure.
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let noted = |tools: &[String], sure: bool| {
+        named
+            .lock()
+            .unwrap()
+            .push((tools.to_vec(), sure, fields.asked().len()));
+    };
+    stages(&world, &classifier, &fields)
+        .understand_noting("pasa lo del seguro del coche al lunes", &context(), &noted)
+        .await;
+    let seen = named.lock().unwrap().drain(..).collect::<Vec<_>>();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].0.contains(&"update_task".to_owned()), "{seen:?}");
+    assert_eq!((seen[0].1, seen[0].2), (true, 0));
+
+    // Dictation: nothing named.
+    let classifier = Fake::classifying("dictation");
+    let fields = Fake::default();
+    let noted =
+        |tools: &[String], sure: bool| named.lock().unwrap().push((tools.to_vec(), sure, 0));
+    stages(&world, &classifier, &fields)
+        .understand_noting("the weather was lovely today", &context(), &noted)
+        .await;
+    assert!(named.lock().unwrap().is_empty());
+}
+
+/// The tools with GitHub connected, so the ticket row is offered.
+fn ticket_world() -> World {
+    let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_2 = false", "v0_2 = true")
+        + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+           default_repo = \"octo-org/rocket\"\n";
+    let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    World {
+        registry: ToolRegistry::built_in().with_tickets(&registry, &config.connectors),
+        table: KeywordTable::new(&config.commands.keywords),
+    }
+}
+
+/// #476 (owner, 4 December 2026: connect early only when confident it is a ticket): a ticket
+/// keyword at the start, or the classifier's ticket row, is sure; a ticket keyword further on
+/// ("is the bug in the release fixed") is not.
+#[tokio::test]
+async fn the_router_is_sure_of_a_ticket_only_from_the_start_or_the_classifier() {
+    let world = ticket_world();
+    let ticket = |words: &'static str, classified: Option<&str>| {
+        let world = &world;
+        let classified = classified.map(str::to_owned);
+        async move {
+            let classifier = classified.map_or_else(Fake::default, |c| Fake::classifying(&c));
+            let fields = Fake::answering(vec![failed(ErrorKind::Network, "offline")]);
+            let named: Mutex<Vec<(bool, bool)>> = Mutex::new(Vec::new());
+            let noted = |tools: &[String], sure: bool| {
+                named
+                    .lock()
+                    .unwrap()
+                    .push((tools.iter().any(|t| t == "create_ticket"), sure));
+            };
+            stages(world, &classifier, &fields)
+                .understand_noting(words, &context(), &noted)
+                .await;
+            named.into_inner().unwrap()
+        }
+    };
+    assert_eq!(
+        ticket("ticket for the crash on wake", None).await,
+        [(true, true)]
+    );
+    assert_eq!(
+        ticket("is the bug in the release fixed", None).await,
+        [(true, false)]
+    );
+    assert_eq!(
+        ticket("open one for the crash on wake", Some("ticket")).await,
+        [(true, true)]
+    );
+}
+
 /// Spec 391, AC-9 (R-23): text typed in the quick sheet's ask box goes through the same stages
 /// with no name before it: a question reaches the `answer` tool (the app then asks it in Chat),
 /// and "add a task …" hits its keyword and reaches `add_tasks` (the app shows its card).
