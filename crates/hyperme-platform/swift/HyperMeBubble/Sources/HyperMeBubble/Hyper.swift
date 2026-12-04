@@ -346,7 +346,8 @@ final class HyperLayer: CALayer {
     /// Reduce motion, read when a movement is due (a closure so tests can set it).
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var gestureInterval: ClosedRange<Double> = 20...60
-    private var gestureTimer: Timer?
+    /// The one pending movement's timer (read by tests, which fire it themselves).
+    private(set) var gestureTimer: Timer?
     var gestureScheduled: Bool { gestureTimer != nil }
     /// How many movements have played (tests).
     private(set) var gesturesPlayed = 0
