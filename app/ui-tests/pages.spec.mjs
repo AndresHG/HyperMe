@@ -280,6 +280,10 @@ test('history-correct-audio', async ({ page }) => {
   // No audio is served here: a stand-in element plays silently from wherever it is told.
   await page.addInitScript(() => {
     const P = HTMLMediaElement.prototype;
+    // It never loads its source either: Linux's WebKit would try to fetch `hyperme-audio://`,
+    // fail, and stop the player (macOS's waits for play, which is stood in for here).
+    Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
+    P.load = function () {};
     Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
     P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
     P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
