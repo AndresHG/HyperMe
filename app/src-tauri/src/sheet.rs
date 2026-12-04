@@ -304,14 +304,31 @@ pub fn sheet_pop_out(app: AppHandle, tab: SheetTab, thread: Option<i64>) -> Resu
     Ok(())
 }
 
-/// **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
-/// sheet itself never approves, sends or creates anything.
+/// **Review** on a waiting item (R-19): opens the place where its question or preview lives; it
+/// never approves, sends or creates anything. (The sheet closes a GitHub issue only on the
+/// owner's explicit yes to "Close … in GitHub too?", R-18.)
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {
     preview_on(&app)?;
     open_place(&app, place.into());
     Ok(())
+}
+
+/// The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
+/// the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
+/// off, so a page whose sheet could not open still goes away.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_close(app: AppHandle) {
+    crate::runtime::close_sheet(&app, crate::sheet_panel::Close::Page);
+}
+
+/// The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_touched(app: AppHandle) {
+    crate::runtime::touch_sheet(&app);
 }
 
 #[cfg(test)]

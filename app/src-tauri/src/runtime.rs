@@ -20,7 +20,7 @@ use hyperme_core::traits::{
     DictationId, Error, ErrorKind, History, Inserter, TimingLine, TimingLog,
 };
 use hyperme_core::warnings::{Stderr, WarningsLayer};
-use hyperme_platform::card_keys::{CardSlot, macos::MacCardKeyTap};
+use hyperme_platform::card_keys::{CardKeys, CardSlot, macos::MacCardKeyTap};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
 use hyperme_platform::keychain::KeychainStore;
@@ -100,6 +100,11 @@ struct Shared {
     microphones: Preference,
     /// "Mute audio while dictating", which Settings changes for the next dictation (#221).
     mute: MuteSettings,
+    /// The quick sheet's keys while it is open (spec 391, R-25): dropped when any other view
+    /// takes the panel (`set_view`).
+    sheet_keys: CardKeys<MacCardKeyTap>,
+    /// The last key or touch on the open sheet, for its two quiet minutes (R-26).
+    sheet_touched: Instant,
 }
 
 type State = Mutex<Shared>;
@@ -315,6 +320,8 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         edited: None,
         microphones: Preference::default(),
         mute: MuteSettings::new(true),
+        sheet_keys: CardKeys::new(MacCardKeyTap),
+        sheet_touched: Instant::now(),
     }));
     settle(app);
     // Home shows the history even before the keys are in, or when one cannot be read.
@@ -918,11 +925,21 @@ fn set_status(app: &AppHandle, text: &str) {
 }
 
 fn show(app: &AppHandle, view: View) {
-    let (generation, was_pill, unfinished, dropped) = {
+    show_when(app, view, |_| true);
+}
+
+/// Shows `view` only when `may` holds for what is on the panel, checked under the same lock that
+/// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
+/// set when it showed, so what follows acts on this view and no later one (review of PR 446).
+fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
+    let (generation, was_pill, unfinished, dropped, sheet_ended) = {
         let mut shared = lock(app);
+        if !may(&shared) {
+            return None;
+        }
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
-        set_view(&mut shared, Some(view.clone()));
+        let sheet_ended = set_view(&mut shared, Some(view.clone()));
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
@@ -932,8 +949,17 @@ fn show(app: &AppHandle, view: View) {
             unfinished = pill::answer_unfinished(&answer);
         }
         let dropped = shared.command.take();
-        (shared.generation, was_pill, unfinished, dropped)
+        (
+            shared.generation,
+            was_pill,
+            unfinished,
+            dropped,
+            sheet_ended,
+        )
     };
+    if sheet_ended {
+        crate::native_bubble::mac::sync_sheet(app);
+    }
     // A command card's step goes with its card: the command ended (spec 27).
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
@@ -956,6 +982,27 @@ fn show(app: &AppHandle, view: View) {
                 place(&app, width);
             }
         });
+    } else if view.kind == crate::sheet_panel::KIND {
+        // Spec 391, R-15: one resize at the sheet's size beside the bubble, then the page's
+        // spring; only while the sheet is still this view (review of PR 446: a dictation starting
+        // at the same moment is never covered by the sheet).
+        if !sheet_still_shown(app, generation) {
+            return None;
+        }
+        place_sheet(app);
+        let shared = lock(app);
+        if !crate::sheet_panel::still_shown(
+            shared.view.as_ref().map(|v| v.kind),
+            shared.generation,
+            generation,
+        ) {
+            drop(shared);
+            // A newer view came while the panel was being sized: give it its own size back.
+            place_current(app);
+            return None;
+        }
+        let _ = events::Pill(view.clone()).emit_to(app, PILL);
+        drop(shared);
     } else {
         // Growing: the panel takes the pill's size first, then the page grows the capsule.
         place(app, width);
@@ -970,6 +1017,42 @@ fn show(app: &AppHandle, view: View) {
                 settle(&app);
             }
         });
+    }
+    Some(generation)
+}
+
+/// The sheet shown at `generation` is still the view on the panel.
+fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
+    let shared = lock(app);
+    crate::sheet_panel::still_shown(
+        shared.view.as_ref().map(|v| v.kind),
+        shared.generation,
+        generation,
+    )
+}
+
+/// Sizes the panel again for the view on it now: a pill state at its width, a card at its size.
+fn place_current(app: &AppHandle) {
+    let (view, card) = {
+        let shared = lock(app);
+        (
+            shared.view.clone(),
+            shared.card.card().map(pill::Card::size),
+        )
+    };
+    match (view, card) {
+        (Some(view), Some((width, height))) if view.kind == "card" => {
+            if let Some(window) = app.get_webview_window(PILL) {
+                let (x, y) = card_origin(app, (width, height));
+                let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
+                let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
+            }
+        }
+        (Some(view), _) if view.kind != crate::sheet_panel::KIND => {
+            place(app, pill::width_for(&view));
+        }
+        (None, _) if crate::native_bubble::mac::active() => place(app, geometry::PILL_SIZE.0),
+        _ => {}
     }
 }
 
@@ -1013,7 +1096,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             shared.question_card = question;
         }
         shared.generation += 1;
-        set_view(
+        let sheet_ended = set_view(
             &mut shared,
             Some(View {
                 kind: "card",
@@ -1030,9 +1113,12 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
         } else {
             shared.command.take()
         };
-        (shared.generation, dropped)
+        (shared.generation, dropped, sheet_ended)
     };
-    let (generation, dropped) = generation;
+    let (generation, dropped, sheet_ended) = generation;
+    if sheet_ended {
+        crate::native_bubble::mac::sync_sheet(app);
+    }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
     }
@@ -1076,7 +1162,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
 fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
     use hyperme_platform::card_keys::{
-        self, KeysState,
+        self,
         macos::{input_is_ascii, secure_input_on},
     };
     // A 0.2 surface: with the preview switch off no tap is ever made and the page is as in 0.1
@@ -1110,12 +1196,7 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
         sink,
     );
     drop(shared);
-    let name = match state {
-        KeysState::Held => "held",
-        KeysState::Click => "click",
-        KeysState::Unavailable => "unavailable",
-    };
-    let _ = events::CardKeys(name.to_owned()).emit_to(app, PILL);
+    let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
 }
 
 /// A key the card took, or the keys let go or lost.
@@ -1562,14 +1643,26 @@ fn settle(app: &AppHandle) {
 }
 
 fn hide(app: &AppHandle) {
-    let (closed, dropped) = {
+    hide_when(app, |_| true);
+}
+
+/// Hides the panel only when `may` holds for what is on it, checked under the lock that changes
+/// it (issue 410). Returns whether it hid.
+fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
+    let (closed, dropped, sheet_ended) = {
         let mut shared = lock(app);
+        if !may(&shared) {
+            return false;
+        }
         shared.generation += 1;
-        set_view(&mut shared, None);
+        let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
-        (shared.card.clear(), dropped)
+        (shared.card.clear(), dropped, sheet_ended)
     };
+    if sheet_ended {
+        crate::native_bubble::mac::sync_sheet(app);
+    }
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
     }
@@ -1587,6 +1680,7 @@ fn hide(app: &AppHandle) {
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
+    true
 }
 
 /// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and
@@ -1594,9 +1688,32 @@ fn hide(app: &AppHandle) {
 /// once when it is asked from the main thread, which may hold the lock).
 static PANEL_SHOWING: AtomicBool = AtomicBool::new(false);
 
-fn set_view(shared: &mut Shared, view: Option<View>) {
+/// Whether the quick sheet is on the panel, changed with `Shared::view` and read on the main
+/// thread without the lock, so the bubble's "sheet open" follows what shows whatever order the
+/// queued updates run in (as `sync_panel` does for the panel).
+static SHEET_SHOWING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn sheet_showing() -> bool {
+    SHEET_SHOWING.load(Ordering::SeqCst)
+}
+
+/// Returns whether the quick sheet ended: it was on the panel and another view (or nothing)
+/// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
+fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
+    SHEET_SHOWING.store(
+        crate::sheet_panel::closes(view.as_ref().map(|v| v.kind)),
+        Ordering::SeqCst,
+    );
+    let ended = crate::sheet_panel::ended(
+        shared.view.as_ref().map(|v| v.kind),
+        view.as_ref().map(|v| v.kind),
+    );
+    if ended {
+        shared.sheet_keys.card_gone();
+    }
     shared.view = view;
+    ended
 }
 
 struct PillPanel<'a>(&'a dyn tauri_nspanel::Panel);
@@ -1697,10 +1814,215 @@ pub fn pill_clicked(app: AppHandle) {
     }
 }
 
-/// A click on the native bubble (spec 391): the bead's 0.1 click, Settings at General, until the
-/// sheet comes (slice 3). Its events are handled after the Swift callback returned, with no lock.
+/// A click on the native bubble (spec 391, R-4, R-43): opens the quick sheet beside it, closes
+/// it when open, and does nothing during a dictation (AC-11). Its events are handled after the
+/// Swift callback returned, with no lock held; what to do is decided from the view on screen now,
+/// and checked again under the lock that changes it (issue 410).
 pub fn bubble_clicked(app: &AppHandle) {
-    crate::settings::open(app, "general");
+    use crate::sheet_panel::{Click, Close, on_click};
+    let (kind, busy) = {
+        let shared = lock(app);
+        (shared.view.as_ref().map(|v| v.kind), shared.busy)
+    };
+    match on_click(kind, busy) {
+        Click::OpenSheet => open_sheet(app),
+        Click::CloseSheet => close_sheet(app, Close::Bubble),
+        Click::Nothing => {}
+    }
+}
+
+/// Opens the quick sheet (R-14 to R-16): the panel takes the sheet's size beside the bubble
+/// once, the page draws it and reads its data, the sheet holds its keys and the bubble knows it
+/// is open. Not over a dictation, and never twice: a sheet already open is left as it is.
+fn open_sheet(app: &AppHandle) {
+    let view = View {
+        kind: crate::sheet_panel::KIND,
+        label: String::new(),
+        hide_after_ms: None,
+        retry: false,
+    };
+    let Some(generation) = show_when(app, view, |shared| {
+        !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
+    }) else {
+        return;
+    };
+    crate::native_bubble::mac::sync_sheet(app);
+    hold_sheet_keys(app, generation);
+    watch_sheet_idle(app, generation);
+}
+
+/// Closes the sheet for `cause` if it is still open (R-26, AC-11): it closes once, and the
+/// bubble settles (`set_view` ends the sheet's keys, `hide_when` tells the bubble).
+pub fn close_sheet(app: &AppHandle, cause: crate::sheet_panel::Close) {
+    let closed = hide_when(app, |shared| {
+        crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind))
+    });
+    if closed {
+        tracing::debug!("quick sheet closed: {cause:?}");
+        hyperme_platform::perf_marks::mark(&format!("closed {cause:?}"));
+    }
+}
+
+/// A key or a touch on the open sheet: its two quiet minutes start again (R-26).
+pub fn touch_sheet(app: &AppHandle) {
+    let mut shared = lock(app);
+    if crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) {
+        shared.sheet_touched = Instant::now();
+    }
+}
+
+/// Sizes the pill's panel for the sheet beside the bubble (R-10, R-15). Never under the lock.
+fn place_sheet(app: &AppHandle) {
+    let Some(spot) = crate::native_bubble::mac::spot() else {
+        return;
+    };
+    let frame = crate::sheet_panel::frame(spot.place, spot.area);
+    if let Some(window) = app.get_webview_window(PILL) {
+        let _ = window.set_size(Size::Logical(LogicalSize::new(frame.width, frame.height)));
+        let _ = window.set_position(Position::Logical(LogicalPosition::new(frame.x, frame.y)));
+    }
+}
+
+/// The sheet holds its keys as a card does (R-25): not while the user is typing, never with
+/// secure input on, click-only without the tap; the page shows which.
+fn hold_sheet_keys(app: &AppHandle, generation: u64) {
+    use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
+    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
+    let keys = crate::sheet_panel::keys(preview);
+    // Asked of the system before the lock is taken (review of PR 446).
+    let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
+    let secure = secure_input_on();
+    let mut shared = lock(app);
+    if !crate::sheet_panel::still_shown(
+        shared.view.as_ref().map(|v| v.kind),
+        shared.generation,
+        generation,
+    ) {
+        return;
+    }
+    shared.sheet_touched = Instant::now();
+    let serial = shared.sheet_keys.next_serial();
+    let handle = app.clone();
+    // One consumer in the order the keys came: ↓ then ↵ is never ↵ then ↓ (review of PR 446).
+    let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
+    let state = shared.sheet_keys.card_shown(keys, typing, secure, sink);
+    drop(shared);
+    let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
+}
+
+fn keys_state_name(state: hyperme_platform::card_keys::KeysState) -> &'static str {
+    use hyperme_platform::card_keys::KeysState;
+    match state {
+        KeysState::Held => "held",
+        KeysState::Click => "click",
+        KeysState::Unavailable => "unavailable",
+    }
+}
+
+/// A key the sheet took, or its keys let go or lost. Acted on only while that sheet is still on
+/// screen (issue 410).
+fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
+    use crate::sheet_panel::{Close, KeyDoes, key_does};
+    use hyperme_platform::card_keys::CardEvent;
+    {
+        let mut shared = lock(app);
+        let open = crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind));
+        if !open || !shared.sheet_keys.is_current(serial) {
+            if !open {
+                shared.sheet_keys.let_go();
+            }
+            return;
+        }
+        shared.sheet_touched = Instant::now();
+    }
+    let state = match event {
+        CardEvent::Key(key) => {
+            match key_does(key) {
+                KeyDoes::Close => close_sheet(app, Close::Escape),
+                KeyDoes::Page(name) => {
+                    let _ = events::SheetKey(name.to_owned()).emit_to(app, PILL);
+                }
+                KeyDoes::Nothing => {}
+            }
+            return;
+        }
+        CardEvent::Released => "click",
+        CardEvent::Lost => "unavailable",
+    };
+    {
+        // Checked again under the lock: the sheet may have been replaced since (review of PR
+        // 446), and a newer sheet's keys are not this one's to let go.
+        let mut shared = lock(app);
+        if !shared.sheet_keys.is_current(serial) {
+            return;
+        }
+        shared.sheet_keys.let_go();
+    }
+    let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
+}
+
+/// Closes the sheet after two quiet minutes (R-26): no key, no touch, and the pointer not over
+/// it when the time is up. Ends when anything replaces the sheet.
+fn watch_sheet_idle(app: &AppHandle, generation: u64) {
+    use crate::sheet_panel::{Close, Idle, idle, still_shown};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut wait = crate::sheet_panel::POINTER_POLL;
+        loop {
+            tokio::time::sleep(wait).await;
+            let quiet = {
+                let shared = lock(&app);
+                if !still_shown(
+                    shared.view.as_ref().map(|v| v.kind),
+                    shared.generation,
+                    generation,
+                ) {
+                    return;
+                }
+                shared.sheet_touched.elapsed()
+            };
+            match idle(quiet, pointer_over_pill(&app)) {
+                Idle::Wait(next) => wait = next,
+                Idle::Touched(next) => {
+                    touch_sheet(&app);
+                    wait = next;
+                }
+                Idle::Close => {
+                    let closed = hide_when(&app, |shared| {
+                        still_shown(
+                            shared.view.as_ref().map(|v| v.kind),
+                            shared.generation,
+                            generation,
+                        )
+                    });
+                    if closed {
+                        tracing::debug!("quick sheet closed: {:?}", Close::Idle);
+                        hyperme_platform::perf_marks::mark(&format!("closed {:?}", Close::Idle));
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// Whether the pointer is over the pill's panel now, in physical pixels on both sides.
+fn pointer_over_pill(app: &AppHandle) -> bool {
+    let (Ok(pointer), Some(window)) = (app.cursor_position(), app.get_webview_window(PILL)) else {
+        return false;
+    };
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return false;
+    };
+    crate::sheet_panel::inside(
+        (pointer.x, pointer.y),
+        hyperme_core::geometry::Rect {
+            x: f64::from(at.x),
+            y: f64::from(at.y),
+            width: f64::from(size.width),
+            height: f64::from(size.height),
+        },
+    )
 }
 
 /// Tells Home how a retry it asked for is going, and that the history changed after any other

@@ -27,6 +27,9 @@
   const muted = $derived(kind === 'quiet' || kind === 'notice');
 
   async function openSheet() {
+    // The sheet already open stays as it is: a repeated view never rebuilds it (it would lose
+    // its tab, selection and ⌘Z).
+    if (kind === 'sheet') return;
     card = null;
     keys = null;
     kind = 'sheet';
@@ -63,6 +66,13 @@
     card = null;
     kind = 'hidden';
     voice.set('still');
+  }
+
+  /** The sheet asked to close (Esc, a pop-out, a sheet that could not open): Rust hides the
+   * panel and the bubble settles; the page stops drawing it at once. */
+  function closeSheet() {
+    hide();
+    commands.sheetClose();
   }
 
   function showCard(view: Card) {
@@ -126,7 +136,7 @@
 </div>
 <CardView {card} {keys} />
 {#if kind === 'sheet' && Sheet}
-  {#key opening}<Sheet {keys} onclose={hide} />{/key}
+  {#key opening}<Sheet {keys} onclose={closeSheet} />{/key}
 {/if}
 
 <style>

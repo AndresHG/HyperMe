@@ -147,6 +147,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::sheet::home_waiting,
         crate::sheet::sheet_pop_out,
         crate::sheet::sheet_review,
+        crate::sheet::sheet_close,
+        crate::sheet::sheet_touched,
         crate::walkthrough::onboarding_checks,
         crate::walkthrough::onboarding_mic,
         crate::walkthrough::onboarding_request,

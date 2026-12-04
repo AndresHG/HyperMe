@@ -497,7 +497,7 @@ fn undone_puts_a_done_task_back() {
     };
     assert!(!open(&store));
 
-    block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).unwrap();
+    block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).unwrap();
     assert!(open(&store), "back in the open tasks");
     assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
     let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
@@ -506,9 +506,40 @@ fn undone_puts_a_done_task_back() {
     assert_eq!(back.day, Some(day(FRI)));
 
     assert!(
-        block_on(act(&store, a, Act::Undone, day(FRI), now_ms)).is_err(),
+        block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).is_err(),
         "an open task has nothing to undo"
     );
+}
+
+/// Spec 391, AC-8 (review of PR 425): ⌘Z after the day turned takes the done count back from
+/// the day the task was marked done, not from the new day.
+#[test]
+fn undone_after_the_day_turned_takes_back_the_day_it_was_done() {
+    let store = store("undone_midnight");
+    // 03:50 on Friday is still Thursday's day (it starts at 04:00).
+    let done_at = local(FRI, 3, 50);
+    let a = block_on(add_today(&store, "Send the invoice", day(THU), ms(done_at))).unwrap();
+    block_on(act(&store, a, Act::Done, day(THU), ms(done_at))).unwrap();
+    // And one done later on Friday, which must stay counted.
+    let later = ms(local(FRI, 10, 0));
+    let b = block_on(add_today(&store, "Call the bank", day(FRI), later)).unwrap();
+    block_on(act(&store, b, Act::Done, day(FRI), later)).unwrap();
+    assert_eq!(store.day_log(day(THU)).unwrap().done, 1);
+    let day_of = |at_ms: i64| {
+        let at = UtcDateTime::UNIX_EPOCH + SignedDuration::milliseconds(at_ms);
+        today_of(&FixedClock(at), &DayRules::default(), at).0
+    };
+    // Undone later, in Friday's day.
+    block_on(undo_done(&store, a, day(FRI), day_of)).unwrap();
+    assert_eq!(store.day_log(day(THU)).unwrap().done, 0);
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+}
+
+/// Review of PR 446: a done task with no finished time counts back on today.
+#[test]
+fn a_done_task_without_a_time_counts_back_on_today() {
+    assert_eq!(done_day(None, day(FRI), |_| day(THU)), day(FRI));
+    assert_eq!(done_day(Some(1), day(FRI), |_| day(THU)), day(THU));
 }
 
 /// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
