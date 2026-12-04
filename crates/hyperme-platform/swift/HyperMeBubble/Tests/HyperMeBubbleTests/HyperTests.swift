@@ -248,41 +248,49 @@ final class HyperTests: XCTestCase {
         XCTAssertEqual(animations(hyper), [])
     }
 
-    /// Review of PR 429: a dictation's activity against the waiting mode, as the spike follows it.
-    func testListeningThenWorkingOrIdleReturnsToTheBase() {
-        for end in [BubbleActivity.working, .idle] {
+    /// R-46, R-51, AC-22: each activity from Rust has its own mode; idle is the waiting mode,
+    /// which in the bubble is alive (breath, blink, the small movements).
+    func testEachActivityHasItsMode() {
+        let expected: [(BubbleActivity, HyperMode)] = [
+            (.listening, .listening), (.working, .working), (.done, .done), (.error, .error),
+        ]
+        for (activity, mode) in expected {
             var modes = HyperActivity()
-            XCTAssertEqual(modes.wait(.alive), .alive)
-            XCTAssertEqual(modes.activity(.listening), .listening)
-            XCTAssertEqual(modes.activity(end), .alive)
-            XCTAssertEqual(modes.activity(.idle), nil, "idle after working changes nothing")
+            XCTAssertEqual(modes.shown, .alive, "the bubble waits alive")
+            XCTAssertEqual(modes.activity(activity), mode, "\(activity)")
+            XCTAssertEqual(modes.shown, mode)
+            XCTAssertEqual(modes.activity(.idle), .alive, "back to waiting after \(activity)")
         }
     }
 
-    /// Recording then Locked (hands-free) enters listening once.
-    func testRecordingThenLockedEntersOnce() {
-        var modes = HyperActivity()
-        XCTAssertEqual(modes.activity(.listening), .listening)
-        XCTAssertEqual(modes.activity(.listening), nil)
-        XCTAssertEqual(modes.shown, .listening)
-    }
-
-    /// Working or idle with no dictation listening changes nothing.
-    func testWorkingOrIdleWithoutListeningChangesNothing() {
-        var modes = HyperActivity()
-        XCTAssertEqual(modes.activity(.working), nil)
-        XCTAssertEqual(modes.activity(.idle), nil)
-        XCTAssertEqual(modes.shown, .still)
-    }
-
-    /// A phase that starts mid-dictation is kept, and shown when the dictation ends.
-    func testAPhaseMidDictationWaitsForItsEnd() {
+    /// R-51, AC-22: a dictation in the order Rust sends it: Recording then Locked (listening
+    /// once), working, done or error, then idle back to waiting. Swift only follows.
+    func testADictationInRustsOrder() {
+        for end in [BubbleActivity.done, .error] {
+            var modes = HyperActivity()
+            XCTAssertEqual(modes.activity(.listening), .listening, "Recording")
+            XCTAssertNil(modes.activity(.listening), "Locked changes nothing")
+            XCTAssertEqual(modes.activity(.working), .working)
+            XCTAssertEqual(modes.activity(end), end == .done ? .done : .error)
+            XCTAssertEqual(modes.activity(.idle), .alive)
+            XCTAssertNil(modes.activity(.idle), "idle twice changes nothing")
+        }
+        // A cancelled dictation goes straight back to waiting.
         var modes = HyperActivity()
         _ = modes.activity(.listening)
-        XCTAssertEqual(modes.wait(.alive), nil)
+        XCTAssertEqual(modes.activity(.idle), .alive)
+    }
+
+    /// A waiting mode set mid-dictation (the spike's phases) is kept and shown at the next idle.
+    func testAWaitingModeMidDictationWaitsForIdle() {
+        var modes = HyperActivity()
+        XCTAssertEqual(modes.wait(.still), .still)
+        _ = modes.activity(.listening)
+        XCTAssertNil(modes.wait(.alive))
         XCTAssertEqual(modes.shown, .listening)
-        XCTAssertEqual(modes.activity(.working), .alive)
-        XCTAssertEqual(modes.shown, .alive)
+        XCTAssertEqual(modes.activity(.working), .working)
+        XCTAssertNil(modes.wait(.still))
+        XCTAssertEqual(modes.activity(.idle), .still)
     }
 
     /// Every part is drawn at the screen's scale, and follows a change of scale.

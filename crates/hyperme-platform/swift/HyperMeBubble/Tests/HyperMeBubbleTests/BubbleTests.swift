@@ -1,4 +1,5 @@
-// Spec 391, AC-20 (flags, events, commands, click and drag) and AC-2 (the panel's flags).
+// Spec 391, AC-20 (flags, events, commands, click and drag), AC-2 (the panel's flags) and Hyper in
+// the bubble (R-46, R-47, R-51, AC-22: the drawn state shown through Hyper).
 // Run by `swift test` in CI's macOS job. Presses are fed to the controller directly, so no real
 // mouse or window server event is needed; the panel is created but never ordered in.
 import AppKit
@@ -141,14 +142,6 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.state.activity, .listening)
     }
 
-    /// R-51, review of PR 429: idle, listening and working are three different shades.
-    func testWorkingDoesNotLookLikeListening() {
-        let fills = [BubbleActivity.idle, .listening, .working].map(BubbleView.fill)
-        XCTAssertNotEqual(fills[0], fills[1])
-        XCTAssertNotEqual(fills[1], fills[2])
-        XCTAssertNotEqual(fills[0], fills[2])
-    }
-
     /// AC-20: each command changes its own part of the drawn state and nothing else.
     func testEachCommandChangesOnlyItsOwnState() {
         let controller = makeController()
@@ -186,22 +179,66 @@ final class BubbleTests: XCTestCase {
         XCTAssertFalse(controller.panel.isVisible)
     }
 
-    /// AC-20: after the commands and a spin of the run loop, nothing animates at rest (R-46).
-    func testNothingAnimatesAtRest() {
+    /// AC-20, R-46: after each command and a turn of the run loop, the only repeating animations
+    /// are those the state allows: alive's loops while waiting, the orbit while working, none
+    /// while listening, done or in error, and none at all while hidden. Anything else attached is
+    /// finite (done's hop, the ring's breaths, a fade).
+    func testOnlyTheStatesRepeatingAnimationsRemain() {
         let controller = makeController()
+        controller.view.reduceMotion = { false }
+        let alive: Set = ["breath", "blink", "float", "sway", "hands"]
+        let steps: [(BubbleCommand, Set<String>)] = [
+            (.place(x: offscreen, y: offscreen, glideMs: 0), []),
+            (.show(true), alive),
+            (.label("x"), alive), (.label(nil), alive),
+            (.ring(on: true, breathe: true), alive),
+            (.sheetOpen(true), alive), (.sheetOpen(false), alive),
+            (.activity(.listening), []), (.level(0.4), []), (.activity(.listening), []),
+            (.activity(.working), ["orbit"]),
+            (.activity(.done), []), (.activity(.idle), alive),
+            (.activity(.listening), []), (.activity(.working), ["orbit"]),
+            (.activity(.error), []), (.activity(.idle), alive),
+            (.activity(.working), ["orbit"]),
+            (.show(false), []),
+            (.activity(.idle), []), (.ring(on: true, breathe: true), []), (.label("y"), []),
+        ]
+        for (command, allowed) in steps {
+            controller.apply(command)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            let running = attached(controller)
+            let repeating = Set(running.filter { $0.1.repeatCount == .infinity }.map(\.0))
+            XCTAssertEqual(repeating, allowed, "\(command)")
+            for (key, animation) in running {
+                XCTAssertTrue(
+                    animation.repeatCount == .infinity || animation.duration * Double(max(animation.repeatCount, 1)) < 10,
+                    "\(key) after \(command) is neither the state's loop nor finite")
+            }
+            XCTAssertFalse(controller.view.hyper.levelTimerRunning, "no level timer: Rust sends the level")
+        }
+        XCTAssertTrue(attached(controller).isEmpty, "hidden: nothing attached")
+    }
+
+    /// R-46: with Reduce motion (the hook pinned) nothing repeats in any state, the ring does not
+    /// breathe, the hover wave does not play and no small-movement timer is armed.
+    func testReduceMotionLeavesNothingRepeating() {
+        let controller = makeController()
+        controller.view.reduceMotion = { true }
         let commands: [BubbleCommand] = [
-            .place(x: offscreen, y: offscreen, glideMs: 0), .show(true),
-            .place(x: offscreen + 40, y: offscreen, glideMs: 0), .label("x"), .label(nil),
-            .ring(on: true, breathe: false), .sheetOpen(true), .sheetOpen(false),
-            .activity(.listening), .activity(.idle), .show(false),
+            .place(x: offscreen, y: offscreen, glideMs: 0), .show(true), .label("x"),
+            .ring(on: true, breathe: true), .sheetOpen(true), .sheetOpen(false),
+            .activity(.listening), .level(0.5), .activity(.working), .activity(.done),
+            .activity(.idle), .activity(.error), .activity(.idle),
         ]
         for command in commands {
             controller.apply(command)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-            XCTAssertEqual(controller.runningAnimations(), [], "\(command)")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            XCTAssertTrue(
+                attached(controller).allSatisfy { $0.1.repeatCount != .infinity }, "\(command)")
+            XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "\(command)")
+            XCTAssertNil(controller.view.hyper.handLayers[0].animation(forKey: HyperEffect.waveKey))
+            XCTAssertFalse(controller.view.hyper.gestureScheduled, "\(command)")
         }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
-        XCTAssertEqual(controller.runningAnimations(), [])
+        controller.apply(.show(false))
     }
 
     /// AC-20: pointer entry and exit, right-click and screen changes reach the callback.
@@ -370,9 +407,8 @@ final class BubbleTests: XCTestCase {
         }
     }
 
-    /// The voice level is kept between 0 and 1 while listening. Done and error draw nothing new
-    /// on the placeholder: the same fill as idle.
-    func testTheLevelIsClampedAndDoneAndErrorDrawNothingNew() {
+    /// The voice level is kept between 0 and 1 while listening.
+    func testTheLevelIsClamped() {
         let controller = makeController()
         controller.apply(.activity(.listening))
         controller.apply(.level(0.7))
@@ -387,8 +423,6 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.state.level, 0.3)
         controller.apply(.level(.infinity))
         XCTAssertEqual(controller.state.level, 0.3)
-        XCTAssertEqual(BubbleView.fill(.done), BubbleView.fill(.idle))
-        XCTAssertEqual(BubbleView.fill(.error), BubbleView.fill(.idle))
     }
 
     /// Review of PR 462: a level that reaches Swift out of order with the activity is dropped
@@ -418,6 +452,202 @@ final class BubbleTests: XCTestCase {
         for activity in [BubbleActivity.listening, .working] {
             controller.apply(.activity(activity))
             XCTAssertFalse(controller.mayDrag, "\(activity)")
+        }
+    }
+
+    // MARK: Hyper in the bubble
+
+    /// A controller whose bubble shows (off every screen) with the Reduce motion hook pinned.
+    private func makeShownController(reduceMotion: Bool = false) -> BubbleController {
+        let controller = makeController()
+        controller.view.reduceMotion = { reduceMotion }
+        controller.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
+        controller.apply(.show(true))
+        return controller
+    }
+
+    /// Every animation attached to the bubble's layers, masks included, with its key.
+    private func attached(_ controller: BubbleController) -> [(String, CAAnimation)] {
+        var out: [(String, CAAnimation)] = []
+        func walk(_ layer: CALayer) {
+            for key in layer.animationKeys() ?? [] {
+                if let animation = layer.animation(forKey: key) { out.append((key, animation)) }
+            }
+            if let mask = layer.mask { walk(mask) }
+            layer.sublayers?.forEach(walk)
+        }
+        controller.view.layer.map(walk)
+        return out
+    }
+
+    /// R-46: the bubble draws Hyper, sized to the 60 pt cell, in every build; the placeholder dot
+    /// is gone and the ring's placeholder sits behind Hyper.
+    func testTheBubbleDrawsHyperInTheCell() {
+        let view = makeController().view
+        XCTAssertTrue(view.hyper.superlayer === view.drawing)
+        XCTAssertTrue(view.drawing.superlayer === view.layer)
+        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 60, height: 60))
+        XCTAssertEqual(view.drawing.sublayers?.first, view.ring, "the ring is behind Hyper")
+        XCTAssertEqual(view.drawing.sublayers?.count, 2, "Hyper and the ring, nothing else")
+        XCTAssertEqual(view.drawing.sublayers?.last, view.hyper)
+    }
+
+    /// R-51, AC-22: each activity shows its own mode, in Rust's order: Recording, Locked, working,
+    /// done or error, then idle back to waiting alive. Swift only follows the commands.
+    func testEachActivityShowsItsMode() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        XCTAssertEqual(hyper.mode, .alive, "waiting alive")
+        for end in [BubbleActivity.done, .error] {
+            controller.apply(.activity(.listening))
+            XCTAssertEqual(hyper.mode, .listening)
+            controller.apply(.activity(.listening))
+            XCTAssertEqual(hyper.mode, .listening, "Locked")
+            controller.apply(.activity(.working))
+            XCTAssertEqual(hyper.mode, .working)
+            controller.apply(.activity(end))
+            XCTAssertEqual(hyper.mode, end == .done ? .done : .error)
+            controller.apply(.activity(.idle))
+            XCTAssertEqual(hyper.mode, .alive)
+        }
+        controller.apply(.show(false))
+    }
+
+    /// R-46, AC-20: hidden, Hyper attaches nothing and arms no timer whatever the commands say;
+    /// shown again, it shows what the state says.
+    func testHiddenRunsNothingAndResumesTheState() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        controller.apply(.show(false))
+        XCTAssertTrue(attached(controller).isEmpty)
+        XCTAssertFalse(hyper.gestureScheduled)
+        for command: BubbleCommand in [
+            .activity(.listening), .level(0.7), .activity(.working), .ring(on: true, breathe: true),
+            .label("Hold Fn to talk"), .sheetOpen(true),
+        ] {
+            controller.apply(command)
+            XCTAssertTrue(attached(controller).isEmpty, "\(command)")
+            XCTAssertFalse(hyper.gestureScheduled, "\(command)")
+            XCTAssertFalse(hyper.listeningForReduceMotion, "\(command)")
+            XCTAssertEqual(hyper.mode, .still, "\(command)")
+        }
+        controller.apply(.show(true))
+        XCTAssertEqual(hyper.mode, .working)
+        XCTAssertEqual(hyper.panel, sheetDirection())
+        XCTAssertNotNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
+        XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "no breaths replayed")
+        controller.apply(.activity(.idle))
+        controller.apply(.sheetOpen(false))
+        XCTAssertTrue(hyper.gestureScheduled, "waiting again: the next small movement is armed")
+        controller.apply(.show(false))
+        XCTAssertFalse(hyper.gestureScheduled)
+    }
+
+    /// R-47, AC-22: each level command draws the bars once, only while listening and shown, and
+    /// nothing runs between commands.
+    func testEachLevelDrawsOnceOnlyWhileListening() {
+        let controller = makeShownController()
+        let view = controller.view
+        controller.apply(.level(0.5))
+        XCTAssertEqual(view.levelsDrawn, 0, "not before listening")
+        controller.apply(.activity(.listening))
+        let quiet = view.hyper.barLayers.map(\.bounds.height)
+        controller.apply(.level(0.3))
+        XCTAssertEqual(view.levelsDrawn, 1)
+        controller.apply(.level(0.9))
+        XCTAssertEqual(view.levelsDrawn, 2)
+        XCTAssertNotEqual(view.hyper.barLayers.map(\.bounds.height), quiet, "the bars follow the voice")
+        XCTAssertFalse(view.hyper.levelTimerRunning)
+        controller.apply(.ring(on: true, breathe: false))
+        XCTAssertEqual(view.levelsDrawn, 2, "other commands draw no level")
+        controller.apply(.activity(.working))
+        controller.apply(.level(0.4))
+        XCTAssertEqual(view.levelsDrawn, 2, "not while working")
+        controller.apply(.activity(.listening))
+        controller.apply(.show(false))
+        controller.apply(.level(0.4))
+        XCTAssertEqual(view.levelsDrawn, 2, "not while hidden")
+    }
+
+    /// R-46: a new dictation always starts from quiet bars, never the last one's tall ones.
+    func testANewDictationStartsFromQuietBars() {
+        let controller = makeShownController()
+        let hyper = controller.view.hyper
+        controller.apply(.activity(.listening))
+        let quiet = hyper.barLayers.map(\.bounds.height).max()!
+        controller.apply(.level(1))
+        XCTAssertGreaterThan(hyper.barLayers.map(\.bounds.height).max()!, quiet)
+        controller.apply(.activity(.working))
+        controller.apply(.activity(.done))
+        controller.apply(.activity(.idle))
+        controller.apply(.activity(.listening))
+        XCTAssertLessThanOrEqual(hyper.barLayers.map(\.bounds.height).max()!, quiet + 0.001)
+        controller.apply(.show(false))
+    }
+
+    /// R-47: the sheet opening turns Hyper to it and closing turns it back; the placeholder's
+    /// dimming is gone. The direction is today's placeholder: straight above.
+    func testTheSheetTurnsHyperToItWithoutDimming() {
+        let controller = makeShownController()
+        let view = controller.view
+        XCTAssertEqual(sheetDirection(), .above)
+        controller.apply(.sheetOpen(true))
+        XCTAssertEqual(view.hyper.panel, .above)
+        XCTAssertEqual(view.drawing.opacity, 1)
+        XCTAssertEqual(view.hyper.opacity, 1)
+        controller.apply(.sheetOpen(false))
+        XCTAssertNil(view.hyper.panel)
+        controller.apply(.show(false))
+    }
+
+    /// R-47: Hyper waves once when Rust sends a label, not when the pointer enters; a new text
+    /// for a label already showing does not wave again.
+    func testALabelFromRustWavesOnce() {
+        let controller = makeShownController()
+        let hand = controller.view.hyper.handLayers[0]
+        controller.pointerEntered()
+        XCTAssertNil(hand.animation(forKey: HyperEffect.waveKey), "pointer entry alone does not wave")
+        controller.apply(.label("Hold Fn to talk"))
+        XCTAssertNotNil(hand.animation(forKey: HyperEffect.waveKey))
+        hand.removeAllAnimations()
+        controller.apply(.label("2 waiting · Click to see"))
+        XCTAssertNil(hand.animation(forKey: HyperEffect.waveKey), "the same hover: no second wave")
+        controller.apply(.label(nil))
+        controller.apply(.label("Hold Fn to talk"))
+        XCTAssertNotNil(hand.animation(forKey: HyperEffect.waveKey), "a new hover waves")
+        controller.apply(.show(false))
+    }
+
+    /// The ring's placeholder (its real look is not decided): a still violet ring behind Hyper,
+    /// with three finite breaths when Rust asks for them, none with Reduce motion.
+    func testTheRingPlaceholder() {
+        let controller = makeShownController()
+        let ring = controller.view.ring
+        XCTAssertTrue(ring.isHidden)
+        controller.apply(.ring(on: true, breathe: false))
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        controller.apply(.ring(on: true, breathe: true))
+        let breath = try? XCTUnwrap(ring.animation(forKey: BubbleView.ringBreathKey))
+        XCTAssertEqual(breath?.repeatCount, 3)
+        XCTAssertTrue(breath?.autoreverses ?? false)
+        controller.apply(.ring(on: false, breathe: false))
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        controller.view.reduceMotion = { true }
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        controller.apply(.show(false))
+    }
+
+    /// A change of backing scale (a move to another screen) reaches every part of Hyper and the
+    /// ring.
+    func testTheBackingScaleReachesHyper() {
+        let view = makeController().view
+        view.applyBackingScale(3)
+        for layer in view.hyper.allSublayers() + [view.ring] {
+            XCTAssertEqual(layer.contentsScale, 3)
         }
     }
 
