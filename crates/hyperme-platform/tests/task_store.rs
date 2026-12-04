@@ -105,8 +105,8 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // 1 tasks, 2 jobs, 3 connector requests, 4 events, 5 mail, 6 sign-in state
     // (specs/97-google-connectors), 7 when Today was seen, 8 server states (specs/166),
     // 9 the check-the-date mark (specs/27), 10 people data apart (#353), 11 the untrusted mark
-    // on mirrors (#389).
-    assert_eq!(version, 11);
+    // on mirrors (#389), 12 GitHub mirrors keyed by their link (#475).
+    assert_eq!(version, 12);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0).await.unwrap();
@@ -811,4 +811,157 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     };
     assert!(mark(github));
     assert!(!mark(calendar));
+}
+
+/// A mirror with every source column given, for the #475 upgrade.
+fn mirror(name: &str, account: &str, reference: &str, url: Option<&str>, title: &str) -> NewTask {
+    NewTask {
+        source: Source::Mirror {
+            name: name.into(),
+            account: Some(account.into()),
+            reference: reference.into(),
+            url: url.map(str::to_owned),
+            untrusted: name == "issues",
+        },
+        day: Some(day(THU)),
+        ..new(title)
+    }
+}
+
+/// #475: GitHub's `search_issues` no longer sends the issue id, so GitHub mirrors (source
+/// `issues`) are keyed by their link from now on. The upgrade re-keys those stored under the
+/// old numeric id, open or finished, to their stored link, in place: same task, day and
+/// blockers, so the next pull updates them instead of adding a second task. Rows that are not
+/// GitHub mirrors, have no link, or whose link is already some task's key are left as they are.
+/// Invented data only.
+#[tokio::test]
+async fn the_upgrade_keys_github_mirrors_by_their_link() {
+    let path = temp_db("github_link_keys");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let url = |n: u32| format!("https://github.com/acme/app/issues/{n}");
+    let (u1, u2, u3, u4) = (url(1), url(2), url(3), url(4));
+    let open = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9001",
+            Some(&u1),
+            "Open one",
+        ))
+        .await
+        .unwrap();
+    let done = store
+        .add(mirror(
+            "issues",
+            "github:work",
+            "9002",
+            Some(&u2),
+            "Done one",
+        ))
+        .await
+        .unwrap();
+    store.finish(done, Finish::Done, 5).await.unwrap();
+    let linkless = store
+        .add(mirror("issues", "github:work", "9005", None, "No link"))
+        .await
+        .unwrap();
+    // Already keyed by its link, and an old row with the same link: the old row stays.
+    let new_key = store
+        .add(mirror("issues", "github:work", &u3, Some(&u3), "New key"))
+        .await
+        .unwrap();
+    let clash = store
+        .add(mirror("issues", "github:work", "9003", Some(&u3), "Clash"))
+        .await
+        .unwrap();
+    let linear = store
+        .add(mirror(
+            "linear",
+            "linear:work",
+            "5f0c2e9a-1111-4222-8333-944455556666",
+            Some("https://linear.app/acme/issue/MOB-4/x"),
+            "Linear one",
+        ))
+        .await
+        .unwrap();
+    let calendar = store
+        .add(mirror(
+            "calendar",
+            "google:work",
+            "12345",
+            Some("https://calendar.example/event/12345"),
+            "Event",
+        ))
+        .await
+        .unwrap();
+    // A local task blocked by the open mirror keeps its link through the upgrade.
+    let mut local = new("Write the release notes");
+    local.day = Some(day(THU));
+    local.blocked_by = vec![open];
+    let local = store.add(local).await.unwrap();
+    // The same mirror in another account keeps its own key and row.
+    let other = store
+        .add(mirror(
+            "issues",
+            "github:home",
+            "9004",
+            Some(&u4),
+            "Other account",
+        ))
+        .await
+        .unwrap();
+    drop(store);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA user_version = 11").unwrap();
+    let count = |db: &rusqlite::Connection| -> i64 {
+        db.query_row("SELECT count(*) FROM task", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = count(&db);
+    drop(db);
+
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let reference = |task: Task| match task.source {
+        Source::Mirror { reference, .. } => reference,
+        Source::HyperMe => panic!("a mirror"),
+    };
+    let reference_of = async |id| reference(store.task(id).await.unwrap().unwrap());
+    assert_eq!(reference_of(open).await, u1);
+    assert_eq!(reference_of(done).await, u2);
+    assert_eq!(reference_of(linkless).await, "9005");
+    assert_eq!(reference_of(new_key).await, u3);
+    assert_eq!(reference_of(clash).await, "9003");
+    assert_eq!(
+        reference_of(linear).await,
+        "5f0c2e9a-1111-4222-8333-944455556666"
+    );
+    assert_eq!(reference_of(calendar).await, "12345");
+    assert_eq!(reference_of(other).await, u4);
+    assert_eq!(
+        store.task(done).await.unwrap().unwrap().status,
+        Status::Done
+    );
+    assert!(!store.ready(local).unwrap(), "still blocked by the mirror");
+
+    // The next pull, keyed by the link, finds the same rows: nothing added, nothing lost.
+    let pulled = store
+        .upsert_mirror(
+            mirror("issues", "github:work", &u1, Some(&u1), "Open one, renamed"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled, open);
+    let pulled = store
+        .upsert_mirror(
+            mirror("issues", "github:work", &u2, Some(&u2), "Done one"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(pulled, done);
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(count(&db), before);
 }

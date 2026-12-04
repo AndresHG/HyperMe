@@ -1013,6 +1013,35 @@ async fn github_checks(cfg: &Config) {
         },
         Err(e) => println!("GitHub planner: refused: {e}"),
     }
+    // #476: one client kept for several searches, as the app keeps one now: the first opens
+    // the session, the rest reuse it. Read only; timings only.
+    if let Ok(plan) = ticket::plan_with(
+        &json!({ "title": title, "tracker": "GitHub" }),
+        &reg,
+        &cfg.connectors,
+        None,
+        Some("create a ticket for this in GitHub"),
+    ) && let Some(search) = similar::search(&plan, &reg, true)
+        && let Value::Object(arguments) = search.arguments.clone()
+    {
+        let kept = remote();
+        for run in 0..4 {
+            let t = Instant::now();
+            let answered = kept
+                .call_tool_cached(
+                    &search.tool,
+                    Some(arguments.clone()),
+                    std::slice::from_ref(&search.tool),
+                )
+                .await;
+            println!(
+                "GitHub similar search on a kept client, {}: {} ms, answered {}",
+                if run == 0 { "cold" } else { "warm" },
+                t.elapsed().as_millis(),
+                yes(matches!(answered, Ok(Some(_))))
+            );
+        }
+    }
     if let Some(pull) = gh.pulls.first() {
         // The raw answer's keys, to read a skipped item: never its values.
         if let Ok(answer) = caller

@@ -124,16 +124,27 @@ impl ToolCaller for FakeIssues {
     }
 }
 
-/// An open issue assigned to `me`, with GitHub's numeric id (number + 9000 here).
+/// An open issue assigned to `me`, in the live answer's shape (4 December 2026, PR 473's check):
+/// no `id`, no `node_id`; keyed by its link (#475).
 fn issue(repo: &str, number: u64, title: &str) -> Value {
     json!({
-        "id": 9000 + number,
         "number": number,
         "title": title,
         "state": "open",
+        "body": "Invented body.",
         "html_url": format!("https://github.com/{repo}/issues/{number}"),
+        "repository_url": format!("https://api.github.com/repos/{repo}"),
+        "created_at": "2026-11-28T08:00:00Z",
         "updated_at": "2026-11-29T08:00:00Z",
+        "user": {"login": "someone"},
+        "assignee": {"login": "me"},
         "assignees": [{"login": "me"}],
+        "author_association": "OWNER",
+        "comments": 0,
+        "field_values": [],
+        "locked": false,
+        "milestone": null,
+        "reactions": {"total_count": 0},
     })
 }
 
@@ -239,17 +250,19 @@ async fn open_issues_become_tasks_once() {
     // #389: the GitHub preset marks its mirrors, so Chat wraps their titles as data.
     assert!(pull().untrusted);
     assert!(*untrusted);
-    assert_eq!(reference, "9350");
+    // #475: keyed by the link, since `search_issues` items carry no `id` any more.
+    assert_eq!(reference, "https://github.com/AndresHG/HyperMe/issues/350");
     assert_eq!(
         url.as_deref(),
         Some("https://github.com/AndresHG/HyperMe/issues/350")
     );
 }
 
-/// Review of PR 346 (4): a repository renamed or moved keeps the issue id, so its task is
-/// updated in place, not duplicated and closed.
+/// Review of PR 346 (4), changed by #475: `search_issues` no longer sends the issue id, so a
+/// mirror is keyed by its link, and a renamed or moved repository brings a second task. The
+/// cost the review guarded against still never happens: the old task is not closed or dropped.
 #[tokio::test]
-async fn a_moved_repository_keeps_the_same_task() {
+async fn a_moved_repository_never_closes_the_old_task() {
     let fake = FakeIssues::default();
     fake.set(vec![issue("acme/app", 7, "Dark mode")]);
     let store = MemoryTaskStore::default();
@@ -258,8 +271,8 @@ async fn a_moved_repository_keeps_the_same_task() {
     let report = sync_now(&fake, &store).await;
     assert_eq!(report.closed + report.dropped, 0);
     let tasks = mirrors(&store).await;
-    assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].notes.as_deref(), Some("acme/mobile-app#7"));
+    let notes: Vec<_> = tasks.iter().filter_map(|t| t.notes.as_deref()).collect();
+    assert_eq!(notes, ["acme/app#7", "acme/mobile-app#7"]);
 }
 
 /// R-12, AC-6: an issue missing from the list and read as closed resolves its task, so a local
@@ -364,7 +377,7 @@ async fn a_skipped_item_keeps_the_answer_incomplete() {
     let store = MemoryTaskStore::default();
     sync_now(&fake, &store).await;
     let mut broken = issue("a/b", 1, "One");
-    broken.as_object_mut().unwrap().remove("id");
+    broken.as_object_mut().unwrap().remove("html_url");
     fake.set(vec![broken, issue("a/b", 2, "Two")]);
     fake.read(1, Read::Closed);
     let report = sync_now(&fake, &store).await;

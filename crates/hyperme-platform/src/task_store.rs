@@ -170,6 +170,21 @@ const MIGRATIONS: &[&str] = &[
     // they are wrapped before their next pull marks them.
     "ALTER TABLE task ADD COLUMN source_untrusted INTEGER NOT NULL DEFAULT 0;
     UPDATE task SET source_untrusted = 1 WHERE source = 'issues';",
+    // 12: GitHub mirrors keyed by their link (#475): `search_issues` no longer sends the
+    // numeric issue id the key was. Each GitHub mirror (source `issues`, a github.com link)
+    // still keyed by a number takes its stored link as its key, in place, open or finished, so
+    // the next pull updates the same task and keeps its day and blockers. One whose link is
+    // already some task's key keeps its old key: never two tasks with one key, none removed.
+    "UPDATE task SET source_ref = source_url
+     WHERE source = 'issues'
+       AND source_url LIKE 'https://github.com/%/issues/%'
+       AND source_ref <> '' AND source_ref NOT GLOB '*[^0-9]*'
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS other
+           WHERE other.source = task.source
+             AND other.source_account IS task.source_account
+             AND other.source_ref = task.source_url
+       );",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.

@@ -1197,10 +1197,11 @@ fn with_similar(
 /// it was skipped (no fresh token, a `401`) or failed.
 async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
     // The client is built off the async threads: it may read the Keychain (review of PR 437).
+    // It is kept between searches, so its MCP session stays open (#476).
     let server = {
         let (app, search) = (app.clone(), search.clone());
         tokio::task::spawn_blocking(move || {
-            crate::tasks::account_server(&app, &search.connector, &search.server, &search.account)
+            crate::tasks::search_server(&app, &search.connector, &search.server, &search.account)
         })
         .await
         .ok()?

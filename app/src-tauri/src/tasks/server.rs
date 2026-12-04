@@ -139,12 +139,53 @@ fn shared_auth(
 
 /// Forgets an account's shared sign-in, so the next call builds it from the Keychain anew:
 /// after a sign-in (which may keep the same registered client but brings a new token, or
-/// another workspace) and after a disconnect (review of PR 437).
+/// another workspace) and after a disconnect (review of PR 437). Its kept search clients go
+/// with it (#476).
 pub fn forget_auth(account: &str) {
     SHARED_AUTH
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(account);
+    forget_kept(&SEARCH_CLIENTS, account);
+}
+
+/// The clients of the similar-issues search beside a ticket's card (spec 382 R-27), kept per
+/// account, connector, server and address, so each search after the first reuses its open MCP
+/// session: one request instead of opening a session first (#476: GitHub's search with a new
+/// session each time missed R-29's 1.5 s cut-off in every run of PR 473's live check). The
+/// client reopens its session itself when the token changes or the session ends.
+static SEARCH_CLIENTS: std::sync::LazyLock<
+    std::sync::Mutex<Kept<hyperme_providers::mcp::RemoteServer>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Kept clients by (account, connector, server, address).
+type Kept<T> = std::collections::HashMap<(String, String, String, String), Arc<T>>;
+
+/// The kept client for `key`, or a new one from `build`, then kept. `build` runs outside the
+/// lock: it may read the Keychain.
+fn kept<T, E>(
+    clients: &std::sync::Mutex<Kept<T>>,
+    key: (String, String, String, String),
+    build: impl FnOnce() -> Result<T, E>,
+) -> Result<Arc<T>, E> {
+    if let Some(client) = clients.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        return Ok(client.clone());
+    }
+    let client = Arc::new(build()?);
+    Ok(clients
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(key)
+        .or_insert(client)
+        .clone())
+}
+
+/// Drops every kept client of `account`.
+fn forget_kept<T>(clients: &std::sync::Mutex<Kept<T>>, account: &str) {
+    clients
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(kept, ..), _| kept != account);
 }
 
 /// One account's client for one remote server, with its keychain sign-in and request counter;
@@ -214,6 +255,35 @@ pub fn account_server(
         .ok_or_else(|| format!("no server {server}"))?;
     remote_server(found, remote, account, &store)?
         .ok_or_else(|| format!("{server} is not a remote server"))
+}
+
+/// The kept client of `account` on `connector`'s `server` for the similar-issues search
+/// (#476, see [`SEARCH_CLIENTS`]); built as [`account_server`] builds one the first time.
+pub fn search_server(
+    app: &tauri::AppHandle,
+    connector: &str,
+    server: &str,
+    account: &str,
+) -> Result<Arc<hyperme_providers::mcp::RemoteServer>, String> {
+    let config = config(app)?;
+    let registry = registry(app, &config)?;
+    let url = match registry
+        .get(connector)
+        .and_then(|c| c.server(server))
+        .map(|s| &s.transport)
+    {
+        Some(hyperme_core::registry::Transport::Http(url)) => url.clone(),
+        _ => return Err(format!("{server} is not a remote server")),
+    };
+    let key = (
+        account.to_owned(),
+        connector.to_owned(),
+        server.to_owned(),
+        url,
+    );
+    kept(&SEARCH_CLIENTS, key, || {
+        account_server(app, connector, server, account)
+    })
 }
 
 /// What one server's pulls did for one account.
@@ -589,5 +659,43 @@ mod shared_auth_tests {
         let registered = shared_auth(github, keychain, account).unwrap();
         assert!(!Arc::ptr_eq(&signed_in, &registered));
         forget_auth(account);
+    }
+
+    /// #476: the search's client is built once per account, connector, server and address and
+    /// then reused, so its MCP session stays open between searches; another address or account
+    /// gets its own, and forgetting an account (a new sign-in, a disconnect) drops only its own.
+    #[test]
+    fn search_clients_are_kept_per_account_and_server() {
+        let clients: std::sync::Mutex<Kept<u32>> = Default::default();
+        let key = |account: &str, url: &str| {
+            (
+                account.to_owned(),
+                "github".to_owned(),
+                "issues".to_owned(),
+                url.to_owned(),
+            )
+        };
+        let built = std::cell::Cell::new(0);
+        let build = || {
+            built.set(built.get() + 1);
+            Ok::<_, String>(built.get())
+        };
+        let first = kept(&clients, key("github:work", "https://a"), build).unwrap();
+        let again = kept(&clients, key("github:work", "https://a"), build).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(built.get(), 1);
+        let moved = kept(&clients, key("github:work", "https://b"), build).unwrap();
+        let home = kept(&clients, key("github:home", "https://a"), build).unwrap();
+        assert_eq!((*moved, *home, built.get()), (2, 3, 3));
+        let refused = kept(&clients, key("github:other", "https://a"), || {
+            Err::<u32, _>("no token".to_owned())
+        });
+        assert!(refused.is_err());
+
+        forget_kept(&clients, "github:work");
+        let fresh = kept(&clients, key("github:work", "https://a"), build).unwrap();
+        assert!(!Arc::ptr_eq(&first, &fresh));
+        let still = kept(&clients, key("github:home", "https://a"), build).unwrap();
+        assert!(Arc::ptr_eq(&home, &still));
     }
 }
