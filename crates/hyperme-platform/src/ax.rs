@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use core_foundation::base::TCFType;
 use core_foundation::string::{CFString, CFStringRef};
 use objc2::MainThreadMarker;
-use objc2::rc::Retained;
-use objc2_foundation::{NSDistributedNotificationCenter, NSNotificationCenter, NSString};
+use objc2_core_foundation::{
+    CFDictionary, CFNotificationCenter, CFNotificationName, CFNotificationSuspensionBehavior,
+};
 
 pub(crate) mod ffi {
     use std::ffi::c_void;
@@ -85,7 +86,8 @@ pub(crate) struct InputSource {
 impl InputSource {
     pub(crate) const fn new() -> Self {
         InputSource {
-            ascii: AtomicBool::new(true),
+            // Fail safe: not ASCII, so cards take no keys, until the main thread has looked.
+            ascii: AtomicBool::new(false),
         }
     }
 
@@ -118,6 +120,29 @@ fn read_ascii(_main: MainThreadMarker) -> bool {
     }
 }
 
+/// How the input-source change is delivered: at once, even while HyperMe is not the active app,
+/// which as a menu-bar app is nearly always. The default (coalesced, held while inactive) would
+/// leave the remembered answer at ASCII after a switch to kana or pinyin, and a card could then
+/// take the ↵ that confirms a candidate (review of #482).
+pub(crate) const INPUT_SOURCE_DELIVERY: CFNotificationSuspensionBehavior =
+    CFNotificationSuspensionBehavior::DeliverImmediately;
+
+/// The distributed center calls this on the main thread's run loop when the input source
+/// changes.
+extern "C-unwind" fn input_source_changed(
+    _center: *mut CFNotificationCenter,
+    _observer: *mut c_void,
+    _name: *const CFNotificationName,
+    _object: *const c_void,
+    _info: *const CFDictionary,
+) {
+    match MainThreadMarker::new() {
+        Some(main) => INPUT_SOURCE.set(read_ascii(main)),
+        // Never expected; then cards take no keys rather than risk an input method's ↵.
+        None => INPUT_SOURCE.set(false),
+    }
+}
+
 /// Reads the input source now and again on every change, on the main thread. Call it on the
 /// main thread at launch; elsewhere it refuses and returns false. The observer lives as long as
 /// the app.
@@ -131,24 +156,29 @@ pub(crate) fn watch_input_source() -> bool {
     if WATCHING.swap(true, Ordering::SeqCst) {
         return true;
     }
-    let center: Retained<NSNotificationCenter> =
-        Retained::into_super(NSDistributedNotificationCenter::defaultCenter());
-    // SAFETY: a CFString constant HIToolbox exports; CFString and NSString are toll-free
-    // bridged, and the constant lives as long as the process.
-    let name: &NSString =
-        unsafe { &*ffi::kTISNotifySelectedKeyboardInputSourceChanged.cast::<NSString>() };
-    let token = crate::presence::on_main_queue(&center, name, move || {
-        // The block runs on the main queue, so the marker is always there.
-        if let Some(main) = MainThreadMarker::new() {
-            INPUT_SOURCE.set(read_ascii(main));
-        }
-    });
-    std::mem::forget(token);
+    let Some(center) = CFNotificationCenter::distributed_center() else {
+        tracing::warn!("input source: no distributed notification center");
+        return true;
+    };
+    // SAFETY: the name is a CFString constant HIToolbox exports, alive for the process. The
+    // observer pointer only identifies this registration (a static's address); the callback
+    // matches CFNotificationCallback and reads nothing through its arguments.
+    unsafe {
+        let name = &*ffi::kTISNotifySelectedKeyboardInputSourceChanged
+            .cast::<objc2_core_foundation::CFString>();
+        center.add_observer(
+            std::ptr::from_ref(&INPUT_SOURCE).cast(),
+            Some(input_source_changed),
+            Some(name),
+            std::ptr::null(),
+            INPUT_SOURCE_DELIVERY,
+        );
+    }
     true
 }
 
 /// Whether the keyboard input source in use types ASCII, from any thread (see `InputSource`).
-/// True until `watch_input_source` has run.
+/// False until `watch_input_source` has run.
 pub(crate) fn input_is_ascii() -> bool {
     INPUT_SOURCE.ascii()
 }
@@ -275,11 +305,14 @@ mod tests {
     #[test]
     fn the_input_source_is_read_from_any_thread() {
         static SOURCE: InputSource = InputSource::new();
-        assert!(SOURCE.ascii(), "ASCII until the main thread has looked");
-        SOURCE.set(false);
-        assert!(!std::thread::spawn(|| SOURCE.ascii()).join().unwrap());
+        assert!(
+            !SOURCE.ascii(),
+            "not ASCII (fail safe) until the main thread has looked"
+        );
         SOURCE.set(true);
         assert!(std::thread::spawn(|| SOURCE.ascii()).join().unwrap());
+        SOURCE.set(false);
+        assert!(!std::thread::spawn(|| SOURCE.ascii()).join().unwrap());
     }
 
     /// #480: off the main thread (a test thread is one), watching refuses and asks TIS nothing.
@@ -290,6 +323,16 @@ mod tests {
             std::thread::spawn(watch_input_source)
                 .join()
                 .is_ok_and(|ok| !ok)
+        );
+    }
+
+    /// Review of #482: the change must arrive while HyperMe is in the background, its usual
+    /// state, or a switch to an input method goes unseen until it is activated.
+    #[test]
+    fn the_input_source_change_is_delivered_at_once() {
+        assert_eq!(
+            INPUT_SOURCE_DELIVERY,
+            CFNotificationSuspensionBehavior::DeliverImmediately
         );
     }
 }

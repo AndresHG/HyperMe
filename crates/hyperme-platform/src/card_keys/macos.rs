@@ -400,10 +400,10 @@ mod tests {
         )));
     }
 
-    /// Second review of PR 334, #480: before the main thread has looked, cards take keys, as
-    /// on a plain layout; asking from this (non-main) thread does not touch TIS.
+    /// Second review of PR 334, #480, review of #482: before the main thread has looked, cards
+    /// take no keys (fail safe); asking from this (non-main) thread does not touch TIS.
     #[test]
-    fn a_plain_layout_types_ascii() {
-        assert!(input_is_ascii());
+    fn unwatched_the_input_source_is_not_ascii() {
+        assert!(!input_is_ascii());
     }
 }
