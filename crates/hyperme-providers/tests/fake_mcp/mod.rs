@@ -65,6 +65,8 @@ struct Seen {
 pub enum ScopeRefusal {
     /// `WWW-Authenticate: Bearer error="insufficient_scope"`.
     Header,
+    /// A 403 whose challenge names no error: `WWW-Authenticate: Bearer realm="x"`.
+    BareHeader,
     /// No header; a Google-style JSON error body.
     Body,
 }
@@ -340,6 +342,10 @@ async fn answer(
                     "www-authenticate",
                     "Bearer error=\"insufficient_scope\", scope=\"https://example.test/write\"",
                 ),
+                String::new(),
+            ),
+            ScopeRefusal::BareHeader => (
+                builder.header("www-authenticate", "Bearer realm=\"x\""),
                 String::new(),
             ),
             ScopeRefusal::Body => (

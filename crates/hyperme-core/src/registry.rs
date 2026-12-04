@@ -287,7 +287,8 @@ pub struct Server {
 pub struct Implied {
     /// The preview switch it waits for; only `"v0_3"` for now.
     pub preview: String,
-    /// The server's switch in the setup sheet while the feature is offered, saying both.
+    /// The server's switch in the setup sheet while the feature is offered, saying both, and
+    /// its line in Privacy for an account that may use it.
     pub label: Option<String>,
     /// One line in the setup sheet and Privacy saying what it lets HyperMe do (R-35a).
     pub note: Option<String>,
@@ -603,8 +604,8 @@ impl Pull {
     }
 }
 
-/// `connector` with its implied features for these switches (spec 232 R-32, R-36): offered,
-/// with the server's switch saying so, while their preview switch is on; otherwise gone, with
+/// `connector` with its implied features for these switches (spec 232 R-32, R-36): offered
+/// while their preview switch is on; otherwise gone, with
 /// their scopes. An action that needs one stays, so `plan_only` still keeps it from the router
 /// and the gate refuses it, but offers no default switch.
 fn with_implied(mut connector: Connector, v0_3: bool) -> Connector {
@@ -613,9 +614,6 @@ fn with_implied(mut connector: Connector, v0_3: bool) -> Connector {
         let implied = std::mem::take(&mut server.implied);
         for (feature, entry) in implied {
             if v0_3 {
-                if let Some(label) = &entry.label {
-                    server.label = Some(label.clone());
-                }
                 server.implied.insert(feature, entry);
             } else {
                 server.optional_scopes.remove(&feature);

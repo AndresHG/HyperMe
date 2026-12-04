@@ -32,7 +32,9 @@ pub struct Feature {
 pub fn features(connector: &Connector) -> Vec<Feature> {
     let mut features = Vec::new();
     for server in &connector.servers {
-        if let Some(label) = &server.label {
+        // A new sign-in asks the implied features with the server, so its switch says so.
+        let implied_label = server.implied.values().find_map(|e| e.label.as_ref());
+        if let Some(label) = implied_label.or(server.label.as_ref()) {
             features.push(Feature {
                 id: server.id.clone(),
                 label: label.clone(),
@@ -107,13 +109,18 @@ fn granted(connector: &Connector, account: &AccountEntry, feature: &str) -> bool
         })
 }
 
+/// Whether this version offers `feature`: a switch of the setup sheet, or an implied feature
+/// while its preview switch is on.
+pub fn offered(connector: &Connector, feature: &str) -> bool {
+    features(connector).iter().any(|f| f.id == feature)
+        || implied(connector).any(|(id, _, _)| id == feature)
+}
+
 /// Whether `account` may use `feature`: offered now (an implied one only while its preview
 /// switch is on), saved among its switches and granted by the provider (spec 232 R-33, R-36).
 /// An account with no saved switches has the defaults, which never hold an implied feature.
 pub fn may_use(connector: &Connector, account: &AccountEntry, feature: &str) -> bool {
-    let offered = features(connector).iter().any(|f| f.id == feature)
-        || implied(connector).any(|(id, _, _)| id == feature);
-    offered
+    offered(connector, feature)
         && features_on(connector, account).iter().any(|f| f == feature)
         && granted(connector, account, feature)
 }
@@ -359,10 +366,25 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
         .filter_map(|account| {
             let connector = registry.get(&account.connector)?;
             let on = features_on(connector, account);
+            // The implied features' words only where the account may use them (review of
+            // PR 450): an account signed in before reads its calendar but adds nothing.
+            let usable: Vec<&Implied> = implied(connector)
+                .filter(|(id, _, _)| may_use(connector, account, id))
+                .map(|(_, _, entry)| entry)
+                .collect();
             let reads = features(connector)
                 .into_iter()
                 .filter(|f| on.contains(&f.id))
-                .map(|f| f.label)
+                .map(|f| match connector.server(&f.id) {
+                    Some(server) => server
+                        .implied
+                        .values()
+                        .filter(|e| usable.contains(e))
+                        .find_map(|e| e.label.clone())
+                        .or_else(|| server.label.clone())
+                        .unwrap_or(f.label),
+                    None => f.label,
+                })
                 .collect();
             Some(PrivacyAccount {
                 title: format!("{} · {}", connector.name, account.label),
@@ -372,7 +394,7 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
                      choice, not HyperMe.",
                     connector.name
                 ),
-                notes: notes(connector),
+                notes: usable.iter().filter_map(|e| e.note.clone()).collect(),
             })
         })
         .collect();

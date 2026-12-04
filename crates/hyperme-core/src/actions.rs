@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use crate::connector_settings::AccountEntry;
-use crate::connector_setup::{features, may_use};
+use crate::connector_setup::{features, may_use, offered};
 use crate::registry::{Connector, ToolAccess, glob};
 
 /// What happens when a tool is asked for.
@@ -37,6 +37,11 @@ pub fn gate(connector: &Connector, account: &AccountEntry, tool: &str) -> Result
     if let Some(needs) = action.and_then(|a| a.needs.as_ref())
         && !may_use(connector, account, needs)
     {
+        // A feature this version does not offer, such as adding events with the 0.3 switch
+        // off: no switch to name (review of PR 450).
+        if !offered(connector, needs) {
+            return Err(format!("{tool} is not available in this version"));
+        }
         let place = format!("{} · {}", connector.name, account.label);
         if let Some(line) = implied_missing(connector, needs) {
             return Err(format!("{line} ({place})"));

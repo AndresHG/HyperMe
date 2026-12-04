@@ -146,7 +146,9 @@ fn with_0_3_off_the_sign_in_is_the_0_2_one() {
         &["calendar", "calendar.events_write"],
         Some(&[READ[0], READ[1], WRITE]),
     );
-    assert!(actions::gate(&google, &from_0_3, "create_event").is_err());
+    // Review of PR 450: a plain line, never a raw id or a switch that does not exist.
+    let error = actions::gate(&google, &from_0_3, "create_event").unwrap_err();
+    assert_eq!(error, "create_event is not available in this version");
     assert!(setup::missing(&google, &from_0_3).is_empty());
 }
 
@@ -381,19 +383,44 @@ fn the_setup_sheet_says_what_hyper_may_do() {
 /// on.
 #[test]
 fn the_privacy_block_says_what_hyper_may_do() {
+    let granted = strings(&[READ[0], READ[1], WRITE]);
     let mut connectors = Connectors::default();
+    let adds = strings(&["calendar", "gmail", "calendar.events_write"]);
+    setup::add_account(&mut connectors, "google", "work", &adds, Some(&granted)).unwrap();
+    // Signed in before: it reads the calendar but may not add events yet.
     setup::add_account(
         &mut connectors,
         "google",
-        "work",
+        "home",
         &strings(&["calendar"]),
         None,
     )
     .unwrap();
+    // The calendar off: nothing about the calendar at all.
+    setup::add_account(
+        &mut connectors,
+        "google",
+        "mail",
+        &strings(&["gmail"]),
+        None,
+    )
+    .unwrap();
     let on = setup::privacy(&registry(&connectors, true), &connectors);
-    assert!(on.accounts[0].notes[0].starts_with("HyperMe can read your calendar and add events"));
-    assert!(on.accounts[0].reads[0].contains("add the ones you confirm"));
+    let [work, home, mail] = &on.accounts[..] else {
+        panic!("{:?}", on.accounts);
+    };
+    assert!(work.notes[0].starts_with("HyperMe can read your calendar and add events"));
+    assert_eq!(
+        work.reads[0],
+        "Calendar: read your events and add the ones you confirm"
+    );
+    // Review of PR 450: the note and the "add" words only where the account may add events.
+    assert!(home.notes.is_empty(), "{home:?}");
+    assert_eq!(home.reads, strings(&["Calendar: read your events"]));
+    assert!(mail.notes.is_empty(), "{mail:?}");
+    assert_eq!(mail.reads, strings(&["Mail: read your inbox"]));
+
     let off = setup::privacy(&registry(&connectors, false), &connectors);
-    assert!(off.accounts[0].notes.is_empty());
+    assert!(off.accounts.iter().all(|a| a.notes.is_empty()));
     assert_eq!(off.accounts[0].reads[0], "Calendar: read your events");
 }

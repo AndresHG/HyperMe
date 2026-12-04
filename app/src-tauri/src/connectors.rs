@@ -1938,7 +1938,14 @@ mod tests {
                     home.sign_in_lines,
                     ["Sign in again to let Hyper add events"]
                 );
-                assert!(view.privacy.accounts.iter().all(|a| !a.notes.is_empty()));
+                // Only the account that may add events gets the note (review of PR 450).
+                let notes: Vec<usize> = view
+                    .privacy
+                    .accounts
+                    .iter()
+                    .map(|a| a.notes.len())
+                    .collect();
+                assert_eq!(notes, [1, 0]);
             } else {
                 assert_eq!(calendar.label, "Calendar: read your events");
                 assert!(sheet.notes.is_empty());

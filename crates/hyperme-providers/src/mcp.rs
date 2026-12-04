@@ -35,7 +35,9 @@ use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RequestContext, RunningService,
 };
 use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::streamable_http_client::{
+    InsufficientScopeError, StreamableHttpClientTransportConfig,
+};
 use rmcp::{ClientHandler, ErrorData, Peer, RoleClient, ServiceError};
 use time::Date;
 use tokio::sync::Mutex;
@@ -859,15 +861,22 @@ fn service_error(error: ServiceError) -> ConnectorError {
     }
 }
 
-/// Whether a failed request was refused for a missing scope: the 403's RFC 6750 challenge
-/// says `insufficient_scope`, or, with no challenge, the transport error names it, as Google's
-/// does ("insufficient authentication scopes"; spec 232, B1). Never an MCP answer.
+/// Whether a failed request was refused for a missing scope: a 403 with a challenge, or, with
+/// no challenge, a transport error that names it, as Google's does ("insufficient
+/// authentication scopes"; spec 232, B1). Never an MCP answer. Only the caller's error says
+/// so: nothing here marks the account "Sign in again", so its reads keep syncing.
 fn scope_missing(error: &ServiceError) -> bool {
-    if let Some(challenge) = error.auth_challenge() {
-        return challenge.contains("insufficient_scope");
-    }
-    if !matches!(error, ServiceError::TransportSend(_)) {
+    let ServiceError::TransportSend(sent) = error else {
         return false;
+    };
+    // rmcp reads any 403 with a challenge as an insufficient scope, whatever the challenge
+    // names (review of PR 450: a bare `Bearer realm="x"`).
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(sent.error.as_ref());
+    while let Some(current) = source {
+        if current.is::<InsufficientScopeError>() {
+            return true;
+        }
+        source = current.source();
     }
     let text = error.to_string().to_lowercase();
     text.contains("insufficient_scope")

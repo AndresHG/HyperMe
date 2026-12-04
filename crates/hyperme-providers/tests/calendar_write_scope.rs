@@ -15,9 +15,11 @@ use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::connector_setup as core_setup;
 use hyperme_core::connectors::MemoryRequestLog;
+use hyperme_core::health::{AccountStatusStore, MemoryAccountStatus, SyncOutcome, guarded_sync};
 use hyperme_core::registry::{Connector, Transport};
 use hyperme_core::secrets::MemorySecretStore;
 use hyperme_core::sync::{SyncError, ToolCaller};
+use hyperme_providers::actions::{ActionError, Confirmer, Decision, run_action};
 use hyperme_providers::mcp::{AccountAuth, ConnectorError, McpCaller, RemoteServer};
 use hyperme_providers::oauth::{Browser, DEFAULT_LISTEN_TIMEOUT};
 use hyperme_providers::setup::{self, ClientCredentials};
@@ -198,6 +200,19 @@ async fn granted_scopes_come_from_the_token_answer() {
     assert_eq!(silent.granted, strings(&[CAL_LIST, CAL_READ, WRITE]));
 }
 
+/// The card's Enter.
+struct Enter;
+
+impl Confirmer for Enter {
+    async fn confirm(&self, _preview: &hyperme_core::actions::Preview) -> Decision {
+        Decision::Enter
+    }
+}
+
+fn now() -> time::UtcDateTime {
+    time::UtcDateTime::new(day(), time::Time::from_hms(9, 30, 0).unwrap())
+}
+
 fn calendar_server(google: &Connector, auth: Arc<AccountAuth>) -> RemoteServer {
     let Transport::Http(url) = &google.server("calendar").unwrap().transport else {
         panic!("calendar is an HTTP server");
@@ -214,9 +229,15 @@ fn calendar_server(google: &Connector, auth: Arc<AccountAuth>) -> RemoteServer {
 /// B1's finding: a token without the write scope fails `create_event` as an HTTP 403 before any
 /// tool answer. On the action path it maps to the sign-in-again error, not a generic transport
 /// failure, and is sent once, never retried; a pull refused that way fails as it did before.
+/// A 403 whose challenge names no error counts too (review of PR 450). Neither path marks the
+/// whole account "Sign in again", so its reads keep syncing.
 #[tokio::test]
 async fn a_missing_scope_means_sign_in_again() {
-    for how in [ScopeRefusal::Header, ScopeRefusal::Body] {
+    for how in [
+        ScopeRefusal::Header,
+        ScopeRefusal::BareHeader,
+        ScopeRefusal::Body,
+    ] {
         let (oauth, mcp) = fakes().await;
         let store = Arc::new(MemorySecretStore::default());
         with_client(&store);
@@ -228,7 +249,7 @@ async fn a_missing_scope_means_sign_in_again() {
             &AllowingBrowser,
             &*store,
             "work",
-            &strings(&["calendar"]),
+            &core_setup::sign_in_features(&google, &strings(&["calendar"])),
             DEFAULT_LISTEN_TIMEOUT,
         )
         .await
@@ -239,11 +260,32 @@ async fn a_missing_scope_means_sign_in_again() {
         );
         mcp.refuse_scope("create_event", how);
 
+        // The action path: the gate lets an account that may add events through, the card is
+        // confirmed, and the call is refused for the scope.
+        let mut connectors = Connectors::default();
+        let features = core_setup::sign_in_features(&google, &strings(&["calendar"]));
+        core_setup::add_account(
+            &mut connectors,
+            "fakegoogle",
+            "work",
+            &features,
+            Some(&signed.granted),
+        )
+        .unwrap();
         let server = calendar_server(&google, auth.clone());
-        let error = server
-            .call_tool("create_event", None, &strings(&["create_event"]))
-            .await
-            .unwrap_err();
+        let refused = run_action(
+            &server,
+            &google,
+            &connectors.accounts[0],
+            "create_event",
+            serde_json::json!({"summary": "Lunch with Sam"}),
+            &Enter,
+        )
+        .await
+        .unwrap_err();
+        let ActionError::Connector(error) = refused else {
+            panic!("{refused:?}");
+        };
         assert!(
             matches!(error, ConnectorError::ScopeMissing(_)),
             "{error:?}"
@@ -259,6 +301,17 @@ async fn a_missing_scope_means_sign_in_again() {
         let caller = McpCaller::new(
             vec![calendar_server(&google, auth)],
             strings(&["create_event"]),
+        );
+        let status = MemoryAccountStatus::default();
+        let outcome = guarded_sync(&status, "fakegoogle:work", "Calendar", now(), || {
+            caller.call("calendar", "create_event", serde_json::json!({}))
+        })
+        .await;
+        assert!(matches!(outcome, SyncOutcome::Failed(_)), "{outcome:?}");
+        assert_eq!(
+            status.sign_in_needed("fakegoogle:work"),
+            Ok(false),
+            "reads keep syncing"
         );
         let error = caller
             .call("calendar", "create_event", serde_json::json!({}))
