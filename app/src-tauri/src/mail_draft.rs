@@ -210,7 +210,7 @@ pub fn card_view(
         text,
     };
     CommandView {
-        draft: Some(view),
+        draft: Some(Box::new(view)),
         lines: vec![],
         ..notice(&preview.title, vec![], Some(&preview.enter))
     }
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(view.main.as_deref(), Some("Save draft"));
         assert_eq!(view.step, CommandStep::Confirm);
         assert!(view.second.is_none(), "no Paste as text on a draft");
-        view.draft.unwrap()
+        *view.draft.unwrap()
     }
 
     /// AC-6, AC-7, AC-11 (R-12, R-18, R-19): the card shows the account, To, subject and text

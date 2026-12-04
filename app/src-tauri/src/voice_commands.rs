@@ -458,6 +458,66 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
     }
 }
 
+/// What text typed in the quick sheet's ask box comes to (spec 391, R-23).
+pub enum Typed {
+    /// A command: its step and first card, shown from the sheet with its usual preview.
+    Card(Box<Step>, Option<CommandView>),
+    /// A question, or words that are no command: asked in Chat.
+    Chat,
+    /// The router failed; the message says why (the provider, the deadline).
+    Failed(String),
+}
+
+/// What the router's answer for typed text means for the ask box.
+fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Typed {
+    match found {
+        Ok(Some((step, card))) => Typed::Card(Box::new(step), card),
+        Ok(None) | Err(Handed::Question) => Typed::Chat,
+        Err(Handed::Failed(message)) => Typed::Failed(message),
+    }
+}
+
+/// Typed text as a command said after the name: no dictation, so no History entry and no trace.
+fn typed_command(text: &str) -> Command {
+    Command {
+        text: text.to_owned(),
+        words: text.to_owned(),
+        dictation: None,
+        app: None,
+        selection: None,
+        trace_key: None,
+    }
+}
+
+/// Text typed in the ask box, worked out through the router as if said after the name (R-23).
+/// A notice is the end of its command, and a failure ends it with its row, as for a voice
+/// command; nothing is written here.
+pub async fn typed(app: &AppHandle, text: &str) -> Typed {
+    let command = typed_command(text);
+    let mut said = Said::of(&command);
+    // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
+    // app behind it.
+    said.pid = None;
+    said.steps.push("Typed in the quick sheet".to_owned());
+    let found = work_out(app, &command, &mut said).await;
+    let typed = typed_route(found);
+    match &typed {
+        Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
+            ended(app, End::Failed, &said, None);
+        }
+        Typed::Failed(message) => {
+            let end = if message == TOO_LONG {
+                End::TooLong
+            } else {
+                End::Failed
+            };
+            ended(app, end, &said, None);
+        }
+        _ => {}
+    }
+    typed
+}
+
 /// What a Retry shows.
 enum Retried {
     /// A card that waits for ↵ (or a pick) before anything is written.
@@ -1204,10 +1264,11 @@ fn with_similar(
 /// it was skipped (no fresh token, a `401`) or failed.
 async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<SimilarIssue>> {
     // The client is built off the async threads: it may read the Keychain (review of PR 437).
-    let server = {
+    // It is kept between searches, so its MCP session stays open (#476).
+    let (key, server) = {
         let (app, search) = (app.clone(), search.clone());
         tokio::task::spawn_blocking(move || {
-            crate::tasks::account_server(&app, &search.connector, &search.server, &search.account)
+            crate::tasks::search_server(&app, &search.connector, &search.server, &search.account)
         })
         .await
         .ok()?
@@ -1216,15 +1277,9 @@ async fn run_similar(app: &AppHandle, search: &SimilarSearch) -> Option<Vec<Simi
     let serde_json::Value::Object(arguments) = search.arguments.clone() else {
         return None;
     };
-    let result = server
-        .call_tool_cached(
-            &search.tool,
-            Some(arguments),
-            std::slice::from_ref(&search.tool),
-        )
+    let answer = crate::tasks::search_with(&key, &server, &search.tool, arguments)
         .await
         .ok()??;
-    let answer = serde_json::to_value(&result).ok()?;
     if answer["isError"] == serde_json::Value::Bool(true) {
         return None;
     }
@@ -1506,6 +1561,34 @@ mod tests {
     use super::*;
     use hyperme_core::commands::task_actions::Slot;
     use time::macros::{date, time};
+
+    /// AC-9, R-23: what typed text comes to: a command's card (its step), Chat for a question
+    /// or for words that are no command, and the failure's own words otherwise.
+    #[test]
+    fn typed_text_goes_to_a_card_to_chat_or_says_why_not() {
+        let card = || {
+            let (step, view) = notice_for(Some(&said(None)), "No task matches", "");
+            Ok(Some((step, Some(view))))
+        };
+        assert!(matches!(typed_route(card()), Typed::Card(..)));
+        assert!(matches!(typed_route(Err(Handed::Question)), Typed::Chat));
+        assert!(matches!(typed_route(Ok(None)), Typed::Chat));
+        assert!(matches!(
+            typed_route(Err(Handed::Failed("Groq: offline".into()))),
+            Typed::Failed(m) if m == "Groq: offline"
+        ));
+    }
+
+    /// R-23: typed text is a command said after the name with no dictation behind it: no
+    /// History entry, and Paste as text copies instead of pasting into the app in front.
+    #[test]
+    fn typed_text_is_a_command_with_no_dictation() {
+        let command = typed_command("add a task call the bank");
+        assert_eq!(command.text, "add a task call the bank");
+        assert_eq!(command.words, "add a task call the bank");
+        assert_eq!(command.dictation, None);
+        assert_eq!(command.trace_key, None);
+    }
 
     fn said(dictation: Option<i64>) -> Said {
         Said {

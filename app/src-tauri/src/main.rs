@@ -6,11 +6,17 @@
 
 #[cfg(target_os = "macos")]
 mod approvals;
+// Spec 391, slice 4: the quick sheet's ask box.
+#[cfg(target_os = "macos")]
+mod ask_box;
 #[cfg(target_os = "macos")]
 mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
 #[cfg(any(target_os = "macos", test))]
 mod bubble;
+// Spec 391, slice 6: the native bubble's saved place and the Dock's band; pure.
+#[cfg(any(target_os = "macos", test))]
+mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
@@ -178,6 +184,10 @@ fn main() {
                     runtime::data_dir(app.handle()).join("config.toml"),
                 ),
             );
+            // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
+            // on; card keys then read the remembered answer from any thread.
+            #[cfg(target_os = "macos")]
+            hyperme_platform::card_keys::macos::watch_input_source();
             // R-22: a menu-bar app, no Dock icon until a window such as Home opens.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -213,6 +223,11 @@ fn main() {
                         .as_deref()
                         .is_none_or(|c| c.dictation.show_while_idle),
                 );
+            }
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::active() {
+                add_reset_position(app.handle(), &menu.menu)?;
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
@@ -389,6 +404,19 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     Ok(tray_menu(menu, status, retry))
 }
 
+/// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
+/// bubble's right-click menu too. Only with the native bubble (R-37: the preview off has none).
+#[cfg(target_os = "macos")]
+fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
+    let after = menu
+        .items()?
+        .iter()
+        .position(|i| i.id() == "settings")
+        .map_or(0, |i| i + 1);
+    menu.insert(&item, after)
+}
+
 #[cfg(target_os = "macos")]
 type Tray = TrayMenu;
 #[cfg(target_os = "macos")]
@@ -419,16 +447,16 @@ fn tray_menu(
 /// The pill: hidden while idle in Phase 1 (docs/UX.md, U-1).
 #[cfg(target_os = "macos")]
 fn pill(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{LogicalPosition, LogicalSize, Position, Size, WebviewUrl};
+    use tauri::{LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl};
     use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask, tauri_panel};
 
     tauri_panel! {
         panel!(PillPanel {
             config: {
-                // R-23: never key, never main, so typing stays in the app in front; the one
-                // exception is a draft's Edit form while it is open (spec 381 R-18, owner,
-                // 4 December 2026).
-                can_become_key_window: crate::pill::may_take_keys(),
+                // R-23: never main, and key only while the quick sheet's ask box has the cursor
+                // (spec 391, R-24) or a draft's Edit form is open (spec 381 R-18, owner,
+                // 4 December 2026), so typing otherwise stays in the app in front.
+                can_become_key_window: crate::runtime::panel_may_become_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -467,6 +495,17 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
         .opaque(false)
         .has_shadow(false)
         .build()?;
+    // Nothing closes the pill (review of PR 461): ⌘W or any other close while the ask box has
+    // the cursor lets go of the box, as Esc does.
+    if let Some(window) = app.get_webview_window(PILL) {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                runtime::ask_release(&handle, true);
+            }
+        });
+    }
     panel.hide();
     if std::env::var_os("HYPERME_SHOW_PILL").is_some() {
         // For checking the shape by eye during development.
@@ -500,53 +539,47 @@ mod tests {
         let main = include_str!("main.rs");
         let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
         let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
-        // Key only while a draft's Edit form is open (spec 381, owner, 4 December 2026): the
-        // flag is off by default, and only the form's open and close set it.
-        assert!(pill.contains("can_become_key_window: crate::pill::may_take_keys()"));
-        // The flag and its lock are macOS-only, as the pill's panel is.
+        // Key only while the ask box has the cursor (spec 391, R-24) or a draft's Edit form is
+        // open (spec 381, owner, 4 December 2026): one holder, read when AppKit asks, and nobody
+        // until the box is clicked or Edit opens.
+        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
         #[cfg(target_os = "macos")]
-        {
-            let _one = crate::pill::FOCUS_TEST
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            assert!(!crate::pill::may_take_keys());
-        }
-        let setters: Vec<&str> = [
-            "runtime.rs",
-            "mail_draft.rs",
-            "pill.rs",
-            "voice_commands.rs",
-        ]
-        .into_iter()
-        .filter(|f| {
-            let text = match *f {
-                "runtime.rs" => include_str!("runtime.rs"),
-                "mail_draft.rs" => include_str!("mail_draft.rs"),
-                "voice_commands.rs" => include_str!("voice_commands.rs"),
-                _ => "",
-            };
-            text.contains("set_takes_keys(true)")
-        })
-        .collect();
-        assert_eq!(setters, ["runtime.rs"]);
+        assert!(!crate::runtime::panel_may_become_key());
+        // Review of PR 461 and PR 470: every path that changes the view hands the keyboard back
+        // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
+        // panel stays ordered in beside the native bubble, so hiding the view is not enough).
         let runtime = include_str!("runtime.rs");
-        assert_eq!(runtime.matches("set_takes_keys(true)").count(), 1);
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_when("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(body.contains("had_key"), "{path} reads the key holder");
+            assert!(
+                body.contains("give_keyboard_back(app)"),
+                "{path} gives the keyboard back"
+            );
+        }
+        // Only those three change the view, through `set_view`, which ends an Edit form's leave
+        // at every change (security review of PR 470).
+        assert_eq!(runtime.matches(" = set_view(").count(), 3);
+        let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(
+            set_view[..set_view.find("\n}\n").unwrap()]
+                .contains("update_key_holder(|holder| holder.after_view_change())")
+        );
+        // The Edit form's leave is given in one place, and only with its form on screen.
+        assert_eq!(runtime.matches("KeyHolder::EditForm)").count(), 1);
         let edit = &runtime[runtime
             .find("pub fn card_draft_edit(")
             .expect("the Edit command")..];
         let edit = &edit[..edit.find("\n}\n").unwrap()];
-        assert!(edit.contains("set_takes_keys(true)"));
-        // Turned on only when the form is on screen, and every view change turns it off;
-        // nothing calls `resignKeyWindow` (security review of PR 470).
+        assert!(edit.contains("update_key_holder(|_| pill::KeyHolder::EditForm)"));
         assert!(edit.contains("pill::focus_after(shared.view.as_ref(), card.as_ref())"));
-        let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
-        assert!(set_view[..set_view.find("\n}\n").unwrap()].contains("pill::view_changed()"));
         assert!(!runtime.contains("resign_key_window"));
-        let sync = &runtime[runtime.find("fn sync_panel(").expect("sync_panel")..];
-        assert!(sync[..sync.find("\n}\n").unwrap()].contains("pill::gives_back_keys("));
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));
+        // Review of PR 461: no close request ever closes the pill.
+        assert!(pill.contains("api.prevent_close()"));
         let bubble = include_str!("bubble.rs");
         let install = &bubble[bubble.find("pub fn install(").expect("install")..];
         let install = &install[..install.find("\n    }\n").expect("end of install")];
@@ -559,6 +592,35 @@ mod tests {
             "activate",
         ] {
             assert!(!install.contains(call), "install calls {call}");
+        }
+    }
+
+    /// R-2, issue 410 (item 5): the code behind the native bubble's hover, menu and moves never
+    /// makes a window key, orders one to the front or activates the app. Comments are left out,
+    /// since they say what is never done.
+    #[test]
+    fn the_bubbles_code_never_takes_focus() {
+        for (name, source) in [
+            ("bubble.rs", include_str!("bubble.rs")),
+            ("native_bubble.rs", include_str!("native_bubble.rs")),
+            ("bubble_place.rs", include_str!("bubble_place.rs")),
+        ] {
+            let code: String = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for call in [
+                "makeKey",
+                "make_key",
+                "orderFront",
+                "order_front",
+                "activate",
+                "set_focus",
+                "makeMain",
+            ] {
+                assert!(!code.contains(call), "{name} calls {call}");
+            }
         }
     }
 }

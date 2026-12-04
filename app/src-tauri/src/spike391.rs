@@ -228,7 +228,7 @@ fn show_menu(app: &AppHandle) {
     );
     // The production path: queued from another thread, so the menu's loop never runs inside the
     // monitor that saw the press.
-    crate::bubble::mac::queue_menu(app, |app| {
+    crate::bubble::mac::queue_menu(app, None, |app| {
         log(
             "menu_closed",
             serde_json::json!({ "front": probe::frontmost() }),

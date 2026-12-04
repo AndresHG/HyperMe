@@ -48,13 +48,16 @@ impl Event {
     }
 }
 
-/// Idle, listening or working (R-51).
+/// Idle, listening or working (R-51); done briefly after a finished dictation, error after a
+/// failed one (both then idle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Activity {
     Idle = 0,
     Listening = 1,
     Working = 2,
+    Done = 3,
+    Error = 4,
 }
 
 /// The commands of R-47 and nothing else: none of them can activate the app or make a panel key
@@ -70,6 +73,9 @@ pub trait Bubble {
     fn set_ring(&self, on: bool, breathe: bool);
     fn set_sheet_open(&self, open: bool);
     fn set_activity(&self, activity: Activity);
+    /// The voice level while listening, 0 to 1 (the pill's own number, never audio), at most 30
+    /// times a second.
+    fn set_level(&self, level: f32);
 }
 
 /// Today's bead, drawn by the pill's page: Linux, Windows and the Mac with the preview off. The
@@ -87,6 +93,7 @@ impl Bubble for WebBead {
     fn set_ring(&self, _on: bool, _breathe: bool) {}
     fn set_sheet_open(&self, _open: bool) {}
     fn set_activity(&self, _activity: Activity) {}
+    fn set_level(&self, _level: f32) {}
 }
 
 /// What a click on the web bead opens.
@@ -141,6 +148,7 @@ pub mod macos {
         fn hm_bubble_set_ring(on: bool, breathe: bool);
         fn hm_bubble_set_sheet_open(open: bool);
         fn hm_bubble_set_activity(activity: u8);
+        fn hm_bubble_set_level(level: f32);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
         fn hm_bubble_focus() -> u8;
     }
@@ -152,6 +160,73 @@ pub mod macos {
         if let Some(sink) = SINK.get() {
             super::deliver(sink.as_ref(), (kind, x, y, w, h, screen));
         }
+    }
+
+    /// The Dock's own settings (`com.apple.dock`), for keeping an auto-hidden Dock's band clear
+    /// of the bubble (spec 391, slice 6). Any thread.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct DockPrefs {
+        /// "bottom", "left" or "right"; `None` when never changed (the bottom).
+        pub orientation: Option<String>,
+        pub auto_hide: bool,
+        /// The icons' size in points; `None` when never changed.
+        pub tile: Option<f64>,
+        /// Icons grow under the pointer, up to `large` points.
+        pub magnification: bool,
+        pub large: Option<f64>,
+    }
+
+    /// Reads the Dock's settings as they are now.
+    pub fn dock_prefs() -> DockPrefs {
+        use objc2_core_foundation::{
+            CFBoolean, CFNumber, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFString,
+        };
+        let domain = CFString::from_static_str("com.apple.dock");
+        // Another app's settings are cached in this process: read them fresh.
+        CFPreferencesAppSynchronize(&domain);
+        let value =
+            |key: &'static str| CFPreferencesCopyAppValue(&CFString::from_static_str(key), &domain);
+        DockPrefs {
+            orientation: value("orientation")
+                .and_then(|v| v.downcast::<CFString>().ok())
+                .map(|s| s.to_string()),
+            auto_hide: value("autohide")
+                .and_then(|v| v.downcast::<CFBoolean>().ok())
+                .is_some_and(|b| b.as_bool()),
+            tile: value("tilesize")
+                .and_then(|v| v.downcast::<CFNumber>().ok())
+                .and_then(|n| n.as_f64()),
+            magnification: value("magnification")
+                .and_then(|v| v.downcast::<CFBoolean>().ok())
+                .is_some_and(|b| b.as_bool()),
+            large: value("largesize")
+                .and_then(|v| v.downcast::<CFNumber>().ok())
+                .and_then(|n| n.as_f64()),
+        }
+    }
+
+    /// Whether the menu bar is set to hide (`_HIHideMenuBar` in the global settings). Any thread.
+    pub fn menu_bar_hides() -> bool {
+        use objc2_core_foundation::{
+            CFBoolean, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFString,
+            kCFPreferencesAnyApplication,
+        };
+        // SAFETY: a constant CFString exported by CoreFoundation, valid for the process.
+        let any = unsafe { kCFPreferencesAnyApplication };
+        CFPreferencesAppSynchronize(any);
+        CFPreferencesCopyAppValue(&CFString::from_static_str("_HIHideMenuBar"), any)
+            .and_then(|v| v.downcast::<CFBoolean>().ok())
+            .is_some_and(|b| b.as_bool())
+    }
+
+    /// Whether a modal window (an alert, a sheet) is up in HyperMe; `false` off the main thread.
+    pub fn modal_window_up() -> bool {
+        let Some(main) = MainThreadMarker::new() else {
+            return false;
+        };
+        objc2_app_kit::NSApplication::sharedApplication(main)
+            .modalWindow()
+            .is_some()
     }
 
     /// Who has the focus (the gate's checks, AC-23).
@@ -229,6 +304,10 @@ pub mod macos {
         fn set_activity(&self, activity: Activity) {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_activity(activity as u8) }
+        }
+        fn set_level(&self, level: f32) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_level(level) }
         }
     }
 }

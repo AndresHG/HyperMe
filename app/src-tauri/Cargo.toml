@@ -61,6 +61,10 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 time = { workspace = true, features = ["std"] }
 # The macOS save panel for Save audio in History (rfd under it, MIT).
 tauri-plugin-dialog = "2.8.4"
+# The bubble's right-click menu is popped from a block on the main dispatch queue, outside tao's
+# event callback (spec 391, issue 410). objc2's libdispatch bindings, Zlib OR Apache-2.0 OR MIT,
+# already in the tree through objc2; the default features add no crate.
+dispatch2 = "0.3.1"
 
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.

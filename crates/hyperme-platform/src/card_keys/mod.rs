@@ -40,6 +40,12 @@ pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
 }
 
+/// The last key-down went to HyperMe's own panel (the quick sheet's ask box, spec 391), not to
+/// the app in front: it is no reason for keys to start released (review of PR 461).
+pub fn forget_typing() {
+    LAST_KEY_DOWN_MS.store(0, Ordering::Relaxed);
+}
+
 /// The user pressed a key within [`TYPING_GRACE`]: a card that appears now starts released.
 pub fn typing_now() -> bool {
     typing_at(LAST_KEY_DOWN_MS.load(Ordering::Relaxed), now_ms())
@@ -445,6 +451,16 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
 
 #[cfg(test)]
 mod tests {
+    /// Spec 391, AC-10 (review of PR 461): a key typed into HyperMe's own ask box, then
+    /// forgotten, leaves the next card's keys held.
+    #[test]
+    fn a_forgotten_key_is_not_typing() {
+        super::note_key_down();
+        assert!(super::typing_now());
+        super::forget_typing();
+        assert!(!super::typing_now());
+    }
+
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

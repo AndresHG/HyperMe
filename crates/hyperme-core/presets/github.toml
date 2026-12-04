@@ -65,17 +65,19 @@ hosts = ["github.com"]
 
 # Spec 92 slice 11: the open issues assigned to the account, mirrored as tasks (D-6); an issue
 # no longer in a complete answer closed at GitHub, and its task is done (R-12). search_issues
-# answers {total_count, incomplete_results, items: [{number, title, state, html_url}]} (checked
-# 29 November 2026). Ticking a mirrored issue done offers to close it with close_tool, behind ↵
-# (D-5).
+# answers {total_count, incomplete_results, items: [{number, title, state, html_url, ...}]}; since
+# 4 December 2026 its items carry no `id` and no `node_id` (#475, PR 473's live check). Ticking a
+# mirrored issue done offers to close it with close_tool, behind ↵ (D-5).
 [[pull]]
 server = "issues"
 tool = "search_issues"
 args = { query = "is:open is:issue assignee:@me archived:false" }
-keep = ["id", "number", "title", "html_url", "updated_at", "assignees[].login"]
+keep = ["number", "title", "html_url", "updated_at", "assignees[].login"]
 list = "items"
-# Keyed by GitHub's numeric issue id, which survives a repository rename or transfer.
-fields = { id = "id", title = "title", url = "html_url", updated = "updated_at", assignees = "assignees" }
+# Keyed by the issue's link (its repository and number in one field, #475): the numeric id the
+# key used to be is no longer sent. A link is stable within a repository, not across a rename or
+# a transfer, which brings a second task; the old one is never closed for it (it is read first).
+fields = { id = "html_url", title = "title", url = "html_url", updated = "updated_at", assignees = "assignees" }
 mirror = true
 page_arg = "page"
 page_size = { perPage = 100 }

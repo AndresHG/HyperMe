@@ -60,7 +60,13 @@ public func hmBubbleSetSheetOpen(_ open: Bool) {
     MainActor.assumeIsolated { sharedController?.apply(.sheetOpen(open)) }
 }
 
-/// 0 idle, 1 listening, 2 working; anything else is ignored.
+/// The voice level while listening, 0 to 1 (clamped), at most 30 times a second.
+@_cdecl("hm_bubble_set_level")
+public func hmBubbleSetLevel(_ level: Float) {
+    MainActor.assumeIsolated { sharedController?.apply(.level(level)) }
+}
+
+/// 0 idle, 1 listening, 2 working, 3 done, 4 error; anything else is ignored.
 @_cdecl("hm_bubble_set_activity")
 public func hmBubbleSetActivity(_ activity: UInt8) {
     guard let activity = BubbleActivity(rawValue: activity) else { return }

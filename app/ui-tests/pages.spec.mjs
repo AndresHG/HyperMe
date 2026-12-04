@@ -161,6 +161,66 @@ test('settings-preview-0-3-switch', async ({ page }) => {
   expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
+// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4, owner, 4 December 2026): with the 0.2 preview on,
+// Settings → Shortcuts has the quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check
+// refuses (it clashes with the dictation key) says why; a default that clashes says so on the
+// row. With the preview off there is no such row.
+for (const on of [false, true]) {
+  test(`settings-sheet-shortcut-preview-${on ? 'on' : 'off'}`, async ({ page }) => {
+    await page.addInitScript((on) => {
+      window.__mockOverrides = {
+        settings_set: ({ key, value }) => {
+          if (key === 'sheet_hotkey' && value === 'fn+ctrl+k') throw new Error('dictation.sheet_hotkey is "fn+ctrl+k": overlaps the dictation key, so both would start');
+          return null;
+        },
+      };
+      if (!on) window.__mockSettingsPatch = { config: { ...{ hotkey: 'fn', preview_v0_2: false, sheet_hotkey: null, sheet_hotkey_clash: null } } };
+    }, on);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('shortcuts'));
+    const row = page.locator('#shortcuts .row[data-words^="quick sheet"]');
+    if (!on) {
+      await expect(page.locator('#shortcuts .row').first()).toBeVisible();
+      await expect(row).toHaveCount(0);
+      return;
+    }
+    await expect(row).toContainText('Quick sheet (press)');
+    const choice = row.locator('select');
+    await expect(choice).toHaveValue('default');
+    await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
+    await expect(row.locator('input')).toBeHidden();
+    await choice.selectOption('chord');
+    const chord = row.locator('input');
+    await expect(chord).toBeVisible();
+    await chord.fill('fn+ctrl+k');
+    await chord.press('Enter');
+    await expect(page.locator('#error')).toContainText('overlaps the dictation key');
+    await choice.selectOption('chord');
+    await row.locator('input').fill('cmd+shift+k');
+    await row.locator('input').press('Enter');
+    await choice.selectOption('off');
+    await choice.selectOption('default');
+    const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
+    expect(saved).toEqual([
+      { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
+      { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
+      { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
+      { section: 'dictation', key: 'sheet_hotkey', value: '' },
+    ]);
+  });
+}
+
+// AC-17: a default shortcut that clashes with the dictation key (Right Option) is not listened
+// to, and the row says so.
+test('settings-sheet-shortcut-clash', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { config: { hotkey: 'right_option', preview_v0_2: true, sheet_hotkey: null, sheet_hotkey_clash: 'dictation key' } };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  await expect(page.locator('#shortcuts .row[data-words^="quick sheet"] .bad')).toHaveText('Shares a key with your dictation key, so it is off: choose another chord.');
+});
+
 // Spec 271, slice 1 (R-19, R-19a, AC-10): with the 0.2 preview on, Privacy has Keep chats, its
 // days and Clear chats beside the history settings; Clear chats asks once, then calls
 // `chat_clear`. Off, none of it shows.
@@ -280,6 +340,10 @@ test('history-correct-audio', async ({ page }) => {
   // No audio is served here: a stand-in element plays silently from wherever it is told.
   await page.addInitScript(() => {
     const P = HTMLMediaElement.prototype;
+    // It never loads its source either: Linux's WebKit would try to fetch `hyperme-audio://`,
+    // fail, and stop the player (macOS's waits for play, which is stood in for here).
+    Object.defineProperty(P, 'src', { get() { return this.__src ?? ''; }, set(v) { this.__src = v; } });
+    P.load = function () {};
     Object.defineProperty(P, 'paused', { get() { return !this.__on; } });
     P.play = function () { this.__on = true; this.dispatchEvent(new Event('play')); return Promise.resolve(); };
     P.pause = function () { this.__on = false; this.dispatchEvent(new Event('pause')); };
@@ -689,7 +753,7 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
-test('home-chat', async ({ page }) => {
+test('home-chat', async ({ page, baseURL }) => {
   await page.addInitScript(() => {
     const now = Date.UTC(2026, 10, 27, 9, 30);
     const threads = [
@@ -717,7 +781,7 @@ test('home-chat', async ({ page }) => {
   // Review of PR 348: opening Chat asks nothing of the network; only the local test server.
   const outside = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+    if (!r.url().startsWith(`${baseURL}/`)) outside.push(r.url());
   });
   await open(page, 'home.html#chat');
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
@@ -1056,10 +1120,10 @@ const invokes = (page, cmd) => page.evaluate((c) => window.__mockInvokes.filter(
 // AC-15 (sheet images), R-15, R-16, R-18 to R-21: the sheet opens on the tab sheet_open names,
 // with the date, Open in HyperMe, four tabs with Today's and Waiting's counts, and each tab's
 // rows; dark in both appearances; tabs switch by click and by ⌘1 to ⌘4.
-test('sheet', async ({ page }) => {
+test('sheet', async ({ page, baseURL }) => {
   const outside = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/')) outside.push(r.url());
+    if (!r.url().startsWith(`${baseURL}/`)) outside.push(r.url());
   });
   await openSheet(page);
   const sheet = page.locator('#sheet');
@@ -1193,7 +1257,7 @@ test('sheet-keys', async ({ page }) => {
   // double-click never opens a field that would take the keyboard (R-24).
   await expect(rows.first().locator('.acts')).toHaveCount(0);
   await rows.first().locator('.title').dblclick();
-  await expect(sheet.locator('input')).toHaveCount(0);
+  await expect(rows.locator('input')).toHaveCount(0);
   await sheetKey(page, 'down');
   await expect(rows.nth(0)).toHaveClass(/sel/);
   await sheetKey(page, 'down');
@@ -1418,6 +1482,132 @@ test('sheet-chat-thinking', async ({ page }) => {
   await sheetKey(page, 'tab-3');
   await expect(page.locator('#sheet [data-piece="chat-turn"] .answer')).toHaveText('Thinking…');
   await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveAttribute('aria-busy', 'true');
+});
+
+// --- The ask box (spec 391, slice 4) ------------------------------------------------------------
+
+const askBox = (page) => page.locator('#sheet input.ask-box');
+
+// QS-1, R-23, R-24, AC-9: one ask box on every tab, which takes the keyboard only when clicked;
+// a question goes through the router and opens a thread on the Chat tab, a follow-up continues
+// it, and a command's card takes the sheet's place (Rust replaces the view).
+test('sheet-ask', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = ({ text }) => (text.startsWith('add a task') ? { kind: 'card' } : { kind: 'thread', thread: 2 });
+  });
+  const box = askBox(page);
+  // On every tab, and opened by a click it does not have the cursor (R-24).
+  for (const tab of [1, 2, 3, 4]) {
+    await sheetKey(page, `tab-${tab}`);
+    await expect(box).toBeVisible();
+  }
+  await sheetKey(page, 'tab-1');
+  await expect(box).not.toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  // A click takes the cursor: Rust makes the panel key.
+  await box.click();
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(1);
+  // While the box has the cursor, no sheet key acts (AC-10).
+  await sheetKey(page, 'down');
+  await expect(page.locator('#sheet [data-piece="task-row"].sel')).toHaveCount(0);
+  // A question from Today opens a thread, shown on the Chat tab.
+  await box.fill('when is the dentist?');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText('Chat');
+  await expect(box).toHaveValue('');
+  await expect(box).toBeFocused();
+  await expect(page.locator('#sheet [data-piece="chat-turn"]')).toHaveCount(2);
+  // The follow-up continues the thread shown (R-20).
+  await box.fill('and the address?');
+  await box.press('Enter');
+  expect((await invokes(page, 'sheet_ask')).at(-1)).toEqual({ thread: 2, text: 'and the address?' });
+  // A command: its card replaces the sheet; the box is emptied.
+  await box.fill('add a task call the bank');
+  await box.press('Enter');
+  expect((await invokes(page, 'sheet_ask')).at(-1)).toEqual({ thread: 2, text: 'add a task call the bank' });
+  await expect(box).toHaveValue('');
+  // Esc in the box gives the keyboard back, and the sheet stays (R-24).
+  await box.press('Escape');
+  await expect(box).not.toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
+  await expect(page.locator('#sheet')).toBeVisible();
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await expect(page).toHaveScreenshot('sheet-ask.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-20: New on the Chat tab starts a thread; the next question does not continue the one shown.
+test('sheet-ask-new-thread', async ({ page }) => {
+  await openSheet(page, undefined, { sheet_ask: { kind: 'thread', thread: 3 } });
+  await sheetKey(page, 'tab-3');
+  await page.locator('#sheet button.new').click();
+  await askBox(page).click();
+  await askBox(page).fill('where is the offsite?');
+  await askBox(page).press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'where is the offsite?' }]);
+});
+
+// R-23: the answer streams into the Chat tab as `chat://progress`; a failed ask keeps the text
+// and says why in the note line.
+test('sheet-ask-streams-and-fails', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = ({ text }) => {
+      if (text === 'fail') throw new Error('Commands need the speech and cleanup keys; add them in Settings');
+      return new Promise(() => {});
+    };
+  });
+  const box = askBox(page);
+  // Asked from Today, a failure brings Today back with the words kept (review of PR 461).
+  await box.click();
+  await box.fill('fail');
+  await box.press('Enter');
+  await expect(page.locator('#sheet footer .note')).toContainText('Commands need the speech and cleanup keys');
+  await expect(box).toHaveValue('fail');
+  await expect(page.locator('#sheet [role="tab"][aria-selected="true"]')).toHaveText(/Today/);
+  // The box has the cursor, so ⌘3 is not taken: the tab is clicked, and the box lets go once
+  // the press is over, keeping the typing guard (review of PR 461).
+  await page.locator('#sheet [role="tab"]', { hasText: 'Chat' }).click();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: false }]);
+  await box.fill('where is the offsite?');
+  await box.press('Enter');
+  // Continuing thread 2: another thread's answer (asked from Home) does not land here.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [9, 'Elsewhere']));
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
+  await expect(page.locator('#sheet [data-piece="chat-turn"]').last()).toContainText('where is the offsite?');
+  await expect(page.locator('#sheet [data-piece="chat-turn"] .answer').last()).toHaveText('At the lake');
+});
+
+// AC-17, R-6: opened by the shortcut, the box takes the cursor once Rust sends the sheet again
+// with the `ask` label (never when the cursor was refused);
+// AC-9, R-23: a dictation while it has the cursor lands in the box, and its progress shows there.
+test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
+  await page.addInitScript((fixtures) => { window.__mockOverrides = fixtures; }, sheetFixtures());
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  // Rust opens the sheet plainly, then sends it again with `ask` once the box has the cursor.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
+  const box = askBox(page);
+  await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+  await expect(box).not.toBeFocused();
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: 'ask', hide_after_ms: null, retry: false }));
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_open')).toHaveLength(1);
+  // Rust already took the cursor for the shortcut: the page does not ask again.
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(box).toHaveAttribute('placeholder', 'Listening…');
+  await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('when is the dentist?');
+  await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
+  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
 test('sheet-preview-off', async ({ page }) => {
@@ -2231,6 +2421,107 @@ test('calendar-no-web-storage', async () => {
 // mock's week (23 to 29 November 2026, today Friday 27) has two accounts, so each block carries
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
+
+// #478 (AC-12): the grid scroller is the only extra layer Calendar adds. WebKit drew another layer
+// for the sticky head inside the scroller and for the scroller's own border, so the head sits
+// above the scroller and nothing inside it is sticky, fixed, promoted (will-change, 3D transform)
+// or blurred. The head still stays put while the hours scroll, and its columns line up with the
+// grid's.
+test('calendar-grid-layers', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  const promoted = await page.evaluate(() => {
+    const grid = document.querySelector('.grid');
+    const found = [];
+    for (const el of [grid, ...grid.querySelectorAll('*')]) {
+      const cs = getComputedStyle(el);
+      const name = `${el.tagName.toLowerCase()}.${el.className}`;
+      if (['sticky', 'fixed'].includes(cs.position)) found.push(`${name}: position ${cs.position}`);
+      if (cs.willChange !== 'auto') found.push(`${name}: will-change ${cs.willChange}`);
+      if (cs.transform.startsWith('matrix3d')) found.push(`${name}: 3D transform`);
+      if (cs.backdropFilter && cs.backdropFilter !== 'none') found.push(`${name}: backdrop-filter`);
+      if (cs.filter !== 'none') found.push(`${name}: filter`);
+    }
+    const b = getComputedStyle(grid);
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (parseFloat(b[`border${side}Width`]) > 0) found.push(`.grid: border-${side.toLowerCase()}`);
+    }
+    return found;
+  });
+  expect(promoted).toEqual([]);
+  // The head is outside the scroller and stays in place while the hours scroll.
+  expect(await page.locator('.grid .top, .grid .heads').count()).toBe(0);
+  const before = await page.locator('.week .heads').boundingBox();
+  await page.locator('.grid').evaluate((g) => { g.scrollTop = g.scrollHeight; });
+  expect(await page.locator('.week .heads').boundingBox()).toEqual(before);
+  // Each day head lines up with its column.
+  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+    const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+    expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+    expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+  }
+});
+
+// #478, review of PR 484: with scrollbars that take room (System Settings → Always show scroll bars;
+// CI has overlay ones), the head leaves the scrollbar's width on its right and still lines up with
+// the columns, also when the setting changes while the page is open.
+test('calendar-grid-scrollbar-gutter', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  const lined = async () => {
+    for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+      const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+      const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+      expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+      expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+    }
+  };
+  const padding = () => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+  const scrollbar = () => page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth);
+  expect(await scrollbar()).toBe(0);
+  expect(await padding()).toBe(0);
+  await lined();
+  // The setting changes while the page is open: macOS rebuilds the scrollbars, and a 15 pt one
+  // takes room (WebKit applies a new scrollbar style only to a rebuilt scrollbar).
+  await page.addStyleTag({ content: '.grid::-webkit-scrollbar { width: 15px; }' });
+  await page.locator('.grid').evaluate(async (g) => {
+    g.style.overflowY = 'hidden';
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    g.style.overflowY = '';
+  });
+  await expect.poll(scrollbar).toBe(15);
+  await expect.poll(padding).toBe(15);
+  await lined();
+});
+
+// The same with the scrollbar there before the page loads.
+test('calendar-grid-scrollbar-gutter-at-load', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+    document.addEventListener('DOMContentLoaded', () => {
+      const s = document.createElement('style');
+      s.textContent = '.grid::-webkit-scrollbar { width: 15px; }';
+      document.head.append(s);
+    });
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  expect(await page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth)).toBe(15);
+  await expect.poll(() => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))).toBe(15);
+  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+    const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+    expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+    expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+  }
+});
 
 // AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
 // untimed tasks in its own strip, up to four rows; timed events and task chips in their day's

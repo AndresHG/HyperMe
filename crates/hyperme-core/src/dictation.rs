@@ -555,11 +555,16 @@ where
             });
             return Flow::Ended;
         }
-        // R-32.
+        // The microphone is capturing now, so Recording goes out before the start sound (R-32):
+        // `NSSound` holds this thread for 13 ms at the median and up to 77 ms (#441).
+        emit(Status::Recording);
         if settings.sounds {
             sounds.play(Sound::Start);
         }
-        emit(Status::Recording);
+        // The send above woke the app's status task onto this worker's next slot, which other
+        // workers cannot take: let it run before the blocking reads below (the frontmost app,
+        // the history row), or the pill shows Recording only after them (review of #459).
+        tokio::task::yield_now().await;
         // Spec 151, R-1: the selection is read on its own thread while recording, so key-down
         // to recording is untouched; only an edit waits for it.
         let probe = edits

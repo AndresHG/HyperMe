@@ -101,7 +101,7 @@
       "source": {
         "account": "github:work",
         "name": "issues",
-        "reference": "7011",
+        "reference": "https://github.com/octo-org/rocket/issues/11",
         "untrusted": true,
         "url": "https://github.com/octo-org/rocket/issues/11"
       },
@@ -127,7 +127,7 @@
       "source": {
         "account": "github:work",
         "name": "issues",
-        "reference": "7012",
+        "reference": "https://github.com/octo-org/rocket/issues/12",
         "untrusted": true,
         "url": "https://github.com/octo-org/rocket/issues/12"
       },
@@ -153,7 +153,7 @@
       "source": {
         "account": "github:work",
         "name": "issues",
-        "reference": "7013",
+        "reference": "https://github.com/acme/mobile-app/issues/13",
         "untrusted": true,
         "url": "https://github.com/acme/mobile-app/issues/13"
       },
@@ -179,7 +179,7 @@
       "source": {
         "account": "github:work",
         "name": "issues",
-        "reference": "7014",
+        "reference": "https://github.com/acme/mobile-app/issues/14",
         "untrusted": true,
         "url": "https://github.com/acme/mobile-app/issues/14"
       },
@@ -205,7 +205,7 @@
       "source": {
         "account": "github:work",
         "name": "issues",
-        "reference": "7015",
+        "reference": "https://github.com/acme/mobile-app/issues/15",
         "untrusted": true,
         "url": "https://github.com/acme/mobile-app/issues/15"
       },

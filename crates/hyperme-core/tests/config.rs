@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
-    CleanupLevel, Config, ConfigError, DEFAULT_CONFIG, Hotkey, Modifier, Retention,
+    CleanupLevel, Config, ConfigError, DEFAULT_CONFIG, Hotkey, Modifier, Retention, SheetHotkey,
 };
 use hyperme_core::dictation::Settings;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -754,4 +754,80 @@ fn keep_usage_is_on_by_default_and_for_older_files() {
     assert!(parse(&before).unwrap().history.keep_usage);
     let off = default_with("keep_usage = true", "keep_usage = false");
     assert!(!parse(&off).unwrap().history.keep_usage);
+}
+
+/// Spec 391, R-6 and AC-17 (QS-4, changed by the owner on 4 December 2026): the quick-sheet
+/// shortcut is ⌥Space unless another chord is set, and "off" turns it off; a chord that shares a
+/// key with the dictation key or the command key, a held key or a macOS shortcut (⌃⌥Space and
+/// ⌃Space switch the input source) is refused, and the error names its own key.
+#[test]
+fn the_sheet_shortcut_is_option_space_and_refuses_a_clash() {
+    let default = Config::default();
+    assert_eq!(default.dictation.sheet_hotkey, None);
+    assert_eq!(
+        default.dictation.sheet_shortcut(),
+        Some(Hotkey::Chord {
+            modifiers: vec![Modifier::Option],
+            key: "space".into()
+        })
+    );
+    assert_eq!(default.dictation.sheet_shortcut_clash(), None);
+
+    let with = |sheet: &str, hotkey: &str| {
+        parse(&default_with(
+            "hotkey = \"fn\"",
+            &format!("hotkey = \"{hotkey}\"\nsheet_hotkey = \"{sheet}\""),
+        ))
+    };
+    assert_eq!(
+        with("cmd+shift+k", "fn")
+            .unwrap()
+            .dictation
+            .sheet_shortcut(),
+        Some(Hotkey::Chord {
+            modifiers: vec![Modifier::Cmd, Modifier::Shift],
+            key: "k".into()
+        })
+    );
+    // "off": no shortcut, and nothing to clash with, even beside Right Option.
+    let off = with("off", "right_option").unwrap();
+    assert_eq!(off.dictation.sheet_hotkey, Some(SheetHotkey::Off));
+    assert_eq!(off.dictation.sheet_shortcut(), None);
+    assert_eq!(off.dictation.sheet_shortcut_clash(), None);
+    // The dictation key's own chord, in any modifier order, and a chord holding Fn with Fn.
+    for (sheet, hotkey) in [
+        ("option+ctrl+space", "ctrl+option+space"),
+        ("fn+ctrl+k", "fn"),
+        ("ctrl+option+k", "right_option"),
+        ("fn", "right_option"),
+        ("cmd+space", "fn"),
+        ("ctrl+space", "fn"),
+        ("ctrl+option+space", "fn"),
+        ("shift+a", "fn"),
+        ("fn+k", "right_option"),
+    ] {
+        let msg = with(sheet, hotkey).unwrap_err().to_string();
+        assert!(msg.contains("dictation.sheet_hotkey"), "{sheet:?}: {msg}");
+    }
+    let command = parse(&default_with(
+        "# command_hotkey = \"right_option\"",
+        "command_hotkey = \"ctrl+shift+k\"\nsheet_hotkey = \"shift+ctrl+k\"",
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(command.contains("dictation.sheet_hotkey"), "{command}");
+    assert!(command.contains("command key"), "{command}");
+
+    // Unset with Right Option as the dictation key: the file still loads, and the default is
+    // known to clash, so it is not listened to.
+    let right = parse(&default_with(
+        "hotkey = \"fn\"",
+        "hotkey = \"right_option\"",
+    ))
+    .unwrap();
+    assert_eq!(right.dictation.sheet_hotkey, None);
+    assert_eq!(
+        right.dictation.sheet_shortcut_clash(),
+        Some("dictation key")
+    );
 }

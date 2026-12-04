@@ -630,6 +630,121 @@ impl RemoteServer {
     }
 }
 
+/// Which kept client: one account's server of one connector, at one address.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeptKey {
+    pub account: String,
+    pub connector: String,
+    pub server: String,
+    pub url: String,
+}
+
+/// Clients kept between the reads beside a card (spec 382 R-27's similar-issues search), so a
+/// read after the first reuses the open session: one request instead of opening a session first
+/// (#476). A read that fails or is skipped drops its client, so the next starts clean; a client
+/// unused for `idle` is dropped, which ends its session, so nothing stays open or reconnecting
+/// while nobody reads (review of PR 492). Dropping the last handle cancels the session.
+#[derive(Debug)]
+pub struct KeptServers {
+    idle: Duration,
+    kept: std::sync::Mutex<std::collections::HashMap<KeptKey, Kept>>,
+}
+
+#[derive(Debug)]
+struct Kept {
+    client: Arc<RemoteServer>,
+    used: std::time::Instant,
+}
+
+impl KeptServers {
+    pub fn new(idle: Duration) -> Self {
+        KeptServers {
+            idle,
+            kept: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<KeptKey, Kept>> {
+        self.kept.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How many clients are kept now.
+    pub fn len(&self) -> usize {
+        self.kept().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept().is_empty()
+    }
+
+    /// The kept client for `key`, or a new one from `build`, then kept. `build` runs outside the
+    /// lock and may block (a Keychain read): call this off the async threads.
+    pub fn client<E>(
+        &self,
+        key: &KeptKey,
+        build: impl FnOnce() -> Result<RemoteServer, E>,
+    ) -> Result<Arc<RemoteServer>, E> {
+        if let Some(kept) = self.kept().get_mut(key) {
+            kept.used = std::time::Instant::now();
+            return Ok(kept.client.clone());
+        }
+        let client = Arc::new(build()?);
+        let mut all = self.kept();
+        let kept = all.entry(key.clone()).or_insert(Kept {
+            client,
+            used: std::time::Instant::now(),
+        });
+        Ok(kept.client.clone())
+    }
+
+    /// [`RemoteServer::call_tool_cached`] on `client`, the kept client of `key`, with `name` as
+    /// the only tool allowed. Anything but an answer drops the client; an answer keeps it
+    /// another `idle`, after which it is dropped unless used again.
+    pub async fn call_tool_cached(
+        self: &Arc<Self>,
+        key: &KeptKey,
+        client: &Arc<RemoteServer>,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<Option<CallToolResult>, ConnectorError> {
+        let result = client
+            .call_tool_cached(name, arguments, &[name.to_owned()])
+            .await;
+        let mut all = self.kept();
+        let ours = all
+            .get(key)
+            .is_some_and(|kept| Arc::ptr_eq(&kept.client, client));
+        if ours {
+            if matches!(result, Ok(Some(_))) {
+                if let Some(kept) = all.get_mut(key) {
+                    kept.used = std::time::Instant::now();
+                }
+                drop(all);
+                self.drop_when_idle();
+            } else {
+                all.remove(key);
+            }
+        }
+        result
+    }
+
+    /// After `idle`, drops every client unused for that long.
+    fn drop_when_idle(self: &Arc<Self>) {
+        let (cache, idle) = (Arc::downgrade(self), self.idle);
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            if let Some(cache) = cache.upgrade() {
+                cache.kept().retain(|_, kept| kept.used.elapsed() < idle);
+            }
+        });
+    }
+
+    /// Drops every kept client of `account`: after a new sign-in or a disconnect.
+    pub fn forget_account(&self, account: &str) {
+        self.kept().retain(|key, _| key.account != account);
+    }
+}
+
 impl RemoteServer {
     /// Opens a session. Google's servers answer `initialize` with "Method not supported":
     /// they speak the stateless lifecycle (`server/discover`), which carries the form

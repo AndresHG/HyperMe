@@ -11,8 +11,8 @@ use serde::Serialize;
 #[serde(rename = "PillView")]
 pub struct View {
     /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-    /// `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
-    /// 391); the page picks the icon and colour from it.
+    /// `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+    /// and colour from it.
     pub kind: &'static str,
     /// The few words shown, or empty.
     pub label: String,
@@ -664,7 +664,7 @@ pub struct CommandView {
     /// A quiet line: "Could not check for similar issues" (R-29).
     pub note: Option<String>,
     /// A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`.
-    pub draft: Option<DraftView>,
+    pub draft: Option<Box<DraftView>>,
 }
 
 /// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
@@ -700,53 +700,51 @@ pub struct DraftView {
     pub editing: bool,
 }
 
+/// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
+/// the quick sheet's ask box while it has the cursor (spec 391, R-24), or a draft's Edit form
+/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026). One at a time: the form is
+/// on a card, never on the sheet. `runtime` keeps it in one atomic the panel's
+/// `canBecomeKeyWindow` reads.
 #[cfg(target_os = "macos")]
-/// Whether the pill's panel may become key: only while a draft's Edit form is open (spec 381
-/// R-18 as amended, owner, 4 December 2026). Otherwise it never takes focus, so typing stays in
-/// the app in front (R-23). The panel's `canBecomeKeyWindow` reads it.
-static TAKES_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(target_os = "macos")]
-/// The pill's panel asks this whether it may become key.
-pub fn may_take_keys() -> bool {
-    TAKES_KEYS.load(std::sync::atomic::Ordering::SeqCst)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyHolder {
+    Nobody = 0,
+    AskBox = 1,
+    EditForm = 2,
 }
 
 #[cfg(target_os = "macos")]
-/// Opens or closes the window in which the pill may take focus: on with a draft's Edit form,
-/// off when the form closes or the card goes.
-pub fn set_takes_keys(on: bool) {
-    TAKES_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
+impl KeyHolder {
+    pub fn from_u8(raw: u8) -> Self {
+        match raw {
+            1 => Self::AskBox,
+            2 => Self::EditForm,
+            _ => Self::Nobody,
+        }
+    }
+
+    /// `who` lets go: the holder after, which is `who`'s only if `who` held it.
+    pub fn released(self, who: Self) -> Self {
+        if self == who { Self::Nobody } else { self }
+    }
+
+    /// After any view change: an Edit form's leave ends (security review of PR 470; only
+    /// `card_draft_edit` gives it again, once its form is on screen), while the ask box keeps the
+    /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
+    pub fn after_view_change(self) -> Self {
+        self.released(Self::EditForm)
+    }
 }
 
-#[cfg(target_os = "macos")]
 /// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
 /// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
 /// dictation's pill, another card, the card closed or the form closed all say no.
-/// A view change: whatever was on the panel goes, so the pill may not take focus until an
-/// Edit form opens again (`runtime::set_view`, the one place views change).
-#[cfg(target_os = "macos")]
-pub fn view_changed() {
-    set_takes_keys(false);
-}
-
 #[cfg(target_os = "macos")]
 pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
     view.is_some_and(|v| v.kind == "card")
         && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
 }
-
-/// Whether the panel must give key status back: it is key while the pill may no longer take
-/// focus. Ordering it out hands key back to the app in front, which stayed active (the panel
-/// never activates HyperMe); `resignKeyWindow` is not to be called directly (AppKit).
-#[cfg(target_os = "macos")]
-pub fn gives_back_keys(is_key: bool, takes_keys: bool) -> bool {
-    is_key && !takes_keys
-}
-
-/// Serialises the tests that turn the focus flag on, which is one per process.
-#[cfg(all(test, target_os = "macos"))]
-pub static FOCUS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The Edit form's height under the card's title: the account line, To and Subject rows, the
 /// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
@@ -1192,7 +1190,7 @@ impl Card {
                     }
                     + if view.note.is_some() { CARD_LINE } else { 0.0 }
                     // Spec 381 R-18: a draft's rows.
-                    + view.draft.as_ref().map_or(0.0, draft_height)
+                    + view.draft.as_deref().map_or(0.0, draft_height)
                     + CARD_KEYS,
             ),
         }
@@ -2513,7 +2511,7 @@ mod draft_card_tests {
             attention: None,
             similar: Vec::new(),
             note: None,
-            draft: Some(DraftView {
+            draft: Some(Box::new(DraftView {
                 account: "Google · personal".into(),
                 to: if ready {
                     "alex@example.test".into()
@@ -2533,7 +2531,7 @@ mod draft_card_tests {
                 more: false,
                 all: false,
                 editing: false,
-            }),
+            })),
         })
     }
 
@@ -2588,7 +2586,6 @@ mod draft_card_tests {
     /// is open, and never otherwise.
     #[test]
     fn the_edit_form_takes_no_card_keys_and_focus_is_off_by_default() {
-        let _one = FOCUS_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let Card::Command(mut view) = card(true, "Hi") else {
             unreachable!()
         };
@@ -2597,7 +2594,6 @@ mod draft_card_tests {
         assert!(editing.keys().is_empty());
         assert_eq!(editing.answer(CardKey::Return), None);
         assert_eq!(editing.answer(CardKey::Escape), None);
-        assert!(!may_take_keys());
     }
 
     fn view(kind: &'static str) -> View {
@@ -2612,10 +2608,9 @@ mod draft_card_tests {
     /// Security review of PR 470: the pill may take focus only with an open Edit form on screen.
     /// A dictation's pill (Recording), another kind of card, the card closed (Esc), and the form
     /// closed by ⌘↵ or Esc (the card rebuilt, not editing) all say no; and every view change
-    /// turns the flag off (`runtime::set_view`), so it is never left on.
+    /// ends the form's leave (`runtime::set_view`), so it is never left on.
     #[test]
     fn focus_only_with_an_open_edit_form() {
-        let _one = FOCUS_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let Card::Command(mut form) = card(true, "Hi") else {
             unreachable!()
         };
@@ -2644,13 +2639,31 @@ mod draft_card_tests {
                 ..
             })
         ));
-        // Each view change turns the flag off, whatever was on.
-        set_takes_keys(true);
-        view_changed();
-        assert!(!may_take_keys());
-        // Key status goes back whenever the panel is key without leave.
-        assert!(gives_back_keys(true, false));
-        assert!(!gives_back_keys(true, true));
-        assert!(!gives_back_keys(false, false));
+        // Each view change ends the Edit form's leave.
+        assert_eq!(KeyHolder::EditForm.after_view_change(), KeyHolder::Nobody);
+    }
+
+    /// PR 461 and PR 470 share the panel's one key flag (coordinator, 4 December 2026): a view
+    /// change that keeps the quick sheet up never takes the ask box's cursor, and each holder
+    /// lets go only of its own leave.
+    #[test]
+    fn the_ask_box_keeps_the_cursor_through_view_changes_and_holders_release_only_their_own() {
+        assert_eq!(KeyHolder::AskBox.after_view_change(), KeyHolder::AskBox);
+        assert_eq!(KeyHolder::Nobody.after_view_change(), KeyHolder::Nobody);
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::EditForm),
+            KeyHolder::AskBox
+        );
+        assert_eq!(
+            KeyHolder::EditForm.released(KeyHolder::AskBox),
+            KeyHolder::EditForm
+        );
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::AskBox),
+            KeyHolder::Nobody
+        );
+        for holder in [KeyHolder::Nobody, KeyHolder::AskBox, KeyHolder::EditForm] {
+            assert_eq!(KeyHolder::from_u8(holder as u8), holder);
+        }
     }
 }

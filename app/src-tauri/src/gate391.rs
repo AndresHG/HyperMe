@@ -6,7 +6,7 @@
 //! - every step of a drag: the pointer, the bubble's new origin, the event's timestamp and when
 //!   the panel moved (seconds since boot);
 //! - the ring turned on at 170 s after launch and off at 290 s, so `scripts/gate-391.sh` measures
-//!   idle with and without it.
+//!   idle with and without it; the hyper plan (`--only hyper`) never rings.
 //!
 //! A click is logged and does nothing else (it would open the quick sheet and change the focus
 //! the gate checks), except in the sheet's live check (`HYPERME_GATE_391_SHEET`). The copy's hotkey presses go nowhere (runtime.rs), so the owner's own
@@ -27,7 +27,11 @@ const CENTRE: &str = "HYPERME_GATE_391_CENTRE";
 /// Set by `scripts/gate-391.sh --only sheet`: clicks open the quick sheet instead of only being
 /// logged (spec 391, slice 3's live check).
 const SHEET: &str = "HYPERME_GATE_391_SHEET";
-/// When the ring goes on and off, from launch (scripts/gate-391.sh reads the same numbers).
+/// Set by `scripts/gate-391.sh --only hyper` (Hyper's phases, Hyper.swift's `HyperSpike`): the
+/// ring never goes on in that run.
+const HYPER: &str = "HYPERME_HYPER_SPIKE";
+/// When the ring goes on and off, from launch (scripts/gate-391.sh reads the same numbers); never
+/// in the hyper plan (`HYPER`).
 const RING_ON: Duration = Duration::from_secs(170);
 const RING_OFF: Duration = Duration::from_secs(290);
 
@@ -102,6 +106,12 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
     // HyperMe at the bottom centre, so every gesture reaches the test copy.
     if std::env::var_os(CENTRE).is_some() {
         crate::native_bubble::mac::gate_centre(app, bubble);
+    }
+    // The hyper plan (`scripts/gate-391.sh --only hyper`, which sets `HYPERME_HYPER_SPIKE`) never
+    // turns the ring on, so the owner sees Hyper alive without the placeholder ring from 160 s to
+    // 260 s; the default native run keeps its ringed window.
+    if std::env::var_os(HYPER).is_some_and(|v| !v.is_empty()) {
+        return;
     }
     let started = Instant::now();
     let app = app.clone();
