@@ -48,13 +48,16 @@ impl Event {
     }
 }
 
-/// Idle, listening or working (R-51).
+/// Idle, listening or working (R-51); done briefly after a finished dictation, error after a
+/// failed one (both then idle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Activity {
     Idle = 0,
     Listening = 1,
     Working = 2,
+    Done = 3,
+    Error = 4,
 }
 
 /// The commands of R-47 and nothing else: none of them can activate the app or make a panel key
@@ -70,6 +73,9 @@ pub trait Bubble {
     fn set_ring(&self, on: bool, breathe: bool);
     fn set_sheet_open(&self, open: bool);
     fn set_activity(&self, activity: Activity);
+    /// The voice level while listening, 0 to 1 (the pill's own number, never audio), at most 30
+    /// times a second.
+    fn set_level(&self, level: f32);
 }
 
 /// Today's bead, drawn by the pill's page: Linux, Windows and the Mac with the preview off. The
@@ -87,6 +93,7 @@ impl Bubble for WebBead {
     fn set_ring(&self, _on: bool, _breathe: bool) {}
     fn set_sheet_open(&self, _open: bool) {}
     fn set_activity(&self, _activity: Activity) {}
+    fn set_level(&self, _level: f32) {}
 }
 
 /// What a click on the web bead opens.
@@ -141,6 +148,7 @@ pub mod macos {
         fn hm_bubble_set_ring(on: bool, breathe: bool);
         fn hm_bubble_set_sheet_open(open: bool);
         fn hm_bubble_set_activity(activity: u8);
+        fn hm_bubble_set_level(level: f32);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
         fn hm_bubble_focus() -> u8;
     }
@@ -296,6 +304,10 @@ pub mod macos {
         fn set_activity(&self, activity: Activity) {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_activity(activity as u8) }
+        }
+        fn set_level(&self, level: f32) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_level(level) }
         }
     }
 }

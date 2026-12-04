@@ -728,12 +728,20 @@ async fn forward_audio(
     events: mpsc::Sender<Event>,
 ) {
     let mut last = Instant::now() - LEVEL_EVERY;
+    let mut bubble = crate::native_bubble::LevelGate::default();
+    let native = crate::native_bubble::mac::active();
     while let Some(event) = frames.recv().await {
         if let Event::Audio(frame) = &event
             && last.elapsed() >= LEVEL_EVERY
         {
             last = Instant::now();
-            let _ = events::Level(pill::level(frame)).emit_to(&app, PILL);
+            let level = pill::level(frame);
+            let _ = events::Level(level).emit_to(&app, PILL);
+            // Spec 391: the same number to the native bubble, only once it listens (after the
+            // Recording status, so never on the key-down path), at most 30 a second.
+            if native {
+                bubble_level(&app, &mut bubble, level);
+            }
         }
         if events.send(event).await.is_err() {
             return;
@@ -766,8 +774,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
         // Spec 391, R-52: the native bubble follows the dictation, after the status (and after
         // the "recording" mark), never before; nothing below skips it.
-        if let Some(activity) = bubble.status(&status) {
-            bubble_activity(&app, activity);
+        if let Some(send) = bubble.status(&status) {
+            bubble_activity(&app, send);
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
@@ -844,23 +852,69 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         }
     }
     // The engine's task is gone: a bubble left listening or working goes back to idle.
-    if let Some(activity) = bubble.ended() {
-        bubble_activity(&app, activity);
+    if let Some(send) = bubble.ended() {
+        bubble_activity(&app, send);
     }
 }
 
-/// Sends the dictation's activity to the native bubble, on the main thread, if it exists.
-fn bubble_activity(app: &AppHandle, activity: hyperme_platform::native_bubble::Activity) {
+/// Counts the activities sent to the native bubble, so a held-back idle (after done or error)
+/// is dropped when a newer activity came meanwhile.
+static BUBBLE_SENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The bubble shows listening: only then does it get the voice level.
+static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// Sends the dictation's activity to the native bubble, on the main thread, if it exists; after
+/// its delay when it has one (idle after done or error), unless a newer one was sent meanwhile.
+fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
+    use hyperme_platform::native_bubble::Activity;
     if !crate::native_bubble::mac::active() {
         return;
     }
+    let activity = send.activity;
+    let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
+    // The level goes only while listening; anything else stops it at once.
+    if activity != Activity::Listening {
+        BUBBLE_LISTENING.store(false, Ordering::SeqCst);
+    }
     // A dictation takes the hover label away (R-7).
-    if activity != hyperme_platform::native_bubble::Activity::Idle {
+    if activity != Activity::Idle {
         crate::bubble::mac::dismiss(app);
     }
+    // Checked on the main thread, where activities reach Swift in order: a held-back idle
+    // that a newer activity overtook on its way is dropped there; an immediate send always
+    // applies (reviews of PR 462).
+    let apply = move |app: &AppHandle| {
+        let _ = app.run_on_main_thread(move || {
+            let now = BUBBLE_SENDS.load(Ordering::SeqCst);
+            if !crate::native_bubble::still_applies(send, count, now) {
+                return;
+            }
+            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
+            crate::native_bubble::mac::with_native(|b| {
+                hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+            });
+        });
+    };
+    if send.after.is_zero() {
+        apply(app);
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(send.after).await;
+            apply(&app);
+        });
+    }
+}
+
+/// The voice level to the native bubble while it listens, through its 30-a-second gate.
+fn bubble_level(app: &AppHandle, gate: &mut crate::native_bubble::LevelGate, level: f32) {
+    let listening = BUBBLE_LISTENING.load(Ordering::SeqCst);
+    let Some(level) = gate.level(listening, level, Instant::now()) else {
+        return;
+    };
     let _ = app.run_on_main_thread(move || {
         crate::native_bubble::mac::with_native(|b| {
-            hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+            hyperme_platform::native_bubble::Bubble::set_level(b, level);
         });
     });
 }

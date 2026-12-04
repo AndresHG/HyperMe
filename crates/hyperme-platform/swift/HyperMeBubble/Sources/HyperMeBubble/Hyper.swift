@@ -947,7 +947,7 @@ struct HyperActivity: Equatable, Sendable {
             guard !dictating else { return nil }
             dictating = true
             return .listening
-        case .idle, .working:
+        case .idle, .working, .done, .error:
             guard dictating else { return nil }
             dictating = false
             return base
