@@ -285,6 +285,36 @@ pub mod mac {
         });
     }
 
+    /// The gate's runs put the bubble in the middle of the main screen's usable area, away from
+    /// the owner's own HyperMe at the bottom centre, and Rust knows it is there, so the sheet
+    /// opens beside it.
+    #[cfg(feature = "gate391")]
+    pub fn gate_centre(app: &AppHandle, bubble: &NativeBubble) {
+        use hyperme_core::geometry::{self, Edge, Place, Point};
+        let Some(screens) = screens(app) else {
+            return;
+        };
+        let Some(start) = screens.start() else {
+            return;
+        };
+        let area = start.area;
+        let half = geometry::CELL / 2.0;
+        let centre = area.centre();
+        let edge = geometry::snap(centre, &screens.areas).map_or(Edge::Bottom, |(_, p)| p.edge);
+        let spot = Spot {
+            place: Place {
+                edge,
+                origin: Point {
+                    x: (centre.x - half).round(),
+                    y: (centre.y - half).round(),
+                },
+            },
+            area,
+        };
+        set_spot(spot);
+        super::command(&Action::Place(spot), bubble, screens.main_height);
+    }
+
     /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
     /// this, so updates queued in either order end the same way: while it is open the bubble
     /// watches for a click in another app. Nothing without the native bubble.
@@ -325,9 +355,11 @@ pub mod mac {
             Action::Clicked => {
                 // The gate checks focus on clicks too, so its copy only logs them.
                 #[cfg(feature = "gate391")]
-                if crate::gate391::on() {
+                if crate::gate391::on() && !crate::gate391::sheet_check() {
                     return;
                 }
+                // Click to the sheet's first frame (R-32), with `HYPERME_PERF_LOG` only.
+                hyperme_platform::perf_marks::mark("click");
                 crate::runtime::bubble_clicked(app);
             }
             Action::CloseSheet(cause) => crate::runtime::close_sheet(app, cause),

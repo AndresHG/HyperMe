@@ -239,6 +239,9 @@
         today = opened.today ? { state: 'ready', value: opened.today } : { state: 'failed' };
         tab = opened.tab;
         ready = true;
+        // The sheet's first frame with content, for the live check (R-32); Rust writes a mark
+        // only while measuring.
+        requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn('sheet')));
         if (tab === 'chat' || tab === 'dictations') read(tab);
       })
       // Refused (the 0.2 preview is off) or unreadable: nothing to show.

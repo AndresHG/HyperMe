@@ -8,8 +8,8 @@
 //! - the ring turned on at 170 s after launch and off at 290 s, so `scripts/gate-391.sh` measures
 //!   idle with and without it.
 //!
-//! A click is logged and does nothing else (the 0.1 click opens Settings, which would take the
-//! focus the gate checks). The copy's hotkey presses go nowhere (runtime.rs), so the owner's own
+//! A click is logged and does nothing else (it would open the quick sheet and change the focus
+//! the gate checks), except in the sheet's live check (`HYPERME_GATE_391_SHEET`). The copy's hotkey presses go nowhere (runtime.rs), so the owner's own
 //! HyperMe keeps dictating.
 
 use std::fs::File;
@@ -24,6 +24,9 @@ use tauri::AppHandle;
 const ENV: &str = "HYPERME_GATE_391";
 /// Set by `scripts/gate-391.sh --only gestures`: the bubble starts in the middle of the screen.
 const CENTRE: &str = "HYPERME_GATE_391_CENTRE";
+/// Set by `scripts/gate-391.sh --only sheet`: clicks open the quick sheet instead of only being
+/// logged (spec 391, slice 3's live check).
+const SHEET: &str = "HYPERME_GATE_391_SHEET";
 /// When the ring goes on and off, from launch (scripts/gate-391.sh reads the same numbers).
 const RING_ON: Duration = Duration::from_secs(170);
 const RING_OFF: Duration = Duration::from_secs(290);
@@ -33,6 +36,11 @@ static LOG: Mutex<Option<BufWriter<File>>> = Mutex::new(None);
 /// The gate runs in this copy.
 pub fn on() -> bool {
     std::env::var_os(ENV).is_some()
+}
+
+/// The sheet's live check: a click on the bubble does what it does in the app.
+pub fn sheet_check() -> bool {
+    std::env::var_os(SHEET).is_some()
 }
 
 fn write(line: &str) {
@@ -92,12 +100,8 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
     bubble.set_drag_probe(Some(drag_step));
     // The gesture run puts the bubble in the middle of the main screen, away from the owner's own
     // HyperMe at the bottom centre, so every gesture reaches the test copy.
-    if std::env::var_os(CENTRE).is_some()
-        && let Ok(Some(screen)) = app.primary_monitor()
-    {
-        let size = screen.size().to_logical::<f64>(screen.scale_factor());
-        let half = hyperme_core::geometry::CELL / 2.0;
-        bubble.place(size.width / 2.0 - half, size.height / 2.0 - half, 0);
+    if std::env::var_os(CENTRE).is_some() {
+        crate::native_bubble::mac::gate_centre(app, bubble);
     }
     let started = Instant::now();
     let app = app.clone();
@@ -125,6 +129,7 @@ pub fn event(app: &AppHandle, event: Event) {
         Event::DragStarted => "drag_started",
         Event::DragEnded { .. } => "drag_ended",
         Event::ScreensChanged => "screens_changed",
+        Event::ClickedOutside => "clicked_outside",
     };
     focus(app, name, 0);
     let app = app.clone();

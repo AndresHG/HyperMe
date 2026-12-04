@@ -1830,6 +1830,7 @@ pub fn close_sheet(app: &AppHandle, cause: crate::sheet_panel::Close) {
     });
     if closed {
         tracing::debug!("quick sheet closed: {cause:?}");
+        hyperme_platform::perf_marks::mark(&format!("closed {cause:?}"));
     }
 }
 
@@ -1963,6 +1964,7 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
                     });
                     if closed {
                         tracing::debug!("quick sheet closed: {:?}", Close::Idle);
+                        hyperme_platform::perf_marks::mark(&format!("closed {:?}", Close::Idle));
                     }
                     return;
                 }

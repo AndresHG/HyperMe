@@ -26,6 +26,12 @@
 # (6 minutes at most). It reports idle memory and CPU per mode, key-down to recording, to Hyper's
 # first listening frame and to the pill's first frame, and the focus and drag tables.
 #
+# `--only sheet` is slice 3's live check of the quick sheet: one copy, the bubble in the middle of
+# the main screen, clicks that open the sheet (`HYPERME_GATE_391_SHEET`). The owner follows the
+# checklist and presses Return on this terminal when done. It reports
+# click to the sheet's first frame with content (R-32), each close cause seen (R-26) and the focus
+# table.
+#
 # `--only gestures` runs the native copy for the owner's gestures alone: no taps, no idle
 # windows, the bubble in the middle of the main screen (away from the owner's own HyperMe), a live
 # count of hovers, clicks, drags and the slow drag on the terminal, and it stops once all are
@@ -190,7 +196,25 @@ hyper() {
   echo "All done, thank you. The test copy is gone." >&2
 }
 
+# Slice 3's quick sheet, by the owner (see the header).
+sheet() {
+  sed -i '' "s/^v0_2 = .*/v0_2 = true/" "$config"
+  env HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$work/sheet.marks" \
+    HYPERME_GATE_391="$work/native.gate" HYPERME_GATE_391_CENTRE=1 HYPERME_GATE_391_SHEET=1 \
+    "$app" >/dev/null 2>&1 &
+  app_pid=$!
+  started=$(date +%s)
+  sleep 5
+  kill -0 "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped at launch." >&2; app_pid=""; exit 1; }
+  echo "sheet: pid $app_pid. The test dot is in the middle of the screen. Press Return when done." >&2
+  read -r _ || true
+  kill "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped before the end." >&2; app_pid=""; exit 1; }
+  wait "$app_pid" 2>/dev/null || true; app_pid=""
+  echo "All done, thank you. The test copy is gone." >&2
+}
+
 case "$only" in
+  sheet) sheet ;;
   gestures) gestures ;;
   hyper) hyper ;;
   native) run native true ;;
@@ -270,6 +294,38 @@ $analysis
 Budgets: idle within 2 MB of the bead (74.3 MB, gate of 3 December 2026) and 0.0% CPU (R-34,
 R-35); key-down to recording under 50 ms and the first listening frame no slower than 0.1's pill
 (111.9 ms median, same gate) (R-50, R-52); never active or key (R-2).
+"
+  printf '%s' "$report"
+  [ -n "$out" ] && printf '%s' "$report" > "$out"
+  exit 0
+fi
+
+if [ "$only" = sheet ]; then
+  clicks=$( [ -f "$work/sheet.marks" ] && sort -t "$(printf '\t')" -k2,2n "$work/sheet.marks" | awk -F '\t' '
+    $1=="click" { click=$2; open=1; next }
+    $1=="drawn sheet" && open { printf "%.1f\n", ($2-click)/1e6; open=0 }' | sort -n | awk '
+    { a[NR]=$1 } END { if (NR==0) { print "- | - | - | 0"; exit }
+      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }')
+  closes=$( [ -f "$work/sheet.marks" ] && awk -F '\t' '$1 ~ /^closed / { sub(/^closed /, "", $1); n[$1]++ }
+    END { for (c in n) printf "| %s | %d |\n", c, n[c] }' "$work/sheet.marks" | sort)
+  report="# Quick sheet live check (spec 391, slice 3), $(date +%Y-%m-%d)
+
+- Machine: $(sysctl -n hw.model), macOS $(sw_vers -productVersion)
+- Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
+- Tool: \`scripts/gate-391.sh --only sheet\`
+
+| Click on the bubble to the sheet's first frame | Median | 90th | Slowest | Timed |
+| --- | --- | --- | --- | --- |
+| Opened | $clicks |
+
+| Closed by | Times |
+| --- | --- |
+${closes:-| none | 0 |}
+
+$analysis
+
+Budget: click to first frame with content under 100 ms at the median (R-32); never active or key
+(R-2).
 "
   printf '%s' "$report"
   [ -n "$out" ] && printf '%s' "$report" > "$out"
