@@ -47,7 +47,9 @@ jobs:
   # `--ignore-snapshots`. Run the same locally: `npm run test:behaviour` in app/ui-tests.
   pages:
     name: Page behaviour tests (WebKit)
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59 has no WebKit for Ubuntu 26.04, which ubuntu-latest became in
+    # November 2026. Move to ubuntu-latest when a Playwright release supports it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
