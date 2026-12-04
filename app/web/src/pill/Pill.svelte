@@ -31,7 +31,11 @@
   async function openSheet(view: PillView) {
     // The sheet already open stays as it is: a repeated view never rebuilds it (it would lose
     // its tab, selection and ⌘Z).
-    if (kind === 'sheet') return;
+    // The shortcut's second view says the box has the cursor (R-6): the open sheet puts it there.
+    if (kind === 'sheet') {
+      if (view.label === 'ask') ask = true;
+      return;
+    }
     ask = view.label === 'ask';
     card = null;
     keys = null;

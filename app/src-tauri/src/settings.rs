@@ -157,7 +157,8 @@ struct ConfigView {
     hotkey: String,
     /// The optional command key, as the config writes it; `None` when unset (spec 27, R-26).
     command_hotkey: Option<String>,
-    /// The quick-sheet shortcut the user set; `None` for the default ⌃⌥Space (spec 391, R-6).
+    /// The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+    /// (spec 391, R-6).
     sheet_hotkey: Option<String>,
     /// What the shortcut in use shares a key with ("dictation key", "command key"), so it is
     /// not listened to (AC-17); `None` when it is free.
@@ -224,7 +225,12 @@ fn config_view(config: &Config) -> ConfigView {
     ConfigView {
         hotkey: hotkey_text(&config.dictation.hotkey),
         command_hotkey: config.dictation.command_hotkey.as_ref().map(hotkey_text),
-        sheet_hotkey: config.dictation.sheet_hotkey.as_ref().map(hotkey_text),
+        sheet_hotkey: config.dictation.sheet_hotkey.as_ref().map(|set| match set {
+            hyperme_core::config::SheetHotkey::Off => {
+                hyperme_core::config::SHEET_HOTKEY_OFF.to_owned()
+            }
+            hyperme_core::config::SheetHotkey::Key(key) => hotkey_text(key),
+        }),
         sheet_hotkey_clash: config.dictation.sheet_shortcut_clash().map(str::to_owned),
         min_hold_ms: config.dictation.min_hold_ms,
         max_length_s: config.dictation.max_length_s,
@@ -410,7 +416,7 @@ pub fn settings_set(
     value: Value,
 ) -> Result<(), String> {
     // The command key is optional: an empty value turns it off (spec 27, R-26). An empty
-    // quick-sheet shortcut goes back to ⌃⌥Space (spec 391, R-6).
+    // quick-sheet shortcut goes back to ⌥Space (spec 391, R-6).
     if section == "dictation"
         && (key == "command_hotkey" || key == "sheet_hotkey")
         && value.as_str() == Some("")

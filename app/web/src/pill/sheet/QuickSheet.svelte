@@ -307,6 +307,17 @@
     }
   }
 
+  // Opened by the shortcut, once Rust says the box has the cursor (the panel is key): the cursor
+  // goes in the box (R-6). Only once per sheet.
+  let asked = false;
+  $effect(() => {
+    if (ask && ready && !asked) {
+      asked = true;
+      boxed = true;
+      requestAnimationFrame(() => askField?.focus());
+    }
+  });
+
   // A move or press on the sheet keeps it open for two more quiet minutes (R-26); at most one
   // touch a second reaches Rust.
   let touchedAt = 0;
@@ -353,11 +364,7 @@
         // only while measuring.
         requestAnimationFrame(() => requestAnimationFrame(() => commands.pillDrawn('sheet')));
         if (tab === 'chat' || tab === 'dictations') read(tab);
-        // Opened by the shortcut: Rust has made the panel key; the cursor goes in the box (R-6).
-        if (ask) {
-          boxed = true;
-          requestAnimationFrame(() => askField?.focus());
-        }
+
       })
       // Refused (the 0.2 preview is off) or unreadable: nothing to show.
       .catch(() => onclose());

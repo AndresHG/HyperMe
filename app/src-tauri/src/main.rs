@@ -420,7 +420,7 @@ fn tray_menu(
 /// The pill: hidden while idle in Phase 1 (docs/UX.md, U-1).
 #[cfg(target_os = "macos")]
 fn pill(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{LogicalPosition, LogicalSize, Position, Size, WebviewUrl};
+    use tauri::{LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl};
     use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask, tauri_panel};
 
     tauri_panel! {
@@ -467,6 +467,17 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
         .opaque(false)
         .has_shadow(false)
         .build()?;
+    // Nothing closes the pill (review of PR 461): ⌘W or any other close while the ask box has
+    // the cursor lets go of the box, as Esc does.
+    if let Some(window) = app.get_webview_window(PILL) {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                runtime::ask_release(&handle, true);
+            }
+        });
+    }
     panel.hide();
     if std::env::var_os("HYPERME_SHOW_PILL").is_some() {
         // For checking the shape by eye during development.
@@ -521,6 +532,8 @@ mod tests {
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));
+        // Review of PR 461: no close request ever closes the pill.
+        assert!(pill.contains("api.prevent_close()"));
         let bubble = include_str!("bubble.rs");
         let install = &bubble[bubble.find("pub fn install(").expect("install")..];
         let install = &install[..install.find("\n    }\n").expect("end of install")];

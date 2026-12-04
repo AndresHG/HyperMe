@@ -63,7 +63,7 @@ impl Config {
         }
         // Spec 391, AC-17: a quick-sheet shortcut the user set must share no key with the
         // dictation key or the command key, and must not be a macOS shortcut.
-        if let Some(sheet) = &d.sheet_hotkey {
+        if let Some(super::SheetHotkey::Key(sheet)) = &d.sheet_hotkey {
             let pressed_alone = !matches!(
                 sheet,
                 super::Hotkey::Chord { modifiers, .. }
@@ -89,10 +89,11 @@ impl Config {
                     ),
                 )?;
             }
-            if is_system_shortcut(sheet) {
+            if is_system_shortcut(sheet) || switches_input_source(sheet) {
                 invalid(
                     "dictation.sheet_hotkey",
-                    "is a macOS or app shortcut (such as ⌘Space, ⌘Tab or ⌘C): choose another"
+                    "is a macOS or app shortcut (such as ⌘Space, ⌘Tab, ⌘C, or ⌃⌥Space for the \
+                     next input source): choose another"
                         .to_owned(),
                 )?;
             }
@@ -570,6 +571,17 @@ pub fn hotkeys_overlap(a: &super::Hotkey, b: &super::Hotkey) -> bool {
             },
         ) => ka == kb && (ma.iter().all(|m| mb.contains(m)) || mb.iter().all(|m| ma.contains(m))),
     }
+}
+
+/// ⌃Space and ⌃⌥Space: macOS's previous and next input source, with two or more keyboard layouts
+/// (owner, 4 December 2026, spec 391 QS-4). Refused for the quick-sheet shortcut, which is new;
+/// a command key set to one before is left as it is, so its config still loads.
+pub fn switches_input_source(hotkey: &super::Hotkey) -> bool {
+    use super::{Hotkey, Modifier};
+    matches!(hotkey, Hotkey::Chord { modifiers, key }
+        if key == "space"
+            && modifiers.contains(&Modifier::Ctrl)
+            && modifiers.iter().all(|m| matches!(m, Modifier::Ctrl | Modifier::Option)))
 }
 
 /// Shortcuts macOS or every app already use, which a command key must not take (review of

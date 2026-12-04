@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
-    CleanupLevel, Config, ConfigError, DEFAULT_CONFIG, Hotkey, Modifier, Retention,
+    CleanupLevel, Config, ConfigError, DEFAULT_CONFIG, Hotkey, Modifier, Retention, SheetHotkey,
 };
 use hyperme_core::dictation::Settings;
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
@@ -756,19 +756,20 @@ fn keep_usage_is_on_by_default_and_for_older_files() {
     assert!(!parse(&off).unwrap().history.keep_usage);
 }
 
-/// Spec 391, R-6 and AC-17 (QS-4): the quick-sheet shortcut is ⌃⌥Space unless another chord is
-/// set; a chord that shares a key with the dictation key or the command key, a held key or a
-/// macOS shortcut is refused, and the error names its own key.
+/// Spec 391, R-6 and AC-17 (QS-4, changed by the owner on 4 December 2026): the quick-sheet
+/// shortcut is ⌥Space unless another chord is set, and "off" turns it off; a chord that shares a
+/// key with the dictation key or the command key, a held key or a macOS shortcut (⌃⌥Space and
+/// ⌃Space switch the input source) is refused, and the error names its own key.
 #[test]
-fn the_sheet_shortcut_is_ctrl_option_space_and_refuses_a_clash() {
+fn the_sheet_shortcut_is_option_space_and_refuses_a_clash() {
     let default = Config::default();
     assert_eq!(default.dictation.sheet_hotkey, None);
     assert_eq!(
         default.dictation.sheet_shortcut(),
-        Hotkey::Chord {
-            modifiers: vec![Modifier::Ctrl, Modifier::Option],
+        Some(Hotkey::Chord {
+            modifiers: vec![Modifier::Option],
             key: "space".into()
-        }
+        })
     );
     assert_eq!(default.dictation.sheet_shortcut_clash(), None);
 
@@ -783,11 +784,16 @@ fn the_sheet_shortcut_is_ctrl_option_space_and_refuses_a_clash() {
             .unwrap()
             .dictation
             .sheet_shortcut(),
-        Hotkey::Chord {
+        Some(Hotkey::Chord {
             modifiers: vec![Modifier::Cmd, Modifier::Shift],
             key: "k".into()
-        }
+        })
     );
+    // "off": no shortcut, and nothing to clash with, even beside Right Option.
+    let off = with("off", "right_option").unwrap();
+    assert_eq!(off.dictation.sheet_hotkey, Some(SheetHotkey::Off));
+    assert_eq!(off.dictation.sheet_shortcut(), None);
+    assert_eq!(off.dictation.sheet_shortcut_clash(), None);
     // The dictation key's own chord, in any modifier order, and a chord holding Fn with Fn.
     for (sheet, hotkey) in [
         ("option+ctrl+space", "ctrl+option+space"),
@@ -796,6 +802,7 @@ fn the_sheet_shortcut_is_ctrl_option_space_and_refuses_a_clash() {
         ("fn", "right_option"),
         ("cmd+space", "fn"),
         ("ctrl+space", "fn"),
+        ("ctrl+option+space", "fn"),
         ("shift+a", "fn"),
         ("fn+k", "right_option"),
     ] {

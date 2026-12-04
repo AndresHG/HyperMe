@@ -568,8 +568,8 @@ fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option
     Some(listener)
 }
 
-/// The quick-sheet shortcut (spec 391, R-6, QS-4): only with the 0.2 preview on and a chord
-/// that shares no key with the dictation or command key (AC-17; the default can clash with
+/// The quick-sheet shortcut (spec 391, R-6, QS-4): only with the 0.2 preview on, not turned off,
+/// and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
 /// opens the sheet with the cursor in the ask box, or closes it.
 fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyListener> {
@@ -580,8 +580,10 @@ fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyLis
         tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
         return None;
     }
+    // Turned off in Settings: nothing is listened to.
+    let shortcut = config.dictation.sheet_shortcut()?;
     let (tx, mut rx) = mpsc::channel(8);
-    let listener = match HotkeyListener::start(&config.dictation.sheet_shortcut(), tx) {
+    let listener = match HotkeyListener::start(&shortcut, tx) {
         Ok(listener) => listener,
         Err(error) => {
             tracing::warn!("quick-sheet shortcut not listened to: {}", error.message);
@@ -609,10 +611,24 @@ fn sheet_shortcut(app: &AppHandle) {
     };
     match on_shortcut(kind, busy, preview) {
         Shortcut::OpenInBox => {
-            if let Some(generation) = open_sheet(app, true)
-                && ask_take_cursor(app).is_err()
-            {
-                // The box could not take the cursor: the sheet takes its keys as after a click.
+            let Some(generation) = open_sheet(app, true) else {
+                return;
+            };
+            if ask_take_cursor(app).is_ok() {
+                // Only now does the page put the cursor in the box (R-6): the sheet view again,
+                // with the `ask` label (the page does not rebuild an open sheet).
+                let view = View {
+                    kind: crate::sheet_panel::KIND,
+                    label: ASK.to_owned(),
+                    hide_after_ms: None,
+                    retry: false,
+                };
+                if sheet_still_shown(app, generation) {
+                    let _ = events::Pill(view).emit_to(app, PILL);
+                }
+            } else {
+                // Refused: the sheet opened without the label, so the page never thinks the box
+                // has the cursor, and the sheet takes its keys as after a click (review of PR 461).
                 hold_sheet_keys(app, generation);
             }
         }
@@ -2057,12 +2073,7 @@ pub fn bubble_clicked(app: &AppHandle) {
 fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
     let view = View {
         kind: crate::sheet_panel::KIND,
-        // The page puts the cursor in the ask box (R-6).
-        label: if in_box {
-            ASK.to_owned()
-        } else {
-            String::new()
-        },
+        label: String::new(),
         hide_after_ms: None,
         retry: false,
     };
@@ -2077,7 +2088,8 @@ fn open_sheet(app: &AppHandle, in_box: bool) -> Option<u64> {
     Some(generation)
 }
 
-/// The sheet view's label when it opens with the cursor in the ask box.
+/// The sheet view's label, sent again once the ask box has the cursor (R-6): the page puts the
+/// cursor in the box.
 pub const ASK: &str = "ask";
 
 /// Closes the sheet for `cause` if it is still open (R-26, AC-11): it closes once, and the

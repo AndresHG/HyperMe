@@ -161,8 +161,8 @@ test('settings-preview-0-3-switch', async ({ page }) => {
   expect(saved).toEqual([{ section: 'preview', key: 'v0_3', value: true }]);
 });
 
-// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4): with the 0.2 preview on, Settings → Shortcuts has the
-// quick-sheet shortcut, ⌃⌥Space by default and changeable to a chord; a chord the config check
+// Spec 391, R-6, R-37, AC-1, AC-17 (QS-4, owner, 4 December 2026): with the 0.2 preview on,
+// Settings → Shortcuts has the quick-sheet shortcut, ⌥Space by default, None, or a chord; a chord the config check
 // refuses (it clashes with the dictation key) says why; a default that clashes says so on the
 // row. With the preview off there is no such row.
 for (const on of [false, true]) {
@@ -187,7 +187,7 @@ for (const on of [false, true]) {
     await expect(row).toContainText('Quick sheet (press)');
     const choice = row.locator('select');
     await expect(choice).toHaveValue('default');
-    await expect(row.locator('option[value="default"]')).toHaveText('⌃⌥Space');
+    await expect(row.locator('option[value="default"]')).toHaveText('⌥Space');
     await expect(row.locator('input')).toBeHidden();
     await choice.selectOption('chord');
     const chord = row.locator('input');
@@ -198,11 +198,13 @@ for (const on of [false, true]) {
     await choice.selectOption('chord');
     await row.locator('input').fill('cmd+shift+k');
     await row.locator('input').press('Enter');
+    await choice.selectOption('off');
     await choice.selectOption('default');
     const saved = await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'settings_set').map((c) => c.args));
     expect(saved).toEqual([
       { section: 'dictation', key: 'sheet_hotkey', value: 'fn+ctrl+k' },
       { section: 'dictation', key: 'sheet_hotkey', value: 'cmd+shift+k' },
+      { section: 'dictation', key: 'sheet_hotkey', value: 'off' },
       { section: 'dictation', key: 'sheet_hotkey', value: '' },
     ]);
   });
@@ -1573,14 +1575,20 @@ test('sheet-ask-streams-and-fails', async ({ page }) => {
   await expect(page.locator('#sheet [data-piece="chat-turn"] .answer').last()).toHaveText('At the lake');
 });
 
-// AC-17, R-6: opened by the shortcut (the view's label is `ask`), the box has the cursor at once;
+// AC-17, R-6: opened by the shortcut, the box takes the cursor once Rust sends the sheet again
+// with the `ask` label (never when the cursor was refused);
 // AC-9, R-23: a dictation while it has the cursor lands in the box, and its progress shows there.
 test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.addInitScript((fixtures) => { window.__mockOverrides = fixtures; }, sheetFixtures());
   await open(page, 'pill.html', { width: 420, height: 520 });
-  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: 'ask', hide_after_ms: null, retry: false }));
+  // Rust opens the sheet plainly, then sends it again with `ask` once the box has the cursor.
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));
   const box = askBox(page);
+  await expect(page.locator('#sheet [role="tab"]').first()).toBeVisible();
+  await expect(box).not.toBeFocused();
+  await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: 'ask', hide_after_ms: null, retry: false }));
   await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_open')).toHaveLength(1);
   // Rust already took the cursor for the shortcut: the page does not ask again.
   expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
   await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));

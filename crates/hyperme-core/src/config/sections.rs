@@ -18,10 +18,10 @@ pub struct Dictation {
     #[serde(default, deserialize_with = "command_hotkey")]
     pub command_hotkey: Option<Hotkey>,
     /// Spec 391, R-6 (QS-4): pressed, it opens the quick sheet with the cursor in the ask box,
-    /// or closes it. Unset means [`SHEET_HOTKEY`]; set only when the user chose another. Only
-    /// with the 0.2 preview on.
+    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none. Only with the 0.2 preview
+    /// on.
     #[serde(default, deserialize_with = "sheet_hotkey")]
-    pub sheet_hotkey: Option<Hotkey>,
+    pub sheet_hotkey: Option<SheetHotkey>,
     /// R-5: a shorter hold pastes nothing.
     pub min_hold_ms: u64,
     /// R-7.
@@ -502,23 +502,46 @@ fn command_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotke
         .map_err(serde::de::Error::custom)
 }
 
-/// `dictation.sheet_hotkey`: a hotkey whose errors name its own key.
-fn sheet_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
+/// The quick-sheet shortcut the user set (spec 391, R-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SheetHotkey {
+    /// `"off"`: no shortcut.
+    Off,
+    Key(Hotkey),
+}
+
+/// The word that turns the quick-sheet shortcut off.
+pub const SHEET_HOTKEY_OFF: &str = "off";
+
+/// `dictation.sheet_hotkey`: `"off"`, or a hotkey whose errors name its own key.
+fn sheet_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SheetHotkey>, D::Error> {
     Option::<String>::deserialize(d)?
-        .map(|value| Hotkey::parse(&value, "dictation.sheet_hotkey"))
+        .map(|value| {
+            if value.trim().eq_ignore_ascii_case(SHEET_HOTKEY_OFF) {
+                Ok(SheetHotkey::Off)
+            } else {
+                Hotkey::parse(&value, "dictation.sheet_hotkey").map(SheetHotkey::Key)
+            }
+        })
         .transpose()
         .map_err(serde::de::Error::custom)
 }
 
-/// The quick-sheet shortcut when none is set: ⌃⌥Space (spec 391, QS-4).
-pub const SHEET_HOTKEY: &str = "ctrl+option+space";
+/// The quick-sheet shortcut when none is set: ⌥Space (spec 391, QS-4 as changed by the owner on
+/// 4 December 2026: ⌃⌥Space is macOS's "Select next source in Input menu").
+pub const SHEET_HOTKEY: &str = "option+space";
 
 impl Dictation {
-    /// The quick-sheet shortcut in use: the one set, else [`SHEET_HOTKEY`] (spec 391, R-6).
-    pub fn sheet_shortcut(&self) -> Hotkey {
-        self.sheet_hotkey.clone().unwrap_or_else(|| {
-            Hotkey::parse(SHEET_HOTKEY, "dictation.sheet_hotkey").expect("the default parses")
-        })
+    /// The quick-sheet shortcut in use: the one set, else [`SHEET_HOTKEY`]; `None` when it is
+    /// turned off (spec 391, R-6).
+    pub fn sheet_shortcut(&self) -> Option<Hotkey> {
+        match &self.sheet_hotkey {
+            Some(SheetHotkey::Off) => None,
+            Some(SheetHotkey::Key(key)) => Some(key.clone()),
+            None => Some(
+                Hotkey::parse(SHEET_HOTKEY, "dictation.sheet_hotkey").expect("the default parses"),
+            ),
+        }
     }
 
     /// Why the quick-sheet shortcut in use cannot be listened to, if it cannot: it shares a key
@@ -526,7 +549,7 @@ impl Dictation {
     /// shortcut never clashes (the config check refuses it); the default can, with Right
     /// Option as the dictation key, and is then left unheard until another is chosen.
     pub fn sheet_shortcut_clash(&self) -> Option<&'static str> {
-        let shortcut = self.sheet_shortcut();
+        let shortcut = self.sheet_shortcut()?;
         if validate::hotkeys_overlap(&shortcut, &self.hotkey) {
             Some("dictation key")
         } else if self

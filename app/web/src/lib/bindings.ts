@@ -1029,7 +1029,10 @@ export type ConfigView_Deserialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey?: string | null,
-	/**  The quick-sheet shortcut the user set; `None` for the default ⌃⌥Space (spec 391, R-6). */
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
 	sheet_hotkey?: string | null,
 	/**
 	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
@@ -1071,7 +1074,10 @@ export type ConfigView_Serialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey: string | null,
-	/**  The quick-sheet shortcut the user set; `None` for the default ⌃⌥Space (spec 391, R-6). */
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
 	sheet_hotkey: string | null,
 	/**
 	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
