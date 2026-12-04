@@ -126,6 +126,29 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 300, y: 300))
     }
 
+    /// Review of PR 429: the activity is shown at once even mid-drag, so the bubble never looks
+    /// idle while a dictation records; other commands still wait for the drag's end (R-47).
+    func testTheActivityIsShownAtOnceEvenMidDrag() {
+        let controller = makeController()
+        controller.pressBegan(at: NSPoint(x: 0, y: 0))
+        controller.pressMoved(to: NSPoint(x: 10, y: 0))
+        controller.apply(.activity(.listening))
+        controller.apply(.ring(on: true, breathe: false))
+        XCTAssertEqual(controller.state.activity, .listening)
+        XCTAssertFalse(controller.state.ringOn)
+        controller.pressEnded(at: NSPoint(x: 10, y: 0))
+        XCTAssertTrue(controller.state.ringOn)
+        XCTAssertEqual(controller.state.activity, .listening)
+    }
+
+    /// R-51, review of PR 429: idle, listening and working are three different shades.
+    func testWorkingDoesNotLookLikeListening() {
+        let fills = [BubbleActivity.idle, .listening, .working].map(BubbleView.fill)
+        XCTAssertNotEqual(fills[0], fills[1])
+        XCTAssertNotEqual(fills[1], fills[2])
+        XCTAssertNotEqual(fills[0], fills[2])
+    }
+
     /// AC-20: each command changes its own part of the drawn state and nothing else.
     func testEachCommandChangesOnlyItsOwnState() {
         let controller = makeController()
