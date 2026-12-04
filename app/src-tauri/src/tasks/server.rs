@@ -265,6 +265,37 @@ pub fn search_server(
     Ok((key, client))
 }
 
+/// Opens the kept search client of the account a ticket said in `words` most likely goes to,
+/// ahead of its search (#476; owner, 4 December 2026): called when the router is sure of a
+/// ticket, so the session opens while the ticket is planned. No words are sent. The config,
+/// history and Keychain reads happen off the async threads. Nothing waits for it; a client that
+/// cannot open is dropped, as after a failed search, and one never searched is dropped after
+/// [`SEARCH_IDLE`].
+pub fn warm_search(app: &tauri::AppHandle, words: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tokio::task::spawn_blocking(move || {
+            let config = config(&app).ok()?;
+            let registry = registry(&app, &config).ok()?;
+            let target = crate::voice_commands::warm_target(&registry, &config, &words, || {
+                crate::runtime::with_history(&app, |h| {
+                    h.last_ticket_account(hyperme_core::commands::ticket::CREATE_TICKET)
+                })
+                .ok()
+                .flatten()
+            })?;
+            let (key, client) =
+                search_server(&app, &target.connector, &target.server, &target.account).ok()?;
+            let token = client.cached_token();
+            Some((key, client, token))
+        })
+        .await;
+        if let Ok(Some((key, client, token))) = built {
+            let _ = SEARCH_CLIENTS.warm(&key, &client, token).await;
+        }
+    });
+}
+
 /// The similar-issues search on a kept client (see [`SEARCH_CLIENTS`]): its answer as JSON, or
 /// `None` when it was skipped.
 pub async fn search_with(

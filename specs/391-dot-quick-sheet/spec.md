@@ -159,15 +159,30 @@ question (2 December 2026).
   side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
   bottom centre. Distances to the bubble in this spec are to its panel cell: the bubble plus the
   room its ring needs (`geometry::CELL`). The cell was 22 pt square around today's 14 pt bead; it
-  is 60 pt since 3 December 2026 for the native bubble, which alone uses it (R-46), and the figures
-  in R-39 and AC-18 are computed from it in `geometry`'s tests (slice 9 sets the final size). A bubble wider than it is tall
+  is 96 pt since 4 December 2026 for the native bubble, which alone uses it (D-15, the owner: "Yes,
+  96 pt"; 60 pt from 3 December), and the figures in R-39 and AC-18 are computed from it in
+  `geometry`'s tests. A bubble wider than it is tall
   stays horizontal on every edge, and the 12 pt margins are measured to its cell's nearest side.
-- R-10. The pill, every card and the sheet shall grow from the bubble, away from the edge it is on:
+- R-10. The pill and every card shall grow from the bubble, away from the edge it is on:
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
   edge; centred on the bubble along that edge and slid along it only as far as needed to stay 12 pt
   inside the usable area. The pill and cards take the bubble's place with the 0.1 bead, as today;
-  beside the native bubble they follow R-48 instead. The sheet leaves the bubble showing: it opens 8 pt beyond the bubble, never over it. There is never a pointer or tail
-  between them (U-8).
+  beside the native bubble they follow R-48 instead. The sheet leaves the bubble showing: it opens
+  8 pt from the bubble, never over it. There is never a pointer or tail between them (U-8). Where
+  the sheet opens is the owner's rule of 4 December 2026 ("Yes, that rule (Recommended)", which
+  replaced "centred on the bubble along that edge" for the sheet): the sheet opens diagonally toward the screen's middle, beside Hyper's head: bottom right → up
+  and left; bottom left → up and right; top right → down and left; top left → down and right; at
+  the middle of an edge it goes up (or down), leaning to the side with more room; always fully on
+  screen, never over Hyper. (His reason: Hyper usually sits at the bottom right, so a panel up and
+  to the left does not block his view.) *The coordinator's reading, not the owner's words, for him
+  to change after trying it on the install:* on the bottom or top edge the outer thirds
+  are the corners, where the sheet sits beside the bubble toward the middle with their bottoms (or
+  tops) level; in the middle third it goes straight up (or down), lined up with the bubble's side
+  on the side with less room (the left on a tie, so at the bottom centre it opens up and to the
+  left, where the pill goes right on a tie, R-48) and sliding along the edge only once that side
+  meets the margin; on a side edge it sits beside the bubble toward the middle, rising from the
+  lower half (the middle included) and dropping from the upper half. The side is sent to the
+  native bubble with the sheet-open command, so Hyper can look at it (R-47).
 - R-11. "Reset position" in the right-click menu and in Settings → General shall put the bubble
   back at the bottom centre.
 
@@ -255,23 +270,23 @@ proposal yet). 0.3 adds mail drafts.
 
 ### Resizing the sheet *(QS-2)*
 
-- R-38. The sheet shall have a grip in a corner on its far side, away from the bubble's edge (the
-  top for a bubble on the bottom edge, the bottom for the top edge, the right for the left edge, the
-  left for the right edge); of the two far corners, the one toward the larger part of the screen:
-  the left one when the bubble is at or right of the screen's centre along its edge, otherwise the
-  right one (for a side edge: the top one when the bubble is at or below the middle, otherwise the
-  bottom one). A bubble at the bottom centre so gives the top-left grip, as in the owner's
-  reference. Dragging the grip, the far edge, or the side edge at the grip resizes the sheet. The
-  edge facing the bubble never moves. Along the bubble's edge the sheet grows and shrinks evenly on
-  both sides, so it stays centred on the bubble as in R-10; once one side reaches its limit
-  (12 pt inside the usable area), the other side takes the rest. The grip stays under the pointer.
-  The sheet so stays where R-10 puts it, and reopens exactly where it was left.
+- R-38. The sheet shall have a grip in the corner farthest from the bubble, opposite the corner
+  beside it that R-10 places (amended 4 December 2026 with the owner's rule; the corners are
+  unchanged: top-left for a bubble at the bottom centre and at the bottom-right corner, top-right
+  at the bottom-left corner, and so on, as AC-18 lists). Dragging the grip, the far edge, or the
+  side edge at the grip resizes the sheet. The corner beside the bubble never moves and the grip
+  stays under the pointer; straight above or below the bubble, once the sheet's leaning side
+  reaches its limit (12 pt inside the usable area), the sheet slides along the edge and the grip
+  stops there. The sheet so stays where R-10 puts it, and reopens exactly where it was left.
 - R-39. The sheet shall be at least 360 pt wide and 400 pt tall (the four tabs with their counts,
   three rows and the ask box fit), and at most the room R-10 gives it: the usable area of the
-  bubble's screen, 12 pt in from every edge, less the bubble and the 8 pt gap on the bubble's side.
+  bubble's screen, 12 pt in from every edge, on the sheet's side of the bubble and 8 pt from it
+  (straight up or down: the full width; beside the bubble: the width toward the middle and the
+  height from the bubble's bottom up, or its top down).
   The grip stops at the limits. The content reflows to the new size (more rows, wider lines);
   nothing is scaled. Where even the smallest size does not fit in that room (for a bubble on the
-  bottom edge, a usable area under 492 pt tall with the 60 pt cell: 12 + 60 + 8 + 400 + 12), the sheet takes all the
+  bottom edge's middle third, a usable area under 528 pt tall with the 96 pt cell: 12 + 96 + 8 +
+  400 + 12; in its corners, where the height counts from the bubble's bottom, 424 pt), the sheet takes all the
   room there is: the minimum gives way,
   never the bubble or the screen's edge.
 - R-40. When the user lets go of the grip, the app shall remember that size (one size for the
@@ -324,7 +339,7 @@ its answers.
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
   at a frame with or without the 180 ms glide, the label's text or none, the ring on or off with or
-  without its breaths, the sheet open or closed, the activity: idle, listening or working). What a click does, where the
+  without its breaths, the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
@@ -476,8 +491,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   TextEdit at the same place. (R-2, R-24, R-25, R-42)
 - AC-4 *(fake)*: Placement, on usable areas of 1512 by 913 and 1920 by 1050 pt: for bubbles let
   go in each corner, on each edge, at the centre, between two screens and off every screen, the
-  snapped place and edge follow R-9 (the corner and tie rules included); the sheet opens away from
-  that edge as R-10 says, and the pill and every card size open beside the bubble as R-48 says
+  snapped place and edge follow R-9 (the corner and tie rules included); the sheet opens toward
+  the screen's middle as R-10 says, and the pill and every card size open beside the bubble as R-48 says
   (away from a side edge; on the bottom and top edges toward the side with more room, right on a
   tie; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
   inside the usable area; the sheet
@@ -529,18 +544,25 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   bubble, with the ring, with the sheet open and 30 s after it closes; idle CPU over 100 s with the
   ring on; a 10 s resize from the grip recorded at the display's rate with the edge's lag behind
   the pointer measured, TextEdit still frontmost. Numbers to `docs/results/`. (R-32 to R-36, R-42)
-- AC-18 *(fake)*: Resize geometry on usable areas of 1512 by 913 and 1920 by 1050 pt. Grip corner:
+- AC-18 *(fake)*: Resize geometry on usable areas of 1512 by 913 and 1920 by 1050 pt. The sheet's
+  side (amended 4 December 2026, the owner's rule of R-10): up and left from the bottom-right
+  corner, up and right from the bottom-left, down and left from the top-right, down and right
+  from the top-left, straight up from the middle third of the bottom edge and down from that of
+  the top edge, and on a side edge toward the middle, up from the lower half and down from the
+  upper half; at the bottom centre it opens straight up, its right side level with the bubble's,
+  and at the bottom-right corner beside the bubble with their bottoms level; on every place 8 pt
+  from the bubble and fully inside. Grip corner:
   top-left for a bubble at the bottom centre and at the bottom-right corner; top-right at the
   bottom-left corner; bottom-left at the top centre and the top-right corner; bottom-right at the
   top-left corner; top-right for the left edge at or below the middle; bottom-right for the left
   edge above it; top-left for the right edge at or below the middle; bottom-left for the right edge
-  above it. During a grip drag the edge facing the bubble does not move, the sheet stays centred on
-  the bubble along its edge until one side meets its limit and then grows on the other side only,
-  and the grip stays under the pointer. The size stops at 360 by 400 pt and at R-39's largest, and
+  above it. During a grip drag the corner beside the bubble does not move and the grip stays
+  under the pointer; straight above the bubble a sheet that reaches the margin on its leaning side
+  slides along the edge. The size stops at 360 by 400 pt and at R-39's largest, and
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
-  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 821 with the 60 pt cell (all the
+  by 520. With the bubble at the bottom centre, a saved 1600 by 900 opens at 1488 by 785 with the 96 pt cell (all the
   room above the bubble) on the smaller area and at 1600 by 900 on the larger, and stays saved as
   1600 by 900. After
   the bubble moves from the bottom edge to the right edge, the next sheet opens to its left with

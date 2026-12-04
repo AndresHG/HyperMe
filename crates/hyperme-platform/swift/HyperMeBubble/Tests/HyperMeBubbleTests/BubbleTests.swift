@@ -44,12 +44,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(panel.contentView!.acceptsFirstMouse(for: nil))
     }
 
-    /// The cell is 60 pt and the panel hidden until Rust shows it (R-45, design.md).
+    /// The cell is 96 pt (D-15) and the panel hidden until Rust shows it (R-45, design.md).
     func testThePanelStartsHiddenInItsCell() {
         let controller = makeController()
         XCTAssertFalse(controller.panel.isVisible)
         XCTAssertFalse(controller.state.shown)
-        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 60, height: 60))
+        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 96, height: 96))
     }
 
     /// AC-20: a press that moves 4 pt or less is one click and nothing else (R-47).
@@ -77,8 +77,8 @@ final class BubbleTests: XCTestCase {
         let end = events[1]
         XCTAssertEqual(end.x, 600)
         XCTAssertEqual(end.y, 80)
-        XCTAssertEqual(end.width, 60)
-        XCTAssertEqual(end.height, 60)
+        XCTAssertEqual(end.width, 96)
+        XCTAssertEqual(end.height, 96)
         XCTAssertEqual(controller.state.origin, NSPoint(x: 600, y: 80))
     }
 
@@ -439,17 +439,17 @@ final class BubbleTests: XCTestCase {
         let size = NSSize(width: 200, height: 24)
         // Bottom centre: above, centred.
         let bottom = labelFrame(
-            bubble: NSRect(x: 726, y: 84, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(bottom, NSRect(x: 656, y: 152, width: 200, height: 24))
+            bubble: NSRect(x: 708, y: 84, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(bottom, NSRect(x: 656, y: 188, width: 200, height: 24))
         // Top right corner: below, slid left to stay 12 pt inside.
         let top = labelFrame(
-            bubble: NSRect(x: 1440, y: 885, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(top, NSRect(x: 1300, y: 853, width: 200, height: 24))
+            bubble: NSRect(x: 1404, y: 849, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(top, NSRect(x: 1300, y: 817, width: 200, height: 24))
         // Left edge, low: above, slid right.
         let left = labelFrame(
-            bubble: NSRect(x: 12, y: 200, width: 60, height: 60), size: size, visible: visible)
+            bubble: NSRect(x: 12, y: 200, width: 96, height: 96), size: size, visible: visible)
         XCTAssertEqual(left.minX, 12)
-        XCTAssertEqual(left.minY, 268)
+        XCTAssertEqual(left.minY, 304)
         for frame in [bottom, top, left] {
             XCTAssertTrue(visible.contains(frame))
         }
@@ -540,6 +540,21 @@ final class BubbleTests: XCTestCase {
         }
     }
 
+    /// Owner's rule of 4 December 2026: the sheet-open command carries where the sheet lies, kept
+    /// as the `HyperPanel` Hyper looks at; closing clears it. The C interface's byte maps 1 to 6 onto
+    /// upLeft, above, upRight, downLeft, below, downRight, and anything else onto none.
+    func testTheSheetCommandCarriesItsSide() {
+        let controller = makeController()
+        controller.apply(.sheetOpen(true, side: 1))
+        XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upLeft)
+        controller.apply(.sheetOpen(false, side: 1))
+        XCTAssertFalse(controller.state.sheetOpen)
+        XCTAssertNil(controller.state.sheetSide, "a closed sheet lies nowhere")
+        let sides: [HyperPanel?] = (0...7).map { HyperPanel(raw: UInt8($0)) }
+        XCTAssertEqual(sides, [nil, .upLeft, .above, .upRight, .downLeft, .below, .downRight, nil])
+    }
+
     // MARK: Hyper in the bubble
 
     /// A controller whose bubble shows (off every screen) with the Reduce motion hook pinned.
@@ -558,13 +573,13 @@ final class BubbleTests: XCTestCase {
         } ?? []
     }
 
-    /// R-46: the bubble draws Hyper, sized to the 60 pt cell, in every build; the placeholder dot
+    /// R-46: the bubble draws Hyper, sized to the 96 pt cell, in every build; the placeholder dot
     /// is gone and the ring's placeholder sits behind Hyper.
     func testTheBubbleDrawsHyperInTheCell() {
         let view = makeController().view
         XCTAssertTrue(view.hyper.superlayer === view.drawing)
         XCTAssertTrue(view.drawing.superlayer === view.layer)
-        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 60, height: 60))
+        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 96, height: 96))
         XCTAssertEqual(view.drawing.sublayers?.first, view.ring, "the ring is behind Hyper")
         XCTAssertEqual(view.drawing.sublayers?.count, 2, "Hyper and the ring, nothing else")
         XCTAssertEqual(view.drawing.sublayers?.last, view.hyper)
@@ -611,7 +626,7 @@ final class BubbleTests: XCTestCase {
         }
         controller.apply(.show(true))
         XCTAssertEqual(hyper.mode, .working)
-        XCTAssertEqual(hyper.panel, sheetDirection())
+        XCTAssertEqual(hyper.panel, .above, "an open sheet with no side: straight above")
         XCTAssertNotNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
         XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "no breaths replayed")
         controller.apply(.activity(.idle))
@@ -672,18 +687,38 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// R-47: the sheet opening turns Hyper to it and closing turns it back; the placeholder's
-    /// dimming is gone. The direction is today's placeholder: straight above.
-    func testTheSheetTurnsHyperToItWithoutDimming() {
+    /// R-10, R-47: the sheet opening turns Hyper to the side Rust sent and closing turns it back;
+    /// the placeholder's dimming is gone. Each of the six sides reaches Hyper, a side that changes
+    /// while open turns it again, and an open sheet with side 0 falls back to straight above.
+    func testTheSheetTurnsHyperToItsSideWithoutDimming() {
         let controller = makeShownController()
         let view = controller.view
-        XCTAssertEqual(sheetDirection(), .above)
-        controller.apply(.sheetOpen(true))
-        XCTAssertEqual(view.hyper.panel, .above)
-        XCTAssertEqual(view.drawing.opacity, 1)
-        XCTAssertEqual(view.hyper.opacity, 1)
+        let sides: [(UInt8, HyperPanel)] = [
+            (1, .upLeft), (2, .above), (3, .upRight), (4, .downLeft), (5, .below), (6, .downRight),
+        ]
+        for (raw, panel) in sides {
+            controller.apply(.sheetOpen(true, side: raw))
+            XCTAssertEqual(view.hyper.panel, panel, "side \(raw)")
+            XCTAssertEqual(view.drawing.opacity, 1)
+            XCTAssertEqual(view.hyper.opacity, 1)
+        }
         controller.apply(.sheetOpen(false))
         XCTAssertNil(view.hyper.panel)
+        controller.apply(.sheetOpen(true, side: 0))
+        XCTAssertEqual(view.hyper.panel, .above, "open with no side: straight above")
+        controller.apply(.sheetOpen(false))
+        XCTAssertNil(view.hyper.panel)
+        controller.apply(.show(false))
+    }
+
+    /// R-10: hidden while the sheet moves, Hyper shows the latest side when shown again.
+    func testShownAgainHyperLooksAtTheLatestSide() {
+        let controller = makeShownController()
+        controller.apply(.sheetOpen(true, side: 1))
+        controller.apply(.show(false))
+        controller.apply(.sheetOpen(true, side: 6))
+        controller.apply(.show(true))
+        XCTAssertEqual(controller.view.hyper.panel, .downRight)
         controller.apply(.show(false))
     }
 
@@ -830,18 +865,19 @@ final class BubbleTests: XCTestCase {
                                            BubbleEventKind.dragEnded.rawValue])
         XCTAssertEqual(received[1].1, 250)
         XCTAssertEqual(received[1].2, 100)
-        XCTAssertEqual(received[1].3, 60)
-        XCTAssertEqual(received[1].4, 60)
+        XCTAssertEqual(received[1].3, 96)
+        XCTAssertEqual(received[1].4, 96)
         let text = Array("Hold Fn to talk".utf8)
         text.withUnsafeBufferPointer { hmBubbleSetLabel($0.baseAddress, $0.count) }
         XCTAssertEqual(controller.state.label, "Hold Fn to talk")
         hmBubbleSetLabel(nil, 0)
         XCTAssertNil(controller.state.label)
         hmBubbleSetRing(true, false)
-        hmBubbleSetSheetOpen(true)
+        hmBubbleSetSheetOpen(true, 3)
         hmBubbleSetActivity(2)
         XCTAssertTrue(controller.state.ringOn)
         XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upRight)
         XCTAssertEqual(controller.state.activity, .working)
         hmBubbleSetActivity(9)
         XCTAssertEqual(controller.state.activity, .working, "an unknown activity is ignored")

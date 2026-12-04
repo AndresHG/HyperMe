@@ -42,7 +42,8 @@
 #
 # Local only, never in CI: it needs a display and the Microphone permission. Numbers only.
 # It sets `[preview] v0_2` in the test copies' config ("HyperMe Dev") for each run and puts the
-# file back as it was at the end.
+# file back as it was at the end. Stopped early (Ctrl-C or TERM), it stops the copy, writes the
+# report with what it measured so far (marked as stopped), puts the config back and exits.
 set -eu
 
 out=""
@@ -66,13 +67,46 @@ grep -q '^v0_2 = ' "$config" || { echo "No 'v0_2 = ' line under [preview] in $co
 work=$(mktemp -d)
 cp "$config" "$work/config.backup"
 app_pid=""
+stopped=""
+reported=""
+# Puts the config back (atomically: a copy renamed over it, so it is never left half-written)
+# and removes the work folder. Signals are ignored from here on.
 # shellcheck disable=SC2329 # called by the trap below
 cleanup() {
+  trap '' INT TERM
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null
-  cp "$work/config.backup" "$config"
+  cp "$work/config.backup" "$config.restore" && mv "$config.restore" "$config"
   rm -rf "$work"
 }
-trap cleanup EXIT INT TERM
+# Whether $app_pid still names the binary under test (a pid can be reused once it exits).
+# shellcheck disable=SC2329 # called by stop(), which the traps call
+is_copy() {
+  [ -n "$app_pid" ] && [ "$(basename "$(ps -o comm= -p "$app_pid" 2>/dev/null)")" = "$(basename "$app")" ]
+}
+# Ctrl-C (130) or TERM (143): stop the copy, report what was measured, then exit; the EXIT trap
+# puts the config back.
+# shellcheck disable=SC2329 # called by the traps below
+stop() {
+  trap '' INT TERM
+  set +e
+  stopped=1
+  if is_copy; then
+    kill "$app_pid" 2>/dev/null
+    n=0
+    while [ "$n" -lt 50 ] && kill -0 "$app_pid" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+    is_copy && kill -9 "$app_pid" 2>/dev/null
+    wait "$app_pid" 2>/dev/null
+  fi
+  app_pid=""
+  if [ -z "$reported" ]; then
+    echo "Stopped before the end: writing what was measured." >&2
+    report_all
+  fi
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'stop 130' INT
+trap 'stop 143' TERM
 
 webkit() { pgrep -f 'com.apple.WebKit' | sort; }
 # Each pid with the process macOS holds responsible for it (Activity Monitor's "HyperMe Web
@@ -254,15 +288,6 @@ sheet() {
   echo "All done, thank you. The test copy is gone." >&2
 }
 
-case "$only" in
-  sheet) sheet ;;
-  gestures) gestures ;;
-  hyper) hyper ;;
-  native) run native true ;;
-  bead) run bead false ;;
-  *) run bead false; run native true ;;
-esac
-
 # Press to "recording" and to "drawn recording", in ms, per run: median, 90th, slowest, timed.
 presses() {
   [ -f "$work/$1.marks" ] || { echo "- | - | - | 0"; return; }
@@ -274,6 +299,22 @@ presses() {
 }
 idle_row() { awk -v w="$2" '$1==w { printf "%s MB | %.2f s (%.3f%%)", $2, $3, $3 }' "$work/$1.idle" 2>/dev/null; }
 
+# Prints the report, and writes it to --out; a stopped run's report says so at the top.
+emit() {
+  if [ -n "$stopped" ]; then
+    report="$(printf '%s\n' "$report" | awk 'NR == 1 { print $0 " (stopped before the end)"
+      print ""; print "> Stopped before the end: the numbers measured so far; windows not reached are empty."
+      next } { print }')
+"
+  fi
+  printf '%s' "$report"
+  if [ -n "$out" ]; then printf '%s' "$report" > "$out"; fi
+  reported=1
+}
+
+# The report from the files in $work, whatever was reached: defined before the run starts, so a
+# stopped run can report part of it. (The body is not indented: it holds a here-document.)
+report_all() {
 # Footprint per process at the end of each window: the copy's, then other apps' new WebKit ones.
 procs_table=$( [ -f "$work/procs" ] && awk '
   BEGIN { print "| Window | Whose | Process (pid) | Footprint |"; print "| --- | --- | --- | --- |" }
@@ -319,26 +360,27 @@ PY
 # Hyper's side in the native copy, in points. The hyper run reads it from the first line of the
 # spike's log ("size-<points> <time>", written by Hyper.swift's HyperSpike); the other runs have no
 # such log and follow HyperSpike.size: HYPERME_HYPER_SIZE when it is whole points from 40 to 240,
-# else the 60 pt cell. Since 4 December 2026 the native bubble draws Hyper, not the dot, so its rows
-# are labelled with Hyper and its size and are not compared with the dot's rows of 3 December.
+# else the 96 pt cell (60 pt before D-15). Since 4 December 2026 the native bubble draws Hyper,
+# not the dot, so its rows are labelled with Hyper and its size and are not compared with the
+# dot's rows of 3 December.
 native_size() {
   case "${HYPERME_HYPER_SIZE-}" in
-    '' | *[!0-9]*) echo 60 ;;
-    *) if [ "$HYPERME_HYPER_SIZE" -ge 40 ] && [ "$HYPERME_HYPER_SIZE" -le 240 ]; then echo "$HYPERME_HYPER_SIZE"; else echo 60; fi ;;
+    '' | *[!0-9]*) echo 96 ;;
+    *) if [ "$HYPERME_HYPER_SIZE" -ge 40 ] && [ "$HYPERME_HYPER_SIZE" -le 240 ]; then echo "$HYPERME_HYPER_SIZE"; else echo 96; fi ;;
   esac
 }
 native_label="native bubble with Hyper (size $(native_size))"
 
 if [ "$only" = hyper ]; then
-  hyper_size=$(awk 'NR==1 && /^size-/ { sub(/^size-/, "", $1); print $1 }' "$work/hyper.phases" 2>/dev/null)
+  hyper_size=$(awk 'NR==1 && /^size-/ { sub(/^size-/, "", $1); print $1 }' "$work/hyper.phases" 2>/dev/null || true)
   hyper_size=${hyper_size:-unknown}
-  hyper_rows=$(awk -v size="$hyper_size" '{ printf "| Hyper %s (size %s) | %s MB | %s MB | %s%% | %s%% | %s s |\n", $1, size, $2, $4, $3, $5, $6 }' "$work/native.idle")
+  hyper_rows=$(awk -v size="$hyper_size" '{ printf "| Hyper %s (size %s) | %s MB | %s MB | %s%% | %s%% | %s s |\n", $1, size, $2, $4, $3, $5, $6 }' "$work/native.idle" 2>/dev/null || true)
   report="# Hyper in the native bubble: the owner's gate (spec 391), $(date +%Y-%m-%d)
 
 - Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
 - Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
 - Tool: \`scripts/gate-391.sh --only hyper\`
-- Hyper's size: $hyper_size pt (from the spike's log; the bubble that ships is 60 pt)
+- Hyper's size: $hyper_size pt (from the spike's log; the bubble that ships is 96 pt)
 - Phases logged: $(grep -v '^gesture' "$work/hyper.phases" 2>/dev/null | tr '\n' ' ')
 - Small movements in each window (one every 20 to 60 s while waiting, none while listening): $(awk '
     NR==1 { t0=$2 } /^gesture/ { r=$2-t0; if (r>=60&&r<160) s++; else if (r>=180&&r<260) a++; else if (r>=280&&r<360) l++ }
@@ -365,9 +407,8 @@ Budgets: idle within 2 MB of the bead (74.3 MB, gate of 3 December 2026) and 0.0
 R-35); key-down to recording under 50 ms and the first listening frame no slower than 0.1's pill
 (111.9 ms median, same gate) (R-50, R-52); never active or key (R-2).
 "
-  printf '%s' "$report"
-  [ -n "$out" ] && printf '%s' "$report" > "$out"
-  exit 0
+  emit
+  return 0
 fi
 
 if [ "$only" = sheet ]; then
@@ -375,9 +416,9 @@ if [ "$only" = sheet ]; then
     $1=="click" { click=$2; open=1; next }
     $1=="drawn sheet" && open { printf "%.1f\n", ($2-click)/1e6; open=0 }' | sort -n | awk '
     { a[NR]=$1 } END { if (NR==0) { print "- | - | - | 0"; exit }
-      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }')
+      printf "%s | %s | %s | %d\n", a[int((NR-1)*0.5+0.5)+1], a[int((NR-1)*0.9+0.5)+1], a[NR], NR }' || true)
   closes=$( [ -f "$work/sheet.marks" ] && awk -F '\t' '$1 ~ /^closed / { sub(/^closed /, "", $1); n[$1]++ }
-    END { for (c in n) printf "| %s | %d |\n", c, n[c] }' "$work/sheet.marks" | sort)
+    END { for (c in n) printf "| %s | %d |\n", c, n[c] }' "$work/sheet.marks" | sort || true)
   report="# Quick sheet live check (spec 391, slice 3), $(date +%Y-%m-%d)
 
 - Machine: $(sysctl -n hw.model), macOS $(sw_vers -productVersion)
@@ -397,15 +438,15 @@ $analysis
 Budget: click to first frame with content under 100 ms at the median (R-32); never active or key
 (R-2).
 "
-  printf '%s' "$report"
-  [ -n "$out" ] && printf '%s' "$report" > "$out"
-  exit 0
+  emit
+  return 0
 fi
 
 if [ "$only" = gestures ]; then
-  printf '%s\n' "$analysis"
-  [ -n "$out" ] && printf '%s\n' "$analysis" > "$out"
-  exit 0
+  report="$analysis
+"
+  emit
+  return 0
 fi
 
 report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
@@ -438,6 +479,17 @@ Budgets: idle within 2 MB of the bead and 0.0% CPU (R-34, R-35); key-down to rec
 50 ms and the pill's first frame no slower than 0.1 (R-50, R-52); the bubble under the pointer at
 the display's rate (R-33); never active or key (R-2).
 "
-printf '%s' "$report"
-[ -n "$out" ] && printf '%s' "$report" > "$out"
+emit
+}
+
+case "$only" in
+  sheet) sheet ;;
+  gestures) gestures ;;
+  hyper) hyper ;;
+  native) run native true ;;
+  bead) run bead false ;;
+  *) run bead false; run native true ;;
+esac
+
+report_all
 exit 0

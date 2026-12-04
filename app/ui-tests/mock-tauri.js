@@ -143,7 +143,7 @@
         : first.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
       return {
         from, to, title,
-        days, opening: 420, outside, fetched: !outside || fetch, stale: false, no_account: false,
+        days, outside, fetched: !outside || fetch, stale: false, no_account: false,
         sign_in: [], failed: [], offline: false, freshness: 'Updated 09:12',
       };
     },

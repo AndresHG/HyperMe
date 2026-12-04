@@ -55,9 +55,11 @@ public func hmBubbleSetRing(_ on: Bool, _ breathe: Bool) {
     MainActor.assumeIsolated { sharedController?.apply(.ring(on: on, breathe: breathe)) }
 }
 
+/// The sheet open or closed, and its side: 0 none, 1 to 6 upLeft, above, upRight, downLeft,
+/// below, downRight (`HyperPanel(raw:)`).
 @_cdecl("hm_bubble_set_sheet_open")
-public func hmBubbleSetSheetOpen(_ open: Bool) {
-    MainActor.assumeIsolated { sharedController?.apply(.sheetOpen(open)) }
+public func hmBubbleSetSheetOpen(_ open: Bool, _ side: UInt8) {
+    MainActor.assumeIsolated { sharedController?.apply(.sheetOpen(open, side: side)) }
 }
 
 /// The voice level while listening, 0 to 1 (clamped), at most 30 times a second.

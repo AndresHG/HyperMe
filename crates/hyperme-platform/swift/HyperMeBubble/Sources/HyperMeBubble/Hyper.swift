@@ -1074,18 +1074,15 @@ final class HyperSpike {
     /// The side of the panel and of Hyper, read once at start-up. `HYPERME_HYPER_SIZE` set to a
     /// whole number of points from 40 to 240 is used (the owner's size test: 72, then 96);
     /// anything else it holds ("72pt", "nan", empty, out of range) is not used and is reported.
-    /// Unset or not used, the side is 120 pt in a spike run (`HYPERME_HYPER_SPIKE`, what the gate
-    /// has measured so far) and the 60 pt cell otherwise.
+    /// Unset or not used, the side is the cell (96 pt since D-15), in a spike run too.
     ///
     /// What a run at another side looks like: Rust's geometry (`hyperme_core::geometry::CELL`)
-    /// still assumes the 60 pt cell and places that cell's bottom-left corner, and the panel grows
-    /// up and to the right from it. At 96 pt, Hyper at the bottom centre sits 18 pt right of the
-    /// centre; on the right edge 24 pt of it is off screen; and the pill, a card, the sheet and
-    /// the hover label, placed for the 60 pt cell, can overlap it by up to 28 pt (about 4 pt at
-    /// 72). So the size is judged only in the centred run, `scripts/gate-391.sh --only hyper
-    /// --watch`.
+    /// still assumes the 96 pt cell and places that cell's bottom-left corner, and the panel grows
+    /// up and to the right from it, so the pill, a card, the sheet and the hover label, placed for
+    /// the cell, can overlap a larger Hyper. So another size is judged only in the centred run,
+    /// `scripts/gate-391.sh --only hyper --watch`.
     nonisolated static func size(environment: [String: String]) -> SizeChoice {
-        let fallback: CGFloat = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false ? 120 : cell
+        let fallback = cell
         guard let text = environment["HYPERME_HYPER_SIZE"] else { return SizeChoice(side: fallback) }
         // Plain digits only: `Int` would also take a sign ("+72"), which the gate script's own
         // reading of the variable does not.
@@ -1181,6 +1178,6 @@ final class HyperSpike {
     }
 }
 #else
-/// The panel's side: the bubble's 60 pt cell.
+/// The panel's side: the bubble's 96 pt cell.
 let panelSide: CGFloat = cell
 #endif

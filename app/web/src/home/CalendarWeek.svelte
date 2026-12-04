@@ -11,23 +11,29 @@
 
   let {
     days,
-    opening,
+    start,
+    hours = $bindable(10),
     nowMinute,
     selected,
     loading,
     pick,
     open,
     act,
+    shift,
+    reveal,
     openDay,
   }: {
     days: DayView[];
-    opening: number;
+    start: number;
+    hours?: number;
     nowMinute: number;
     selected: string | null;
     loading: boolean;
     pick: (item: GridItem, day: string) => void;
     open: (item: GridItem, day: string) => void;
     act: (id: number, action: TaskAction, value?: string) => void;
+    shift: (n: number) => void;
+    reveal: (item: GridItem) => void;
     /** Shows `day` in Day view. */
     openDay: (day: string) => void;
   } = $props();
@@ -51,7 +57,7 @@
 </script>
 
 <div class="week">
-  <CalendarGrid {days} {opening} {nowMinute} {selected} {loading} {pick} {open} done={(id) => act(id, 'done')}>
+  <CalendarGrid {days} {start} bind:hours {nowMinute} {selected} {loading} {pick} {open} {shift} {reveal} done={(id) => act(id, 'done')}>
     {#snippet head()}
       <div class="row heads">
         <span class="gutter"></span>
