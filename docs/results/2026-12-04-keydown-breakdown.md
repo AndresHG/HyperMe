@@ -197,7 +197,7 @@ pid:
 
 | Check | Result |
 | --- | --- |
-| The test copy running input from launch to the first tap (about 20 s, the stream prepared) | never (0 of 79 samples) |
+| The test copy running input from launch to the first tap (about 20 s, the stream prepared) | never (0 of 78 samples) |
 | The test copy running input during the taps | yes, as expected |
 | Microphone requests from the test copy | 2, both `preflight=yes` (a status read), both allowed; no prompt |
 | Prompts from the test copy (any permission) | 0 |
