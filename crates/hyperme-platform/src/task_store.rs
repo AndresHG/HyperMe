@@ -355,13 +355,19 @@ fn source_columns(source: &Source) -> SourceColumns<'_> {
 
 /// A task from a row of [`TASK_COLUMNS`]. The outer error is SQLite's; the inner one a value
 /// that does not parse. Text columns that become a status, a date or a time are read in
-/// place, not copied: with 10,000 rows (spec 232, AC-11) the copies were most of the read.
+/// place, not copied: with 10,000 rows (spec 232, AC-11) that saves about 2 ms (#474).
 fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Result<Task, TaskError>> {
-    let text = |i: usize| row.get_ref(i)?.as_str().map_err(rusqlite::Error::from);
+    // A conversion error names its column, as `Row::get` does.
+    let failed = |i: usize, kind: rusqlite::types::Type| {
+        move |e| rusqlite::Error::FromSqlConversionFailure(i, kind, Box::new(e))
+    };
+    let text = |i: usize| {
+        let value = row.get_ref(i)?;
+        value.as_str().map_err(failed(i, value.data_type()))
+    };
     let optional_text = |i: usize| {
-        row.get_ref(i)?
-            .as_str_or_null()
-            .map_err(rusqlite::Error::from)
+        let value = row.get_ref(i)?;
+        value.as_str_or_null().map_err(failed(i, value.data_type()))
     };
     let (status, day, due_date, due_time, source, arrived_day) = (
         text(3)?,
