@@ -57,6 +57,23 @@ Relayed by the 0.2 coordinator, who quoted him:
   while dictating Hyper is today's recording pill in Hyper's glass: the violet dot on the left where
   the red dot is today, the voice waves beside it, no trails. Done in the page the same day.
 
+## Decided by the owner, 4 December 2026
+
+After testing the real Hyper on his Mac (`docs/results/2026-12-04-hyper-gate.md`):
+
+- **The numbers:** "Accept both (Recommended)" (relayed by the 0.2 coordinator): Hyper merges with
+  alive at 0.062% CPU and key-down to recording at about 60 ms, a miss that was there before Hyper;
+  a separate task works on recording under 50 ms (spec 391, D-10).
+- **The look:** "Looks great. I think we want to change the dictation animation, and on waiting, I
+  would like to include some Hyper small movement from time to time (small move and only from time
+  to time), but some shake or small movement to left or right, or like moving the feet or something
+  like that. Just to show that it is alive or something like that. The rest looks great" (relayed).
+  So while waiting, every 20 to 60 s at random, one short movement: a shake, a lean left or right,
+  or a hop; none with Reduce motion.
+- **Dictating:** of four options on the page (round four), "B. Bars" (said directly in the avatar
+  session): rounded bars beside the violet dot that jump with each syllable, and the dot pulses with
+  the voice. They replace the three waves.
+
 **Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
 name dropped from round two (it clashes with another company's product), still in one commit message
 on the branch, does not reach `master`.
