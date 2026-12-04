@@ -2813,6 +2813,10 @@ test('pill-card-mail', async ({ page }) => {
   expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
   await page.locator('#card .more-line').first().click();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('card_open_today');
+  // Spec 381 slice 4 (R-11): Draft sends the row's thread id only.
+  await page.locator('#card .mail').nth(0).getByRole('button', { name: 'Draft' }).click();
+  const drafts = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_mail_draft').map((i) => i.args.thread));
+  expect(drafts).toEqual(['t-Alex Rivera']);
 });
 
 // Spec 381 AC-1 (R-1): with the 0.3 preview off the view has no new fields, and the card is
@@ -2848,11 +2852,71 @@ test('home-today-reply', async ({ page }) => {
   await open(page, 'home.html#home');
   const rows = page.locator('#today-root [data-piece="task-row"]');
   await expect(rows).toHaveCount(3);
-  await expect(page.locator('#today-root button.reply')).toHaveCount(1);
-  await expect(rows.nth(1).locator('button.reply')).toHaveText('Reply');
+  // Spec 381 slice 4 (AC-5, R-9): Reply and Draft, on the Reply task only.
+  await expect(page.locator('#today-root button.reply')).toHaveCount(2);
+  await expect(rows.nth(1).locator('button.reply')).toHaveText(['Reply', 'Draft']);
   expect(await layoutProblems(page)).toEqual([]);
-  await rows.nth(1).locator('button.reply').click();
+  await rows.nth(1).getByRole('button', { name: 'Reply', exact: true }).click();
   const invokes = await page.evaluate(() => window.__mockInvokes);
   expect(invokes.filter((i) => i.cmd === 'tasks_reply').map((i) => i.args.id)).toEqual([7]);
   await expect(page.locator('nav a')).not.toContainText(['Mail']);
+  await rows.nth(1).getByRole('button', { name: 'Draft', exact: true }).click();
+  const after = await page.evaluate(() => window.__mockInvokes);
+  expect(after.filter((i) => i.cmd === 'tasks_draft').map((i) => i.args.id)).toEqual([7]);
+});
+
+// Spec 381 slice 4 (AC-6, AC-7, AC-9, AC-11, R-17 to R-19): the draft's card shows the account,
+// To, Subject and the first lines of the text as ↵ sends them, the blank highlighted, each link
+// not in the user's words marked with where it came from; ↵ saves. With To empty the card says
+// so and ↵ is refused. Draft on the morning card sends the row's thread id only. Invented data.
+test('pill-draft-card', async ({ page }) => {
+  const card = (over) => ({
+    kind: 'command', serial: 4, step: 'confirm', title: 'New draft in Google · personal', lines: [], options: [],
+    main: 'Save draft', second: null, attention: null, similar: [], note: null,
+    draft: {
+      account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
+      text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.', text_rows: 3,
+      blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
+      more: false, all: false,
+      ...over,
+    },
+  });
+  // 246 pt is pill.rs `Card::size` for this card: 3 field rows, 3 text rows and 1 mark.
+  await open(page, 'pill.html', { width: 360, height: 246 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card mark')).toHaveText('[date]');
+  await expect(page.locator('#card .line.mark')).toContainText('from the mail');
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector('#card');
+    return card.scrollHeight - card.clientHeight;
+  });
+  expect(fits).toBe(0);
+  await expect(page).toHaveScreenshot('pill-draft-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_main').map((i) => i.args.serial))).toEqual([4]);
+
+  // R-18: ⌘K (or More) offers Show all and Open in Gmail; each sends the card's serial only.
+  await expect(page.locator('#card .keys button', { hasText: 'More' })).toHaveText('More⌘K');
+  await page.locator('#card .keys button', { hasText: 'More' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_more').map((i) => i.args.serial))).toEqual([4]);
+  // 278 pt: the same card with ⌘K's row of buttons (CARD_ROW).
+  await page.setViewportSize({ width: 360, height: 278 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ more: true }));
+  await expect(page.locator('#card .more-actions button')).toHaveText(['Show all', 'Open in Gmail']);
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-draft-card-more.png');
+  await page.locator('#card .more-actions button', { hasText: 'Show all' }).click();
+  await page.locator('#card .more-actions button', { hasText: 'Open in Gmail' }).click();
+  const more = await page.evaluate(() => window.__mockInvokes.map((i) => i.cmd));
+  for (const cmd of ['card_draft_show_all', 'card_draft_open_thread']) expect(more).toContain(cmd);
+  await page.setViewportSize({ width: 360, height: 246 });
+
+  // AC-9: To empty: the card says so, and Save draft is refused.
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, marks: [], warnings: ['To is empty: nobody to save it for'] }));
+  await expect(page.locator('#card .field .attention')).toHaveText('empty');
+  await expect(page.locator('#card button.main')).toBeDisabled();
+  await expect(page.locator('#card button.main kbd')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
 });

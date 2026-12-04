@@ -58,7 +58,10 @@ fn ac6_to_subject_and_thread_are_set_by_the_app() {
     let reply = fields(&thread);
     assert_eq!(reply.to, ["alex@example.test"]);
     assert_eq!(reply.subject, "Re: Invoice 1042");
-    assert_eq!(reply.reply_to_message_id.as_deref(), thread[1].id.as_deref());
+    assert_eq!(
+        reply.reply_to_message_id.as_deref(),
+        thread[1].id.as_deref()
+    );
     assert!(!reply.reply_to_differs);
     let args = draft::arguments(&reply, "Hi Alex,\n\nYes.");
     assert_eq!(
@@ -72,8 +75,17 @@ fn ac6_to_subject_and_thread_are_set_by_the_app() {
         })
     );
     // No Cc, Bcc, HTML body or attachment is ever sent.
-    let keys: Vec<&str> = args.as_object().unwrap().keys().map(String::as_str).collect();
-    assert!(!keys.iter().any(|k| ["cc", "bcc", "htmlBody", "attachments"].contains(k)));
+    let keys: Vec<&str> = args
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        !keys
+            .iter()
+            .any(|k| ["cc", "bcc", "htmlBody", "attachments"].contains(k))
+    );
 }
 
 /// AC-9 (R-17): a thread whose last message is from the account: To is that message's To, and
@@ -103,7 +115,10 @@ fn ac9_last_message_from_the_account_replies_to_its_recipients() {
 /// AC-9 (R-17): a To left empty by the rules stays empty; the card refuses ↵ until Edit.
 #[test]
 fn ac9_an_empty_to_stays_empty() {
-    let thread = vec![sent(&["me@example.test", "Alias <alias@example.test>"], "note to self")];
+    let thread = vec![sent(
+        &["me@example.test", "Alias <alias@example.test>"],
+        "note to self",
+    )];
     let reply = fields(&thread);
     assert!(reply.to.is_empty(), "{:?}", reply.to);
     assert!(!draft::may_save(&reply));
@@ -307,7 +322,10 @@ fn ac7_the_request_holds_blanks_style_and_no_words() {
     assert!(matches!(request[0], Message::System(_)));
     assert_eq!(request.len(), 2, "one system and one user message");
     let all = text_of(&request);
-    assert!(all.contains("square brackets") && all.contains("[date]"), "{all}");
+    assert!(
+        all.contains("square brackets") && all.contains("[date]"),
+        "{all}"
+    );
     assert!(all.contains("STYLE-MARKER formal"));
     assert!(all.contains("Sam Example") && all.contains("2026-12-04"));
     assert!(all.contains("Write in English."), "{all}");
@@ -347,7 +365,10 @@ fn r15_words_turns_and_language() {
         draft::language(&thread, Some("respóndele en español")),
         Some(Lang::Es)
     );
-    assert_eq!(draft::language(&thread, Some("in English please")), Some(Lang::En));
+    assert_eq!(
+        draft::language(&thread, Some("in English please")),
+        Some(Lang::En)
+    );
     let none = vec![from("a@example.test", &[], "OK 42")];
     assert_eq!(draft::language(&none, None), None);
     let all = text_of(&draft::request(&ask_with(
@@ -363,7 +384,10 @@ fn r15_words_turns_and_language() {
 /// R-15: the answer is plain text, not empty and under 4,000 characters.
 #[test]
 fn r15_the_answer_is_checked() {
-    assert_eq!(draft::checked("  Hi Alex,\n\nYes.  ").unwrap(), "Hi Alex,\n\nYes.");
+    assert_eq!(
+        draft::checked("  Hi Alex,\n\nYes.  ").unwrap(),
+        "Hi Alex,\n\nYes."
+    );
     assert!(draft::checked("   ").is_err());
     assert!(draft::checked(&"a".repeat(4001)).is_err());
     assert!(draft::checked(&"a".repeat(4000)).is_ok());
@@ -563,7 +587,9 @@ impl AnswerModel for Model {
             .lock()
             .unwrap()
             .push((messages.to_vec(), tools.len()));
-        events.send(AnswerEvent::Text(self.text.to_owned())).unwrap();
+        events
+            .send(AnswerEvent::Text(self.text.to_owned()))
+            .unwrap();
         Ok(())
     }
 }
@@ -615,7 +641,10 @@ async fn ac6_prepare_reads_once_asks_once_and_sets_the_fields() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].1, 0, "no tools");
     let all = text_of(&seen[0].0);
-    assert!(all.contains("for Me.") && !all.contains("<user_words_"), "{all}");
+    assert!(
+        all.contains("for Me.") && !all.contains("<user_words_"),
+        "{all}"
+    );
     assert_eq!(ready.fields.to, ["alex@example.test"]);
     assert_eq!(ready.fields.subject, "Re: Invoice 1042");
     assert_eq!(ready.fields.reply_to_message_id.as_deref(), Some("m-2"));

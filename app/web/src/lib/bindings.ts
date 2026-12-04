@@ -225,6 +225,18 @@ export const commands = {
 	 */
 	cardMailReply: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { thread }, options),
 	/**
+	 *  Draft on a mail of the morning card (spec 381 R-11): reads that thread, writes a reply and
+	 *  shows its preview card in place of the morning card. The row is found by its thread id
+	 *  among the rows on screen, never by position. Nothing is created before ↵.
+	 */
+	cardMailDraft: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_draft", { thread }, options),
+	/**  ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18). */
+	cardCommandMore: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_more", { serial }, options),
+	/**  Show all on a draft's card: the whole text (spec 381 R-18). */
+	cardDraftShowAll: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_show_all", { serial }, options),
+	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
+	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
+	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
 	 */
@@ -460,6 +472,12 @@ export const commands = {
 	 *  Only with the 0.3 preview on; nothing reaches a model and nothing is created.
 	 */
 	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
+	/**
+	 *  Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+	 *  shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+	 *  ↵, and a saved draft leaves the task open (spec 97, R-27).
+	 */
+	tasksDraft: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_draft", { id }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
 	/**
@@ -870,6 +888,8 @@ export type CommandCard_Deserialize = {
 	similar: SimilarRow[],
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note?: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft?: DraftCard | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -901,6 +921,8 @@ export type CommandCard_Serialize = {
 	similar: SimilarRow[],
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft: DraftCard | null,
 };
 
 /**  One row of the page. */
@@ -1492,6 +1514,42 @@ export type DictionaryView_Serialize = {
 };
 
 /**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard = {
+	/**  "Google · personal". */
+	account: string,
+	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
+	to: string,
+	subject: string,
+	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	text: string,
+	/**  How many lines of the text the card shows, so the page and the panel agree. */
+	text_rows: number,
+	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
+	blanks: string[],
+	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
+	marks: DraftMark[],
+	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
+	warnings: string[],
+	/**  ↵ saves: To has someone (R-17). */
+	ready: boolean,
+	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	more: boolean,
+	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
+	all: boolean,
+};
+
+/**  One mark on a draft (R-19). */
+export type DraftMark = {
+	text: string,
+	/**  "from the mail" or "not from you or the mail". */
+	words: string,
+};
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1898,6 +1956,8 @@ export type MailRow_Deserialize = {
 	 *  opens another thread (review of PR 451).
 	 */
 	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
 	sender: string,
 	subject: string,
 	preview: string,
@@ -1914,6 +1974,8 @@ export type MailRow_Serialize = {
 	 *  opens another thread (review of PR 451).
 	 */
 	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
 	sender: string,
 	subject: string,
 	preview: string,

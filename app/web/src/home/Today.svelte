@@ -48,6 +48,15 @@
     }
   }
 
+  // Spec 381 R-11: Draft writes a reply on the pill's card; nothing is saved before ↵.
+  async function draftReply(id: number) {
+    try {
+      await commands.tasksDraft(id);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   async function answer(close: boolean) {
     if (!offer || closing) return;
     const task = offer.task;
@@ -107,7 +116,7 @@
       <div>
         <h2 class="tasks-title">Today · {page.done_today ? page.done_today + ' done, ' : ''}{left === 1 ? '1 to go' : left + ' to go'}</h2>
         <div class="tasks">
-          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} reply={() => reply(line.id)} />{/each}
+          {#each page.lines as line (line.id)}<TaskRow {line} act={(action, value) => act(line.id, action, value)} reply={() => reply(line.id)} draft={() => draftReply(line.id)} />{/each}
           <div class="adder">
             <span>+</span>
             <input class="add" bind:this={adder} bind:value={draft} placeholder="New task" aria-label="New task for today" onkeydown={add} />

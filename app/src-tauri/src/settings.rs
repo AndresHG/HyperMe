@@ -416,6 +416,10 @@ pub fn settings_set(
         // Reaches the next dictation without a restart (#221).
         crate::runtime::set_mute(&app, value == "true");
     }
+    if section == "preview" {
+        // Spec 381 R-2: with the 0.3 switch off, an open Draft card closes, creating nothing.
+        crate::mail_draft::switch_changed(&app);
+    }
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).
         crate::runtime::refresh_traces(&app);

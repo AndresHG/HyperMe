@@ -57,6 +57,40 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
     tasks_open_meeting(link)
 }
 
+/// Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+/// shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+/// ↵, and a saved draft leaves the task open (spec 97, R-27).
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, rules) = state(&app)?;
+    let pulls = mail_pulls(&app);
+    if pulls.is_empty() {
+        return Err("Draft needs the 0.3 preview and a mail account".to_owned());
+    }
+    let now = UtcDateTime::now();
+    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let mirror = view
+        .lines
+        .iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.mirror.as_ref())
+        .filter(|m| pulls.iter().any(|(server, _)| *server == m.name))
+        .ok_or("This task has no mail to reply to")?;
+    let account = mirror
+        .account
+        .clone()
+        .ok_or("This task has no mail account")?;
+    crate::mail_draft::start(
+        &app,
+        crate::mail_draft::Target {
+            account,
+            thread: mirror.reference.clone(),
+        },
+    );
+    Ok(())
+}
+
 /// The Today block for Home.
 #[tauri::command]
 #[specta::specta]

@@ -65,6 +65,8 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod mail_draft;
+#[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
 mod tasks;

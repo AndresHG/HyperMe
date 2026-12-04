@@ -684,7 +684,10 @@ fn listed(value: &Value) -> Option<String> {
     let address = first(&["emailAddress", "email", "address"])?;
     Some(match first(&["displayName", "name"]) {
         Some(name) if name.contains([',', '<', '>', '"', ';']) => {
-            format!("\"{}\" <{address}>", name.replace('\\', "\\\\").replace('"', "\\\""))
+            format!(
+                "\"{}\" <{address}>",
+                name.replace('\\', "\\\\").replace('"', "\\\"")
+            )
         }
         Some(name) => format!("{name} <{address}>"),
         None => address.to_owned(),

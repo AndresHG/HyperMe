@@ -1259,6 +1259,11 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         card_command_pick(app.clone(), serial, n);
                     }
                 }
+                Some(pill::CardAnswer::CommandMore) => {
+                    if let Some(serial) = lock(app).command.current() {
+                        card_command_more(app.clone(), serial);
+                    }
+                }
                 None => {}
             }
             return;
@@ -1357,6 +1362,41 @@ pub fn card_mail_reply(app: AppHandle, thread: String) -> Result<(), String> {
     })?;
     settle(&app);
     Ok(())
+}
+
+/// Draft on a mail of the morning card (spec 381 R-11): reads that thread, writes a reply and
+/// shows its preview card in place of the morning card. The row is found by its thread id
+/// among the rows on screen, never by position. Nothing is created before ↵.
+#[tauri::command]
+#[specta::specta]
+pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
+    let card = lock(&app).card.card().cloned();
+    let row = pill::mail_row(card.as_ref(), &thread).ok_or("That mail is no longer on the card")?;
+    crate::mail_draft::start(
+        &app,
+        crate::mail_draft::Target {
+            account: row.account.clone(),
+            thread: row.thread.clone(),
+        },
+    );
+    Ok(())
+}
+
+/// Takes the command card's step off the screen when `which` holds for it, ending it as
+/// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card).
+pub fn drop_command_if(app: &AppHandle, which: impl FnOnce(&crate::voice_commands::Step) -> bool) {
+    let dropped = {
+        let mut shared = lock(app);
+        if shared.command.step().is_some_and(which) {
+            shared.command.take()
+        } else {
+            None
+        }
+    };
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(app, step);
+        settle(app);
+    }
 }
 
 /// The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
@@ -1581,6 +1621,58 @@ pub fn card_command_pick(app: AppHandle, serial: u64, n: u8) {
         let next = crate::voice_commands::pick(&app, step, n).await;
         next_command_card(&app, next);
     });
+}
+
+/// Changes the command card on screen (`serial`) in place, keeping its step: ⌘K and Show all
+/// on a draft's card (spec 381 R-18).
+fn change_command_card(app: &AppHandle, serial: u64, change: impl FnOnce(&mut pill::CommandView)) {
+    let view = {
+        let shared = lock(app);
+        if shared.command.current() != Some(serial) {
+            return;
+        }
+        match shared.card.card() {
+            Some(pill::Card::Command(view)) if view.serial == serial => view.clone(),
+            _ => return,
+        }
+    };
+    let mut view = view;
+    change(&mut view);
+    show_card(app, pill::Card::Command(view), true);
+}
+
+/// ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_more(app: AppHandle, serial: u64) {
+    change_command_card(&app, serial, pill::draft_more);
+}
+
+/// Show all on a draft's card: the whole text (spec 381 R-18).
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_show_all(app: AppHandle, serial: u64) {
+    change_command_card(&app, serial, pill::draft_show_all);
+}
+
+/// Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_open_thread(app: AppHandle, serial: u64) -> Result<(), String> {
+    let card = {
+        let shared = lock(&app);
+        if shared.command.current() != Some(serial) {
+            return Err("That draft is no longer on the card".to_owned());
+        }
+        match shared.command.step() {
+            Some(crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                ..
+            }) => (**card).clone(),
+            _ => return Err("That draft is no longer on the card".to_owned()),
+        }
+    };
+    crate::mail_draft::open_thread(&app, &card)
 }
 
 /// Sizes the panel for `width` and puts it at the bottom centre.

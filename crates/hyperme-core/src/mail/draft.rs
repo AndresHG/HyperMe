@@ -150,7 +150,10 @@ impl OwnAddresses {
     pub fn from_cache(threads: &[MailMeta], done_label: Option<&str>) -> Self {
         let mut own = OwnAddresses::default();
         if let Some(label) = done_label {
-            for thread in threads.iter().filter(|t| t.labels.iter().any(|l| l == label)) {
+            for thread in threads
+                .iter()
+                .filter(|t| t.labels.iter().any(|l| l == label))
+            {
                 own.add(&thread.sender);
             }
         }
@@ -162,7 +165,10 @@ impl OwnAddresses {
         let Some(label) = done_label else {
             return;
         };
-        for message in messages.iter().filter(|m| m.labels.iter().any(|l| l == label)) {
+        for message in messages
+            .iter()
+            .filter(|m| m.labels.iter().any(|l| l == label))
+        {
             self.add(&Mailbox::parse(&message.sender));
         }
     }
@@ -182,7 +188,9 @@ impl OwnAddresses {
     /// Whether `address` is one of the account's, in any case.
     pub fn contains(&self, address: &str) -> bool {
         let address = address.trim();
-        self.addresses.iter().any(|a| a.eq_ignore_ascii_case(address))
+        self.addresses
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(address))
     }
 
     /// The name the account sends with, the first one seen.
@@ -359,7 +367,9 @@ fn found(text: &str) -> Vec<(Kind, String)> {
         let word = word.trim_start_matches(['(', '[', '<', '"', '\'']);
         let word = word.trim_end_matches(TRAILING).trim_end_matches('>');
         let lower = word.to_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")
+        if lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("www.")
         {
             out.push((Kind::Link, word.to_owned()));
         } else if let Some((local, domain)) = word.split_once('@')
@@ -519,7 +529,10 @@ pub fn checks(
         return Err(Refusal::DraftsOff);
     }
     gate(connector, account, CREATE_DRAFT).map_err(Refusal::Refused)?;
-    if connector.forbidden_tools.iter().any(|p| crate::registry::glob(p, read_tool))
+    if connector
+        .forbidden_tools
+        .iter()
+        .any(|p| crate::registry::glob(p, read_tool))
         || connector.access(read_tool) == ToolAccess::Off
     {
         return Err(Refusal::ReadingOff);
