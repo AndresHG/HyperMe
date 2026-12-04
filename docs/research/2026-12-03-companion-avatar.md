@@ -244,7 +244,7 @@ What that decides:
 
 1. **Depth:** B, more volume. Real 3D is not pursued.
 2. **Size:** 72 or 96 pt, picked on his own desktop from one short test copy when Hyper goes into
-   the real bubble. The cell stays 60 pt until then.
+   the real bubble. The cell stays 60 pt until then. *He picked 96 pt after the test copy (D-15).*
 3. **Feet:** none. The small movements while waiting stay as they are (shake, lean left or right,
    hop). He withdrew his ask for leg movement himself ("a robot that is floating in the air").
 4. **Dictating:** today's bars stay. D-11 stands, and he withdrew the slow-waves ask himself.
@@ -273,20 +273,20 @@ run was on screen.
   small movement every 20 to 60 s (spec 391, D-13).
 - **Size:** watching the 60 pt run, "if the test I am seeing are with midium size, we definitely
   want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one". He also told the 0.2
-  coordinator "Yes, 96 pt" (relayed). The cell becomes 96 pt in the behaviour side's own change
-  (D-15).
+  coordinator "Yes, 96 pt" (relayed). The cell is 96 pt since PR 504 (D-15).
 - **Dictating:** "when we are dictating, we should change the purple ball to red one. the other
   things can remain the same way". The dot is the pill's recording red while dictating (D-14).
 
 The numbers at 60 pt are in [the gate's results](../results/2026-12-04-hyper-gate-60.md). The 72 and
-96 pt runs were stopped at 270 s and wrote no report. Still open:
+96 pt runs were stopped at 270 s and wrote no report. Delivered since: the sheet's side with the
+sheet-open command (PR 487), and the 96 pt cell with the bubble's references at 96 pt (PR 504).
+Still open:
 
 - the ring's look (a placeholder in the bubble);
 - the hover label's look;
+- the ask box's look;
 - the two sets of bars while dictating (Hyper's pill and the web pill beside it);
-- the side of the open sheet: Hyper presents it straight up until Rust sends the side with the
-  sheet-open command (PR 487);
-- the numbers at 96 pt;
+- any measurement at 96 pt;
 - questions 4 and 6 above.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)

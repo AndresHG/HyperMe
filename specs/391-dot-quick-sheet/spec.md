@@ -332,9 +332,8 @@ its answers.
   the dot floating, the scarf swaying, the hands floating), plus the small movements, which
   replaces "still at rest" above; with Reduce motion it holds a still pose. While the bubble is
   hidden nothing runs: no animation attached, no timer armed. Hyper's layers are built on the
-  bubble's first show, so a bubble that is never shown never builds them. The cell becomes 96 pt
-  (D-15); until the behaviour side's cell change lands, the code and the figures of R-9, R-39,
-  AC-4 and AC-18 remain those of the 60 pt cell.
+  bubble's first show, so a bubble that is never shown never builds them. The cell is 96 pt since
+  PR 504 (D-15, R-9).
 - R-47. The native bubble shall decide nothing about what HyperMe does. It reports events to Rust
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
@@ -424,10 +423,11 @@ its answers.
   the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
   (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the
   sheet and opens beside the bubble, as R-48 places it.
-- R-54. While the sheet is open, Hyper shall turn towards the side Rust sends with the sheet-open
-  command (R-47; where the sheet opens, R-10), look at it and present it with the hand on that
+- R-54. While the sheet is open, Hyper shall turn towards the side the sheet-open command carries
+  (R-47, PR 487; where the sheet opens, R-10), look at it and present it with the hand on that
   side, with one short flourish when it opens; it holds that pose while the sheet stays open and
-  eases back when it closes. With no side sent, Hyper presents straight up. While recording
+  eases back when it closes. As a fallback, a sheet-open command with no side makes Hyper present
+  straight up. While recording
   (listening) there is no reaction, and the side is kept for when recording ends; while working,
   done or in error Hyper keeps its head turned to the open sheet (done also holds the hand out to
   it). With Reduce motion only the held pose shows, with no flourish or movement. *(D-12; round
@@ -582,8 +582,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   draws). After each command and a 1 s spin of the run loop, no animation runs on the layers but
   the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51) *Amended
   4 December 2026 (D-12 to D-14), to what the tests check, replacing the 1 s rule above:* the bubble's drawing is rendered
-  offscreen at rest, listening, working, done, error, with the sheet open and with the ring, in the
-  cell, light and dark (`BubbleRenderTests.swift`), and Hyper alone in each state, each panel
+  offscreen at rest, listening, working, done, error, with the sheet open up and to the left, with
+  the sheet open below and with the ring, at the 96 pt cell, light and dark (16 references,
+  `BubbleRenderTests.swift`), and Hyper alone in each state, each panel
   direction and three Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`). After each
   command, once its finite effects have ended, exactly the state's allowed repeating animations
   remain, by key: alive's loops while waiting, the orbit while working, none in still, none while
@@ -692,4 +693,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-12 | Hyper's look is round five's: more volume, no feet, dictating keeps the bars, when the sheet opens Hyper looks at it and presents it with a hand, and while working the dot circles its head (R-46, R-51, R-54) | Owner, 4 December 2026, said directly to the style coordinator; his words are in the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 4 December 2026 (round five)" |
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
-| D-15 | Hyper's cell is 96 pt (R-46). The figures that follow from the cell in R-9, R-39, AC-4 and AC-18 are recomputed by the behaviour side's cell change, not here | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
+| D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |

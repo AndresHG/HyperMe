@@ -52,17 +52,20 @@ by Hyper:
   Reduce motion.
 - PR 483 put Hyper in the real bubble, delivering 6b's listening and working states and most of
   9: the bubble draws its state through Hyper; the dot is red while dictating; Hyper is built on
-  first show; nothing runs while hidden; reference renders are at the 60 pt cell; the owner's gate
-  at 60 pt is in `docs/results/2026-12-04-hyper-gate-60.md`. It wires the open sheet with Hyper
-  presenting it straight up, since Rust sends no side yet.
+  first show; nothing runs while hidden; reference renders were at the 60 pt cell then; the owner's
+  gate at 60 pt is in `docs/results/2026-12-04-hyper-gate-60.md`. It wired the open sheet with
+  Hyper presenting it straight up, since Rust sent no side yet.
+- PR 487 sends the sheet's side with the sheet-open command, so Hyper presents the sheet where it
+  opens (R-54); PR 504 made the cell 96 pt (D-15) and recorded the bubble's references at 96 pt,
+  with the sheet open up and to the left and below.
 - Still open for the look:
-  - the ring's look (a placeholder: a still violet ring with three breaths);
+  - the ring's look (a placeholder: a still violet ring with three breaths, which cuts through the
+    dot over Hyper's head and its hands at 96 pt);
   - the hover label's look (as #456 left it);
-  - the side of the open sheet, which Rust sends with the sheet-open command in PR 487 (R-54);
-  - the bubble's reference renders at 96 pt, which come with the behaviour side's cell change
-    (D-15) together with R-9's, R-39's, AC-18's and AC-4's figures;
+  - the ask box's look;
   - the two sets of bars while dictating (Hyper's pill and the web pill beside it), which the
-    owner has not decided.
+    owner has not decided;
+  - any measurement at 96 pt.
 
 Deferred from the reviews of #446, each to a later slice or an issue:
 
