@@ -13,6 +13,11 @@ enum HyperEffect {
     static let shakeKey = "shake"
     static let flourishKey = "flourish"
     static let fadeKey = "fade"
+    /// The small movement while waiting (on the pose) and the hover wave (on the left hand).
+    static let gestureKey = "gesture"
+    static let waveKey = "wave"
+    /// The dot easing back to its rest from wherever the orbit had it when working ends.
+    static let settleKey = "settle"
 
     /// Where the dot rests over the head, and the ellipse it circles while working: 30 wide each
     /// way and 9 up and down, centred 6 below the rest (the page's `orbit`).
@@ -100,6 +105,23 @@ enum HyperEffect {
     /// The panel opening: the raised hand's one small flourish, about three quarters of a second.
     static func flourish() -> CAKeyframeAnimation {
         keyframes("transform.translation.y", 1 / 1.3, additive: true, samples(24) { sin((1 - $0) * .pi * 3) * 5 * (1 - $0) })
+    }
+
+    /// Leaving working: the dot eases from where the orbit had it (`from`, its position and
+    /// opacity on screen) back to rest, instead of jumping there in one frame. Finite; it takes
+    /// the pose's own easing time.
+    static func settle(from position: CGPoint, opacity: Float) -> CAAnimationGroup {
+        let move = CABasicAnimation(keyPath: "position")
+        move.fromValue = NSValue(point: position)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = opacity
+        let group = CAAnimationGroup()
+        group.animations = [move, fade]
+        group.duration = 0.35
+        move.duration = 0.35
+        fade.duration = 0.35
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return group
     }
 
     /// Reduce motion: a change of state fades in instead of moving.

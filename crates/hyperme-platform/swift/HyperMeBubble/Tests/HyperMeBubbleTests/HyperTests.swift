@@ -116,9 +116,10 @@ final class HyperTests: XCTestCase {
         hyper.setMode(.still, animated: false)
     }
 
-    /// R-46: the setting is listened to only while alive: still, dictating and the other modes
+    /// R-46: the setting is listened to only while something depends on it (alive's loops,
+    /// working's orbit, the small movements' timer): still and dictating without small movements
     /// neither attach loops nor react to it; leaving alive stops the listening.
-    func testTheSettingMattersOnlyWhileAlive() {
+    func testTheSettingIsHeardOnlyWhileSomethingDependsOnIt() {
         let hyper = makeHyper()
         var reduce = true
         hyper.reduceMotion = { reduce }
@@ -462,16 +463,29 @@ final class HyperTests: XCTestCase {
         }
     }
 
-    /// Turns the run loop long enough for every finite effect to end (the longest, done's spark,
-    /// lasts 1.43 s). Hyper's layers are on no screen, so Core Animation removes a finished
-    /// animation when the run loop turns after it ends.
-    private func spin(_ seconds: Double = 1.6) {
+    /// Turns the run loop until `done` holds, 3 s at most, and says whether it did. Hyper's layers
+    /// are on no screen, so Core Animation removes a finished animation when the run loop turns
+    /// after it ends; waiting on that, not on a fixed time, keeps a slow machine from failing.
+    @discardableResult
+    private func turnRunLoop(until done: () -> Bool, timeout: Double = 3) -> Bool {
         CATransaction.flush()
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        let end = Date().addingTimeInterval(timeout)
+        while !done(), Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        return done()
     }
 
-    /// AC-20, R-46, R-51: the pose numbers are the page's (docs/ux/hyper-round-5.html, `POSE`,
-    /// `WORK.orbit`, `PANEL.above.present` and `PANEL.upleft.present`).
+    /// Waits until Hyper's animations are exactly `keys` (in any order).
+    private func waitForAnimations(_ hyper: HyperLayer, _ keys: [String] = []) -> [String] {
+        turnRunLoop { animations(hyper).sorted() == keys.sorted() }
+        return animations(hyper).sorted()
+    }
+
+    /// AC-20, R-46, R-51: a snapshot of the page's pose numbers (docs/ux/hyper-round-5.html,
+    /// `POSE`, `WORK.orbit`, `PANEL.above.present` and `PANEL.upleft.present`), copied and checked
+    /// against the page by hand on 4 December 2026 (and again by the review of PR 469). It guards
+    /// the numbers from drifting; it does not read the page.
     func testThePosesAreThePagesNumbers() {
         XCTAssertEqual(HyperPose.done, HyperPose(tilt: 4, dy: -1.5, happy: 1))
         XCTAssertEqual(
@@ -509,7 +523,7 @@ final class HyperTests: XCTestCase {
         for (panel, side) in [(HyperPanel.left, CGFloat(-1)), (.right, 1)] {
             let p = HyperPose.present(panel)
             XCTAssertEqual(p.turn.sign == .minus ? -1 : 1, side, "\(panel)")
-            XCTAssertLessThan(side < 0 ? p.hly : p.hry, -20, "the hand on the panel's side lifts")
+            XCTAssertLessThan(side < 0 ? p.hly : p.hry, -10, "the hand on the panel's side lifts")
             XCTAssertEqual(side < 0 ? p.hry : p.hly, 0, "the other stays down")
             XCTAssertEqual(p.pitch, 0, accuracy: 1e-9, "level: no looking up")
         }
@@ -539,7 +553,8 @@ final class HyperTests: XCTestCase {
         XCTAssertGreaterThan(hyper.spec.position.x, 45.5, "the highlight slides against a left lean")
         hyper.setPanel(nil, animated: false)
         XCTAssertEqual(hyper.shownPose, .base)
-        XCTAssertTrue(CATransform3DIsIdentity(hyper.face.transform) || hyper.face.transform.m11 == 1)
+        XCTAssertEqual(hyper.face.transform.m13, 0, "no turn in depth at turn 0")
+        XCTAssertEqual(hyper.face.transform.m31, 0)
         XCTAssertEqual(hyper.handLayers[0].position, CGPoint(x: 19, y: 80))
     }
 
@@ -573,8 +588,9 @@ final class HyperTests: XCTestCase {
         XCTAssertTrue(repeating.first?.layer === hyper.dotGroup)
         XCTAssertEqual(hyper.shownPose, .working)
         XCTAssertTrue(hyper.listeningForReduceMotion)
-        spin(0.6)
-        XCTAssertEqual(animations(hyper), [HyperEffect.orbitKey], "the pose's easing has ended; the orbit lasts")
+        XCTAssertEqual(
+            waitForAnimations(hyper, [HyperEffect.orbitKey]), [HyperEffect.orbitKey],
+            "the pose's easing ends; the orbit lasts")
         hyper.setMode(.still, animated: false)
         XCTAssertEqual(animations(hyper), [])
     }
@@ -611,8 +627,7 @@ final class HyperTests: XCTestCase {
         XCTAssertTrue(allAnimations(hyper).allSatisfy { $0.animation.repeatCount == 0 && $0.animation.duration <= 1.5 })
         XCTAssertEqual(hyper.shownPose, .done)
         XCTAssertEqual(hyper.happyEyes.opacity, 1)
-        spin()
-        XCTAssertEqual(animations(hyper), [])
+        XCTAssertEqual(waitForAnimations(hyper), [])
     }
 
     /// R-46: error plays a short shake and holds the worried pose; nothing is left once it ends.
@@ -624,8 +639,7 @@ final class HyperTests: XCTestCase {
         XCTAssertTrue(allAnimations(hyper).allSatisfy { $0.animation.repeatCount == 0 && $0.animation.duration <= 1.5 })
         XCTAssertEqual(hyper.shownPose, .error)
         XCTAssertLessThan(hyper.dotCore.opacity, 1, "the dot dims")
-        spin()
-        XCTAssertEqual(animations(hyper), [])
+        XCTAssertEqual(waitForAnimations(hyper), [])
     }
 
     /// R-46: with Reduce motion done and error (and every change of mode) fade in, with no hop,
@@ -637,8 +651,7 @@ final class HyperTests: XCTestCase {
             hyper.setMode(mode, animated: true)
             XCTAssertEqual(animations(hyper), [HyperEffect.fadeKey], "\(mode)")
             XCTAssertEqual(hyper.shownPose, pose)
-            spin(0.5)
-            XCTAssertEqual(animations(hyper), [], "\(mode)")
+            XCTAssertEqual(waitForAnimations(hyper), [], "\(mode)")
             hyper.setMode(.still, animated: false)
         }
     }
@@ -662,9 +675,8 @@ final class HyperTests: XCTestCase {
             XCTAssertTrue(hyper.handLayers.allSatisfy { $0.animation(forKey: HyperEffect.flourishKey) == nil })
             hyper.setPanel(nil)
             XCTAssertEqual(hyper.shownPose, .base)
-            spin(1)
             let loops = ["breath", "blink", "float", "sway", "hands"]
-            XCTAssertEqual(animations(hyper).sorted(), loops.sorted(), "only alive's loops are left")
+            XCTAssertEqual(waitForAnimations(hyper, loops), loops.sorted(), "only alive's loops are left")
             hyper.setMode(.still, animated: false)
         }
     }
@@ -770,15 +782,116 @@ final class HyperTests: XCTestCase {
     /// Dictating stays as it was (owner, 4 December 2026, "I think I like the current ones"): an
     /// entering spark or flourish is cleared, and the pill shows no panel pose.
     func testDictatingClearsEffects() {
+        let effects = [
+            HyperEffect.hopKey, HyperEffect.sparkKey, HyperEffect.flourishKey, HyperEffect.gestureKey,
+            HyperEffect.waveKey,
+        ]
         let hyper = makeHyper()
         hyper.reduceMotion = { false }
         hyper.setMode(.done, animated: true)
         hyper.setMode(.listening, animated: false)
-        let left = allAnimations(hyper).map(\.key).filter {
-            [HyperEffect.hopKey, HyperEffect.sparkKey, HyperEffect.flourishKey].contains($0)
-        }
-        XCTAssertEqual(left, [])
+        XCTAssertEqual(allAnimations(hyper).map(\.key).filter(effects.contains), [])
         XCTAssertEqual(hyper.bars.opacity, 1)
+        // Review of PR 469: a lean or a wave under way when a dictation starts does not tilt or
+        // lift anything in the pill.
+        hyper.setMode(.alive, animated: false)
+        hyper.gesture(.leanLeft)
+        hyper.wave()
+        XCTAssertNotNil(hyper.pose.animation(forKey: HyperEffect.gestureKey))
+        XCTAssertNotNil(hyper.handLayers[0].animation(forKey: HyperEffect.waveKey))
+        hyper.setMode(.listening, animated: true)
+        XCTAssertEqual(allAnimations(hyper).map(\.key).filter(effects.contains), [])
+    }
+
+    /// R-51, review of PR 469: leaving working eases the dot back to rest from where the orbit
+    /// had it, with one finite animation, instead of a jump in one frame.
+    func testLeavingWorkingEasesTheDotHome() {
+        for next in [HyperMode.done, .alive, .listening] {
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(.working, animated: false)
+            hyper.setMode(next, animated: true)
+            let settle = hyper.dotGroup.animation(forKey: HyperEffect.settleKey)
+            XCTAssertNotNil(settle, "\(next)")
+            XCTAssertEqual(settle?.repeatCount, 0)
+            XCTAssertLessThanOrEqual(settle?.duration ?? 9, 0.5)
+            XCTAssertNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
+            hyper.setMode(.still, animated: false)
+        }
+        // Without an orbit (Reduce motion, or not from working) there is nothing to ease.
+        let hyper = makeHyper()
+        hyper.reduceMotion = { false }
+        hyper.setMode(.alive, animated: false)
+        hyper.setMode(.done, animated: true)
+        XCTAssertNil(hyper.dotGroup.animation(forKey: HyperEffect.settleKey))
+    }
+
+    /// R-46, review of PR 469: a panel nudged across straight up keeps the hand that was raised;
+    /// only past the vertical band does the other hand take over.
+    func testAPanelNearStraightUpKeepsItsHand() {
+        XCTAssertEqual(HyperPose.hand(for: .above, keeping: nil), .right)
+        XCTAssertEqual(HyperPose.hand(for: HyperPanel(dx: -0.001, dy: 1), keeping: .right), .right)
+        XCTAssertEqual(HyperPose.hand(for: HyperPanel(dx: 0.001, dy: 1), keeping: .left), .left)
+        XCTAssertEqual(HyperPose.hand(for: HyperPanel(dx: -0.3, dy: 1), keeping: .right), .left)
+        XCTAssertEqual(HyperPose.hand(for: HyperPanel(dx: 0.1, dy: -1), keeping: .left), .left)
+        XCTAssertEqual(HyperPose.present(HyperPanel(dx: -0.001, dy: 1), hand: .right), .presentAbove)
+        let hyper = makeHyper()
+        hyper.reduceMotion = { false }
+        hyper.setMode(.alive, animated: false)
+        hyper.setPanel(HyperPanel(dx: 0.05, dy: 1), animated: false)
+        XCTAssertEqual(hyper.panelHand, .right)
+        hyper.setPanel(HyperPanel(dx: -0.05, dy: 1), animated: false)
+        XCTAssertEqual(hyper.panelHand, .right, "no swap across the middle")
+        XCTAssertEqual(hyper.shownPose, .presentAbove)
+        hyper.setPanel(HyperPanel(dx: -1, dy: 1), animated: false)
+        XCTAssertEqual(hyper.panelHand, .left)
+        hyper.setPanel(HyperPanel(dx: 0.05, dy: 1), animated: false)
+        XCTAssertEqual(hyper.panelHand, .left, "kept again on the way back")
+        // Just outside the band the pose is barely turned: no jump at the band's edge.
+        let edge = HyperPose.present(HyperPanel(dx: -0.21, dy: 1))
+        XCTAssertLessThan(abs(edge.turn), 0.05)
+    }
+
+    /// Owner, 4 December 2026: the panel also opens down and to the side (Hyper near a top
+    /// corner) and straight down. Hyper looks down at it and holds out the hand on that side,
+    /// lowered towards it, with the flourish. These poses are the builder's, not yet seen by the
+    /// owner.
+    func testThePanelBelowIsPresentedDownwards() {
+        for (panel, hand) in [(HyperPanel.downLeft, 0), (.downRight, 1), (.below, 1)] {
+            let p = HyperPose.present(panel)
+            XCTAssertLessThan(p.pitch, 0, "\(panel): looks down")
+            XCTAssertGreaterThan(p.ly, 0, "\(panel): eyes down")
+            let (hx, hy) = hand == 0 ? (p.hlx, p.hly) : (p.hrx, p.hry)
+            XCTAssertGreaterThan(hy, 0, "\(panel): the hand lowered towards it")
+            if panel.dx != 0 { XCTAssertEqual(hx.sign, panel.dx.sign, "\(panel): held out on its side") }
+            XCTAssertEqual(hand == 0 ? p.hry : p.hly, 0, "\(panel): the other hand rests")
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(.alive, animated: false)
+            hyper.setPanel(panel)
+            XCTAssertNotNil(hyper.handLayers[hand].animation(forKey: HyperEffect.flourishKey), "\(panel)")
+            XCTAssertNil(hyper.handLayers[1 - hand].animation(forKey: HyperEffect.flourishKey), "\(panel)")
+            hyper.setMode(.still, animated: false)
+        }
+        XCTAssertEqual(HyperPose.present(.downRight), HyperPose.present(.downLeft).mirrored)
+    }
+
+    /// R-46, review of PR 469: a Hyper released while working is freed (its listening to Reduce
+    /// motion holds it only weakly), and a later notification reaches nobody.
+    func testListeningWhileWorkingDoesNotKeepHyperAlive() {
+        weak var gone: HyperLayer?
+        autoreleasepool {
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(.working, animated: false)
+            XCTAssertTrue(hyper.listeningForReduceMotion)
+            gone = hyper
+        }
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertNil(gone)
+        postDisplayOptionsChanged()  // finds Hyper gone and stops listening; must not crash
+        postDisplayOptionsChanged()
     }
 
     /// Hyper at 72 or 96 pt is the same drawing scaled from the corner, centred in its square

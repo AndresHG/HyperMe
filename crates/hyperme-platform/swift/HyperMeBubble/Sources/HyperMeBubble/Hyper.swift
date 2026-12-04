@@ -47,7 +47,7 @@ private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
 
 /// Standing up and lying down, as in the preview's `G` table (round five's for the shadows and the
 /// highlight).
-private enum Pose {
+private enum Layout {
     static let body = (stand: CGRect(x: 32, y: 28, width: 56, height: 74), lie: CGRect(x: 8, y: 40, width: 104, height: 40))
     static let dot = (stand: CGPoint(x: 60, y: 13), lie: CGPoint(x: 27, y: 60))
     static let dotScale = (stand: CGFloat(1), lie: CGFloat(1.25))
@@ -73,6 +73,7 @@ private enum Pose {
     static let faceTurn: CGFloat = 16 * .pi / 180
     static let facePitch: CGFloat = 10 * .pi / 180
     static let perspective: CGFloat = -1 / 240
+    static let eyeGlow = CGColor(srgbRed: 0x8f / 255.0, green: 0x74 / 255.0, blue: 1, alpha: 1)
 }
 
 @MainActor
@@ -80,6 +81,8 @@ final class HyperLayer: CALayer {
     private(set) var mode = HyperMode.still
     /// The open panel's direction, or nil when it is closed.
     private(set) var panel: HyperPanel?
+    /// The hand presenting the open panel (kept while the panel stays near straight up or down).
+    private(set) var panelHand: HyperHand?
     /// The numbers of the pose shown (read by tests).
     private(set) var shownPose = HyperPose.base
     // Lazy, so the copies Core Animation makes with `init(layer:)` build no parts of their own.
@@ -147,7 +150,10 @@ final class HyperLayer: CALayer {
     /// Every part drawn at the screen's scale; the bubble's view calls this again when the
     /// backing scale changes (a move to another screen).
     func setContentsScale(_ scale: CGFloat) {
-        allSublayers().forEach { $0.contentsScale = scale }
+        allSublayers().forEach {
+            $0.contentsScale = scale
+            $0.rasterizationScale = scale
+        }
     }
 
     override init(layer: Any) { super.init(layer: layer) }
@@ -157,31 +163,49 @@ final class HyperLayer: CALayer {
 
     // MARK: Parts
 
-    private func radial(_ colors: [CGColor], _ locations: [NSNumber]? = nil, centre: CGPoint = CGPoint(x: 0.5, y: 0.5), radius: CGFloat = 0.5)
-        -> CAGradientLayer
-    {
-        let layer = CAGradientLayer()
+    /// Makes a layer a radial gradient: `colors` from `centre` out to `radius` of its size each
+    /// way (the SVG's objectBoundingBox `cx`, `cy` and `r`).
+    private func radial(
+        _ layer: CAGradientLayer, _ colors: [CGColor], _ locations: [NSNumber]? = nil,
+        centre: CGPoint = CGPoint(x: 0.5, y: 0.5), radius: CGFloat = 0.5
+    ) {
         layer.type = .radial
         layer.colors = colors
         layer.locations = locations
         layer.startPoint = centre
         layer.endPoint = CGPoint(x: centre.x + radius, y: centre.y + radius)
-        return layer
+    }
+
+    /// A gradient seen only along a rounded edge `width` thick: a rim of light. The border-only
+    /// mask would make the render server draw it offscreen on every frame Hyper moves, so the rim
+    /// is rasterized once (it has no animation of its own; a pose change redraws it).
+    private func rimLight(
+        _ layer: CAGradientLayer, mask: CALayer, _ colors: [CGColor], _ locations: [NSNumber], width: CGFloat
+    ) {
+        layer.colors = colors
+        layer.locations = locations
+        mask.borderColor = rgb(0x000000)
+        mask.borderWidth = width
+        layer.mask = mask
+        layer.shouldRasterize = true
+    }
+
+    /// A soft coloured glow around a shape, as a shadow with no offset. The path keeps the render
+    /// server from working the shape out from the layer's pixels on every frame.
+    private func glow(_ layer: CALayer, _ color: CGColor, opacity: Float, radius: CGFloat, path: CGPath) {
+        layer.shadowColor = color
+        layer.shadowOpacity = opacity
+        layer.shadowRadius = radius
+        layer.shadowOffset = .zero
+        layer.shadowPath = path
     }
 
     private func build() {
         // The shadows stay on the ground while the body leans.
-        ground.type = .radial
-        ground.colors = [rgb(0x000000, 0.38), rgb(0x000000, 0)]
-        ground.startPoint = CGPoint(x: 0.5, y: 0.5)
-        ground.endPoint = CGPoint(x: 1, y: 1)
+        radial(ground, [rgb(0x000000, 0.38), rgb(0x000000, 0)])
         ground.opacity = 0.8
         addSublayer(ground)
-        contact.type = .radial
-        contact.colors = [rgb(0x05030f, 0.62), rgb(0x05030f, 0.28), rgb(0x05030f, 0)]
-        contact.locations = [0, 0.6, 1]
-        contact.startPoint = CGPoint(x: 0.5, y: 0.5)
-        contact.endPoint = CGPoint(x: 1, y: 1)
+        radial(contact, [rgb(0x05030f, 0.62), rgb(0x05030f, 0.28), rgb(0x05030f, 0)], [0, 0.6, 1])
         addSublayer(contact)
 
         // Anchored where Hyper stands, so a lean or a shake pivots there.
@@ -190,7 +214,7 @@ final class HyperLayer: CALayer {
         addSublayer(pose)
 
         // The scarf: the logo's two trails, with a thin violet edge so it shows on a light desktop.
-        for (frame, alpha) in zip(Pose.trails, [CGFloat(0.5), 0.3]) {
+        for (frame, alpha) in zip(Layout.trails, [CGFloat(0.5), 0.3]) {
             let trail = CALayer()
             trail.frame = frame
             trail.cornerRadius = 4.5
@@ -203,9 +227,11 @@ final class HyperLayer: CALayer {
         trails.frame = pose.bounds
         pose.addSublayer(trails)
 
-        for _ in Pose.hands {
-            let hand = radial(
-                [rgb(0xffffff), rgb(0xece7ff), rgb(0xb9a8ff), rgb(0x8e78ee)], [0, 0.4, 0.8, 1],
+        // The hands' shadow path follows their size (set with it in `apply`).
+        for _ in Layout.hands {
+            let hand = CAGradientLayer()
+            radial(
+                hand, [rgb(0xffffff), rgb(0xece7ff), rgb(0xb9a8ff), rgb(0x8e78ee)], [0, 0.4, 0.8, 1],
                 centre: CGPoint(x: 0.36, y: 0.3), radius: 0.8)
             hand.borderColor = rgb(0xffffff, 0.6)
             hand.borderWidth = 0.8
@@ -221,56 +247,44 @@ final class HyperLayer: CALayer {
 
         // The frosted-glass body: a deep radial gradient and a soft violet shadow, then the
         // shading towards its far edge, then a rim of light (bright at top left and bottom right).
-        body.type = .radial
-        body.colors = [rgb(0xffffff), rgb(0xf5f2ff), rgb(0xd3c8ff), rgb(0xa391f5)]
-        body.locations = [0, 0.34, 0.7, 1]
-        body.startPoint = CGPoint(x: 0.34, y: 0.2)
-        body.endPoint = CGPoint(x: 1.32, y: 1.18)
+        radial(
+            body, [rgb(0xffffff), rgb(0xf5f2ff), rgb(0xd3c8ff), rgb(0xa391f5)], [0, 0.34, 0.7, 1],
+            centre: CGPoint(x: 0.34, y: 0.2), radius: 0.98)
         body.shadowColor = rgb(0x1a0f4d)
         body.shadowOpacity = 0.38
         body.shadowRadius = 3
         body.shadowOffset = CGSize(width: 0, height: 3)
         pose.addSublayer(body)
-        shade.type = .radial
-        shade.colors = [rgb(0x4f33d6, 0), rgb(0x4f33d6, 0), rgb(0x4f33d6, 0.3), rgb(0x2c1a8f, 0.58)]
-        shade.locations = [0, 0.42, 0.8, 1]
-        shade.startPoint = CGPoint(x: 0.3, y: 0.16)
-        shade.endPoint = CGPoint(x: 1.4, y: 1.26)
+        radial(
+            shade, [rgb(0x4f33d6, 0), rgb(0x4f33d6, 0), rgb(0x4f33d6, 0.3), rgb(0x2c1a8f, 0.58)],
+            [0, 0.42, 0.8, 1], centre: CGPoint(x: 0.3, y: 0.16), radius: 1.1)
         pose.addSublayer(shade)
-        rim.colors = [rgb(0xffffff), rgb(0xffffff, 0.05), rgb(0xb8a6ff, 0.45), rgb(0xefeaff)]
-        rim.locations = [0, 0.4, 0.78, 1]
+        rimLight(
+            rim, mask: rimMask, [rgb(0xffffff), rgb(0xffffff, 0.05), rgb(0xb8a6ff, 0.45), rgb(0xefeaff)],
+            [0, 0.4, 0.78, 1], width: 1.6)
         rim.startPoint = CGPoint(x: 0, y: 0)
         rim.endPoint = CGPoint(x: 1, y: 1)
-        rimMask.borderColor = rgb(0x000000)
-        rimMask.borderWidth = 1.6
-        rim.mask = rimMask
         pose.addSublayer(rim)
 
-        gloss.type = .radial
-        gloss.colors = [rgb(0xffffff, 0.9), rgb(0xffffff, 0)]
-        gloss.startPoint = CGPoint(x: 0.5, y: 0.5)
-        gloss.endPoint = CGPoint(x: 1, y: 1)
+        radial(gloss, [rgb(0xffffff, 0.9), rgb(0xffffff, 0)])
         gloss.opacity = 0.7
         pose.addSublayer(gloss)
         spec.backgroundColor = rgb(0xffffff)
         spec.opacity = 0.95
         pose.addSublayer(spec)
         // The violet light the dot casts on the top of the head.
-        dotLight.type = .radial
-        dotLight.colors = [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)]
-        dotLight.startPoint = CGPoint(x: 0.5, y: 0.5)
-        dotLight.endPoint = CGPoint(x: 1, y: 1)
-        dotLight.frame = Pose.dotLight
+        radial(dotLight, [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)])
+        dotLight.frame = Layout.dotLight
         pose.addSublayer(dotLight)
 
         buildFace()
         pose.addSublayer(face)
 
         // The voice: rounded bars, violet and lilac in turn, centred on the pill's middle line.
-        for i in 0..<Pose.barCount {
+        for i in 0..<Layout.barCount {
             let bar = CALayer()
             bar.backgroundColor = i % 2 == 0 ? rgb(0x8f74ff) : rgb(0xc9bbff)
-            bar.cornerRadius = Pose.barWidth / 2
+            bar.cornerRadius = Layout.barWidth / 2
             bars.addSublayer(bar)
             barLayers.append(bar)
         }
@@ -280,17 +294,12 @@ final class HyperLayer: CALayer {
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
-        dotGlow.type = .radial
-        dotGlow.colors = [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)]
-        dotGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
-        dotGlow.endPoint = CGPoint(x: 1, y: 1)
+        radial(dotGlow, [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)])
         dotGlow.frame = CGRect(x: -11, y: -11, width: 22, height: 22)
         dotGroup.addSublayer(dotGlow)
-        dotCore.type = .radial
-        dotCore.colors = [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)]
-        dotCore.locations = [0, 0.22, 0.68, 1]
-        dotCore.startPoint = CGPoint(x: 0.35, y: 0.3)
-        dotCore.endPoint = CGPoint(x: 1.1, y: 1.05)
+        radial(
+            dotCore, [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)], [0, 0.22, 0.68, 1],
+            centre: CGPoint(x: 0.35, y: 0.3), radius: 0.75)
         dotCore.frame = CGRect(x: -6, y: -6, width: 12, height: 12)
         dotCore.cornerRadius = 6
         dotCore.masksToBounds = true
@@ -316,14 +325,12 @@ final class HyperLayer: CALayer {
         visorGloss.cornerRadius = 7.5
         visorGloss.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         face.addSublayer(visorGloss)
-        visorRim.colors = [rgb(0x000000, 0.7), rgb(0x000000, 0), rgb(0xffffff, 0.45)]
-        visorRim.locations = [0, 0.6, 1]
-        visorRimMask.borderColor = rgb(0x000000)
-        visorRimMask.borderWidth = 1
-        visorRim.mask = visorRimMask
+        rimLight(
+            visorRim, mask: visorRimMask, [rgb(0x000000, 0.7), rgb(0x000000, 0), rgb(0xffffff, 0.45)],
+            [0, 0.6, 1], width: 1)
         face.addSublayer(visorRim)
 
-        for _ in Pose.cheeks {
+        for _ in Layout.cheeks {
             let cheek = CALayer()
             cheek.backgroundColor = rgb(0xc9bbff, 0.5)
             cheek.bounds = CGRect(x: 0, y: 0, width: 6.6, height: 6.6)
@@ -332,18 +339,17 @@ final class HyperLayer: CALayer {
             cheekLayers.append(cheek)
         }
 
-        // The eyes share a layer centred on their middle line, so one scale blinks both; the
-        // violet shadow is their glow.
+        // The eyes share a layer centred on their middle line, so one scale blinks both; a violet
+        // glow around them.
         eyes.bounds = CGRect(x: 0, y: 0, width: 32, height: 11)
-        eyes.shadowColor = rgb(0x8f74ff)
-        eyes.shadowOpacity = 0.8
-        eyes.shadowRadius = 2
-        eyes.shadowOffset = .zero
+        let eyeShapes = CGMutablePath()
         for x in [CGFloat(3.5), 21.5] {
+            let frame = CGRect(x: x, y: 0, width: 7, height: 11)
+            eyeShapes.addRoundedRect(in: frame, cornerWidth: 3.5, cornerHeight: 3.5)
             let eye = CAGradientLayer()
             eye.colors = [rgb(0xece6ff), rgb(0xad96ff), rgb(0x7c5cff)]
             eye.locations = [0, 0.5, 1]
-            eye.frame = CGRect(x: x, y: 0, width: 7, height: 11)
+            eye.frame = frame
             eye.cornerRadius = 3.5
             let catchlight = CALayer()
             catchlight.backgroundColor = rgb(0xffffff, 0.95)
@@ -357,9 +363,10 @@ final class HyperLayer: CALayer {
             eye.addSublayer(small)
             eyes.addSublayer(eye)
         }
+        glow(eyes, Layout.eyeGlow, opacity: 0.8, radius: 2, path: eyeShapes)
         face.addSublayer(eyes)
 
-        // Happy eyes: two arcs in the eyes' place (done).
+        // Happy eyes: two arcs in the eyes' place (done), with the same glow.
         happyEyes.bounds = eyes.bounds
         let arcs = CAShapeLayer()
         let arcPath = CGMutablePath()
@@ -373,14 +380,13 @@ final class HyperLayer: CALayer {
         arcs.lineWidth = 3
         arcs.lineCap = .round
         happyEyes.addSublayer(arcs)
-        happyEyes.shadowColor = eyes.shadowColor
-        happyEyes.shadowOpacity = eyes.shadowOpacity
-        happyEyes.shadowRadius = eyes.shadowRadius
-        happyEyes.shadowOffset = .zero
+        glow(
+            happyEyes, Layout.eyeGlow, opacity: 0.8, radius: 2,
+            path: arcPath.copy(strokingWithWidth: 3, lineCap: .round, lineJoin: .round, miterLimit: 1))
         face.addSublayer(happyEyes)
 
         // Brows, each turning on its own point (looking up, working, error).
-        for x in Pose.eyes {
+        for x in Layout.eyes {
             let brow = CAShapeLayer()
             brow.bounds = CGRect(x: 0, y: 0, width: 120, height: 120)
             brow.anchorPoint = CGPoint(x: x / 120, y: 49.0 / 120)
@@ -431,10 +437,7 @@ final class HyperLayer: CALayer {
         path.closeSubpath()
         star.path = path
         star.fillColor = rgb(0xffe27a)
-        star.shadowColor = rgb(0xffe27a)
-        star.shadowOpacity = 0.9
-        star.shadowRadius = 2
-        star.shadowOffset = .zero
+        glow(star, rgb(0xffe27a), opacity: 0.9, radius: 2, path: path)
         spark.addSublayer(star)
         for (x, y, r) in [(CGFloat(9), CGFloat(9), CGFloat(1.6)), (-9, -10, 1.1)] {
             let speck = CALayer()
@@ -456,7 +459,7 @@ final class HyperLayer: CALayer {
         let turn = p.turn * up, pitch = p.pitch * up, tilt = p.tilt * up
 
         // The body and its shading.
-        let frame = lie ? Pose.body.lie : Pose.body.stand
+        let frame = lie ? Layout.body.lie : Layout.body.stand
         let radius: CGFloat = lie ? 20 : 28
         body.frame = frame
         body.cornerRadius = radius
@@ -481,20 +484,20 @@ final class HyperLayer: CALayer {
 
         // The highlight slides against the lean; the bright one also with the head's pitch.
         let slide = -tilt * 0.45
-        let glossFrame = lie ? Pose.gloss.lie : Pose.gloss.stand
+        let glossFrame = lie ? Layout.gloss.lie : Layout.gloss.stand
         gloss.frame = glossFrame.offsetBy(dx: slide * 0.5, dy: 0)
-        let s = lie ? Pose.spec.lie : Pose.spec.stand
+        let s = lie ? Layout.spec.lie : Layout.spec.stand
         spec.bounds = CGRect(x: 0, y: 0, width: s.width * 2, height: s.height * 2)
         spec.cornerRadius = s.height
         spec.position = CGPoint(x: s.minX + slide, y: s.minY + abs(tilt) * 0.1 - pitch * 1.2)
         spec.transform = CATransform3DMakeRotation(-28 * up * .pi / 180, 0, 0, 1)
         dotLight.opacity = Float(0.75 * (1 - p.dim) * up * (p.orbit > 0.5 ? 0.6 : 1))
-        ground.frame = lie ? Pose.ground.lie : Pose.ground.stand
-        contact.frame = lie ? Pose.contact.lie : Pose.contact.stand
+        ground.frame = lie ? Layout.ground.lie : Layout.ground.stand
+        contact.frame = lie ? Layout.contact.lie : Layout.contact.stand
 
         // The dot over the head, or the pill's eye.
-        dotGroup.position = lie ? Pose.dot.lie : Pose.dot.stand
-        let scale = lie ? Pose.dotScale.lie : Pose.dotScale.stand
+        dotGroup.position = lie ? Layout.dot.lie : Layout.dot.stand
+        let scale = lie ? Layout.dotScale.lie : Layout.dotScale.stand
         dotGroup.transform = CATransform3DMakeScale(scale, scale, 1)
         dotCore.opacity = Float(1 - p.dim * 0.55)
         dotGlow.opacity = Float(1 - p.dim)
@@ -503,17 +506,18 @@ final class HyperLayer: CALayer {
         trails.position = CGPoint(x: 60 - turn * 4, y: 60)
         let offsets = [(p.hlx, p.hly), (p.hrx, p.hry)]
         for (i, hand) in handLayers.enumerated() {
-            let r = Pose.handRadius * (1 + (i == 0 ? 1 : -1) * turn * 0.12)
+            let r = Layout.handRadius * (1 + (i == 0 ? 1 : -1) * turn * 0.12)
             hand.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
             hand.cornerRadius = r
+            hand.shadowPath = CGPath(ellipseIn: hand.bounds, transform: nil)
             hand.position = CGPoint(
-                x: Pose.hands[i].x + offsets[i].0 * up + turn * 4, y: Pose.hands[i].y + offsets[i].1 * up)
+                x: Layout.hands[i].x + offsets[i].0 * up + turn * 4, y: Layout.hands[i].y + offsets[i].1 * up)
         }
 
         // The face: the visor slides 5 for a full turn, the eyes 7.5, the mouth 7, the cheeks 5;
         // looking up raises them; and the whole face turns a little in depth.
         let fy = -pitch * 4.2
-        let visorFrame = Pose.visor.offsetBy(dx: turn * 5, dy: -pitch * 3)
+        let visorFrame = Layout.visor.offsetBy(dx: turn * 5, dy: -pitch * 3)
         visor.frame = visorFrame
         visorGloss.frame = CGRect(x: visorFrame.minX, y: visorFrame.minY, width: visorFrame.width, height: 15)
         visorRim.frame = visorFrame.insetBy(dx: 0.5, dy: 0.5)
@@ -521,7 +525,7 @@ final class HyperLayer: CALayer {
         visorRimMask.frame = visorRim.bounds
         visorRimMask.cornerRadius = 14.5
         for (i, cheek) in cheekLayers.enumerated() {
-            cheek.position = CGPoint(x: Pose.cheeks[i] + turn * 5, y: 81 - pitch * 2.4)
+            cheek.position = CGPoint(x: Layout.cheeks[i] + turn * 5, y: 81 - pitch * 2.4)
         }
         let eyeCentre = CGPoint(x: 60 + turn * 7.5 + p.lx, y: 58 + fy + p.ly)
         eyes.position = eyeCentre
@@ -533,7 +537,7 @@ final class HyperLayer: CALayer {
             let right = i == 1
             brow.opacity = Float(min(max(p.browUp + p.worry, 0), 1))
             brow.position = CGPoint(
-                x: Pose.eyes[i] + turn * 7.5 + p.lx * 0.5,
+                x: Layout.eyes[i] + turn * 7.5 + p.lx * 0.5,
                 y: 49 + fy + p.ly * 0.4 - p.browUp * (right ? 2.2 : 1.5))
             let degrees = (right ? 1 : -1) * p.worry * 14 - (right ? p.browUp * 8 : 0)
             brow.transform = CATransform3DMakeRotation(degrees * .pi / 180, 0, 0, 1)
@@ -542,9 +546,9 @@ final class HyperLayer: CALayer {
         smile.opacity = Float(p.mSmile)
         flatMouth.opacity = Float(p.mFlat)
         var depth = CATransform3DIdentity
-        depth.m34 = Pose.perspective
-        depth = CATransform3DRotate(depth, turn * Pose.faceTurn, 0, 1, 0)
-        face.transform = CATransform3DRotate(depth, pitch * Pose.facePitch, 1, 0, 0)
+        depth.m34 = Layout.perspective
+        depth = CATransform3DRotate(depth, turn * Layout.faceTurn, 0, 1, 0)
+        face.transform = CATransform3DRotate(depth, pitch * Layout.facePitch, 1, 0, 0)
 
         face.opacity = lie ? 0 : 1
         trails.opacity = lie ? 0 : 1
@@ -564,9 +568,13 @@ final class HyperLayer: CALayer {
         mode = next
         // A new dictation starts from silence, never with the last one's tall bars.
         if wasLying, !lying { level = 0 }
+        // Where the orbit has the dot on screen, to ease it back from there.
+        let orbiting = dotGroup.animation(forKey: HyperEffect.orbitKey) != nil
+        let dotOnScreen = dotGroup.presentation() ?? dotGroup
+        let (dotFrom, dotOpacity) = (dotOnScreen.position, dotOnScreen.opacity)
         stopLoops()
         stopLevel()
-        // The pill shows no spark or hand flourish left over from before.
+        // The pill shows no spark, flourish, small movement or wave left over from before.
         if lying { removeEffects() }
         let moving = animated && previous != next && !reduceMotion()
         CATransaction.begin()
@@ -576,12 +584,15 @@ final class HyperLayer: CALayer {
         } else {
             CATransaction.setDisableActions(true)
         }
-        apply(HyperPose.make(next, panel: panel), lie: lying)
+        apply(HyperPose.make(next, panel: panel, hand: panelHand), lie: lying)
         if moving, wasLying != lying {
             // The shadow's path does not blend on its own.
             let shadow = CABasicAnimation(keyPath: "shadowPath")
             shadow.fromValue = body.presentation()?.shadowPath
             body.add(shadow, forKey: "shadowPath")
+        }
+        if moving, orbiting {
+            dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
         }
         if lying { setLevel(level) }
         CATransaction.commit()
@@ -613,6 +624,7 @@ final class HyperLayer: CALayer {
         guard next != panel else { return }
         let opened = panel == nil
         panel = next
+        panelHand = next.map { HyperPose.hand(for: $0, keeping: panelHand) }
         handLayers.forEach { $0.removeAnimation(forKey: HyperEffect.flourishKey) }
         defer { scheduleGesture() }
         guard mode != .listening else { return }
@@ -624,18 +636,20 @@ final class HyperLayer: CALayer {
         } else {
             CATransaction.setDisableActions(true)
         }
-        let target = HyperPose.make(mode, panel: next)
+        let target = HyperPose.make(mode, panel: next, hand: panelHand)
         apply(target, lie: false)
         CATransaction.commit()
-        if moving, opened, next != nil, let hand = raisedHand(target) {
+        if moving, opened, next != nil, let hand = presentingHand(target) {
             hand.add(HyperEffect.flourish(), forKey: HyperEffect.flourishKey)
         }
     }
 
-    /// The hand a pose lifts towards the panel, if it lifts one.
-    private func raisedHand(_ p: HyperPose) -> CALayer? {
-        guard min(p.hly, p.hry) < -10 else { return nil }
-        return p.hly < p.hry ? handLayers[0] : handLayers[1]
+    /// The hand a pose holds out towards the panel (raised, or lowered for a panel below), if it
+    /// holds one out: not while working or in error, which keep the hands down.
+    private func presentingHand(_ p: HyperPose) -> CALayer? {
+        guard let side = panelHand else { return nil }
+        let (i, offset) = side == .left ? (0, hypot(p.hlx, p.hly)) : (1, hypot(p.hrx, p.hry))
+        return offset > 5 ? handLayers[i] : nil
     }
 
     private func removeEffects() {
@@ -643,7 +657,11 @@ final class HyperLayer: CALayer {
         pose.removeAnimation(forKey: HyperEffect.shakeKey)
         contact.removeAnimation(forKey: HyperEffect.hopKey)
         spark.removeAnimation(forKey: HyperEffect.sparkKey)
-        handLayers.forEach { $0.removeAnimation(forKey: HyperEffect.flourishKey) }
+        handLayers.forEach {
+            $0.removeAnimation(forKey: HyperEffect.flourishKey)
+            $0.removeAnimation(forKey: HyperEffect.waveKey)
+        }
+        pose.removeAnimation(forKey: HyperEffect.gestureKey)
     }
 
     private static let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
@@ -658,11 +676,22 @@ final class HyperLayer: CALayer {
         let needed = mode == .alive || mode == .working || idleGestures
         if needed, motionListener == nil {
             let target = WeakHyperTarget(self)
-            motionListener = NSWorkspace.shared.notificationCenter.addObserver(
+            let center = NSWorkspace.shared.notificationCenter
+            let listener = center.addObserver(
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
             ) { _ in
-                MainActor.assumeIsolated { target.hyper?.reduceMotionChanged() }
+                MainActor.assumeIsolated {
+                    if let hyper = target.hyper {
+                        hyper.reduceMotionChanged()
+                    } else if let token = target.listener {
+                        // Hyper is gone without leaving its mode: stop listening for it.
+                        center.removeObserver(token)
+                        target.listener = nil
+                    }
+                }
             }
+            target.listener = listener
+            motionListener = listener
         } else if !needed, let listener = motionListener {
             NSWorkspace.shared.notificationCenter.removeObserver(listener)
             motionListener = nil
@@ -731,7 +760,8 @@ final class HyperLayer: CALayer {
         }
     }
 
-    /// Leaving a mode stops its loops (a finite effect or a movement under way finishes).
+    /// Leaving a mode stops its loops. A finite effect or a movement under way finishes, except
+    /// on entering dictation, which clears them (`removeEffects`).
     private func stopLoops() {
         stopAliveLoops()
         dotGroup.removeAnimation(forKey: HyperEffect.orbitKey)
@@ -749,7 +779,7 @@ final class HyperLayer: CALayer {
         lift.duration = 1.1
         lift.calculationMode = .cubic
         lift.isAdditive = true
-        hand.add(lift, forKey: "wave")
+        hand.add(lift, forKey: HyperEffect.waveKey)
     }
 
     // MARK: Small movements while waiting
@@ -823,7 +853,7 @@ final class HyperLayer: CALayer {
         }
         a.calculationMode = .cubic
         a.isAdditive = true
-        pose.add(a, forKey: "gesture")
+        pose.add(a, forKey: HyperEffect.gestureKey)
         gesturesPlayed += 1
     }
 
@@ -838,17 +868,17 @@ final class HyperLayer: CALayer {
         phase += 0.42
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let span = Pose.barSpan.upperBound - Pose.barSpan.lowerBound
+        let span = Layout.barSpan.upperBound - Layout.barSpan.lowerBound
         for (i, bar) in barLayers.enumerated() {
-            let u = CGFloat(i) / CGFloat(Pose.barCount - 1)
+            let u = CGFloat(i) / CGFloat(Layout.barCount - 1)
             let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))
             let jig = 0.35 + 0.65 * abs(sin(phase * (1.5 + CGFloat(i) * 0.17) + CGFloat(i) * 1.9))
             let height = 5 + level * 22 * envelope * jig
             bar.frame = CGRect(
-                x: Pose.barSpan.lowerBound + span * u - Pose.barWidth / 2, y: 60 - height / 2,
-                width: Pose.barWidth, height: height)
+                x: Layout.barSpan.lowerBound + span * u - Layout.barWidth / 2, y: 60 - height / 2,
+                width: Layout.barWidth, height: height)
         }
-        let pulse = Pose.dotScale.lie * (1 + level * 0.12)
+        let pulse = Layout.dotScale.lie * (1 + level * 0.12)
         dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
         CATransaction.commit()
     }
@@ -894,6 +924,8 @@ final class HyperLayer: CALayer {
 @MainActor
 private final class WeakHyperTarget: NSObject {
     weak var hyper: HyperLayer?
+    /// The Reduce motion listener this target serves, so it can remove itself once Hyper is gone.
+    var listener: NSObjectProtocol?
     init(_ hyper: HyperLayer) { self.hyper = hyper }
     @objc func fire() { hyper?.gestureDue() }
 }

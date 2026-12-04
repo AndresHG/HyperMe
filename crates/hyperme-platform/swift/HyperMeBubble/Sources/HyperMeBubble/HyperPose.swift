@@ -8,8 +8,10 @@
 import CoreGraphics
 
 /// Where the quick-sheet panel lies from Hyper, in screen terms: x to the right, y up (AppKit's).
-/// Only the direction counts. The panel is usually up and to the left, but its place depends on
-/// where Hyper is on the screen.
+/// Only the direction counts. The panel opens diagonally towards the screen's middle, beside
+/// Hyper's head (owner, 4 December 2026): up and left from the bottom right corner, up and right
+/// from the bottom left, down and left from the top right, down and right from the top left, and
+/// straight up or down (leaning to the roomier side) from the middle of an edge.
 struct HyperPanel: Equatable, Sendable {
     var dx: CGFloat
     var dy: CGFloat
@@ -20,6 +22,14 @@ struct HyperPanel: Equatable, Sendable {
     static let left = HyperPanel(dx: -1, dy: 0)
     static let right = HyperPanel(dx: 1, dy: 0)
     static let below = HyperPanel(dx: 0, dy: -1)
+    static let downLeft = HyperPanel(dx: -1, dy: -1)
+    static let downRight = HyperPanel(dx: 1, dy: -1)
+}
+
+/// The hand Hyper presents the panel with.
+enum HyperHand: Sendable {
+    case left
+    case right
 }
 
 struct HyperPose: Equatable, Sendable {
@@ -68,29 +78,33 @@ struct HyperPose: Equatable, Sendable {
     static let presentUpLeft = HyperPose(
         tilt: -2, lx: -2.6, ly: -2, turn: -0.8, pitch: 0.55, browUp: 0.5, hlx: -5, hly: -37)
 
-    // Not on the page, which shows only above and up-left: the panel level with Hyper, and below
-    // it (Hyper at the top of a screen). Extrapolated from the two drawn poses: the head turns
-    // fully and the hand lifts less as the panel goes down.
+    // Not on the page, which draws only above and up-left; mine, not yet seen by the owner. The
+    // panel level with Hyper: the head turns fully and the hand reaches out sideways. Down and to
+    // the left (Hyper near the top right corner): looks down towards it and presents it with the
+    // left hand, lowered and held out towards it. Straight below: looks down, the right hand held
+    // out below (as above uses the right hand).
     static let presentLeft = HyperPose(
-        tilt: -2, lx: -3, ly: 0, turn: -0.95, pitch: 0, browUp: 0.3, hlx: -7, hly: -28)
-    static let presentBelow = HyperPose(ly: 2.4, pitch: -0.45, hlx: -2, hly: -12)
+        tilt: -2, lx: -3, ly: 0, turn: -0.95, pitch: 0, browUp: 0.3, hlx: -9, hly: -14)
+    static let presentDownLeft = HyperPose(
+        tilt: -2, lx: -2.4, ly: 2.2, turn: -0.75, pitch: -0.5, browUp: 0.2, hlx: -6, hly: 8)
+    static let presentBelow = HyperPose(tilt: 2, ly: 2.6, pitch: -0.6, hrx: 3, hry: 9)
 
     // MARK: Composing
 
-    /// The pose for a mode, with the panel open in a direction or closed (nil). Dictating shows
-    /// the recording pill and never reacts to the panel. Waiting presents the panel. While
-    /// working, done or in error, Hyper keeps its head turned towards an open panel; done also
-    /// keeps the hand held up to it.
-    static func make(_ mode: HyperMode, panel: HyperPanel?) -> HyperPose {
+    /// The pose for a mode, with the panel open in a direction (presented with `hand`, or the hand
+    /// on its side) or closed (nil). Dictating shows the recording pill and never reacts to the
+    /// panel. Waiting presents the panel. While working, done or in error, Hyper keeps its head
+    /// turned towards an open panel; done also keeps the hand held out to it.
+    static func make(_ mode: HyperMode, panel: HyperPanel?, hand: HyperHand? = nil) -> HyperPose {
         switch mode {
         case .listening:
             return .listening
         case .still, .alive:
-            return panel.map(present) ?? .base
+            return panel.map { present($0, hand: hand) } ?? .base
         case .working, .done, .error:
             var pose: HyperPose = mode == .working ? .working : mode == .done ? .done : .error
             guard let panel else { return pose }
-            let toward = present(panel)
+            let toward = present(panel, hand: hand)
             pose.turn = toward.turn
             pose.lx = toward.lx
             if mode == .done {
@@ -102,22 +116,40 @@ struct HyperPose: Equatable, Sendable {
         }
     }
 
-    /// Presenting the panel in any direction: the page's poses for above and up-left, the same
-    /// mirrored on the right, blended by the angle from straight up. Straight above (or no
-    /// direction at all) is the page's above, with the right hand.
-    static func present(_ panel: HyperPanel) -> HyperPose {
-        if panel.dx < 0 { return present(HyperPanel(dx: -panel.dx, dy: panel.dy)).mirrored }
+    /// A panel this close to straight up or down (|dx| at most this share of |dy|, about 11
+    /// degrees) counts as straight up or down: Hyper keeps the hand it was presenting with,
+    /// so a panel nudged across the middle does not swap hands back and forth.
+    static let verticalBand: CGFloat = 0.2
+
+    /// The hand to present a panel with: the one on its side, or within the vertical band the one
+    /// already raised (`previous`), the right one if none.
+    static func hand(for panel: HyperPanel, keeping previous: HyperHand?) -> HyperHand {
+        if abs(panel.dx) <= verticalBand * abs(panel.dy) { return previous ?? .right }
+        return panel.dx < 0 ? .left : .right
+    }
+
+    /// Presenting the panel in any direction: the page's poses for above and up-left, the level
+    /// and downward ones above, the same mirrored for the other hand, blended by the angle from
+    /// straight up. Within the vertical band the pose is straight up or down for the hand given.
+    static func present(_ panel: HyperPanel, hand: HyperHand? = nil) -> HyperPose {
+        let side = hand ?? Self.hand(for: panel, keeping: nil)
+        if side == .left { return present(HyperPanel(dx: -panel.dx, dy: panel.dy), hand: .right).mirrored }
         guard panel.dx != 0 || panel.dy != 0 else { return .presentAbove }
-        // 0 straight up, 45 up and to the side, 90 level, 180 straight below.
-        let angle = atan2(panel.dx, panel.dy) * 180 / .pi
+        if abs(panel.dx) <= verticalBand * abs(panel.dy) { return panel.dy > 0 ? .presentAbove : .presentBelow }
+        // 0 straight up, 45 up and to the side, 90 level, 135 down and to the side, 180 below; the
+        // band's edges count as 0 and 180, so the pose is continuous across them.
+        let band = atan(verticalBand) * 180 / .pi
+        var angle = atan2(panel.dx, panel.dy) * 180 / .pi
+        if angle < 45 { angle = (angle - band) / (45 - band) * 45 }
+        if angle > 135 { angle = 135 + (angle - 135) / (45 - band) * 45 }
         let keys: [(CGFloat, HyperPose)] = [
             (0, .presentAbove), (45, presentUpLeft.mirrored), (90, presentLeft.mirrored),
-            (180, presentBelow.mirrored),
+            (135, presentDownLeft.mirrored), (180, .presentBelow),
         ]
         for (a, b) in zip(keys, keys.dropFirst()) where angle <= b.0 {
             return a.1.mix(b.1, (angle - a.0) / (b.0 - a.0))
         }
-        return presentBelow.mirrored
+        return .presentBelow
     }
 
     /// Left and right swapped: the turn, the look, the lean and the hands.
