@@ -672,6 +672,27 @@ async fn sounds_follow_the_setting() {
     }
 }
 
+/// #441 (AC-2, R-32): Recording is sent once the microphone has started, without waiting for
+/// the start sound, which `NSSound` plays on the caller's thread in 13 ms at the median and up
+/// to 77 ms (docs/results/2026-12-04-keydown-breakdown.md). Real time on two threads: the fake
+/// sound holds the engine's thread for 2 s; Recording must arrive well before that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recording_does_not_wait_for_the_start_sound() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "ok then");
+    let block = std::time::Duration::from_secs(2);
+    let mut h =
+        Harness::start_slow_sound(&log, speech, FakeCleanup::new(&log, "x"), settings(), block);
+    let pressed = std::time::Instant::now();
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    let waited = pressed.elapsed();
+    assert!(
+        waited < block / 2,
+        "Recording took {waited:?}, the sound holds {block:?}"
+    );
+}
+
 /// AC-20 (R-30): with timing on, each pasted dictation writes one line of stage timings, as ms
 /// from key-down and from key release (flowbench's stt_ms, first_ms, total_ms), and no text.
 #[tokio::test(start_paused = true)]
