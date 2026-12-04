@@ -2227,7 +2227,9 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
             };
             // Keys typed in the box and a dictation into it count as touches (review of PR 461);
             // a box left idle still closes after two quiet minutes (R-26).
-            match idle(quiet, pointer_over_pill(&app)) {
+            // A dictation into the box keeps it open, however long it runs (review of PR 461).
+            let dictating = lock(&app).box_dictation;
+            match idle(quiet, dictating || pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {
                     touch_sheet(&app);

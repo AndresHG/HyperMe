@@ -285,11 +285,11 @@
   /** The box let go of the cursor (Esc, or a press elsewhere on the sheet): the keyboard goes
    * back to the app in front once the press is over, so the press itself still lands here. */
   function letGo() {
-    if (!boxed) return;
-    boxed = false;
     // Only Esc tells Rust the last key was the box's own (its keys then come back held).
     const escape = escaping;
     escaping = false;
+    if (!boxed) return;
+    boxed = false;
     const release = () => commands.sheetAskRelease(escape).catch(() => {});
     if (pointerDown) window.addEventListener('pointerup', release, { once: true });
     else release();
