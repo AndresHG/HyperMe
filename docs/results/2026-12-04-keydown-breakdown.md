@@ -204,8 +204,10 @@ pid:
 | `mic play` (the stream build before `play()`), slowest of the taps | 2.0 ms; the first tap 0.5 ms (87 to 98 ms before, 112 ms in run 5) |
 
 Pass: building the stream lights no indicator and brings up no prompt, and the first dictation
-no longer pays for the build. Median / 90th / slowest of the 18 complete taps (one tap was not
-started by the engine), at load 24:
+no longer pays for the build. Median / 90th / slowest of the 18 complete taps, at load 24. Of
+the 20 taps, the 20th was never sent: the copy was stopped at 50 s, and its slow start under
+load put the first tap about 20 s after launch. The 12th was sent while the engine was still
+ending the 11th (that tap's stop wrote its marks about 0.8 s late), so it started nothing:
 
 | Mark | Median / 90th / slowest |
 | --- | --- |

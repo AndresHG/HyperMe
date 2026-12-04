@@ -158,6 +158,32 @@ async fn esc_cancels_at_every_stage() {
     }
 }
 
+/// Reviews of #466: the engine yields right after Recording, so an Esc can arrive before it
+/// has opened the connections or the history row. It still cancels: the microphone stops,
+/// nothing is pasted, and any session it opened is closed.
+#[tokio::test(start_paused = true)]
+async fn esc_right_after_recording_cancels() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "this is long enough to clean up");
+    let cleanup = FakeCleanup::new(&log, "This is long enough to clean up.");
+    let mut h = Harness::start(&log, speech, cleanup, settings());
+
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    h.send(Event::Esc).await;
+    let seen = h.until(&Status::Idle).await;
+    assert!(seen.contains(&Status::Cancelled), "{seen:?}");
+    tokio::time::sleep(ms(1000)).await;
+    h.settle().await;
+    assert!(log.pasted().is_empty(), "pasted {:?}", log.pasted());
+    assert!(log.has("mic stop"), "{:?}", log.entries());
+    assert!(
+        !log.has("speech open start") || log.has("session closed"),
+        "a session was left open: {:?}",
+        log.entries()
+    );
+}
+
 /// AC-5: at the maximum length, recording stops and the dictation is processed as if the key
 /// had been released. The late key-up is ignored.
 #[tokio::test(start_paused = true)]

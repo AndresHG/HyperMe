@@ -96,21 +96,23 @@ mod tests {
     #[test]
     fn handing_off_never_waits_for_the_player() {
         let (played_tx, played) = std::sync::mpsc::channel();
+        let (took_tx, took) = std::sync::mpsc::channel();
         let hold = std::time::Duration::from_secs(2);
         let sounds = hand_off(move |sound| {
+            let _ = took_tx.send(sound);
             std::thread::sleep(hold);
             let _ = played_tx.send(sound);
         });
+        let wait = std::time::Duration::from_secs(10);
         let started = std::time::Instant::now();
         sounds.send(Sound::Start).unwrap();
         assert!(started.elapsed() < hold / 2, "{:?}", started.elapsed());
-        // The player takes the start before the stop is queued: a stop queued behind a start
-        // that has not played would drop it.
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The player has taken the start before the stop is queued: a stop queued behind a
+        // start that has not played would drop it.
+        assert_eq!(took.recv_timeout(wait), Ok(Sound::Start));
         let started = std::time::Instant::now();
         sounds.send(Sound::Stop).unwrap();
         assert!(started.elapsed() < hold / 2, "{:?}", started.elapsed());
-        let wait = std::time::Duration::from_secs(10);
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Start));
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
     }
@@ -121,21 +123,23 @@ mod tests {
     fn a_queued_start_with_a_stop_behind_it_is_dropped() {
         let (played_tx, played) = std::sync::mpsc::channel();
         let (release_tx, release) = std::sync::mpsc::channel::<()>();
+        let (took_tx, took) = std::sync::mpsc::channel();
         let sounds = hand_off(move |sound| {
+            let _ = took_tx.send(sound);
             // The first sound holds the player until the test has queued the rest.
             let _ = release.recv();
             let _ = played_tx.send(sound);
         });
         sounds.send(Sound::Stop).unwrap();
-        // Let the player take the first sound before the rest are queued behind it.
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The player has taken the first sound before the rest are queued behind it.
+        let wait = std::time::Duration::from_secs(10);
+        assert_eq!(took.recv_timeout(wait), Ok(Sound::Stop));
         sounds.send(Sound::Start).unwrap();
         sounds.send(Sound::Stop).unwrap();
         sounds.send(Sound::Start).unwrap();
         for _ in 0..3 {
             release_tx.send(()).unwrap();
         }
-        let wait = std::time::Duration::from_secs(10);
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
         assert_eq!(played.recv_timeout(wait), Ok(Sound::Stop));
         // The last Start has no Stop behind it: a dictation that is still going.

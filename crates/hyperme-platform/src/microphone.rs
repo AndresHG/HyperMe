@@ -311,6 +311,44 @@ impl Core {
     }
 }
 
+/// A stream that can be started; the seam `play_or_rebuild` is tested through.
+trait Playable {
+    fn play(&self) -> Result<(), String>;
+}
+
+impl Playable for Built {
+    fn play(&self) -> Result<(), String> {
+        self.stream.play().map_err(|e| e.to_string())
+    }
+}
+
+/// Starts the stream in `slot`. A reused one (prepared at launch or kept from the last
+/// dictation; `fresh` is false) that fails, as after sleep and wake or a Bluetooth reconnect,
+/// is dropped and `rebuild` runs once, so that dictation still starts (reviews of #466). A
+/// stream that fails to start is never kept.
+fn play_or_rebuild<S: Playable>(
+    slot: &mut Option<S>,
+    fresh: bool,
+    rebuild: impl FnOnce() -> Result<S, Error>,
+) -> Result<(), Error> {
+    let failed = |e: String| device_error(format!("could not start the microphone: {e}"));
+    let Some(stream) = slot.as_ref() else {
+        return Err(device_error("the microphone stream is missing"));
+    };
+    let Err(e) = stream.play() else {
+        return Ok(());
+    };
+    *slot = None;
+    if fresh {
+        return Err(failed(e));
+    }
+    tracing::warn!("microphone: the kept stream did not start ({e}); building a new one");
+    let stream = rebuild()?;
+    stream.play().map_err(failed)?;
+    *slot = Some(stream);
+    Ok(())
+}
+
 /// The times of a dictation's first buffer (#441), once it has stopped: when the first callback
 /// arrived, and its first sample, which is the arrival less the buffer's length. Taken once:
 /// `None` until a callback has come, and after they were taken.
@@ -347,6 +385,7 @@ impl Microphone for CpalMicrophone {
             .as_ref()
             .filter(healthy)
             .is_some_and(|built| preferred.first() == Some(&built.name));
+        let mut fresh = false;
         if !on_first {
             let device = choose(&preferred, None)?;
             let reusable =
@@ -356,26 +395,21 @@ impl Microphone for CpalMicrophone {
             if !reusable {
                 state.stream = None;
                 state.stream = Some(core.build(&device)?);
+                fresh = true;
             }
         }
-        let Some(built) = &state.stream else {
-            return Err(device_error("the microphone stream is missing"));
-        };
-        built.shared.first_at.store(0, Ordering::SeqCst);
-        built.shared.reset.store(true, Ordering::SeqCst);
+        if let Some(built) = &state.stream {
+            built.shared.first_at.store(0, Ordering::SeqCst);
+            built.shared.reset.store(true, Ordering::SeqCst);
+        }
         let playing = perf::now();
-        let played = built.stream.play();
+        let result = play_or_rebuild(&mut state.stream, fresh, || {
+            choose(&preferred, None).and_then(|device| core.build(&device))
+        });
         let started = perf::now();
-        let result = match played {
-            Ok(()) => {
-                state.recording = true;
-                Ok(())
-            }
-            Err(e) => {
-                state.stream = None;
-                Err(device_error(format!("could not start the microphone: {e}")))
-            }
-        };
+        if result.is_ok() {
+            state.recording = true;
+        }
         drop(state);
         perf::mark_at("mic start", entered);
         perf::mark_at("mic play", playing);
@@ -530,6 +564,67 @@ mod tests {
             Some((1_000_000_000, 990_000_000))
         );
         assert_eq!(first_buffer_times(&shared, 48_000), None);
+    }
+
+    /// A stream that plays or fails, for `play_or_rebuild`.
+    struct FakeStream {
+        fails: bool,
+    }
+
+    impl Playable for FakeStream {
+        fn play(&self) -> Result<(), String> {
+            if self.fails {
+                Err("the device is gone".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// Reviews of #466: a reused stream (prepared at launch, or kept from the last dictation)
+    /// may fail to start after sleep and wake or a Bluetooth reconnect. It is dropped, a new
+    /// one is built once and started, and the dictation goes on.
+    #[test]
+    fn a_reused_stream_that_fails_is_rebuilt_once() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, false, || {
+            builds += 1;
+            Ok(FakeStream { fails: false })
+        });
+        assert!(started.is_ok());
+        assert_eq!(builds, 1);
+        assert!(slot.is_some_and(|s| !s.fails));
+    }
+
+    /// A stream built for this very start that fails is not built again: the device is the
+    /// trouble, and the error goes to the user at once.
+    #[test]
+    fn a_fresh_stream_that_fails_is_not_rebuilt() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, true, || {
+            builds += 1;
+            Ok(FakeStream { fails: false })
+        });
+        assert!(started.is_err());
+        assert_eq!(builds, 0);
+        assert!(slot.is_none());
+    }
+
+    /// One retry only: when the rebuilt stream fails too, the error comes back and no stream
+    /// is kept.
+    #[test]
+    fn a_rebuilt_stream_that_fails_too_gives_the_error() {
+        let mut slot = Some(FakeStream { fails: true });
+        let mut builds = 0;
+        let started = play_or_rebuild(&mut slot, false, || {
+            builds += 1;
+            Ok(FakeStream { fails: true })
+        });
+        assert!(started.is_err());
+        assert_eq!(builds, 1);
+        assert!(slot.is_none());
     }
 
     /// #441: without the microphone permission, preparing touches no device, so a launch never
