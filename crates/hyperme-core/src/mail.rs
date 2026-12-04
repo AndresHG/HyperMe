@@ -39,8 +39,9 @@ pub fn thread_reader<'a>(
         .find(|p| p.into == "mail" && p.thread.is_some())
 }
 
-/// What one mail request holds, before it is wrapped (spec 381 R-15, R-22, R-23).
-#[derive(Debug, Clone, Copy, Default)]
+/// What one mail request holds, before it is wrapped (spec 381 R-15, R-22, R-23). Its `Debug`
+/// prints counts only, never mail, words, turns or a draft (R-30).
+#[derive(Clone, Copy, Default)]
 pub struct MailParts<'a> {
     /// The thread's last messages, from one thread only.
     pub messages: &'a [ThreadMessage],
@@ -51,6 +52,17 @@ pub struct MailParts<'a> {
     pub earlier: &'a [Earlier],
     /// The last draft when reworking it, as data.
     pub last_draft: Option<&'a str>,
+}
+
+impl std::fmt::Debug for MailParts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailParts")
+            .field("messages", &self.messages.len())
+            .field("words", &self.words.is_some())
+            .field("earlier", &self.earlier.len())
+            .field("last_draft", &self.last_draft.is_some())
+            .finish()
+    }
 }
 
 /// A mail request's pieces, each in its wrapper, all with the same random part.
@@ -76,20 +88,27 @@ impl std::fmt::Debug for Wrapped {
     }
 }
 
-/// One message as the model reads it: sender, recipients, date and subject, then the body.
+/// A header value on one line: a line break becomes a space, so a header cannot forge another
+/// header line such as `from:` (security review of PR 438).
+fn one_line(value: &str) -> String {
+    value.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
+/// One message as the model reads it: sender, recipients, date and subject, each on one line,
+/// then the body with its own line breaks.
 fn message_text(m: &ThreadMessage) -> String {
-    let mut text = format!("from: {}\n", m.sender);
+    let mut text = format!("from: {}\n", one_line(&m.sender));
     if !m.to.is_empty() {
-        text.push_str(&format!("to: {}\n", m.to.join(", ")));
+        text.push_str(&format!("to: {}\n", one_line(&m.to.join(", "))));
     }
     if !m.cc.is_empty() {
-        text.push_str(&format!("cc: {}\n", m.cc.join(", ")));
+        text.push_str(&format!("cc: {}\n", one_line(&m.cc.join(", "))));
     }
     if let Some(date) = &m.date {
-        text.push_str(&format!("date: {date}\n"));
+        text.push_str(&format!("date: {}\n", one_line(date)));
     }
     if let Some(subject) = &m.subject {
-        text.push_str(&format!("subject: {subject}\n"));
+        text.push_str(&format!("subject: {}\n", one_line(subject)));
     }
     text.push('\n');
     text.push_str(&m.body);
@@ -150,6 +169,10 @@ pub fn wrap(parts: &MailParts<'_>) -> Wrapped {
 /// Sends one mail request to `model`, the answers model, with no tools, and returns its text
 /// (spec 381 R-25, R-28). There is no fallback: when the model fails, the error says so and
 /// nothing else is tried. An answer that asks for a tool, or is empty, is refused before use.
+///
+/// An error holds only its kind and the model's name: never the provider's error body or a tool
+/// name the model asked for, which may quote or be chosen by the mail (R-30, AC-17; security
+/// review of PR 438).
 pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Result<String, Error> {
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let result = model.stream(messages, &[], sender).await;
@@ -157,10 +180,10 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
         return Err(Error {
             kind: e.kind,
             message: format!(
-                "The answers model ({}) failed: {}. Mail goes only to your answers provider, so \
+                "The answers model ({}) failed ({}). Mail goes only to your answers provider, so \
                  no other provider was tried.",
                 model.model(),
-                e.message
+                kind_words(e.kind)
             ),
         });
     }
@@ -168,12 +191,13 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
     while let Ok(event) = receiver.try_recv() {
         match event {
             AnswerEvent::Text(piece) => text.push_str(&piece),
-            AnswerEvent::ToolCall { name, .. } => {
+            AnswerEvent::ToolCall { .. } => {
                 return Err(Error {
                     kind: ErrorKind::Other,
                     message: format!(
-                        "The answers model asked to call {name}; a request about mail offers no \
-                         tools, so nothing was run."
+                        "The answers model ({}) asked to call a tool; a request about mail offers \
+                         no tools, so nothing was run.",
+                        model.model()
                     ),
                 });
             }
@@ -183,8 +207,19 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
     if text.trim().is_empty() {
         return Err(Error {
             kind: ErrorKind::Other,
-            message: "The answers model answered nothing.".to_owned(),
+            message: format!("The answers model ({}) answered nothing.", model.model()),
         });
     }
     Ok(text)
+}
+
+/// What an error's kind says, in a few words, with nothing from the provider's answer.
+fn kind_words(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Auth => "the key was refused",
+        ErrorKind::Network => "no connection",
+        ErrorKind::Busy => "the provider is busy",
+        ErrorKind::Device => "a device failed",
+        ErrorKind::Other => "the provider answered with an error",
+    }
 }

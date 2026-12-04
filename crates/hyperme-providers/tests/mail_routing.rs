@@ -92,11 +92,16 @@ async fn ac18_a_mail_request_reaches_only_the_answers_provider() {
 
 /// AC-18 (R-28, P-5): when the answers provider answers 500, the mail request fails with an
 /// error that says no other provider was tried; it is sent once, and the fallback sees nothing.
+/// AC-17 (R-30): the error body, which quotes the mail, stays out of the error.
 #[tokio::test]
 async fn ac18_a_failed_answers_provider_never_falls_back() {
     let (main, main_seen) = serve(
         models(),
-        answer("500 Internal Server Error", "text/plain", "down"),
+        answer(
+            "500 Internal Server Error",
+            "text/plain",
+            &format!("down, while reading: {MARKER}"),
+        ),
     )
     .await;
     let (spare, spare_seen) = serve(models(), streamed(&["never"])).await;
@@ -110,6 +115,7 @@ async fn ac18_a_failed_answers_provider_never_falls_back() {
         "{}",
         error.message
     );
+    assert!(!error.message.contains(MARKER), "{}", error.message);
     assert_eq!(
         chat_requests(&main_seen).len(),
         1,

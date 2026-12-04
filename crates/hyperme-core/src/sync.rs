@@ -830,7 +830,9 @@ const UNTRUSTED: &str = "untrusted";
 /// embeddings and isolates (U+2066 to U+2069), the Arabic letter mark, the Mongolian vowel
 /// separator, the word joiner, the byte-order mark, the soft hyphen and the tag block
 /// (U+E0000 to U+E007F), which can spell out a whole instruction nobody sees. They are dropped
-/// before matching and before wrapping (#389, #416).
+/// before matching and before wrapping (#389, #416). Every Cf character is dropped from text
+/// sent to a model, so tag-sequence flags (such as the England flag) and the Arabic number signs
+/// (U+0600 to U+0605, U+06DD) reach the model changed; stored and displayed text is untouched.
 fn invisible(c: char) -> bool {
     use unicode_general_category::{GeneralCategory, get_general_category};
     get_general_category(c) == GeneralCategory::Format
