@@ -1935,10 +1935,10 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
 /// Closes the sheet after two quiet minutes (R-26): no key, no touch, and the pointer not over
 /// it when the time is up. Ends when anything replaces the sheet.
 fn watch_sheet_idle(app: &AppHandle, generation: u64) {
-    use crate::sheet_panel::{Close, IDLE, Idle, idle, still_shown};
+    use crate::sheet_panel::{Close, Idle, idle, still_shown};
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut wait = IDLE;
+        let mut wait = crate::sheet_panel::POINTER_POLL;
         loop {
             tokio::time::sleep(wait).await;
             let quiet = {
@@ -1954,6 +1954,10 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
             };
             match idle(quiet, pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
+                Idle::Touched(next) => {
+                    touch_sheet(&app);
+                    wait = next;
+                }
                 Idle::Close => {
                     let closed = hide_when(&app, |shared| {
                         still_shown(

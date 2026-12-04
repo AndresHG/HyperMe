@@ -14,6 +14,12 @@ pub const KIND: &str = "sheet";
 /// R-26: with neither a key, a resize nor the pointer over it for this long, the sheet closes.
 pub const IDLE: Duration = Duration::from_secs(120);
 
+/// How often the idle timer looks where the pointer is: a pointer resting over the sheet sends no
+/// event while another app is in front, so it is looked at, and the two minutes count from the
+/// last time it was seen there (live check of 4 December 2026: looked at only every two minutes,
+/// the sheet closed 90 s after the pointer left).
+pub const POINTER_POLL: Duration = Duration::from_secs(5);
+
 /// What a click on the native bubble does (R-4, R-43, AC-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Click {
@@ -145,19 +151,22 @@ pub fn key_does(key: CardKey) -> KeyDoes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Idle {
     Close,
+    /// The pointer is over the sheet: count it as a touch, and look again after this long.
+    Touched(Duration),
     /// Look again after this long.
     Wait(Duration),
 }
 
-/// R-26: `quiet` since the last key or touch on the sheet; a pointer resting over the sheet
-/// counts as use, so it starts another full wait.
+/// R-26: `quiet` since the last key or touch on the sheet; a pointer over the sheet counts as a
+/// touch. The timer looks again at least every [`POINTER_POLL`], so the sheet closes within
+/// that of two minutes after the pointer left.
 pub fn idle(quiet: Duration, pointer_over: bool) -> Idle {
     if pointer_over {
-        Idle::Wait(IDLE)
+        Idle::Touched(POINTER_POLL)
     } else if quiet >= IDLE {
         Idle::Close
     } else {
-        Idle::Wait(IDLE - quiet)
+        Idle::Wait((IDLE - quiet).min(POINTER_POLL))
     }
 }
 
@@ -301,17 +310,41 @@ mod tests {
         assert_eq!(key_does(CardKey::CmdK), KeyDoes::Nothing);
     }
 
-    /// AC-11, R-26: two quiet minutes close the sheet; earlier, the timer waits for the rest; a
-    /// pointer resting over the sheet starts a new wait.
+    /// AC-11, R-26: two quiet minutes close the sheet; a pointer over it counts as a touch, and
+    /// the timer looks at least every 5 s, so the two minutes count from when the pointer left
+    /// (live check of 4 December 2026: it closed 90 s after).
     #[test]
     fn two_quiet_minutes_close_the_sheet_unless_the_pointer_is_over_it() {
         assert_eq!(idle(Duration::from_secs(120), false), Idle::Close);
         assert_eq!(idle(Duration::from_secs(600), false), Idle::Close);
         assert_eq!(
             idle(Duration::from_secs(30), false),
-            Idle::Wait(Duration::from_secs(90))
+            Idle::Wait(POINTER_POLL)
         );
-        assert_eq!(idle(Duration::from_secs(120), true), Idle::Wait(IDLE));
+        assert_eq!(
+            idle(Duration::from_secs(118), false),
+            Idle::Wait(Duration::from_secs(2))
+        );
+        assert_eq!(
+            idle(Duration::from_secs(120), true),
+            Idle::Touched(POINTER_POLL)
+        );
+        // The owner's run, replayed: the pointer rests 150 s, then leaves. Each look while it
+        // rests is a touch; after it leaves the sheet stays open until 120 s have passed.
+        let mut touched = 0u64;
+        let mut t = 0u64;
+        let closed_at = loop {
+            let over = t < 150;
+            match idle(Duration::from_secs(t - touched), over) {
+                Idle::Touched(next) => {
+                    touched = t;
+                    t += next.as_secs();
+                }
+                Idle::Wait(next) => t += next.as_secs(),
+                Idle::Close => break t,
+            }
+        };
+        assert!((265..=275).contains(&closed_at), "closed at {closed_at} s");
         let sheet = Rect {
             x: 100.0,
             y: 100.0,
