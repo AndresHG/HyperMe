@@ -929,12 +929,13 @@ fn show(app: &AppHandle, view: View) {
 }
 
 /// Shows `view` only when `may` holds for what is on the panel, checked under the same lock that
-/// changes it (issue 410: decide from the view on screen when acting). Returns whether it showed.
-fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> bool {
+/// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
+/// set when it showed, so what follows acts on this view and no later one (review of PR 446).
+fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
     let (generation, was_pill, unfinished, dropped, sheet_ended) = {
         let mut shared = lock(app);
         if !may(&shared) {
-            return false;
+            return None;
         }
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
@@ -983,9 +984,25 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         });
     } else if view.kind == crate::sheet_panel::KIND {
         // Spec 391, R-15: one resize at the sheet's size beside the bubble, then the page's
-        // spring.
+        // spring; only while the sheet is still this view (review of PR 446: a dictation starting
+        // at the same moment is never covered by the sheet).
+        if !sheet_still_shown(app, generation) {
+            return None;
+        }
         place_sheet(app);
+        let shared = lock(app);
+        if !crate::sheet_panel::still_shown(
+            shared.view.as_ref().map(|v| v.kind),
+            shared.generation,
+            generation,
+        ) {
+            drop(shared);
+            // A newer view came while the panel was being sized: give it its own size back.
+            place_current(app);
+            return None;
+        }
         let _ = events::Pill(view.clone()).emit_to(app, PILL);
+        drop(shared);
     } else {
         // Growing: the panel takes the pill's size first, then the page grows the capsule.
         place(app, width);
@@ -1001,7 +1018,42 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
             }
         });
     }
-    true
+    Some(generation)
+}
+
+/// The sheet shown at `generation` is still the view on the panel.
+fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
+    let shared = lock(app);
+    crate::sheet_panel::still_shown(
+        shared.view.as_ref().map(|v| v.kind),
+        shared.generation,
+        generation,
+    )
+}
+
+/// Sizes the panel again for the view on it now: a pill state at its width, a card at its size.
+fn place_current(app: &AppHandle) {
+    let (view, card) = {
+        let shared = lock(app);
+        (
+            shared.view.clone(),
+            shared.card.card().map(pill::Card::size),
+        )
+    };
+    match (view, card) {
+        (Some(view), Some((width, height))) if view.kind == "card" => {
+            if let Some(window) = app.get_webview_window(PILL) {
+                let (x, y) = card_origin(app, (width, height));
+                let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
+                let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
+            }
+        }
+        (Some(view), _) if view.kind != crate::sheet_panel::KIND => {
+            place(app, pill::width_for(&view));
+        }
+        (None, _) if crate::native_bubble::mac::active() => place(app, geometry::PILL_SIZE.0),
+        _ => {}
+    }
 }
 
 /// Shows the morning card from the dot (#92, R-15, R-19). It never takes focus: the panel cannot
@@ -1760,15 +1812,14 @@ fn open_sheet(app: &AppHandle) {
         hide_after_ms: None,
         retry: false,
     };
-    let opened = show_when(app, view, |shared| {
+    let Some(generation) = show_when(app, view, |shared| {
         !shared.busy && shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND)
-    });
-    if !opened {
+    }) else {
         return;
-    }
+    };
     crate::native_bubble::mac::sync_sheet(app);
-    hold_sheet_keys(app);
-    watch_sheet_idle(app);
+    hold_sheet_keys(app, generation);
+    watch_sheet_idle(app, generation);
 }
 
 /// Closes the sheet for `cause` if it is still open (R-26, AC-11): it closes once, and the
@@ -1804,28 +1855,27 @@ fn place_sheet(app: &AppHandle) {
 
 /// The sheet holds its keys as a card does (R-25): not while the user is typing, never with
 /// secure input on, click-only without the tap; the page shows which.
-fn hold_sheet_keys(app: &AppHandle) {
-    use hyperme_platform::card_keys::{self, macos::input_is_ascii, macos::secure_input_on};
+fn hold_sheet_keys(app: &AppHandle, generation: u64) {
+    use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
     let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     let keys = crate::sheet_panel::keys(preview);
+    // Asked of the system before the lock is taken (review of PR 446).
+    let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
+    let secure = secure_input_on();
     let mut shared = lock(app);
-    if !crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)) {
+    if !crate::sheet_panel::still_shown(
+        shared.view.as_ref().map(|v| v.kind),
+        shared.generation,
+        generation,
+    ) {
         return;
     }
     shared.sheet_touched = Instant::now();
     let serial = shared.sheet_keys.next_serial();
     let handle = app.clone();
-    let sink: card_keys::Sink = Arc::new(move |event| {
-        // On the tap's thread: hand it over and return at once.
-        let app = handle.clone();
-        tauri::async_runtime::spawn(async move { sheet_key_event(&app, serial, event) });
-    });
-    let state = shared.sheet_keys.card_shown(
-        keys,
-        card_keys::typing_now() || !input_is_ascii(),
-        secure_input_on(),
-        sink,
-    );
+    // One consumer in the order the keys came: ↓ then ↵ is never ↵ then ↓ (review of PR 446).
+    let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
+    let state = shared.sheet_keys.card_shown(keys, typing, secure, sink);
     drop(shared);
     let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
 }
@@ -1869,15 +1919,22 @@ fn sheet_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_k
         CardEvent::Released => "click",
         CardEvent::Lost => "unavailable",
     };
-    lock(app).sheet_keys.let_go();
+    {
+        // Checked again under the lock: the sheet may have been replaced since (review of PR
+        // 446), and a newer sheet's keys are not this one's to let go.
+        let mut shared = lock(app);
+        if !shared.sheet_keys.is_current(serial) {
+            return;
+        }
+        shared.sheet_keys.let_go();
+    }
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
 /// Closes the sheet after two quiet minutes (R-26): no key, no touch, and the pointer not over
 /// it when the time is up. Ends when anything replaces the sheet.
-fn watch_sheet_idle(app: &AppHandle) {
-    use crate::sheet_panel::{Close, IDLE, Idle, idle};
-    let generation = lock(app).generation;
+fn watch_sheet_idle(app: &AppHandle, generation: u64) {
+    use crate::sheet_panel::{Close, IDLE, Idle, idle, still_shown};
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut wait = IDLE;
@@ -1885,7 +1942,11 @@ fn watch_sheet_idle(app: &AppHandle) {
             tokio::time::sleep(wait).await;
             let quiet = {
                 let shared = lock(&app);
-                if shared.generation != generation {
+                if !still_shown(
+                    shared.view.as_ref().map(|v| v.kind),
+                    shared.generation,
+                    generation,
+                ) {
                     return;
                 }
                 shared.sheet_touched.elapsed()
@@ -1893,7 +1954,13 @@ fn watch_sheet_idle(app: &AppHandle) {
             match idle(quiet, pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
                 Idle::Close => {
-                    let closed = hide_when(&app, |shared| shared.generation == generation);
+                    let closed = hide_when(&app, |shared| {
+                        still_shown(
+                            shared.view.as_ref().map(|v| v.kind),
+                            shared.generation,
+                            generation,
+                        )
+                    });
                     if closed {
                         tracing::debug!("quick sheet closed: {:?}", Close::Idle);
                     }

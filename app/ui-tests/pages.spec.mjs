@@ -1300,45 +1300,69 @@ test('sheet-close', async ({ page }) => {
 });
 
 // R-18, the owner's decision of 4 December 2026 ("Ask in the panel"): after Done on a mirrored
-// issue the note line asks "Close … in GitHub too?" with Yes. ↵ or Yes closes it there through
-// Home's command; any other key, a tab switch or closing the sheet leaves the offer unanswered,
-// and the key does its own job. Nothing is closed in GitHub without that yes.
+// issue the note line asks "Close … in GitHub too?" with Yes. ↵ answers yes only once the
+// question has been on screen 400 ms, and never when a key came while Done ran (click-only); an
+// early ↵ is swallowed (review of PR 446). Yes always works by click. Any other key, a tab switch
+// or closing the sheet leaves the offer unanswered, and the key does its own job. Nothing is
+// closed in GitHub without that yes.
 test('sheet-github-close', async ({ page }) => {
   await openSheet(page, undefined, {}, () => {
     window.__mockOverrides.tasks_act = ({ id, action }) => (action === 'done' ? { task: id, question: `Close #${id} in GitHub too?` } : null);
   });
   const sheet = page.locator('#sheet');
   const ask = sheet.locator('.note.ask');
+  const yes = sheet.locator('footer button.yes');
   const closes = () => invokes(page, 'tasks_close_at_source');
-  // ↵ answers yes.
+  const acts = async () => (await invokes(page, 'tasks_act')).length;
+  // A fast double ↵ (50 ms apart) marks one task done and closes nothing in GitHub.
   await sheetKey(page, 'down');
   await sheetKey(page, 'enter');
+  await page.waitForTimeout(50);
+  await sheetKey(page, 'enter');
   await expect(ask).toHaveText('Close #1 in GitHub too?');
-  await expect(sheet.locator('footer button.yes')).toHaveText('Yes');
+  expect(await closes()).toEqual([]);
+  expect(await acts()).toBe(1);
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  await expect(sheet.locator('footer button.yes')).toHaveText('Yes↵');
+  await expect(yes).toHaveText('Yes↵');
   expect(await layoutProblems(page)).toEqual([]);
+  // After the delay, ↵ answers yes.
+  await page.waitForTimeout(450);
   await sheetKey(page, 'enter');
   await expect(ask).toHaveCount(0);
   await expect(sheet.locator('.note')).toHaveText('Closed in GitHub');
   expect(await closes()).toEqual([{ task: 1, close: true }]);
-  expect(await invokes(page, 'tasks_act')).toHaveLength(1);
-  // The click on Yes answers yes too.
-  await sheetKey(page, 'enter');
-  await expect(ask).toHaveText('Close #1 in GitHub too?');
-  await sheet.locator('footer button.yes').click();
-  expect(await closes()).toHaveLength(2);
-  // Another key leaves it unanswered and does its own job: ↓ moves the selection.
+  expect(await acts()).toBe(1);
+  // Done then ↓ ↵ at once: the ↓ leaves the offer and moves, the ↵ marks the next row done; its
+  // own offer then waits.
   await sheetKey(page, 'enter');
   await expect(ask).toBeVisible();
-  const before = await sheet.locator('[data-piece="task-row"].sel').count();
-  await sheetKey(page, 'down');
-  await expect(ask).toHaveCount(0);
-  expect(before).toBe(1);
-  // ↵ now marks the selected task done, not the old offer.
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'down');
+    window.__mockEmit('sheet-key', 'enter');
+  });
+  await expect(ask).toHaveText('Close #2 in GitHub too?');
+  expect(await closes()).toHaveLength(1);
+  // A key that came while Done ran makes the offer click-only: ↵ never answers it, Yes does.
+  await page.evaluate(() => {
+    window.__mockOverrides.tasks_act = ({ id, action }) =>
+      new Promise((done) => setTimeout(() => done(action === 'done' ? { task: id, question: `Close #${id} in GitHub too?` } : null), 100));
+  });
+  await sheetKey(page, 'up');
+  await page.evaluate(() => {
+    window.__mockEmit('sheet-key', 'enter');
+    setTimeout(() => window.__mockEmit('sheet-key', 'enter'), 30);
+  });
+  await expect(ask).toHaveText('Close #1 in GitHub too?');
+  await expect(yes).toHaveText('Yes');
+  await page.waitForTimeout(450);
   await sheetKey(page, 'enter');
-  expect((await invokes(page, 'tasks_act')).length).toBe(4);
+  expect(await closes()).toHaveLength(1);
+  await expect(ask).toBeVisible();
+  await yes.click();
+  expect(await closes()).toHaveLength(2);
   // A tab switch leaves it unanswered.
+  await sheetKey(page, 'down');
+  await sheetKey(page, 'enter');
   await expect(ask).toBeVisible();
   await sheetKey(page, 'tab-2');
   await expect(ask).toHaveCount(0);

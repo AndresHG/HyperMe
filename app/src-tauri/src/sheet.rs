@@ -304,8 +304,9 @@ pub fn sheet_pop_out(app: AppHandle, tab: SheetTab, thread: Option<i64>) -> Resu
     Ok(())
 }
 
-/// **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
-/// sheet itself never approves, sends or creates anything.
+/// **Review** on a waiting item (R-19): opens the place where its question or preview lives; it
+/// never approves, sends or creates anything. (The sheet closes a GitHub issue only on the
+/// owner's explicit yes to "Close … in GitHub too?", R-18.)
 #[tauri::command(async)]
 #[specta::specta]
 pub fn sheet_review(app: AppHandle, place: PlaceView) -> Result<(), String> {

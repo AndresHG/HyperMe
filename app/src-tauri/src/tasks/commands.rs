@@ -43,6 +43,14 @@ pub struct CloseOfferView {
 static CLOSE_OFFERS: std::sync::Mutex<Vec<(TaskId, sync::CloseOffer)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Drops the close offer of `task`, if any: a yes can no longer close it at the source.
+fn forget_close_offer(task: TaskId) {
+    CLOSE_OFFERS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(id, _)| *id != task);
+}
+
 /// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
 /// `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 /// close it there too.
@@ -70,11 +78,14 @@ pub async fn tasks_act(
     let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
     if action == "undone" {
         let clock = hyperme_platform::presence::MacClock;
-        undo_done(&store, id, |at_ms| {
+        let (today, _) = today_of(&clock, &rules, UtcDateTime::now());
+        undo_done(&store, id, today, |at_ms| {
             let at = UtcDateTime::UNIX_EPOCH + time::SignedDuration::milliseconds(at_ms);
             today_of(&clock, &rules, at).0
         })
         .await?;
+        // The task is open again: its "Close … too?" offer no longer applies (review of PR 446).
+        forget_close_offer(id);
         plan_nudges(&app);
         return Ok(None);
     }
@@ -171,4 +182,32 @@ pub fn tasks_open_meeting(url: String) -> Result<(), String> {
         .status()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    /// Review of PR 446: ⌘Z on a done task drops its "Close … in GitHub too?" offer, so a late
+    /// yes from the sheet or Home cannot close the issue of a task that is open again; other
+    /// tasks' offers stay.
+    #[test]
+    fn undoing_done_forgets_the_close_offer() {
+        let offer = |question: &str| sync::CloseOffer {
+            question: question.to_owned(),
+            account: "github".to_owned(),
+            server: "github".to_owned(),
+            tool: "update_issue".to_owned(),
+            arguments: serde_json::json!({}),
+        };
+        {
+            let mut offers = CLOSE_OFFERS.lock().unwrap();
+            offers.push((9001, offer("Close #1 in GitHub too?")));
+            offers.push((9002, offer("Close #2 in GitHub too?")));
+        }
+        forget_close_offer(9001);
+        let offers = CLOSE_OFFERS.lock().unwrap();
+        assert!(!offers.iter().any(|(id, _)| *id == 9001));
+        assert!(offers.iter().any(|(id, _)| *id == 9002));
+    }
 }

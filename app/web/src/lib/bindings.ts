@@ -470,8 +470,9 @@ export const commands = {
 	 */
 	sheetPopOut: (tab: SheetTab, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_pop_out", { tab, thread }, options),
 	/**
-	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives. The
-	 *  sheet itself never approves, sends or creates anything.
+	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives; it
+	 *  never approves, sends or creates anything. (The sheet closes a GitHub issue only on the
+	 *  owner's explicit yes to "Close … in GitHub too?", R-18.)
 	 */
 	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
 	/**

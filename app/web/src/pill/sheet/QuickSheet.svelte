@@ -59,6 +59,13 @@
   // 4 December 2026, R-18): ↵ or Yes closes it there; any other key, a tab switch or closing the
   // sheet leaves the offer unanswered and the issue open. Never answered No for the owner.
   let offer = $state<CloseOfferView | null>(null);
+  // ↵ answers the offer only once it has been on screen this long, and never when a key came
+  // while Done was running: that offer is click-only (review of PR 446). A ↵ too early is
+  // swallowed, never taken as Done on the next row.
+  const OFFER_ARM_MS = 400;
+  let offerAt = 0;
+  let offerKeys = $state(false);
+  let keyedWhileActing = false;
 
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
@@ -119,11 +126,14 @@
     if (busy) return;
     busy = true;
     offer = null;
+    keyedWhileActing = false;
     try {
       const asked = await commands.tasksAct(id, action, value);
       if (action === 'done') {
         undo.push(id);
         offer = asked;
+        offerAt = performance.now();
+        offerKeys = !keyedWhileActing;
         note = asked ? '' : 'Done · ⌘Z to undo';
       }
     } catch (e) {
@@ -187,15 +197,15 @@
 
   function key(k: string) {
     commands.sheetTouched();
-    // While the offer is asked, ↵ answers it; any other key leaves it unanswered and does its
-    // own job.
+    if (busy) keyedWhileActing = true;
+    // While the offer is asked, an armed ↵ answers it and an early one is swallowed; any other
+    // key leaves it unanswered and does its own job.
     if (offer) {
-      const asked = offer;
-      offer = null;
       if (k === 'enter') {
-        closeAtSource(asked);
+        if (offerKeys && performance.now() - offerAt >= OFFER_ARM_MS) closeAtSource(offer);
         return;
       }
+      offer = null;
     }
     if (k === 'up') selected = rows ? Math.max(0, selected - 1) : -1;
     else if (k === 'down') selected = rows ? Math.min(rows - 1, selected + 1) : -1;
@@ -322,7 +332,7 @@
       {#if offer}
         <!-- The offer's question is the app's own words around the issue's name: plain text. -->
         <span class="note ask" aria-live="polite">{offer.question}</span>
-        <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held}<kbd>↵</kbd>{/if}</button>
+        <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held && offerKeys}<kbd>↵</kbd>{/if}</button>
       {:else}
         <span class="note" aria-live="polite">{note}</span>
       {/if}

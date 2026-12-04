@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use hyperme_core::geometry::{self, Place, Rect};
-use hyperme_platform::card_keys::CardKey;
+use hyperme_platform::card_keys::{CardEvent, CardKey, Sink};
 
 /// The pill's view kind while the sheet shows.
 pub const KIND: &str = "sheet";
@@ -60,6 +60,37 @@ pub fn closes(view: Option<&str>) -> bool {
 /// no more, and its keys and the bubble's "sheet open" go with it.
 pub fn ended(old: Option<&str>, new: Option<&str>) -> bool {
     old == Some(KIND) && new != Some(KIND)
+}
+
+/// The sheet shown at `shown` is still on the panel: the view is the sheet and no other view has
+/// come since (`now` is the panel's generation). Every late step of a sheet (its size, its keys,
+/// its idle close) checks this, so it never acts on a recording or a card that replaced it, nor
+/// on a newer sheet (review of PR 446).
+pub fn still_shown(view: Option<&str>, now: u64, shown: u64) -> bool {
+    view == Some(KIND) && now == shown
+}
+
+/// A sink for the tap that hands each event to `handle` on one thread, in the order the keys
+/// came, and returns at once. The thread ends when the tap (and so the sink) is dropped.
+pub fn ordered(handle: impl Fn(CardEvent) + Send + 'static) -> Sink {
+    let (tx, rx) = std::sync::mpsc::channel::<CardEvent>();
+    let spawned = std::thread::Builder::new()
+        .name("hyperme-sheet-keys".to_owned())
+        .spawn(move || {
+            for event in rx {
+                handle(event);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!("quick sheet keys: {error}");
+    }
+    let tx = std::sync::Mutex::new(tx);
+    std::sync::Arc::new(move |event| {
+        let _ = tx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(event);
+    })
 }
 
 /// The sheet's keys (R-25, AC-10): Space and letters are never among them.
@@ -186,6 +217,55 @@ mod tests {
         assert!(!ended(Some("sheet"), Some("sheet")));
         assert!(!ended(None, Some("sheet")));
         assert!(!ended(Some("card"), None));
+    }
+
+    /// Review of PR 446: a late step of a sheet acts only while that sheet is the view and no
+    /// other view came since: not on the recording pill that took its generation's place, nor on
+    /// a sheet opened again.
+    #[test]
+    fn late_steps_act_only_on_the_sheet_they_belong_to() {
+        assert!(still_shown(Some("sheet"), 7, 7));
+        assert!(
+            !still_shown(Some("locked"), 7, 7),
+            "a hands-free pill is never hidden"
+        );
+        assert!(!still_shown(Some("recording"), 8, 7));
+        assert!(
+            !still_shown(Some("sheet"), 9, 7),
+            "a newer sheet is not this one"
+        );
+        assert!(!still_shown(None, 7, 7));
+    }
+
+    /// Review of PR 446, AC-10: the sheet's keys reach the page in the order they were pressed,
+    /// ↓ then ↵, however fast; the thread ends with the sink.
+    #[test]
+    fn sheet_keys_are_handled_in_the_order_pressed() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let record = seen.clone();
+        let sink = ordered(move |event| {
+            if event == CardEvent::Key(CardKey::Down) {
+                // A slow first key must still come first.
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            record.lock().unwrap().push(event.clone());
+            if event == CardEvent::Released {
+                done_tx.send(()).unwrap();
+            }
+        });
+        sink(CardEvent::Key(CardKey::Down));
+        sink(CardEvent::Key(CardKey::Return));
+        sink(CardEvent::Released);
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                CardEvent::Key(CardKey::Down),
+                CardEvent::Key(CardKey::Return),
+                CardEvent::Released
+            ]
+        );
     }
 
     /// AC-10, R-25: the sheet holds ↑, ↓, ↵, ⌘↵, ⌘Z, ⌘↑, ⌘1 to ⌘4 and Esc with the preview on,

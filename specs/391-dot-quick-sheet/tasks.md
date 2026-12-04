@@ -44,6 +44,16 @@ Slice 3's second pull request (#445) wires the sheet to the native bubble. Until
 size, the sheet opens at the default 420 × 520 pt fitted to the room (R-41). A card that would
 rise on its own while the sheet is open still replaces it; holding it back is slice 5 (R-53).
 
+Deferred from the reviews of #446, each to a later slice or an issue:
+
+- The sheet's exit: it closes at once instead of shrinking back into the bubble (R-26).
+- A click in HyperMe's own windows (Home, Settings) does not close the sheet: the bubble's monitor
+  sees only presses in other apps.
+- A pill page that dies while the sheet is open leaves Rust thinking it is open until a close
+  cause comes; an optional `sheet_drawn` acknowledgement would catch it.
+- Open question: a dictation hotkey chord that uses ⌘1 to ⌘4, ⌘↑, ↵ or Esc would meet the sheet's
+  keys while it is open.
+
 Slices 1, 2 and 7 can start in parallel. Slices 1 and 1a carry the owner's gate: memory and
 smoothness of the native bubble measured before they merge (slice 1 must not merge before 1a's numbers are in; they merge together). Slice 7 alone already answers the owner's first ask
 (getting from an answer to its thread) and is the smallest.

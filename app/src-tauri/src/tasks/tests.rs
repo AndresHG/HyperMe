@@ -494,7 +494,7 @@ fn undone_puts_a_done_task_back() {
     };
     assert!(!open(&store));
 
-    block_on(undo_done(&store, a, |_| day(FRI))).unwrap();
+    block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).unwrap();
     assert!(open(&store), "back in the open tasks");
     assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
     let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
@@ -503,7 +503,7 @@ fn undone_puts_a_done_task_back() {
     assert_eq!(back.day, Some(day(FRI)));
 
     assert!(
-        block_on(undo_done(&store, a, |_| day(FRI))).is_err(),
+        block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).is_err(),
         "an open task has nothing to undo"
     );
 }
@@ -527,9 +527,16 @@ fn undone_after_the_day_turned_takes_back_the_day_it_was_done() {
         today_of(&FixedClock(at), &DayRules::default(), at).0
     };
     // Undone later, in Friday's day.
-    block_on(undo_done(&store, a, day_of)).unwrap();
+    block_on(undo_done(&store, a, day(FRI), day_of)).unwrap();
     assert_eq!(store.day_log(day(THU)).unwrap().done, 0);
     assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+}
+
+/// Review of PR 446: a done task with no finished time counts back on today.
+#[test]
+fn a_done_task_without_a_time_counts_back_on_today() {
+    assert_eq!(done_day(None, day(FRI), |_| day(THU)), day(FRI));
+    assert_eq!(done_day(Some(1), day(FRI), |_| day(THU)), day(THU));
 }
 
 /// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is

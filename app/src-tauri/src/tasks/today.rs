@@ -255,26 +255,38 @@ pub async fn act(
     Ok(())
 }
 
+/// The day a done task's count belongs to: the day of its `finished_at`, or `today` when the
+/// store has no time for it (review of PR 446).
+pub fn done_day(finished_at: Option<i64>, today: Date, day_of: impl Fn(i64) -> Date) -> Date {
+    finished_at.map_or(today, day_of)
+}
+
 /// Undoes Done (⌘Z in the quick sheet, spec 391 R-18): the task is open again, and the done
-/// count goes back on the day it was marked done, which `day_of` tells from its `finished_at`
-/// (a ⌘Z after the day turned leaves the new day's count alone).
+/// count goes back on the day it was marked done ([`done_day`]; a ⌘Z after the day turned
+/// leaves the new day's count alone).
 pub async fn undo_done(
     store: &SqliteTaskStore,
     id: TaskId,
+    today: Date,
     day_of: impl Fn(i64) -> Date,
 ) -> Result<(), String> {
     use hyperme_platform::task_store::DayCounter;
     let e = |e: hyperme_core::tasks::TaskError| e.to_string();
-    let task = store.task(id).await.map_err(e)?;
-    let Some(finished_at) = task
+    let Some(task) = store
+        .task(id)
+        .await
+        .map_err(e)?
         .filter(|t| t.status == hyperme_core::tasks::Status::Done)
-        .and_then(|t| t.finished_at)
     else {
         return Err("Only a done task can be undone".to_owned());
     };
     store.reopen(id).await.map_err(e)?;
     store
-        .uncount(day_of(finished_at), DayCounter::Done, 1)
+        .uncount(
+            done_day(task.finished_at, today, day_of),
+            DayCounter::Done,
+            1,
+        )
         .map_err(e)?;
     Ok(())
 }
