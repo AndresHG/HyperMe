@@ -11,8 +11,8 @@ use serde::Serialize;
 #[serde(rename = "PillView")]
 pub struct View {
     /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
-    /// `idle` for the bead, `hint` for its hover label and `sheet` for the quick sheet (spec
-    /// 391); the page picks the icon and colour from it.
+    /// `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+    /// and colour from it.
     pub kind: &'static str,
     /// The few words shown, or empty.
     pub label: String,

@@ -1732,6 +1732,7 @@ dependencies = [
 name = "hyperme-app"
 version = "0.1.0"
 dependencies = [
+ "dispatch2",
  "hyperme-core",
  "hyperme-devtrace",
  "hyperme-platform",

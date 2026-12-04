@@ -53,6 +53,8 @@ pub enum Close {
     /// The start of a drag of the bubble.
     Drag,
     Idle,
+    /// Reset position or a screen change moved the bubble away from the open sheet.
+    Moved,
     /// The page asked: a pop-out, or a sheet that could not open.
     Page,
 }
