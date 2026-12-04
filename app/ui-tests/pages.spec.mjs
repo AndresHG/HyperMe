@@ -2341,6 +2341,37 @@ test('calendar-hour-window-late', async ({ page }) => {
   await expect.poll(() => hourWindow(page).then((w) => w.start)).toBe(8);
 });
 
+// R-3e, R-5 (the owner did not see the now line in a test copy that had walked 20 weeks ahead):
+// the red line is on today's column at the current time in Week and Day, stays there while the
+// window is shifted and still holds the time, goes when the time leaves the window, and is back
+// with T.
+test('calendar-hour-window-now-line', async ({ page }) => {
+  await openWeekAt(page, '2026-11-27T11:20:00+01:00');
+  const line = page.locator('.column[data-day="2026-11-27"] .now');
+  await expect(page.locator('.now')).toHaveCount(1);
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
+  expect((await hourWindow(page)).start).toBe(12);
+  await expect(page.locator('.now')).toHaveCount(0);
+  // T brings today's window back, and the line with it; Day view shows it too.
+  await page.keyboard.press('t');
+  await expect(line).toBeVisible();
+  await page.keyboard.press('d');
+  await expect(page.locator('.column')).toHaveCount(1);
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await page.getByRole('button', { name: 'Earlier hours' }).click();
+  await expect(line).toBeVisible();
+  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+});
+
 // AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
 // it stops at 00:00 and 24:00; another week, or T, resets it.
 test('calendar-hour-window-shift', async ({ page }) => {
