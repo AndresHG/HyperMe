@@ -45,6 +45,8 @@
   } = $props();
 
   // A scrollbar that takes room (System Settings → Always show scroll bars); 0 with overlay ones.
+  // Measured from the hours inside the scroller, whose width changes when a scrollbar comes or
+  // goes, so the head follows a change of that setting while the page is open.
   let outer = $state(0);
   let inner = $state(0);
   const gutter = $derived(Math.max(0, outer - inner));
@@ -62,8 +64,8 @@
 
 <div class="frame">
   {#if head}<div class="top" style:padding-right="{gutter}px">{@render head()}</div>{/if}
-  <div class="grid" bind:this={scroller} bind:offsetWidth={outer} bind:clientWidth={inner} role="presentation">
-    <div class="body" style:height="{HOUR * 24}px">
+  <div class="grid" bind:this={scroller} bind:offsetWidth={outer} role="presentation">
+    <div class="body" bind:offsetWidth={inner} style:height="{HOUR * 24}px">
       <div class="hours" aria-hidden="true">
         {#each hours as h (h)}
           {#if h > 0}<span class="hour" style:top="{h * HOUR}px">{label(h)}</span>{/if}

@@ -2280,6 +2280,63 @@ test('calendar-grid-layers', async ({ page }) => {
   }
 });
 
+// #478, review of PR 484: with scrollbars that take room (System Settings → Always show scroll bars;
+// CI has overlay ones), the head leaves the scrollbar's width on its right and still lines up with
+// the columns, also when the setting changes while the page is open.
+test('calendar-grid-scrollbar-gutter', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  const lined = async () => {
+    for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+      const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+      const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+      expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+      expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+    }
+  };
+  const padding = () => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+  const scrollbar = () => page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth);
+  expect(await scrollbar()).toBe(0);
+  expect(await padding()).toBe(0);
+  await lined();
+  // The setting changes while the page is open: macOS rebuilds the scrollbars, and a 15 pt one
+  // takes room (WebKit applies a new scrollbar style only to a rebuilt scrollbar).
+  await page.addStyleTag({ content: '.grid::-webkit-scrollbar { width: 15px; }' });
+  await page.locator('.grid').evaluate(async (g) => {
+    g.style.overflowY = 'hidden';
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    g.style.overflowY = '';
+  });
+  await expect.poll(scrollbar).toBe(15);
+  await expect.poll(padding).toBe(15);
+  await lined();
+});
+
+// The same with the scrollbar there before the page loads.
+test('calendar-grid-scrollbar-gutter-at-load', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+    document.addEventListener('DOMContentLoaded', () => {
+      const s = document.createElement('style');
+      s.textContent = '.grid::-webkit-scrollbar { width: 15px; }';
+      document.head.append(s);
+    });
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.grid .block').first()).toBeVisible();
+  expect(await page.locator('.grid').evaluate((g) => g.offsetWidth - g.clientWidth)).toBe(15);
+  await expect.poll(() => page.locator('.top').evaluate((el) => parseFloat(getComputedStyle(el).paddingRight))).toBe(15);
+  for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
+    const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
+    const column = await page.locator(`.grid .column[data-day="${day}"]`).boundingBox();
+    expect(Math.abs(head.x - column.x)).toBeLessThan(1.5);
+    expect(Math.abs(head.width - column.width)).toBeLessThan(1.5);
+  }
+});
+
 // AC-2 (UI), AC-4 (UI): seven day heads with today marked; each day's all-day events and
 // untimed tasks in its own strip, up to four rows; timed events and task chips in their day's
 // column at their time, overlaps side by side, account words; the now line in today's column

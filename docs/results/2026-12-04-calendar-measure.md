@@ -16,7 +16,8 @@ one, Mondays one all-day event, and every day two tasks.
 | --- | --- | --- |
 | AC-11: range read of 1,000 events and 10,000 tasks under 20 ms, release | Medians of 16 to 85 ms over eight runs | **Not shown to pass:** 2 of 8 medians under 20 ms; both runs at load about 11 are 24 ms; best single read 15.5 ms. See #474 |
 | AC-12: ⌘7 to rows under 100 ms | 62, 84 and 68 ms to the first rows | Passes |
-| AC-12: Home open on Calendar after moving through 20 weeks under 130 MB | 182.3, 181.3 and 187.3 MB | **Fails**, #478 (Home's page process alone 110 to 116 MB) |
+| AC-12: Home open on Calendar after moving through 20 weeks under 130 MB | 182.3, 181.3 and 187.3 MB, read 3 s after the last move | **Fails**, #478 (Home's page process alone 110 to 116 MB) |
+| AC-12 as amended (D-9): the same, read 10 s after the last move | Master 168.2 to 173.2 MB; fix 1 of #478 141.4 to 162.5 MB (section below) | **Still fails** |
 | AC-12: 30 s after Home closes under 100 MB | 64.3 to 70.4 MB | Passes |
 | AC-12: Home's WebContent process gone after close | Gone after every close | Passes |
 | AC-12: five open and close cycles grow it by no more than 5 MB | 65.3 MB after cycle 1, 68.3 MB after cycle 5: +3.0 MB, last minus first. The five closes spread over 6.1 MB (64.3 to 70.4). Cycles 1 and 2 did not exercise Calendar; after the three that did: 70.4, 68.4, 68.3 MB | Passes on last minus first |
@@ -116,9 +117,15 @@ caught WebKit processes of another session's development build. Those are left o
 | Open on Calendar after 20 weeks, 10 s settled, five cycles | 168.2, 169.3, 170.3, 171.3, 173.2 MB | 156.4, 147.5, 141.4, 162.5, 148.5 MB |
 | Its page process: graphics | 27 to 28 MB | 20 MB in every cycle |
 | Its page process: WebKit malloc | 60 to 63 MB | 42 to 64 MB |
-| 30 s after close, five cycles | 65.3 to 70.3 MB | 61.5 to 78.4 MB |
+| 30 s after close, cycles 1 to 5 in order | 65.3, 66.3, 69.3, 70.3, 70.3 MB | 61.5, 67.5, 67.5, 78.4, 72.4 MB |
+| Five cycles, last minus first (AC-12: no more than 5 MB) | +5.0 MB: passes, at the limit | +10.9 MB: **fails** |
 
 - The fix takes 7 to 8 MB of graphics off the settled page, the same in every cycle.
+- The growth over five cycles is not in Home's page process, which was gone after every close.
+  With the fix, the GPU process went from 12 MB after cycle 1 to 18 MB after cycle 5 (25 MB after
+  cycle 4), the copy itself from 27 to 30 MB, and the pill's page from 16 to 18 MB. The load rose
+  from 5 to 39 during that run. Without the GPU process, the closes grow from 49.5 to 54.4 MB
+  (+4.9 MB). On master the copy itself grew from 26 to 30 MB, and the GPU process stayed at 18 MB.
 - WebKit malloc 10 s after the walk is freed garbage that WebKit has not yet collected. It depended
   on load in both copies: 29 to 32 MB in the probe of the same afternoon at load 4, and 42 to 64 MB
   here. Chromium's forced collection showed no memory kept by the page.
