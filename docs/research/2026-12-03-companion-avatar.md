@@ -7,8 +7,12 @@
 **Status:** the owner chose the character and the way to make it, and turned down Rive's paid
 plan, on 3 December 2026 ("Decided by the owner" below). Hyper is now built natively with Core
 Animation ("How Hyper is built, with no paid plan"); the Rive sections further down stay as the
-record of the earlier recommendation. Round three, Hyper alone, is [hyper.html](../ux/hyper.html).
-Questions 2, 3, 4 and 6 and the new questions 9 to 11 are open. Spec 391 is amended only after they are answered.
+record of the earlier recommendation. Rounds three and four, Hyper alone, are [hyper.html](../ux/hyper.html).
+**Round five, 4 December 2026:** [hyper-round-5.html](../ux/hyper-round-5.html) puts depth ("a 3D
+version"), size, feet, the dictating look, a reaction to the open panel and the working look to the
+owner as questions 12 to 18 ("Asked by the owner, 4 December 2026 (round five)" below). Nothing in
+round five is decided. Questions 2, 3, 4 and 6 are open too; question 2 (size) is asked again in round
+five. Spec 391 is amended only after they are answered.
 
 Library facts were checked on 3 December 2026 against the pages listed under "Sources". No
 published CPU or memory figures were found for any option, so cost claims below come from how each
@@ -73,6 +77,120 @@ After testing the real Hyper on his Mac (`docs/results/2026-12-04-hyper-gate.md`
 - **Dictating:** of four options on the page (round four), "B. Bars" (said directly in the avatar
   session): rounded bars beside the violet dot that jump with each syllable, and the dot pulses with
   the voice. They replace the three waves.
+
+## Asked by the owner, 4 December 2026 (round five)
+
+Said directly to the style coordinator (dictated), after he chose to see states and size on one
+page. These are asks, not yet decisions; the options are in
+[hyper-round-5.html](../ux/hyper-round-5.html), and spec 391 is amended only after he answers.
+
+- "I like the current Hyper version that we have, but I don't know if we could do some like a 3D
+  version of it, to be a bit more, you know. Because the two dimensions are a bit meh. If we could
+  do three dimensions it would be great."
+- "when the panel, you know when you click on Hyper and the panel is opened, I think it would be
+  cool to do some extra animation, like Hyper looking. Like the panel should be in the top left of
+  the head of Hyper. And I don't know, like doing some effect with hands or looking at the panel
+  instead of looking at me."
+- "when it's weighting [waiting], like the shapes, yeah, like something like moving the legs a
+  little bit or something like that. It would also be great."
+- "the bars when I'm dictating they're moving too fast. They should be like slow waves or
+  something like that I think."
+
+The last ask changes what he said earlier the same day: he had chosen "B. Bars" for dictating and
+said of the bars and the small movements "Good as they are" (D-11). It is recorded here as a new
+ask, not yet a decision; D-11 stands until he picks one of round five's options.
+
+Where the panel sits ("the top left of the head of Hyper") is behaviour, which the 0.2 coordinator
+owns (spec 391, R-10: today the sheet is centred on the bubble). Round five shows Hyper's reaction
+in both places and passes the question on (question 18); how Hyper reacts does not depend on it.
+
+### What round five offers
+
+Each question has two or three options, one recommended, and each option says what it would cost
+to build natively. The page keeps round four's rig: every state, reaction and small movement is a
+set of pose numbers (listed at the bottom of the page), and the Swift version eases between the
+same numbers.
+
+| Question | Options | Recommended, and why |
+| --- | --- | --- |
+| Depth | A, flat as today; B, more volume with the same technique; C, a real 3D model (shown as a 2D imitation, and said so on the page) | B: most of the 3D feeling, nothing new at rest, the same memory, and the morph into the pill unchanged |
+| Size | 60 pt (today), 72 pt, 96 pt, at real size on light and dark with a Dock-like bar | 72 pt: the smallest size where feet, hands and a turned head read |
+| Waiting | Two small feet, still at rest, and one more small movement: A, a weight shift; B, a foot tap; C, a small shuffle; or all three; or no feet | A: the calmest, and the whole body moves, so it reads when small |
+| Dictating | A, slower, smoothed bars; B, a slow wave that flows on its own, its height following the voice; C, three wide soft shapes | B: it is what he described, and each level only sets a height |
+| Panel open | A, looks at the panel; B, looks and presents it with a hand; C, leans towards it. Each is one short movement that settles into a still pose | B: it answers both the hands and the looking |
+| Working | A, round four's thinking (looks up, the dot circles its head); B, the dot breathes slowly (R-51 today); C, a light sweeps the visor | A: he has seen and liked it, and it reads when small |
+
+How each dictating option is driven from one level, set at most 30 times a second, each setting
+drawing once: A sets the eleven bar heights in one transaction and Core Animation eases them; B's
+flow is a repeating animation in the render tree and each level animates the wave's path between
+same-point shapes of different height; C sets three heights eased at three speeds. In every
+option the level is smoothed with a fast rise and a slow fall, and the violet dot pulses with it.
+
+### Real 3D (option C): what was checked, 4 December 2026
+
+HyperMe's minimum is macOS 13.0 (`app/src-tauri/tauri.conf.json`, `minimumSystemVersion`). Apple's
+pages were read on 4 December 2026 through the data file behind each documentation page (listed
+under "Sources"). No measurement was made; anything not confirmed on a fetched page says
+"unverified".
+
+- **SceneKit is deprecated.** Apple's SceneKit page: introduced in macOS 10.8, deprecated in macOS
+  26.0, with the banner "SceneKit is deprecated, use RealityKit instead. For more information, see
+  WWDC25 session 288". That session says: "This is a soft deprecation, meaning that existing
+  applications that use SceneKit will continue to work", "SceneKit is now entering maintenance
+  mode. Apple will only fix critical bugs", and for a new app "SceneKit is not recommended".
+  `SCNView` is macOS 10.8 and later, so it covers HyperMe's minimum.
+- **SceneKit can be still at rest.** `SCNView.rendersContinuously` is `false` by default: "the view
+  redraws its contents only when something in its scene graph change or animates". While
+  something animates it draws with Metal in the app. That its drawing counts in HyperMe's own
+  process is inferred from the renderer exposing the app's Metal device and command queue; no
+  fetched page states it (unverified).
+- **RealityKit's useful parts need macOS 15.** `ARView` is macOS 10.15 and later with a virtual
+  camera; SwiftUI's `RealityView` is macOS 15.0 and later; `BlendShapeWeightsComponent` (one shape
+  changing into another, which the morph into the pill needs) is macOS 15.0 and later;
+  `RealityRenderer` is macOS 15 and later. So RealityKit would mean either raising the minimum
+  from 13 to 15 or keeping today's Hyper for macOS 13 and 14.
+- **RealityKit draws all the time on the Mac.** An Apple engineer wrote on the developer forums
+  (August 2022) that `renderOptions` is not available on macOS and "the frame rate of your app is
+  set to the frame rate of the display". No documented way to pause `ARView` or `RealityView` was
+  found. That breaks "nothing runs per frame at rest" unless the view is removed whenever Hyper is
+  still (unverified whether that is cheap).
+- **A see-through window is unverified for both engines.** `SCNView.backgroundColor` says only
+  "SceneKit displays this color behind the contents of the rendered scene"; `ARView`'s backgrounds
+  are a colour, a skybox or the camera feed, with no mention of transparency. Hyper's panel is
+  transparent, so this needs a test before anything else.
+- **Cost.** Apple publishes no CPU or memory figures. Developer reports on Apple's forums, not
+  measured by us and not confirmed by Apple: an empty `ARView` on macOS at about 65% CPU against
+  0% for the same scene in SceneKit (March 2026); about 1 GB for a simple cube on the macOS 13
+  beta (August 2022); on iOS an empty RealityKit scene at about 330 MB against about 80 MB for
+  SceneKit (November 2020). Hyper's whole app is 57 to 62 MB today.
+- **The morph into the pill.** SceneKit's `SCNMorpher` and RealityKit's blend shapes both need the
+  two shapes to share the same points, so the pill has to be sculpted into the model as a second
+  shape. The voice inside the pill would stay flat layers drawn on top (our reading, not tested).
+- **Pre-rendered frames.** A layer's `contents` is animatable, so a film of Hyper could be played by
+  Core Animation, but Apple's own guide warns: "You would typically not use Core Animation to
+  replace the content of a view 60 times a second, such as in a cartoon". Whether such a film costs
+  nothing in HyperMe's process is unverified. Memory by arithmetic: one frame at 120 pt on a 2x
+  screen is 240 x 240 x 4 = 230,400 bytes, so 60 frames are about 13.8 MB, and a pill frame of
+  480 x 240 doubles that; at 96 pt, 100 frames are about 14.7 MB. HEVC video with alpha plays in
+  `AVPlayerLayer` with a transparent background since macOS Catalina (WWDC 2019 session 506), at a
+  decoder's cost while it plays (not measured). Either way each movement is fixed when it is
+  rendered: no head that follows the pointer, and every state, size and reaction needs its own set.
+- **Who makes the model, with no paid tool.** Blender is "GPL 3.0 or later", and its manual says
+  "The GPL only applies to the Blender application and not the artwork you create with it"
+  (Blender's repository; blender.org's own licence page could not be fetched, so its wording is
+  unverified). Blender exports `.usdz` and USD, with shape keys as USD blend shapes and armatures
+  as skeletons, and glTF (its exporter is Apache-2.0). Apple's Reality Composer Pro 3 is free but
+  "requires macOS 26.5 or later"; Reality Converter is no longer listed. Sculpting, rigging and
+  animating a character is a different skill from the drawing done so far; time is not estimated.
+- **Licences.** SceneKit and RealityKit are part of macOS. Google's Filament is Apache-2.0 with a
+  Metal backend, but it would be a new renderer in HyperMe's process; not looked at further.
+
+**Reading.** A real model is possible, but it is the only option in round five that could break
+the budgets, and at 60 to 96 pt it looks close to B. The one engine that fits macOS 13 and can be
+still at rest is the deprecated one. So round five recommends B and leaves C for later: if he
+still wants it after seeing B on his Mac, the first step is a measured spike of an `SCNView` in
+the transparent panel (does it draw on a see-through window, what it adds to memory, what it
+costs while a movement plays).
 
 **Squash-merge planned.** This pull request is to be squash-merged with an edited message, so the
 name dropped from round two (it clashes with another company's product), still in one commit message
@@ -415,9 +533,53 @@ Slice 1's Swift skeleton stays: the panel, the link, and the events and commands
 9. **Does Hyper look right?** *Answered, 3 December 2026: "I like it, looks great", with one change to
    dictating (above).*
 10. **Dictating:** *answered with question 9: the glass pill with the violet dot on the left.*
-11. **Motion when waiting:** too much, too little or right?
+11. **Motion when waiting:** *answered, 4 December 2026: a small movement every 20 to 60 s (D-11).*
+
+Round five, 4 December 2026, all open ([hyper-round-5.html](../ux/hyper-round-5.html), section 8):
+
+12. **How solid should Hyper look?** Flat as today, more volume, or a real 3D model. Recommended:
+    more volume.
+13. **How big?** (Question 2 again.) 60, 72 or 96 pt. Recommended: 72 pt.
+14. **Small feet, and which foot movement while waiting?** A weight shift, a foot tap, a small
+    shuffle, all three, or no feet. Recommended: the weight shift.
+15. **What replaces the fast bars while dictating?** Slower bars, a slow wave, or wide soft shapes.
+    Recommended: the slow wave.
+16. **How should Hyper react when the panel opens?** Looks at it, looks and presents it with a
+    hand, or leans towards it. Recommended: looks and presents.
+17. **How should Hyper look while it works?** The dot circles its head, the dot breathes, or a
+    light sweeps the visor. Recommended: the dot circles its head.
+18. **Where should the panel sit?** Centred above Hyper as today, or up and to the left of its
+    head. Passed on to the 0.2 coordinator, who owns it; no recommendation from the look side.
 
 ## Sources
+
+Added 4 December 2026 for real 3D (round five), all fetched that day. Apple's documentation pages
+were read through their data files, `https://developer.apple.com/tutorials/data/documentation/<path>.json`:
+[SceneKit](https://developer.apple.com/documentation/scenekit),
+[SCNView](https://developer.apple.com/documentation/scenekit/scnview),
+[rendersContinuously](https://developer.apple.com/documentation/scenekit/scnview/renderscontinuously),
+[SCNSceneRenderer](https://developer.apple.com/documentation/scenekit/scnscenerenderer),
+[SCNView.backgroundColor](https://developer.apple.com/documentation/scenekit/scnview/backgroundcolor),
+[SCNMorpher](https://developer.apple.com/documentation/scenekit/scnmorpher),
+[ARView](https://developer.apple.com/documentation/realitykit/arview),
+[RealityView](https://developer.apple.com/documentation/realitykit/realityview),
+[RealityRenderer](https://developer.apple.com/documentation/realitykit/realityrenderer),
+[BlendShapeWeightsComponent](https://developer.apple.com/documentation/realitykit/blendshapeweightscomponent),
+[Core Animation](https://developer.apple.com/documentation/quartzcore).
+Also: [WWDC25 session 288, Bring your SceneKit project to RealityKit](https://developer.apple.com/videos/play/wwdc2025/288/),
+[WWDC19 session 506, HEVC video with alpha](https://developer.apple.com/videos/play/wwdc2019/506/),
+[Core Animation guide, animatable properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CoreAnimation_guide/AnimatableProperties/AnimatableProperties.html)
+(page dated 9 March 2015),
+[Apple's AR tools page](https://developer.apple.com/augmented-reality/tools/),
+developer forum threads [712594](https://developer.apple.com/forums/thread/712594) (August 2022),
+[817695](https://developer.apple.com/forums/thread/817695) (March 2026),
+[667657](https://developer.apple.com/forums/thread/667657) (November 2020) and
+[787674](https://developer.apple.com/forums/thread/787674) (June 2025, Reality Converter),
+[Blender's licence](https://projects.blender.org/blender/blender/raw/branch/main/release/license/license.md),
+[Blender manual, licence](https://projects.blender.org/blender/blender-manual/raw/branch/main/manual/getting_started/about/license.rst),
+[Blender manual, USD](https://projects.blender.org/blender/blender-manual/raw/branch/main/manual/files/import_export/usd.rst),
+[glTF-Blender-IO](https://github.com/KhronosGroup/glTF-Blender-IO),
+[Filament](https://github.com/google/filament).
 
 Added 3 December 2026 for the route without a paid plan:
 [Rive pricing](https://rive.app/pricing), [Rive CLI commands](https://rive.app/docs/cli/reference/commands.md),
