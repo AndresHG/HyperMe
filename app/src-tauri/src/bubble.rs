@@ -102,11 +102,19 @@ impl Bubble {
         }
     }
 
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "used by the macOS app only")
+    )]
     pub fn set_label(&mut self, label: String) {
         self.label = label;
     }
 
     /// The label is meant to be on screen now.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "used by the macOS app only")
+    )]
     pub fn shown(&self) -> bool {
         self.shown
     }

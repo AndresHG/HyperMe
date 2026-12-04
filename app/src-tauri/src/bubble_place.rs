@@ -9,6 +9,10 @@ use hyperme_core::geometry::{self, Edge, Place, Point, Rect};
 use serde::{Deserialize, Serialize};
 
 /// The file in the app's data folder that holds the saved places.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "used by the macOS app only")
+)]
 pub const FILE: &str = "bubble-place.json";
 
 /// A screen arrangement: the screens' full frames, in order, rounded to the point. Two
@@ -77,6 +81,10 @@ pub struct Places(BTreeMap<String, Saved>);
 
 impl Places {
     /// No saved place.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "used by the macOS app only")
+    )]
     pub const fn empty() -> Places {
         Places(BTreeMap::new())
     }
