@@ -61,6 +61,34 @@ impl Config {
                 )?;
             }
         }
+        // Spec 391, AC-17: a quick-sheet shortcut the user set must share no key with the
+        // dictation key or the command key, and must not be a macOS shortcut.
+        if let Some(sheet) = &d.sheet_hotkey {
+            if !matches!(sheet, super::Hotkey::Chord { .. }) {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    "must be a chord such as \"ctrl+option+space\": the shortcut is pressed, \
+                     not held"
+                        .to_owned(),
+                )?;
+            }
+            if let Some(what) = d.sheet_shortcut_clash() {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    format!(
+                        "overlaps the {what}, so both would start: choose a chord that shares \
+                         no key with it"
+                    ),
+                )?;
+            }
+            if is_system_shortcut(sheet) {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    "is a macOS or app shortcut (such as ⌘Space, ⌘Tab or ⌘C): choose another"
+                        .to_owned(),
+                )?;
+            }
+        }
         range("dictation.min_hold_ms", d.min_hold_ms, 50, 2000)?;
         range("dictation.max_length_s", d.max_length_s, 5, 600)?;
         range("dictation.double_tap_ms", d.double_tap_ms, 100, 1000)?;

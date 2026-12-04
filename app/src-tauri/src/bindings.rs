@@ -147,6 +147,9 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::sheet::sheet_review,
         crate::sheet::sheet_close,
         crate::sheet::sheet_touched,
+        crate::ask_box::sheet_ask,
+        crate::ask_box::sheet_ask_focus,
+        crate::ask_box::sheet_ask_release,
         crate::walkthrough::onboarding_checks,
         crate::walkthrough::onboarding_mic,
         crate::walkthrough::onboarding_request,
@@ -182,6 +185,8 @@ pub fn events<R: tauri::Runtime>() -> Builder<R> {
             crate::events::ConnectorApproval,
             crate::events::ConnectorApprovalClosed,
             crate::events::SheetKey,
+            crate::events::AskText,
+            crate::events::AskStatus,
         ])
         // Ids, sizes and milliseconds stay far below 2^53, so they are plain numbers in
         // TypeScript rather than bigints.

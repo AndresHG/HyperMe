@@ -499,3 +499,37 @@ fn bad_commands_config_is_refused() {
         assert!(error.contains(key), "{key}: {error}");
     }
 }
+
+/// Spec 391, AC-9 (R-23): text typed in the quick sheet's ask box goes through the same stages
+/// with no name before it: a question reaches the `answer` tool (the app then asks it in Chat),
+/// and "add a task …" hits its keyword and reaches `add_tasks` (the app shows its card).
+#[tokio::test]
+async fn typed_text_routes_as_if_said_after_the_name() {
+    let world = world();
+    let classifier = Fake::classifying("question");
+    let fields = Fake::answering(vec![call(
+        "answer",
+        json!({"question": "when is the dentist?"}),
+    )]);
+    let question = stages(&world, &classifier, &fields)
+        .understand("when is the dentist?", &context())
+        .await;
+    assert!(
+        matches!(&question, Understood::Call { call, .. } if call.tool.name == "answer"),
+        "{question:?}"
+    );
+
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call(
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the bank"}]}),
+    )]);
+    let task = stages(&world, &classifier, &fields)
+        .understand("add a task call the bank", &context())
+        .await;
+    assert!(
+        matches!(&task, Understood::Call { call, .. } if call.tool.name == "add_tasks"),
+        "{task:?}"
+    );
+    assert!(classifier.asked().is_empty(), "the keyword decides");
+}

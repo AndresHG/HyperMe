@@ -6,6 +6,9 @@
 
 #[cfg(target_os = "macos")]
 mod approvals;
+// Spec 391, slice 4: the quick sheet's ask box.
+#[cfg(target_os = "macos")]
+mod ask_box;
 #[cfg(target_os = "macos")]
 mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
@@ -423,8 +426,9 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
     tauri_panel! {
         panel!(PillPanel {
             config: {
-                // R-23: never key, never main, so typing stays in the app in front.
-                can_become_key_window: false,
+                // R-23: never main, and key only while the quick sheet's ask box has the cursor
+                // (spec 391, R-24), so typing otherwise stays in the app in front.
+                can_become_key_window: crate::runtime::panel_may_become_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -496,7 +500,10 @@ mod tests {
         let main = include_str!("main.rs");
         let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
         let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
-        assert!(pill.contains("can_become_key_window: false"));
+        // Key only while the ask box has the cursor (spec 391, R-24): the one rule, read when
+        // AppKit asks, and false until the box is clicked.
+        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
+        assert!(!crate::runtime::panel_may_become_key());
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

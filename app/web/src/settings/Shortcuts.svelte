@@ -22,6 +22,19 @@
   let commandPicked = $state<string | null>(null);
   const commandChoice = $derived(commandPicked ?? (commandKey === '' ? 'none' : PRESETS.includes(commandKey) ? commandKey : 'chord'));
 
+  // Spec 391, R-6 (QS-4): the quick-sheet shortcut, a 0.2 surface. Pressed, it opens the sheet
+  // with the cursor in its ask box, or closes it. ⌃⌥Space unless another chord is set; a chord
+  // that shares a key with the dictation or command key is refused by the config check (AC-17).
+  const sheetKey = $derived(s.view?.config?.sheet_hotkey ?? null);
+  const sheetClash = $derived(s.view?.config?.sheet_hotkey_clash ?? null);
+  let sheetPicked = $state<string | null>(null);
+  const sheetChoice = $derived(sheetPicked ?? (sheetKey === null ? 'default' : 'chord'));
+
+  function chooseSheet(e: Event & { currentTarget: HTMLSelectElement }) {
+    sheetPicked = e.currentTarget.value;
+    if (sheetPicked === 'default') s.save('dictation', 'sheet_hotkey', '');
+  }
+
   function chooseCommand(e: Event & { currentTarget: HTMLSelectElement }) {
     commandPicked = e.currentTarget.value;
     if (commandPicked === 'none') s.save('dictation', 'command_hotkey', '');
@@ -66,6 +79,26 @@
           aria-label="Command key chord"
           value={commandKey !== '' && !PRESETS.includes(commandKey) ? commandKey : ''}
           onchange={(e) => s.save('dictation', 'command_hotkey', e.currentTarget.value)}
+        /></span
+      >
+    </div>
+    <div class="row" data-words="quick sheet shortcut ask box hyper press ctrl option space">
+      <div class="what">
+        Quick sheet (press)<small>Opens the quick sheet with the cursor in its ask box, or closes it. Takes effect after a restart.</small>
+        {#if sheetClash}<small class="bad">Shares a key with your {sheetClash}, so it is off: choose another chord.</small>{/if}
+      </div>
+      <span
+        ><select value={sheetChoice} onchange={chooseSheet} aria-label="Quick sheet shortcut">
+          <option value="default">⌃⌥Space</option>
+          <option value="chord">Chord…</option>
+        </select>
+        <input
+          type="text"
+          class:hidden={sheetChoice !== 'chord'}
+          placeholder="ctrl+option+space"
+          aria-label="Quick sheet chord"
+          value={sheetKey ?? ''}
+          onchange={(e) => s.save('dictation', 'sheet_hotkey', e.currentTarget.value)}
         /></span
       >
     </div>

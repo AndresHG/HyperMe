@@ -17,6 +17,11 @@ pub struct Dictation {
     /// Optional and unset by default; Settings offers it in slice 5.
     #[serde(default, deserialize_with = "command_hotkey")]
     pub command_hotkey: Option<Hotkey>,
+    /// Spec 391, R-6 (QS-4): pressed, it opens the quick sheet with the cursor in the ask box,
+    /// or closes it. Unset means [`SHEET_HOTKEY`]; set only when the user chose another. Only
+    /// with the 0.2 preview on.
+    #[serde(default, deserialize_with = "sheet_hotkey")]
+    pub sheet_hotkey: Option<Hotkey>,
     /// R-5: a shorter hold pastes nothing.
     pub min_hold_ms: u64,
     /// R-7.
@@ -495,6 +500,45 @@ fn command_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotke
         .map(|value| Hotkey::parse(&value, "dictation.command_hotkey"))
         .transpose()
         .map_err(serde::de::Error::custom)
+}
+
+/// `dictation.sheet_hotkey`: a hotkey whose errors name its own key.
+fn sheet_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|value| Hotkey::parse(&value, "dictation.sheet_hotkey"))
+        .transpose()
+        .map_err(serde::de::Error::custom)
+}
+
+/// The quick-sheet shortcut when none is set: ⌃⌥Space (spec 391, QS-4).
+pub const SHEET_HOTKEY: &str = "ctrl+option+space";
+
+impl Dictation {
+    /// The quick-sheet shortcut in use: the one set, else [`SHEET_HOTKEY`] (spec 391, R-6).
+    pub fn sheet_shortcut(&self) -> Hotkey {
+        self.sheet_hotkey.clone().unwrap_or_else(|| {
+            Hotkey::parse(SHEET_HOTKEY, "dictation.sheet_hotkey").expect("the default parses")
+        })
+    }
+
+    /// Why the quick-sheet shortcut in use cannot be listened to, if it cannot: it shares a key
+    /// with the dictation key or the command key, so both would start (spec 391, AC-17). A set
+    /// shortcut never clashes (the config check refuses it); the default can, with Right
+    /// Option as the dictation key, and is then left unheard until another is chosen.
+    pub fn sheet_shortcut_clash(&self) -> Option<&'static str> {
+        let shortcut = self.sheet_shortcut();
+        if validate::hotkeys_overlap(&shortcut, &self.hotkey) {
+            Some("dictation key")
+        } else if self
+            .command_hotkey
+            .as_ref()
+            .is_some_and(|command| validate::hotkeys_overlap(&shortcut, command))
+        {
+            Some("command key")
+        } else {
+            None
+        }
+    }
 }
 
 impl Hotkey {

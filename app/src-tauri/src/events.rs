@@ -34,6 +34,18 @@ pub struct CardKeys(pub String);
 #[tauri_specta(event_name = "sheet-key")]
 pub struct SheetKey(pub String);
 
+/// A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
+/// R-23): the page puts them in the box.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-text")]
+pub struct AskText(pub String);
+
+/// How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
+/// message, or empty once it is over.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-status")]
+pub struct AskStatus(pub String);
+
 /// An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "chat://progress")]
