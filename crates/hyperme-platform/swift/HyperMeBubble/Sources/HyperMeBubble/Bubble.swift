@@ -34,6 +34,10 @@ public enum BubbleActivity: UInt8, Sendable {
     case idle = 0
     case listening = 1
     case working = 2
+    /// Briefly after a finished dictation, then idle (Rust holds the idle back).
+    case done = 3
+    /// Briefly after a failed dictation, then idle.
+    case error = 4
 }
 
 /// What Rust asks of the bubble (R-47).
@@ -44,10 +48,16 @@ public enum BubbleCommand: Equatable, Sendable {
     case ring(on: Bool, breathe: Bool)
     case sheetOpen(Bool)
     case activity(BubbleActivity)
+    /// The voice level while listening, 0 to 1, at most 30 times a second.
+    case level(Float)
 
+    /// The activity and the level only recolour or animate the bubble, so they are shown at once,
+    /// even mid-drag.
     var isActivity: Bool {
-        if case .activity = self { return true }
-        return false
+        switch self {
+        case .activity, .level: true
+        default: false
+        }
     }
 }
 
@@ -60,6 +70,7 @@ public struct DrawnState: Equatable, Sendable {
     public var breathe = false
     public var sheetOpen = false
     public var activity = BubbleActivity.idle
+    public var level: Float = 0
 }
 
 /// The bubble's cell, as `hyperme_core::geometry::CELL`.
@@ -241,7 +252,13 @@ public final class BubbleController {
         case .sheetOpen(let open):
             state.sheetOpen = open
             watchOutside(open)
+        case .level(let level):
+            // Only while listening: a level queued before Listening or after it is dropped, and
+            // one that is not a number (NaN passes min and max) is never drawn.
+            guard state.activity == .listening, level.isFinite else { return }
+            state.level = min(max(level, 0), 1)
         case .activity(let activity):
+            if activity != state.activity { state.level = 0 }
             state.activity = activity
             #if HYPER_SPIKE
             spike?.activity(activity)
@@ -321,8 +338,10 @@ public final class BubbleController {
         dragging = false
     }
 
-    /// R-7: the bubble is dragged only at rest, never during a dictation (the pill is beside it).
-    var mayDrag: Bool { state.activity == .idle }
+    /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
+    /// it); done and error come after it, so it may be. Rust agrees: its busy flag clears with the
+    /// engine's Idle, which comes straight after Done or Failed.
+    var mayDrag: Bool { state.activity != .listening && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {
@@ -434,7 +453,8 @@ final class BubbleView: NSView {
 
     static func fill(_ activity: BubbleActivity) -> CGColor {
         switch activity {
-        case .idle: NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
+        // Done and error draw nothing new on the placeholder; Hyper draws them.
+        case .idle, .done, .error: NSColor(srgbRed: 0.15, green: 0.15, blue: 0.17, alpha: 1).cgColor
         case .listening: NSColor(srgbRed: 0.49, green: 0.36, blue: 1, alpha: 1).cgColor
         case .working: NSColor(srgbRed: 0.71, green: 0.64, blue: 1, alpha: 1).cgColor
         }
