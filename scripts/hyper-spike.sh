@@ -1,7 +1,9 @@
 #!/bin/sh
 # Spec 391, the Hyper spike: one short test copy with the 0.2 preview on and
-# `HYPERME_HYPER_SPIKE`, which shows 90 s each of today's placeholder bubble, Hyper still, Hyper
-# alive and Hyper listening (a voice level 30 times a second); see Hyper.swift, `HyperSpike`.
+# `HYPERME_HYPER_SPIKE`, which shows 90 s each of the empty bubble (Hyper hidden; the placeholder
+# dot is gone since 4 December 2026), Hyper still, Hyper alive and Hyper listening (a voice level
+# 30 times a second); see Hyper.swift, `HyperSpike`. Hyper is 120 pt unless HYPERME_HYPER_SIZE says
+# otherwise (60 is the bubble that ships); the report gives the size from the spike's log.
 # For each phase it measures, from 20 s to 80 s into it (60 s):
 #   - the physical footprint (`footprint`) of the copy alone, and with the WebKit helpers new
 #     since it started (as scripts/gate-391.sh);
@@ -26,7 +28,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol,gate391." >&2; exit 1; }
-# The spike is compiled only into gate391 builds; a release build would show the plain dot.
+# The spike is compiled only into gate391 builds; a release build has no phases.
 nm "$app" 2>/dev/null | grep -q HyperSpike ||
   { echo "$app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
@@ -73,7 +75,7 @@ kill -0 "$app_pid" 2>/dev/null || { echo "spike: the copy stopped at launch." >&
 
 rows=""
 k=0
-for phase in "Today's placeholder bubble" "Hyper, still" "Hyper, alive" "Hyper, listening (level 30 a second)"; do
+for phase in "Empty bubble (Hyper hidden)" "Hyper, still" "Hyper, alive" "Hyper, listening (level 30 a second)"; do
   s=$((k * 90))
   until_s $((s + 20))
   a0=$(cpu_app); t0=$(cpu_all); w0=$(cpu_ws)
@@ -93,6 +95,7 @@ report="# Hyper spike (spec 391), $(date +%Y-%m-%d)
 - Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
 - Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release, \`HYPERME_HYPER_SPIKE\`
 - Tool: \`scripts/hyper-spike.sh\` (\`footprint\`, \`ps\`); each phase measured from 20 s to 80 s into it
+- Hyper's size: $(awk 'NR==1 && /^size-/ { sub(/^size-/, "", $1); print $1 " pt"; f=1 } END { if (!f) print "unknown" }' "$work/spike.log")
 - Phases logged: $(tr '\n' ' ' < "$work/spike.log")
 
 | Phase (60 s) | Footprint, app | Footprint, app and new WebKit helpers | CPU, app | CPU, app and helpers | CPU, WindowServer |
