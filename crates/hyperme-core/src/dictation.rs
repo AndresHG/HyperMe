@@ -555,11 +555,12 @@ where
             });
             return Flow::Ended;
         }
-        // R-32.
+        // The microphone is capturing now, so Recording goes out before the start sound (R-32):
+        // `NSSound` holds this thread for 13 ms at the median and up to 77 ms (#441).
+        emit(Status::Recording);
         if settings.sounds {
             sounds.play(Sound::Start);
         }
-        emit(Status::Recording);
         // Spec 151, R-1: the selection is read on its own thread while recording, so key-down
         // to recording is untouched; only an edit waits for it.
         let probe = edits
