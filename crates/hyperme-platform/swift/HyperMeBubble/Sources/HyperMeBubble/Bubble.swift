@@ -423,12 +423,12 @@ public final class BubbleController {
     }
 }
 
-/// PLACEHOLDER, to be replaced by the direction the behaviour side will send with the sheet-open
-/// command (`sheetOpen(true, side)` with the six `HyperPanel` names). Until it arrives Hyper looks
-/// straight up whenever the sheet is open, even when the sheet opens below the bubble (top edge)
-/// or beside it (a side edge), as R-10 has it today. Swift computes no edges or screen geometry:
-/// where the sheet is stays Rust's to say.
-func sheetDirection() -> HyperPanel { .above }
+/// Where Hyper looks: the open sheet's side as Rust sent it (R-10, the owner's rule of
+/// 4 December 2026), straight above when an open sheet came without one, nowhere when closed.
+/// Swift computes no edges or screen geometry: where the sheet is stays Rust's to say.
+func sheetPanel(_ state: DrawnState) -> HyperPanel? {
+    state.sheetOpen ? (state.sheetSide ?? .above) : nil
+}
 
 /// How Hyper waits in the bubble when nothing happens: one constant, so the owner's choice is a
 /// one-line change. `.alive` breathes and blinks all day (repeating animations in Core Animation's
@@ -549,7 +549,7 @@ final class BubbleView: NSView {
         built?.isHidden = !live
         ring.isHidden = !state.ringOn
         CATransaction.commit()
-        let panel = state.sheetOpen ? sheetDirection() : nil
+        let panel = sheetPanel(state)
         guard live else {
             if let built {
                 if wasLive || before == nil { rest(built) }
@@ -563,7 +563,8 @@ final class BubbleView: NSView {
             return
         }
         if let next { show(next, animated: true) }
-        if state.sheetOpen != before.sheetOpen { hyper.setPanel(panel) }
+        // Opened, closed, or moved to another side while open (a drag re-places the sheet).
+        if panel != sheetPanel(before) { hyper.setPanel(panel) }
         // Each level command draws once (R-51), the same value again included: a level held at
         // 1 still moves the bars. A level command changes the level or nothing at all, and every
         // other command that changes something changes another field, so the bars are drawn when

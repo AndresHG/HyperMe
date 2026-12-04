@@ -626,7 +626,7 @@ final class BubbleTests: XCTestCase {
         }
         controller.apply(.show(true))
         XCTAssertEqual(hyper.mode, .working)
-        XCTAssertEqual(hyper.panel, sheetDirection())
+        XCTAssertEqual(hyper.panel, .above, "an open sheet with no side: straight above")
         XCTAssertNotNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
         XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "no breaths replayed")
         controller.apply(.activity(.idle))
@@ -687,18 +687,38 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// R-47: the sheet opening turns Hyper to it and closing turns it back; the placeholder's
-    /// dimming is gone. The direction is today's placeholder: straight above.
-    func testTheSheetTurnsHyperToItWithoutDimming() {
+    /// R-10, R-47: the sheet opening turns Hyper to the side Rust sent and closing turns it back;
+    /// the placeholder's dimming is gone. Each of the six sides reaches Hyper, a side that changes
+    /// while open turns it again, and an open sheet with side 0 falls back to straight above.
+    func testTheSheetTurnsHyperToItsSideWithoutDimming() {
         let controller = makeShownController()
         let view = controller.view
-        XCTAssertEqual(sheetDirection(), .above)
-        controller.apply(.sheetOpen(true))
-        XCTAssertEqual(view.hyper.panel, .above)
-        XCTAssertEqual(view.drawing.opacity, 1)
-        XCTAssertEqual(view.hyper.opacity, 1)
+        let sides: [(UInt8, HyperPanel)] = [
+            (1, .upLeft), (2, .above), (3, .upRight), (4, .downLeft), (5, .below), (6, .downRight),
+        ]
+        for (raw, panel) in sides {
+            controller.apply(.sheetOpen(true, side: raw))
+            XCTAssertEqual(view.hyper.panel, panel, "side \(raw)")
+            XCTAssertEqual(view.drawing.opacity, 1)
+            XCTAssertEqual(view.hyper.opacity, 1)
+        }
         controller.apply(.sheetOpen(false))
         XCTAssertNil(view.hyper.panel)
+        controller.apply(.sheetOpen(true, side: 0))
+        XCTAssertEqual(view.hyper.panel, .above, "open with no side: straight above")
+        controller.apply(.sheetOpen(false))
+        XCTAssertNil(view.hyper.panel)
+        controller.apply(.show(false))
+    }
+
+    /// R-10: hidden while the sheet moves, Hyper shows the latest side when shown again.
+    func testShownAgainHyperLooksAtTheLatestSide() {
+        let controller = makeShownController()
+        controller.apply(.sheetOpen(true, side: 1))
+        controller.apply(.show(false))
+        controller.apply(.sheetOpen(true, side: 6))
+        controller.apply(.show(true))
+        XCTAssertEqual(controller.view.hyper.panel, .downRight)
         controller.apply(.show(false))
     }
 
