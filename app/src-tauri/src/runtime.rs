@@ -1391,14 +1391,7 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
 /// Takes the command card's step off the screen when `which` holds for it, ending it as
 /// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card).
 pub fn drop_command_if(app: &AppHandle, which: impl FnOnce(&crate::voice_commands::Step) -> bool) {
-    let dropped = {
-        let mut shared = lock(app);
-        if shared.command.step().is_some_and(which) {
-            shared.command.take()
-        } else {
-            None
-        }
-    };
+    let dropped = lock(app).command.take_if(which);
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
         settle(app);
@@ -1733,20 +1726,25 @@ pub fn card_draft_apply(
     subject: String,
     text: String,
 ) -> Result<(), String> {
-    let card = {
-        let mut shared = lock(&app);
-        match shared.command.step_for_mut(serial) {
-            Some(crate::voice_commands::Step::Mail {
-                step: crate::mail_draft::Step::Card(card),
-                ..
-            }) => {
-                card.edit(&to, &subject, &text)?;
-                (**card).clone()
-            }
-            _ => return Err("That draft is no longer on the card".to_owned()),
-        }
+    let gone = || "That draft is no longer on the card".to_owned();
+    let card = match lock(&app).command.step_for_mut(serial) {
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(card),
+            ..
+        }) => (**card).clone(),
+        _ => return Err(gone()),
     };
-    let mut view = crate::mail_draft::rebuilt(&app, &card)?;
+    // Built first, kept only when it worked (review of PR 470).
+    let (edited, mut view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
+        crate::mail_draft::rebuilt(&app, c)
+    })?;
+    match lock(&app).command.step_for_mut(serial) {
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(card),
+            ..
+        }) => **card = edited,
+        _ => return Err(gone()),
+    }
     view.serial = serial;
     end_edit(&app, view);
     Ok(())

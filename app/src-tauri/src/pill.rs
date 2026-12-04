@@ -906,6 +906,16 @@ impl<S> CommandSlot<S> {
         self.held.as_ref().map(|(_, step)| step)
     }
 
+    /// Takes the step held when `which` holds for it (spec 381 R-2: the 0.3 switch turned off
+    /// takes a Draft's step, and leaves any other).
+    pub fn take_if(&mut self, which: impl FnOnce(&S) -> bool) -> Option<S> {
+        if self.step().is_some_and(which) {
+            self.take()
+        } else {
+            None
+        }
+    }
+
     /// The step held by the card `serial`, to change in place (a draft's Edit).
     pub fn step_for_mut(&mut self, serial: u64) -> Option<&mut S> {
         self.held

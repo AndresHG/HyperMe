@@ -104,6 +104,90 @@ pub async fn run_ticket<C: Confirmer + Sync>(
 /// How long a ticket's write may take after ↵ before the card says so.
 pub const WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The card was the confirmation: ↵ was already pressed (a ticket's or a draft's card).
+#[derive(Debug, Clone, Copy)]
+pub struct Pressed;
+
+impl Confirmer for Pressed {
+    async fn confirm(&self, _: &Preview) -> Decision {
+        Decision::Enter
+    }
+}
+
+/// The limit on a write after ↵, and what the card says when it runs out.
+struct Limit {
+    time: std::time::Duration,
+    /// Answers the approval cards the server asks for while the write waits, whose time does
+    /// not count (spec 381 R-20). `None`: nobody answers (a ticket), and the limit runs straight.
+    approver: Option<std::sync::Arc<dyn hyperme_core::approval::Approver>>,
+    timed_out: String,
+}
+
+/// What the card says when the server answers the write with an error.
+enum OnRefusal<'a> {
+    /// The server's own words, cut to 200 characters, or these when it gave none.
+    ServerWords(&'a str),
+    /// These words, never the server's: they may quote what was written (spec 381 R-30).
+    Fixed(&'a str),
+}
+
+/// What one write after ↵ came to.
+enum Written {
+    Dropped,
+    Answered(Value),
+}
+
+/// One write after ↵ on a card, shared by tickets and drafts: the card first (Esc sends
+/// nothing), then `check` on the arguments, then `tool` called exactly once under `limit`, never
+/// retried, and an answer marked as an error refused in `on_refusal`'s words. A failure or a
+/// timeout after ↵ is reported, never repeated (spec 27 R-16, spec 381 R-20).
+#[allow(clippy::too_many_arguments)]
+async fn write_after_enter<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    tool: &str,
+    args: Value,
+    preview: &Preview,
+    confirmer: &C,
+    check: impl FnOnce(&Value) -> Result<(), ActionError>,
+    limit: Limit,
+    on_refusal: OnRefusal<'_>,
+) -> Result<Written, ActionError> {
+    if confirmer.confirm(preview).await == Decision::Esc {
+        return Ok(Written::Dropped);
+    }
+    check(&args)?;
+    let Value::Object(arguments) = args else {
+        return Err(ActionError::Refused(format!(
+            "{tool}: the arguments must be an object"
+        )));
+    };
+    let cards = hyperme_core::approval::OpenCards::default();
+    let approver = match limit.approver {
+        Some(approver) => cards.approver(approver),
+        None => std::sync::Arc::new(hyperme_core::approval::Unattended),
+    };
+    let allowlist = [tool.to_owned()];
+    let call = server.call_tool_with(tool, Some(arguments), &allowlist, &*approver);
+    let result = hyperme_core::approval::within(limit.time, &cards, call)
+        .await
+        .ok_or(ActionError::TimedOut(limit.timed_out))?
+        .map_err(ActionError::Connector)?;
+    let answer = serde_json::to_value(&result).unwrap_or_default();
+    if answer["isError"] == Value::Bool(true) {
+        let words = match on_refusal {
+            OnRefusal::ServerWords(otherwise) => answer["content"][0]["text"]
+                .as_str()
+                .unwrap_or(otherwise)
+                .chars()
+                .take(200)
+                .collect(),
+            OnRefusal::Fixed(words) => words.to_owned(),
+        };
+        return Err(ActionError::Refused(words));
+    }
+    Ok(Written::Answered(answer))
+}
+
 /// [`run_ticket`] with its own limit on the write, for tests.
 pub async fn run_ticket_within<C: Confirmer + Sync>(
     server: &RemoteServer,
@@ -111,40 +195,33 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
     confirmer: &C,
     limit: std::time::Duration,
 ) -> Result<TicketEnd, ActionError> {
-    if confirmer.confirm(&plan.preview).await == Decision::Esc {
-        return Ok(TicketEnd::Dropped);
-    }
-    let Value::Object(arguments) = plan.arguments.clone() else {
-        return Err(ActionError::Refused(
-            "a ticket's arguments must be an object".to_owned(),
-        ));
-    };
-    let call = server.call_tool(
-        &plan.tool,
-        Some(arguments),
-        std::slice::from_ref(&plan.tool),
+    let timed_out = format!(
+        "No answer in {} s; check {} before you ask again: it may have been made",
+        limit.as_secs().max(1),
+        plan.check_in
     );
-    let result = tokio::time::timeout(limit, call)
-        .await
-        .map_err(|_| {
-            ActionError::TimedOut(format!(
-                "No answer in {} s; check {} before you ask again: it may have been made",
-                limit.as_secs().max(1),
-                plan.check_in
-            ))
-        })?
-        .map_err(ActionError::Connector)?;
-    let answer = serde_json::to_value(&result).unwrap_or_default();
-    if answer["isError"] == Value::Bool(true) {
-        let text = answer["content"][0]["text"]
-            .as_str()
-            .unwrap_or("the server refused the ticket");
-        return Err(ActionError::Refused(text.chars().take(200).collect()));
-    }
-    Ok(
-        hyperme_core::commands::ticket::created_with(&answer, &plan.created)
-            .map_or(TicketEnd::Made, TicketEnd::Created),
+    let written = write_after_enter(
+        server,
+        &plan.tool,
+        plan.arguments.clone(),
+        &plan.preview,
+        confirmer,
+        |_| Ok(()),
+        Limit {
+            time: limit,
+            approver: None,
+            timed_out,
+        },
+        OnRefusal::ServerWords("the server refused the ticket"),
     )
+    .await?;
+    Ok(match written {
+        Written::Dropped => TicketEnd::Dropped,
+        Written::Answered(answer) => {
+            hyperme_core::commands::ticket::created_with(&answer, &plan.created)
+                .map_or(TicketEnd::Made, TicketEnd::Created)
+        }
+    })
 }
 
 /// How a Draft ended after its card (spec 381 R-20).
@@ -185,34 +262,30 @@ pub async fn run_draft<C: Confirmer + Sync>(
     use hyperme_core::mail::draft::CREATE_DRAFT;
     actions::gate(connector, account, CREATE_DRAFT).map_err(ActionError::Refused)?;
     let preview = actions::preview(connector, account, CREATE_DRAFT, &args);
-    if confirmer.confirm(&preview).await == Decision::Esc {
-        return Ok(DraftEnd::Dropped);
-    }
-    if args["to"].as_array().is_none_or(Vec::is_empty) {
-        return Err(ActionError::Refused(
-            "Nothing was saved: To is empty".to_owned(),
-        ));
-    }
-    let Value::Object(arguments) = args else {
-        return Err(ActionError::Refused(
-            "a draft's arguments must be an object".to_owned(),
-        ));
-    };
-    let cards = hyperme_core::approval::OpenCards::default();
-    let approver = cards.approver(approver);
-    let allowlist = [CREATE_DRAFT.to_owned()];
-    let call = server.call_tool_with(CREATE_DRAFT, Some(arguments), &allowlist, &*approver);
-    let result = hyperme_core::approval::within(limit, &cards, call)
-        .await
-        .ok_or_else(|| ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))?
-        .map_err(ActionError::Connector)?;
-    let answer = serde_json::to_value(&result).unwrap_or_default();
-    if answer["isError"] == Value::Bool(true) {
+    let written = write_after_enter(
+        server,
+        CREATE_DRAFT,
+        args,
+        &preview,
+        confirmer,
+        |args| match args["to"].as_array() {
+            Some(to) if !to.is_empty() => Ok(()),
+            _ => Err(ActionError::Refused(
+                "Nothing was saved: To is empty".to_owned(),
+            )),
+        },
+        Limit {
+            time: limit,
+            approver: Some(approver),
+            timed_out: DRAFT_MAY_HAVE_SAVED.to_owned(),
+        },
         // Never the server's words: they may quote the draft (spec 381 R-30).
-        return Err(ActionError::Refused(
-            "Gmail refused the draft; nothing was saved".to_owned(),
-        ));
-    }
+        OnRefusal::Fixed("Gmail refused the draft; nothing was saved"),
+    )
+    .await?;
+    let Written::Answered(answer) = written else {
+        return Ok(DraftEnd::Dropped);
+    };
     let link = answer["structuredContent"]["viewUrl"]
         .as_str()
         .map(str::to_owned)

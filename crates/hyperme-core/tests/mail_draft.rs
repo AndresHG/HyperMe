@@ -755,6 +755,14 @@ fn ac9_edit_fills_to_and_subject() {
         ["sam@example.test", "lee@example.test"]
     );
     assert_eq!(draft::parse_to("  ").unwrap(), Vec::<String>::new());
+    // Review of PR 470: a comma inside a quoted name does not split it.
+    assert_eq!(
+        draft::parse_to(r#""Doe, Jane" <j@x.test>; "O\"Neil, P" <p@x.test>, k@x.test"#).unwrap(),
+        ["j@x.test", "p@x.test", "k@x.test"]
+    );
+    let list = Mailbox::parse_list(r#""Doe, Jane" <j@x.test>, , sam@x.test"#);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].name.as_deref(), Some("Doe, Jane"));
     for bad in ["Sam", "sam@", "sam@example", "a b@example.test", "x@.test"] {
         let error = draft::parse_to(bad).unwrap_err();
         assert!(error.contains("is not an email address"), "{bad}: {error}");

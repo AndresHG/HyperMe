@@ -66,6 +66,22 @@ impl DraftCard {
     }
 }
 
+/// ⌘↵ on the Edit form (review of PR 470): the edit is made on a copy and the card built from
+/// it first; only when both work does the caller keep the copy in the slot. A refused field or
+/// a failed rebuild leaves the draft as it was and the form open.
+pub fn apply_edit(
+    card: &DraftCard,
+    to: &str,
+    subject: &str,
+    text: &str,
+    rebuild: impl FnOnce(&DraftCard) -> Result<CommandView, String>,
+) -> Result<(DraftCard, CommandView), String> {
+    let mut edited = card.clone();
+    edited.edit(to, subject, text)?;
+    let view = rebuild(&edited)?;
+    Ok((edited, view))
+}
+
 /// Where a Draft's card is.
 pub enum Step {
     /// The user set the thread read to Ask (R-14b): "Read this thread?" first.
@@ -86,6 +102,12 @@ pub fn end_when_let_go(step: &Step) -> End {
         Step::ReadFirst(_) | Step::Card(_) | Step::Saved(_) => End::Dropped,
         Step::Failed(_) | Step::DraftsOff => End::Failed,
     }
+}
+
+/// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, in
+/// any of its steps; any other command's card stays.
+pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
+    matches!(step, crate::voice_commands::Step::Mail { .. })
 }
 
 /// What the command log keeps of a Draft (R-32): the button, the tool's label, the account and
@@ -581,7 +603,7 @@ mod app {
             connector,
             &place.entry,
             draft::arguments(&card.fields, &card.body),
-            &Pressed,
+            &hyperme_providers::actions::Pressed,
             approver,
             DRAFT_WRITE_LIMIT,
         )
@@ -624,18 +646,6 @@ mod app {
             ActionError::Refused(_) => "refused",
             ActionError::Connector(_) => "connector",
             ActionError::TimedOut(_) => "timed out",
-        }
-    }
-
-    /// The card was the confirmation: ↵ was already pressed.
-    struct Pressed;
-
-    impl hyperme_providers::actions::Confirmer for Pressed {
-        async fn confirm(
-            &self,
-            _: &hyperme_core::actions::Preview,
-        ) -> hyperme_providers::actions::Decision {
-            hyperme_providers::actions::Decision::Enter
         }
     }
 
@@ -702,9 +712,7 @@ mod app {
     pub fn switch_changed(app: &AppHandle) {
         let on = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
         if !on {
-            crate::runtime::drop_command_if(app, |step| {
-                matches!(step, crate::voice_commands::Step::Mail { .. })
-            });
+            crate::runtime::drop_command_if(app, closes_on_switch_off);
         }
     }
 }
@@ -872,6 +880,56 @@ mod tests {
         let marked: Vec<&str> = view.marks.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(marked, ["https://x.test/a"]);
         assert_eq!(empty.fields.reply_to_message_id.as_deref(), Some("m-2"));
+    }
+
+    /// AC-13 (R-20; spec 97 R-27): a saved draft leaves its Reply task open. The Draft path
+    /// reads the mail cache and nothing else of the task store: no task is changed, finished
+    /// or dropped anywhere in it, and nothing deletes a draft.
+    #[test]
+    fn ac13_the_draft_path_never_changes_a_task() {
+        let source = include_str!("mail_draft.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        for call in [
+            "task_store(",
+            "tasks_act",
+            "TaskStore",
+            ".finish(",
+            ".set_status(",
+            "delete_draft",
+        ] {
+            assert!(!code.contains(call), "the Draft path calls {call}");
+        }
+        let draft = include_str!("tasks/commands.rs");
+        let draft = &draft[draft.find("pub async fn tasks_draft(").unwrap()..];
+        let draft = &draft[..draft.find("\n}\n").unwrap()];
+        assert!(!draft.contains(".act(") && !draft.contains("finish"));
+    }
+
+    /// Review of PR 470: ⌘↵ keeps the edit only when the card could be built from it; a failed
+    /// rebuild or a refused field leaves the draft untouched and gives the words to show.
+    #[test]
+    fn apply_edit_commits_only_after_the_card_is_built() {
+        let before = card(&[], false, "Original text");
+        let failed = apply_edit(&before, "sam@example.test", "Re: x", "New text", |_| {
+            Err("The connector went away".to_owned())
+        });
+        let Err(why) = failed else {
+            panic!("a failed rebuild is an error")
+        };
+        assert_eq!(why, "The connector went away");
+        assert!(before.fields.to.is_empty() && before.body == "Original text");
+        let refused = apply_edit(&before, "Sam", "Re: x", "New text", |_| unreachable!());
+        let Err(why) = refused else {
+            panic!("a refused field is an error")
+        };
+        assert!(why.contains("not an email address"));
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let (edited, view) = apply_edit(&before, "sam@example.test", "Re: x", "New text", |c| {
+            Ok(card_view(c, registry.get("google").unwrap(), &account()))
+        })
+        .unwrap();
+        assert_eq!(edited.fields.to, ["sam@example.test"]);
+        assert_eq!(view.draft.unwrap().text, "New text");
     }
 
     /// R-13, R-14b: the drafts-off and Ask cards.

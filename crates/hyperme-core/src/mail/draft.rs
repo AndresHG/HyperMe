@@ -293,20 +293,21 @@ pub fn reply_fields(
 }
 
 /// What the user typed in To on the card's Edit form (R-17, owner, 4 December 2026), as plain
-/// addresses: entries apart by commas or semicolons, each `Name <address>` or a bare address.
-/// The user's own choice, so nothing is taken out; each address kept once. An entry that is
-/// not an address is refused with its words.
+/// addresses: entries apart by commas or semicolons (not those inside a quoted name), each
+/// `Name <address>` or a bare address, read by `people::Mailbox`. The user's own choice, so
+/// nothing is taken out; each address kept once. An entry that is not an address is refused
+/// with its words.
 pub fn parse_to(text: &str) -> Result<Vec<String>, String> {
     let mut to: Vec<String> = Vec::new();
-    for entry in text
-        .split([',', ';'])
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-    {
-        let address = Mailbox::parse(entry)
+    for mailbox in Mailbox::parse_list(text) {
+        let address = mailbox
             .address
+            .clone()
             .filter(|a| is_address(a))
-            .ok_or_else(|| format!("\"{entry}\" is not an email address"))?;
+            .ok_or_else(|| {
+                let shown = mailbox.name.or(mailbox.address).unwrap_or_default();
+                format!("\"{shown}\" is not an email address")
+            })?;
         if !to.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
             to.push(address);
         }
