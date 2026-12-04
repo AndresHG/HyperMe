@@ -7,6 +7,7 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | Where | Remove | There if you… |
 | --- | --- | --- |
 | `[dictation]` | the line `command_hotkey = …` | set a command key (Settings → Shortcuts, with the 0.2 preview on) or added one by hand |
+| `[dictation]` | the line `sheet_hotkey = …` | changed the quick-sheet shortcut (Settings → Shortcuts, with the 0.2 preview on) or added one by hand |
 | `[history]` | the lines `keep_chats = …`, `chats_retention_days = …` and `keep_usage = …` | changed Keep chats, how long chats are kept, or Keep usage stats (Settings → Privacy) |
 | `[preview]` | the whole section: the `[preview]` line and `v0_2 = …` | turned on the 0.2 preview (Settings → Advanced) |
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it, including `off = …` | chose a Voice commands model or turned a tool off (Settings → AI models → Voice commands, with the 0.2 preview on), or added command settings by hand |

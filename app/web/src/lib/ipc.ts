@@ -41,6 +41,8 @@ const channels = {
   card: events.card,
   'card-keys': events.cardKeys,
   'sheet-key': events.sheetKey,
+  'ask-text': events.askText,
+  'ask-status': events.askStatus,
   'chat://progress': events.chatProgress,
   level: events.level,
   'onboarding-level': events.onboardingLevel,

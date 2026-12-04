@@ -16,9 +16,11 @@
   let voice: Voice;
   // The quick sheet (spec 391): its code loads when it first opens, not at rest (R-34); each
   // opening is a fresh sheet.
-  type SheetProps = { keys: string | null; onclose: () => void };
+  type SheetProps = { keys: string | null; ask: boolean; onclose: () => void };
   let Sheet = $state<Component<SheetProps> | null>(null);
   let opening = $state(0);
+  // Opened by the shortcut: the ask box has the cursor at once (spec 391, R-6).
+  let ask = $state(false);
 
   // Recording, held or hands-free: the bars follow the voice.
   const voiced = (k: string) => k === 'recording' || k === 'locked';
@@ -26,10 +28,15 @@
   const moving = $derived(motionOf(kind) !== 'still');
   const muted = $derived(kind === 'quiet' || kind === 'notice');
 
-  async function openSheet() {
+  async function openSheet(view: PillView) {
     // The sheet already open stays as it is: a repeated view never rebuilds it (it would lose
     // its tab, selection and ⌘Z).
-    if (kind === 'sheet') return;
+    // The shortcut's second view says the box has the cursor (R-6): the open sheet puts it there.
+    if (kind === 'sheet') {
+      if (view.label === 'ask') ask = true;
+      return;
+    }
+    ask = view.label === 'ask';
     card = null;
     keys = null;
     kind = 'sheet';
@@ -41,7 +48,7 @@
   function render(view: PillView) {
     card = null;
     if (view.kind === 'sheet') {
-      openSheet();
+      openSheet(view);
       return;
     }
     if (view.kind === 'card') {
@@ -136,7 +143,7 @@
 </div>
 <CardView {card} {keys} />
 {#if kind === 'sheet' && Sheet}
-  {#key opening}<Sheet {keys} onclose={closeSheet} />{/key}
+  {#key opening}<Sheet {keys} {ask} onclose={closeSheet} />{/key}
 {/if}
 
 <style>

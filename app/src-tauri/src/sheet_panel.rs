@@ -41,6 +41,85 @@ pub fn on_click(view: Option<&str>, busy: bool) -> Click {
     }
 }
 
+/// What the quick-sheet shortcut does (R-6, R-7, AC-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Opens the sheet with the cursor in the ask box.
+    OpenInBox,
+    CloseSheet,
+    Nothing,
+}
+
+/// The shortcut pressed with `view` on the pill's panel: it closes the sheet when it is open,
+/// opens it with the cursor in the box otherwise (whether or not the bubble shows at rest), and
+/// does nothing during a dictation or with the 0.2 preview off.
+pub fn on_shortcut(view: Option<&str>, busy: bool, preview: bool) -> Shortcut {
+    if !preview {
+        Shortcut::Nothing
+    } else if view == Some(KIND) {
+        Shortcut::CloseSheet
+    } else if busy {
+        Shortcut::Nothing
+    } else {
+        Shortcut::OpenInBox
+    }
+}
+
+/// R-24: only the ask box takes keyboard focus, and only on the open sheet with the 0.2
+/// preview on. The pill's panel may become key only while the box has the cursor, so the pill,
+/// a card or the bead never take the keyboard (AC-2).
+pub fn box_may_take_cursor(view: Option<&str>, preview: bool) -> bool {
+    preview && view == Some(KIND)
+}
+
+/// R-23, R-26: a dictation while the box has the cursor puts its words in the box and leaves
+/// the sheet on screen; without the cursor the recording pill takes the sheet's place.
+pub fn dictation_keeps_sheet(view: Option<&str>, box_has_cursor: bool) -> bool {
+    box_has_cursor && view == Some(KIND)
+}
+
+/// Where a dictation's words go (R-23).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    /// Into the ask box.
+    Box,
+    /// It was meant for the box, but the sheet is gone: kept on the clipboard, never pasted into
+    /// whatever is in front now (review of PR 461).
+    Clipboard,
+    /// Pasted into the app in front, as always.
+    Paste,
+}
+
+/// `latched`: the dictation started while the box had the cursor; `box_has_cursor`: it has it
+/// now. Words meant for the box go there while the sheet shows, even when the box lost the
+/// cursor during the dictation (a click on a row); with the sheet gone, to the clipboard.
+pub fn words_go(latched: bool, box_has_cursor: bool, sheet_shown: bool) -> Words {
+    match (latched || box_has_cursor, sheet_shown) {
+        (false, _) => Words::Paste,
+        (true, true) => Words::Box,
+        (true, false) => Words::Clipboard,
+    }
+}
+
+/// How a dictation into the box goes, in the box's words (R-23): `None` (only for `Idle`) leaves
+/// what it says, so the `Idle` after a failure never wipes the failure (review of PR 461).
+pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
+    use hyperme_core::dictation::Status;
+    Some(match status {
+        Status::Recording | Status::Locked => "Listening…".to_owned(),
+        Status::Transcribing | Status::Cleaning | Status::Pasting | Status::StillWorking => {
+            "Writing…".to_owned()
+        }
+        Status::NothingHeard => "Nothing heard".to_owned(),
+        Status::Failed { message, .. } => message.clone(),
+        Status::Editing => "Writing…".to_owned(),
+        Status::Idle => return None,
+        // Every other end (done, copied, cancelled, an edit or question that ended) clears it,
+        // so the box never keeps saying "Writing…" (review of PR 461).
+        _ => String::new(),
+    })
+}
+
 /// Why the sheet closed (R-26). Holding the dictation hotkey needs no cause of its own: the
 /// recording pill takes the panel, which ends the sheet like any other view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +136,8 @@ pub enum Close {
     Moved,
     /// The page asked: a pop-out, or a sheet that could not open.
     Page,
+    /// The quick-sheet shortcut (R-6).
+    Shortcut,
 }
 
 /// A cause closes the sheet only while it is on screen, so each closes it once (AC-11).
@@ -391,5 +472,99 @@ mod tests {
             origin: Point { x: 12.0, y: 400.0 },
         };
         assert_eq!(frame(left, area).x, 12.0 + geometry::CELL + geometry::GAP);
+    }
+
+    /// AC-17, R-6, R-7: the shortcut opens the sheet with the cursor in the ask box from rest,
+    /// its label or a card (with "Show while idle" off too: the view is then `None`), closes it
+    /// when open, does nothing during a dictation, and nothing at all with the preview off.
+    #[test]
+    fn the_shortcut_opens_the_sheet_in_the_box_or_closes_it() {
+        for view in [None, Some("idle"), Some("hint"), Some("card")] {
+            assert_eq!(
+                on_shortcut(view, false, true),
+                Shortcut::OpenInBox,
+                "{view:?}"
+            );
+        }
+        assert_eq!(
+            on_shortcut(Some("sheet"), false, true),
+            Shortcut::CloseSheet
+        );
+        assert_eq!(on_shortcut(Some("sheet"), true, true), Shortcut::CloseSheet);
+        for view in [Some("recording"), Some("working"), Some("locked"), None] {
+            assert_eq!(on_shortcut(view, true, true), Shortcut::Nothing, "{view:?}");
+        }
+        for view in [None, Some("idle"), Some("sheet")] {
+            assert_eq!(
+                on_shortcut(view, false, false),
+                Shortcut::Nothing,
+                "{view:?}"
+            );
+        }
+    }
+
+    /// AC-2, R-24: the ask box takes the cursor only on the open sheet with the preview on; the
+    /// pill's panel may become key only while the box has it, so a card, the pill or the bead
+    /// never take the keyboard.
+    #[test]
+    fn only_the_box_on_the_open_sheet_takes_the_cursor() {
+        assert!(box_may_take_cursor(Some("sheet"), true));
+        assert!(!box_may_take_cursor(Some("sheet"), false));
+        for view in [
+            None,
+            Some("idle"),
+            Some("card"),
+            Some("recording"),
+            Some("hint"),
+        ] {
+            assert!(!box_may_take_cursor(view, true), "{view:?}");
+        }
+    }
+
+    /// R-23, R-26, AC-9: holding the dictation key while the box has the cursor keeps the sheet
+    /// (the words go into the box); without the cursor the recording pill takes its place.
+    #[test]
+    fn a_dictation_keeps_the_sheet_only_while_the_box_has_the_cursor() {
+        assert!(dictation_keeps_sheet(Some("sheet"), true));
+        assert!(!dictation_keeps_sheet(Some("sheet"), false));
+        assert!(!dictation_keeps_sheet(Some("card"), true));
+        assert!(!dictation_keeps_sheet(None, true));
+    }
+
+    /// Review of PR 461, R-23: a dictation started in the box lands there while the sheet
+    /// shows, even if a click took the cursor meanwhile; with the sheet gone it is only copied,
+    /// never pasted into the app in front; without the box it is pasted as always.
+    #[test]
+    fn words_meant_for_the_box_never_land_elsewhere() {
+        assert_eq!(words_go(true, true, true), Words::Box);
+        assert_eq!(words_go(true, false, true), Words::Box);
+        assert_eq!(words_go(false, true, true), Words::Box);
+        assert_eq!(words_go(true, false, false), Words::Clipboard);
+        assert_eq!(words_go(false, false, true), Words::Paste);
+        assert_eq!(words_go(false, false, false), Words::Paste);
+    }
+
+    /// Review of PR 461, R-23: the box says listening through a hands-free hold and writing
+    /// through cleanup; a failure stays (the `Idle` after it says nothing); a done dictation
+    /// clears the line.
+    #[test]
+    fn the_box_keeps_a_failure_until_the_next_dictation() {
+        use hyperme_core::dictation::Status;
+        assert_eq!(ask_status(&Status::Locked).as_deref(), Some("Listening…"));
+        assert_eq!(ask_status(&Status::Cleaning).as_deref(), Some("Writing…"));
+        assert_eq!(
+            ask_status(&Status::NothingHeard).as_deref(),
+            Some("Nothing heard")
+        );
+        let failed = Status::Failed {
+            message: "Speechmatics: offline".to_owned(),
+            retry: true,
+        };
+        assert_eq!(
+            ask_status(&failed).as_deref(),
+            Some("Speechmatics: offline")
+        );
+        assert_eq!(ask_status(&Status::Idle), None);
+        assert_eq!(ask_status(&Status::Cancelled).as_deref(), Some(""));
     }
 }

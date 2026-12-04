@@ -713,11 +713,14 @@ async fn ask_in_page(
         |t| shown.store(t, std::sync::atomic::Ordering::Relaxed),
         |piece| {
             text.push_str(piece);
-            let _ = crate::events::ChatProgress(
+            let progress = crate::events::ChatProgress(
                 shown.load(std::sync::atomic::Ordering::Relaxed),
                 text.clone(),
-            )
-            .emit_to(app, crate::home::HOME);
+            );
+            // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
+            // R-23).
+            let _ = progress.clone().emit_to(app, crate::PILL);
+            let _ = progress.emit_to(app, crate::home::HOME);
         },
     );
     let result = tokio::select! {

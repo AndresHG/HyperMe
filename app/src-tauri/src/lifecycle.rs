@@ -79,7 +79,31 @@ pub fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
     Menu::with_items(app, &[&hyperme, &edit, &window])
 }
 
-/// Closes the HyperMe window in front, if any. The pill never takes focus, so it is never this.
+/// What ⌘Q (Close Window) does to the HyperMe window in front.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontClose {
+    /// The pill's panel is never closed: it is key only while the quick sheet's ask box has
+    /// the cursor (spec 391, R-24), and there ⌘Q acts like Esc (review of PR 461).
+    LetGoOfTheBox,
+    /// The walkthrough keeps its step.
+    Walkthrough,
+    Close,
+}
+
+#[cfg(target_os = "macos")]
+pub fn front_close(label: &str) -> FrontClose {
+    if label == crate::PILL {
+        FrontClose::LetGoOfTheBox
+    } else if label == crate::walkthrough::WALKTHROUGH {
+        FrontClose::Walkthrough
+    } else {
+        FrontClose::Close
+    }
+}
+
+/// Closes the HyperMe window in front, if any. The pill's panel is front only while the quick
+/// sheet's ask box has the cursor; then the box lets go of the keyboard, as with Esc.
 #[cfg(target_os = "macos")]
 pub fn close_front_window(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -88,10 +112,12 @@ pub fn close_front_window(app: &tauri::AppHandle) {
         .into_values()
         .find(|w| w.is_focused().unwrap_or(false))
     {
-        if window.label() == crate::walkthrough::WALKTHROUGH {
-            crate::walkthrough::close_keeping_step(&window);
-        } else {
-            let _ = window.close();
+        match front_close(window.label()) {
+            FrontClose::LetGoOfTheBox => crate::runtime::ask_release(app, true),
+            FrontClose::Walkthrough => crate::walkthrough::close_keeping_step(&window),
+            FrontClose::Close => {
+                let _ = window.close();
+            }
         }
     }
 }
@@ -123,6 +149,19 @@ mod tests {
         assert_eq!(CLOSE_WINDOW_SHORTCUT, "CmdOrCtrl+Q");
         assert_eq!(QUIT_SHORTCUT, None);
         assert_ne!(CLOSE_WINDOW, QUIT);
+    }
+
+    /// Review of PR 461: ⌘Q with the quick sheet's ask box focused (the pill's panel key) never
+    /// closes the pill; it lets go of the box like Esc. Other windows close as before.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_q_never_closes_the_pill() {
+        assert_eq!(front_close(crate::PILL), FrontClose::LetGoOfTheBox);
+        assert_eq!(
+            front_close(crate::walkthrough::WALKTHROUGH),
+            FrontClose::Walkthrough
+        );
+        assert_eq!(front_close(crate::home::HOME), FrontClose::Close);
     }
 
     /// The walkthrough has a Dock icon like Home, so the user finds it again after System

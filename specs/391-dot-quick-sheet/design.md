@@ -545,6 +545,13 @@ These still hold and bind the native bubble and the sheet
   become key only if needed, if a WKWebView's text field is the only view that asks for it; (b) a
   second panel class for the sheet, sharing the page through a second web view created on open and
   dropped on close (costs memory while open only). (a) is preferred; (b) is the fallback.
+  **Slice 4 took (a)** (#457, 4 December 2026): tauri-nspanel's `panel!` evaluates its
+  `can_become_key_window` value on every call, so the pill panel's class reads one flag that is
+  true only while the ask box has the cursor (`runtime::panel_may_become_key`). A click in the box
+  calls `makeKeyWindow` (the panel is non-activating, so HyperMe is not activated); Esc, a
+  command's card or the sheet closing clears the flag, and the panel is ordered out and straight
+  back in, unable to become key, so the window server hands key status back to the app in front.
+  Not yet measured live (AC-3).
 - **Sheet keys.** `CardKey` (`card_keys/mod.rs:54`) gains ↑, ↓, ⌘1 to ⌘4 and ⌘↑; Space and letters
   stay out, so they always count as typing and release the keys (R-25).
 - **Ring.** One small state, `today_new` and `waiting_new`, sent to the native bubble as
