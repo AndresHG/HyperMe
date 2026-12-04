@@ -57,8 +57,9 @@ pub enum ConnectorError {
     Unauthorized,
     /// The token lacks a scope the tool needs: an HTTP 403 for an insufficient scope, before any
     /// tool answer, as Google's Calendar server answers `create_event` without the write scope
-    /// (spec 232, B1). Only a new sign-in that grants the scope helps; never retried.
-    ScopeMissing,
+    /// (spec 232, B1). Only a new sign-in that grants the scope helps; never retried. Carries
+    /// the transport's reason, so a pull can fail with the same words as before.
+    ScopeMissing(String),
     /// Signing in or refreshing failed for another reason.
     Auth(OAuthError),
     /// The server answered the request with an MCP error.
@@ -90,7 +91,7 @@ impl fmt::Display for ConnectorError {
             ConnectorError::Unauthorized => {
                 write!(f, "the server refused the account's access")
             }
-            ConnectorError::ScopeMissing => {
+            ConnectorError::ScopeMissing(_) => {
                 write!(
                     f,
                     "the account's sign-in does not allow this: sign in again"
@@ -850,7 +851,7 @@ fn finish(
 
 fn service_error(error: ServiceError) -> ConnectorError {
     if scope_missing(&error) {
-        return ConnectorError::ScopeMissing;
+        return ConnectorError::ScopeMissing(error.to_string());
     }
     match error {
         ServiceError::McpError(data) => ConnectorError::Server(data.message.to_string()),
@@ -933,10 +934,11 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .call_tool_with(tool, arguments, &self.allowlist, &*self.approver)
             .await
             .map_err(|e| match e {
-                // A read refused for a missing scope (a scope unticked at consent) needs a
-                // new sign-in too (spec 232).
-                ConnectorError::SignInAgain | ConnectorError::ScopeMissing => {
-                    SyncError::SignInAgain
+                ConnectorError::SignInAgain => SyncError::SignInAgain,
+                // Pulls keep the earlier mapping in 0.2 and 0.3 alike: a failure with the
+                // transport's words (security review of PR 450).
+                ConnectorError::ScopeMissing(reason) => {
+                    ConnectorError::Transport(reason).to_string().into()
                 }
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),

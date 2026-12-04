@@ -212,8 +212,8 @@ fn calendar_server(google: &Connector, auth: Arc<AccountAuth>) -> RemoteServer {
 }
 
 /// B1's finding: a token without the write scope fails `create_event` as an HTTP 403 before any
-/// tool answer. It maps to the sign-in-again error, not a generic transport failure, and is
-/// sent once, never retried; a pull refused that way marks the account "Sign in again".
+/// tool answer. On the action path it maps to the sign-in-again error, not a generic transport
+/// failure, and is sent once, never retried; a pull refused that way fails as it did before.
 #[tokio::test]
 async fn a_missing_scope_means_sign_in_again() {
     for how in [ScopeRefusal::Header, ScopeRefusal::Body] {
@@ -244,7 +244,10 @@ async fn a_missing_scope_means_sign_in_again() {
             .call_tool("create_event", None, &strings(&["create_event"]))
             .await
             .unwrap_err();
-        assert!(matches!(error, ConnectorError::ScopeMissing), "{error:?}");
+        assert!(
+            matches!(error, ConnectorError::ScopeMissing(_)),
+            "{error:?}"
+        );
         assert!(error.to_string().contains("sign in again"), "{error}");
         let sent = mcp
             .tool_calls()
@@ -261,6 +264,14 @@ async fn a_missing_scope_means_sign_in_again() {
             .call("calendar", "create_event", serde_json::json!({}))
             .await
             .unwrap_err();
-        assert!(matches!(error, SyncError::SignInAgain), "{error:?}");
+        // A pull keeps master's mapping, also in 0.2: a failure, not "Sign in again"
+        // (security review of PR 450).
+        let SyncError::Failed(reason) = &error else {
+            panic!("{error:?}");
+        };
+        assert!(
+            reason.starts_with("could not reach the server: "),
+            "{reason}"
+        );
     }
 }

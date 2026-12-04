@@ -1899,8 +1899,6 @@ mod tests {
         );
     }
 
-    /// Spec 382 R-1: the account switches and repositories refuse a Linear account with the 0.3
-    /// switch off and take it with it on; Google and GitHub accounts work either way.
     /// Spec 232 AC-17, AC-19, R-26, R-33, R-35a, R-36: with 0.3 on, the Google sheet's calendar
     /// line and note say Hyper may add events, each account row offers "Default for events",
     /// and an older account shows the sign-in line; with 0.3 off, the 0.2 sheet and rows.
@@ -1951,6 +1949,8 @@ mod tests {
         }
     }
 
+    /// Spec 382 R-1: the account switches and repositories refuse a Linear account with the 0.3
+    /// switch off and take it with it on; Google and GitHub accounts work either way.
     #[test]
     fn account_switches_ask_the_0_3_switch() {
         for v0_3 in [false, true] {
