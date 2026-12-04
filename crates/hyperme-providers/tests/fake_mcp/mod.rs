@@ -54,6 +54,21 @@ struct Seen {
     /// Fixed answers by tool name, as text, for tools other than the two canned ones (spec 382:
     /// Linear's `save_issue`).
     named: std::collections::HashMap<String, String>,
+    /// Calls of this tool get HTTP 403 for a missing scope, as Google's Calendar server answers
+    /// `create_event` without the write scope (spec 232, B1): with the RFC 6750 header, or with
+    /// only a body naming it.
+    scope_refused: Option<(String, ScopeRefusal)>,
+}
+
+/// How the fake says a token lacks a scope.
+#[derive(Clone, Copy)]
+pub enum ScopeRefusal {
+    /// `WWW-Authenticate: Bearer error="insufficient_scope"`.
+    Header,
+    /// A 403 whose challenge names no error: `WWW-Authenticate: Bearer realm="x"`.
+    BareHeader,
+    /// No header; a Google-style JSON error body.
+    Body,
 }
 
 #[derive(Clone)]
@@ -235,6 +250,11 @@ impl FakeMcp {
         self.seen.lock().unwrap().script.extend(answers);
     }
 
+    /// Refuses calls of `tool` with HTTP 403 for a missing scope.
+    pub fn refuse_scope(&self, tool: &str, how: ScopeRefusal) {
+        self.seen.lock().unwrap().scope_refused = Some((tool.to_owned(), how));
+    }
+
     /// Answers the next `n` requests with HTTP 503.
     pub fn fail_next(&self, n: usize) {
         self.seen.lock().unwrap().fail_next = n;
@@ -309,6 +329,31 @@ async fn answer(
     let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
     if !message.is_null() {
         seen.lock().unwrap().messages.push(message.clone());
+    }
+    let refusal = seen.lock().unwrap().scope_refused.clone();
+    if let Some((tool, how)) = refusal
+        && message["method"] == "tools/call"
+        && message["params"]["name"] == tool.as_str()
+    {
+        let builder = Response::builder().status(StatusCode::FORBIDDEN);
+        let (builder, body) = match how {
+            ScopeRefusal::Header => (
+                builder.header(
+                    "www-authenticate",
+                    "Bearer error=\"insufficient_scope\", scope=\"https://example.test/write\"",
+                ),
+                String::new(),
+            ),
+            ScopeRefusal::BareHeader => (
+                builder.header("www-authenticate", "Bearer realm=\"x\""),
+                String::new(),
+            ),
+            ScopeRefusal::Body => (
+                builder.header("content-type", "application/json"),
+                serde_json::json!({"error": {"code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED"}}).to_string(),
+            ),
+        };
+        return builder.body(Full::new(Bytes::from(body)).boxed()).unwrap();
     }
     let refused = match mode {
         Mode::Both => None,

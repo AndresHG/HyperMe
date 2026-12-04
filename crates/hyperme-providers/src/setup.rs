@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::device::{DeviceClient, DeviceToken};
 use crate::mcp::{AccountAuth, ConnectorError, RemoteServer};
 use crate::oauth::discovery::{self, DiscoveredServer};
-use crate::oauth::{AccessToken, Browser, OAuthClient, OAuthConfig, OAuthError};
+use crate::oauth::{Browser, OAuthClient, OAuthConfig, OAuthError, SignedIn};
 
 /// Why setting up or disconnecting failed. Never carries a token or a secret.
 #[derive(Debug)]
@@ -154,7 +154,8 @@ pub fn oauth_client(
 
 /// Signs the account `<connector>:<label>` in with only the scopes `features` switch on. A
 /// client whose refresh token ends within a week is a project in "Testing": the sign-in is
-/// revoked and removed, and the error points at the fix (R-10a).
+/// revoked and removed, and the error points at the fix (R-10a). The answer says which
+/// scopes the provider granted (spec 232 R-33).
 pub async fn sign_in_account(
     oauth: &OAuthClient,
     connector: &Connector,
@@ -163,7 +164,7 @@ pub async fn sign_in_account(
     label: &str,
     features: &[String],
     timeout: Duration,
-) -> Result<AccessToken, SetupError> {
+) -> Result<SignedIn, SetupError> {
     let scopes = consent_scopes(connector, features).map_err(SetupError::Scopes)?;
     let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
     let account = format!("{}:{label}", connector.id);
@@ -180,7 +181,7 @@ pub async fn sign_in_account(
                 .and_then(|s| s.production_url.clone()),
         });
     }
-    Ok(signed.access)
+    Ok(signed)
 }
 
 /// Disconnects `account` (R-12, AC-6): revokes its token at the provider, removes it from the

@@ -867,6 +867,7 @@ async fn main() {
             DEFAULT_LISTEN_TIMEOUT,
         )
         .await
+        .map(|signed| signed.access)
     };
     let token = match signed {
         Ok(token) => token,
