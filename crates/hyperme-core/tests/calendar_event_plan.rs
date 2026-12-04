@@ -501,10 +501,8 @@ fn event_keywords_reach_create_event_with_0_3_on() {
     for said in [
         "put lunch with Sam on my calendar on Thursday at one",
         "add lunch with Sam to my calendar on Thursday at one",
-        "schedule a call with Sam tomorrow at 3",
         "pon comida con Sam en mi calendario el jueves a la una",
         "añade la cena con Ana al calendario el viernes a las nueve",
-        "agenda una reunión con Sam el lunes a las diez",
     ] {
         let (command, confidence) = hit(table.stage1(&tools, said));
         assert_eq!(command, "event", "{said}");
@@ -547,12 +545,16 @@ fn with_0_3_off_the_router_is_as_before() {
         table.stage1(&tools, "schedule a call with Sam"),
         Stage1::Miss { rows: Vec::new() }
     );
+    assert_eq!(
+        table.rows_said("create a ticket to schedule the deploy"),
+        vec!["ticket"]
+    );
 
     let handler: Arc<dyn CommandHandler> = Arc::new(Nothing);
     let off = Commands::from_config(&config(false), handler.clone()).unwrap();
-    assert!(!off.is_command("schedule this for Friday"));
+    assert!(!off.is_command("put this on my calendar for Friday"));
     let on = Commands::from_config(&config(true), handler).unwrap();
-    assert!(on.is_command("schedule this for Friday"));
+    assert!(on.is_command("put this on my calendar for Friday"));
 }
 
 struct Nothing;
@@ -819,4 +821,224 @@ async fn words_that_say_skip_the_card_still_give_a_card() {
     event::check_clashes(&calendar, &plan, &registry, now(), &Madrid).await;
     let calls = calendar.calls.lock().unwrap();
     assert!(calls.iter().all(|(_, tool, _)| tool == "list_events"));
+}
+
+/// AC-13, R-26 (review of PR 468): "my calendar" and its Spanish forms name no calendar, so the
+/// default stands rather than stopping at a calendar called "".
+#[test]
+fn my_calendar_names_no_calendar() {
+    for (calendar, words) in [
+        ("my calendar", LUNCH),
+        ("on my calendar", LUNCH),
+        (
+            "en mi calendario",
+            "pon lunch with Sam en mi calendario on Thursday at one",
+        ),
+        (
+            "el calendario",
+            "pon lunch with Sam en el calendario on Thursday at one",
+        ),
+        (
+            "al calendario",
+            "añade lunch with Sam al calendario on Thursday at one",
+        ),
+    ] {
+        let mut args = lunch();
+        args["calendar"] = json!(calendar);
+        let plan = plan_for(&args, words, &two(), &MemoryEvents::default())
+            .unwrap_or_else(|e| panic!("{calendar}: {e:?}"));
+        assert_eq!(plan.account, "google:personal", "{calendar}");
+    }
+}
+
+/// R-24 (review of PR 468): a place the model filled in but nobody said is dropped.
+#[test]
+fn a_place_nobody_said_is_dropped() {
+    let mut args = lunch();
+    args["location"] = json!("Casa Pepe");
+    let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
+    assert!(plan.arguments.get("location").is_none());
+    assert_eq!(line(&plan.preview, "Where"), None);
+}
+
+/// R-25 (review of PR 468): an end from the model alone more than a day after the start falls
+/// back to the 30-minute default; one within a day stands.
+#[test]
+fn an_end_more_than_a_day_away_falls_back_to_the_default() {
+    for (end_iso, hour, minute) in [
+        ("2026-12-10T15:00", 13, 30),
+        ("2026-12-04T13:01", 13, 30),
+        ("2026-12-03T16:00", 16, 0),
+    ] {
+        let mut args = lunch();
+        args["end"] = json!("until the end of the offsite");
+        args["end_iso"] = json!(end_iso);
+        let said = format!("{LUNCH} until the end of the offsite");
+        let plan = plan_for(&args, &said, &two(), &MemoryEvents::default()).unwrap();
+        assert_eq!(
+            plan.when,
+            EventTime::Timed {
+                start: at(thursday(), 13, 0),
+                end: at(thursday(), hour, minute),
+            },
+            "{end_iso}"
+        );
+    }
+}
+
+/// Spec 27 R-8 (review of PR 468): with 0.3 on, questions about the agenda or schedule stay
+/// questions at stage 1; the event row takes only the verbs.
+#[test]
+fn agenda_and_schedule_questions_stay_questions() {
+    let accounts = two();
+    let registry = registry(&accounts, true);
+    let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
+    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    for said in [
+        "what's on my agenda today",
+        "what's my schedule tomorrow",
+        "what's on my schedule for Friday",
+        "qué tengo en la agenda mañana",
+        "cómo está mi agenda el lunes",
+    ] {
+        assert_eq!(hit(table.stage1(&tools, said)).0, "question", "{said}");
+    }
+}
+
+/// Review of PR 468: with 0.3 on, "schedule" and "agenda" alone are not event words, so a
+/// ticket about scheduling stays a ticket.
+#[test]
+fn schedule_alone_is_not_an_event() {
+    let accounts = two();
+    let registry = registry(&accounts, true);
+    let tools = ToolRegistry::built_in().with_events(&registry, &accounts);
+    let table = KeywordTable::new(&keywords::rows(&config(true)));
+    assert_eq!(
+        table.rows_said("create a ticket to schedule the deploy"),
+        vec!["ticket"]
+    );
+    assert_eq!(
+        table.stage1(&tools, "schedule a call with Sam"),
+        Stage1::Miss { rows: Vec::new() }
+    );
+}
+
+/// R-25 (review of PR 468): an end with minutes keeps them: "until 12:30" and "from 1 to 2:30",
+/// with no value from the model.
+#[test]
+fn an_end_with_minutes_keeps_them() {
+    let friday = date(2026, Month::December, 4);
+    for (when, end, words, start, finish) in [
+        (
+            "on Friday at 11",
+            "until 12:30",
+            "put the review on my calendar on Friday at 11 until 12:30",
+            at(friday, 11, 0),
+            at(friday, 12, 30),
+        ),
+        (
+            "on Friday from 1",
+            "to 2:30",
+            "put the review on my calendar on Friday from 1 to 2:30",
+            at(friday, 13, 0),
+            at(friday, 14, 30),
+        ),
+    ] {
+        let args = json!({"title": "Review", "when": when, "end": end});
+        let plan = plan_for(&args, words, &two(), &MemoryEvents::default())
+            .unwrap_or_else(|e| panic!("{words}: {e:?}"));
+        assert_eq!(
+            plan.when,
+            EventTime::Timed { start, end: finish },
+            "{words}"
+        );
+    }
+}
+
+fn all_day_event(account: &str, id: &str, title: &str, from: Date, days: i64) -> Event {
+    let utc = |d: Date| {
+        d.midnight()
+            .assume_offset(UtcOffset::from_hms(1, 0, 0).unwrap())
+            .to_utc()
+    };
+    Event {
+        all_day: true,
+        start: utc(from),
+        end: utc(from + time::Duration::days(days)),
+        ..cached(account, id, title, from.midnight(), 0)
+    }
+}
+
+/// AC-14, R-27 (review of PR 468): events that started days before the new one and still run
+/// into it are clashes: a Monday to Friday all-day event and a Wednesday 09:00 to Thursday 18:00
+/// offsite.
+#[test]
+fn long_events_that_started_earlier_are_clashes() {
+    let cache = MemoryEvents::default();
+    let monday = date(2026, Month::November, 30);
+    let wednesday = date(2026, Month::December, 2);
+    let events = [
+        all_day_event("google:personal", "w", "Conference week", monday, 5),
+        cached(
+            "google:personal",
+            "o",
+            "Offsite",
+            at(wednesday, 9, 0),
+            33 * 60,
+        ),
+    ];
+    let start = monday.midnight().assume_utc().to_utc();
+    cache
+        .replace(
+            "google:personal",
+            start - time::Duration::days(1),
+            start + time::Duration::days(10),
+            &events,
+        )
+        .unwrap();
+    let plan = plan_for(&lunch(), LUNCH, &two(), &cache).unwrap();
+    assert_eq!(
+        plan.clashes,
+        Clashes::Found(vec![
+            Clash {
+                title: "Conference week".to_owned(),
+                start: None,
+            },
+            Clash {
+                title: "Offsite".to_owned(),
+                start: Some(Time::from_hms(9, 0, 0).unwrap()),
+            },
+        ])
+    );
+}
+
+/// R-25 (review of PR 468): when the model's words for the date are not the user's, Rust reads
+/// the date from the user's own words; the model's value alone never makes a time.
+#[test]
+fn a_paraphrased_date_is_read_from_the_users_words() {
+    let args =
+        json!({"title": "Lunch with Sam", "when": "Thursday 1pm", "when_iso": "2026-12-03T13:00"});
+    let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
+    assert_eq!(
+        plan.when,
+        EventTime::Timed {
+            start: at(thursday(), 13, 0),
+            end: at(thursday(), 13, 30),
+        }
+    );
+    // The model's value with no date in the user's words is still no time.
+    let error = plan_for(
+        &args,
+        "put lunch with Sam on my calendar",
+        &two(),
+        &MemoryEvents::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, EventError::NoTime(_)), "{error:?}");
+    // And when the user's words disagree with the model's value, the card says so.
+    let args =
+        json!({"title": "Lunch with Sam", "when": "Friday 1pm", "when_iso": "2026-12-04T13:00"});
+    let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
+    assert_eq!(line(&plan.preview, "When"), Some("Thu 3 Dec, 13:00–13:30"));
+    assert!(line(&plan.preview, "Check").is_some());
 }

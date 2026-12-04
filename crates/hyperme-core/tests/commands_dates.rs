@@ -195,6 +195,12 @@ fn an_event_reads_lunch_at_one_as_13_00() {
     }
     // A number word with no "at" before it is not an hour.
     assert_eq!(read_event("Thursday one"), None);
+    // Spanish "once" is eleven after "a las", never in English "at once" (review of PR 468).
+    assert_eq!(
+        read_event("mañana a las once").as_deref(),
+        Some("2026-11-27T11:00")
+    );
+    assert_eq!(read_event("tomorrow at once"), None);
 }
 
 /// Spec 232 R-36: tasks read hours as before the event reading existed.

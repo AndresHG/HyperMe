@@ -34,6 +34,9 @@ pub const CREATE_EVENT: &str = "create_event";
 /// How long an event lasts when no end or length was said (CAL-7).
 pub const DEFAULT_MINUTES: i64 = 30;
 
+/// The longest end or length a timed event takes from what was said: a day (review of PR 468).
+const MAX_MINUTES: i64 = 24 * 60;
+
 /// How long the clash read may take before the card says "Clashes not checked" (R-27).
 pub const CLASH_LIMIT: Wait = Wait::from_secs(2);
 
@@ -242,8 +245,8 @@ fn fold(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Words dropped around a calendar's name: "my work calendar", "mi calendario personal".
-const CALENDAR_WORDS: [&str; 8] = [
+/// Words dropped around a calendar's name: "in my work calendar", "en mi calendario personal".
+const CALENDAR_WORDS: [&str; 15] = [
     "my",
     "mi",
     "the",
@@ -252,6 +255,13 @@ const CALENDAR_WORDS: [&str; 8] = [
     "calendar",
     "calendario",
     "in",
+    "on",
+    "to",
+    "en",
+    "al",
+    "a",
+    "de",
+    "into",
 ];
 
 /// The calendar's name as said, without the words around it, in the user's own case.
@@ -264,8 +274,9 @@ fn calendar_name(said: &str) -> String {
 
 /// The account the event goes to (R-26).
 fn pick<'a>(all: &[Calendar<'a>], named: Option<&str>) -> Result<Calendar<'a>, EventError> {
-    if let Some(named) = named {
-        let name = calendar_name(named);
+    // "my calendar" names no calendar: the default stands (review of PR 468).
+    let named = named.map(calendar_name).filter(|name| !name.is_empty());
+    if let Some(name) = named {
         let wanted = fold(&name);
         return all
             .iter()
@@ -313,23 +324,62 @@ fn all_day_said(words: &str) -> bool {
     dates::said_in("all day", words) || dates::said_in("todo el dia", words)
 }
 
-/// `words` without "all day" and "todo el día".
-fn without_all_day(words: &str) -> String {
-    let folded: Vec<String> = fold(words);
+/// One spoken word as dates.rs reads it: lower case, accents folded, punctuation around it
+/// dropped, a clock's ":" kept ("12:30").
+fn word_key(word: &str) -> String {
+    dictionary::key(word.trim_matches(|c: char| !(c.is_alphanumeric() || c == ':')))
+}
+
+/// `text` as the event's dates are read from it: "from 1" as "at 1" and "desde la una" as "a la
+/// una", and with `all_day`, "all day" and "todo el día" left out. Split at spaces only, so a
+/// clock's minutes stay (review of PR 468).
+fn normal(text: &str, all_day: bool) -> String {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(word_key)
+        .filter(|w| !w.is_empty())
+        .collect();
     let mut kept: Vec<&str> = Vec::new();
     let mut i = 0;
-    while i < folded.len() {
-        if folded[i..].starts_with(&["all".to_owned(), "day".to_owned()]) {
-            i += 2;
-        } else if folded[i..].starts_with(&["todo".to_owned(), "el".to_owned(), "dia".to_owned()]) {
-            i += 3;
-        } else {
-            kept.push(&folded[i]);
-            i += 1;
+    while i < words.len() {
+        let rest: Vec<&str> = words[i..].iter().take(3).map(String::as_str).collect();
+        match rest.as_slice() {
+            ["all", "day", ..] if all_day => i += 2,
+            ["todo", "el", "dia"] if all_day => i += 3,
+            [first, ..] => {
+                kept.push(match *first {
+                    "from" => "at",
+                    "desde" => "a",
+                    other => other,
+                });
+                i += 1;
+            }
+            [] => break,
         }
     }
     kept.join(" ")
 }
+
+/// The longest run of `said`'s words that `dates.rs` reads whole as a day with a time, or a day
+/// alone when `all_day`: the start when the model's words for it were not the user's
+/// ("Thursday 1pm" for "on Thursday at one"). Never the model's value (review of PR 468).
+fn read_from_words(said: &str, now: PrimitiveDateTime, all_day: bool) -> Option<String> {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    for len in (1..=words.len().min(MAX_DATE_WORDS)).rev() {
+        for window in words.windows(len) {
+            let phrase = window.join(" ");
+            let fits = dates::resolve_as(&phrase, now, Reading::Event)
+                .is_some_and(|read| all_day || read.time.is_some());
+            if fits {
+                return Some(phrase);
+            }
+        }
+    }
+    None
+}
+
+/// The longest date phrase [`read_from_words`] looks for.
+const MAX_DATE_WORDS: usize = 8;
 
 /// A length said, in minutes: "for an hour", "45 minutes", "half an hour", "una hora y media",
 /// "media hora".
@@ -354,7 +404,7 @@ fn length(words: &str) -> Option<i64> {
         }
         _ => None,
     }
-    .filter(|m| (1..=24 * 60).contains(m))
+    .filter(|m| (1..=MAX_MINUTES).contains(m))
 }
 
 /// The end said, if it was said and can be read; `None` leaves the default length. The end's
@@ -368,9 +418,10 @@ fn end_of(args: &Value, words: &str, start: PrimitiveDateTime) -> Option<Primiti
     if let Some(minutes) = length(said) {
         return Some(start + Duration::minutes(minutes));
     }
-    let bare: Vec<String> = fold(said)
-        .into_iter()
-        .filter(|t| !matches!(t.as_str(), "until" | "till" | "to" | "hasta"))
+    let bare: Vec<String> = normal(said, false)
+        .split_whitespace()
+        .filter(|t| !matches!(*t, "until" | "till" | "to" | "hasta"))
+        .map(str::to_owned)
         .collect();
     // "at" lets a bare hour word count as one: "until three".
     let end = match dates::resolve_as(&format!("at {}", bare.join(" ")), start, Reading::Event) {
@@ -380,7 +431,9 @@ fn end_of(args: &Value, words: &str, start: PrimitiveDateTime) -> Option<Primiti
             _ => return None,
         },
     };
-    (end > start).then_some(end)
+    // At most a day long, as a length said is: a model's far end falls back to the default
+    // (review of PR 468).
+    (end > start && end - start <= Duration::minutes(MAX_MINUTES)).then_some(end)
 }
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -502,8 +555,10 @@ fn cached_clashes(
     if !inside {
         return Clashes::Checking;
     }
-    // An event that started the day before may still run into this one.
-    match cache.between(Some(account), span.0 - Duration::days(1), span.1) {
+    // `between` asks for starts, and an event may start days before this one and still run
+    // into it (a week-long all-day event): ask from the start of the epoch, which the cache's
+    // retention keeps small, and let `overlapping` choose (review of PR 468).
+    match cache.between(Some(account), UtcDateTime::UNIX_EPOCH, span.1) {
         Ok(events) => Clashes::Found(overlapping(&events, account, span, zone)),
         Err(_) => Clashes::NotChecked,
     }
@@ -544,21 +599,26 @@ pub fn plan(
     let local = now.to_offset(zone.offset_at(now));
     let local_now = PrimitiveDateTime::new(local.date(), local.time());
     let all_day = all_day_said(words);
-    let start_words = field("when").filter(|w| dates::said_in(w, words));
-    let start_words = start_words.map(|w| {
-        if all_day {
-            without_all_day(w)
-        } else {
-            w.to_owned()
+    let said = normal(words, all_day);
+    let start_words = field("when")
+        .filter(|w| dates::said_in(w, words))
+        .map(|w| normal(w, all_day));
+    let check_of = |phrase: Option<&str>| {
+        dates::check_one(phrase, field("when_iso"), &said, local_now, Reading::Event)
+    };
+    let has_start = |check: &Option<DateCheck>| {
+        check
+            .as_ref()
+            .and_then(settled)
+            .is_some_and(|(_, time)| all_day || time.is_some())
+    };
+    let mut check = check_of(start_words.as_deref());
+    if !has_start(&check) {
+        // The model's words for the date were not the user's: read the user's own.
+        if let Some(phrase) = read_from_words(&said, local_now, all_day) {
+            check = check_of(Some(&phrase));
         }
-    });
-    let check = dates::check_one(
-        start_words.as_deref(),
-        field("when_iso"),
-        words,
-        local_now,
-        Reading::Event,
-    );
+    }
     let start = check.as_ref().and_then(settled);
     let when = match start {
         Some((date, _)) if all_day => Some(EventTime::AllDay(date)),
@@ -587,7 +647,8 @@ pub fn plan(
         }
         None => {}
     }
-    if let Some(place) = field("location") {
+    // A place only when said (R-24): one the model made up is dropped (review of PR 468).
+    if let Some(place) = field("location").filter(|place| dates::said_in(place, words)) {
         call.insert("location".to_owned(), json!(place));
     }
     // No guests, so nobody is told (B1: the server's default notifies everyone).

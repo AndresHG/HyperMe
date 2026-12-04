@@ -410,9 +410,12 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
             continue;
         }
         let after_marker = i > 0 && matches!(tokens[i - 1].as_str(), "at" | "las" | "la");
+        // "once" is eleven only after "a las" or "la", never in "at once".
+        let spanish_marker = i > 0 && matches!(tokens[i - 1].as_str(), "las" | "la");
         let word_hour = (reading == Reading::Event && after_marker)
             .then(|| hour_word(t))
-            .flatten();
+            .flatten()
+            .filter(|_| t != "once" || spanish_marker);
         let Some((mut hour, mut minute, mut said_half)) =
             clock(t, after_marker).or(word_hour.map(|h| (h, 0, None)))
         else {
