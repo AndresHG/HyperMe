@@ -1,7 +1,13 @@
 // Page screenshot checks (docs/DESIGN.md, "Checks"): WebKit, the engine of macOS's web view, at
 // fixed sizes, light and dark. Approved images live next to the spec; they are made on a Mac,
 // because the system font and its rendering are part of what they show.
+//
+// CI runs the behaviour tests only, on Linux: `npm run test:behaviour` passes `--ignore-snapshots`,
+// which skips every image comparison (`toHaveScreenshot`) and keeps every other check. PORT picks
+// another port when several worktrees run the checks at once.
 import { defineConfig } from '@playwright/test';
+
+const port = Number(process.env.PORT || 4173);
 
 export default defineConfig({
   testDir: '.',
@@ -10,7 +16,7 @@ export default defineConfig({
   snapshotPathTemplate: '{testDir}/approved/{arg}-{projectName}{ext}',
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' } },
   use: {
-    baseURL: 'http://localhost:4173',
+    baseURL: `http://localhost:${port}`,
     browserName: 'webkit',
     deviceScaleFactor: 1,
     locale: 'en-GB',
@@ -22,5 +28,5 @@ export default defineConfig({
     { name: 'dark', use: { colorScheme: 'dark' } },
   ],
   // The pages are built first (app/web, with the controls gallery), then served with the stand-in for Tauri's API.
-  webServer: { command: 'HYPERME_GALLERY=1 npm --prefix ../web run build && node serve.mjs', url: 'http://localhost:4173/home.html', reuseExistingServer: true },
+  webServer: { command: 'HYPERME_GALLERY=1 npm --prefix ../web run build && node serve.mjs', url: `http://localhost:${port}/home.html`, reuseExistingServer: !process.env.CI },
 });
