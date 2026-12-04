@@ -298,7 +298,10 @@ its answers.
   [mockups](../../docs/ux/native-bubble-looks.svg); being redesigned). It is
   still at rest; its effects run only on an event (hover, the halo of R-12, appearing, listening
   and working of R-48), each finite or lasting only while that state lasts, and with Reduce motion
-  each becomes a fade or a still state. *(QS-11: B, the logo pill.)*
+  each becomes a fade or a still state. *(QS-11: B, the logo pill.)* Amended 4 December 2026
+  (D-11): while waiting, Hyper may make one short movement (a shake, a lean left or right, a hop,
+  about a second) every 20 to 60 s at random, with nothing running between movements; none while
+  dictating, none while hidden, none with Reduce motion.
 - R-47. The native bubble shall decide nothing about what HyperMe does. It reports events to Rust
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
@@ -326,7 +329,10 @@ its answers.
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
   are states Rust sets (idle, listening, working), not a level sent many times a second; the voice
-  itself shows in the pill. With Reduce motion the working dot is still.
+  itself shows in the pill. With Reduce motion the working dot is still. Amended 4 December 2026
+  (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
+  the violet dot that follow the voice level and the dot pulsing with it. The level is one number
+  from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -383,7 +389,9 @@ its answers.
   with the sheet open, at most 20 MB more; 30 s after it closes, within 2 MB of before.
 - R-35. Idle CPU with the bubble shown, ringed or not, shall stay at 0.0% over 100 s outside the
   three breaths. At rest nothing animates or ticks, and the only native work is the panel's
-  pointer tracking.
+  pointer tracking. Amended 4 December 2026 (D-11): Hyper's
+  small movements while waiting (R-46) are allowed; between them nothing runs, and still stays at
+  near 0% (gate of 4 December 2026: 0.060% for the app with one movement in 100 s).
 - R-36. The bubble shall add no process at rest: the native bubble is a static library linked into
   HyperMe's own binary and runs on its main thread, with no helper app (D-8, design.md).
 
@@ -597,5 +605,6 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-8 | On the Mac the bubble is a native Swift piece: an `NSPanel` of its own in HyperMe's process, floating, draggable, a little bigger, the HyperMe logo with effects. Everything else stays in Rust and the current interface: the pill, cards and the sheet (built from Home's pieces, D-7), every decision, and the geometry in `hyperme-core`. Linux and Windows keep today's fixed bubble, which opens the full app. Memory and smoothness are measured before it merges. Replaces D-2 and QS-8's earlier outcome | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "Whenever it's built on Swift, it's super nice... The majority of the users and myself, for a while, will be just macOS... I like that it's floating, that it's slightly bigger, maybe with a HyperMe logo or something, doing some effect... it's just a component, right, just a visual component. Ideally, everything else will remain in Rust and Tauri... Maybe in Windows, in the future, the first version is what we currently have right now: just the small static bubble below the middle of the screen, and you just open the Tauri UI." His choice: "Native Swift bubble (Recommended)" |
 | D-9 | The native bubble is the logo pill (look B). It stays on screen while you dictate and shows it is listening; the pill and its cards open beside it on the side with more room, not in its place (QS-11, QS-12) | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "B: the logo pill (Recommended)"; "I think the floating bubble should stay and we add the pill or something similar with a good look por positioning in the side" |
+| D-11 | While waiting, Hyper makes a small movement now and then (a shake, a lean left or right, a hop), every 20 to 60 s at random, none with Reduce motion (R-35, R-46); dictating shows rounded bars beside the violet dot, which pulses with the voice, instead of the three waves (R-51) | Owner, 4 December 2026: "on waiting, I would like to include some Hyper small movement from time to time (small move and only from time to time), but some shake or small movement to left or right, or like moving the feet or something like that. Just to show that it is alive" (relayed by the 0.2 coordinator); of four options on the Hyper page, "B. Bars" (said directly in the avatar session) |
 | D-10 | Hyper merges with the numbers of its gate (`docs/results/2026-12-04-hyper-gate.md`): alive costs 0.062% CPU instead of 0.0% (R-35), and key-down to recording is about 60 ms against 50 ms (R-50, R-52), a miss that was there before Hyper (66.8 ms on 3 December 2026); a separate task works on getting recording under 50 ms. Still stays at near 0% | Owner, 4 December 2026, relayed by the 0.2 coordinator: "Accept both (Recommended)" |
 | D-7 | The sheet and Home stay two surfaces, but the sheet is built from Home's own pieces (rows, thread, history rows) and data, so it looks exactly like the app; one click opens the full app at the same place (shape C). Tabs, sizes, focus rules and resizing are unchanged | Owner, 2 December 2026, relayed by the 0.2 coordinator: "Small panel, app's pieces (Recommended)" |
