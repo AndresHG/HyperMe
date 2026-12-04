@@ -360,12 +360,13 @@ PY
 # Hyper's side in the native copy, in points. The hyper run reads it from the first line of the
 # spike's log ("size-<points> <time>", written by Hyper.swift's HyperSpike); the other runs have no
 # such log and follow HyperSpike.size: HYPERME_HYPER_SIZE when it is whole points from 40 to 240,
-# else the 60 pt cell. Since 4 December 2026 the native bubble draws Hyper, not the dot, so its rows
-# are labelled with Hyper and its size and are not compared with the dot's rows of 3 December.
+# else the 96 pt cell (60 pt before D-15). Since 4 December 2026 the native bubble draws Hyper,
+# not the dot, so its rows are labelled with Hyper and its size and are not compared with the
+# dot's rows of 3 December.
 native_size() {
   case "${HYPERME_HYPER_SIZE-}" in
-    '' | *[!0-9]*) echo 60 ;;
-    *) if [ "$HYPERME_HYPER_SIZE" -ge 40 ] && [ "$HYPERME_HYPER_SIZE" -le 240 ]; then echo "$HYPERME_HYPER_SIZE"; else echo 60; fi ;;
+    '' | *[!0-9]*) echo 96 ;;
+    *) if [ "$HYPERME_HYPER_SIZE" -ge 40 ] && [ "$HYPERME_HYPER_SIZE" -le 240 ]; then echo "$HYPERME_HYPER_SIZE"; else echo 96; fi ;;
   esac
 }
 native_label="native bubble with Hyper (size $(native_size))"
@@ -379,7 +380,7 @@ if [ "$only" = hyper ]; then
 - Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
 - Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
 - Tool: \`scripts/gate-391.sh --only hyper\`
-- Hyper's size: $hyper_size pt (from the spike's log; the bubble that ships is 60 pt)
+- Hyper's size: $hyper_size pt (from the spike's log; the bubble that ships is 96 pt)
 - Phases logged: $(grep -v '^gesture' "$work/hyper.phases" 2>/dev/null | tr '\n' ' ')
 - Small movements in each window (one every 20 to 60 s while waiting, none while listening): $(awk '
     NR==1 { t0=$2 } /^gesture/ { r=$2-t0; if (r>=60&&r<160) s++; else if (r>=180&&r<260) a++; else if (r>=280&&r<360) l++ }

@@ -874,7 +874,7 @@ mod tests {
             area: short,
         };
         let room = card_room(spot);
-        assert_eq!(room, 600.0 - 12.0 - 60.0 - 8.0 - 12.0);
+        assert_eq!(room, 600.0 - 12.0 - 96.0 - 8.0 - 12.0);
         // A card that tall placed beside the bubble stays on that screen.
         let (_, y) = beside(spot, (360.0, room));
         assert!(y >= short.y + 12.0, "{y}");
@@ -964,11 +964,11 @@ mod tests {
     fn the_bubble_starts_at_the_bottom_centre_in_appkit_points() {
         let spot = start();
         assert_eq!(spot.place.edge, Edge::Bottom);
-        assert_eq!(spot.place.origin, Point { x: 726.0, y: 866.0 });
+        assert_eq!(spot.place.origin, Point { x: 708.0, y: 830.0 });
         let fake = Fake::default();
         command(&Action::Place(spot), &fake, 982.0);
-        // 982 - 866 - 60 = 56: the Dock's 44 pt plus the 12 pt margin.
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        // 982 - 830 - 96 = 56: the Dock's 44 pt plus the 12 pt margin.
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     fn on(event: Event, spot: Spot) -> Action {
@@ -1043,8 +1043,8 @@ mod tests {
         assert_eq!(action, Action::Snapped(want));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        // 982 - 422 - 60 = 500.
-        assert_eq!(*fake.0.borrow(), vec!["place 12 500 180".to_owned()]);
+        // 982 - 422 - 96 = 464.
+        assert_eq!(*fake.0.borrow(), vec!["place 12 464 180".to_owned()]);
     }
 
     /// R-7, review of PR 456: a drag that ends during a dictation puts the bubble back where it
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
@@ -1178,7 +1178,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
 
         // The owner left it top right on this arrangement before: it goes back there.
         let area = screens().areas[0];
@@ -1242,7 +1242,7 @@ mod tests {
         assert_eq!(action, Action::Snapped(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 180".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 180".to_owned()]);
         assert_eq!(reset(&screens(), true), Action::Nothing);
         assert_eq!(reset(&Screens::default(), false), Action::Nothing);
     }
@@ -1305,9 +1305,9 @@ mod tests {
     fn the_pill_and_cards_open_beside_the_bubble_never_over_it() {
         let spot = start();
         let pill = beside(spot, (120.0, 32.0));
-        assert_eq!(pill, (696.0, 866.0 - 8.0 - 32.0));
+        assert_eq!(pill, (696.0, 830.0 - 8.0 - 32.0));
         let card = beside(spot, (360.0, 200.0));
-        assert_eq!(card, (576.0, 866.0 - 8.0 - 200.0));
+        assert_eq!(card, (576.0, 830.0 - 8.0 - 200.0));
         let cell = spot.place.cell();
         for ((x, y), (w, h)) in [(pill, (120.0, 32.0)), (card, (360.0, 200.0))] {
             let frame = Rect {

@@ -44,12 +44,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(panel.contentView!.acceptsFirstMouse(for: nil))
     }
 
-    /// The cell is 60 pt and the panel hidden until Rust shows it (R-45, design.md).
+    /// The cell is 96 pt (D-15) and the panel hidden until Rust shows it (R-45, design.md).
     func testThePanelStartsHiddenInItsCell() {
         let controller = makeController()
         XCTAssertFalse(controller.panel.isVisible)
         XCTAssertFalse(controller.state.shown)
-        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 60, height: 60))
+        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 96, height: 96))
     }
 
     /// AC-20: a press that moves 4 pt or less is one click and nothing else (R-47).
@@ -77,8 +77,8 @@ final class BubbleTests: XCTestCase {
         let end = events[1]
         XCTAssertEqual(end.x, 600)
         XCTAssertEqual(end.y, 80)
-        XCTAssertEqual(end.width, 60)
-        XCTAssertEqual(end.height, 60)
+        XCTAssertEqual(end.width, 96)
+        XCTAssertEqual(end.height, 96)
         XCTAssertEqual(controller.state.origin, NSPoint(x: 600, y: 80))
     }
 
@@ -439,17 +439,17 @@ final class BubbleTests: XCTestCase {
         let size = NSSize(width: 200, height: 24)
         // Bottom centre: above, centred.
         let bottom = labelFrame(
-            bubble: NSRect(x: 726, y: 84, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(bottom, NSRect(x: 656, y: 152, width: 200, height: 24))
+            bubble: NSRect(x: 708, y: 84, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(bottom, NSRect(x: 656, y: 188, width: 200, height: 24))
         // Top right corner: below, slid left to stay 12 pt inside.
         let top = labelFrame(
-            bubble: NSRect(x: 1440, y: 885, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(top, NSRect(x: 1300, y: 853, width: 200, height: 24))
+            bubble: NSRect(x: 1404, y: 849, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(top, NSRect(x: 1300, y: 817, width: 200, height: 24))
         // Left edge, low: above, slid right.
         let left = labelFrame(
-            bubble: NSRect(x: 12, y: 200, width: 60, height: 60), size: size, visible: visible)
+            bubble: NSRect(x: 12, y: 200, width: 96, height: 96), size: size, visible: visible)
         XCTAssertEqual(left.minX, 12)
-        XCTAssertEqual(left.minY, 268)
+        XCTAssertEqual(left.minY, 304)
         for frame in [bottom, top, left] {
             XCTAssertTrue(visible.contains(frame))
         }
@@ -573,13 +573,13 @@ final class BubbleTests: XCTestCase {
         } ?? []
     }
 
-    /// R-46: the bubble draws Hyper, sized to the 60 pt cell, in every build; the placeholder dot
+    /// R-46: the bubble draws Hyper, sized to the 96 pt cell, in every build; the placeholder dot
     /// is gone and the ring's placeholder sits behind Hyper.
     func testTheBubbleDrawsHyperInTheCell() {
         let view = makeController().view
         XCTAssertTrue(view.hyper.superlayer === view.drawing)
         XCTAssertTrue(view.drawing.superlayer === view.layer)
-        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 60, height: 60))
+        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 96, height: 96))
         XCTAssertEqual(view.drawing.sublayers?.first, view.ring, "the ring is behind Hyper")
         XCTAssertEqual(view.drawing.sublayers?.count, 2, "Hyper and the ring, nothing else")
         XCTAssertEqual(view.drawing.sublayers?.last, view.hyper)
@@ -865,8 +865,8 @@ final class BubbleTests: XCTestCase {
                                            BubbleEventKind.dragEnded.rawValue])
         XCTAssertEqual(received[1].1, 250)
         XCTAssertEqual(received[1].2, 100)
-        XCTAssertEqual(received[1].3, 60)
-        XCTAssertEqual(received[1].4, 60)
+        XCTAssertEqual(received[1].3, 96)
+        XCTAssertEqual(received[1].4, 96)
         let text = Array("Hold Fn to talk".utf8)
         text.withUnsafeBufferPointer { hmBubbleSetLabel($0.baseAddress, $0.count) }
         XCTAssertEqual(controller.state.label, "Hold Fn to talk")
