@@ -17,6 +17,8 @@ of about 56 to 64 pt); the window server drags the bubble (R-47, design.md; the 
 pill's empty panel stays on screen at rest (R-50; the gate measured the first frame); and the
 bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look itself is being
 redesigned, so QS-11's answer stands until that work replaces it.
+Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
+R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -38,7 +40,8 @@ tabs, the bubble's states, hover, right-click and moving it),
 [docs/ux/native-bubble-looks.svg](../../docs/ux/native-bubble-looks.svg) (three looks for the
 native bubble, QS-11),
 [docs/ux/native-bubble-and-pill.svg](../../docs/ux/native-bubble-and-pill.svg) (the bubble with the
-pill and a card beside it, QS-12) and
+pill and a card beside it, QS-12), [docs/ux/hyper.html](../../docs/ux/hyper.html) and
+[docs/ux/hyper-round-5.html](../../docs/ux/hyper-round-5.html) (Hyper, D-12) and
 [docs/ux/answer-to-thread.svg](../../docs/ux/answer-to-thread.svg) (a spoken question, its card,
 and the way into the thread).
 
@@ -104,6 +107,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
   and Windows, it is today's 14 pt glass bead drawn by the pill's page (U-13 option B).
 - **Native bubble:** the bubble drawn by a small Swift component in its own panel, inside
   HyperMe's own process (R-45 to R-53, D-8).
+- **Hyper:** the companion the native bubble draws (D-12).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
   slow breaths when something new arrives (U-13).
@@ -321,10 +325,16 @@ its answers.
   [mockups](../../docs/ux/native-bubble-looks.svg); being redesigned). It is
   still at rest; its effects run only on an event (hover, the halo of R-12, appearing, listening
   and working of R-48), each finite or lasting only while that state lasts, and with Reduce motion
-  each becomes a fade or a still state. *(QS-11: B, the logo pill.)* Amended 4 December 2026
+  each becomes a fade or a still state. *(QS-11: B, the logo pill; replaced by D-12.)* Amended 4 December 2026
   (D-11): while waiting, Hyper may make one short movement (a shake, a lean left or right, a hop,
   about a second) every 20 to 60 s at random, with nothing running between movements; none while
-  dictating, none while hidden, none with Reduce motion.
+  dictating, none while hidden, none with Reduce motion. Amended 4 December 2026 (D-12, D-13): the
+  bubble is Hyper, drawn with more volume and no feet (round five); it waits alive (breath, blink,
+  the dot floating, the scarf swaying, the hands floating), plus the small movements, which
+  replaces "still at rest" above; with Reduce motion it holds a still pose. While the bubble is
+  hidden nothing runs: no animation attached, no timer armed. Hyper's layers are built on the
+  bubble's first show, so a bubble that is never shown never builds them. The cell is 96 pt since
+  PR 504 (D-15, R-9).
 - R-47. The native bubble shall decide nothing about what HyperMe does. It reports events to Rust
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
@@ -360,7 +370,15 @@ its answers.
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
   from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
   and error (R-47); every dictation still ends idle. How done and error look is the style
-  coordinator's; until drawn they look like idle.
+  coordinator's; until drawn they look like idle. Amended 4 December 2026 (D-12, D-14): while
+  dictating, Hyper is the recording pill in its glass, with the bars following the voice level and
+  the dot red, the pill's recording red, pulsing with the voice, which replaces "violet" in the
+  dictating sentence above (D-14); while working, Hyper looks up and the violet dot circles its
+  head, which replaces "the dot breathes slowly"; done and error are drawn now, each a short
+  finite look (done: happy eyes, a spark and a hop; error: a worried face and a short shake) whose
+  pose is held while Rust holds the activity (900 ms and 1500 ms, R-47); an effect under way
+  finishes after it (done's spark lasts about 1.4 s). With Reduce motion each is a still pose
+  reached by a fade.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -406,6 +424,15 @@ its answers.
   the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
   (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the
   sheet and opens beside the bubble, as R-48 places it.
+- R-54. While the sheet is open, Hyper shall turn towards the side the sheet-open command carries
+  (R-47, PR 487; where the sheet opens, R-10), look at it and present it with the hand on that
+  side, with one short flourish when it opens; it holds that pose while the sheet stays open and
+  eases back when it closes. As a fallback, a sheet-open command with no side makes Hyper present
+  straight up. While recording
+  (listening) there is no reaction, and the side is kept for when recording ends; while working,
+  done or in error Hyper keeps its head turned to the open sheet (done also holds the hand out to
+  it). With Reduce motion only the held pose shows, with no flourish or movement. *(D-12; round
+  five, "when the panel opens".)*
 
 ### Budgets
 
@@ -419,7 +446,16 @@ its answers.
   three breaths. At rest nothing animates or ticks, and the only native work is the panel's
   pointer tracking. Amended 4 December 2026 (D-11): Hyper's
   small movements while waiting (R-46) are allowed; between them nothing runs, and still stays at
-  near 0% (gate of 4 December 2026: 0.060% for the app with one movement in 100 s).
+  near 0% (gate of 4 December 2026: 0.060% for the app with one movement in 100 s). Amended
+  4 December 2026 (D-13), replacing "At rest nothing animates or ticks, and the only native work
+  is the panel's pointer tracking": while waiting, alive's loops (the breath, the blink, the dot's
+  float, the scarf's sway, the hands) run in Core Animation's render tree; in HyperMe's own process
+  nothing runs per frame, and the only timer is the one-shot timer of the next small movement.
+  Nothing at all runs while the bubble is hidden, and with Reduce motion nothing loops. Measured at
+  60 pt (`docs/results/2026-12-04-hyper-gate-60.md`): the app's CPU was 0.090% still over 100 s
+  and 0.087% alive over 80 s, both above the 0.062% of D-10. They were shown to the owner on
+  4 December 2026 before he chose "Breathe and blink", and he made no remark on them. Not measured:
+  the render server's cost of the loops, and anything at 96 pt.
 - R-36. The bubble shall add no process at rest: the native bubble is a static library linked into
   HyperMe's own binary and runs on its main thread, with no helper app (D-8, design.md).
 
@@ -548,7 +584,17 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   light and dark appearance and with Reduce motion, against reference images with a tolerance
   (looks under reference test use shapes, gradients and shadows only, which offscreen rendering
   draws). After each command and a 1 s spin of the run loop, no animation runs on the layers but
-  the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51)
+  the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51) *Amended
+  4 December 2026 (D-12 to D-14), to what the tests check, replacing the 1 s rule above:* the bubble's drawing is rendered
+  offscreen at rest, listening, working, done, error, with the sheet open up and to the left, with
+  the sheet open below and with the ring, at the 96 pt cell, light and dark (16 references,
+  `BubbleRenderTests.swift`), and Hyper alone in each state, each panel
+  direction and three Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`). After each
+  command, once its finite effects have ended, exactly the state's allowed repeating animations
+  remain, by key: alive's loops while waiting, the orbit while working, none in still, none while
+  listening, done or in error, none while hidden, and none with Reduce motion
+  (`BubbleTests.swift`, `HyperTests.swift`; the measuring build's phases and size switch in
+  `HyperSpikeTests.swift`). Hovered is not a rendered state; the hover wave is checked by key.
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
   opens or closes the sheet, a right-click shows the menu at the reported point, a drag end snaps
   through `hyperme_core::geometry` and sends one place command with the glide, a screen change
@@ -595,12 +641,12 @@ It is three months later and this failed. Why?
 | --- | --- |
 | Clicking the bubble pulled focus, and a stray ↵ or space went into the sheet | Non-activating panel; only the ask box takes the keyboard, on a click or the shortcut (R-2, R-24), AC-3 |
 | The sheet grew into a second Home nobody opens | Four tabs, no settings, Older chats and pop-out lead to Home (R-16, R-20, R-27) |
-| The bubble pulsed all day and the owner turned it off | Three breaths then a still ring, only for things that wait for him (R-12, R-30) |
+| The bubble pulsed all day and the owner turned it off | Hyper does breathe and blink all day, by the owner's choice after seeing both alive and still in a test copy (D-13); Reduce motion stills it; the ring still breathes only three times, only for things that wait for him (R-12, R-30) |
 | Every task and proposal popped a card over his work | Cards rise only for what he just asked for, the morning card, two nudges and failures (R-30), AC-14 |
 | A resized sheet ended off-screen or over the bubble when the bubble moved, or on a smaller screen | The grip sits in the corner away from the bubble, the near edges stay put, and the size is fitted to each screen without losing the saved one (R-38 to R-41), AC-18 |
 | A dragged bubble ended half off-screen, or its cards opened off the edge | Snap to an edge, cards grow toward the screen, fallback when a screen goes (R-9, R-10), AC-4 |
 | The bubble lagged behind the pointer while dragging | A native tracking loop in Swift, measured against R-33 before merge; the window-server drag is the fallback (design.md), AC-23 |
-| The bubble cost memory or CPU at rest | In HyperMe's own process, still at rest, effects only on events (R-34 to R-36, R-46), AC-23 |
+| The bubble cost memory or CPU at rest | In HyperMe's own process; while waiting Hyper is alive only in Core Animation's render tree, with one one-shot timer for the small movements and nothing at all while hidden (R-34 to R-36, R-46, D-13), AC-23 |
 | The answer he wanted to read again was gone | Open in Chat on every card, the Chat tab (R-20, R-29), AC-13 |
 | The sheet approved something without a preview | Review only opens the place where the preview lives (R-19), AC-6 |
 | The Swift bubble grew into a second interface and stalled 0.2 | Only the bubble is Swift; pill, cards, sheet and every decision stay in Rust and the web page, across a narrow interface (R-45, R-47) |
@@ -644,7 +690,11 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-8 | On the Mac the bubble is a native Swift piece: an `NSPanel` of its own in HyperMe's process, floating, draggable, a little bigger, the HyperMe logo with effects. Everything else stays in Rust and the current interface: the pill, cards and the sheet (built from Home's pieces, D-7), every decision, and the geometry in `hyperme-core`. Linux and Windows keep today's fixed bubble, which opens the full app. Memory and smoothness are measured before it merges. Replaces D-2 and QS-8's earlier outcome | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "Whenever it's built on Swift, it's super nice... The majority of the users and myself, for a while, will be just macOS... I like that it's floating, that it's slightly bigger, maybe with a HyperMe logo or something, doing some effect... it's just a component, right, just a visual component. Ideally, everything else will remain in Rust and Tauri... Maybe in Windows, in the future, the first version is what we currently have right now: just the small static bubble below the middle of the screen, and you just open the Tauri UI." His choice: "Native Swift bubble (Recommended)" |
-| D-9 | The native bubble is the logo pill (look B). It stays on screen while you dictate and shows it is listening; the pill and its cards open beside it on the side with more room, not in its place (QS-11, QS-12) | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "B: the logo pill (Recommended)"; "I think the floating bubble should stay and we add the pill or something similar with a good look por positioning in the side" |
+| D-9 | *Replaced by D-12 for the look (Hyper replaces the logo pill); the rest stands.* The native bubble is the logo pill (look B). It stays on screen while you dictate and shows it is listening; the pill and its cards open beside it on the side with more room, not in its place (QS-11, QS-12) | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "B: the logo pill (Recommended)"; "I think the floating bubble should stay and we add the pill or something similar with a good look por positioning in the side" |
 | D-11 | While waiting, Hyper makes a small movement now and then (a shake, a lean left or right, a hop), every 20 to 60 s at random, none with Reduce motion (R-35, R-46); dictating shows rounded bars beside the violet dot, which pulses with the voice, instead of the three waves (R-51) | Owner, 4 December 2026: "on waiting, I would like to include some Hyper small movement from time to time (small move and only from time to time), but some shake or small movement to left or right, or like moving the feet or something like that. Just to show that it is alive" (relayed by the 0.2 coordinator); of four options on the Hyper page, "B. Bars" (said directly in the avatar session); after seeing both in a test copy, "Good as they are" (same day, relayed) |
 | D-10 | Hyper merges with the numbers of its gate (`docs/results/2026-12-04-hyper-gate.md`): alive costs 0.062% CPU instead of 0.0% (R-35), and key-down to recording is about 60 ms against 50 ms (R-50, R-52), a miss that was there before Hyper (66.8 ms on 3 December 2026); a separate task works on getting recording under 50 ms. Still stays at near 0% | Owner, 4 December 2026, relayed by the 0.2 coordinator: "Accept both (Recommended)" |
 | D-7 | The sheet and Home stay two surfaces, but the sheet is built from Home's own pieces (rows, thread, history rows) and data, so it looks exactly like the app; one click opens the full app at the same place (shape C). Tabs, sizes, focus rules and resizing are unchanged | Owner, 2 December 2026, relayed by the 0.2 coordinator: "Small panel, app's pieces (Recommended)" |
+| D-12 | Hyper's look is round five's: more volume, no feet, dictating keeps the bars, when the sheet opens Hyper looks at it and presents it with a hand, and while working the dot circles its head (R-46, R-51, R-54) | Owner, 4 December 2026, said directly to the style coordinator; his words are in the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 4 December 2026 (round five)" |
+| D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
+| D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
+| D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
