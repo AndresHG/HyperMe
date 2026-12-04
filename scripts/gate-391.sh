@@ -184,11 +184,11 @@ gestures() {
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  echo "gestures: pid $app_pid. The dark dot is in the middle of the screen." >&2
+  echo "gestures: pid $app_pid. Hyper, the test bubble, is in the middle of the screen." >&2
   live_count 360
   kill "$app_pid" 2>/dev/null || { echo "gestures: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
-  echo "All done, thank you. The test dot is gone." >&2
+  echo "All done, thank you. The test copy is gone." >&2
 }
 
 # The live count on this terminal until every count is reached or `since` passes $1.
@@ -247,7 +247,7 @@ sheet() {
   started=$(date +%s)
   sleep 5
   kill -0 "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped at launch." >&2; app_pid=""; exit 1; }
-  echo "sheet: pid $app_pid. The test dot is in the middle of the screen. Press Return when done." >&2
+  echo "sheet: pid $app_pid. Hyper, the test bubble, is in the middle of the screen. Press Return when done." >&2
   read -r _ || true
   kill "$app_pid" 2>/dev/null || { echo "sheet: the copy stopped before the end." >&2; app_pid=""; exit 1; }
   wait "$app_pid" 2>/dev/null || true; app_pid=""
@@ -316,13 +316,29 @@ print(f"| Steps / drags / longest drag | {len(drags)} / {len(runs)} / {max(runs,
 PY
 )
 
+# Hyper's side in the native copy, in points. The hyper run reads it from the first line of the
+# spike's log ("size-<points> <time>", written by Hyper.swift's HyperSpike); the other runs have no
+# such log and follow HyperSpike.size: HYPERME_HYPER_SIZE when it is whole points from 40 to 240,
+# else the 60 pt cell. Since 4 December 2026 the native bubble draws Hyper, not the dot, so its rows
+# are labelled with Hyper and its size and are not compared with the dot's rows of 3 December.
+native_size() {
+  case "${HYPERME_HYPER_SIZE-}" in
+    '' | *[!0-9]*) echo 60 ;;
+    *) if [ "$HYPERME_HYPER_SIZE" -ge 40 ] && [ "$HYPERME_HYPER_SIZE" -le 240 ]; then echo "$HYPERME_HYPER_SIZE"; else echo 60; fi ;;
+  esac
+}
+native_label="native bubble with Hyper (size $(native_size))"
+
 if [ "$only" = hyper ]; then
-  hyper_rows=$(awk '{ printf "| Hyper %s | %s MB | %s MB | %s%% | %s%% | %s s |\n", $1, $2, $4, $3, $5, $6 }' "$work/native.idle")
+  hyper_size=$(awk 'NR==1 && /^size-/ { sub(/^size-/, "", $1); print $1 }' "$work/hyper.phases" 2>/dev/null)
+  hyper_size=${hyper_size:-unknown}
+  hyper_rows=$(awk -v size="$hyper_size" '{ printf "| Hyper %s (size %s) | %s MB | %s MB | %s%% | %s%% | %s s |\n", $1, size, $2, $4, $3, $5, $6 }' "$work/native.idle")
   report="# Hyper in the native bubble: the owner's gate (spec 391), $(date +%Y-%m-%d)
 
 - Machine: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)
 - Build: $(git rev-parse --short HEAD 2>/dev/null || echo unknown), release with \`gate391\`
 - Tool: \`scripts/gate-391.sh --only hyper\`
+- Hyper's size: $hyper_size pt (from the spike's log; the bubble that ships is 60 pt)
 - Phases logged: $(grep -v '^gesture' "$work/hyper.phases" 2>/dev/null | tr '\n' ' ')
 - Small movements in each window (one every 20 to 60 s while waiting, none while listening): $(awk '
     NR==1 { t0=$2 } /^gesture/ { r=$2-t0; if (r>=60&&r<160) s++; else if (r>=180&&r<260) a++; else if (r>=280&&r<360) l++ }
@@ -401,15 +417,15 @@ report="# Native bubble gate (spec 391, slice 1a), $(date +%Y-%m-%d)
 | Idle, 100 s (app and its new WebKit helpers) | Footprint | CPU time (share) |
 | --- | --- | --- |
 | 0.1 bead (preview off) | $(idle_row bead idle) |
-| Native bubble | $(idle_row native idle) |
-| Native bubble, ringed | $(idle_row native ringed) |
+| Native bubble with Hyper (size $(native_size)) | $(idle_row native idle) |
+| Native bubble with Hyper (size $(native_size)), ringed | $(idle_row native ringed) |
 
 | Hotkey tap to | Median | 90th | Slowest | Timed |
 | --- | --- | --- | --- | --- |
 | Recording, 0.1 bead | $(presses bead recording) |
-| Recording, native bubble | $(presses native recording) |
+| Recording, $native_label | $(presses native recording) |
 | Pill's first frame, 0.1 bead | $(presses bead 'drawn recording') |
-| Pill's first frame, native bubble | $(presses native 'drawn recording') |
+| Pill's first frame, $native_label | $(presses native 'drawn recording') |
 
 $analysis
 
