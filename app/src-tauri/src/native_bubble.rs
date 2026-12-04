@@ -4,12 +4,53 @@
 //!
 //! A click opens or closes the quick sheet beside the bubble (slice 3, decided by the runtime
 //! from the view on screen when it handles the click); a click in another app and the start of a
-//! drag close it. Until later slices: a drag leaves the bubble where it was let go (snapping is slice 6); hover and the menu come
-//! with slice 1b; no dictation status reaches the bubble (its activity is slice 6b), so nothing
-//! is ever sent to it between the hotkey's key-down and recording start (R-52).
+//! drag close it. Until later slices: a drag leaves the bubble where it was let go (snapping is
+//! slice 6); hover and the menu come with slice 1b. Dictation statuses reach the bubble as its
+//! activity (`activity_for`, wired for Hyper's spike), and "listening" only from the Recording
+//! status, so nothing is ever sent to it between the hotkey's key-down and recording start (R-52).
 
+use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
-use hyperme_platform::native_bubble::{Bubble, Event};
+use hyperme_platform::native_bubble::{Activity, Bubble, Event};
+
+/// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
+/// recorder has already started) or hands-free; `None` leaves the bubble as it is.
+pub fn activity_for(status: &Status) -> Option<Activity> {
+    match status {
+        Status::Recording | Status::Locked => Some(Activity::Listening),
+        Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
+        Status::Idle => Some(Activity::Idle),
+        _ => None,
+    }
+}
+
+/// The bubble's activity across one run of the status loop (review of PR 429): it follows each
+/// status as `activity_for` says, and when the loop ends (the engine's task is gone) a bubble
+/// left listening or working goes back to idle, so it never looks busy when nothing records.
+#[derive(Debug, Default)]
+pub struct ActivityFollower {
+    last: Option<Activity>,
+}
+
+impl ActivityFollower {
+    /// The activity to send for this status, if it changes anything.
+    pub fn status(&mut self, status: &Status) -> Option<Activity> {
+        let next = activity_for(status)?;
+        (self.last != Some(next)).then(|| {
+            self.last = Some(next);
+            next
+        })
+    }
+
+    /// The activity to send once the loop has ended: idle, unless the bubble already is.
+    pub fn ended(&mut self) -> Option<Activity> {
+        let busy = matches!(self.last, Some(Activity::Listening | Activity::Working));
+        busy.then(|| {
+            self.last = Some(Activity::Idle);
+            Activity::Idle
+        })
+    }
+}
 
 use crate::sheet_panel::Close;
 
@@ -234,8 +275,8 @@ pub mod mac {
         });
     }
 
-    /// Runs `f` with the bubble, on the main thread only (the gate's focus checks).
-    #[cfg(feature = "gate391")]
+    /// Runs `f` with the bubble, on the main thread only (the dictation's activity, the gate's
+    /// focus checks).
     pub fn with_native(f: impl FnOnce(&NativeBubble)) {
         NATIVE.with(|cell| {
             if let Some(bubble) = cell.get() {
@@ -336,9 +377,53 @@ mod tests {
     use std::cell::RefCell;
 
     use hyperme_core::geometry::Edge;
-    use hyperme_platform::native_bubble::Activity;
 
     use super::*;
+
+    /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
+    /// started), "working" while the words are processed and "idle" once the dictation is over;
+    /// other statuses change nothing.
+    #[test]
+    fn dictation_statuses_map_to_the_bubble_activity() {
+        use hyperme_core::dictation::Status;
+        assert_eq!(activity_for(&Status::Recording), Some(Activity::Listening));
+        assert_eq!(activity_for(&Status::Locked), Some(Activity::Listening));
+        assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
+        assert_eq!(activity_for(&Status::Idle), Some(Activity::Idle));
+        assert_eq!(activity_for(&Status::Cancelled), None);
+        assert_eq!(activity_for(&Status::StillWorking), None);
+    }
+
+    /// Review of PR 429: a cancelled dictation ends idle, Recording then Locked enters listening
+    /// once, and a loop that ends mid-dictation leaves the bubble idle, not listening.
+    #[test]
+    fn the_bubble_ends_idle_after_any_dictation() {
+        use hyperme_core::dictation::Status;
+        let mut follow = ActivityFollower::default();
+        let sent: Vec<_> = [
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cancelled,
+            Status::Idle,
+        ]
+        .iter()
+        .filter_map(|s| follow.status(s))
+        .collect();
+        assert_eq!(
+            sent,
+            [Activity::Listening, Activity::Working, Activity::Idle]
+        );
+        assert_eq!(follow.ended(), None);
+
+        let mut follow = ActivityFollower::default();
+        assert_eq!(follow.status(&Status::Recording), Some(Activity::Listening));
+        assert_eq!(follow.ended(), Some(Activity::Idle));
+        assert_eq!(follow.ended(), None);
+        assert_eq!(ActivityFollower::default().ended(), None);
+    }
 
     /// A fake bubble that records every command.
     #[derive(Default)]

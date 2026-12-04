@@ -799,6 +799,7 @@ async fn forward_audio(
 async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Status>) {
     // Key release, for the walkthrough's "Pasted in 0.43 s".
     let mut released: Option<Instant> = None;
+    let mut bubble = crate::native_bubble::ActivityFollower::default();
     while let Some(status) = statuses.recv().await {
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
@@ -816,6 +817,11 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 crate::voice_commands::dropped(&app, step);
             }
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
+        }
+        // Spec 391, R-52: the native bubble follows the dictation, after the status (and after
+        // the "recording" mark), never before; nothing below skips it.
+        if let Some(activity) = bubble.status(&status) {
+            bubble_activity(&app, activity);
         }
         match status {
             Status::Transcribing if released.is_none() => released = Some(Instant::now()),
@@ -891,6 +897,22 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             Change::Keep => {}
         }
     }
+    // The engine's task is gone: a bubble left listening or working goes back to idle.
+    if let Some(activity) = bubble.ended() {
+        bubble_activity(&app, activity);
+    }
+}
+
+/// Sends the dictation's activity to the native bubble, on the main thread, if it exists.
+fn bubble_activity(app: &AppHandle, activity: hyperme_platform::native_bubble::Activity) {
+    if !crate::native_bubble::mac::active() {
+        return;
+    }
+    let _ = app.run_on_main_thread(move || {
+        crate::native_bubble::mac::with_native(|b| {
+            hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
+        });
+    });
 }
 
 fn set_status(app: &AppHandle, text: &str) {

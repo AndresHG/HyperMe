@@ -4,6 +4,14 @@
 // (Sources/HyperMeBubble/CInterface.swift); every decision stays in Rust.
 import PackageDescription
 
+// The Hyper spike (`HyperSpike`) is compiled only for the gate: hyperme-platform's build.rs runs
+// `swift build` with Cargo's CARGO_FEATURE_GATE391 set by its gate391 feature. By hand:
+// `HYPERME_SWIFT_HYPER_SPIKE=1 swift build`.
+let env = Context.environment
+let spike: [SwiftSetting] =
+    env["CARGO_FEATURE_GATE391"] != nil || env["HYPERME_SWIFT_HYPER_SPIKE"] == "1"
+    ? [.define("HYPER_SPIKE")] : []
+
 let package = Package(
     name: "HyperMeBubble",
     // The app's minimum (LSMinimumSystemVersion in scripts/bundle-macos.sh), which build.rs
@@ -13,7 +21,7 @@ let package = Package(
         .library(name: "HyperMeBubble", type: .static, targets: ["HyperMeBubble"])
     ],
     targets: [
-        .target(name: "HyperMeBubble"),
-        .testTarget(name: "HyperMeBubbleTests", dependencies: ["HyperMeBubble"]),
+        .target(name: "HyperMeBubble", swiftSettings: spike),
+        .testTarget(name: "HyperMeBubbleTests", dependencies: ["HyperMeBubble"], swiftSettings: spike),
     ]
 )

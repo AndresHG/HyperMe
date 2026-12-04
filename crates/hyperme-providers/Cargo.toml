@@ -47,3 +47,8 @@ http-body-util = "0.1.5"
 
 [lints]
 workspace = true
+
+# The live check's own guards (no network) run with `cargo test`; examples' tests do not by default.
+[[example]]
+name = "google_live_check"
+test = true
