@@ -188,6 +188,16 @@ jobs:
         working-directory: crates/hyperme-platform/swift/HyperMeBubble
         run: swift test
 
+      - name: Native bubble, measuring build (spec 391, AC-23)
+        # The same tests compiled as the gate's measuring build (`HYPER_SPIKE`, which
+        # `--features gate391` sets through build.rs), so the code and tests that exist only in
+        # that build (the Hyper spike) run too; the plain run above does not compile them.
+        if: runner.os == 'macOS' && matrix.crate == '.'
+        working-directory: crates/hyperme-platform/swift/HyperMeBubble
+        env:
+          HYPERME_SWIFT_HYPER_SPIKE: "1"
+        run: swift test
+
       - name: Native bubble gate build (spec 391, AC-23)
         # The owner's gate runs a measuring build (`--features gate391`, macOS only); it must
         # stay clean even though no release contains it.
