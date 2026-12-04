@@ -511,10 +511,15 @@ impl TimingLog for FakeTiming {
 
 pub struct FakeSounds {
     pub log: Log,
+    /// How long the start sound holds the caller's thread, as `NSSound` may (#441).
+    pub start_blocks: Duration,
 }
 
 impl Sounds for FakeSounds {
     fn play(&self, sound: Sound) {
+        if sound == Sound::Start && !self.start_blocks.is_zero() {
+            std::thread::sleep(self.start_blocks);
+        }
         self.log.push(format!("sound {sound:?}"));
     }
 }
@@ -526,6 +531,8 @@ pub struct FakeFocus {
     pub secure_now: Arc<AtomicBool>,
     /// The frontmost app; changeable while the engine runs.
     pub app: Arc<Mutex<String>>,
+    /// How long reading the frontmost app holds the caller's thread, as a busy Mac may.
+    pub app_blocks: Duration,
 }
 
 impl FakeFocus {
@@ -534,12 +541,16 @@ impl FakeFocus {
             secure: false,
             secure_now: Arc::default(),
             app: Arc::new(Mutex::new("TextEdit".to_owned())),
+            app_blocks: Duration::ZERO,
         }
     }
 }
 
 impl FocusInfo for FakeFocus {
     fn frontmost_app(&self) -> Option<String> {
+        if !self.app_blocks.is_zero() {
+            std::thread::sleep(self.app_blocks);
+        }
         Some(self.app.lock().unwrap().clone())
     }
 
@@ -729,6 +740,28 @@ impl Harness {
         Self::start_full(log, speech, cleanup, settings, focus, FakeHistory::new(log))
     }
 
+    /// An engine whose start sound holds its thread for `blocks` (#441).
+    pub fn start_slow_sound(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        settings: Settings,
+        blocks: Duration,
+    ) -> Self {
+        Self::start_edits(
+            log,
+            speech,
+            cleanup,
+            settings,
+            FakeFocus::textedit(),
+            FakeHistory::new(log),
+            (FakeTiming::default(), false),
+            true,
+            None,
+            blocks,
+        )
+    }
+
     pub fn start_timed(
         log: &Log,
         speech: FakeSpeech,
@@ -800,7 +833,16 @@ impl Harness {
         traced: bool,
     ) -> Self {
         Self::start_edits(
-            log, speech, cleanup, settings, focus, history, timing, traced, None,
+            log,
+            speech,
+            cleanup,
+            settings,
+            focus,
+            history,
+            timing,
+            traced,
+            None,
+            Duration::ZERO,
         )
     }
 
@@ -822,6 +864,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -843,6 +886,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -864,6 +908,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -878,6 +923,7 @@ impl Harness {
         (timing, timing_on): (FakeTiming, bool),
         traced: bool,
         edits: Option<FakeEdits>,
+        start_blocks: Duration,
     ) -> Self {
         let (events, events_rx) = mpsc::channel(256);
         let (status_tx, status) = mpsc::unbounded_channel();
@@ -892,7 +938,10 @@ impl Harness {
             },
             focus,
             history,
-            sounds: FakeSounds { log: log.clone() },
+            sounds: FakeSounds {
+                log: log.clone(),
+                start_blocks,
+            },
         };
         let mut engine = Engine::new(parts, settings, status_tx);
         if let Some(edits) = edits {
