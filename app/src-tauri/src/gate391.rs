@@ -103,6 +103,12 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
     if std::env::var_os(CENTRE).is_some() {
         crate::native_bubble::mac::gate_centre(app, bubble);
     }
+    // The hyper plan (`scripts/gate-391.sh --only hyper`, which sets `HYPERME_HYPER_SPIKE`) never
+    // turns the ring on, so the owner sees Hyper alive without the placeholder ring from 160 s to
+    // 260 s; the default native run keeps its ringed window.
+    if std::env::var_os("HYPERME_HYPER_SPIKE").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
     let started = Instant::now();
     let app = app.clone();
     std::thread::spawn(move || {
