@@ -503,6 +503,7 @@ mod tests {
         // Key only while the ask box has the cursor (spec 391, R-24): the one rule, read when
         // AppKit asks, and false until the box is clicked.
         assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
+        #[cfg(target_os = "macos")]
         assert!(!crate::runtime::panel_may_become_key());
         // Review of PR 461: every path that ends the sheet hands the keyboard back when the box
         // had the cursor: a pill or card in its place, and a close (the panel stays ordered in
