@@ -6,6 +6,9 @@
 
 #[cfg(target_os = "macos")]
 mod approvals;
+// Spec 391, slice 4: the quick sheet's ask box.
+#[cfg(target_os = "macos")]
+mod ask_box;
 #[cfg(target_os = "macos")]
 mod bindings;
 // Spec 391: the bubble's hover label and right-click menu.
@@ -442,14 +445,15 @@ fn tray_menu(
 /// The pill: hidden while idle in Phase 1 (docs/UX.md, U-1).
 #[cfg(target_os = "macos")]
 fn pill(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{LogicalPosition, LogicalSize, Position, Size, WebviewUrl};
+    use tauri::{LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl};
     use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask, tauri_panel};
 
     tauri_panel! {
         panel!(PillPanel {
             config: {
-                // R-23: never key, never main, so typing stays in the app in front.
-                can_become_key_window: false,
+                // R-23: never main, and key only while the quick sheet's ask box has the cursor
+                // (spec 391, R-24), so typing otherwise stays in the app in front.
+                can_become_key_window: crate::runtime::panel_may_become_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -488,6 +492,17 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
         .opaque(false)
         .has_shadow(false)
         .build()?;
+    // Nothing closes the pill (review of PR 461): ⌘W or any other close while the ask box has
+    // the cursor lets go of the box, as Esc does.
+    if let Some(window) = app.get_webview_window(PILL) {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                runtime::ask_release(&handle, true);
+            }
+        });
+    }
     panel.hide();
     if std::env::var_os("HYPERME_SHOW_PILL").is_some() {
         // For checking the shape by eye during development.
@@ -521,10 +536,29 @@ mod tests {
         let main = include_str!("main.rs");
         let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
         let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
-        assert!(pill.contains("can_become_key_window: false"));
+        // Key only while the ask box has the cursor (spec 391, R-24): the one rule, read when
+        // AppKit asks, and false until the box is clicked.
+        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
+        #[cfg(target_os = "macos")]
+        assert!(!crate::runtime::panel_may_become_key());
+        // Review of PR 461: every path that ends the sheet hands the keyboard back when the box
+        // had the cursor: a pill or card in its place, and a close (the panel stays ordered in
+        // beside the native bubble, so hiding the view is not enough).
+        let runtime = include_str!("runtime.rs");
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_when("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(body.contains("had_cursor"), "{path} reads the cursor");
+            assert!(
+                body.contains("give_keyboard_back(app)"),
+                "{path} gives the keyboard back"
+            );
+        }
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));
+        // Review of PR 461: no close request ever closes the pill.
+        assert!(pill.contains("api.prevent_close()"));
         let bubble = include_str!("bubble.rs");
         let install = &bubble[bubble.find("pub fn install(").expect("install")..];
         let install = &install[..install.find("\n    }\n").expect("end of install")];
