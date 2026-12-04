@@ -15,6 +15,14 @@ enum HyperMode: Equatable, Sendable {
     case listening
 }
 
+/// The small movements Hyper makes now and then while waiting.
+enum HyperGesture: CaseIterable, Sendable {
+    case shake
+    case leanLeft
+    case leanRight
+    case hop
+}
+
 private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     CGColor(
         srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
@@ -79,6 +87,8 @@ final class HyperLayer: CALayer {
     // MARK: Parts
 
     private func build() {
+        // Anchored at the feet, so a lean or a shake pivots there.
+        pose.anchorPoint = CGPoint(x: 0.5, y: 102.0 / 120)
         pose.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         addSublayer(pose)
 
@@ -275,6 +285,7 @@ final class HyperLayer: CALayer {
         if next == .listening { setLevel(level) }
         CATransaction.commit()
         if next == .alive { startAlive() }
+        scheduleGesture()
     }
 
     /// Alive when waiting: a breath, a blink, the dot floating a beat behind, the scarf swaying,
@@ -317,6 +328,67 @@ final class HyperLayer: CALayer {
         lift.duration = 1.1
         lift.calculationMode = .cubic
         hand.add(lift, forKey: "wave")
+    }
+
+    // MARK: Small movements while waiting
+
+    /// While waiting, now and then, Hyper does one small movement to show it is alive (owner,
+    /// 4 December 2026). Between movements nothing is attached and nothing ticks: one timer that
+    /// fires once, 20 to 60 s later, then schedules the next. Never while dictating, never with
+    /// Reduce motion.
+    var idleGestures = false {
+        didSet { scheduleGesture() }
+    }
+    /// Reduce motion, read when a movement is due (a closure so tests can set it).
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var gestureInterval: ClosedRange<Double> = 20...60
+    private var gestureTimer: Timer?
+    var gestureScheduled: Bool { gestureTimer != nil }
+    /// How many movements have played (tests).
+    private(set) var gesturesPlayed = 0
+
+    private func scheduleGesture() {
+        gestureTimer?.invalidate()
+        gestureTimer = nil
+        guard idleGestures, mode != .listening else { return }
+        let timer = Timer(
+            timeInterval: Double.random(in: gestureInterval), target: self,
+            selector: #selector(gestureDue), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
+        gestureTimer = timer
+    }
+
+    @objc private func gestureDue() {
+        gestureTimer = nil
+        if !reduceMotion() { gesture(HyperGesture.allCases.randomElement()!) }
+        scheduleGesture()
+    }
+
+    /// One short movement, about a second, removed when it ends. Additive, so the breath of alive
+    /// carries on under it. The body pivots on its feet (the pose's anchor, set in `build`).
+    func gesture(_ kind: HyperGesture) {
+        guard mode != .listening else { return }
+        let a = CAKeyframeAnimation()
+        switch kind {
+        case .shake:
+            a.keyPath = "transform.rotation.z"
+            a.values = [0, 0.07, -0.07, 0.045, -0.045, 0]
+            a.duration = 0.7
+        case .leanLeft, .leanRight:
+            let side: CGFloat = kind == .leanLeft ? -1 : 1
+            a.keyPath = "transform.rotation.z"
+            a.values = [0, 0.13 * side, 0.13 * side, 0]
+            a.keyTimes = [0, 0.3, 0.7, 1]
+            a.duration = 1.4
+        case .hop:
+            a.keyPath = "transform.translation.y"
+            a.values = [0, -6, 0, -2.5, 0]
+            a.duration = 0.65
+        }
+        a.calculationMode = .cubic
+        a.isAdditive = true
+        pose.add(a, forKey: "gesture")
+        gesturesPlayed += 1
     }
 
     // MARK: Voice level
@@ -461,6 +533,8 @@ final class HyperSpike {
             options: [.userInitiated, .idleSystemSleepDisabled], reason: "Hyper spike phases")
         hyper.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
         host.layer?.addSublayer(hyper)
+        // The small movements while waiting are on, so the gate measures them (still and alive).
+        hyper.idleGestures = true
         let plan: [(at: Double, name: String, mode: HyperMode?, fakeLevel: Bool)]
         if Self.gatePlan {
             plan = [(160, "alive", .alive, false), (260, "listening", .listening, true), (360, "gestures", .alive, false)]

@@ -149,4 +149,57 @@ final class HyperTests: XCTestCase {
         let copy = HyperLayer(layer: hyper)
         XCTAssertNil(copy.sublayers)
     }
+
+    /// Waiting (owner, 4 December 2026): now and then one small movement, finite and additive.
+    func testEachSmallMovementIsOneShort() {
+        for kind in HyperGesture.allCases {
+            let hyper = makeHyper()
+            hyper.setMode(.still, animated: false)
+            hyper.gesture(kind)
+            let a = hyper.pose.animation(forKey: "gesture")
+            XCTAssertNotNil(a, "\(kind)")
+            XCTAssertEqual(a?.repeatCount, 0)
+            XCTAssertLessThanOrEqual(a?.duration ?? 9, 1.5)
+            XCTAssertTrue((a as? CAPropertyAnimation)?.isAdditive ?? false)
+        }
+    }
+
+    /// Between movements nothing is attached: one timer that fires once, and still stays still.
+    func testBetweenMovementsNothingRuns() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.idleGestures = true
+        XCTAssertTrue(hyper.gestureScheduled)
+        XCTAssertEqual(animations(hyper), [])
+        hyper.idleGestures = false
+        XCTAssertFalse(hyper.gestureScheduled)
+    }
+
+    /// Never while dictating; waiting again schedules the next one.
+    func testNoMovementWhileDictating() {
+        let hyper = makeHyper()
+        hyper.idleGestures = true
+        hyper.setMode(.listening, animated: false)
+        XCTAssertFalse(hyper.gestureScheduled)
+        hyper.gesture(.hop)
+        XCTAssertNil(hyper.pose.animation(forKey: "gesture"))
+        hyper.setMode(.alive, animated: false)
+        XCTAssertTrue(hyper.gestureScheduled)
+    }
+
+    /// With Reduce motion the movement is skipped when it falls due, and the next is scheduled.
+    func testReduceMotionSkipsTheMovement() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.reduceMotion = { true }
+        hyper.gestureInterval = 0.01...0.02
+        hyper.idleGestures = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(hyper.gesturesPlayed, 0)
+        XCTAssertTrue(hyper.gestureScheduled)
+        hyper.reduceMotion = { false }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertGreaterThan(hyper.gesturesPlayed, 0)
+        hyper.idleGestures = false
+    }
 }
