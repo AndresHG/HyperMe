@@ -26,7 +26,7 @@ const LINEAR: &str = "[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \
                       { id = \"API\", name = \"Backend\", said = \"core\" }, \
                       { id = \"OPS\", name = \"Operations\", said = \"core\" }]\n";
 
-/// The config with the 0.2 switch on, the 0.3 switch as given, and `extra` appended.
+/// The config with the 0.3 switch as given, and `extra` appended.
 fn config(v0_3: bool, extra: &str) -> Config {
     let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
     Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()

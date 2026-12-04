@@ -1380,7 +1380,7 @@ test('sheet-touched', async ({ page }) => {
 });
 
 // Design, failure modes: a store that cannot be read shows "Could not load" with Retry on that
-// tab; the others work. With the 0.2 preview off Rust refuses every sheet read: nothing is drawn.
+// tab; the others work.
 test('sheet-failures', async ({ page }) => {
   await openSheet(page, undefined, {
     sheet_open: {
@@ -1537,9 +1537,10 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
-test('sheet-preview-off', async ({ page }) => {
+// A sheet that cannot open (Rust refuses its read) draws nothing.
+test('sheet-open-fails', async ({ page }) => {
   await page.addInitScript(() => {
-    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet is part of the 0.2 preview'); } };
+    window.__mockOverrides = { sheet_open: () => { throw new Error('The quick sheet could not be read'); } };
   });
   await open(page, 'pill.html', { width: 420, height: 520 });
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'sheet', label: '', hide_after_ms: null, retry: false }));

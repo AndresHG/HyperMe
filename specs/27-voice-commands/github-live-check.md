@@ -7,7 +7,7 @@ Part C needs the voice command wiring (spec 27 slice 6, PR B). Until PR B is mer
 ## Before you start
 
 1. **The build.** HyperMe from `master` at commit `200ee13` (PR 346) or later, installed with `scripts/bundle-macos.sh`; for Part C, a build that also has PR B. Quit the running HyperMe first. When it opens, macOS asks for your login password once, to let it read its keys: click **Always Allow**.
-2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe. GitHub is offered only with it on.
+2. **The 0.2 preview switch:** Settings → General → turn on **Show advanced**, then Advanced → turn on **0.2 preview**, and restart HyperMe. GitHub is offered only with it on. The 0.2 preview row is gone (#497): skip this step.
 3. **A test repository.** On github.com, create a new **public** repository, for example `hyperme-test`, under your own account. HyperMe asks only for public repositories unless you tick private ones, so use public here. Create four issues in it, each **assigned to yourself**, titled `Test A`, `Test B`, `Test C` and `Test D`.
 4. **Revoke the earlier test sign-in**, if it is still listed: <https://github.com/settings/applications>, Authorized OAuth Apps, HyperMe, Revoke. The live check of 29 November left one there.
 
@@ -52,7 +52,7 @@ Also try once, then sign in properly again:
 
 | # | Check | As described? | Notes |
 | --- | --- | --- | --- |
-| A1 | GitHub offered only with the 0.2 preview on | | |
+| A1 | GitHub offered only with the 0.2 preview on (the 0.2 preview row is gone (#497): skip this row) | | |
 | A2 | The private switch's wording is clear | | |
 | A3 | Code shown, page opened, only public repositories asked for | | |
 | A4 | Signed in; the account says it works | | |

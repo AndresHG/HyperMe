@@ -132,7 +132,7 @@ name = "Linear"
 kind = "discovered-oauth-mcp"     # new: endpoints found at sign-in (RFC 9728, RFC 8414)
 issuer = "https://mcp.linear.app" # pinned (R-4)
 tools_verified = false
-preview = "v0_3"                  # new form; `true` still means v0_2 (GitHub)
+preview = "v0_3"                  # new form; `true` or "v0_2" now mean no switch (#497)
 unlisted = "off"                  # new; a tool no list names is off, not ask (R-12)
 forbidden_tools = ["merge_*"]
 
@@ -204,15 +204,14 @@ sketches here use the new name; slice 5b's `[actions.similar]` fields do too.
 All in `crates/hyperme-core/src/registry.rs`; each new key has a default that reproduces today.
 
 - `Kind::DiscoveredOauthMcp` and `Auth::Discovered { issuer }`: no endpoints in the preset.
-- `Connector.preview: bool` becomes `Preview { None, V0_2, V0_3 }`; the preset key accepts `true`
-  (V0_2, GitHub as today) or `"v0_3"`. Every place that offers or uses a connector asks
-  `allowed(v0_2, v0_3)`: today's filters (`connector_settings.rs` line 413,
+- `Connector.preview: bool` becomes `Preview { None, V0_3 }`; the preset key accepts `"v0_3"`, and
+  `true` or `"v0_2"` (GitHub's old form) parse as no switch since the 0.2 preview switch was
+  removed (#497, 4 December 2026). Every place that offers or uses a connector asks
+  `allowed(v0_3)`: today's filters (`connector_settings.rs` line 413,
   `app/src-tauri/src/connectors.rs` lines 265, 699, 986), and newly `trackers()` and
   `with_tickets` in `commands/ticket.rs`, `sync_jobs` and `close_offer` in `sync.rs`, and the
   connector tool list. A Linear account left in the config with the switch off is then inert
-  (R-1). Since `v0_3` implies `v0_2` (0.3 plan), a V0_3 preset needs both. *Since
-  the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"): `Preview { None, V0_3 }`, `allowed(v0_3)`, and `true` or `"v0_2"` in a preset parse
-  as no switch.*
+  (R-1).
 - `Action`: `destination` (label and argument names; default `Repository`, `["owner", "repo"]`
   split on `/`), `text_arg` (default `body`), `created` (paths; default `html_url|url` and the
   number from the link).

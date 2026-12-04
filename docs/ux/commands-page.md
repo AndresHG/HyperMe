@@ -102,4 +102,4 @@ A click or Space opens a sheet, as History rows do (spec 98, R-11):
 - AC-8 *(fake)*: With history off, rows come from traces only, "What you said" is hidden with the
   History-is-off line, and Undo still works on today's local actions. (Where the data comes from)
 - AC-9 *(fake)*: With 1 000 commands in the fixture, the first rows arrive in under 100 ms on CI's
-  machine as a guard; with the 0.2 preview switch off, the section is absent. (Budgets)
+  machine as a guard. (Budgets; the 0.2 preview switch that hid the section was removed, #497)

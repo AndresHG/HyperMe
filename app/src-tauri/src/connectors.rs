@@ -968,7 +968,7 @@ fn device_preset(app: &AppHandle, id: &str) -> Result<hyperme_core::registry::Co
     let config = crate::runtime::config(app).ok();
     let v0_3 = hyperme_core::preview::v0_3_or_off(config.as_deref());
     if !preset.preview.allowed(v0_3) {
-        return Err(format!("{} needs the 0.3 preview", preset.name));
+        return Err(format!("{} is not offered in this version", preset.name));
     }
     if !matches!(preset.auth, Auth::Device(_)) {
         return Err(format!("{} does not sign in in the browser", preset.name));
