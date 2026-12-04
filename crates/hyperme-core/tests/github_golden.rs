@@ -176,9 +176,10 @@ fn now() -> UtcDateTime {
 }
 
 fn issue(repo: &str, number: u64, title: &str, assignee: &str) -> Value {
+    // The live answer's shape (4 December 2026): no `id` (#475).
     json!({
-        "id": 7000 + number,
         "number": number,
+        "repository_url": format!("https://api.github.com/repos/{repo}"),
         "title": title,
         "state": "open",
         "html_url": format!("https://github.com/{repo}/issues/{number}"),

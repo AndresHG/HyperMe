@@ -29,6 +29,9 @@
 //!    `gh` command line kept in memory (the installed app has no GitHub account).
 //!    `GITHUB_ONLY=1` runs the planner rows (an invented title, no network) and GitHub's checks
 //!    three times, with no Linear sign-in.
+//!    Both: four searches on one kept client, then (`PAUSE_MINUTES=5`) one more after that
+//!    pause; and a probe by hand of how the server holds a session: whether `initialize` returns
+//!    an `mcp-session-id`, and how a GET for the event stream is answered (#476).
 //! 8. Disconnect (`setup::disconnect_discovered`): revokes this sign-in's own token at Linear and
 //!    deletes this check's own Keychain items, then checks they are gone.
 //!
@@ -717,6 +720,9 @@ async fn main() {
                     "card list: {listed} issue(s) (at most 3), the issue the title came from is listed: {}",
                     yes(self_listed)
                 );
+                if let Value::Object(arguments) = search.arguments.clone() {
+                    kept_timings("Linear", &remote(), &search.tool, &arguments).await;
+                }
             }
         }
     }
@@ -741,6 +747,10 @@ async fn main() {
                 );
             }
         }
+    }
+
+    if let Some(token) = auth.cached() {
+        session_probe("Linear", url, token.secret()).await;
     }
 
     // 6. The mirror.
@@ -785,6 +795,133 @@ async fn main() {
 
 /// The mirror pull through the app's own code, into a store that keeps nothing, and the values
 /// it relies on.
+/// #476: four searches on one kept client (the first opens the session, the rest reuse it),
+/// then, with `PAUSE_MINUTES` set, one more after that pause, as a search after a quiet spell.
+/// Read only; timings only.
+async fn kept_timings(
+    label: &str,
+    kept: &RemoteServer,
+    tool: &str,
+    arguments: &serde_json::Map<String, Value>,
+) {
+    let search = async |run: &str| {
+        let t = Instant::now();
+        let answered = kept
+            .call_tool_cached(tool, Some(arguments.clone()), &[tool.to_owned()])
+            .await;
+        println!(
+            "{label} similar search on a kept client, {run}: {} ms, answered {}",
+            t.elapsed().as_millis(),
+            yes(matches!(answered, Ok(Some(_))))
+        );
+    };
+    search("cold").await;
+    for _ in 0..3 {
+        search("warm").await;
+    }
+    let pause = std::env::var("PAUSE_MINUTES")
+        .ok()
+        .and_then(|m| m.parse::<u64>().ok())
+        .unwrap_or(0);
+    if pause > 0 {
+        println!("{label}: pausing {pause} min before one more search on the same client");
+        tokio::time::sleep(std::time::Duration::from_secs(pause * 60)).await;
+        search(&format!("after {pause} min")).await;
+    }
+}
+
+/// #476: how the server holds a session, by hand over HTTP: whether `initialize` answers with
+/// an `mcp-session-id` header, and how a GET for the event stream on that session is answered.
+/// Statuses and yes/no only: never the session id, the token or any body. The session is ended
+/// with DELETE.
+async fn session_probe(label: &str, url: &str, token: &str) {
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_default();
+    let post = |body: Value, session: Option<&str>| {
+        let mut request = http
+            .post(url)
+            .bearer_auth(token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&body);
+        if let Some(session) = session {
+            request = request.header("mcp-session-id", session);
+        }
+        request.send()
+    };
+    let init = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "HyperMe", "version": env!("CARGO_PKG_VERSION") }
+        }
+    });
+    let answer = match post(init, None).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            println!(
+                "{label} session probe: initialize failed: {}",
+                e.without_url()
+            );
+            return;
+        }
+    };
+    let session = answer
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    println!(
+        "{label} session probe: initialize {}, mcp-session-id returned: {}",
+        answer.status().as_u16(),
+        yes(session.is_some())
+    );
+    let Some(session) = session else {
+        return;
+    };
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    if let Ok(answer) = post(initialized, Some(&session)).await {
+        println!(
+            "{label} session probe: notifications/initialized {}",
+            answer.status().as_u16()
+        );
+    }
+    let stream = http
+        .get(url)
+        .bearer_auth(token)
+        .header("accept", "text/event-stream")
+        .header("mcp-session-id", &session)
+        .send()
+        .await;
+    match stream {
+        Ok(answer) => println!(
+            "{label} session probe: GET event stream {}, an event stream: {}",
+            answer.status().as_u16(),
+            yes(answer
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|t| t.starts_with("text/event-stream")))
+        ),
+        Err(e) => println!(
+            "{label} session probe: GET event stream failed: {}",
+            e.without_url()
+        ),
+    }
+    match http
+        .delete(url)
+        .bearer_auth(token)
+        .header("mcp-session-id", &session)
+        .send()
+        .await
+    {
+        Ok(answer) => println!("{label} session probe: DELETE {}", answer.status().as_u16()),
+        Err(e) => println!("{label} session probe: DELETE failed: {}", e.without_url()),
+    }
+}
+
 async fn mirror(caller: &McpCaller, linear: &Connector) {
     let Some(pull) = linear.pulls.first() else {
         println!("\nmirror: the preset has no pull");
@@ -908,7 +1045,7 @@ async fn github_checks(cfg: &Config) {
         .0
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .push((GITHUB_ACCOUNT.to_owned(), token));
+        .push((GITHUB_ACCOUNT.to_owned(), token.clone()));
     let auth = Arc::new(AccountAuth::stored(memory, GITHUB_ACCOUNT, None));
     let Some(server) = gh.servers.first() else {
         return;
@@ -1013,6 +1150,19 @@ async fn github_checks(cfg: &Config) {
         },
         Err(e) => println!("GitHub planner: refused: {e}"),
     }
+    // #476: a kept client, as the app keeps one now; then how the server holds a session.
+    if let Ok(plan) = ticket::plan_with(
+        &json!({ "title": title, "tracker": "GitHub" }),
+        &reg,
+        &cfg.connectors,
+        None,
+        Some("create a ticket for this in GitHub"),
+    ) && let Some(search) = similar::search(&plan, &reg, true)
+        && let Value::Object(arguments) = search.arguments.clone()
+    {
+        kept_timings("GitHub", &remote(), &search.tool, &arguments).await;
+    }
+    session_probe("GitHub", url, &token).await;
     if let Some(pull) = gh.pulls.first() {
         // The raw answer's keys, to read a skipped item: never its values.
         if let Ok(answer) = caller
