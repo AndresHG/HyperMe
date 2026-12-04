@@ -131,3 +131,23 @@ caught WebKit processes of another session's development build. Those are left o
   here. Chromium's forced collection showed no memory kept by the page.
 - AC-12 still fails with this fix alone: 141 to 162 MB against 130. The hour window (owner,
   4 December 2026), which stops the grid drawing all 24 hours, follows in its own pull request.
+
+### Regression check: master and fix 1 one after the other (review of PR 484)
+
+The +10.9 MB growth over five cycles (above) came under load rising from 5 to 39. So four copies
+ran back to back at load 4 to 6: master, fix 1, master, fix 1, each with five cycles, the same
+driver as above.
+
+| Run | Closes, cycles 1 to 5 | Last minus first | GPU process after close | The copy after close |
+| --- | --- | --- | --- | --- |
+| Master | 74.3, 71.3, 71.3, 66.3, 72.4 MB | −1.9 MB | 18, 18, 18, 12, 18 MB | 34, 32, 32, 32, 32 MB |
+| Fix 1 | 71.5, 72.5, 72.5, 72.6, 72.6 MB | +1.1 MB | 18 MB each | 31, 32, 32, 32, 32 MB |
+| Master | 66.5, 70.5, 71.4, 71.5, 71.5 MB | +5.0 MB | 14, 18, 18, 18, 18 MB | 30, 31, 32, 32, 32 MB |
+| Fix 1 | 70.5, 70.5, 71.4, 71.4, 71.5 MB | +1.0 MB | 18 MB each | 31, 31, 32, 32, 32 MB |
+
+- No regression: under the same load, fix 1's closes stay inside master's on every reading, and
+  both settle at about 71 to 72 MB after the first cycle. The earlier +10.9 MB was load.
+- The reading 10 s after a 20-week walk swung between about 135 and 230 MB in both copies at
+  this load. In some cycles the page's graphics were still 40 to 62 MB and the GPU process 45 to
+  54 MB; in others both had dropped back (page graphics 20 to 27 MB, GPU process 15 to 19 MB). So
+  10 s does not always find WebKit settled.
