@@ -173,6 +173,33 @@ const MIGRATIONS: &[&str] = &[
     // 12: the Calendar's tasks of a range, open or done (specs/232-calendar, R-12; #474).
     // Only adds an index: no row changes.
     "CREATE INDEX IF NOT EXISTS task_day_due ON task (day, due_date);",
+    // 13: GitHub mirrors keyed by their link (#475): `search_issues` no longer sends the
+    // numeric issue id the key was. Each GitHub mirror (source `issues`, a github.com link)
+    // still keyed by a number takes its stored link as its key, in place, open or finished, so
+    // the next pull updates the same task and keeps its day and blockers. Never two tasks with
+    // one key, none removed: a row whose link is already some task's key keeps its old key, and
+    // of several number-keyed rows of one account with the same link only one takes it (the
+    // open one, else the newest); the others keep their old keys.
+    "UPDATE task SET source_ref = source_url
+     WHERE source = 'issues'
+       AND source_url LIKE 'https://github.com/%/issues/%'
+       AND source_ref <> '' AND source_ref NOT GLOB '*[^0-9]*'
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS other
+           WHERE other.source = task.source
+             AND other.source_account IS task.source_account
+             AND other.source_ref = task.source_url
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM task AS twin
+           WHERE twin.source = task.source
+             AND twin.source_account IS task.source_account
+             AND twin.source_url = task.source_url
+             AND twin.id <> task.id
+             AND twin.source_ref <> '' AND twin.source_ref NOT GLOB '*[^0-9]*'
+             AND ((twin.status = 'open') > (task.status = 'open')
+                  OR ((twin.status = 'open') = (task.status = 'open') AND twin.id > task.id))
+       );",
 ];
 
 /// The schema version whose migration leaves old senders whole in `sender_name`, to be split.
