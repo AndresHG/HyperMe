@@ -106,6 +106,11 @@ impl Bubble {
         self.label = label;
     }
 
+    /// The label is meant to be on screen now.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
     /// The pointer came onto the bubble: returns the serial its timer must carry.
     pub fn pointer_entered(&mut self) -> u64 {
         self.serial += 1;
@@ -180,6 +185,20 @@ pub fn enter(bubble: &std::sync::Mutex<Option<Bubble>>) -> u64 {
         .map_or(0, Bubble::pointer_entered)
 }
 
+/// Waits the hover's 400 ms (R-3), then runs `then`: the label's decision. Under a paused clock
+/// in the tests.
+pub async fn after_hover(then: impl FnOnce()) {
+    tokio::time::sleep(std::time::Duration::from_millis(HOVER_MS)).await;
+    then();
+}
+
+/// The menu's position in the pill window's own top-left logical points, for a point in AppKit
+/// screen points (bottom-left origin on the main screen of `main_height`) and the window's
+/// top-left origin.
+pub fn menu_position(point: (f64, f64), window: (f64, f64), main_height: f64) -> (f64, f64) {
+    (point.0 - window.0, main_height - point.1 - window.1)
+}
+
 /// Whether the menu may still pop up when its turn on the main thread comes (issue 410): a
 /// dictation that started since the right-click never gets a menu over its pill.
 pub fn menu_still_wanted(now: Now) -> bool {
@@ -190,15 +209,17 @@ pub fn menu_still_wanted(now: Now) -> bool {
 /// events come in through.
 #[cfg(target_os = "macos")]
 pub mod mac {
-    use std::sync::Mutex;
-    use std::time::Duration;
+    use std::sync::{Mutex, OnceLock};
 
     use hyperme_platform::bubble::Panel;
     use hyperme_platform::native_bubble::Bubble as _;
     use tauri::{AppHandle, LogicalPosition, Manager};
     use tauri_nspanel::ManagerExt;
 
-    use super::{Bubble, Effects, HOVER_MS, enter, hover_label, key_name, menu_still_wanted, step};
+    use super::{
+        Bubble, Effects, after_hover, enter, hover_label, key_name, menu_position,
+        menu_still_wanted, step,
+    };
     use crate::{PILL, runtime};
 
     /// The native bubble's side: the label is its own command, the menu the menu-bar menu.
@@ -208,7 +229,17 @@ pub mod mac {
         fn show_label(&self, label: &str) {
             let label = label.to_owned();
             let _ = self.0.run_on_main_thread(move || {
-                crate::native_bubble::mac::with_native(|b| b.set_label(Some(&label)));
+                // Checked again on the main thread, where shows and hides run in order: a hide
+                // decided after this show but sent before it has already run, so this one must
+                // not bring the label back (review of PR 456).
+                let still = BUBBLE
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(Bubble::shown);
+                if still {
+                    crate::native_bubble::mac::with_native(|b| b.set_label(Some(&label)));
+                }
             });
         }
 
@@ -234,6 +265,8 @@ pub mod mac {
     /// callback: there the menu's own loop would hold up every other main-thread task (the
     /// recording pill among them) until it closed, and with whatever that handler holds still
     /// held. The view is checked again right before the menu pops. No lock is held while it runs.
+    /// While the menu is open, other blocks on the main queue wait (Hyper's timed movements);
+    /// tao's own tasks still run (review of PR 456).
     pub fn queue_menu(
         app: &AppHandle,
         at: Option<(f64, f64)>,
@@ -265,14 +298,13 @@ pub mod mac {
         let scale = window.scale_factor().ok()?;
         let origin = window.outer_position().ok()?.to_logical::<f64>(scale);
         let main_height = crate::native_bubble::mac::main_height(window.app_handle())?;
-        let top_left = crate::native_bubble::from_appkit(point.0, point.1, 0.0, main_height);
-        Some(LogicalPosition::new(
-            top_left.x - origin.x,
-            top_left.y - origin.y,
-        ))
+        let (x, y) = menu_position(point, (origin.x, origin.y), main_height);
+        Some(LogicalPosition::new(x, y))
     }
 
     static BUBBLE: Mutex<Option<Bubble>> = Mutex::new(None);
+    /// The app, for [`dismiss_any`], which the runtime calls where it has no handle.
+    static APP: OnceLock<AppHandle> = OnceLock::new();
 
     /// The label for the user's own key (R-3). The waiting count comes with the waiting sources
     /// (slice 5); until then nothing counts as waiting.
@@ -300,21 +332,21 @@ pub mod mac {
         *BUBBLE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Bubble::new(label(app)));
+        let _ = APP.set(app.clone());
     }
 
     /// The pointer came onto the bubble: the label shows after [`HOVER_MS`] if it stays (R-3).
     pub fn pointer_entered(app: &AppHandle) {
         let serial = enter(&BUBBLE);
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(HOVER_MS)).await;
+        tauri::async_runtime::spawn(after_hover(move || {
             let now = runtime::bubble_now(&app);
             let label = label(&app);
             step(&BUBBLE, &AppEffects(app.clone()), |b| {
                 b.set_label(label);
                 b.hover_timer(serial, now)
             });
-        });
+        }));
     }
 
     /// The pointer left the bubble: the label goes.
@@ -325,6 +357,14 @@ pub mod mac {
     /// A click, a drag or a dictation took the bubble: the label goes.
     pub fn dismiss(app: &AppHandle) {
         step(&BUBBLE, &AppEffects(app.clone()), Bubble::dismiss);
+    }
+
+    /// A view opened on the pill's panel (a pill, a card, the sheet): the label goes. Nothing
+    /// before [`install`] (the preview off).
+    pub fn dismiss_any() {
+        if let Some(app) = APP.get() {
+            dismiss(app);
+        }
     }
 
     /// A right-click or Control-click at `at` (AppKit screen points): the menu (R-5).
@@ -400,18 +440,45 @@ mod tests {
         assert!(!click_is_bead(None));
     }
 
-    /// AC-1: a hover of 399 ms shows no label and one of 400 ms does (R-3).
+    /// AC-1: a hover of 399 ms shows no label and one of 400 ms does (R-3): the wait the app
+    /// runs (`after_hover`), under a paused clock, then the decision.
     #[tokio::test(start_paused = true)]
     async fn the_label_shows_after_400_ms_of_hover_not_before() {
-        let fake = FakeBubble::default();
-        let b = bubble();
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let b = Arc::new(bubble());
         let serial = enter(&b);
-        let start = tokio::time::Instant::now();
+        let shown = Arc::new(AtomicBool::new(false));
+        let task = {
+            let (b, shown) = (b.clone(), shown.clone());
+            tokio::spawn(after_hover(move || {
+                let fake = FakeBubble::default();
+                timer(&b, &fake, serial, REST);
+                let want = ["label Hold Fn to talk · Click to open"];
+                shown.store(calls(&fake) == want, Ordering::SeqCst);
+            }))
+        };
         tokio::time::sleep(Duration::from_millis(399)).await;
-        assert!(calls(&fake).is_empty(), "nothing at 399 ms");
-        tokio::time::sleep_until(start + Duration::from_millis(HOVER_MS)).await;
-        timer(&b, &fake, serial, REST);
-        assert_eq!(calls(&fake), ["label Hold Fn to talk · Click to open"]);
+        tokio::task::yield_now().await;
+        assert!(!shown.load(Ordering::SeqCst), "nothing at 399 ms");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        task.await.unwrap();
+        assert!(shown.load(Ordering::SeqCst), "the label at 400 ms");
+    }
+
+    /// The menu opens at the reported point: an AppKit point (bottom-left on a 982 pt main
+    /// screen) in the pill window's own top-left points.
+    #[test]
+    fn the_menu_point_is_converted_into_the_window() {
+        assert_eq!(
+            menu_position((756.0, 80.0), (696.0, 826.0), 982.0),
+            (60.0, 76.0)
+        );
+        // A window on a screen to the right, above the main screen's top.
+        assert_eq!(
+            menu_position((2000.0, 1100.0), (1900.0, -200.0), 982.0),
+            (100.0, 82.0)
+        );
     }
 
     /// AC-1: the label goes when the pointer leaves (R-3), once.

@@ -982,6 +982,11 @@ fn sheet_still_shown(app: &AppHandle, generation: u64) -> bool {
     )
 }
 
+/// The native bubble moved (spec 391, slice 6): the pill's panel follows it, at rest too.
+pub(crate) fn bubble_moved(app: &AppHandle) {
+    place_current(app);
+}
+
 /// Sizes the panel again for the view on it now: a pill state at its width, a card at its size.
 fn place_current(app: &AppHandle) {
     let (view, card) = {
@@ -1623,6 +1628,11 @@ pub(crate) fn sheet_showing() -> bool {
 /// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
 fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
+    // Spec 391, R-3: whatever opens beside the native bubble (a pill, a card, the sheet) takes
+    // its hover label away (review of PR 456).
+    if view.is_some() {
+        crate::bubble::mac::dismiss_any();
+    }
     SHEET_SHOWING.store(
         crate::sheet_panel::closes(view.as_ref().map(|v| v.kind)),
         Ordering::SeqCst,

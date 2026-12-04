@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 /// The file in the app's data folder that holds the saved places.
 pub const FILE: &str = "bubble-place.json";
 
-/// A screen arrangement: its usable areas, in order, rounded to the point. Two arrangements with
-/// the same screens in the same places are the same arrangement.
-pub fn arrangement(areas: &[Rect]) -> String {
-    areas
+/// A screen arrangement: the screens' full frames, in order, rounded to the point. Two
+/// arrangements with the same screens in the same places are the same arrangement, whatever the
+/// Dock or the menu bar take from them (reviews of PR 456).
+pub fn arrangement(frames: &[Rect]) -> String {
+    frames
         .iter()
         .map(|a| {
             format!(
@@ -29,13 +30,14 @@ pub fn arrangement(areas: &[Rect]) -> String {
         .join(";")
 }
 
-/// One saved place: the bubble's edge, the top-left of its cell and the usable area it was on.
+/// One saved place: the screen it was on (its index in the arrangement), its edge and the
+/// top-left of its cell.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Saved {
+    screen: usize,
     edge: SavedEdge,
     x: f64,
     y: f64,
-    area: [f64; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,67 +81,62 @@ impl Places {
         Places(BTreeMap::new())
     }
 
-    /// The places in the file; none when it is missing or not ours. A place that is not a finite
-    /// number is dropped.
+    /// The places in the file; none when it is missing or not ours. Each entry is read on its
+    /// own, so one bad entry (a newer build's, a hand edit, a number that is not finite) drops
+    /// only itself.
     pub fn parse(text: &str) -> Places {
-        let mut places: Places = serde_json::from_str(text).unwrap_or_default();
-        places.0.retain(|_, s| {
-            [s.x, s.y]
-                .iter()
-                .chain(s.area.iter())
-                .all(|v| v.is_finite())
-        });
-        places
+        let entries: BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(text).unwrap_or_default();
+        Places(
+            entries
+                .into_iter()
+                .filter_map(|(key, value)| {
+                    let saved: Saved = serde_json::from_value(value).ok()?;
+                    (saved.x.is_finite() && saved.y.is_finite()).then_some((key, saved))
+                })
+                .collect(),
+        )
     }
 
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_owned())
     }
 
-    /// Remembers `place` on `area` for the arrangement of `areas` (R-9).
-    pub fn put(&mut self, areas: &[Rect], place: Place, area: Rect) {
+    /// Remembers `place` on screen `screen` for the arrangement of `frames` (R-9).
+    pub fn put(&mut self, frames: &[Rect], screen: usize, place: Place) {
         self.0.insert(
-            arrangement(areas),
+            arrangement(frames),
             Saved {
+                screen,
                 edge: place.edge.into(),
                 x: place.origin.x,
                 y: place.origin.y,
-                area: [area.x, area.y, area.width, area.height],
             },
         );
     }
 
-    /// Forgets the place of the arrangement of `areas` (R-11, Reset position).
-    pub fn forget(&mut self, areas: &[Rect]) {
-        self.0.remove(&arrangement(areas));
+    /// Forgets the place of the arrangement of `frames` (R-11, Reset position).
+    pub fn forget(&mut self, frames: &[Rect]) {
+        self.0.remove(&arrangement(frames));
     }
 
-    /// Where the bubble goes for the arrangement of `areas` (R-9): its saved place, kept on its own
-    /// screen by `geometry::restore` and inside that screen's usable area, or `None` when nothing
-    /// was saved for it.
-    pub fn place_for(&self, areas: &[Rect], main: usize) -> Option<(usize, Place)> {
-        let saved = self.0.get(&arrangement(areas))?;
-        let [x, y, width, height] = saved.area;
-        let saved_area = Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        let place = Place {
+    /// Where the bubble goes for the arrangement of `frames` with today's usable `areas` (same
+    /// order), or `None` when nothing was saved for it (R-9). The saved place is snapped again
+    /// into its screen's usable area as it is now: a snapped place snaps to itself, and one the
+    /// Dock or the menu bar now overlaps, or a hand edit put off an edge, moves onto the nearest
+    /// edge inside it.
+    pub fn place_for(&self, frames: &[Rect], areas: &[Rect]) -> Option<(usize, Place)> {
+        let saved = self.0.get(&arrangement(frames))?;
+        let area = *areas.get(saved.screen)?;
+        let cell = Place {
             edge: saved.edge.into(),
             origin: Point {
                 x: saved.x,
                 y: saved.y,
             },
-        };
-        let (index, place) = geometry::restore(place, saved_area, areas, main)?;
-        // A hand-edited file never puts the bubble off its screen: it is snapped there again.
-        if areas[index].holds(&place.cell(), 0.0) {
-            Some((index, place))
-        } else {
-            geometry::snap(place.cell().centre(), &areas[index..=index]).map(|(_, p)| (index, p))
         }
+        .cell();
+        geometry::snap(cell.centre(), &[area]).map(|(_, place)| (saved.screen, place))
     }
 }
 
@@ -163,6 +160,16 @@ pub struct Dock {
 /// What the Dock takes from the screen's edge when shown: its icons plus its own padding.
 /// Measured on a 1512 × 982 pt screen, 4 December 2026: a 50 pt tile size reserved 72 pt.
 pub const DOCK_PADDING: f64 = 22.0;
+
+impl Dock {
+    /// The Dock's icon size as it may grow under the pointer: magnified icons reach `large`.
+    pub fn tile_with_magnification(tile: f64, magnification: bool, large: Option<f64>) -> f64 {
+        match large {
+            Some(large) if magnification && large.is_finite() => tile.max(large),
+            _ => tile,
+        }
+    }
+}
 
 /// With the Dock hidden, macOS still keeps this much of the screen's edge out of the usable area
 /// on the Dock's screen; a gap this size or smaller on the Dock's side says the Dock lives there.
@@ -251,18 +258,40 @@ mod tests {
         }
     }
 
+    /// The screens' full frames for `small()` and `large()`.
+    fn small_frame() -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 982.0,
+        }
+    }
+
+    fn large_frame() -> Rect {
+        Rect {
+            x: 1512.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        }
+    }
+
     /// AC-4, R-9: a place saved for one arrangement comes back for it (after a restart: through
     /// the file), and not for another.
     #[test]
     fn a_place_is_saved_per_screen_arrangement() {
-        let one = [small()];
-        let two = [small(), large()];
+        let one = [small_frame()];
+        let two = [small_frame(), large_frame()];
         let mut places = Places::default();
-        places.put(&one, top_left_of_small(), small());
+        places.put(&one, 0, top_left_of_small());
         let reread = Places::parse(&places.to_json());
         assert_eq!(reread, places);
-        assert_eq!(reread.place_for(&one, 0), Some((0, top_left_of_small())));
-        assert_eq!(reread.place_for(&two, 0), None);
+        assert_eq!(
+            reread.place_for(&one, &[small()]),
+            Some((0, top_left_of_small()))
+        );
+        assert_eq!(reread.place_for(&two, &[small(), large()]), None);
 
         let right_of_large = Place {
             edge: Edge::Right,
@@ -271,53 +300,118 @@ mod tests {
                 y: 500.0,
             },
         };
-        places.put(&two, right_of_large, large());
-        assert_eq!(places.place_for(&two, 0), Some((1, right_of_large)));
-        assert_eq!(places.place_for(&one, 0), Some((0, top_left_of_small())));
+        places.put(&two, 1, right_of_large);
+        assert_eq!(
+            places.place_for(&two, &[small(), large()]),
+            Some((1, right_of_large))
+        );
+        assert_eq!(
+            places.place_for(&one, &[small()]),
+            Some((0, top_left_of_small()))
+        );
+    }
+
+    /// Reviews of PR 456: the arrangement is the screens, not what the Dock or the menu bar
+    /// leave of them. With a bigger Dock the same arrangement keeps its place, moved up out of
+    /// the Dock onto the same bottom edge.
+    #[test]
+    fn a_dock_change_keeps_the_place_inside_the_new_area() {
+        let one = [small_frame()];
+        let bottom_right = Place {
+            edge: Edge::Bottom,
+            origin: Point {
+                x: 1512.0 - 12.0 - geometry::CELL,
+                y: small().bottom() - 12.0 - geometry::CELL,
+            },
+        };
+        let mut places = Places::default();
+        places.put(&one, 0, bottom_right);
+        let bigger_dock = Rect {
+            height: small().height - 40.0,
+            ..small()
+        };
+        let (index, place) = places.place_for(&one, &[bigger_dock]).unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(place.edge, Edge::Bottom);
+        assert_eq!(place.origin.x, bottom_right.origin.x);
+        assert_eq!(place.cell().bottom(), bigger_dock.bottom() - 12.0);
     }
 
     /// R-11: Reset position forgets the arrangement's place only.
     #[test]
     fn reset_forgets_this_arrangement_only() {
-        let one = [small()];
-        let two = [small(), large()];
+        let one = [small_frame()];
+        let two = [small_frame(), large_frame()];
         let mut places = Places::default();
-        places.put(&one, top_left_of_small(), small());
-        places.put(&two, top_left_of_small(), small());
+        places.put(&one, 0, top_left_of_small());
+        places.put(&two, 0, top_left_of_small());
         places.forget(&one);
-        assert_eq!(places.place_for(&one, 0), None);
-        assert!(places.place_for(&two, 0).is_some());
+        assert_eq!(places.place_for(&one, &[small()]), None);
+        assert!(places.place_for(&two, &[small(), large()]).is_some());
     }
 
-    /// A missing, broken or foreign file is no saved place; a non-finite one is dropped; a place
-    /// edited off its screen is snapped back onto it.
+    /// A missing, broken or foreign file is no saved place; a bad entry drops only itself; a
+    /// place edited off its screen, or off an edge, is snapped back onto an edge inside it; a
+    /// screen index past the arrangement is no place.
     #[test]
     fn a_bad_file_never_puts_the_bubble_off_screen() {
         assert_eq!(Places::parse(""), Places::default());
         assert_eq!(Places::parse("not json"), Places::default());
         assert_eq!(Places::parse("[1,2]"), Places::default());
-        let key = arrangement(&[small()]);
-        let text =
-            format!(r#"{{"{key}":{{"edge":"left","x":1e999,"y":0,"area":[0,25,1512,913]}}}}"#);
-        assert_eq!(Places::parse(&text), Places::default());
+        let key = arrangement(&[small_frame()]);
+        let text = format!(
+            r#"{{"{key}":{{"screen":0,"edge":"left","x":"far","y":0}},"other":{{"screen":0,"edge":"top","x":5,"y":6}}}}"#
+        );
+        let places = Places::parse(&text);
+        assert_eq!(places.place_for(&[small_frame()], &[small()]), None);
+        assert_eq!(places.0.len(), 1, "the good entry stays");
 
-        let text =
-            format!(r#"{{"{key}":{{"edge":"left","x":-400,"y":5000,"area":[0,25,1512,913]}}}}"#);
-        let (index, place) = Places::parse(&text).place_for(&[small()], 0).unwrap();
-        assert_eq!(index, 0);
-        assert!(small().holds(&place.cell(), geometry::MARGIN - 1e-9));
+        for (x, y) in [(-400.0, 5000.0), (700.0, 400.0)] {
+            let text = format!(r#"{{"{key}":{{"screen":0,"edge":"left","x":{x},"y":{y}}}}}"#);
+            let (index, place) = Places::parse(&text)
+                .place_for(&[small_frame()], &[small()])
+                .unwrap();
+            assert_eq!(index, 0);
+            assert!(small().holds(&place.cell(), geometry::MARGIN - 1e-9));
+            let on_edge = [
+                place.cell().x - small().x,
+                small().right() - place.cell().right(),
+                place.cell().y - small().y,
+                small().bottom() - place.cell().bottom(),
+            ]
+            .iter()
+            .any(|d| (d - geometry::MARGIN).abs() < 1e-9);
+            assert!(on_edge, "{place:?}");
+        }
+        let text = format!(r#"{{"{key}":{{"screen":3,"edge":"left","x":12,"y":300}}}}"#);
+        assert_eq!(
+            Places::parse(&text).place_for(&[small_frame()], &[small()]),
+            None
+        );
     }
 
-    /// Arrangements are told apart by their areas, rounded to the point.
+    /// Arrangements are told apart by their screens' frames, rounded to the point.
     #[test]
-    fn arrangements_are_named_by_their_areas() {
-        assert_eq!(arrangement(&[small()]), "0,25,1512x913");
+    fn arrangements_are_named_by_their_screens() {
+        assert_eq!(arrangement(&[small_frame()]), "0,0,1512x982");
         assert_eq!(
-            arrangement(&[small(), large()]),
-            "0,25,1512x913;1512,0,1920x1050"
+            arrangement(&[small_frame(), large_frame()]),
+            "0,0,1512x982;1512,0,1920x1080"
         );
-        let nudged = Rect { x: 0.2, ..small() };
-        assert_eq!(arrangement(&[nudged]), arrangement(&[small()]));
+        let nudged = Rect {
+            x: 0.2,
+            ..small_frame()
+        };
+        assert_eq!(arrangement(&[nudged]), arrangement(&[small_frame()]));
+    }
+
+    /// Reviews of PR 456: with magnification on, the band is as tall as the magnified icons.
+    #[test]
+    fn magnified_icons_widen_the_band() {
+        assert_eq!(Dock::tile_with_magnification(50.0, true, Some(96.0)), 96.0);
+        assert_eq!(Dock::tile_with_magnification(50.0, false, Some(96.0)), 50.0);
+        assert_eq!(Dock::tile_with_magnification(50.0, true, None), 50.0);
+        assert_eq!(Dock::tile_with_magnification(50.0, true, Some(30.0)), 50.0);
     }
 
     fn frame() -> Rect {

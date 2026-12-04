@@ -163,6 +163,9 @@ pub mod macos {
         pub auto_hide: bool,
         /// The icons' size in points; `None` when never changed.
         pub tile: Option<f64>,
+        /// Icons grow under the pointer, up to `large` points.
+        pub magnification: bool,
+        pub large: Option<f64>,
     }
 
     /// Reads the Dock's settings as they are now.
@@ -183,6 +186,12 @@ pub mod macos {
                 .and_then(|v| v.downcast::<CFBoolean>().ok())
                 .is_some_and(|b| b.as_bool()),
             tile: value("tilesize")
+                .and_then(|v| v.downcast::<CFNumber>().ok())
+                .and_then(|n| n.as_f64()),
+            magnification: value("magnification")
+                .and_then(|v| v.downcast::<CFBoolean>().ok())
+                .is_some_and(|b| b.as_bool()),
+            large: value("largesize")
                 .and_then(|v| v.downcast::<CFNumber>().ok())
                 .and_then(|n| n.as_f64()),
         }

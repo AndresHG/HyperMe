@@ -76,6 +76,8 @@ pub struct Spot {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Screens {
     pub areas: Vec<Rect>,
+    /// The screens' full frames, same order: the arrangement a place is saved for.
+    pub frames: Vec<Rect>,
     pub main: usize,
     pub main_height: f64,
 }
@@ -94,7 +96,7 @@ impl Screens {
     /// Where the bubble goes for this arrangement (R-9): the place saved for it, else the bottom
     /// centre of the main screen.
     pub fn restored(&self, places: &Places) -> Option<Spot> {
-        match places.place_for(&self.areas, self.main) {
+        match places.place_for(&self.frames, &self.areas) {
             Some((index, place)) => Some(Spot {
                 place,
                 area: self.areas[index],
@@ -141,9 +143,16 @@ pub enum Action {
     Place(Spot),
 }
 
-/// AC-21: the action for `event` with the bubble at `spot`. Takes no lock and runs no effect;
-/// the host applies the action after the Swift callback has returned.
-pub fn on_event(event: Event, spot: Spot, screens: &Screens, places: &Places) -> Action {
+/// AC-21: the action for `event` with the bubble at `spot`; `busy` while a dictation records or
+/// works. Takes no lock and runs no effect; the host applies the action after the Swift callback
+/// has returned.
+pub fn on_event(
+    event: Event,
+    spot: Spot,
+    screens: &Screens,
+    places: &Places,
+    busy: bool,
+) -> Action {
     match event {
         Event::Entered => Action::Hovered,
         Event::Left => Action::Unhovered,
@@ -151,15 +160,18 @@ pub fn on_event(event: Event, spot: Spot, screens: &Screens, places: &Places) ->
         Event::Click => Action::Clicked,
         Event::ClickedOutside => Action::CloseSheet(Close::Outside),
         Event::DragStarted => Action::CloseSheet(Close::Drag),
+        // R-7: the bubble is not dragged during a dictation (Swift starts none); if one ends
+        // anyway it goes back, so the pill stays beside it, and nothing is saved.
+        Event::DragEnded { .. } if busy => Action::Place(spot),
         Event::DragEnded {
-            frame: (x, y, _, h),
+            frame: (x, y, w, h),
             ..
         } => {
-            // The cell's centre where it was let go, in top-left points.
+            // The panel's centre where it was let go, in top-left points.
             let origin = from_appkit(x, y, h, screens.main_height);
             let centre = Point {
-                x: origin.x + geometry::CELL / 2.0,
-                y: origin.y + geometry::CELL / 2.0,
+                x: origin.x + w / 2.0,
+                y: origin.y + h / 2.0,
             };
             match geometry::snap(centre, &screens.areas) {
                 Some((index, place)) => Action::Snapped(Spot {
@@ -173,7 +185,7 @@ pub fn on_event(event: Event, spot: Spot, screens: &Screens, places: &Places) ->
             // The place saved for the new arrangement, if any; else the bubble stays where it is
             // while its screen does; else the main screen's bottom centre.
             let saved = places
-                .place_for(&screens.areas, screens.main)
+                .place_for(&screens.frames, &screens.areas)
                 .map(|(index, place)| Spot {
                     place,
                     area: screens.areas[index],
@@ -388,7 +400,8 @@ pub mod mac {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let action = super::on_event(event, spot, &screens, &places);
+        let busy = matches!(event, Event::DragEnded { .. }) && crate::runtime::bubble_now(app).busy;
+        let action = super::on_event(event, spot, &screens, &places, busy);
         match action {
             Action::Nothing => {}
             Action::Hovered => crate::bubble::mac::pointer_entered(app),
@@ -419,7 +432,9 @@ pub mod mac {
         }
     }
 
-    /// Records the bubble's new place and sends it, on the main thread.
+    /// Records the bubble's new place and sends it, on the main thread. The pill's panel, which
+    /// stays on screen at rest, follows to the bubble's side, so the menu popped from it opens
+    /// on the bubble's screen (review of PR 456).
     fn place(app: &AppHandle, action: Action, spot: Spot, main_height: f64) {
         set_spot(spot);
         let _ = app.run_on_main_thread(move || {
@@ -429,6 +444,7 @@ pub mod mac {
                 }
             });
         });
+        crate::runtime::bubble_moved(app);
     }
 
     /// R-11: "Reset position" in the menu puts the bubble back at the bottom centre of the main
@@ -458,20 +474,23 @@ pub mod mac {
             .unwrap_or_default()
     }
 
-    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. The file is
-    /// written after the lock is released.
+    /// Saves `spot` for the arrangement of `screens`, or forgets it with `None`. Written while
+    /// the lock is held, so two saves never land out of order; the file is small and nothing
+    /// else waits on this lock.
     fn save_place(app: &AppHandle, screens: &Screens, spot: Option<Spot>) {
-        let text = {
-            let mut places = PLACES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match spot {
-                Some(spot) => places.put(&screens.areas, spot.place, spot.area),
-                None => places.forget(&screens.areas),
+        let mut places = PLACES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match spot {
+            Some(spot) => {
+                let Some(index) = screens.areas.iter().position(|a| *a == spot.area) else {
+                    return;
+                };
+                places.put(&screens.frames, index, spot.place);
             }
-            places.to_json()
-        };
-        if let Err(error) = std::fs::write(places_path(app), text) {
+            None => places.forget(&screens.frames),
+        }
+        if let Err(error) = std::fs::write(places_path(app), places.to_json()) {
             tracing::warn!("could not save the bubble's place: {error}");
         }
     }
@@ -513,6 +532,7 @@ pub mod mac {
         let frames: Vec<Rect> = monitors.iter().map(frame).collect();
         Some(Screens {
             areas: bubble_place::clear_of_dock(&frames, &areas, main_index, dock()),
+            frames,
             main: main_index,
             main_height: f64::from(main.size().height) / main.scale_factor(),
         })
@@ -526,11 +546,12 @@ pub mod mac {
             Some("right") => DockSide::Right,
             _ => DockSide::Bottom,
         };
+        // macOS's own default icon size when the setting was never changed.
+        let tile = prefs.tile.unwrap_or(48.0);
         Some(Dock {
             side,
             auto_hide: prefs.auto_hide,
-            // macOS's own default icon size when the setting was never changed.
-            tile: prefs.tile.unwrap_or(48.0),
+            tile: Dock::tile_with_magnification(tile, prefs.magnification, prefs.large),
         })
     }
 }
@@ -627,6 +648,12 @@ mod tests {
                 width: 1512.0,
                 height: 913.0,
             }],
+            frames: vec![Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1512.0,
+                height: 982.0,
+            }],
             main: 0,
             main_height: 982.0,
         }
@@ -659,7 +686,7 @@ mod tests {
     }
 
     fn on(event: Event, spot: Spot) -> Action {
-        on_event(event, spot, &screens(), &Places::default())
+        on_event(event, spot, &screens(), &Places::default(), false)
     }
 
     /// AC-21, AC-11: a click is left to the runtime, which opens or closes the sheet from the
@@ -711,7 +738,7 @@ mod tests {
             frame: (x, y, geometry::CELL, geometry::CELL),
             screen: 1,
         };
-        on_event(event, start(), screens, &Places::default())
+        on_event(event, start(), screens, &Places::default(), false)
     }
 
     /// AC-21, R-9: a drag end snaps through `geometry::snap` and sends exactly one place command,
@@ -734,10 +761,28 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["place 12 500 180".to_owned()]);
     }
 
+    /// R-7, review of PR 456: a drag that ends during a dictation puts the bubble back where it
+    /// was, at once, so the pill stays beside it; it is not saved (only `Snapped` is).
+    #[test]
+    fn a_drag_end_during_a_dictation_goes_back() {
+        let (x, y) = to_appkit(Point { x: 100.0, y: 422.0 }, geometry::CELL, 982.0);
+        let event = Event::DragEnded {
+            frame: (x, y, geometry::CELL, geometry::CELL),
+            screen: 1,
+        };
+        let action = on_event(event, start(), &screens(), &Places::default(), true);
+        assert_eq!(action, Action::Place(start()));
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+    }
+
     /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
     /// by side, a bubble let go in each corner, on each edge, at the centre, between the screens
-    /// and off every screen snaps where `geometry::snap` says, inside the usable area and 12 pt
-    /// in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
+    /// and off every screen snaps where `geometry::snap` says (its corner and tie rules are
+    /// proved by `hyperme_core::geometry`'s own tests, such as
+    /// `corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top`), inside the usable area
+    /// and 12 pt in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
     /// it, never over it and inside the area.
     #[test]
     fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
@@ -750,6 +795,7 @@ mod tests {
         };
         let both = Screens {
             areas: vec![small, large],
+            frames: vec![screens().frames[0], large],
             main: 0,
             main_height: 982.0,
         };
@@ -858,12 +904,12 @@ mod tests {
             },
         };
         let mut places = Places::default();
-        places.put(&screens().areas, saved, area);
-        let action = on_event(Event::ScreensChanged, gone, &screens(), &places);
+        places.put(&screens().frames, 0, saved);
+        let action = on_event(Event::ScreensChanged, gone, &screens(), &places, false);
         assert_eq!(action, Action::Place(Spot { place: saved, area }));
         let already = Spot { place: saved, area };
         assert_eq!(
-            on_event(Event::ScreensChanged, already, &screens(), &places),
+            on_event(Event::ScreensChanged, already, &screens(), &places, false),
             Action::Nothing
         );
     }
@@ -879,7 +925,7 @@ mod tests {
             origin: Point { x: 12.0, y: 300.0 },
         };
         let mut places = Places::default();
-        places.put(&screens().areas, saved, area);
+        places.put(&screens().frames, 0, saved);
         assert_eq!(
             screens().restored(&places),
             Some(Spot { place: saved, area })

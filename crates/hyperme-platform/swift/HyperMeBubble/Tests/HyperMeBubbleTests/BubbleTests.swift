@@ -274,6 +274,40 @@ final class BubbleTests: XCTestCase {
         XCTAssertFalse(controller.labelShowing)
     }
 
+    /// Review of PR 456: the label never shows over the sheet or a dictation, even if a label
+    /// command reaches Swift after the hide (Rust's show and hide run on different threads).
+    func testTheLabelNeverShowsOverTheSheetOrADictation() {
+        let controller = makeController()
+        controller.apply(.show(true))
+        controller.apply(.label("Hold Fn to talk · Click to open"))
+        XCTAssertTrue(controller.labelShowing)
+        controller.apply(.sheetOpen(true))
+        XCTAssertFalse(controller.labelShowing)
+        controller.apply(.sheetOpen(false))
+        XCTAssertTrue(controller.labelShowing)
+        controller.apply(.activity(.listening))
+        XCTAssertFalse(controller.labelShowing)
+        controller.apply(.activity(.idle))
+        XCTAssertTrue(controller.labelShowing)
+        controller.apply(.show(false))
+    }
+
+    /// R-7, review of PR 456: during a dictation a press that moves is not a drag: no drag
+    /// starts, the bubble stays, and the press ends as a click (which Rust ignores while busy).
+    func testNoDragDuringADictation() {
+        let controller = makeController()
+        controller.apply(.place(x: 300, y: 300, glideMs: 0))
+        controller.apply(.activity(.listening))
+        controller.pressBegan(at: NSPoint(x: 310, y: 310))
+        controller.pressMoved(to: NSPoint(x: 400, y: 310))
+        XCTAssertFalse(controller.mayDrag)
+        controller.pressEnded(at: NSPoint(x: 400, y: 310))
+        XCTAssertEqual(kinds, [.click])
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 300, y: 300))
+        controller.apply(.activity(.idle))
+        XCTAssertTrue(controller.mayDrag)
+    }
+
     /// Slice 1b: the label sits beside the bubble, 8 pt away: above it in the lower half of the
     /// usable area, below it in the upper half; centred on it and slid to stay 12 pt inside.
     func testTheLabelSitsBesideTheBubbleInsideTheScreen() {

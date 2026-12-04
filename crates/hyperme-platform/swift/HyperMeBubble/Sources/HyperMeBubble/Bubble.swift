@@ -251,10 +251,13 @@ public final class BubbleController {
         updateLabel()
     }
 
-    /// Shows the label beside the bubble while Rust wants it, the bubble shows and no drag runs;
-    /// hides it otherwise. Ordered in without being made key or activating the app (R-2).
+    /// Shows the label beside the bubble while Rust wants it, the bubble shows, no drag runs, no
+    /// dictation runs and the sheet is closed; hides it otherwise. Ordered in without being made
+    /// key or activating the app (R-2).
     private func updateLabel() {
-        guard let text = state.label, state.shown, !dragging else {
+        guard let text = state.label, state.shown, !dragging, state.activity == .idle,
+            !state.sheetOpen
+        else {
             if labelPanel.isVisible { labelPanel.orderOut(nil) }
             return
         }
@@ -318,6 +321,9 @@ public final class BubbleController {
         dragging = false
     }
 
+    /// R-7: the bubble is dragged only at rest, never during a dictation (the pill is beside it).
+    var mayDrag: Bool { state.activity == .idle }
+
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {
         guard let press else { return false }
@@ -337,7 +343,7 @@ public final class BubbleController {
     func pressMoved(to point: NSPoint) {
         guard let press else { return }
         if !dragging {
-            guard passesSlop(point) else { return }
+            guard mayDrag, passesSlop(point) else { return }
             beginDrag()
         }
         let origin = NSPoint(
@@ -484,7 +490,7 @@ final class BubbleView: NSView {
                 controller.pressEnded(at: NSEvent.mouseLocation)
                 return
             }
-            if controller.passesSlop(NSEvent.mouseLocation) {
+            if controller.mayDrag, controller.passesSlop(NSEvent.mouseLocation) {
                 windowServerDrag(from: event, controller: controller, window: window, tick: tick)
                 return
             }
