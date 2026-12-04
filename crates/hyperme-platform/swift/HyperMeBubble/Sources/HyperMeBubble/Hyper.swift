@@ -123,6 +123,10 @@ final class HyperLayer: CALayer {
     /// loops, working's orbit or the small movements' timer (nil otherwise).
     private var motionListener: NSObjectProtocol?
     private var level: CGFloat = 0
+    /// Whether the dot shows the recording red (while Hyper is the recording pill).
+    private var dotRed = false
+    /// Set by `apply` when the dot's colour changed, for `setMode` to blend it.
+    private var dotColourChanged = false
     private var phase: CGFloat = 0
     private var fakeClock: Double = 0
 
@@ -162,6 +166,16 @@ final class HyperLayer: CALayer {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     // MARK: Parts
+
+    /// The dot's core, highlight to edge, and its glow: violet, and the recording red while
+    /// dictating (the pill's `--color-recording`, #ff4d4f in app/web/src/lib/ui/tokens.css), shaded
+    /// the same way (white highlight, a light tint, the colour, a darker edge).
+    static let violetDot = [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)]
+    static let violetGlow = [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)]
+    static let redDot = [rgb(0xffffff), rgb(0xffc4c5), rgb(0xff4d4f), rgb(0xc8282b)]
+    static let redGlow = [rgb(0xff6b6d, 0.75), rgb(0xff6b6d, 0)]
+    /// The key of the dot's colour blend during the morph.
+    static let dotColourKey = "dotColour"
 
     /// Makes a layer a radial gradient: `colors` from `centre` out to `radius` of its size each
     /// way (the SVG's objectBoundingBox `cx`, `cy` and `r`).
@@ -294,11 +308,11 @@ final class HyperLayer: CALayer {
 
         // The violet dot and its glow, centred on the group's position.
         dotGroup.bounds = CGRect(x: -12, y: -12, width: 24, height: 24)
-        radial(dotGlow, [rgb(0xa08cff, 0.75), rgb(0xa08cff, 0)])
+        radial(dotGlow, Self.violetGlow)
         dotGlow.frame = CGRect(x: -11, y: -11, width: 22, height: 22)
         dotGroup.addSublayer(dotGlow)
         radial(
-            dotCore, [rgb(0xffffff), rgb(0xcdbfff), rgb(0x8f74ff), rgb(0x5b3fe0)], [0, 0.22, 0.68, 1],
+            dotCore, Self.violetDot, [0, 0.22, 0.68, 1],
             centre: CGPoint(x: 0.35, y: 0.3), radius: 0.75)
         dotCore.frame = CGRect(x: -6, y: -6, width: 12, height: 12)
         dotCore.cornerRadius = 6
@@ -501,6 +515,15 @@ final class HyperLayer: CALayer {
         dotGroup.transform = CATransform3DMakeScale(scale, scale, 1)
         dotCore.opacity = Float(1 - p.dim * 0.55)
         dotGlow.opacity = Float(1 - p.dim)
+        // Red while dictating, violet otherwise (the owner, 4 December 2026). Set only when it
+        // changes; `setMode` blends it during the morph (gradient colours have no implicit
+        // animation), so no other pose change attaches a blend.
+        if dotRed != lie {
+            dotRed = lie
+            dotCore.colors = lie ? Self.redDot : Self.violetDot
+            dotGlow.colors = lie ? Self.redGlow : Self.violetGlow
+            dotColourChanged = true
+        }
 
         // Scarf and hands slide with the turn; the nearer hand grows, the farther shrinks.
         trails.position = CGPoint(x: 60 - turn * 4, y: 60)
@@ -591,6 +614,10 @@ final class HyperLayer: CALayer {
             shadow.fromValue = body.presentation()?.shadowPath
             body.add(shadow, forKey: "shadowPath")
         }
+        if dotColourChanged {
+            dotColourChanged = false
+            if moving { blendDotColour(toRed: lying) }
+        }
         if moving, orbiting {
             dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
         }
@@ -613,6 +640,22 @@ final class HyperLayer: CALayer {
         syncMotionListener()
         startLoops()
         scheduleGesture()
+    }
+
+    /// The dot's colour eases from violet to red, or back, over the morph: a finite blend on the
+    /// core and the glow, removed when it ends (R-51).
+    private func blendDotColour(toRed red: Bool) {
+        for (layer, from) in [
+            (dotCore as CAGradientLayer, red ? Self.violetDot : Self.redDot),
+            (dotGlow, red ? Self.violetGlow : Self.redGlow),
+        ] {
+            let blend = CABasicAnimation(keyPath: "colors")
+            blend.fromValue = from
+            blend.toValue = layer.colors
+            blend.duration = 0.35
+            blend.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(blend, forKey: Self.dotColourKey)
+        }
     }
 
     /// The quick-sheet panel opened in a direction from Hyper, moved, or closed (nil). Hyper turns

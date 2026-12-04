@@ -248,6 +248,57 @@ final class HyperTests: XCTestCase {
         XCTAssertEqual(animations(hyper), [])
     }
 
+    /// R-51, the owner on 4 December 2026 ("when we are dictating, we should change the purple
+    /// ball to red one"): the dot is red, the recording red, while Hyper is the recording pill, and
+    /// violet in every other mode; its core and glow both change.
+    func testTheDotIsRedOnlyWhileDictating() {
+        let hyper = makeHyper()
+        for mode in [HyperMode.still, .alive, .listening, .working, .done, .error, .still] {
+            hyper.setMode(mode, animated: false)
+            let red = mode == .listening
+            XCTAssertEqual(hyper.dotCore.colors as? [CGColor], red ? HyperLayer.redDot : HyperLayer.violetDot, "\(mode)")
+            XCTAssertEqual(hyper.dotGlow.colors as? [CGColor], red ? HyperLayer.redGlow : HyperLayer.violetGlow, "\(mode)")
+        }
+        XCTAssertEqual(HyperLayer.redDot[2], CGColor(srgbRed: 1, green: 0x4d / 255.0, blue: 0x4f / 255.0, alpha: 1),
+                       "the pill's recording red, --color-recording #ff4d4f")
+    }
+
+    /// R-51: the dot's colour blends during the morph into and out of the pill, finite, and
+    /// nothing of it stays attached; a pose change that keeps the colour (the panel, working)
+    /// blends nothing; with Reduce motion the colour changes at once under the fade. Each case
+    /// starts from a fresh Hyper: on no screen, Core Animation drops a second animated change's
+    /// animations at once (the shadow's blend too), so only a first one can be read.
+    func testTheDotsColourBlendsOnlyDuringTheMorph() {
+        func blends(from start: HyperMode, to next: HyperMode, panel: HyperPanel? = nil) -> [CAAnimation] {
+            let hyper = makeHyper()
+            hyper.reduceMotion = { false }
+            hyper.setMode(start, animated: false)
+            hyper.setPanel(panel, animated: false)
+            hyper.setMode(next, animated: true)
+            let found = [hyper.dotCore, hyper.dotGlow].compactMap { $0.animation(forKey: HyperLayer.dotColourKey) }
+            XCTAssertTrue(turnRunLoop { hyper.dotCore.animation(forKey: HyperLayer.dotColourKey) == nil
+                && hyper.dotGlow.animation(forKey: HyperLayer.dotColourKey) == nil }, "nothing stays attached")
+            return found
+        }
+        for (start, next) in [(HyperMode.still, HyperMode.listening), (.listening, .alive), (.listening, .working)] {
+            let found = blends(from: start, to: next)
+            XCTAssertEqual(found.count, 2, "\(start) to \(next): core and glow")
+            for blend in found {
+                XCTAssertEqual(blend.repeatCount, 0)
+                XCTAssertEqual(blend.duration, 0.35, accuracy: 0.001, "the morph's length")
+            }
+        }
+        XCTAssertTrue(blends(from: .alive, to: .working).isEmpty, "violet to violet: no blend")
+        XCTAssertTrue(blends(from: .still, to: .alive, panel: .above).isEmpty, "with the panel: no blend")
+
+        let reduced = makeHyper()
+        reduced.reduceMotion = { true }
+        reduced.setMode(.listening, animated: true)
+        XCTAssertNil(reduced.dotCore.animation(forKey: HyperLayer.dotColourKey))
+        XCTAssertEqual(reduced.dotCore.colors as? [CGColor], HyperLayer.redDot)
+        XCTAssertNotNil(reduced.animation(forKey: HyperEffect.fadeKey), "the colour comes with the fade")
+    }
+
     /// R-46, R-51, AC-22: each activity from Rust has its own mode; idle is the waiting mode,
     /// `bubbleWaitingMode` in the bubble, for either value the owner may choose (alive or still).
     func testEachActivityHasItsMode() {
