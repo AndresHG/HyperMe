@@ -169,6 +169,9 @@ final class BubbleTests: XCTestCase {
         changed(.sheetOpen(true)) { $0.sheetOpen = true }
         changed(.activity(.listening)) { $0.activity = .listening }
         changed(.activity(.working)) { $0.activity = .working }
+        changed(.activity(.done)) { $0.activity = .done }
+        changed(.activity(.error)) { $0.activity = .error }
+        changed(.level(0.4)) { $0.level = 0.4 }
         changed(.show(false)) { $0.shown = false }
         XCTAssertTrue(events.isEmpty, "commands emit no events")
     }
@@ -366,6 +369,24 @@ final class BubbleTests: XCTestCase {
                 XCTAssertFalse(code.contains(call), "\(file.lastPathComponent) calls \(call)")
             }
         }
+    }
+
+    /// The voice level, like the activity, is shown at once even mid-drag (it would otherwise
+    /// queue 30 a second); it is kept between 0 and 1. Done and error draw nothing new on the
+    /// placeholder: the same fill as idle.
+    func testTheLevelIsAppliedAtOnceAndDoneAndErrorDrawNothingNew() {
+        let controller = makeController()
+        controller.pressBegan(at: NSPoint(x: 0, y: 0))
+        controller.pressMoved(to: NSPoint(x: 10, y: 0))
+        controller.apply(.level(0.7))
+        XCTAssertEqual(controller.state.level, 0.7)
+        controller.apply(.level(3))
+        XCTAssertEqual(controller.state.level, 1)
+        controller.apply(.level(-1))
+        XCTAssertEqual(controller.state.level, 0)
+        controller.pressEnded(at: NSPoint(x: 10, y: 0))
+        XCTAssertEqual(BubbleView.fill(.done), BubbleView.fill(.idle))
+        XCTAssertEqual(BubbleView.fill(.error), BubbleView.fill(.idle))
     }
 
     /// AC-20: the C interface passes each event's fields to the registered callback, and a second
