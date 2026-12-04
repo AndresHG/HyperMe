@@ -6,12 +6,18 @@
 
 use std::collections::HashMap;
 
-use time::{Date, Time};
+use time::{Date, PrimitiveDateTime, Time};
 
-use crate::tasks::{DayRules, Due, Group, Status, Task, TaskId, order_today};
+use crate::tasks::{DayRules, Due, Group, Source, Status, Task, TaskId, order_today};
 
 /// How many tasks the morning card lists (R-17).
 pub const MORNING_TOP: usize = 5;
+
+/// With the 0.3 preview on, the three-part card lists up to six to-dos and up to five mail
+/// items, fewer when the card would not fit, never fewer than three of each (spec 381 R-7).
+pub const MORNING_TODOS: usize = 6;
+pub const MORNING_MAIL: usize = 5;
+pub const MORNING_FLOOR: usize = 3;
 
 /// A part of a card that needs a sync: "Updating…" until it returns (R-18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +66,44 @@ pub struct Sources {
     pub mail_to_answer: Part<u32>,
     pub proposals: u32,
     pub yesterday: Option<DayCounts>,
+    /// Mail waiting for you, only with the 0.3 preview on (spec 381 R-1, R-7); `None` is 0.2's
+    /// card, unchanged.
+    pub mail: Option<MailSource>,
+}
+
+/// The mail part's input (spec 381 R-7): the threads waiting, already in
+/// [`crate::sync::order_waiting`]'s order, and the mirror names of Reply tasks, which the card
+/// shows in the mail part only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailSource {
+    pub waiting: Part<Vec<MailLine>>,
+    pub mirrors: Vec<String>,
+}
+
+/// One thread waiting for you as a card shows it (spec 381 R-4): plain text from the mail
+/// cache, never a body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailLine {
+    pub account: String,
+    pub thread: String,
+    /// The display name, or the address when there is none.
+    pub sender: String,
+    pub subject: String,
+    pub preview: String,
+    /// The last message's time, local.
+    pub at: PrimitiveDateTime,
+    /// What Reply opens: that thread in Gmail, in its account (R-5).
+    pub link: Option<String>,
+}
+
+/// Where a mirrored task comes from, so the app can act on it (spec 381 R-9: Reply on a Reply
+/// task).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorRef {
+    pub name: String,
+    pub account: Option<String>,
+    pub reference: String,
+    pub url: Option<String>,
 }
 
 /// A task as a card shows it.
@@ -74,6 +118,8 @@ pub struct TaskLine {
     pub stale: bool,
     /// Arrived after the morning card and not yet seen (R-21).
     pub new: bool,
+    /// The item it mirrors, for a mirrored task.
+    pub mirror: Option<MirrorRef>,
 }
 
 /// A task under "Waiting on", with its first open blocker's title (R-10).
@@ -123,6 +169,9 @@ pub struct MorningCard {
     pub mail_to_answer: Part<u32>,
     pub yesterday: Option<DayCounts>,
     pub stale: Vec<TaskLine>,
+    /// Every thread waiting for you, newest first, only with the 0.3 preview on (spec 381
+    /// R-7); the view shows as many as fit.
+    pub mail: Option<Part<Vec<MailLine>>>,
 }
 
 /// Today from a snapshot (R-10, R-17, R-21).
@@ -143,6 +192,21 @@ pub fn today(snapshot: &[Task], now: &Now) -> TodayView {
             rolled: l.task.rolled,
             stale: l.stale,
             new: is_new(l.task),
+            mirror: match &l.task.source {
+                Source::Mirror {
+                    name,
+                    account,
+                    reference,
+                    url,
+                    ..
+                } => Some(MirrorRef {
+                    name: name.clone(),
+                    account: account.clone(),
+                    reference: reference.clone(),
+                    url: url.clone(),
+                }),
+                Source::HyperMe => None,
+            },
         })
         .collect();
     let waiting = order
@@ -173,9 +237,31 @@ pub fn today(snapshot: &[Task], now: &Now) -> TodayView {
 /// The morning card from a snapshot and what the syncs know so far (R-17, R-18).
 pub fn morning(snapshot: &[Task], now: &Now, sources: &Sources) -> MorningCard {
     let view = today(snapshot, now);
-    let more = view.lines.len().saturating_sub(MORNING_TOP);
     let mut top = view.lines;
-    top.truncate(MORNING_TOP);
+    // Spec 381 R-7: with the mail part, up to six to-dos, and a Reply task shows in the mail
+    // part instead when that part lists its thread (same account and id). One the part does not
+    // list (older than the week, or the pull still running) stays a to-do, so it shows
+    // somewhere (review of PR 451).
+    let cap = match &sources.mail {
+        Some(mail) => {
+            let listed: &[MailLine] = match &mail.waiting {
+                Part::Ready(lines) => lines,
+                Part::Pending => &[],
+            };
+            top.retain(|l| {
+                !l.mirror.as_ref().is_some_and(|m| {
+                    mail.mirrors.contains(&m.name)
+                        && listed.iter().any(|t| {
+                            t.thread == m.reference && Some(&t.account) == m.account.as_ref()
+                        })
+                })
+            });
+            MORNING_TODOS
+        }
+        None => MORNING_TOP,
+    };
+    let more = top.len().saturating_sub(cap);
+    top.truncate(cap);
     let meetings = match &sources.meetings {
         Part::Pending => Part::Pending,
         Part::Ready(list) => {
@@ -194,7 +280,28 @@ pub fn morning(snapshot: &[Task], now: &Now, sources: &Sources) -> MorningCard {
         mail_to_answer: sources.mail_to_answer.clone(),
         yesterday: sources.yesterday,
         stale: view.stale,
+        mail: sources.mail.as_ref().map(|m| m.waiting.clone()),
     }
+}
+
+/// How many to-dos and mail items fit in `room` points (spec 381 R-7): up to six and five, then
+/// to-dos drop first and mail items next, never below three of each (or all there are, when
+/// fewer).
+pub fn fit_rows(todos: usize, mail: usize, room: f64, todo_h: f64, mail_h: f64) -> (usize, usize) {
+    let mut t = todos.min(MORNING_TODOS);
+    let mut m = mail.min(MORNING_MAIL);
+    let floor_t = todos.min(MORNING_FLOOR);
+    let floor_m = mail.min(MORNING_FLOOR);
+    while t as f64 * todo_h + m as f64 * mail_h > room {
+        if t > floor_t {
+            t -= 1;
+        } else if m > floor_m {
+            m -= 1;
+        } else {
+            break;
+        }
+    }
+    (t, m)
 }
 
 /// Items after this instant are new: the later of the morning card and the last look at

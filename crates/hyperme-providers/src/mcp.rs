@@ -35,7 +35,9 @@ use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RequestContext, RunningService,
 };
 use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::streamable_http_client::{
+    InsufficientScopeError, StreamableHttpClientTransportConfig,
+};
 use rmcp::{ClientHandler, ErrorData, Peer, RoleClient, ServiceError};
 use time::Date;
 use tokio::sync::Mutex;
@@ -53,8 +55,13 @@ pub enum ConnectorError {
     NotAllowed(String),
     /// The account's refresh token was refused: mark it "Sign in again" (R-10).
     SignInAgain,
-    /// The server refused a freshly refreshed token too, for example for a missing scope.
+    /// The server refused a freshly refreshed token too.
     Unauthorized,
+    /// The token lacks a scope the tool needs: an HTTP 403 for an insufficient scope, before any
+    /// tool answer, as Google's Calendar server answers `create_event` without the write scope
+    /// (spec 232, B1). Only a new sign-in that grants the scope helps; never retried. Carries
+    /// the transport's reason, so a pull can fail with the same words as before.
+    ScopeMissing(String),
     /// Signing in or refreshing failed for another reason.
     Auth(OAuthError),
     /// The server answered the request with an MCP error.
@@ -85,6 +92,12 @@ impl fmt::Display for ConnectorError {
             ConnectorError::SignInAgain => write!(f, "the account needs a new sign-in"),
             ConnectorError::Unauthorized => {
                 write!(f, "the server refused the account's access")
+            }
+            ConnectorError::ScopeMissing(_) => {
+                write!(
+                    f,
+                    "the account's sign-in does not allow this: sign in again"
+                )
             }
             ConnectorError::Auth(error) => write!(f, "{error}"),
             ConnectorError::Server(reason) => write!(f, "the server answered: {reason}"),
@@ -839,10 +852,36 @@ fn finish(
 }
 
 fn service_error(error: ServiceError) -> ConnectorError {
+    if scope_missing(&error) {
+        return ConnectorError::ScopeMissing(error.to_string());
+    }
     match error {
         ServiceError::McpError(data) => ConnectorError::Server(data.message.to_string()),
         other => ConnectorError::Transport(other.to_string()),
     }
+}
+
+/// Whether a failed request was refused for a missing scope: a 403 with a challenge, or, with
+/// no challenge, a transport error that names it, as Google's does ("insufficient
+/// authentication scopes"; spec 232, B1). Never an MCP answer. Only the caller's error says
+/// so: nothing here marks the account "Sign in again", so its reads keep syncing.
+fn scope_missing(error: &ServiceError) -> bool {
+    let ServiceError::TransportSend(sent) = error else {
+        return false;
+    };
+    // rmcp reads any 403 with a challenge as an insufficient scope, whatever the challenge
+    // names (review of PR 450: a bare `Bearer realm="x"`).
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(sent.error.as_ref());
+    while let Some(current) = source {
+        if current.is::<InsufficientScopeError>() {
+            return true;
+        }
+        source = current.source();
+    }
+    let text = error.to_string().to_lowercase();
+    text.contains("insufficient_scope")
+        || text.contains("insufficient scope")
+        || text.contains("insufficient authentication scopes")
 }
 
 fn initialize_error(error: ClientInitializeError) -> ConnectorError {
@@ -905,6 +944,11 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .await
             .map_err(|e| match e {
                 ConnectorError::SignInAgain => SyncError::SignInAgain,
+                // Pulls keep the earlier mapping in 0.2 and 0.3 alike: a failure with the
+                // transport's words (security review of PR 450).
+                ConnectorError::ScopeMissing(reason) => {
+                    ConnectorError::Transport(reason).to_string().into()
+                }
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),
                 ConnectorError::AdminBlocked(_) => SyncError::NeedsUser(ServerState::Blocked),

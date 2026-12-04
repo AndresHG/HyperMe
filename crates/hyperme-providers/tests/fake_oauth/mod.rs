@@ -23,6 +23,20 @@ use tokio::net::{TcpListener, TcpStream};
 struct Grant {
     challenge: String,
     redirect_uri: String,
+    /// The scopes asked at `/authorize`.
+    scope: String,
+}
+
+/// What the token answer's `scope` says was granted.
+#[derive(Clone, Default)]
+pub enum Granted {
+    /// The scopes asked, as Google answers when the user grants them all.
+    #[default]
+    Asked,
+    /// These scopes, as when the user unticks one on the consent page.
+    These(String),
+    /// No `scope` field at all.
+    Missing,
 }
 
 #[derive(Default)]
@@ -68,6 +82,8 @@ struct State {
     /// The token endpoint refuses the client (`invalid_client`) on a real code exchange only;
     /// a made-up code still gets `invalid_grant`.
     refuse_exchange: bool,
+    /// What the code exchange says was granted.
+    granted: Granted,
 }
 
 /// What the redirect carries as `iss` (RFC 9207).
@@ -131,6 +147,11 @@ impl FakeOAuth {
     /// Refuses every refresh token issued so far, as when the user removes access at Google.
     pub fn revoke_all_refresh_tokens(&self) {
         self.state.lock().unwrap().refresh_tokens.clear();
+    }
+
+    /// What the next code exchanges say was granted.
+    pub fn set_granted(&self, granted: Granted) {
+        self.state.lock().unwrap().granted = granted;
     }
 
     /// Issues refresh tokens that expire in 7 days, like a project left in "Testing".
@@ -316,6 +337,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                         Grant {
                             challenge: q["code_challenge"].clone(),
                             redirect_uri: redirect_uri.clone(),
+                            scope: q.get("scope").cloned().unwrap_or_default(),
                         },
                     );
                     let mut location = Url::parse(&redirect_uri).unwrap();
@@ -375,6 +397,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                     ),
                     Some("authorization_code") => {
                         let grant = s.grants.remove(form.get("code").map_or("", |c| c));
+                        let asked = grant.as_ref().map(|g| g.scope.clone()).unwrap_or_default();
                         let ok = grant.is_some_and(|g| {
                             let verifier = form.get("code_verifier").map_or("", |v| v);
                             let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
@@ -394,8 +417,12 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>, base: String) {
                                 "expires_in": s.access_ttl,
                                 "refresh_token": refresh,
                                 "token_type": "Bearer",
-                                "scope": "read",
                             });
+                            match &s.granted {
+                                Granted::Asked => body["scope"] = asked.into(),
+                                Granted::These(scope) => body["scope"] = scope.clone().into(),
+                                Granted::Missing => {}
+                            }
                             if s.testing {
                                 body["refresh_token_expires_in"] = 604_799.into();
                             }

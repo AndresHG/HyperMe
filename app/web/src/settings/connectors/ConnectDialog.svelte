@@ -175,6 +175,8 @@
                 <label data-words="scope {f.label}"><input type="checkbox" class="ui-checkbox" bind:checked={features[f.id]} /><span>{f.label}</span></label>
               {/each}
             </div>
+            <!-- Spec 232 R-35a: what else signing in lets Hyper do, before the user signs in. -->
+            {#each preset.notes as n (n)}<p class="lead small" data-words="calendar add events note">{n}</p>{/each}
           </fieldset>
         </div>
         <div class:hidden={!inTesting}>

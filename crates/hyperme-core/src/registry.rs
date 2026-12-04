@@ -270,10 +270,30 @@ pub struct Server {
     pub optional_labels: BTreeMap<String, String>,
     /// Optional features whose switch starts off, such as GitHub's private repositories.
     pub off_by_default: Vec<String>,
+    /// Optional features with no switch of their own, asked whenever the server is on while
+    /// their preview switch is on (spec 232 R-32: adding events, with the calendar).
+    pub implied: BTreeMap<String, Implied>,
     /// The provider's daily quota for this server, in units (R-20).
     pub daily_units: Option<u32>,
     /// What each tool costs in units; a tool not named costs 1.
     pub units: BTreeMap<String, u32>,
+}
+
+/// An optional feature with no switch of its own (spec 232 R-32, R-33, R-35a): signed in with
+/// its server whenever its preview switch is on. With the switch off the registry leaves it
+/// out, with its scopes and the actions that need it, so the consent is the earlier one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Implied {
+    /// The preview switch it waits for; only `"v0_3"` for now.
+    pub preview: String,
+    /// The server's switch in the setup sheet while the feature is offered, saying both, and
+    /// its line in Privacy for an account that may use it.
+    pub label: Option<String>,
+    /// One line in the setup sheet and Privacy saying what it lets HyperMe do (R-35a).
+    pub note: Option<String>,
+    /// The account row's line when an account may not use it yet and needs a new sign-in.
+    pub missing: String,
 }
 
 /// Help for setting up a connector's own OAuth client (G-1), from the preset.
@@ -445,6 +465,9 @@ pub struct Action {
     /// and 382).
     #[serde(default)]
     pub plan_only: bool,
+    /// The account row's switch that makes an account the one this action goes to when none
+    /// is said, such as "Default for events" (spec 232 R-26), kept as `default_events`.
+    pub default_label: Option<String>,
     /// The server the tool is on, when the connector has more than one.
     pub server: Option<String>,
     /// Arguments always sent, whatever the user said, such as `method = "create"`.
@@ -581,6 +604,32 @@ impl Pull {
     }
 }
 
+/// `connector` with its implied features for these switches (spec 232 R-32, R-36): offered
+/// while their preview switch is on; otherwise gone, with
+/// their scopes. An action that needs one stays, so `plan_only` still keeps it from the router
+/// and the gate refuses it, but offers no default switch.
+fn with_implied(mut connector: Connector, v0_3: bool) -> Connector {
+    let mut dropped = Vec::new();
+    for server in &mut connector.servers {
+        let implied = std::mem::take(&mut server.implied);
+        for (feature, entry) in implied {
+            if v0_3 {
+                server.implied.insert(feature, entry);
+            } else {
+                server.optional_scopes.remove(&feature);
+                server.off_by_default.retain(|f| *f != feature);
+                dropped.push(format!("{}.{feature}", server.id));
+            }
+        }
+    }
+    for action in &mut connector.actions {
+        if action.needs.as_ref().is_some_and(|n| dropped.contains(n)) {
+            action.default_label = None;
+        }
+    }
+    connector
+}
+
 impl Connector {
     pub fn server(&self, id: &str) -> Option<&Server> {
         self.servers.iter().find(|server| server.id == id)
@@ -699,6 +748,8 @@ struct ServerFile {
     optional_labels: BTreeMap<String, String>,
     #[serde(default)]
     off_by_default: Vec<String>,
+    #[serde(default)]
+    implied: BTreeMap<String, Implied>,
     daily_units: Option<u32>,
     #[serde(default)]
     units: BTreeMap<String, u32>,
@@ -811,6 +862,7 @@ impl CustomServer {
                 label: None,
                 optional_labels: BTreeMap::new(),
                 off_by_default: Vec::new(),
+                implied: BTreeMap::new(),
                 daily_units: None,
                 units: BTreeMap::new(),
             }],
@@ -1009,6 +1061,22 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
                 )));
             }
         }
+        for (feature, implied) in &server.implied {
+            if !server.optional_scopes.contains_key(feature)
+                || server.optional_labels.contains_key(feature)
+            {
+                return Err(fail(format!(
+                    "server {}: implied {feature} needs optional scopes and no label",
+                    server.id
+                )));
+            }
+            if implied.preview != "v0_3" {
+                return Err(fail(format!(
+                    "server {}: implied {feature} waits for preview \"v0_3\"",
+                    server.id
+                )));
+            }
+        }
         servers.push(Server {
             id: server.id,
             transport: Transport::Http(server.url),
@@ -1017,6 +1085,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             label: server.label,
             optional_labels: server.optional_labels,
             off_by_default: server.off_by_default,
+            implied: server.implied,
             daily_units: server.daily_units,
             units: server.units,
         });
@@ -1250,6 +1319,7 @@ impl Registry {
             .iter()
             .filter(|connector| v0_3 || connector.preview != Preview::V0_3)
             .cloned()
+            .map(|connector| with_implied(connector, v0_3))
             .collect();
         self
     }
