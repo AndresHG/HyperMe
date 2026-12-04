@@ -256,3 +256,32 @@ fn links_stay_on_the_trackers_host_and_text_is_capped() {
     assert!(words.chars().count() <= 200, "{}", words.len());
     assert!(words.split(' ').all(|w| w == "overflow"));
 }
+
+/// #476: the accounts a ticket's similar search may go to, known before the ticket is planned,
+/// so their search sessions can be opened while the fields are filled: each tracker account
+/// whose preset reads a similar search, on the server the plan would use; none with the switch
+/// off.
+#[test]
+fn the_accounts_a_ticket_may_search() {
+    let both_on = config(true, &format!("{GITHUB}{LINEAR}"));
+    let targets = similar::targets(&registry(&both_on), &both_on.connectors, true);
+    let both: Vec<(&str, &str)> = targets
+        .iter()
+        .map(|t| (t.account.as_str(), t.connector.as_str()))
+        .collect();
+    assert_eq!(both, [("github:work", "github"), ("linear:test", "linear")]);
+    // Each on the server its plan, and so its search, uses.
+    for target in &targets {
+        let plan = plan(
+            &both_on,
+            json!({"title": "Crash", "tracker": target.connector}),
+        );
+        assert_eq!(
+            (&target.account, &target.server),
+            (&plan.account, &plan.server)
+        );
+    }
+
+    let off = config(false, &format!("{GITHUB}{LINEAR}"));
+    assert!(similar::targets(&registry(&off), &off.connectors, false).is_empty());
+}

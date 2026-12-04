@@ -548,6 +548,21 @@ impl RemoteServer {
         }
     }
 
+    /// Opens the session with the account's cached token only, as
+    /// [`call_tool_cached`](Self::call_tool_cached) would, and calls no tool: `Ok(false)`,
+    /// skipped, when there is no fresh token or the server refuses it (R-32). The open session
+    /// is kept for the next call (#476).
+    pub async fn open_cached(&self) -> Result<bool, ConnectorError> {
+        let Some(token) = self.auth.cached() else {
+            return Ok(false);
+        };
+        match self.session_with(&token).await {
+            Ok(_) => Ok(true),
+            Err(Failure::Unauthorized(_)) => Ok(false),
+            Err(Failure::Other(error)) => Err(error),
+        }
+    }
+
     /// Sends `request`; on an authorization failure, renews the token and tries once more.
     async fn send(&self, request: Request<'_>) -> Result<Reply, ConnectorError> {
         match self.attempt(&request, None).await {
@@ -710,22 +725,43 @@ impl KeptServers {
         let result = client
             .call_tool_cached(name, arguments, &[name.to_owned()])
             .await;
+        self.settle(key, client, matches!(result, Ok(Some(_))));
+        result
+    }
+
+    /// Opens `client`'s session ahead of its first read (#476): when the router recognizes a
+    /// ticket, so the session is open by the time the ticket is planned and its similar search
+    /// runs. `Ok(true)` when it opened; like a read, anything else drops the client, and an
+    /// open session is kept another `idle`.
+    pub async fn warm(
+        self: &Arc<Self>,
+        key: &KeptKey,
+        client: &Arc<RemoteServer>,
+    ) -> Result<bool, ConnectorError> {
+        let result = client.open_cached().await;
+        self.settle(key, client, matches!(result, Ok(true)));
+        result
+    }
+
+    /// After a read or a warm-up on `client`: kept another `idle` when it `worked`, else
+    /// dropped. A client already replaced under `key` is left alone.
+    fn settle(self: &Arc<Self>, key: &KeptKey, client: &Arc<RemoteServer>, worked: bool) {
         let mut all = self.kept();
         let ours = all
             .get(key)
             .is_some_and(|kept| Arc::ptr_eq(&kept.client, client));
-        if ours {
-            if matches!(result, Ok(Some(_))) {
-                if let Some(kept) = all.get_mut(key) {
-                    kept.used = std::time::Instant::now();
-                }
-                drop(all);
-                self.drop_when_idle();
-            } else {
-                all.remove(key);
-            }
+        if !ours {
+            return;
         }
-        result
+        if worked {
+            if let Some(kept) = all.get_mut(key) {
+                kept.used = std::time::Instant::now();
+            }
+            drop(all);
+            self.drop_when_idle();
+        } else {
+            all.remove(key);
+        }
     }
 
     /// After `idle`, drops every client unused for that long.

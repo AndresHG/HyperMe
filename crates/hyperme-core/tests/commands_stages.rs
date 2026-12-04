@@ -499,3 +499,71 @@ fn bad_commands_config_is_refused() {
         assert!(error.contains(key), "{key}: {error}");
     }
 }
+
+/// #476: the router names the tools it chose as soon as stage 1 or the classifier decides,
+/// before stage 3's model is asked, so the app can open a ticket's search session while the
+/// fields are filled. A keyword hit names its row's tools; the classifier's row names its own;
+/// words that paste name nothing.
+#[tokio::test]
+async fn the_router_names_its_tools_before_stage_three() {
+    let world = world();
+    let named: Mutex<Vec<(Vec<String>, usize)>> = Mutex::new(Vec::new());
+
+    // A keyword hit.
+    let classifier = Fake::default();
+    let fields = Fake::answering(vec![call(
+        "add_tasks",
+        json!({"tasks": [{"title": "Call the dentist"}]}),
+    )]);
+    let noted = |tools: &[String]| {
+        named
+            .lock()
+            .unwrap()
+            .push((tools.to_vec(), fields.asked().len()));
+    };
+    stages(&world, &classifier, &fields)
+        .understand_noting("remind me to call the dentist", &context(), &noted)
+        .await;
+    assert_eq!(
+        named.lock().unwrap().drain(..).collect::<Vec<_>>(),
+        [(
+            vec![
+                "add_tasks".to_owned(),
+                "update_task".to_owned(),
+                "finish_task".to_owned(),
+                "just_dictation".to_owned()
+            ],
+            0
+        )],
+        "named once, before stage 3 was asked"
+    );
+
+    // The classifier's row.
+    let classifier = Fake::classifying("tasks");
+    let fields = Fake::answering(vec![call(
+        "update_task",
+        json!({"task": "the car insurance", "day": "Monday"}),
+    )]);
+    let noted = |tools: &[String]| {
+        named
+            .lock()
+            .unwrap()
+            .push((tools.to_vec(), fields.asked().len()));
+    };
+    stages(&world, &classifier, &fields)
+        .understand_noting("pasa lo del seguro del coche al lunes", &context(), &noted)
+        .await;
+    let seen = named.lock().unwrap().drain(..).collect::<Vec<_>>();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].0.contains(&"update_task".to_owned()), "{seen:?}");
+    assert_eq!(seen[0].1, 0);
+
+    // Dictation: nothing named.
+    let classifier = Fake::classifying("dictation");
+    let fields = Fake::default();
+    let noted = |tools: &[String]| named.lock().unwrap().push((tools.to_vec(), 0));
+    stages(&world, &classifier, &fields)
+        .understand_noting("the weather was lovely today", &context(), &noted)
+        .await;
+    assert!(named.lock().unwrap().is_empty());
+}

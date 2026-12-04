@@ -35,6 +35,41 @@ pub struct SimilarSearch {
     similar: Similar,
 }
 
+/// An account a ticket's similar search may go to, known before the ticket is planned (#476).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchTarget {
+    pub account: String,
+    pub connector: String,
+    pub server: String,
+}
+
+/// The accounts a ticket's similar search may go to (#476): each tracker account whose ticket
+/// action has a similar search its preset reads, on the server [`search`] would use. None with
+/// the 0.3 switch off. The app opens their search sessions while the ticket is planned.
+pub fn targets(
+    registry: &Registry,
+    connectors: &crate::config::Connectors,
+    v0_3: bool,
+) -> Vec<SearchTarget> {
+    if !v0_3 {
+        return Vec::new();
+    }
+    crate::commands::ticket::tracker_accounts(registry, connectors)
+        .into_iter()
+        .filter(|(_, connector, action, _)| {
+            action
+                .similar
+                .as_ref()
+                .is_some_and(|s| connector.access(&s.tool) == ToolAccess::Read)
+        })
+        .map(|(account, connector, _, server)| SearchTarget {
+            account,
+            connector: connector.id.clone(),
+            server,
+        })
+        .collect()
+}
+
 /// One similar open issue: its key (`MOB-31`, `#42`), title and link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimilarIssue {

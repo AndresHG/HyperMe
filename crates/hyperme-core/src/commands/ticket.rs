@@ -251,6 +251,34 @@ fn trackers<'a>(registry: &'a Registry, connectors: &'a Connectors) -> Vec<Track
     all
 }
 
+/// The server a ticket action's calls go to: its own, else the connector's first.
+fn action_server(connector: &Connector, action: &Action) -> String {
+    action
+        .server
+        .clone()
+        .or_else(|| connector.servers.first().map(|s| s.id.clone()))
+        .unwrap_or_default()
+}
+
+/// Every account that can take a ticket, in the order they were added, with its connector,
+/// its ticket action and that action's server.
+pub(crate) fn tracker_accounts<'a>(
+    registry: &'a Registry,
+    connectors: &'a Connectors,
+) -> Vec<(String, &'a Connector, &'a Action, String)> {
+    trackers(registry, connectors)
+        .into_iter()
+        .map(|t| {
+            (
+                t.account.id(),
+                t.connector,
+                t.action,
+                action_server(t.connector, t.action),
+            )
+        })
+        .collect()
+}
+
 /// GitHub is the only tracker (one or more accounts): the schema, matching, refusals and card
 /// are 0.2's, and nothing is flagged or read from the history (R-2, R-16a).
 fn as_in_0_2(all: &[Tracker<'_>]) -> bool {
@@ -689,11 +717,7 @@ pub fn plan_with(
                 .push((format!("{} will notify", connector.name), names.join(", ")));
         }
     }
-    let server = action
-        .server
-        .clone()
-        .or_else(|| connector.servers.first().map(|s| s.id.clone()))
-        .unwrap_or_default();
+    let server = action_server(connector, action);
     Ok(TicketPlan {
         account: account.id(),
         connector: connector.id.clone(),

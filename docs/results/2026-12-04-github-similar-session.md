@@ -110,3 +110,31 @@ GitHub's one-off similar search (a new client, as before PR 492) took 1,705 ms i
 
 If the first, cold GitHub search must also meet 1.5 s, that needs either a change to R-29's
 cut-off for GitHub (the owner's call) or opening the client before the search is needed.
+
+## Opening the session while the ticket is planned (fake only)
+
+After the live run (PR 500), the cold search was the one left over 1.5 s. The app now opens the
+kept search client of every account a ticket may go to as soon as the router picks the ticket
+row (a stage 1 keyword hit, or the classifier's answer), while stage 3 fills the ticket in and
+it is planned (`Stages::understand_noting`, `similar::targets`, `KeptServers::warm`). The same
+kept client, the 10-minute idle drop and the drop on failure apply to it.
+
+On the fake, with every request held 100 ms and the plan standing in at 600 ms
+(`a_warm_up_during_the_plan_leaves_the_search_one_round_trip`):
+
+| | Time |
+| --- | --- |
+| Opening the session, alongside the plan | 603 ms (the plan's own time) |
+| The search after the plan | 107 ms, 1 request |
+| Release to answer | 711 ms |
+| A cold search after the plan, as before | about 1,030 ms |
+
+A search that starts while the opening is still under way waits for that session and opens no
+second one (`a_search_during_the_warm_up_opens_one_session`). An opening that fails, or one
+with no cached token (nothing is sent), keeps no client (`a_failed_warm_up_drops_the_client`);
+one never searched is dropped after the idle time (`an_unused_warm_up_is_dropped_when_idle`).
+
+What it suggests live (an estimate, not measured): GitHub's cold opening took about 0.8 s of the
+1.8 s, which now overlaps the plan, so the first search would cost about the warm 1.0 s,
+provided the plan takes at least as long as the opening. With two trackers, both sessions open,
+and the one the ticket does not go to is dropped after 10 idle minutes. No live call was made.

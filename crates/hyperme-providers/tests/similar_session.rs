@@ -250,3 +250,128 @@ async fn an_idle_kept_client_is_dropped_and_its_session_ended() {
     let sent = methods(&mcp).split_off(before);
     assert!(sent.iter().any(|m| m == "initialize"), "{sent:?}");
 }
+
+/// The stand-in for planning a ticket (stage 3's model and the plan), longer than a cold
+/// session's opening (about 4.3 round trips on the fake).
+const PLAN: Duration = Duration::from_millis(600);
+
+/// #476 (coordinator, after PR 500's live run): a session opened when the router recognizes a
+/// ticket, while the ticket is planned, makes the search after the plan cost one request, so
+/// the cold opening no longer falls on the search. Printed for `docs/results/`.
+#[tokio::test]
+async fn a_warm_up_during_the_plan_leaves_the_search_one_round_trip() {
+    let (mcp, _) = github_like().await;
+    let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
+    let started = Instant::now();
+    let client = kept.client(&key(), || build(mcp.url())).unwrap();
+    let key = key();
+    let (warmed, ()) = tokio::join!(kept.warm(&key, &client), tokio::time::sleep(PLAN));
+    let planned = started.elapsed();
+    assert!(matches!(warmed, Ok(true)), "{warmed:?}");
+    assert_eq!(
+        methods(&mcp),
+        ["server/discover", "initialize", "notifications/initialized"]
+    );
+
+    let (requests, before) = (mcp.requests(), methods(&mcp).len());
+    let searched = Instant::now();
+    assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
+    let search = searched.elapsed();
+    assert_eq!(mcp.requests() - requests, 1);
+    assert_eq!(methods(&mcp).split_off(before), ["tools/call"]);
+    let total = started.elapsed();
+    println!(
+        "round trip {} ms, plan {} ms: warm-up within the plan ({} ms), then the search {} ms \
+         in 1 request; release to answer {} ms (a cold search after the plan: about {} ms)",
+        ROUND_TRIP.as_millis(),
+        PLAN.as_millis(),
+        planned.as_millis(),
+        search.as_millis(),
+        total.as_millis(),
+        (PLAN + ROUND_TRIP * 43 / 10).as_millis(),
+    );
+    // The opening overlapped the plan: the plan's time plus one round trip (a loose bound for
+    // slow CI runners), never the plan plus a cold opening.
+    assert!(search < ROUND_TRIP * 3, "{search:?}");
+    assert!(total < PLAN + ROUND_TRIP * 3, "{total:?}");
+}
+
+/// #476: a search that starts while the warm-up is still opening the session waits for that
+/// session instead of opening a second one.
+#[tokio::test]
+async fn a_search_during_the_warm_up_opens_one_session() {
+    let (mcp, _) = github_like().await;
+    let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
+    let client = kept.client(&key(), || build(mcp.url())).unwrap();
+    let key = key();
+    let (warmed, searched) = tokio::join!(kept.warm(&key, &client), async {
+        tokio::time::sleep(ROUND_TRIP / 2).await;
+        kept_search(&kept, &mcp).await
+    });
+    assert!(matches!(warmed, Ok(true)), "{warmed:?}");
+    assert!(matches!(searched, Ok(Some(_))), "{searched:?}");
+    let sent = methods(&mcp);
+    assert_eq!(
+        sent.iter().filter(|m| *m == "initialize").count(),
+        1,
+        "{sent:?}"
+    );
+    assert_eq!(kept.len(), 1);
+}
+
+/// #476: a warm-up that fails drops its client, as a failed search does, so the search starts
+/// clean; one with no cached token (R-32) opens nothing and keeps nothing.
+#[tokio::test]
+async fn a_failed_warm_up_drops_the_client() {
+    let (mcp, _) = github_like().await;
+    mcp.set_delay(Duration::ZERO);
+    let kept = Arc::new(KeptServers::new(Duration::from_secs(600)));
+    mcp.fail_next(10);
+    let client = kept.client(&key(), || build(mcp.url())).unwrap();
+    assert!(!matches!(kept.warm(&key(), &client).await, Ok(true)));
+    assert_eq!(kept.len(), 0);
+    mcp.fail_next(0);
+    assert!(matches!(kept_search(&kept, &mcp).await, Ok(Some(_))));
+
+    let tokenless = Arc::new(KeptServers::new(Duration::from_secs(600)));
+    let client = tokenless
+        .client(&key(), || {
+            Ok::<_, String>(RemoteServer::new(
+                "issues",
+                mcp.url(),
+                Arc::new(AccountAuth::stored(
+                    Arc::new(MemorySecretStore::default()),
+                    ACCOUNT,
+                    None,
+                )),
+                Arc::new(MemoryRequestLog::default()),
+                Arc::new(|| {
+                    time::Date::from_calendar_date(2026, time::Month::December, 4).unwrap()
+                }),
+            ))
+        })
+        .unwrap();
+    let before = mcp.requests();
+    assert!(matches!(tokenless.warm(&key(), &client).await, Ok(false)));
+    assert_eq!(mcp.requests(), before, "nothing sent without a token");
+    assert_eq!(tokenless.len(), 0);
+}
+
+/// #476: a warm-up never followed by a search (the card dropped, another tracker chosen) is
+/// dropped after the idle time and its session ended, as an unused search client is.
+#[tokio::test]
+async fn an_unused_warm_up_is_dropped_when_idle() {
+    let (mcp, _) = github_like().await;
+    mcp.set_delay(Duration::ZERO);
+    let idle = Duration::from_millis(300);
+    let kept = Arc::new(KeptServers::new(idle));
+    let client = kept.client(&key(), || build(mcp.url())).unwrap();
+    assert!(kept.warm(&key(), &client).await.unwrap());
+    drop(client);
+    assert_eq!(kept.len(), 1);
+    tokio::time::sleep(idle * 2).await;
+    assert_eq!(kept.len(), 0);
+    let quiet = mcp.requests();
+    tokio::time::sleep(idle).await;
+    assert_eq!(mcp.requests(), quiet);
+}

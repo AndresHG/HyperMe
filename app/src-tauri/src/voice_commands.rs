@@ -559,7 +559,26 @@ async fn work_out(
     );
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.now.date();
-    match stages.understand(&command.text, &context).await {
+    // #476: once stage 1 or the classifier picks the ticket row, the similar-search sessions of
+    // the accounts the ticket may go to open while stage 3 fills it in and it is planned, so
+    // the search beside its card costs one request.
+    let targets = similar::targets(
+        &connectors,
+        &config.connectors,
+        hyperme_core::preview::v0_3(&config),
+    );
+    let warming = std::sync::atomic::AtomicBool::new(false);
+    let noted = |tools: &[String]| {
+        if tools.iter().any(|t| t == CREATE_TICKET)
+            && !warming.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            crate::tasks::warm_search(app, &targets);
+        }
+    };
+    match stages
+        .understand_noting(&command.text, &context, &noted)
+        .await
+    {
         Understood::Paste | Understood::Refused(_) => Ok(None),
         Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
