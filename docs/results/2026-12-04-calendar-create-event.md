@@ -1,12 +1,16 @@
 # Calendar `create_event`: write scope, schema, answer and time zone, 4 December 2026
 
-Spec: [specs/232-calendar](../../specs/232-calendar/spec.md), slice B1 (informs R-32 and slice B2).
-Run by hand on the owner's Mac (macOS, Apple Silicon), home network, with the owner's personal
-Google account and his own OAuth client, using
-`crates/hyperme-providers/examples/google_live_check.rs` in its new `CALENDAR_WRITE` mode.
-Names, shapes, scopes and timings only: no event content, address, account name or event id is
-recorded. Nothing was revoked; the check's own Keychain entry (`google:livecheck`) was deleted
-at the end.
+- **Date:** 4 December 2026
+- **Machine:** Apple M1 Pro, 16 GB, macOS 26.6.2
+- **Network:** home network, not measured; latencies below include it
+- **Tool:** `crates/hyperme-providers/examples/google_live_check.rs`, `CALENDAR_WRITE` mode, four
+  runs by hand on the owner's personal Google account and his own OAuth client; the owner
+  approved both consent pages
+- **Spec:** [specs/232-calendar](../../specs/232-calendar/spec.md), slice B1 (informs R-32 and B2)
+
+Names, shapes, scopes and timings only: no event content, address, account name, event id or
+zone is recorded. Nothing was revoked; the check's own Keychain entry (`google:livecheck`) was
+deleted at the end.
 
 ## Scopes
 
@@ -70,7 +74,7 @@ One test event was created on the primary calendar, 30 minutes on the next day, 
 | `id` | Present, 26 characters | Same |
 | `htmlLink` | `https://calendar.google.com/calendar/event?eid=...` | `https://www.google.com/calendar/event?eid=...` (another host for the same event) |
 | `start` / `end` shape | `{dateTime, timeZone}` | `{dateTime, timeZone}` |
-| `dateTime` form | UTC with `Z` (`...T09:00:00Z` for 10:00 local) | Local with offset (`...T10:00:00+01:00`) |
+| `dateTime` form | UTC with `Z` (the matching UTC time for 10:00 local) | Local with offset (`...T10:00:00±HH:MM`) |
 | `timeZone` | The account's zone (IANA name) | Same |
 | `status`, `eventType` | `confirmed`, `DEFAULT` | Same |
 | `organizer`, `creator` | `{email, self}` | Same |
@@ -78,7 +82,7 @@ One test event was created on the primary calendar, 30 minutes on the next day, 
 ## Time zone
 
 - A local time with no offset and no `timeZone` is taken in the account's own zone: 10:00 sent
-  became 10:00 in the account's zone (09:00 UTC in winter), and the event's `timeZone` is set to
+  became 10:00 in the account's zone (the matching UTC time in the `create_event` answer), and the event's `timeZone` is set to
   that zone.
 - The same instant comes back in two forms: `create_event` gives UTC (`Z`), `get_event` the local
   offset. A reader must parse both as an instant with offset and not compare strings.

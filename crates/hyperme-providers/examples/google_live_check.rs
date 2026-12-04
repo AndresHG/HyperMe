@@ -37,6 +37,10 @@
 //! - `EVENT_ARGS='{...}'` with it also calls `create_event` on `/mcp/v1self` with those
 //!   arguments, prints the answer's shape, whether it has an id and a link (the link's host and
 //!   path only), the start and end as sent back, and reads the event again with `get_event`;
+//!   `EVENT_ARGS` may name no guests (`attendees`, `attendeeEmails`) and its
+//!   `notificationLevel` is always `NONE`: a check never sends an invitation;
+//! - `DESCRIBE=1` with it also prints Google's description and full input schema of
+//!   `create_event` (Google's text, no user data);
 //! - `DELETE_EVENT=<id>` with it calls `delete_event` on `/mcp/v1`, answering Google's approval
 //!   in the terminal.
 
@@ -456,6 +460,29 @@ fn describe_event(label: &str, answer: &Value) {
     }
 }
 
+/// The test event's arguments from `EVENT_ARGS`: a JSON object with no guests (`attendees`,
+/// `attendeeEmails`), and `notificationLevel` `NONE`, set when missing and refused otherwise, so
+/// the check can never send an invitation from the owner's calendar.
+fn test_event_args(raw: &str) -> Result<Value, String> {
+    let mut args: Value = serde_json::from_str(raw).map_err(|e| format!("not JSON: {e}"))?;
+    let map = args.as_object_mut().ok_or("not a JSON object")?;
+    for guests in ["attendees", "attendeeEmails"] {
+        if map.contains_key(guests) {
+            return Err(format!(
+                "{guests} is not allowed: the test event has no guests"
+            ));
+        }
+    }
+    match map.get("notificationLevel") {
+        None => {
+            map.insert("notificationLevel".into(), Value::String("NONE".into()));
+        }
+        Some(Value::String(level)) if level == "NONE" => {}
+        Some(_) => return Err("notificationLevel must be NONE".to_owned()),
+    }
+    Ok(args)
+}
+
 /// Slice B1 of specs/232-calendar: the calendar write scope, `create_event`'s schema and answer,
 /// and the time zone. See the module comment.
 async fn calendar_write(
@@ -473,8 +500,12 @@ async fn calendar_write(
         hyperme_core::connector_setup::consent_scopes(google, &["calendar".to_owned()])
             .expect("calendar scopes");
     scopes.push((*write_scope).to_owned());
-    println!("scopes asked: {scopes:?}");
     let kept = store.get(ACCOUNT).ok().flatten().is_some();
+    if kept {
+        println!("reusing kept sign-in; scopes as granted below");
+    } else {
+        println!("scopes asked: {scopes:?}");
+    }
     let started = Instant::now();
     let token = if kept {
         println!("reusing the kept sign-in");
@@ -576,11 +607,13 @@ async fn calendar_write(
     }
 
     if let Ok(raw) = std::env::var("EVENT_ARGS") {
-        let args: Value = serde_json::from_str(&raw).expect("EVENT_ARGS is JSON");
-        if args.get("attendees").is_some() {
-            println!("EVENT_ARGS must have no guests");
-            return;
-        }
+        let args = match test_event_args(&raw) {
+            Ok(args) => args,
+            Err(why) => {
+                println!("EVENT_ARGS refused: {why}");
+                return;
+            }
+        };
         let t = Instant::now();
         let allow = ["create_event".to_owned(), "get_event".to_owned()];
         match remote(self_url)
@@ -1018,5 +1051,37 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
         _: i64,
     ) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_event_args;
+
+    #[test]
+    fn test_event_args_refuse_guests() {
+        for raw in [
+            r#"{"summary":"t","attendees":[{"email":"a@example.com"}]}"#,
+            r#"{"summary":"t","attendeeEmails":["a@example.com"]}"#,
+        ] {
+            assert!(test_event_args(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn test_event_args_force_no_notifications() {
+        let args = test_event_args(r#"{"summary":"t"}"#).unwrap();
+        assert_eq!(args["notificationLevel"], "NONE");
+        assert!(test_event_args(r#"{"summary":"t","notificationLevel":"NONE"}"#).is_ok());
+        for level in [r#""ALL""#, r#""EXTERNAL_ONLY""#, "null", "1"] {
+            let raw = format!(r#"{{"summary":"t","notificationLevel":{level}}}"#);
+            assert!(test_event_args(&raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn test_event_args_refuse_non_objects() {
+        assert!(test_event_args("[]").is_err());
+        assert!(test_event_args("not json").is_err());
     }
 }
