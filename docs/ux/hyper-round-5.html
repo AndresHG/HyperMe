@@ -1,0 +1,874 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyper, round five: depth, size, states and motion (spec 391)</title>
+<style>
+  /* Colours from app/web/src/lib/ui/tokens.css and docs/brand: white speed pill, violet dot #8F74FF,
+     dark tile #26262B to #111113, Hyper violet #7C5CFF, red #FF383C. One CSS pixel is one point at 100% zoom.
+     Everything is inline: no network requests, no fonts, no libraries. */
+  :root {
+    color-scheme: light dark;
+    --accent: #7c5cff; --accent-strong: #6a48f5; --accent-text: #5b3fe0; --violet: #8f74ff; --red: #ff383c;
+    --label: #1d1d1f; --label-2: #6e6e73; --bg: #f5f5f7; --card: #fff; --seg: #e3e3e8; --seg-on: #fff;
+    --line: rgba(0,0,0,.08); --rec: #efeaff; --rec-line: #b9a8ff; --pill-border: #3a3a42;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--label); background: var(--bg);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --label: #f2f2f7; --label-2: #a1a1aa; --bg: #161618; --card: #232327; --seg: #2e2e34; --seg-on: #5a5a66;
+      --line: rgba(255,255,255,.1); --rec: #2a2548; --rec-line: #6a55c9; --accent-text: #b5a3ff; --accent-strong: #a48fff; }
+  }
+  body { margin: 0; padding: 24px 32px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 44px 0 6px; scroll-margin-top: 64px; }
+  h3 { font-size: 14px; margin: 22px 0 6px; }
+  p, ul, ol { max-width: 940px; }
+  .lede, .muted { color: var(--label-2); }
+  .lede { margin: 0 0 12px; }
+  .box { background: var(--card); border-radius: 12px; padding: 12px 18px; box-shadow: 0 1px 2px rgba(0,0,0,.06); max-width: 940px; box-sizing: border-box; }
+  .box ul, .box ol { padding-left: 18px; margin: 6px 0; }
+  .box li { margin: 4px 0; }
+  .box h3 { margin: 0 0 4px; }
+  q { font-style: italic; }
+  .bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    padding: 10px 0; background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .bar.local { position: static; padding: 2px 0 10px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .seg { display: inline-flex; flex-wrap: wrap; background: var(--seg); border-radius: 8px; padding: 2px; vertical-align: middle; }
+  .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .seg.acts button:active { background: var(--seg-on); }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .lbl { color: var(--label-2); margin-right: 6px; }
+
+  /* Desktops: always drawn light or dark, whatever the page's own theme. */
+  .desk { position: relative; border-radius: 12px; overflow: hidden; isolation: isolate; }
+  .desk.dark { background: radial-gradient(120% 90% at 25% 0%, #3b3560 0%, #1c1b2b 50%, #0d0d14 100%); color: #ececf2; }
+  .desk.light { background: radial-gradient(120% 90% at 25% 0%, #ffffff 0%, #e4e8f2 52%, #cfd6e4 100%); color: #1d1d1f; }
+  .desk .win { position: absolute; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .desk.dark .win { background: #1f1f24; border: 1px solid #34343c; }
+  .desk.light .win { background: #fff; border: 1px solid rgba(0,0,0,.08); }
+  .win .tl { position: absolute; left: 10px; top: 9px; display: flex; gap: 6px; }
+  .win .tl i { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; display: block; }
+  .win .tl i:nth-child(2) { background: #febc2e; } .win .tl i:nth-child(3) { background: #28c840; }
+  .win .txt { position: absolute; left: 18px; right: 18px; top: 36px; font-size: 13px; line-height: 1.5; }
+  .win .txt .caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -2px; background: var(--accent); animation: caret 1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  .tag { position: absolute; left: 12px; top: 10px; font-size: 12px; opacity: .75; pointer-events: none; z-index: 2; }
+  .mini { position: absolute; font-size: 11px; opacity: .7; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+  .dock { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: 18px;
+    background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.25); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .desk.light .dock { background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.08); }
+  .dock i { width: 48px; height: 48px; border-radius: 11px; display: block; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+
+  /* The companion. */
+  .av { position: absolute; width: var(--s); height: var(--s); touch-action: none; cursor: pointer; z-index: 3; }
+  .av svg { width: 100%; height: 100%; overflow: visible; display: block; }
+  .bubble { position: absolute; z-index: 4; max-width: 260px; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
+    background: rgba(17,17,19,.92); color: #fff; border: 1px solid var(--pill-border);
+    box-shadow: 0 8px 24px rgba(0,0,0,.32); transform-origin: var(--ox, 0%) 50%; animation: pop .28s cubic-bezier(.3,1.5,.5,1); pointer-events: none; }
+  .bubble .sub { color: #a1a1aa; font-size: 12px; margin-top: 3px; }
+  .bubble .btns { display: flex; gap: 6px; margin-top: 8px; }
+  .bubble .btns span { background: var(--accent); border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+  .bubble.short { padding: 6px 11px; border-radius: 12px; }
+  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
+  .reduce .bubble { animation: none; }
+
+  /* A stand-in for the quick sheet: only its place and size matter here. */
+  .panel { position: absolute; z-index: 2; box-sizing: border-box; border-radius: 14px; background: rgba(17,17,19,.94); border: 1px solid var(--pill-border);
+    box-shadow: 0 14px 34px rgba(0,0,0,.4); color: #d9d9e0; padding: 10px 12px; font-size: 12px; opacity: 0; transform: scale(.6);
+    transition: opacity .18s, transform .3s cubic-bezier(.3,1.3,.5,1); pointer-events: none; display: flex; flex-direction: column; gap: 8px; }
+  .panel.open { opacity: 1; transform: none; }
+  .reduce .panel { transition: opacity .2s; transform: none; }
+  .panel .tabs { display: flex; gap: 9px; color: #8e8e99; white-space: nowrap; } .panel .tabs b { color: #fff; font-weight: 600; }
+  .panel .rows { flex: 1; display: flex; flex-direction: column; gap: 7px; padding-top: 2px; }
+  .panel .rows i { display: block; height: 9px; border-radius: 5px; background: #2e2e36; } .panel .rows i:nth-child(2) { width: 72%; } .panel .rows i:nth-child(3) { width: 86%; } .panel .rows i:nth-child(4) { width: 55%; }
+  .panel .ask { border-radius: 8px; background: #26262c; padding: 5px 9px; color: #8e8e99; }
+
+  /* Option cards. */
+  .opts { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 12px; }
+  .opt { background: var(--card); border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06); border: 1.5px solid transparent; display: flex; flex-direction: column; overflow: hidden; }
+  .opt.rec { border-color: var(--rec-line); }
+  .opt .desk { border-radius: 0; }
+  .opt .txt { padding: 10px 14px 12px; }
+  .opt h3 { margin: 0 0 4px; font-size: 14px; }
+  .opt p { margin: 5px 0; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 20px; background: var(--rec); color: var(--accent-text); border: 1px solid var(--rec-line); vertical-align: 1px; margin-left: 4px; }
+  .why { background: var(--rec); border-radius: 8px; padding: 6px 9px; }
+  .cost, .tech { color: var(--label-2); }
+  .tech { font-size: 12px; }
+  .opt .play { border: 0; background: var(--seg); color: var(--label); font: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer; margin: 2px 6px 2px 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+  .matrix { display: grid; grid-template-columns: repeat(5, 1fr); border-radius: 12px; overflow: hidden; margin-top: 10px; }
+  .matrix .desk { border-radius: 0; height: 170px; }
+  .scene { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; }
+  .scene .desk { height: 500px; }
+  .steps { background: var(--card); border-radius: 12px; padding: 10px 6px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .steps ol { margin: 0; padding: 0 0 0 26px; }
+  .steps li { padding: 4px 6px; border-radius: 6px; color: var(--label-2); }
+  .steps li.on { background: var(--rec); color: var(--accent-text); font-weight: 600; }
+  .q { background: var(--card); border-radius: 10px; padding: 12px 16px; margin: 8px 0; max-width: 940px; box-sizing: border-box; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .q > b:first-child { color: var(--accent-strong); }
+  .q ul { margin: 6px 0; padding-left: 18px; }
+  .q .seg { margin-top: 4px; }
+  textarea { width: 100%; max-width: 940px; box-sizing: border-box; font: 12px/1.5 ui-monospace, Menlo, monospace; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--label); padding: 8px 10px; }
+  .btn { border: 0; background: var(--accent); color: #fff; font: inherit; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  details { max-width: 940px; margin-top: 12px; color: var(--label-2); }
+  details pre { white-space: pre-wrap; font: 11px/1.45 ui-monospace, Menlo, monospace; background: var(--card); border-radius: 8px; padding: 10px; }
+  @media (max-width: 1100px) { .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .two, .scene { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- A. Today's materials: frosted glass, rim light, the visor, violet eyes, the dot and its glow, a soft ground shadow. -->
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#f1eeff"/><stop offset="1" stop-color="#cfc4ff"/></linearGradient>
+    <radialGradient id="glassShade" cx=".28" cy=".18" r="1.05"><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#4f33d6" stop-opacity=".32"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#9c86ff" stop-opacity=".85"/></linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c36"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece6ff"/><stop offset=".5" stop-color="#ad96ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#cdbfff"/><stop offset=".68" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".75"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <!-- B. More volume: the same kind of still gradients, deeper. Each is one gradient layer natively. -->
+    <radialGradient id="glassV" cx=".34" cy=".2" r=".98"><stop offset="0" stop-color="#ffffff"/><stop offset=".34" stop-color="#f5f2ff"/><stop offset=".7" stop-color="#d3c8ff"/><stop offset="1" stop-color="#a391f5"/></radialGradient>
+    <radialGradient id="shadeV" cx=".3" cy=".16" r="1.1"><stop offset=".42" stop-color="#4f33d6" stop-opacity="0"/><stop offset=".8" stop-color="#4f33d6" stop-opacity=".3"/><stop offset="1" stop-color="#2c1a8f" stop-opacity=".58"/></radialGradient>
+    <linearGradient id="rimV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".4" stop-color="#fff" stop-opacity=".05"/><stop offset=".78" stop-color="#b8a6ff" stop-opacity=".45"/><stop offset="1" stop-color="#efeaff" stop-opacity="1"/></linearGradient>
+    <radialGradient id="ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#ece7ff"/><stop offset=".8" stop-color="#b9a8ff"/><stop offset="1" stop-color="#8e78ee"/></radialGradient>
+    <linearGradient id="visorRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+    <radialGradient id="contact" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#05030f" stop-opacity=".62"/><stop offset=".6" stop-color="#05030f" stop-opacity=".28"/><stop offset="1" stop-color="#05030f" stop-opacity="0"/></radialGradient>
+    <!-- C. An imitation of a lit model: round shading across and along the body. -->
+    <linearGradient id="cylH" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#24136e" stop-opacity=".55"/><stop offset=".12" stop-color="#4f33d6" stop-opacity=".2"/><stop offset=".3" stop-color="#fff" stop-opacity=".34"/><stop offset=".44" stop-color="#fff" stop-opacity="0"/><stop offset=".72" stop-color="#4f33d6" stop-opacity=".1"/><stop offset=".9" stop-color="#3a22b0" stop-opacity=".36"/><stop offset="1" stop-color="#24136e" stop-opacity=".6"/></linearGradient>
+    <linearGradient id="cylV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".1"/><stop offset=".22" stop-color="#fff" stop-opacity=".36"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset=".72" stop-color="#4f33d6" stop-opacity=".14"/><stop offset="1" stop-color="#24136e" stop-opacity=".6"/></linearGradient>
+    <radialGradient id="sweepG" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#d9ceff" stop-opacity=".95"/><stop offset=".4" stop-color="#8f74ff" stop-opacity=".6"/><stop offset="1" stop-color="#8f74ff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="waveG" gradientUnits="userSpaceOnUse" x1="42" y1="0" x2="106" y2="0"><stop offset="0" stop-color="#8f74ff"/><stop offset="1" stop-color="#c9bbff"/></linearGradient>
+    <linearGradient id="fadeX" gradientUnits="userSpaceOnUse" x1="40" y1="0" x2="108" y2="0"><stop offset="0" stop-color="#000"/><stop offset=".2" stop-color="#fff"/><stop offset=".82" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="pillFade" maskUnits="userSpaceOnUse" x="38" y="34" width="72" height="52"><rect x="38" y="34" width="72" height="52" fill="url(#fadeX)"/></mask>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+    <filter id="softer" x="-60%" y="-120%" width="220%" height="340%"><feGaussianBlur stdDeviation="2.4"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".38"/></filter>
+  </defs>
+</svg>
+
+<h1>Hyper, round five</h1>
+<p class="lede">4 December 2026. Four things you asked for, each as two or three options with one recommended: more depth, small leg movements while waiting, slower waves while dictating, and a reaction when the panel opens. Size and the working look are here too, so you can see everything together. Nothing on this page is decided until you say so. It is a sketch in the browser; the real Hyper is drawn natively on the Mac, and every option says what it would cost to build there. Press the buttons, pick a letter in each section, watch the play-through at the end with your picks, and tell me the letters.</p>
+<div class="box">
+  <h3>What you asked, 4 December 2026</h3>
+  <ul>
+    <li><q>…the two dimensions are a bit meh. If we could do three dimensions it would be great.</q> Section 1.</li>
+    <li><q>…something like moving the legs a little bit or something like that.</q> Section 3.</li>
+    <li><q>the bars when I'm dictating they're moving too fast. They should be like slow waves or something like that I think.</q> Section 4.</li>
+    <li><q>…when you click on Hyper and the panel is opened, I think it would be cool to do some extra animation, like Hyper looking. Like the panel should be in the top left of the head of Hyper. And I don't know, like doing some effect with hands or looking at the panel instead of looking at me.</q> Section 5.</li>
+  </ul>
+</div>
+
+<div class="bar">
+  <span><span class="lbl">Hyper drawn as</span><span class="seg" data-pick="depth"></span> <span class="muted" id="c-note" hidden>C is an imitation wherever it is drawn.</span></span>
+  <span><span class="lbl">Desktop</span><span class="seg" data-opt="desk"><button data-v="dark">Dark</button><button data-v="light">Light</button></span></span>
+  <span><span class="lbl">Motion</span><span class="seg" data-opt="motion"><button data-v="full">Full</button><button data-v="reduce">Reduce motion</button></span></span>
+  <span><span class="lbl">Waiting</span><span class="seg" data-opt="alive"><button data-v="on">Alive</button><button data-v="off">Still</button></span></span>
+</div>
+
+<h2 id="s1">1. Depth: how solid should Hyper look?</h2>
+<p class="muted">The same Hyper three ways, enlarged to 150 pt. Move the pointer near each one: in B and C the head turns towards it and the shine stays where the light is; in A only the eyes move. Following the pointer is on this page only, so you can see the volume turn: the real Hyper does not follow the pointer, and that is not offered or costed here. The buttons lean, turn, hop and lay Hyper down into the pill. Shown without feet, as today, so only the depth differs.</p>
+<div class="bar local">
+  <span><span class="lbl">Try</span><span class="seg acts"><button data-act="d-leanLeft">Lean left</button><button data-act="d-leanRight">Lean right</button><button data-act="d-turnLeft">Turn left</button><button data-act="d-turnRight">Turn right</button><button data-act="d-hop">Hop</button></span></span>
+  <span><span class="lbl">Shape</span><span class="seg" data-opt="dshape"><button data-v="idle">Standing</button><button data-v="listening">Pill, dictating</button></span></span>
+</div>
+<div class="opts" id="o-depth"></div>
+<div class="box" style="margin-top:12px" id="real3d">
+  <h3>What a real 3D model (C) would take</h3>
+  <ul id="real3d-list"></ul>
+</div>
+
+<h2 id="s2">2. Size</h2>
+<p class="muted">Hyper at 60, 72 and 96 pt, at real size when the browser zoom is 100%, waiting and dictating, on a dark and a light desktop. The bar at the bottom is a Dock-like bar with 48 pt icons, for scale. Hyper's body fills about half of its square: it is 28 pt wide at 60, 34 pt at 72 and 45 pt at 96. Drawn with your picks for depth, feet and the dictating look. One thing to judge here: on the light desktop the white scarf nearly disappears at 60 and 72 pt with look A, as built today; B and C give it a thin violet edge.</p>
+<div class="desk dark" id="z-dark" style="height:250px"><span class="tag">Dark desktop</span></div>
+<div class="desk light" id="z-light" style="height:250px;margin-top:12px"><span class="tag">Light desktop</span></div>
+<div class="opts" id="o-size" style="margin-top:12px"></div>
+
+<h2 id="s3">3. Waiting: small feet, and a foot movement now and then</h2>
+<p class="muted">Hyper has no feet today. Here it gets two small glass feet tucked under the body; at rest they do not move. The rule stays as you set it: one short movement of about a second every 20 to 60 seconds, at random, and nothing running in between; none with Reduce motion. The new movement would join the four you already have (shake, lean left, lean right, hop). Enlarged to 120 pt. Press Play on each card.</p>
+<div class="bar local">
+  <span><span class="lbl">Also play them on their own</span><span class="seg" data-opt="auto"><button data-v="off">Off</button><button data-v="real">At the real pace: every 20 to 60 s</button><button data-v="fast">Sped up: every 4 to 8 s</button></span></span>
+</div>
+<div class="opts" id="o-wait" style="--n:4"></div>
+
+<h2 id="s4">4. Dictating: slower than today's bars</h2>
+<p class="muted">The same made-up voice drives all four, so they compare fairly. On the Mac, Hyper gets one number for how loud you are, at most 30 times a second, and each new number draws once; the options differ in what that number moves. The violet dot on the left pulses with your voice in every one. Enlarged to 120 pt.</p>
+<div class="bar local">
+  <span><span class="lbl">Voice</span><span class="seg" data-opt="loud"><button data-v="silence">Silence</button><button data-v="quiet">Quiet</button><button data-v="normal">Normal</button><button data-v="loud">Loud</button></span></span>
+</div>
+<div class="opts" id="o-dict" style="--n:4"></div>
+
+<h2 id="s5">5. When the panel opens</h2>
+<p class="muted">You click Hyper and the panel opens. Hyper reacts with one short movement, then holds still for as long as the panel is open, and turns back when it closes. The dark box is a stand-in for the panel, smaller than the real one. <b>Where the panel sits is decided separately from how Hyper reacts:</b> both places are here so you can see the reaction in each, centred above Hyper as today, and up and to the left of Hyper's head as you described. Enlarged to 120 pt.</p>
+<div class="bar local">
+  <span class="seg" data-opt="popen"><button data-v="open">Panel open</button><button data-v="closed">Panel closed</button></span>
+  <span><span class="lbl">The panel sits</span><span class="seg" data-pick="place"></span></span>
+</div>
+<div class="opts" id="o-panel"></div>
+
+<h2 id="s6">6. States: working, done, error, and the changes between them</h2>
+<h3>Working (after you let go of the key, while your words are cleaned up)</h3>
+<div class="opts" id="o-work"></div>
+<h3>Done and error, as you approved in round four, and every change between states</h3>
+<div class="two">
+  <div>
+    <div class="bar local"><span class="seg" data-opt="big"><button data-v="idle">Waiting</button><button data-v="listening">Dictating</button><button data-v="working">Working</button><button data-v="done">Done</button><button data-v="error">Error</button></span></div>
+    <div class="desk sw" id="big" style="height:330px"><span class="tag">Enlarged to 170 pt. Press the states in any order: each eases into the next</span></div>
+  </div>
+  <div class="box">
+    <h3>What each state shows</h3>
+    <ul>
+      <li><b>Waiting:</b> breathes and blinks if Alive is on; a small movement now and then; Still does not move at all.</li>
+      <li><b>Dictating:</b> lies down into the glass pill: the violet dot on the left, your voice beside it (section 4).</li>
+      <li><b>Working:</b> stands back up and shows it is busy (the three looks above).</li>
+      <li><b>Done:</b> happy eyes, a small hop, a spark, and the short word ("Pasted").</li>
+      <li><b>Error:</b> slumps, worried brows, a short shake, the dot dims, and the bubble says what happened, with Retry.</li>
+    </ul>
+    <p class="muted">Recording never waits for any of this: it starts on the key, and Hyper follows.</p>
+    <h3 style="margin-top:12px">Reduce motion</h3>
+    <p class="muted">With Reduce motion, each state is a still pose and one state fades into the next; no hop, shake, flow or small movements.</p>
+    <span class="seg" data-opt="motion"><button data-v="full">Full</button><button data-v="reduce">Reduce motion</button></span>
+  </div>
+</div>
+<div class="matrix" id="matrix"></div>
+
+<h2 id="s7">7. A play-through with your picks</h2>
+<p class="muted">A minute of a day, sped up, at real size: Hyper waits and makes one small movement, you dictate a line, it works and pastes; you click Hyper and the panel opens and closes; once the speech service fails. Change any pick here or in its section.</p>
+<div class="bar local" id="scene-picks"></div>
+<div class="bar local">
+  <span class="seg" data-opt="play"><button data-v="play">Play</button><button data-v="pause">Pause</button></span>
+  <span class="seg acts"><button data-act="restart">Start again</button></span>
+</div>
+<div class="scene">
+  <div class="desk sw" id="scene">
+    <div class="win" style="left:6%;top:7%;width:52%;height:44%"><div class="tl"><i></i><i></i><i></i></div><div class="txt" id="doc"></div></div>
+    <div class="win" style="left:62%;top:12%;width:32%;height:34%;opacity:.85"><div class="tl"><i></i><i></i><i></i></div></div>
+  </div>
+  <div class="steps"><ol id="steps"></ol></div>
+</div>
+
+<h2 id="s8">8. Tell me what to change</h2>
+<p class="muted">Six questions and one that is passed on. Pick here or in the sections; then copy the line at the bottom, or just say the letters.</p>
+<div id="questions"></div>
+<p><textarea id="answers" rows="3" readonly aria-label="Your picks"></textarea></p>
+<p><button class="btn" data-act="copy">Copy my picks</button> <span class="muted" id="copied"></span></p>
+
+<details>
+  <summary>For the builder: the numbers behind each pose</summary>
+  <p>Each state, reaction and small movement is a set of numbers; the drawing eases from one set to the next, and the Swift version eases between the same numbers. In A the head numbers (turn, pitch) are not used: only the eyes move.</p>
+  <pre id="poses"></pre>
+</details>
+
+<script>
+(() => {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = (id) => document.getElementById(id);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const plateau = (u) => (u < .3 ? smooth(u / .3) : u > .7 ? smooth((1 - u) / .3) : 1);
+  const rr = (n, a) => { for (const k in a) n.setAttribute(k, typeof a[k] === 'number' ? a[k].toFixed(2) : a[k]); };
+  const el = (tag, a, parent) => { const n = document.createElementNS(NS, tag); rr(n, a || {}); if (parent) parent.appendChild(n); return n; };
+  const tf = (x0, y0, x, y, sx = 1, sy = 1) => `translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${-x0} ${-y0})`;
+
+  // ---------- The questions, their options and the recommendation (sections and section 8 are built from this) ----------
+  const QS = [
+    { key: 'depth', q: 'How solid should Hyper look?', opts: [
+      { v: 'flat', l: 'A', short: 'Flat', name: 'Flat, as built today', text: 'The look you saw in the test copies: soft glass, with the face painted on the front. With this look, a glance to the side moves only the eyes.', cost: 'Nothing. It is the Hyper that is built today.' },
+      { v: 'vol', l: 'B', short: 'Volume', name: 'More volume', rec: true, text: 'The same character, drawn the same way, made to feel solid: deeper shading with a rim of light, a bright highlight that slides when Hyper leans, a shadow where it touches the ground, a violet glow from the dot on its head, the face, hands and scarf sliding over each other when the head turns, and a thin violet edge on the scarf so it shows on a light desktop.', why: 'It gives most of the 3D feeling and should keep what we measured on your Mac: nothing running at rest and the same memory (expected, not measured for B yet), and the change into the pill stays as it is.', cost: 'About two to four days of drawing work (an estimate). Nothing extra at rest is expected (not measured): the shading is a handful of still layers, and a turn is one short eased movement.', tech: 'For the builder: gradient layers, a contact-shadow layer, and a 3D transform with a little perspective on the face, hands and scarf; all eased by Core Animation, nothing per frame in HyperMe.' },
+      { v: 'real', l: 'C', short: 'Real 3D (2D imitation)', ans: 'Real 3D', name: 'A real 3D model (2D imitation)', text: 'Hyper built as a true model that the Mac lights and turns: the face wraps round the body, a hand can pass behind it, and it could turn all the way round. <b>What you see here is an imitation drawn in 2D:</b> the shading is painted, there are no true reflections, and it turns only about 40 degrees. At Hyper\'s real size the difference from B is small.', cost: 'Large, and it puts the budgets at risk. The list under the cards says what was checked.' },
+    ] },
+    { key: 'size', q: 'How big should Hyper be?', opts: [
+      { v: '60', l: 'A', short: '60 pt', name: '60 pt', text: 'Today\'s size, the one you chose after dragging the first bubble. Small and out of the way; the feet, the hands and a look to the side are hard to see.', cost: 'Nothing.' },
+      { v: '72', l: 'B', short: '72 pt', name: '72 pt', rec: true, text: 'A fifth bigger. The eyes, the hands, the feet and a turned head read clearly.', why: 'It is the smallest size where the new movements can be seen, and it still covers little of what is behind it.', cost: 'One number, the size of Hyper\'s square, which the behaviour side owns; dragging, snapping and where the cards open follow it. No drawing work: Hyper is made of shapes and stays sharp at any size.' },
+      { v: '96', l: 'C', short: '96 pt', name: '96 pt', text: 'The most presence, closest to the 120 pt of the test copies. It covers more of the window behind it, and the pill while dictating is 83 pt wide.', cost: 'The same one number.' },
+    ] },
+    { key: 'wait', q: 'Should Hyper get small feet, and which foot movement joins the small movements while waiting?', extra: [['all', 'All three'], ['none', 'No feet']], opts: [
+      { v: 'shift', l: 'A', short: 'Weight shift', name: 'Weight shift', rec: true, text: 'Hyper leans a little to one side and lifts the other foot, then the same the other way, and settles. About a second and a half.', why: 'It is the calmest of the three and the one that reads best at a small size, because the whole body moves with the feet.', cost: 'Small: two more shapes for the feet and one short movement, about a day for the feet and all three movements (an estimate). It runs for a second, then nothing.' },
+      { v: 'tap', l: 'B', short: 'Foot tap', name: 'Foot tap', text: 'One foot taps twice while Hyper glances down at it. The body hardly moves. About a second.', cost: 'Small, as A. At 60 pt the tap is only a few points of movement, so it is easy to miss.' },
+      { v: 'shuffle', l: 'C', short: 'Shuffle', name: 'Small shuffle', text: 'Three quick little steps on the spot, with a small bob. The liveliest of the three. A little over a second.', cost: 'Small, as A. It is the busiest, so it draws the eye most while you work.' },
+    ] },
+    { key: 'dict', q: 'What should replace today\'s fast bars while you dictate?', opts: [
+      { v: 'slowbars', l: 'A', short: 'Slower bars', name: 'Slower, smoothed bars', text: 'The bars you chose, calmed down: they rise quickly with your voice and fall slowly, and a slow ripple runs along them instead of each bar jumping on its own.', cost: 'The smallest change, about half a day (an estimate). Each new voice number sets the eleven heights once, and the Mac eases them over a third of a second.', tech: 'For the builder: one transaction per level with a 0.3 s duration on the bar bounds; the level is smoothed with a fast attack and a slow release.' },
+      { v: 'wave', l: 'B', short: 'Slow wave', name: 'Slow wave', rec: true, text: 'Two soft lines flowing slowly away from the violet dot. They keep flowing on their own; your voice sets how tall they are. Flat when you are silent.', why: 'It is what you described, slow waves, and it should cost no more to run than the bars (expected, not measured): the flow is run by the Mac\'s compositor, not by HyperMe, and each voice number only sets a height.', cost: 'About a day (an estimate). The flow is a looping animation the Mac\'s compositor runs by itself, so HyperMe is expected to do nothing per frame (not measured); each new voice number changes the wave\'s height once, eased.', tech: 'For the builder: two shape layers wider than the pill, each with a repeating position animation in the render tree, under a gradient mask; each level animates the paths between same-point shapes of different height.' },
+      { v: 'blobs', l: 'C', short: 'Soft shapes', name: 'Wide soft shapes', text: 'Three wide, soft violet shapes that swell with your voice one after another, like a slow ripple moving away from the dot.', cost: 'About a day (an estimate). Each new voice number sets three heights once, eased at three speeds; nothing flows on its own.', tech: 'For the builder: three rounded layers; one transaction per level with three durations.' },
+    ] },
+    { key: 'panel', q: 'How should Hyper react when the panel opens?', opts: [
+      { v: 'look', l: 'A', short: 'Looks', name: 'Looks at the panel', text: 'Hyper turns its eyes, and with depth B or C its head, to the panel and keeps looking at it until it closes.', cost: 'Small: one more pose, about half a day (an estimate). One eased movement in, one out; still in between.' },
+      { v: 'present', l: 'B', short: 'Presents', name: 'Looks and presents it with a hand', rec: true, text: 'Hyper looks at the panel and lifts the hand on that side towards it, with one small flourish, then holds the pose.', why: 'It is the one that answers both things you said, the hands and looking at the panel, and it reads even at 60 pt because the hand moves a long way.', cost: 'Small: one pose and one short hand movement, under a day (an estimate). Still while the panel is open.' },
+      { v: 'lean', l: 'C', short: 'Leans', name: 'Leans towards it', text: 'Hyper leans its whole body towards the panel and looks at it; when the panel is straight above, it tips to one side and stretches up to look.', cost: 'Small: one pose, about half a day (an estimate). The lean is easier to see than A, but the hands do nothing.' },
+    ] },
+    { key: 'work', q: 'How should Hyper look while it works on your words?', opts: [
+      { v: 'orbit', l: 'A', short: 'Dot circles', name: 'Thinking: the dot circles its head', rec: true, text: 'Round four\'s thinking: Hyper looks up, and the violet dot circles its head until the work is done.', why: 'You saw it on the earlier pages, and it is the easiest to read at a small size.', cost: 'Already drawn in the page; natively one looping movement of the dot that the Mac\'s compositor runs by itself, about half a day (an estimate).' },
+      { v: 'breathe', l: 'B', short: 'Dot breathes', name: 'The dot breathes slowly', text: 'Hyper stands still and the violet dot over its head slowly grows and shrinks. The quietest.', cost: 'The least, about half a day (an estimate). It is what the spec asks for today, but it is not built yet: the Hyper that is built goes back to its waiting look while it works.' },
+      { v: 'sweep', l: 'C', short: 'Visor light', name: 'A light sweeps the visor', text: 'Hyper stands still, its eyes dim, and a soft violet light moves from side to side inside the visor, like something working behind the glass.', cost: 'Small: one more layer inside the visor with a looping movement, about half a day (an estimate).' },
+    ] },
+  ];
+  const PLACE = { key: 'place', opts: [{ v: 'above', short: 'Centred above, as today' }, { v: 'upleft', short: 'Up and to the left of the head' }] };
+  const byKey = Object.fromEntries([...QS, PLACE].map((q) => [q.key, q]));
+  const pick = { place: 'above' };
+  QS.forEach((q) => (pick[q.key] = q.opts.find((o) => o.rec).v));
+  const opts = { desk: 'dark', motion: 'full', alive: 'on', auto: 'off', loud: 'normal', dshape: 'idle', popen: 'open', big: 'idle', play: 'play' };
+  const LOUD = { silence: 0, quiet: .4, normal: .75, loud: 1.1 };
+  const reduce = () => opts.motion === 'reduce';
+
+  // ---------- Poses: each state is a set of numbers; the drawing eases from one set to the next ----------
+  // Eyes: lx, ly. Head (B and C only): turn (-1 left to 1 right), pitch (1 is up). Hands: hlx, hly, hrx, hry. Dot: orbit, breathe.
+  const BASE = { lie: 0, tilt: 0, dy: 0, stretch: 0, eyeS: 1, happy: 0, wide: 1, lx: 0, ly: 0, turn: 0, pitch: 0, worry: 0, browUp: 0,
+    mSmile: 1, mFlat: 0, dim: 0, hlx: 0, hly: 0, hrx: 0, hry: 0, orbit: 0, breathe: 0, sweep: 0 };
+  const POSE = {
+    idle: {},
+    listening: { lie: 1, mSmile: 0 },
+    done: { happy: 1, tilt: 4, dy: -1.5 },
+    error: { eyeS: .62, worry: 1, mSmile: 0, mFlat: 1, dy: 3, dim: 1, ly: 2 },
+  };
+  const WORK = {
+    orbit: { tilt: -5, lx: 2.6, ly: -2.6, pitch: .35, browUp: 1, mSmile: 0, mFlat: 1, orbit: 1 },
+    breathe: { mSmile: 0, mFlat: 1, ly: .8, breathe: 1 },
+    sweep: { mSmile: 0, mFlat: 1, sweep: 1 },
+  };
+  const PANEL = {
+    above: {
+      look: { pitch: 1, ly: -2.8, browUp: .5 },
+      present: { pitch: .9, ly: -2.6, browUp: .6, tilt: -2, hrx: -4, hry: -40 },
+      lean: { pitch: 1, ly: -2.8, browUp: .5, stretch: .07, dy: -2, tilt: -9, hly: -11, hry: -3 },
+    },
+    upleft: {
+      look: { turn: -.85, pitch: .6, lx: -2.6, ly: -2.2, browUp: .4 },
+      present: { turn: -.8, pitch: .55, lx: -2.6, ly: -2, browUp: .5, tilt: -2, hlx: -5, hly: -37 },
+      lean: { turn: -.7, pitch: .6, lx: -2.4, ly: -2.2, browUp: .4, tilt: -9, hly: -5 },
+    },
+  };
+  // Small movements: finite, about a second, then nothing. u runs 0 to 1; each writes offsets that are added to the pose.
+  const GEST = {
+    shake: { dur: .7, f: (u, g) => { g.rot = Math.sin(u * Math.PI * 5) * 4 * (1 - u); } },
+    hop: { dur: .65, f: (u, g) => { g.y = -Math.abs(Math.sin(u * Math.PI * 2)) * (u < .5 ? 6 : 2.5); } },
+    leanLeft: { dur: 1.4, f: (u, g) => { g.rot = -7.5 * plateau(u); } },
+    leanRight: { dur: 1.4, f: (u, g) => { g.rot = 7.5 * plateau(u); } },
+    turnLeft: { dur: 1.7, f: (u, g) => { g.turn = -.9 * plateau(u); } },
+    turnRight: { dur: 1.7, f: (u, g) => { g.turn = .9 * plateau(u); } },
+    shift: { dur: 1.5, f: (u, g) => { const s = Math.sin(u * Math.PI * 2), e = Math.sin(u * Math.PI); g.rot = -4.5 * s * e; g.x = -1.6 * s * e; g.fr = Math.max(0, s) * 4 * e; g.fl = Math.max(0, -s) * 4 * e; } },
+    tap: { dur: 1, f: (u, g) => { const e = Math.sin(u * Math.PI); g.fr = Math.max(0, Math.sin(u * Math.PI * 4)) * 4.5; g.rot = -1.5 * e; g.ly = 2.2 * e; } },
+    shuffle: { dur: 1.2, f: (u, g) => { const s = Math.sin(u * Math.PI * 6), e = Math.sqrt(Math.sin(u * Math.PI)); g.fl = Math.max(0, s) * 3 * e; g.fr = Math.max(0, -s) * 3 * e; g.x = s * 1.2 * e; g.y = -Math.abs(s) * .8 * e; } },
+  };
+  const OLD = ['shake', 'leanLeft', 'leanRight', 'hop'], FEET = ['shift', 'tap', 'shuffle'];
+
+  // Geometry standing up and lying down (the logo's pill, stretched to hold the voice).
+  const G = {
+    body: [{ x: 32, y: 28, width: 56, height: 74, rx: 28 }, { x: 8, y: 40, width: 104, height: 40, rx: 20 }],
+    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 27, cy: 60, r: 7.5 }],
+    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: 14, y: 55.5, width: 12, height: 9, rx: 4.5 }],
+    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: 16, y: 55.5, width: 10, height: 9, rx: 4.5 }],
+    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 52, cy: 45.5, rx: 26, ry: 3.2 }],
+    spec: [{ cx: 45.5, cy: 36, rx: 5.4, ry: 2.3 }, { cx: 32, cy: 45, rx: 10, ry: 1.5 }],
+    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 60, cy: 88, rx: 50, ry: 4 }],
+    contact: [{ cx: 60, cy: 106.5, rx: 24, ry: 3 }, { cx: 60, cy: 84, rx: 46, ry: 2.6 }],
+    fL: [{ cx: 49, cy: 103, rx: 9.5, ry: 5 }, { cx: 42, cy: 76, rx: 6, ry: 2 }],
+    fR: [{ cx: 71, cy: 103, rx: 9.5, ry: 5 }, { cx: 78, cy: 76, rx: 6, ry: 2 }],
+  };
+  const mix = (pair, t) => { const o = {}; for (const k in pair[0]) o[k] = lerp(pair[0][k], pair[1][k], t); return o; };
+  const wavePath = (lambda) => { let d = ''; for (let x = -80; x <= 200; x += 2) d += (d ? 'L' : 'M') + x + ' ' + Math.sin((2 * Math.PI * x) / lambda).toFixed(3); return d; };
+  const WAVE1 = wavePath(34), WAVE2 = wavePath(50);
+
+  let raw = 0, lvl30 = 0, uid = 0;
+  const all = [];
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.target._h) e.target._h.vis = e.isIntersecting; }), { rootMargin: '120px' }) : null;
+  const SAY = { done: { text: 'Pasted', short: true }, error: { text: 'I couldn’t reach the speech service.', sub: 'Your words are saved.', btns: ['Retry'] } };
+
+  class Hyper {
+    constructor(host, size, o = {}) {
+      this.host = host; this.size = size; this.o = o; this.state = o.state || 'idle'; this.prev = this.state;
+      this.p = { ...BASE, ...this.poseFor(this.state) };
+      this.blinkAt = 1 + Math.random() * 3; this.blink = 0; this.blinkTwice = false;
+      this.hop = 0; this.shake = 0; this.spark = 0; this.flo = 0; this.orbit = -Math.PI / 2; this.fadeT = 1;
+      this.autoAt = this.nextAuto();
+      this.pointer = null; this.seed = Math.random() * 100; this.gest = null; this.vis = true;
+      this.sm = 0; this.s1 = 0; this.s2 = 0; this.s3 = 0; this.wph = 0;
+      this.build(); all.push(this);
+      if (io) io.observe(this.div);
+    }
+    get depth() { return this.o.depth || pick.depth; }
+    get feet() { return this.o.feet !== undefined ? this.o.feet : pick.wait !== 'none'; }
+    get dict() { return this.o.dict || pick.dict; }
+    get work() { return this.o.work || pick.work; }
+    get react() { return this.o.panel || pick.panel; }
+    get where() { return pick.place; }
+    nextAuto() { return opts.auto === 'real' ? 20 + Math.random() * 40 : 4 + Math.random() * 4; }
+    poseFor(st) { return st === 'working' ? WORK[this.work] : st === 'panel' ? PANEL[this.where][this.react] : POSE[st] || {}; }
+    build() {
+      const d = (this.div = document.createElement('div'));
+      d.className = 'av'; d.style.setProperty('--s', this.size + 'px'); d._h = this;
+      const s = el('svg', { viewBox: '0 0 120 120' }); d.appendChild(s);
+      const r = (this.r = {});
+      r.ground = el('ellipse', { fill: 'url(#ground)' }, s);
+      r.contact = el('ellipse', { fill: 'url(#contact)' }, s);
+      r.feet = el('g', {}, s);
+      r.fL = el('ellipse', { stroke: 'url(#rim)', 'stroke-width': .8 }, r.feet);
+      r.fR = el('ellipse', { stroke: 'url(#rim)', 'stroke-width': .8 }, r.feet);
+      r.pose = el('g', {}, s);
+      r.trails = el('g', {}, r.pose);
+      r.t1 = el('rect', { fill: '#fff', 'fill-opacity': .5 }, r.trails);
+      r.t2 = el('rect', { fill: '#fff', 'fill-opacity': .3 }, r.trails);
+      r.hands = el('g', {}, r.pose);
+      r.hl = el('circle', { stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.hr = el('circle', { stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.body = el('rect', { filter: 'url(#drop)' }, r.pose);
+      r.shade = el('rect', {}, r.pose);
+      r.cylH = el('rect', { fill: 'url(#cylH)' }, r.pose);
+      r.cylV = el('rect', { fill: 'url(#cylV)' }, r.pose);
+      r.rim = el('rect', { fill: 'none' }, r.pose);
+      r.gloss = el('ellipse', { fill: '#fff', filter: 'url(#soft)' }, r.pose);
+      r.spec = el('ellipse', { fill: '#fff', opacity: .95 }, r.pose);
+      r.dotLight = el('ellipse', { fill: 'url(#dotGlow)' }, r.pose);
+      r.face = el('g', {}, r.pose);
+      r.visor = el('rect', { height: 30, fill: 'url(#visor)' }, r.face);
+      r.visorGloss = el('rect', { height: 15, fill: 'url(#visorGloss)' }, r.face);
+      r.visorRim = el('rect', { height: 29, fill: 'none', stroke: 'url(#visorRim)', 'stroke-width': 1 }, r.face);
+      r.cheek = [39.5, 80.5].map((x) => el('circle', { cx: x, cy: 81, r: 3.3, fill: '#c9bbff' }, r.face));
+      const clip = el('clipPath', { id: 'v' + uid++ }, s);
+      r.clip = el('rect', { height: 30 }, clip);
+      r.look = el('g', { 'clip-path': `url(#${clip.id})` }, r.face);
+      r.sweep = el('ellipse', { rx: 10, ry: 15, fill: 'url(#sweepG)' }, r.look);
+      r.eyes = el('g', {}, r.look);
+      r.eye = [51, 69].map((x) => { const g = el('g', {}, r.eyes);
+        el('rect', { x: x - 3.5, y: 52.5, width: 7, height: 11, rx: 3.5, fill: 'url(#iris)' }, g);
+        el('circle', { cx: x - 1.3, cy: 55.6, r: 1.45, fill: '#fff', opacity: .95 }, g);
+        el('circle', { cx: x + 1.1, cy: 60, r: .65, fill: '#fff', opacity: .6 }, g); g._x = x; return g; });
+      r.happy = el('g', {}, r.look);
+      r.arc = [51, 69].map((x) => { const p = el('path', { d: `M${x - 5} 59.5 Q${x} 52.5 ${x + 5} 59.5`, stroke: 'url(#iris)', 'stroke-width': 3, fill: 'none', 'stroke-linecap': 'round' }, r.happy); p._x = x; return p; });
+      r.brow = [['M46 49.5 Q51 47 56 49.5', 51], ['M64 49.5 Q69 47 74 49.5', 69]].map(([dd, x]) => { const p = el('path', { d: dd, stroke: '#c9bbff', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' }, r.look); p._x = x; return p; });
+      r.mouth = el('g', {}, r.look);
+      r.mSmile = el('path', { d: 'M55 66.5 Q60 71 65 66.5', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      r.mFlat = el('path', { d: 'M56 68 Q60 67 64 68', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      // Dictating looks, inside the pill.
+      r.bars = el('g', {}, r.pose);
+      r.b = Array.from({ length: 11 }, (_, i) => el('rect', { width: 3.6, rx: 1.8, fill: i % 2 ? '#c9bbff' : '#8f74ff' }, r.bars));
+      r.wave = el('g', { mask: 'url(#pillFade)', fill: 'none', 'stroke-linecap': 'round' }, r.pose);
+      r.w = [[WAVE1, 'url(#waveG)', 5, .35, 'url(#softer)'], [WAVE2, '#c9bbff', 1.8, .7, null], [WAVE1, 'url(#waveG)', 2.6, 1, null]].map(([dd, c, w, o, f]) => {
+        const p = el('path', { d: dd, stroke: c, 'stroke-width': w, opacity: o, 'vector-effect': 'non-scaling-stroke' }, r.wave); if (f) p.setAttribute('filter', f); return p; });
+      r.blobs = el('g', { filter: 'url(#soft)' }, r.pose);
+      r.bl = [['#b3a0ff', .85], ['#9a82ff', .8], ['#7c5cff', .75]].map(([c, o]) => el('ellipse', { cy: 60, fill: c, opacity: o }, r.blobs));
+      r.dotg = el('g', {}, r.pose);
+      r.glow = el('circle', { fill: 'url(#dotGlow)' }, r.dotg);
+      r.dot = el('circle', { fill: 'url(#dot)' }, r.dotg);
+      r.spark = el('g', { opacity: 0 }, r.pose);
+      el('path', { d: 'M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z', fill: '#ffe27a', filter: 'url(#glow)' }, r.spark);
+      el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
+      el('circle', { cx: 88, cy: 20, r: 1.1, fill: '#fff' }, r.spark);
+      this.host.appendChild(d);
+      if (!this.o.pointer) return;   // section 1 only: a way to show the volume turn, not something the real Hyper does
+      this.host.addEventListener('pointermove', (e) => { const b = d.getBoundingClientRect(); this.pointer = { x: e.clientX - (b.left + b.width / 2), y: e.clientY - (b.top + b.height / 2) }; });
+      this.host.addEventListener('pointerleave', () => (this.pointer = null));
+    }
+    // Which layers each depth uses. A is today's; B adds still gradient layers; C adds painted round shading.
+    applyMode(mode) {
+      this._mode = mode; const r = this.r, flat = mode === 'flat', real = mode === 'real';
+      const show = (n, on) => (n.style.display = on ? '' : 'none');
+      r.body.setAttribute('fill', flat ? 'url(#glass)' : 'url(#glassV)');
+      r.shade.setAttribute('fill', flat ? 'url(#glassShade)' : 'url(#shadeV)');
+      rr(r.rim, { stroke: flat ? 'url(#rim)' : 'url(#rimV)', 'stroke-width': flat ? 1.2 : 1.6 });
+      [r.hl, r.hr, r.fL, r.fR].forEach((n) => n.setAttribute('fill', flat ? 'url(#glass)' : 'url(#ball)'));
+      r.gloss.setAttribute('opacity', flat ? .85 : .7);
+      [r.t1, r.t2].forEach((n) => rr(n, { stroke: flat ? 'none' : '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }));   // B and C: the scarf keeps an edge on a light desktop
+      [r.spec, r.dotLight, r.contact, r.visorRim].forEach((n) => show(n, !flat));
+      [r.cylH, r.cylV].forEach((n) => show(n, real));
+      r.eyes.setAttribute('filter', flat ? 'none' : 'url(#glow)');
+    }
+    resize(s) { this.size = s; this.div.style.setProperty('--s', s + 'px'); if (this.placeFn) this.placeFn(); }
+    place(x, y) { this.div.style.left = x + 'px'; this.div.style.top = y + 'px'; this.x = x; this.y = y; }
+    gesture(kind) { if (!reduce() && this.state === 'idle') this.gest = { kind, t: 0 }; }
+    set(state) {
+      if (state === this.state) return;
+      this.prev = this.state; this.state = state; this.fadeT = reduce() ? 0 : 1;
+      if (state === 'done') { this.hop = 1; this.spark = 1; }
+      if (state === 'error') this.shake = 1;
+      if (state === 'panel' && this.react === 'present') this.flo = 1;
+      this.bubble();
+    }
+    bubble() {
+      this.host.querySelectorAll('.bubble').forEach((n) => { if (n._owner === this) n.remove(); });
+      const s = SAY[this.state]; if (!s || this.o.noBubble) return;
+      const b = document.createElement('div'); b._owner = this;
+      b.className = 'bubble' + (s.short ? ' short' : '');
+      b.innerHTML = `${s.text}${s.sub ? `<div class="sub">${s.sub}</div>` : ''}${s.btns ? `<div class="btns">${s.btns.map((x) => `<span>${x}</span>`).join('')}</div>` : ''}`;
+      this.host.appendChild(b);
+      // Beside Hyper, 8 pt away, on the side with more room (spec 391's rule for cards).
+      const w = this.host.clientWidth, h = this.host.clientHeight, sz = this.size, x = this.x, y = this.y;
+      const right = w - (x + sz) >= x;
+      b.style.maxWidth = Math.max(150, Math.min(260, (right ? w - x - sz : x) - 20)) + 'px';
+      const bw = b.offsetWidth, bh = b.offsetHeight;
+      b.style.left = (right ? x + sz * .92 + 8 : x + sz * .08 - 8 - bw) + 'px';
+      b.style.top = clamp(y + sz * .42 - bh / 2, 6, h - bh - 6) + 'px';
+      b.style.setProperty('--ox', right ? '0%' : '100%');
+    }
+    tick(dt, t) {
+      const mode = this.depth; if (mode !== this._mode) this.applyMode(mode);
+      const flat = mode === 'flat', real = mode === 'real', still = reduce(), r = this.r;
+      // Reduce motion: one state fades into the next; the pose changes at the middle of the fade.
+      let st = this.state;
+      if (this.fadeT < 1) { this.fadeT = still ? Math.min(1, this.fadeT + dt / .36) : 1; if (this.fadeT < .5) st = this.prev; this.div.style.opacity = Math.abs(1 - 2 * this.fadeT).toFixed(2); }
+      const target = { ...BASE, ...this.poseFor(st) };
+      const resting = st === 'idle' && opts.alive === 'off';
+
+      // The small movements while waiting: on demand, or on their own when switched on (at the real pace, or sped up).
+      if (opts.auto !== 'off' && this.o.auto && st === 'idle' && !still) {
+        this.autoAt -= dt;
+        if (this.autoAt <= 0) { this.gesture(this.o.auto[Math.floor(Math.random() * this.o.auto.length)]); this.autoAt = this.nextAuto(); }
+      }
+      const g = { rot: 0, x: 0, y: 0, fl: 0, fr: 0, turn: 0, ly: 0 };
+      if (this.gest) {
+        const def = GEST[this.gest.kind]; this.gest.t += dt; const u = clamp(this.gest.t / def.dur);
+        def.f(u, g);
+        if (u >= 1 || still || this.state !== 'idle') { this.gest = null; g.rot = g.x = g.y = g.fl = g.fr = g.turn = g.ly = 0; }
+      }
+      // Section 1 only: the pointer, when it is near, turns the eyes in A and the head as well in B and C.
+      if (this.pointer && st === 'idle' && !still) {
+        const k = clamp(260 / (Math.hypot(this.pointer.x, this.pointer.y) + 1));
+        const px = clamp(this.pointer.x / 130, -1, 1) * k, py = clamp(this.pointer.y / 130, -1, 1) * k;
+        if (flat) { target.lx += px * 3; target.ly += py * 2.2; } else { target.turn += px * .8; target.pitch -= py * .6; target.lx += px * 1.2; target.ly += py; }
+      }
+      const p = this.p, kk = still ? 1 : 1 - Math.exp(-dt * 11);
+      for (const k in target) p[k] = lerp(p[k], target[k], k === 'lie' && !still ? 1 - Math.exp(-dt * 9) : kk);
+
+      // Blink: at random moments, sometimes twice; not while lying down, nor when still.
+      if (!still && !resting && p.lie < .3 && st !== 'error') {
+        this.blinkAt -= dt;
+        if (this.blinkAt <= 0) { this.blink = 1; this.blinkAt = this.blinkTwice ? 2.5 + Math.random() * 3.5 : (Math.random() < .25 ? .28 : 2.5 + Math.random() * 3.5); this.blinkTwice = !this.blinkTwice && this.blinkAt < .5; }
+      }
+      this.blink = Math.max(0, this.blink - dt * 7);
+      const blinkS = 1 - Math.sin(this.blink * Math.PI) * .92;
+      const breath = still || resting ? 0 : Math.sin(t * 1.75 + this.seed);
+      const fl = still || resting ? 0 : Math.sin(t * 1.75 + this.seed - .7);
+      this.hop = Math.max(0, this.hop - dt * 1.9); this.shake = Math.max(0, this.shake - dt * 2.2);
+      this.spark = Math.max(0, this.spark - dt * .7); this.flo = Math.max(0, this.flo - dt * 1.3);
+      if (still) this.hop = this.shake = this.flo = 0;
+      const hopY = -Math.sin(clamp(1 - this.hop) * Math.PI) * 7 * (this.hop > 0 ? 1 : 0);
+      const squash = this.hop > .85 ? 1 - (this.hop - .85) * .5 : 1 + Math.sin(clamp(1 - this.hop) * Math.PI) * .03;
+      const shakeX = Math.sin(t * 40) * 2.2 * this.shake;
+
+      const L = smooth(clamp(p.lie)), up = 1 - L;
+      const turn = flat ? 0 : clamp(p.turn + g.turn, -1, 1) * up, pitch = flat ? 0 : clamp(p.pitch, -1, 1) * up;
+      const lx = p.lx + (flat ? g.turn * 3 : 0), ly = p.ly + g.ly;
+      const tilt = p.tilt * up + g.rot, lift = hopY + g.y;
+
+      // Body, shading and shadows.
+      const body = mix(G.body, L);
+      [r.body, r.shade, r.cylH, r.cylV].forEach((n) => rr(n, body));
+      rr(r.rim, { x: body.x + .6, y: body.y + .6, width: body.width - 1.2, height: body.height - 1.2, rx: body.rx - .6 });
+      r.cylH.setAttribute('opacity', up.toFixed(2)); r.cylV.setAttribute('opacity', L.toFixed(2));
+      const gl = mix(G.gloss, L), sp = mix(G.spec, L), slide = flat ? 0 : -tilt * .45;
+      rr(r.gloss, { ...gl, cx: gl.cx + slide * .5 });
+      rr(r.spec, { ...sp, cx: sp.cx + slide, cy: sp.cy + Math.abs(tilt) * .1 - pitch * 1.2, transform: `rotate(${(-28 * up).toFixed(1)} ${(sp.cx + slide).toFixed(1)} ${sp.cy.toFixed(1)})` });
+      const gr = mix(G.ground, L), air = 1 + lift / 14;
+      rr(r.ground, flat ? gr : { ...gr, cx: gr.cx + 3, rx: gr.rx * 1.04 }); r.ground.setAttribute('opacity', (air * (flat ? 1 : .8)).toFixed(2));
+      const ct = mix(G.contact, L); rr(r.contact, { ...ct, rx: ct.rx * air, cx: ct.cx + g.x }); r.contact.setAttribute('opacity', clamp(air * air).toFixed(2));
+      const sx = flat ? 1 : 1 - Math.abs(turn) * .035;
+      r.pose.setAttribute('transform', `translate(${(shakeX + g.x).toFixed(2)} ${(p.dy * up + lift + breath * -1.1 * up).toFixed(2)}) rotate(${tilt.toFixed(2)} 60 102) translate(60 102) skewY(${(turn * 1.6).toFixed(2)}) scale(${sx.toFixed(4)} ${(squash + breath * .008 + p.stretch * up).toFixed(4)}) translate(-60 -102)`);
+
+      // Feet: planted on the ground while the body leans; one lifts in the foot movements.
+      const fo = this.feet ? clamp(1 - L * 2.2) : 0;
+      r.feet.setAttribute('opacity', fo.toFixed(2));
+      if (fo > 0) {
+        const a = mix(G.fL, L), b = mix(G.fR, L);
+        rr(r.fL, { ...a, cx: a.cx + shakeX * .4 + g.x * .3, cy: a.cy + lift - g.fl });
+        rr(r.fR, { ...b, cx: b.cx + shakeX * .4 + g.x * .3, cy: b.cy + lift - g.fr });
+      }
+
+      // Scarf (the logo's trails). It tucks in behind the dot and disappears while dictating.
+      const t1 = mix(G.t1, L), t2 = mix(G.t2, L), sway = (still || resting ? 0 : Math.sin(t * 1.75 + this.seed - 1.1)) * up;
+      const th = turn * .66, c = Math.cos(th);
+      [[r.t1, t1, 1.5], [r.t2, t2, 1.1]].forEach(([n, q, sw]) => {
+        const x = real ? 60 - (60 - q.x) * c : q.x - turn * 4, w = real ? q.width * c : q.width;
+        rr(n, { ...q, x: x - sway * sw, width: w }); n.setAttribute('opacity', clamp(1 - L * 1.6).toFixed(2));
+      });
+
+      // Hands float a beat behind the body. Presenting lifts one towards the panel, with one small flourish.
+      r.hands.setAttribute('opacity', clamp(1 - L * 2).toFixed(2));
+      const fz = Math.sin(this.flo * Math.PI * 3) * 5 * this.flo, leftUp = p.hly < p.hry;
+      let hl = { cx: 19 + p.hlx, cy: 80 + fl * 1.6 + p.hly + (leftUp ? fz : 0), r: 7 }, hr = { cx: 101 + p.hrx, cy: 80 + fl * 1.6 + p.hry + (leftUp ? 0 : fz), r: 7 };
+      if (real) { hl.cx = 60 - (60 - hl.cx) * c; hr.cx = 60 + (hr.cx - 60) * c; hl.r = 7 * (1 + Math.sin(th) * .22); hr.r = 7 * (1 - Math.sin(th) * .22); }
+      else if (!flat) { hl.cx += turn * 4; hr.cx += turn * 4; hl.r = 7 * (1 + turn * .12); hr.r = 7 * (1 - turn * .12); }
+      rr(r.hl, hl); rr(r.hr, hr);
+
+      // Face. A: painted on the front, only the eyes move. B: the visor and the eyes slide at different rates. C: wrapped round the body.
+      let vx = 38, vw = 44, vy = 44, ex = [51, 69], es = [1, 1], fy = 0, mx = 60, ms = 1, cx = [39.5, 80.5], co = [.5, .5];
+      if (real) {
+        const R = 27.5, a = clamp(th - .93, -1.57, 1.57), b = clamp(th + .93, -1.57, 1.57);
+        vx = 60 + R * Math.sin(a); vw = R * (Math.sin(b) - Math.sin(a)); vy -= pitch * 3.2; fy = -pitch * 4.6;
+        ex = [-.335, .335].map((f) => 60 + R * Math.sin(th + f)); es = [-.335, .335].map((f) => Math.max(.2, Math.cos(th + f)));
+        mx = 60 + R * Math.sin(th); ms = c;
+        cx = [-.8, .8].map((f) => 60 + R * Math.sin(th + f)); co = [-.8, .8].map((f) => .5 * clamp(Math.cos(th + f) * 1.8));
+      } else if (!flat) {
+        vx += turn * 5; vy -= pitch * 3; fy = -pitch * 4.2; ex = ex.map((x) => x + turn * 7.5); mx += turn * 7; cx = cx.map((x) => x + turn * 5);
+      }
+      r.face.setAttribute('opacity', clamp(1 - L * 2.2).toFixed(2));
+      const vr = Math.min(15, vw / 2);
+      rr(r.visor, { x: vx, y: vy, width: vw, rx: vr }); rr(r.clip, { x: vx, y: vy, width: vw, rx: vr });
+      rr(r.visorGloss, { x: vx, y: vy, width: vw, rx: Math.min(7.5, vw / 2) });
+      rr(r.visorRim, { x: vx + .5, y: vy + .5, width: vw - 1, rx: vr - .5 });
+      r.cheek.forEach((n, i) => rr(n, { cx: cx[i], cy: 81 - pitch * 2.4, opacity: co[i] }));
+      const ey = p.eyeS * blinkS, eyeY = 58 + fy + ly;
+      r.eye.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx * es[i], eyeY, p.wide * es[i], ey * p.wide)));
+      r.arc.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx * es[i], eyeY, es[i], 1)));
+      r.eyes.setAttribute('opacity', ((1 - p.happy) * (1 - p.sweep * .8)).toFixed(2));
+      r.happy.setAttribute('opacity', p.happy.toFixed(2));
+      const bu = p.browUp, wo = p.worry;
+      r.brow.forEach((n, i) => { const sgn = i ? 1 : -1, x = n._x;
+        n.setAttribute('opacity', clamp(bu + wo).toFixed(2));
+        n.setAttribute('transform', `translate(${(ex[i] - x + lx * .5).toFixed(2)} ${(fy + ly * .4 - bu * (i ? 2.2 : 1.5)).toFixed(2)}) rotate(${(sgn * wo * 14 - (i ? bu * 8 : 0)).toFixed(1)} ${x} 49)`); });
+      r.mouth.setAttribute('transform', tf(60, 67, mx + lx * .4, 67 + fy + ly * .5, ms, 1));
+      r.mSmile.setAttribute('opacity', p.mSmile.toFixed(2)); r.mFlat.setAttribute('opacity', p.mFlat.toFixed(2));
+      r.sweep.setAttribute('opacity', p.sweep.toFixed(2));
+      if (p.sweep > .01) rr(r.sweep, { cx: vx + vw * (.5 + .42 * (still ? 0 : Math.sin(t * 2.6))), cy: vy + 15 });
+
+      // The violet dot: floats over the head; circles it or breathes while working; becomes the pill's eye when lying.
+      const dpos = mix(G.dot, L);
+      let dx = 0, dyy = fl * -2.4 * up;
+      if (p.orbit > .02) { if (!still) this.orbit += dt * 3.4; dx = Math.cos(this.orbit) * 30 * p.orbit; dyy += (Math.sin(this.orbit) * 9 + 6) * p.orbit; } else this.orbit = -Math.PI / 2;
+      const behind = p.orbit > .5 && Math.sin(this.orbit) < -.2;
+      r.dotg.setAttribute('transform', `translate(${dx.toFixed(2)} ${dyy.toFixed(2)})`);
+      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55);
+      const loudNow = this.dict === 'bars' ? raw : this.sm, lv = L > .5 ? loudNow : 0;
+      const br = p.breathe * (still ? .5 : .5 + .5 * Math.sin(t * 2.3)) * up;
+      rr(r.dot, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1 + lv * .14 + br * .3) });
+      rr(r.glow, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1 + br * 1.3) });
+      r.glow.setAttribute('opacity', ((1 - p.dim) * (.8 + lv * .6)).toFixed(2));
+      r.dot.style.filter = p.dim > .05 ? `saturate(${(1 - p.dim * .85).toFixed(2)})` : '';
+      rr(r.dotLight, { cx: 60 + dx * .35, cy: 33, rx: 15, ry: 5, opacity: clamp((1 - p.dim) * up * (behind ? .3 : .75)) });
+
+      // The voice inside the pill. One level, set at most 30 times a second; each look eases it its own way.
+      const inPill = clamp((L - .45) * 2.4), kind = this.dict;
+      if (L > .4) {
+        const lv30 = still ? (opts.loud === 'silence' ? 0 : .5) : lvl30;
+        this.sm += (lv30 - this.sm) * (still ? 1 : 1 - Math.exp(-dt / (lv30 > this.sm ? .09 : .45)));
+        this.s1 += (lv30 - this.s1) * (still ? 1 : 1 - Math.exp(-dt / .14));
+        this.s2 += (this.s1 - this.s2) * (still ? 1 : 1 - Math.exp(-dt / .2));
+        this.s3 += (this.s2 - this.s3) * (still ? 1 : 1 - Math.exp(-dt / .26));
+      }
+      r.bars.setAttribute('opacity', (kind === 'bars' || kind === 'slowbars' ? inPill : 0).toFixed(2));
+      r.wave.setAttribute('opacity', (kind === 'wave' ? inPill : 0).toFixed(2));
+      r.blobs.setAttribute('opacity', (kind === 'blobs' ? inPill : 0).toFixed(2));
+      if (L > .4 && (kind === 'bars' || kind === 'slowbars')) r.b.forEach((b, i) => {
+        const u = i / 10, env = .45 + .55 * Math.sin(Math.PI * (.08 + u * .84));
+        // Today: every bar jumps on its own, fast. Slower: a slow ripple along the bars, on the smoothed level.
+        const h = kind === 'bars'
+          ? 5 + (still ? 12 : raw * 22) * env * (still ? .5 : .35 + .65 * Math.abs(Math.sin(t * (6.3 + i * .7) + i * 1.9)))
+          : 5 + this.sm * 24 * env * (still ? .7 : .62 + .38 * Math.sin(t * 1.5 - i * .75));
+        rr(b, { x: 45 + u * 54 - 1.8, y: 60 - h / 2, height: h });
+      });
+      if (L > .4 && kind === 'wave') {
+        if (!still) this.wph += dt;   // natively: a repeating animation in the render tree, not a timer
+        const a = .6 + this.sm * 12.5;
+        r.w[0].setAttribute('transform', `translate(${((this.wph * 9) % 34).toFixed(2)} 60) scale(1 ${a.toFixed(2)})`);
+        r.w[2].setAttribute('transform', `translate(${((this.wph * 9) % 34).toFixed(2)} 60) scale(1 ${a.toFixed(2)})`);
+        r.w[1].setAttribute('transform', `translate(${((this.wph * 5.5) % 50).toFixed(2)} 60) scale(1 ${(a * .6).toFixed(2)})`);
+      }
+      if (L > .4 && kind === 'blobs') [this.s1, this.s2, this.s3].forEach((s, i) => {
+        rr(r.bl[i], { cx: 57 + i * 17, rx: 13 - i, ry: 2 + s * (15 - i * 1.5) });
+      });
+      r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
+      r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
+    }
+  }
+
+  // A made-up voice: syllables in bursts, with short pauses (the real level comes from the microphone).
+  function voice(t) {
+    const phrase = (Math.sin(t * .9) + 1) / 2 > .18 ? 1 : .15;
+    const syl = Math.pow(Math.abs(Math.sin(t * 5.3) * Math.sin(t * 2.1 + 1.3)), .7);
+    return clamp((.2 + .8 * syl) * phrase * (.75 + .25 * Math.sin(t * 13.1)));
+  }
+
+  // ---------- Building the page ----------
+  const placers = [];
+  function put(host, size, o, fx, fy) {   // fx: fraction of the width for Hyper's centre; fy: pixels from the bottom, or 'mid'
+    const h = new Hyper(host, size, o);
+    h.placeFn = () => h.place(host.clientWidth * fx - h.size / 2, fy === 'mid' ? (host.clientHeight - h.size) / 2 + 8 : host.clientHeight - h.size - fy);
+    h.placeFn(); placers.push(h); return h;
+  }
+  function card(parent, o, height) {
+    const c = document.createElement('div'); c.className = 'opt' + (o.rec ? ' rec' : '');
+    const head = (o.l ? o.l + '. ' : '') + o.name;
+    c.innerHTML = `<div class="desk sw" style="height:${height}px"><span class="tag">${head}</span></div><div class="txt"><h3>${head}${o.rec ? '<span class="badge">Recommended</span>' : ''}</h3><p>${o.text}</p>${o.why ? `<p class="why"><b>Why:</b> ${o.why}</p>` : ''}<p class="cost"><b>To build:</b> ${o.cost}</p>${o.tech ? `<p class="tech">${o.tech}</p>` : ''}</div>`;
+    parent.appendChild(c); return c;
+  }
+  const playBtn = (c, label, fn) => { const b = document.createElement('button'); b.className = 'play'; b.textContent = label; b.addEventListener('click', fn); c.querySelector('.txt').appendChild(b); };
+  const segHTML = (q, withLetters) => q.opts.map((o) => `<button data-v="${o.v}">${withLetters && o.l ? o.l + '. ' : ''}${o.short}</button>`).join('') + (q.extra || []).map(([v, n]) => `<button data-v="${v}">${n}</button>`).join('');
+  document.querySelectorAll('[data-pick]').forEach((n) => (n.innerHTML = segHTML(byKey[n.dataset.pick], true)));
+
+  // 1. Depth.
+  const depthH = byKey.depth.opts.map((o) => put(card($('o-depth'), o, 250).querySelector('.desk'), 150, { depth: o.v, feet: false, noBubble: true, pointer: true }, .5, 'mid'));
+  $('real3d-list').innerHTML = [
+    '<b>Two ways to get it.</b> A live model drawn by one of Apple\'s 3D engines, or the model drawn ahead of time into pictures that are played back like a film.',
+    '<b>A live model draws inside HyperMe.</b> Today the Mac\'s own compositor moves Hyper\'s layers and HyperMe does nothing per frame. A 3D engine draws every frame in HyperMe\'s own process (as far as we can tell; not measured), so every movement counts against HyperMe\'s idle budget, and the engine adds memory on top of the 57 to 62 MB measured today. How much is not published; it would have to be measured on your Mac first.',
+    '<b>Apple\'s older engine, SceneKit,</b> runs on every macOS HyperMe supports (13 and later) and draws only when something changes, so it can be still at rest. But Apple deprecated it in macOS 26: it keeps working and gets only critical fixes, and Apple says not to start new work in it.',
+    '<b>Apple\'s newer engine, RealityKit,</b> is where Apple is heading. Its older view for a Mac window works since macOS 10.15, but its newer view and the part that changes one shape into another, which the change into the pill needs, need macOS 15, above HyperMe\'s minimum of 13. On the Mac it draws at the screen\'s rate, and no documented way to pause it was found. One developer reported about 65% of a processor for an empty scene (March 2026; a developer\'s report, not Apple\'s figure).',
+    '<b>Not checked:</b> whether either engine can draw on a see-through window like Hyper\'s. Apple\'s pages do not say; it would need a test. The sources and dates are in the research note.',
+    '<b>The change into the pill</b> works today because Hyper is a rounded rectangle that changes size. A model needs that change sculpted into it as a second shape, and the voice inside the pill would still be flat layers on top.',
+    '<b>Someone has to make the model.</b> With no paid tool that means Blender, which is free, and a person who can sculpt, rig and animate in it. It is days to weeks of a different kind of work from what we do now, and the result has to be redone whenever Hyper changes.',
+    '<b>Pictures played back</b> keep the cost at rest at zero, but each movement is fixed when it is drawn: no head that follows the pointer, and every state, size and reaction needs its own set. A hundred pictures of Hyper at 96 pt on a sharp screen are about 15 MB in memory, a quarter of the app today.',
+    '<b>So:</b> C is possible, but it is the only option on this page that could break the budgets, and at 60 to 96 pt it looks very close to B. B first; C can be looked at again later if B still feels flat on your Mac.',
+  ].map((x) => `<li>${x}</li>`).join('');
+
+  // 2. Size.
+  const DOCK = ['#5ac8fa', '#34c759', '#ff9f0a', '#bf5af2', '#ff453a', '#64d2ff', '#8e8e93', '#ffd60a', '#30b0c7'];
+  const dockHTML = `<div class="dock">${DOCK.map((c) => `<i style="background:linear-gradient(180deg, ${c}, color-mix(in srgb, ${c} 62%, #000))"></i>`).join('')}</div>`;
+  ['z-dark', 'z-light'].forEach((id) => {
+    const host = $(id); host.insertAdjacentHTML('beforeend', dockHTML);
+    [[60, .1, 'idle'], [72, .22, 'idle'], [96, .36, 'idle'], [60, .58, 'listening'], [72, .72, 'listening'], [96, .88, 'listening']].forEach(([s, fx, st]) => {
+      const h = put(host, s, { state: st, noBubble: true }, fx, 72);
+      const m = document.createElement('span'); m.className = 'mini'; m.textContent = `${s} pt, ${st === 'idle' ? 'waiting' : 'dictating'}`; host.appendChild(m);
+      const base = h.placeFn; h.placeFn = () => { base(); m.style.left = h.x + s / 2 + 'px'; m.style.top = h.y - 18 + 'px'; }; h.placeFn();
+    });
+  });
+  byKey.size.opts.forEach((o) => { const c = card($('o-size'), o, 0); c.querySelector('.desk').remove(); });
+
+  // 3. Waiting.
+  const waitCards = [{ name: 'Today: no feet', text: 'Hyper as it is built today, with the four movements you saw in the test copy.', cost: 'Nothing.', kinds: OLD, feet: false },
+    ...byKey.wait.opts.map((o) => ({ ...o, kinds: [o.v], feet: true }))];
+  const waitH = waitCards.map((o) => {
+    const c = card($('o-wait'), o, 210), h = put(c.querySelector('.desk'), 120, { feet: o.feet, auto: o.kinds, noBubble: true }, .5, 26);
+    const NAMES = { shake: 'Shake', leanLeft: 'Lean left', leanRight: 'Lean right', hop: 'Hop' };
+    o.kinds.forEach((k) => playBtn(c, o.kinds.length > 1 ? NAMES[k] : 'Play it', () => h.gesture(k)));
+    return h;
+  });
+
+  // 4. Dictating.
+  const dictCards = [{ name: 'Today: fast bars', v: 'bars', text: 'What is built today, as you saw in the test copy. Every bar jumps on its own, several times a second, which is why it feels too fast.', cost: 'Nothing.' }, ...byKey.dict.opts];
+  dictCards.forEach((o) => put(card($('o-dict'), o, 190).querySelector('.desk'), 120, { state: 'listening', dict: o.v, noBubble: true }, .5, 'mid'));
+
+  // 5. The panel.
+  function makePanel(host) { const d = document.createElement('div'); d.className = 'panel';
+    d.innerHTML = '<div class="tabs"><b>Today</b><span>Waiting</span><span>Chat</span><span>Dictations</span></div><div class="rows"><i></i><i></i><i></i><i></i></div><div class="ask">Ask Hyper…</div>';
+    host.appendChild(d); return d; }
+  function placePanel(d, h, w, hh) {
+    const up = pick.place === 'above', s = h.size;
+    const left = up ? h.x + s / 2 - w / 2 : h.x + s * .3 - w, top = up ? h.y - 8 - hh : h.y + s * .24 - hh;
+    Object.assign(d.style, { width: w + 'px', height: hh + 'px', left: Math.max(6, left) + 'px', top: Math.max(6, top) + 'px', transformOrigin: up ? '50% 100%' : '100% 100%' });
+  }
+  const panelCells = byKey.panel.opts.map((o) => {
+    const host = card($('o-panel'), o, 330).querySelector('.desk');
+    const h = put(host, 120, { panel: o.v, noBubble: true, state: 'panel' }, .5, 22), d = makePanel(host);
+    const base = h.placeFn; h.placeFn = () => { h.place(host.clientWidth * (pick.place === 'above' ? .5 : .76) - 60, host.clientHeight - 120 - 22); placePanel(d, h, 232, 156); }; h.placeFn();
+    d.classList.add('open'); return { h, d };
+  });
+
+  // 6. States.
+  byKey.work.opts.forEach((o) => put(card($('o-work'), o, 200).querySelector('.desk'), 120, { state: 'working', work: o.v, noBubble: true }, .5, 'mid'));
+  const big = put($('big'), 170, {}, .36, 40);
+  const STATES = [['idle', 'Waiting'], ['listening', 'Dictating'], ['working', 'Working'], ['done', 'Done'], ['error', 'Error']];
+  STATES.forEach(([s, name]) => { const c = document.createElement('div'); c.className = 'desk sw'; c.innerHTML = `<span class="tag">${name}, at 96 pt</span>`; $('matrix').appendChild(c);
+    put(c, 96, { state: s, noBubble: true }, .5, 'mid'); });
+
+  // 7. The play-through.
+  const sceneDesk = $('scene'), doc = $('doc');
+  sceneDesk.insertAdjacentHTML('beforeend', dockHTML);
+  const scenePanel = makePanel(sceneDesk);
+  const scene = new Hyper(sceneDesk, Number(pick.size), {});
+  scene.placeFn = () => { scene.place((sceneDesk.clientWidth - scene.size) / 2, sceneDesk.clientHeight - scene.size - 72); placePanel(scenePanel, scene, 300, 200); };
+  scene.placeFn(); placers.push(scene);
+  $('scene-picks').innerHTML = [['depth', 'Depth'], ['size', 'Size'], ['wait', 'Feet'], ['dict', 'Dictating'], ['panel', 'Panel'], ['place', 'Panel sits'], ['work', 'Working']]
+    .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l ? o.l + (o.v === 'real' ? ' (2D imitation)' : '') : o.v === 'above' ? 'Above' : 'Up-left'}</button>`).join('')}${(byKey[k].extra || []).map(([v, n2]) => `<button data-v="${v}">${n2}</button>`).join('')}</span></span>`).join('');
+  const LINE = 'Thanks for the notes. I’ll send the draft by Friday, and we can review it together on Monday.';
+  const SCRIPT = [
+    ['idle', 2.2, 'Waiting'],
+    ['gest', 2.2, 'One small movement, as every 20 to 60 seconds'],
+    ['listening', 4.6, 'You hold the key and dictate'],
+    ['working', 1.8, 'Hyper works on your words'],
+    ['done', 2.2, 'Pasted into your note'],
+    ['idle', 1.8, 'Waiting'],
+    ['panel', 4.4, 'You click Hyper: the panel opens and Hyper reacts, then holds still'],
+    ['idle', 2.2, 'The panel closes; Hyper turns back'],
+    ['listening', 2.4, 'You dictate again'],
+    ['error', 3.4, 'The speech service fails; your words are kept'],
+    ['idle', 2, 'Waiting'],
+  ];
+  $('steps').innerHTML = SCRIPT.map((s) => `<li>${s[2]}</li>`).join('');
+  let sceneT = 0, stepIdx = -1;
+  function sceneStep(dt) {
+    if (opts.play !== 'play') return;
+    sceneT += dt;
+    const total = SCRIPT.reduce((a, s) => a + s[1], 0);
+    if (sceneT >= total) { sceneT = 0; doc.innerHTML = ''; }
+    let acc = 0, i = 0;
+    for (; i < SCRIPT.length; i++) { if (sceneT < acc + SCRIPT[i][1]) break; acc += SCRIPT[i][1]; }
+    if (i === stepIdx) return;
+    stepIdx = i; const kind = SCRIPT[i][0];
+    scene.set(kind === 'gest' ? 'idle' : kind);
+    if (kind === 'gest') { const set = pick.wait === 'none' ? OLD : pick.wait === 'all' ? FEET : [pick.wait]; scene.gesture(set[Math.floor(Math.random() * set.length)]); }
+    if (kind === 'panel') placePanel(scenePanel, scene, 300, 200);
+    scenePanel.classList.toggle('open', kind === 'panel');
+    [...$('steps').children].forEach((li, k) => li.classList.toggle('on', k === i));
+    if (i === 0) doc.innerHTML = '<span class="caret"></span>';
+    if (i === 4) doc.innerHTML = LINE + '<span class="caret"></span>';
+  }
+
+  // 8. The questions, built from the same list as the sections.
+  $('questions').innerHTML = QS.map((q, i) => `<div class="q"><b>${i + 1}.</b> ${q.q}<ul>${q.opts.map((o) => `<li><b>${o.l}. ${o.name}.</b>${o.rec ? ` <span class="badge">Recommended</span> ${o.why}` : ''}</li>`).join('')}${q.extra ? `<li>Or: ${q.extra.map((e) => e[1].toLowerCase()).join(', or ')}.</li>` : ''}</ul><span class="lbl">Your pick</span><span class="seg" data-pick="${q.key}">${segHTML(q, true)}</span></div>`).join('')
+    + `<div class="q"><b>7.</b> Passed on to the behaviour side, which decides it: where should the panel sit? Centred above Hyper, as today, or up and to the left of Hyper's head, as you described. No recommendation from the look side: Hyper's reaction works in both places.<br><span class="lbl">Your pick</span><span class="seg" data-pick="place">${segHTML(PLACE)}</span></div>`
+    + '<div class="q"><b>Also:</b> done and error are as you approved them in round four. Say if anything there, or anything else on this page, looks off.</div>';
+  $('poses').textContent = 'Resting numbers\n' + JSON.stringify(BASE) + '\n\nStates\n' + JSON.stringify(POSE, null, 1) + '\n\nWorking, by look\n' + JSON.stringify(WORK, null, 1) + '\n\nPanel open, by place and reaction\n' + JSON.stringify(PANEL, null, 1)
+    + '\n\nSmall movements (seconds)\n' + JSON.stringify(Object.fromEntries(Object.entries(GEST).map(([k, v]) => [k, v.dur])));
+
+  // ---------- Controls ----------
+  function sync() {
+    document.querySelectorAll('[data-pick], [data-opt]').forEach((box) => { const v = box.dataset.pick ? pick[box.dataset.pick] : opts[box.dataset.opt];
+      box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); });
+    document.querySelectorAll('.desk.sw').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
+    document.body.classList.toggle('reduce', reduce());
+    $('c-note').hidden = pick.depth !== 'real';
+    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return o ? (o.l ? o.l + ' (' + (o.ans || o.short) + ')' : o.short) : (byKey[k].extra.find((e) => e[0] === pick[k]) || [])[1]; };
+    $('answers').value = `Hyper round five, my picks: 1 depth ${name('depth')}; 2 size ${name('size')}; 3 feet ${name('wait')}; 4 dictating ${name('dict')}; 5 panel ${name('panel')}; 6 working ${name('work')}; 7 panel sits: ${name('place')}.`;
+  }
+  const allPanel = () => { panelCells.forEach(({ h, d }) => { h.set(opts.popen === 'open' ? 'panel' : 'idle'); d.classList.toggle('open', opts.popen === 'open'); h.placeFn(); }); };
+  const onOpt = {
+    dshape: (v) => depthH.forEach((h) => h.set(v)),
+    popen: allPanel,
+    big: (v) => big.set(v),
+    auto: () => all.forEach((h) => (h.autoAt = h.nextAuto())),
+    motion: () => all.forEach((h) => { h.fadeT = 1; h.div.style.opacity = ''; }),
+  };
+  const onPick = {
+    size: (v) => scene.resize(Number(v)),
+    place: () => { allPanel(); scene.placeFn(); },
+  };
+  const ACT = {
+    restart: () => { sceneT = 0; stepIdx = -1; doc.innerHTML = ''; opts.play = 'play'; sync(); },
+    copy: () => { const ta = $('answers'); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(() => ($('copied').textContent = 'Copied.'), () => ($('copied').textContent = ok ? 'Copied.' : 'Select the line above and copy it.'));
+      else $('copied').textContent = ok ? 'Copied.' : 'Select the line above and copy it.'; },
+  };
+  Object.keys(GEST).forEach((k) => (ACT['d-' + k] = () => depthH.forEach((h) => h.gesture(k))));
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const box = b.parentElement;
+    if (box.dataset.pick) { pick[box.dataset.pick] = b.dataset.v; (onPick[box.dataset.pick] || (() => {}))(b.dataset.v); sync(); }
+    else if (box.dataset.opt) { opts[box.dataset.opt] = b.dataset.v; (onOpt[box.dataset.opt] || (() => {}))(b.dataset.v); sync(); }
+    else if (b.dataset.act) ACT[b.dataset.act]();
+  });
+  window.addEventListener('resize', () => { placers.forEach((h) => { h.placeFn(); h.bubble(); }); });
+  sync();
+
+  // ---------- Frame loop (the page only; natively nothing runs per frame at rest) ----------
+  let last = performance.now(), lastK = -1;
+  function frame(now) {
+    const real = clamp((now - last) / 1000), dt = Math.min(.05, real); last = now;   // the first frame's time can be before the script's
+    const t = now / 1000;
+    raw = clamp(voice(t) * LOUD[opts.loud] * 1.25);
+    const k = Math.floor(t * 30); if (k !== lastK) { lastK = k; lvl30 = raw; }   // the level: at most 30 settings a second
+    sceneStep(real);
+    all.forEach((h) => { if (h.vis) h.tick(dt, t); });
+    requestAnimationFrame(frame);
+  }
+  all.forEach((h) => h.tick(0, 0));
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
