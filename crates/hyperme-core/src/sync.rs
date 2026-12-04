@@ -663,12 +663,32 @@ fn list_at(item: &Value, fields: &BTreeMap<String, String>, field: &str) -> Vec<
         .get(field)
         .and_then(|path| lookup(item, path))
         .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
+        .map(|list| list.iter().filter_map(listed).collect())
         .unwrap_or_default()
+}
+
+/// One item of a listed field as text: a string as it is, or a recipient given as an object
+/// with an address and a name, as `Name <address>` (issue #444: Gmail's recipients may be
+/// either). The name is quoted when it holds a comma or brackets, so `people::Mailbox::parse`
+/// reads it back. An object with no address gives nothing.
+fn listed(value: &Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_owned());
+    }
+    let first = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| value.get(*k).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
+    let address = first(&["emailAddress", "email", "address"])?;
+    Some(match first(&["displayName", "name"]) {
+        Some(name) if name.contains([',', '<', '>', '"', ';']) => {
+            format!("\"{}\" <{address}>", name.replace('\\', "\\\\").replace('"', "\\\""))
+        }
+        Some(name) => format!("{name} <{address}>"),
+        None => address.to_owned(),
+    })
 }
 
 /// A mail date: RFC 3339, an RFC 2822 header, or Unix milliseconds as text.
@@ -1055,6 +1075,11 @@ pub struct ThreadMessage {
     pub date: Option<String>,
     pub subject: Option<String>,
     pub body: String,
+    /// The reply address the message names, when the server gives it (R-17; Google's
+    /// `get_thread` does not, so the preset names none).
+    pub reply_to: Option<String>,
+    /// Its labels: the pull's done label (`SENT`) marks a message the account sent (R-17).
+    pub labels: Vec<String>,
 }
 
 impl std::fmt::Debug for ThreadMessage {
@@ -1107,6 +1132,8 @@ pub async fn read_thread<C: ToolCaller>(
             date: text_at(m, fields, "date"),
             subject: text_at(m, fields, "subject"),
             body: text_at(m, fields, "body").unwrap_or_default(),
+            reply_to: text_at(m, fields, "reply_to"),
+            labels: list_at(m, fields, "labels"),
         })
         .collect())
 }

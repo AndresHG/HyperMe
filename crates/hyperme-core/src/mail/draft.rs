@@ -1,0 +1,646 @@
+//! A reply draft (specs/381-mail-triage, slice 4: R-12, R-15 to R-17, R-19): the one request
+//! the answers model gets, the check of its answer, the recipients, subject and thread the app
+//! sets, the arguments ↵ sends to `create_draft`, and what the card marks.
+//!
+//! The model writes only the body. Nothing it writes adds, removes or changes a recipient, the
+//! subject or the thread: those come from the thread read and the account's own addresses.
+
+use serde_json::{Value, json};
+use time::Date;
+
+use crate::chat::Message;
+use crate::lang::{self, Lang};
+use crate::mail::{MailParts, wrap};
+use crate::people::Mailbox;
+use crate::sync::{MailMeta, ThreadMessage};
+use crate::traits::{Error, ErrorKind};
+
+/// The longest draft the card takes (R-15).
+pub const MAX_DRAFT_CHARS: usize = 4000;
+
+/// The email style of a draft, as slice 1 measured it (`spikes/flowbench`, `--mail`), until
+/// the Style page lets the user change it (R-15).
+pub const EMAIL_STYLE: &str = "formal: full punctuation and capitals, a greeting on its own \
+line, short paragraphs; no signature, Gmail adds it";
+
+/// What the app knows about the user and the people in the thread (R-15a). In 0.3 it holds the
+/// email style only; the memory after 1.0 plugs in here.
+#[derive(Debug, Clone, Copy)]
+pub struct AboutUser<'a> {
+    pub email_style: &'a str,
+}
+
+/// Everything one draft request is made from.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftAsk<'a> {
+    pub parts: MailParts<'a>,
+    /// The name the account sends with, when known.
+    pub account_name: Option<&'a str>,
+    pub today: Date,
+    pub about: AboutUser<'a>,
+}
+
+/// The thread's language, unless the user's words name one ("in English", "en español")
+/// (R-16). `None` when neither says.
+pub fn language(messages: &[ThreadMessage], words: Option<&str>) -> Option<Lang> {
+    if let Some(words) = words.map(str::to_lowercase) {
+        let asked = |names: &[&str]| names.iter().any(|n| words.contains(n));
+        if asked(&["in english", "en inglés", "en ingles"]) {
+            return Some(Lang::En);
+        }
+        if asked(&["in spanish", "en español", "en espanol", "en castellano"]) {
+            return Some(Lang::Es);
+        }
+    }
+    let bodies: Vec<&str> = messages.iter().map(|m| m.body.as_str()).collect();
+    lang::detect(&bodies.join("\n"))
+}
+
+/// The prompt's line about the language: the detected one named (slice 1's finding), or the
+/// rule when the thread does not say.
+fn language_line(language: Option<Lang>) -> &'static str {
+    match language {
+        Some(Lang::En) => "Write in English.",
+        Some(Lang::Es) => "Escribe en español.",
+        None => "Write in the language of the thread, Spanish or English.",
+    }
+}
+
+/// The draft request (R-15, `reply_v1`): one system message with the rules, and one user
+/// message with each message of the thread wrapped as data, the earlier turns and the last
+/// draft in their data wrapper, and the user's words between their own tags. Mail text never
+/// sits in the system message.
+pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
+    let wrapped = wrap(&ask.parts);
+    let who = ask.account_name.unwrap_or("the user");
+    let system = format!(
+        "You write the reply to an email thread for {who}. Today is {today}.\n\
+         Write only the body of the reply, in plain text with no Markdown: no subject line, no \
+         signature.\n\
+         Answer what the last message asks, or, when {who} wrote the last message, a short \
+         follow-up to it.\n\
+         Never promise or state a date, time, amount, place, decision or fact that the thread \
+         does not hold. Where {who} must decide one, write a blank in square brackets instead, \
+         such as [date], [time] or [amount].\n\
+         {language}\n\
+         Keep it short: a few sentences. Style: {style}.\n\
+         {note}",
+        today = ask.today,
+        language = language_line(language(ask.parts.messages, ask.parts.words)),
+        style = ask.about.email_style,
+        note = wrapped.note,
+    );
+    let mut user: Vec<String> = wrapped.mail;
+    user.extend(wrapped.turns);
+    user.extend(wrapped.words);
+    user.push("Write the reply.".to_owned());
+    vec![Message::System(system), Message::User(user.join("\n\n"))]
+}
+
+/// The model's answer as the card shows it: trimmed plain text, not empty and at most
+/// [`MAX_DRAFT_CHARS`] characters, with no control character but line breaks and tabs (R-15).
+/// The error says what was wrong, never the text.
+pub fn checked(answer: &str) -> Result<String, Error> {
+    let text = answer.trim();
+    let refuse = |why: &str| Error {
+        kind: ErrorKind::Other,
+        message: format!("Couldn't write the draft: {why}"),
+    };
+    if text.is_empty() {
+        return Err(refuse("the answer was empty"));
+    }
+    if text.chars().count() > MAX_DRAFT_CHARS {
+        return Err(refuse("the answer was too long"));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+    {
+        return Err(refuse("the answer was not plain text"));
+    }
+    Ok(text.to_owned())
+}
+
+/// The account's own addresses (R-17): those Gmail marks it sent from with the pull's done
+/// label (`SENT`), which are its sign-in address and the "send as" aliases it used, and the
+/// name it sends with. Gmail's MCP server reports no profile or alias list, so they are read
+/// from what the app already holds: the mail cache and the thread read. Compared without case.
+/// The one source of an account's addresses, for Reply's account link too (#452).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnAddresses {
+    addresses: Vec<String>,
+    name: Option<String>,
+}
+
+impl OwnAddresses {
+    /// Known addresses, as given.
+    pub fn new<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut own = OwnAddresses::default();
+        for address in addresses {
+            own.add(&Mailbox {
+                address: Some(address.to_owned()),
+                name: None,
+            });
+        }
+        own
+    }
+
+    /// From the cached threads of one account: the sender of each whose last message carries
+    /// `done_label`. No done label, nothing known.
+    pub fn from_cache(threads: &[MailMeta], done_label: Option<&str>) -> Self {
+        let mut own = OwnAddresses::default();
+        if let Some(label) = done_label {
+            for thread in threads.iter().filter(|t| t.labels.iter().any(|l| l == label)) {
+                own.add(&thread.sender);
+            }
+        }
+        own
+    }
+
+    /// Adds the sender of each message of a thread read that carries `done_label`.
+    pub fn add_thread(&mut self, messages: &[ThreadMessage], done_label: Option<&str>) {
+        let Some(label) = done_label else {
+            return;
+        };
+        for message in messages.iter().filter(|m| m.labels.iter().any(|l| l == label)) {
+            self.add(&Mailbox::parse(&message.sender));
+        }
+    }
+
+    fn add(&mut self, mailbox: &Mailbox) {
+        let Some(address) = mailbox.address.as_deref() else {
+            return;
+        };
+        if self.name.is_none() {
+            self.name.clone_from(&mailbox.name);
+        }
+        if !self.contains(address) {
+            self.addresses.push(address.to_owned());
+        }
+    }
+
+    /// Whether `address` is one of the account's, in any case.
+    pub fn contains(&self, address: &str) -> bool {
+        let address = address.trim();
+        self.addresses.iter().any(|a| a.eq_ignore_ascii_case(address))
+    }
+
+    /// The name the account sends with, the first one seen.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// The addresses, in the order first seen.
+    pub fn addresses(&self) -> &[String] {
+        &self.addresses
+    }
+}
+
+/// What the app sets on a draft (R-17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyFields {
+    /// Plain addresses: Gmail's `to` takes no display names.
+    pub to: Vec<String>,
+    pub subject: String,
+    /// The last message, the draft's place in the thread.
+    pub reply_to_message_id: Option<String>,
+    /// The last message names a Reply-To other than its sender: the card says so.
+    pub reply_to_differs: bool,
+}
+
+/// "Re: " and the subject, unless it already starts with "Re:" in any case (R-17).
+pub fn re_subject(subject: &str) -> String {
+    let subject = subject.trim();
+    let has_re = subject
+        .get(..3)
+        .is_some_and(|start| start.eq_ignore_ascii_case("re:"));
+    if has_re {
+        subject.to_owned()
+    } else {
+        format!("Re: {subject}").trim_end().to_owned()
+    }
+}
+
+/// The address of a header, `Name <a@b>` or bare.
+fn address_of(header: &str) -> Option<String> {
+    Mailbox::parse(header).address
+}
+
+/// The recipients, subject and thread of a reply to `messages`, the thread's last ones (R-17):
+/// To is the last sender, or its Reply-To when given, or the last message's To when the account
+/// wrote it; the account's own addresses are taken out and each address kept once; Cc is never
+/// set. The subject is the read's (the earliest message that has one), else `fallback`.
+pub fn reply_fields(
+    messages: &[ThreadMessage],
+    own: &OwnAddresses,
+    done_label: Option<&str>,
+    fallback: &str,
+) -> ReplyFields {
+    let subject = messages
+        .iter()
+        .find_map(|m| m.subject.as_deref().filter(|s| !s.trim().is_empty()))
+        .unwrap_or(fallback);
+    let Some(last) = messages.last() else {
+        return ReplyFields {
+            to: Vec::new(),
+            subject: re_subject(subject),
+            reply_to_message_id: None,
+            reply_to_differs: false,
+        };
+    };
+    let sender = address_of(&last.sender);
+    let by_account = done_label.is_some_and(|l| last.labels.iter().any(|x| x == l))
+        || sender.as_deref().is_some_and(|a| own.contains(a));
+    let reply_to = last.reply_to.as_deref().and_then(address_of);
+    let mut reply_to_differs = false;
+    let candidates: Vec<String> = if by_account {
+        last.to.iter().filter_map(|t| address_of(t)).collect()
+    } else if let Some(reply_to) = reply_to {
+        reply_to_differs = sender
+            .as_deref()
+            .is_none_or(|s| !s.eq_ignore_ascii_case(&reply_to));
+        vec![reply_to]
+    } else {
+        sender.into_iter().collect()
+    };
+    let mut to: Vec<String> = Vec::new();
+    for address in candidates {
+        if !own.contains(&address) && !to.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
+            to.push(address);
+        }
+    }
+    ReplyFields {
+        to,
+        subject: re_subject(subject),
+        reply_to_message_id: last.id.clone(),
+        reply_to_differs,
+    }
+}
+
+/// Whether ↵ may save: only with someone in To (R-17).
+pub fn may_save(fields: &ReplyFields) -> bool {
+    !fields.to.is_empty()
+}
+
+/// The arguments ↵ sends to `create_draft` (design.md, names read on Google's server in slice
+/// 1): To, subject, the body, the last message's id and Gmail's signature. No Cc, Bcc, HTML or
+/// attachment, whatever the body says.
+pub fn arguments(fields: &ReplyFields, body: &str) -> Value {
+    let mut args = json!({
+        "to": fields.to,
+        "subject": fields.subject,
+        "body": body,
+        "includeSignature": true,
+    });
+    if let Some(id) = &fields.reply_to_message_id {
+        args["replyToMessageId"] = Value::String(id.clone());
+    }
+    args
+}
+
+/// The square-bracket blanks in a draft, such as "[date]", for the card to highlight (R-12).
+pub fn blanks(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else {
+            break;
+        };
+        let inside = &after[..close];
+        if !inside.trim().is_empty() && !inside.contains(['[', '\n']) {
+            found.push(format!("[{inside}]"));
+            rest = &after[close + 1..];
+        } else {
+            rest = after;
+        }
+    }
+    found
+}
+
+/// Where a link, address or phone number in a draft came from (R-19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    FromMail,
+    NotFromYouOrMail,
+}
+
+impl Origin {
+    /// The card's words.
+    pub fn words(self) -> &'static str {
+        match self {
+            Origin::FromMail => "from the mail",
+            Origin::NotFromYouOrMail => "not from you or the mail",
+        }
+    }
+}
+
+/// A link, address or phone number the card marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub text: String,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Link,
+    Address,
+    Phone,
+}
+
+/// Punctuation a sentence puts after a link or an address.
+const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '"', '\''];
+
+/// The links, addresses and phone numbers in `text`, in order (a plain scan, design.md).
+fn found(text: &str) -> Vec<(Kind, String)> {
+    let mut out = Vec::new();
+    for word in text.split_whitespace() {
+        let word = word.trim_start_matches(['(', '[', '<', '"', '\'']);
+        let word = word.trim_end_matches(TRAILING).trim_end_matches('>');
+        let lower = word.to_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")
+        {
+            out.push((Kind::Link, word.to_owned()));
+        } else if let Some((local, domain)) = word.split_once('@')
+            && !local.is_empty()
+            && domain.contains('.')
+            && !domain.starts_with('.')
+        {
+            out.push((Kind::Address, word.to_owned()));
+        }
+    }
+    out.extend(phones(text).into_iter().map(|p| (Kind::Phone, p)));
+    out
+}
+
+/// Runs of digits, spaces, dashes and brackets, with a leading "+", that hold seven to fifteen
+/// digits: phone numbers. Dots are left out (amounts such as 1.250.000), and so is a date
+/// written 2026-12-04.
+fn phones(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let starts = chars[i].is_ascii_digit()
+            || ((chars[i] == '+' || chars[i] == '(')
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit));
+        let after_word = i == 0 || !chars[i - 1].is_alphanumeric() && chars[i - 1] != '/';
+        if !(starts && after_word) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && (chars[j].is_ascii_digit() || " -()+".contains(chars[j])) {
+            j += 1;
+        }
+        let run: String = chars[i..j].iter().collect();
+        let run = run.trim_end_matches([' ', '-', '(']).to_owned();
+        let digits = run.chars().filter(char::is_ascii_digit).count();
+        if (7..=15).contains(&digits) && !is_date(&run) {
+            i += run.chars().count();
+            out.push(run);
+        } else {
+            i = j.max(i + 1);
+        }
+    }
+    out
+}
+
+/// `2026-12-04`, a date rather than a phone number.
+fn is_date(run: &str) -> bool {
+    let parts: Vec<&str> = run.split('-').collect();
+    parts.len() == 3
+        && [4, 2, 2]
+            .iter()
+            .zip(&parts)
+            .all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn digits(text: &str) -> String {
+    text.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// Whether `item` of `kind` is written in `source`: a link or address in any case, a phone
+/// number by its digits, the country code aside.
+fn holds(source: &str, kind: Kind, item: &str) -> bool {
+    match kind {
+        Kind::Link | Kind::Address => {
+            let item = item.to_lowercase();
+            found(source)
+                .iter()
+                .any(|(k, f)| *k == kind && f.to_lowercase() == item)
+        }
+        Kind::Phone => {
+            let wanted = digits(item);
+            phones(source).iter().any(|p| {
+                let have = digits(p);
+                have.ends_with(&wanted) || wanted.ends_with(&have)
+            })
+        }
+    }
+}
+
+/// The marks of a draft (R-19): every link, address and phone number that is not in the user's
+/// own words (every turn they said or typed); "from the mail" when the thread holds it, "not
+/// from you or the mail" otherwise. A summary or answer the model wrote is not the user's.
+pub fn marks(draft: &str, user_words: &[&str], thread: &[ThreadMessage]) -> Vec<Mark> {
+    let thread_text: Vec<String> = thread
+        .iter()
+        .map(|m| {
+            let mut text = vec![m.sender.clone(), m.body.clone()];
+            text.extend(m.to.iter().cloned());
+            text.extend(m.cc.iter().cloned());
+            text.extend(m.reply_to.iter().cloned());
+            text.extend(m.subject.iter().cloned());
+            text.join("\n")
+        })
+        .collect();
+    found(draft)
+        .into_iter()
+        .filter(|(kind, item)| !user_words.iter().any(|w| holds(w, *kind, item)))
+        .map(|(kind, item)| Mark {
+            origin: if thread_text.iter().any(|t| holds(t, kind, &item)) {
+                Origin::FromMail
+            } else {
+                Origin::NotFromYouOrMail
+            },
+            text: item,
+        })
+        .collect()
+}
+
+/// The tool that saves a draft.
+pub const CREATE_DRAFT: &str = "create_draft";
+
+/// Why a Draft ends before anything is read (R-13, R-14b, R-20, R-20a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The account's drafts switch is off (spec 97 G-2): "Turn on drafts for <account>", and ↵
+    /// opens the account's page.
+    DraftsOff,
+    /// The user's switch for the thread read is off.
+    ReadingOff,
+    /// `create_draft` refused by the gate: switched off, never run, or not in this version.
+    Refused(String),
+}
+
+impl Refusal {
+    /// The card's words, for `account` (its label).
+    pub fn words(&self, account: &str) -> String {
+        match self {
+            Refusal::DraftsOff => format!("Turn on drafts for {account}"),
+            Refusal::ReadingOff => format!("Reading mail is off for {account}"),
+            Refusal::Refused(why) => format!("Nothing was created: {why}"),
+        }
+    }
+}
+
+/// The checks a Draft passes before it reads anything (R-13, R-20, R-20a, R-14b), in order:
+/// the drafts switch, `actions::gate` for `create_draft` (a user's Read is treated as Confirm:
+/// the card always shows), then the switch for the thread read `read_tool`. Returns whether
+/// the read asks first (the user set it to Ask).
+pub fn checks(
+    connector: &crate::registry::Connector,
+    account: &crate::connector_settings::AccountEntry,
+    read_tool: &str,
+) -> Result<crate::actions::Gate, Refusal> {
+    use crate::actions::{Gate, gate};
+    use crate::registry::ToolAccess;
+    let needs = connector
+        .actions
+        .iter()
+        .find(|a| a.tool == CREATE_DRAFT)
+        .and_then(|a| a.needs.as_deref());
+    if let Some(needs) = needs
+        && crate::connector_setup::offered(connector, needs)
+        && !crate::connector_setup::may_use(connector, account, needs)
+    {
+        return Err(Refusal::DraftsOff);
+    }
+    gate(connector, account, CREATE_DRAFT).map_err(Refusal::Refused)?;
+    if connector.forbidden_tools.iter().any(|p| crate::registry::glob(p, read_tool))
+        || connector.access(read_tool) == ToolAccess::Off
+    {
+        return Err(Refusal::ReadingOff);
+    }
+    Ok(match connector.access(read_tool) {
+        ToolAccess::Ask => Gate::Confirm,
+        _ => Gate::Run,
+    })
+}
+
+/// What one draft is made from, besides the thread read and the model.
+#[derive(Debug, Clone, Copy)]
+pub struct Inputs<'a> {
+    pub thread: &'a str,
+    /// The cached thread's subject, used when the read gives none.
+    pub fallback_subject: &'a str,
+    /// The account's cached threads, for its own addresses (R-17).
+    pub cached: &'a [MailMeta],
+    pub today: Date,
+    pub about: AboutUser<'a>,
+    /// Only what the user said or typed for this draft (Chat, slice 5); `None` for the button.
+    pub words: Option<&'a str>,
+    pub earlier: &'a [crate::chat::Earlier],
+    pub last_draft: Option<&'a str>,
+}
+
+/// A draft ready for its card: the fields the app set, the model's text, and the thread read,
+/// kept in memory for the marks until the card ends (R-14). Its `Debug` holds no mail text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Prepared {
+    pub fields: ReplyFields,
+    pub body: String,
+    pub thread: Vec<ThreadMessage>,
+}
+
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("to", &self.fields.to.len())
+            .field("body", &self.body.chars().count())
+            .field("thread", &self.thread.len())
+            .finish()
+    }
+}
+
+/// Why a draft could not be prepared. Its words hold no mail text and no provider's or
+/// server's error body (R-30).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareError {
+    /// The server waits for the user: the approval was not given (Esc on its card), refused or
+    /// blocked. Nothing was read.
+    NotApproved(crate::health::ServerState),
+    SignInAgain,
+    /// The read failed; the kind only.
+    Read,
+    /// The model failed or answered badly; its words name the model and the kind only.
+    Model(String),
+}
+
+impl PrepareError {
+    /// The card's words.
+    pub fn words(&self, account: &str) -> String {
+        match self {
+            PrepareError::NotApproved(state) => {
+                format!("Nothing was read: {}", state.words().to_lowercase())
+            }
+            PrepareError::SignInAgain => format!("Sign in again to {account}"),
+            PrepareError::Read => "Couldn't read the thread".to_owned(),
+            PrepareError::Model(words) => words.clone(),
+        }
+    }
+
+    /// Whether Retry makes sense on its card.
+    pub fn retry(&self) -> bool {
+        matches!(self, PrepareError::Read | PrepareError::Model(_))
+    }
+}
+
+/// Reads the thread with `pull`'s thread read through `caller` (whose approver shows Gmail's
+/// cards), asks the answers model for the reply with no tools, checks the answer and sets the
+/// recipients, subject and thread (R-11, R-14, R-15, R-17). Writes nothing anywhere.
+pub async fn prepare<C, M>(
+    caller: &C,
+    model: &M,
+    pull: &crate::registry::Pull,
+    inputs: Inputs<'_>,
+) -> Result<Prepared, PrepareError>
+where
+    C: crate::sync::ToolCaller,
+    M: crate::chat::AnswerModel + Sync,
+{
+    use crate::sync::SyncError;
+    let thread = crate::sync::read_thread(caller, pull, inputs.thread)
+        .await
+        .map_err(|e| match e {
+            SyncError::NeedsUser(state) => PrepareError::NotApproved(state),
+            SyncError::SignInAgain => PrepareError::SignInAgain,
+            SyncError::Failed(_) => PrepareError::Read,
+        })?;
+    let done = pull.done_label.as_deref();
+    let mut own = OwnAddresses::from_cache(inputs.cached, done);
+    own.add_thread(&thread, done);
+    let ask = DraftAsk {
+        parts: MailParts {
+            messages: &thread,
+            words: inputs.words,
+            earlier: inputs.earlier,
+            last_draft: inputs.last_draft,
+        },
+        account_name: own.name(),
+        today: inputs.today,
+        about: inputs.about,
+    };
+    let answer = crate::mail::ask(model, &request(&ask))
+        .await
+        .map_err(|e| PrepareError::Model(e.message))?;
+    let body = checked(&answer).map_err(|e| PrepareError::Model(e.message))?;
+    let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
+    Ok(Prepared {
+        fields,
+        body,
+        thread,
+    })
+}

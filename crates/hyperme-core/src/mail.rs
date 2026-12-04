@@ -11,6 +11,8 @@
 //! (R-28, P-5). When that one provider fails, the request fails with a clear error and nothing
 //! else is tried. Nothing here reads a mail: the thread comes from [`crate::sync::read_thread`].
 
+pub mod draft;
+
 use crate::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use crate::config::Config;
 use crate::registry::{Pull, Registry};

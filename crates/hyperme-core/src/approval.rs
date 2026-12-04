@@ -352,3 +352,81 @@ mod tests {
         assert!(!allow.is_deny());
     }
 }
+
+/// The approval cards open during one request (spec 381 R-14a, R-36): a draft's deadline pauses
+/// while one is, so a card the user is reading never times the request out. Clones share the
+/// count.
+#[derive(Debug, Clone, Default)]
+pub struct OpenCards(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl OpenCards {
+    /// Whether a card is open now.
+    pub fn any(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// `inner`, counting each card it shows as open until it is answered.
+    pub fn approver(&self, inner: std::sync::Arc<dyn Approver>) -> std::sync::Arc<dyn Approver> {
+        std::sync::Arc::new(Counted {
+            inner,
+            open: self.clone(),
+        })
+    }
+
+    /// Counts one card as open until the guard drops: the app's own Ask card before a read.
+    pub fn open(&self) -> OpenCard {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        OpenCard(self.clone())
+    }
+}
+
+/// One card counted open; dropping it closes it.
+#[derive(Debug)]
+pub struct OpenCard(OpenCards);
+
+impl Drop for OpenCard {
+    fn drop(&mut self) {
+        (self.0).0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+struct Counted {
+    inner: std::sync::Arc<dyn Approver>,
+    open: OpenCards,
+}
+
+impl Approver for Counted {
+    fn answer(&self, ask: ApprovalAsk) -> ApprovalFuture<'_> {
+        Box::pin(async move {
+            let _card = self.open.open();
+            self.inner.answer(ask).await
+        })
+    }
+}
+
+/// How often a paused deadline looks again.
+const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Runs `work` for at most `limit`, not counting the time a card of `cards` is open (R-36).
+/// `None` when the time ran out; the work is dropped then.
+pub async fn within<F: Future>(
+    limit: std::time::Duration,
+    cards: &OpenCards,
+    work: F,
+) -> Option<F::Output> {
+    let mut work = std::pin::pin!(work);
+    let mut spent = std::time::Duration::ZERO;
+    loop {
+        tokio::select! {
+            out = &mut work => return Some(out),
+            () = tokio::time::sleep(TICK) => {
+                if !cards.any() {
+                    spent += TICK;
+                }
+                if spent >= limit {
+                    return None;
+                }
+            }
+        }
+    }
+}

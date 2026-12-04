@@ -23,6 +23,7 @@ pub mod field_watch;
 pub mod geometry;
 pub mod health;
 pub mod hints;
+pub mod lang;
 pub mod learning;
 pub mod mail;
 pub mod microphones;
