@@ -1,0 +1,393 @@
+//! The quick sheet on screen (spec 391, slice 3): what a click on the native bubble does, when the
+//! sheet closes, which keys it holds and where its panel goes. Pure, so each rule is tested
+//! without a window; `runtime.rs` applies them, deciding from the view on screen when an event
+//! is handled, not when it was sent (issue 410).
+
+use std::time::Duration;
+
+use hyperme_core::geometry::{self, Place, Rect};
+use hyperme_platform::card_keys::{CardEvent, CardKey, Sink};
+
+/// The pill's view kind while the sheet shows.
+pub const KIND: &str = "sheet";
+
+/// R-26: with neither a key, a resize nor the pointer over it for this long, the sheet closes.
+pub const IDLE: Duration = Duration::from_secs(120);
+
+/// How often the idle timer looks where the pointer is: a pointer resting over the sheet sends no
+/// event while another app is in front, so it is looked at, and the two minutes count from the
+/// last time it was seen there (live check of 4 December 2026: looked at only every two minutes,
+/// the sheet closed 90 s after the pointer left).
+pub const POINTER_POLL: Duration = Duration::from_secs(5);
+
+/// What a click on the native bubble does (R-4, R-43, AC-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    OpenSheet,
+    CloseSheet,
+    /// A dictation records or works: hover, click and drag do nothing then (AC-11).
+    Nothing,
+}
+
+/// A click on the bubble with `view` on the pill's panel: the sheet closes when it is open,
+/// opens otherwise (from rest, its label or a card), and nothing happens during a dictation.
+pub fn on_click(view: Option<&str>, busy: bool) -> Click {
+    if view == Some(KIND) {
+        Click::CloseSheet
+    } else if busy {
+        Click::Nothing
+    } else {
+        Click::OpenSheet
+    }
+}
+
+/// Why the sheet closed (R-26). Holding the dictation hotkey needs no cause of its own: the
+/// recording pill takes the panel, which ends the sheet like any other view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Close {
+    Escape,
+    /// A click on the bubble.
+    Bubble,
+    /// A click in another app, reported by the bubble.
+    Outside,
+    /// The start of a drag of the bubble.
+    Drag,
+    Idle,
+    /// The page asked: a pop-out, or a sheet that could not open.
+    Page,
+}
+
+/// A cause closes the sheet only while it is on screen, so each closes it once (AC-11).
+pub fn closes(view: Option<&str>) -> bool {
+    view == Some(KIND)
+}
+
+/// The pill's panel changed from `old` to `new`: the sheet ended when it was on screen and is
+/// no more, and its keys and the bubble's "sheet open" go with it.
+pub fn ended(old: Option<&str>, new: Option<&str>) -> bool {
+    old == Some(KIND) && new != Some(KIND)
+}
+
+/// The sheet shown at `shown` is still on the panel: the view is the sheet and no other view has
+/// come since (`now` is the panel's generation). Every late step of a sheet (its size, its keys,
+/// its idle close) checks this, so it never acts on a recording or a card that replaced it, nor
+/// on a newer sheet (review of PR 446).
+pub fn still_shown(view: Option<&str>, now: u64, shown: u64) -> bool {
+    view == Some(KIND) && now == shown
+}
+
+/// A sink for the tap that hands each event to `handle` on one thread, in the order the keys
+/// came, and returns at once. The thread ends when the tap (and so the sink) is dropped.
+pub fn ordered(handle: impl Fn(CardEvent) + Send + 'static) -> Sink {
+    let (tx, rx) = std::sync::mpsc::channel::<CardEvent>();
+    let spawned = std::thread::Builder::new()
+        .name("hyperme-sheet-keys".to_owned())
+        .spawn(move || {
+            for event in rx {
+                handle(event);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!("quick sheet keys: {error}");
+    }
+    let tx = std::sync::Mutex::new(tx);
+    std::sync::Arc::new(move |event| {
+        let _ = tx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(event);
+    })
+}
+
+/// The sheet's keys (R-25, AC-10): Space and letters are never among them.
+pub const KEYS: [CardKey; 11] = [
+    CardKey::Up,
+    CardKey::Down,
+    CardKey::Return,
+    CardKey::CmdReturn,
+    CardKey::CmdZ,
+    CardKey::CmdUp,
+    CardKey::CmdDigit(1),
+    CardKey::CmdDigit(2),
+    CardKey::CmdDigit(3),
+    CardKey::CmdDigit(4),
+    CardKey::Escape,
+];
+
+/// The sheet's keys with the 0.2 preview on; none with it off, as for cards.
+pub fn keys(preview: bool) -> &'static [CardKey] {
+    if preview { &KEYS } else { &[] }
+}
+
+/// What a key the sheet took does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyDoes {
+    /// Esc: Rust closes the sheet itself.
+    Close,
+    /// Sent to the page as the `sheet-key` event.
+    Page(&'static str),
+    Nothing,
+}
+
+pub fn key_does(key: CardKey) -> KeyDoes {
+    let name = match key {
+        CardKey::Escape => return KeyDoes::Close,
+        CardKey::Up => "up",
+        CardKey::Down => "down",
+        CardKey::Return => "enter",
+        CardKey::CmdReturn => "cmd-enter",
+        CardKey::CmdZ => "undo",
+        CardKey::CmdUp => "pop-out",
+        CardKey::CmdDigit(1) => "tab-1",
+        CardKey::CmdDigit(2) => "tab-2",
+        CardKey::CmdDigit(3) => "tab-3",
+        CardKey::CmdDigit(4) => "tab-4",
+        _ => return KeyDoes::Nothing,
+    };
+    KeyDoes::Page(name)
+}
+
+/// What the idle timer does when it wakes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Idle {
+    Close,
+    /// The pointer is over the sheet: count it as a touch, and look again after this long.
+    Touched(Duration),
+    /// Look again after this long.
+    Wait(Duration),
+}
+
+/// R-26: `quiet` since the last key or touch on the sheet; a pointer over the sheet counts as a
+/// touch. The timer looks again at least every [`POINTER_POLL`], so the sheet closes within
+/// that of two minutes after the pointer left.
+pub fn idle(quiet: Duration, pointer_over: bool) -> Idle {
+    if pointer_over {
+        Idle::Touched(POINTER_POLL)
+    } else if quiet >= IDLE {
+        Idle::Close
+    } else {
+        Idle::Wait((IDLE - quiet).min(POINTER_POLL))
+    }
+}
+
+/// Whether `pointer` is inside `frame`; both in the same screen coordinates.
+pub fn inside(pointer: (f64, f64), frame: Rect) -> bool {
+    pointer.0 >= frame.x
+        && pointer.0 < frame.right()
+        && pointer.1 >= frame.y
+        && pointer.1 < frame.bottom()
+}
+
+/// The sheet's panel for a bubble at `place` in `area`, in top-left logical points: the size
+/// fitted into the room beside the bubble, 8 pt away from it (R-10, R-15, R-41). Slice 3b saves
+/// the size the grip leaves; until then the sheet opens at the default 420 × 520 pt.
+pub fn frame(place: Place, area: Rect) -> Rect {
+    let frame = geometry::sheet(place, area, geometry::SHEET_DEFAULT).frame;
+    Rect {
+        x: frame.x.round(),
+        y: frame.y.round(),
+        width: frame.width.round(),
+        height: frame.height.round(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperme_core::geometry::{Edge, Point};
+
+    use super::*;
+
+    /// AC-11, R-4, R-43: a click on the bubble opens the sheet from rest, its hover label or a
+    /// card, closes it when it is open, and does nothing while a dictation records or works.
+    #[test]
+    fn a_click_opens_the_sheet_closes_it_or_does_nothing_while_busy() {
+        for view in [None, Some("idle"), Some("hint"), Some("card")] {
+            assert_eq!(on_click(view, false), Click::OpenSheet, "{view:?}");
+        }
+        assert_eq!(on_click(Some("sheet"), false), Click::CloseSheet);
+        // Closing stays possible whatever else happens.
+        assert_eq!(on_click(Some("sheet"), true), Click::CloseSheet);
+        for view in [Some("recording"), Some("working"), Some("locked"), None] {
+            assert_eq!(on_click(view, true), Click::Nothing, "{view:?}");
+        }
+    }
+
+    /// AC-11: every cause closes the sheet once: only while it is on screen, and the view that
+    /// replaces it (the recording pill for the hotkey, a card, nothing) ends it.
+    #[test]
+    fn each_close_cause_closes_the_sheet_once() {
+        assert!(closes(Some("sheet")));
+        for view in [None, Some("idle"), Some("recording"), Some("card")] {
+            assert!(!closes(view), "{view:?}");
+        }
+        assert!(ended(Some("sheet"), None));
+        assert!(ended(Some("sheet"), Some("recording")));
+        assert!(ended(Some("sheet"), Some("card")));
+        assert!(!ended(Some("sheet"), Some("sheet")));
+        assert!(!ended(None, Some("sheet")));
+        assert!(!ended(Some("card"), None));
+    }
+
+    /// Review of PR 446: a late step of a sheet acts only while that sheet is the view and no
+    /// other view came since: not on the recording pill that took its generation's place, nor on
+    /// a sheet opened again.
+    #[test]
+    fn late_steps_act_only_on_the_sheet_they_belong_to() {
+        assert!(still_shown(Some("sheet"), 7, 7));
+        assert!(
+            !still_shown(Some("locked"), 7, 7),
+            "a hands-free pill is never hidden"
+        );
+        assert!(!still_shown(Some("recording"), 8, 7));
+        assert!(
+            !still_shown(Some("sheet"), 9, 7),
+            "a newer sheet is not this one"
+        );
+        assert!(!still_shown(None, 7, 7));
+    }
+
+    /// Review of PR 446, AC-10: the sheet's keys reach the page in the order they were pressed,
+    /// ↓ then ↵, however fast; the thread ends with the sink.
+    #[test]
+    fn sheet_keys_are_handled_in_the_order_pressed() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let record = seen.clone();
+        let sink = ordered(move |event| {
+            if event == CardEvent::Key(CardKey::Down) {
+                // A slow first key must still come first.
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            record.lock().unwrap().push(event.clone());
+            if event == CardEvent::Released {
+                done_tx.send(()).unwrap();
+            }
+        });
+        sink(CardEvent::Key(CardKey::Down));
+        sink(CardEvent::Key(CardKey::Return));
+        sink(CardEvent::Released);
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                CardEvent::Key(CardKey::Down),
+                CardEvent::Key(CardKey::Return),
+                CardEvent::Released
+            ]
+        );
+    }
+
+    /// AC-10, R-25: the sheet holds ↑, ↓, ↵, ⌘↵, ⌘Z, ⌘↑, ⌘1 to ⌘4 and Esc with the preview on,
+    /// nothing with it off; Esc closes in Rust, the others reach the page by name.
+    #[test]
+    fn sheet_keys_map_to_the_page_or_close() {
+        assert!(keys(false).is_empty());
+        assert_eq!(keys(true), &KEYS);
+        assert!(!KEYS.iter().any(|k| matches!(k, CardKey::Digit(_))));
+        assert_eq!(key_does(CardKey::Escape), KeyDoes::Close);
+        let names: Vec<_> = KEYS
+            .iter()
+            .filter_map(|&k| match key_does(k) {
+                KeyDoes::Page(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "up",
+                "down",
+                "enter",
+                "cmd-enter",
+                "undo",
+                "pop-out",
+                "tab-1",
+                "tab-2",
+                "tab-3",
+                "tab-4"
+            ]
+        );
+        assert_eq!(key_does(CardKey::CmdK), KeyDoes::Nothing);
+    }
+
+    /// AC-11, R-26: two quiet minutes close the sheet; a pointer over it counts as a touch, and
+    /// the timer looks at least every 5 s, so the two minutes count from when the pointer left
+    /// (live check of 4 December 2026: it closed 90 s after).
+    #[test]
+    fn two_quiet_minutes_close_the_sheet_unless_the_pointer_is_over_it() {
+        assert_eq!(idle(Duration::from_secs(120), false), Idle::Close);
+        assert_eq!(idle(Duration::from_secs(600), false), Idle::Close);
+        assert_eq!(
+            idle(Duration::from_secs(30), false),
+            Idle::Wait(POINTER_POLL)
+        );
+        assert_eq!(
+            idle(Duration::from_secs(118), false),
+            Idle::Wait(Duration::from_secs(2))
+        );
+        assert_eq!(
+            idle(Duration::from_secs(120), true),
+            Idle::Touched(POINTER_POLL)
+        );
+        // The owner's run, replayed: the pointer rests 150 s, then leaves. Each look while it
+        // rests is a touch; after it leaves the sheet stays open until 120 s have passed.
+        let mut touched = 0u64;
+        let mut t = 0u64;
+        let closed_at = loop {
+            let over = t < 150;
+            match idle(Duration::from_secs(t - touched), over) {
+                Idle::Touched(next) => {
+                    touched = t;
+                    t += next.as_secs();
+                }
+                Idle::Wait(next) => t += next.as_secs(),
+                Idle::Close => break t,
+            }
+        };
+        assert!((265..=275).contains(&closed_at), "closed at {closed_at} s");
+        let sheet = Rect {
+            x: 100.0,
+            y: 100.0,
+            width: 420.0,
+            height: 520.0,
+        };
+        assert!(inside((100.0, 100.0), sheet));
+        assert!(inside((519.0, 619.0), sheet));
+        assert!(!inside((520.0, 300.0), sheet));
+        assert!(!inside((300.0, 99.0), sheet));
+    }
+
+    /// R-10, R-15, R-43: the sheet opens at 420 × 520 pt, 8 pt above a bottom-edge bubble and
+    /// never over it, and shrinks to the room on a small screen (R-41).
+    #[test]
+    fn the_sheet_opens_beside_the_bubble_at_its_size() {
+        let area = Rect {
+            x: 0.0,
+            y: 25.0,
+            width: 1512.0,
+            height: 913.0,
+        };
+        let place = Place::bottom_centre(area);
+        let sheet = frame(place, area);
+        assert_eq!((sheet.width, sheet.height), (420.0, 520.0));
+        assert_eq!(sheet.bottom(), place.cell().y - geometry::GAP);
+        assert!(!sheet.overlaps(&place.cell()));
+        assert!(area.holds(&sheet, 0.0));
+        // A short screen: the height gives way to the room, the bubble and the edge stay clear.
+        let short = Rect {
+            height: 400.0,
+            ..area
+        };
+        let low = Place::bottom_centre(short);
+        let fitted = frame(low, short);
+        assert!(fitted.height < 520.0);
+        assert!(!fitted.overlaps(&low.cell()));
+        assert!(fitted.y >= short.y + geometry::MARGIN);
+        // On the left edge it opens to the right of the bubble.
+        let left = Place {
+            edge: Edge::Left,
+            origin: Point { x: 12.0, y: 400.0 },
+        };
+        assert_eq!(frame(left, area).x, 12.0 + geometry::CELL + geometry::GAP);
+    }
+}
