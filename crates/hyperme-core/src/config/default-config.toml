@@ -150,6 +150,18 @@ description = "create a ticket or issue in a tracker"
 words = ["ticket", "issue", "bug", "incidencia"]
 tools = ["create_ticket", "*__create_issue"]
 
+# Calendar events (0.3 preview, spec 232 R-24): "…" stands for a few words, and such a phrase
+# wins over another row's word inside it ("add … to my calendar" over "add").
+[[commands.keywords]]
+command = "event"
+description = "put an event or meeting on the calendar"
+words = [
+  "put … on my calendar", "put … in my calendar", "add … to my calendar", "schedule",
+  "pon … en mi calendario", "pon … en el calendario", "añade … al calendario",
+  "añade … a mi calendario", "agenda",
+]
+tools = ["create_event"]
+
 [[commands.keywords]]
 command = "question"
 description = "any question, including what is on the list today"
