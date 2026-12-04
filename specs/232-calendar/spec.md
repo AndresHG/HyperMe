@@ -70,13 +70,12 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
   day holds that day's all-day events, then that day's tasks without a due time (R-7). Below, a time
   grid with an hour per row shows timed events as blocks from start to end, and tasks with a due
   time as a short task chip at that time; items that overlap share the column's width side by side.
-  The grid scrolls up and down inside the page; on opening it shows 07:00 at the top, or the first
-  event of the week if earlier.
+  The grid shows the hour window of R-3a, not the whole day.
 - R-4. **Day** shall show one day as an hour grid with one column, as Google Calendar's day view
   (D-6): a head with the weekday and date, a strip above the hours with the day's all-day events
   and then its tasks without a due time, and the same grid, blocks, task chips and overlap columns
   as one Week column, wider, so a block shows its place and account as well as its title and time.
-  The grid opens as Week's does.
+  The grid shows the hour window of R-3a, as Week's does.
 - R-5. While today is in the shown range, the view shall draw the current-time line: in Week, a
   line across today's column at the current time, with a dot at its left end; in Day, the same
   line across the day's column. Past events of today show in the tertiary label colour.
@@ -87,6 +86,39 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 - R-7. Tasks shall show by their day only (CAL-2): no task is tied to an event, and the section adds
   no link between them. To-dos reach meetings only through contexts, after 1.0 (`CLAUDE.md`,
   "Notes and contexts", 27 November 2026). The calendar mirror (every event as a task) stays off.
+
+#### The hour window
+
+The owner, 4 December 2026, after #478 found that the scrolling 24-hour grid is most of Calendar's
+memory: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming
+five, six hours, seven is enough. I don't think we need to present everything." He chose the shape
+below (D-10).
+
+- R-3a. The hour grid shall show a window of 10 hours, never all 24, and shall not scroll. When
+  the shown range holds today, the window runs from 3 hours before the current hour to 7 hours
+  after it (at 11:20, 08:00 to 18:00), and it moves with the clock at the once-a-minute tick
+  (R-5). When the shown range does not hold today, it runs from 08:00 to 18:00. A window that
+  would start before 00:00 or end after 24:00 keeps its 10 hours inside the day (at 22:30, 14:00 to
+  24:00). In Week view the seven columns share one window, so the hours line up: the week that holds
+  today uses today's window, any other week 08:00 to 18:00 (how Week view applies the owner's
+  rule for today and other days, confirmed with the coordinator the same day). Day view uses today's window for today
+  and 08:00 to 18:00 for any other day.
+- R-3b. The window's 10 hours shall fill the grid's height. Where the page is too short for 10
+  hours of 24 pt each, the window shows as many whole hours as fit at 24 pt, centred on the same
+  hours, and never fewer than 4.
+- R-3c. The user shall shift the window by an hour with **Earlier** and **Later** buttons at the
+  top and bottom of the grid, with **⇧↑** and **⇧↓**, or by scrolling the grid up or down (a
+  scroll of one hour's height shifts it one hour). The window never starts before 00:00 or ends
+  after 24:00. A shift lasts while the range is shown: moving to another day or week, or **T**,
+  goes back to the window of R-3a. While shifted on today, the window still moves with the clock,
+  keeping the shift.
+- R-3d. A timed event or task chip that lies wholly before the window shall not be drawn; the
+  column shows "2 earlier" at its top instead, and one wholly after shows "1 later" at its bottom.
+  An item partly inside is drawn cut at the window's edge. Clicking a note shifts the window just
+  far enough to show the nearest hidden item. Selecting a hidden item with ↑ ↓ (R-22a) shifts the
+  window to show it.
+- R-3e. The current-time line and the all-day and task strip stay as R-3 to R-5 say. The line is
+  drawn when the current time is inside the window.
 
 #### Acting on events and tasks
 
@@ -144,8 +176,8 @@ nothing here exists: no sidebar item, no command, no tool, no scope, no job (R-3
 #### Keyboard
 
 - R-22a. Every action shall have a key and be reachable by Tab (DESIGN.md "Keyboard"): D and W
-  views; ← → or J K previous and next; T today; ↑ ↓ move between events and tasks of the shown
-  range; Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
+  views; ← → or J K previous and next; T today; ⇧↑ ⇧↓ the hour window earlier and later (R-3c);
+  ↑ ↓ move between events and tasks of the shown range; Space details; ↵ join or open (R-9); ⌘↵ mark a task done; ⌘R update; ⌘K lists the selected
   item's actions with their keys, as History does (spec 98 R-13). The single-letter keys work only
   while no text field has focus.
 
@@ -328,6 +360,19 @@ as steps and timings only, with no event titles.
   with the read scopes; an event said aloud appears in Google Calendar only after ↵ on the card, at
   the time shown; Esc leaves nothing. Recorded as steps and timings only. (R-27, R-32)
 
+- AC-21 *(fake)*: With a fake clock at 11:20 on Friday, Week and Day views of today show 08:00 to
+  18:00 with the now line at 11:20; at 22:30 they show 14:00 to 24:00; a week or day without today
+  shows 08:00 to 18:00; at 12:00 the window of today moves to 09:00 to 19:00 at the tick; the grid
+  has no scroller and draws no hour outside its window. (R-3a, R-3e)
+- AC-22 *(fake)*: Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window one hour;
+  it stops at 00:00 and 24:00; moving to the next week and back, or T, resets it. (R-3c)
+- AC-23 *(fake)*: An event at 06:00 and two at 19:00 with the window 08:00 to 18:00 show "1 earlier"
+  and "2 later" in their column and are not drawn; an event 17:00 to 19:00 is drawn cut at 18:00;
+  clicking "1 earlier" shows the 06:00 event; ↑ ↓ reaching a hidden item shifts the window to it.
+  (R-3d, R-22a)
+- AC-24 *(fake)*: In a page 480 pt tall the window shows as many whole hours as fit at 24 pt, at
+  least 4. (R-3b)
+
 ## Non-goals
 
 - Moving, editing, deleting or answering events, from the page or by voice. Each is a write to an
@@ -385,6 +430,7 @@ as steps and timings only, with no event titles.
 | D-7 | Who may call Calendar's write tools | Only the built-in event plan, which needs the gate's Confirm; update, answer and delete forbidden by the preset | Google's tools offered to the router as connector tools: the schema has attendees, and a switch could turn delete on | Coordinator's review, 2 December 2026 |
 | D-8 | Which accounts may add events | Saved write feature (off by default) and the write scope among the scopes Google granted | Saved switches only: an empty list means the defaults and would count an old account as allowed | Coordinator's review, 2 December 2026 |
 | D-9 | When "open on Calendar" is measured (AC-12) | Settled: 10 s after the last move | 3 s after the last move: while weeks change, WebKit holds a second copy of the redrawn grid and frees it a few seconds later, so the reading depends on timing, not on what the page keeps (#478, `docs/results/2026-12-04-calendar-measure.md`) | Owner, 4 December 2026 |
+| D-10 | How much of the day the grid shows | A 10-hour window: 3 hours before now to 7 after on today, 08:00 to 18:00 on other days; shifted an hour at a time; hidden items counted at the edges | The whole 24 hours in a scroller, as Google Calendar: #478 found it was most of the page's memory | Owner, 4 December 2026: "showing ... a sliding window of two hours earlier, three hours earlier and the upcoming five, six hours, seven is enough. I don't think we need to present everything"; he chose this shape |
 
 ## Questions for the owner
 

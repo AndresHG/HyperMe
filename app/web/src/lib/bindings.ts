@@ -2241,8 +2241,6 @@ export type RangeView_Deserialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Deserialize[],
-	/**  The minute the grid opens at (R-3). */
-	opening: number,
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -2268,8 +2266,6 @@ export type RangeView_Serialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Serialize[],
-	/**  The minute the grid opens at (R-3). */
-	opening: number,
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
