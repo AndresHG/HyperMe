@@ -75,6 +75,8 @@ mod event_card;
 #[cfg(target_os = "macos")]
 mod mail_draft;
 #[cfg(target_os = "macos")]
+mod mail_summary;
+#[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
 mod tasks;
@@ -531,6 +533,30 @@ mod tests {
     #[test]
     fn launch_does_not_take_focus() {
         assert!(!super::activate_at_launch());
+    }
+
+    /// A card key froze the app (live check of PR 470): a lock taken in an `if let`, `while let`
+    /// or `match` condition is held through its block, so ↵, ⌘↵ or a digit on a command card
+    /// locked the shared state twice. A card key reads what it needs under one lock, in one
+    /// block that ends before any call, and checks there that its card is still on screen.
+    #[test]
+    fn card_keys_never_call_on_while_holding_the_lock() {
+        let runtime = include_str!("runtime.rs");
+        let keys = &runtime[runtime.find("fn card_key_event(").expect("card_key_event")..];
+        let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
+        assert_eq!(keys.matches("lock(").count(), 1, "one read under one lock");
+        let read = &keys[keys.find("lock(").unwrap()..];
+        let read = &read[..read.find("\n    };\n").expect("the read's block")];
+        assert!(read.contains("is_current(serial)"));
+        assert!(read.contains("card.answer("));
+        assert!(read.contains("command.current()"));
+        for head in ["if let ", "while let ", "match "] {
+            for (at, _) in keys.match_indices(head) {
+                let condition = &keys[at..];
+                let condition = &condition[..condition.find('{').unwrap_or(condition.len())];
+                assert!(!condition.contains("lock("), "a lock in `{condition}`");
+            }
+        }
     }
 
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never

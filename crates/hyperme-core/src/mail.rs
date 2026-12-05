@@ -12,6 +12,7 @@
 //! else is tried. Nothing here reads a mail: the thread comes from [`crate::sync::read_thread`].
 
 pub mod draft;
+pub mod summary;
 
 use crate::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use crate::config::Config;
@@ -216,7 +217,7 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
 }
 
 /// What an error's kind says, in a few words, with nothing from the provider's answer.
-fn kind_words(kind: ErrorKind) -> &'static str {
+pub(crate) fn kind_words(kind: ErrorKind) -> &'static str {
     match kind {
         ErrorKind::Auth => "the key was refused",
         ErrorKind::Network => "no connection",

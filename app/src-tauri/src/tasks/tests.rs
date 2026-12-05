@@ -1726,3 +1726,64 @@ fn later_rows_act_like_todays() {
     assert_eq!(view.done_today, 1);
     assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
 }
+
+/// Spec 92, R-21, amended (owner, 5 December 2026, picked "Since you last looked"); spec 391,
+/// R-12: with no morning card today, a task added by voice is new, so Home's dot and the mark on
+/// Hyper turn on; its undo takes the "new" away, so the dot goes off again.
+#[test]
+fn a_task_added_with_no_morning_card_is_new_until_undone() {
+    use hyperme_core::commands::task_actions::{self, AddTask, Change, Plan};
+    let store = store("no_card_new");
+    let now = local(FRI, 15, 30);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let has_new = || {
+        let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+        today_page(&view, &[], now, &clock).has_new
+    };
+    assert!(!has_new());
+    let plan = Plan {
+        change: Change::Add(vec![AddTask {
+            title: "Check the mark".into(),
+            notes: None,
+            day: Some(day(FRI)),
+            due: None,
+            after: None,
+        }]),
+        questions: Vec::new(),
+    };
+    let added_at = ms(local(FRI, 15, 0));
+    let applied = block_on(task_actions::apply(
+        plan,
+        &*store,
+        added_at,
+        day(FRI),
+        &rules,
+    ))
+    .unwrap();
+    assert_eq!(
+        store.morning_at(day(FRI)).unwrap(),
+        None,
+        "no morning card today"
+    );
+    assert!(has_new(), "added today with no card: new");
+    assert_eq!(dot_after(Ok(has_new()), 3, 3), Some(true));
+
+    block_on(task_actions::undo(applied.undo, &*store)).unwrap();
+    assert!(!has_new(), "undone: nothing new");
+    assert_eq!(
+        dot_after(Ok(has_new()), 3, 3),
+        Some(false),
+        "the dot goes off"
+    );
+}
+
+/// Review of PR 538: a read of Today sets Home's dot as it found it; a failed read leaves the
+/// dot as it was, and a read that a look at Today overtook never lights it again.
+#[test]
+fn a_look_during_a_read_of_today_keeps_the_dot_off() {
+    assert_eq!(dot_after(Ok(true), 4, 4), Some(true));
+    assert_eq!(dot_after(Ok(false), 4, 4), Some(false));
+    assert_eq!(dot_after(Err("store busy".into()), 4, 4), None);
+    assert_eq!(dot_after(Ok(true), 4, 5), None, "looked at meanwhile");
+}

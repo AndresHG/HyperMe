@@ -131,7 +131,7 @@ pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2]
 /// would refuse those, so the whole call would fail.
 const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
 
-pub(super) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
+pub(crate) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Value {
     json!({
         "type": "object",
         "properties": properties.into_iter().collect::<serde_json::Map<_, _>>(),
@@ -141,7 +141,7 @@ pub(super) fn object(properties: Vec<(String, Value)>, required: &[&str]) -> Val
 }
 
 /// A text field.
-pub(super) fn text(name: &str, description: &str) -> (String, Value) {
+pub(crate) fn text(name: &str, description: &str) -> (String, Value) {
     (
         name.to_owned(),
         json!({"type": "string", "description": description}),
@@ -305,16 +305,27 @@ impl ToolRegistry {
     /// Adds a built-in outside tool, such as `create_ticket`, whose arguments HyperMe turns into
     /// a connector call itself (spec 27 slice 7). Its schema is a constant, so it compiles.
     pub(crate) fn with_built_in_outside(
+        self,
+        name: &str,
+        description: &str,
+        schema: Value,
+    ) -> ToolRegistry {
+        self.with_built_in(name, description, schema, ToolClass::Outside)
+    }
+
+    /// Adds a built-in tool of `class` whose schema is a constant, so it compiles.
+    pub(crate) fn with_built_in(
         mut self,
         name: &str,
         description: &str,
         schema: Value,
+        class: ToolClass,
     ) -> ToolRegistry {
         self.tools.extend(Tool::new(
             name.to_owned(),
             description.to_owned(),
             schema,
-            ToolClass::Outside,
+            class,
             ToolSource::BuiltIn,
         ));
         self

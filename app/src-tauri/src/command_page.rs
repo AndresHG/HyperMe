@@ -154,7 +154,8 @@ pub async fn command_undo(app: AppHandle, id: i64, anyway: bool) -> Result<UndoO
         },
     )?;
     if outcome == UndoOutcome::Undone {
-        crate::home::refresh(&app, "home");
+        // An undone add is no longer new: Home, its dot and the mark on Hyper follow.
+        crate::tasks::today_changed(&app);
     }
     Ok(outcome)
 }

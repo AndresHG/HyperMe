@@ -1199,6 +1199,11 @@ pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<()
     let connector = account.split(':').next().unwrap_or_default().to_owned();
     // No client keeps a disconnected account's token (spec 382, PR 437).
     crate::tasks::forget_auth(&account);
+    // Spec 381 R-31: its mail threads in Chat go at once, whatever else fails below.
+    if let Err(why) = crate::runtime::with_history_mut(&app, |h| h.delete_mail_threads(&account)) {
+        tracing::warn!("disconnect: chats not cleared: {why}");
+    }
+    crate::mail_summary::prune(&app);
     let preset = connector_of(&app, &connector)?;
     let store = connector_keychain();
     let data = account_data(&app)?;

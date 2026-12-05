@@ -922,6 +922,76 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
+// Spec 381 slice 5 (AC-14, AC-19; R-22, R-27): a mail thread in Chat is named by its sender and
+// subject in the list, and its summary and follow-ups show as plain text: a tag, a Markdown link
+// and a web address stay text, with no live link. Invented data only.
+test('home-chat-mail', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const threads = [
+      { id: 5, started_ms: now - 60000, updated_ms: now - 60000, question: 'summarize the mail from Alex', turns: 2, title: 'Alex Rivera · Invoice 1042', mail: true },
+      { id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'What is the capital of Peru?', turns: 1, title: null, mail: false },
+    ];
+    const turn = (id, question, answer, mail = false) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false, mail });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // A search that leaves the open mail thread out of the list (security review of PR 521).
+      chat_search: () => threads.filter((t) => !t.mail),
+      chat_turns: ({ thread }) => thread === 5
+        ? [
+          turn(51, 'summarize the mail from Alex', 'Alex asks you to confirm the payment date of invoice 1042. <b>Pay here</b>: [portal](https://pay.example.test/1042) https://pay.example.test/1042', true),
+          turn(52, 'draft a response', 'Draft saved in Gmail', true),
+        ]
+        : [turn(11, 'What is the capital of Peru?', 'Lima. https://example.com/peru')],
+    };
+  });
+  await open(page, 'home.html#chat/5');
+  const list = page.locator('#chat nav.threads');
+  await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
+  await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
+  const answer = page.locator('#chat .answer').first();
+  await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  // R-23a: a draft's line offers no Regenerate or Switch model.
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-chat-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A search that leaves the open mail thread out of the list changes nothing in it: still no
+  // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-search input').fill('Peru');
+  await expect(list.locator('.thread')).toHaveCount(1);
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await page.locator('#chat-search input').fill('');
+  // Another thread keeps its links (spec 271, R-18).
+  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
+});
+
+// Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
+// both by sender and subject, keyed 1 and 2, and a pick sends only its number.
+test('pill-mail-choose', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 160 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'command', serial: 9, step: 'choose', title: 'Which mail?', lines: [],
+    options: ['Alex Rivera · Invoice 1042', 'Alex Rivera · Lunch on Friday'],
+    main: null, second: null, attention: null, similar: [], note: null, draft: null,
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Which mail?');
+  await expect(page.locator('#card')).toContainText('Alex Rivera · Lunch on Friday');
+  await expect(page).toHaveScreenshot('pill-mail-choose.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button', { hasText: 'Invoice 1042' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
@@ -1149,6 +1219,52 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
+// #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
+// card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
+// for named words the model read as dictation shows the words, Try again (↵, the main button) and
+// Paste as text (⌘↵), which pastes only on a click.
+test('pill-command-cards', async ({ page }) => {
+  // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, options: [], second: null, attention: null, similar: [], note: null, ...over });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const undo = page.locator('#card .keys button', { hasText: 'Undo' });
+  await expect(undo).toHaveText('Undo⌘Z');
+  await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('pill-command-done.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await undo.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3]);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Didn\u2019t understand');
+  // The words in the quiet line (secondary colour), not a strong one.
+  await expect(page.locator('#card .line')).toHaveText('Hyper, add a task to check the mark today');
+  await expect(page.locator('#card .line.strong')).toHaveCount(0);
+  await expect(page.locator('#card .keys button.main')).toHaveText('Try again↵');
+  const paste = page.locator('#card .keys button', { hasText: 'Paste as text' });
+  await expect(paste).toHaveText('Paste as text⌘↵');
+  await expect(paste).not.toHaveClass(/main/);
+  await expect(page).toHaveScreenshot('pill-command-unclear.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Nothing is pasted until Paste as text is clicked.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second'))).toEqual([]);
+  await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3, 4]);
+  // A fresh card (Rust answers each card once): Paste as text sends its second action.
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 5, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await paste.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {
@@ -1288,7 +1404,7 @@ test('sheet', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A link opens through Chat's own command (web links only).
   await answer.locator('a').click();
-  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit', thread: 2 }]);
 
   // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
   await sheetKey(page, 'tab-4');
@@ -1736,11 +1852,146 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
+// R-16, R-23 (the owner's "Only once it works", 5 December 2026; D-17, 3A): the box's microphone,
+// a 16 pt glyph in a 20 pt button inside the field, in the secondary label colour. A click puts
+// the cursor in the box and starts the box's dictation (Rust takes the cursor); it turns the
+// recording colour while it listens; a second click ends it, the box keeping the cursor; the
+// words land in the box and are sent only on Enter. Esc cancels the box's dictation and lets go.
+test('sheet-ask-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    let running = false;
+    window.__mockOverrides.sheet_ask = () => ({ kind: 'thread', thread: 2 });
+    window.__mockOverrides.sheet_ask_dictate = ({ cancel }) => {
+      if (cancel) { running = false; return false; }
+      running = !running;
+      return running;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const box = askBox(page);
+  const mic = sheet.locator('.field button.mic');
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = () => mic.evaluate((el) => getComputedStyle(el).color);
+  // Its size and look, at rest.
+  await expect(mic).toHaveCount(1);
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  const micBox = await mic.boundingBox();
+  expect([micBox.width, micBox.height]).toEqual([20, 20]);
+  const glyph = await mic.locator('svg').boundingBox();
+  expect([glyph.width, glyph.height]).toEqual([16, 16]);
+  expect(await colour()).toBe(await tokenIn('--color-label-secondary'));
+  // Inside the field, after the box.
+  const fieldBox = await sheet.locator('.field').boundingBox();
+  expect(micBox.y).toBeGreaterThanOrEqual(fieldBox.y);
+  expect(micBox.y + micBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height);
+  expect(micBox.x).toBeGreaterThan((await box.boundingBox()).x);
+  // Its hover and pressed fills stay inside the field's rounded edge (style coordinator,
+  // 5 December 2026): 4 pt in from the right, top and bottom, with its own small radius.
+  expect(fieldBox.x + fieldBox.width - (micBox.x + micBox.width)).toBeGreaterThanOrEqual(4);
+  expect(micBox.y - fieldBox.y).toBeGreaterThanOrEqual(4);
+  expect(fieldBox.y + fieldBox.height - (micBox.y + micBox.height)).toBeGreaterThanOrEqual(4);
+  expect(await mic.evaluate((el) => getComputedStyle(el).borderTopRightRadius)).toBe('5px');
+  await expect(box).not.toBeFocused();
+  // A click starts the box's dictation; Rust takes the cursor, the box gets it.
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  // Listening: the recording colour.
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect.poll(colour).toBe(await tokenIn('--color-recording'));
+  await expect(box).toHaveAttribute('placeholder', 'Listening…');
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-microphone.png');
+  // A second click ends it; the box keeps the cursor (no release).
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
+  // The words land in the box and wait for Enter.
+  await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('when is the dentist?');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
+  // Esc while it listens cancels the box's dictation and gives the keyboard back.
+  await mic.click();
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await box.press('Escape');
+  expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
+  await expect(box).not.toBeFocused();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  // Not in the Tab order: Tab would take the cursor out of the box.
+  await expect(mic).toHaveAttribute('tabindex', '-1');
+  // A fast double click is one click while the first is on its way.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__micDone = done; });
+  });
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await mic.click();
+  await mic.click();
+  expect((await invokes(page, 'sheet_ask_dictate')).length).toBe(before + 1);
+  await page.evaluate(() => window.__micDone(true));
+  await expect(box).toBeFocused();
+  // A dictation held with the key while the box had the cursor: the microphone shows it and a
+  // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
+  await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(box).toBeFocused();
+  // A refused start says why; the box keeps the cursor it had, and the page tells Rust nothing.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  const released = (await invokes(page, 'sheet_ask_release')).length;
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(released);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
+// (the box let go meanwhile) cancels it before the sheet closes, rather than the close ending
+// it with its words kept on the clipboard.
+// The close waits for the cancel, so the engine gets Esc before the close's key-up (review).
+test('sheet-esc-cancels-the-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await sheetKey(page, 'escape');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await page.evaluate(() => window.__cancelDone(false));
+  await expect.poll(() => invokes(page, 'sheet_close')).toHaveLength(1);
+});
+
 // D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
 // only when it has something, and the 28 pt field sits right under the rows otherwise; when it
 // shows, the rows' area shrinks by 24 pt (28 for a two-line error); an error is in the red text token on
-// up to two lines; "Click to choose" and the placeholder in the secondary label colour; no
-// microphone yet; the selected segment and its count in Home's segmented colours. The note and the
+// up to two lines; "Click to choose" and the placeholder in the secondary label colour; the
+// microphone in the field; the selected segment and its count in Home's segmented colours. The note and the
 // field's status stay in the page, empty, so VoiceOver announces what they come to say (review of
 // PR 529).
 test('sheet-note-line', async ({ page }) => {
@@ -1779,8 +2030,8 @@ test('sheet-note-line', async ({ page }) => {
   expect(await colour(selected)).toBe(await tokenIn('--color-label'));
   expect(await colour(selected.locator('.count'))).toBe(await tokenIn('--color-label'));
   expect(await colour(sheet.locator('[role="tab"]', { hasText: 'Waiting' }).locator('.count'))).toBe(await tokenIn('--color-label-secondary'));
-  // 3A: no microphone until it works; the placeholder readable.
-  await expect(field.locator('button')).toHaveCount(0);
+  // 3A: the microphone, once it works (sheet-ask-microphone); the placeholder readable.
+  await expect(field.locator('button')).toHaveCount(1);
   expect(await askBox(page).evaluate((el) => getComputedStyle(el, '::placeholder').color)).toBe(await tokenIn('--color-label-secondary'));
   // Nothing to say: the line takes no room, but its live note is there, empty.
   await expect(note).toHaveText('');
