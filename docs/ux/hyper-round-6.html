@@ -59,6 +59,7 @@
   .win .txt .caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -2px; background: var(--accent); }
   .tag { position: absolute; left: 12px; top: 10px; font-size: 12px; opacity: .75; pointer-events: none; z-index: 2; }
   .tag.r { left: auto; right: 12px; }
+  .desk.tagless > .tag { visibility: hidden; }
   .cap { font-size: 12px; color: var(--label-2); padding: 6px 14px 0; min-height: 18px; }
 
   /* Hyper. */
@@ -223,8 +224,8 @@
 <div class="opts" id="o-dict" style="--n:2"></div>
 <div class="box" style="margin-top:12px">
   <h3>Hands-free: decided, being built (no question)</h3>
-  <p>Your words, relayed by the 0.2 coordinator, 5 December 2026: <q>when I do the double FN. It only works on the old pill. The new pill doesn't work.</q> … <q>Just mimic, like just copying what we have. But yes, we definitely need to fix this.</q></p>
-  <p>So Hyper's own dictation pill gets the hands-free ✕ (cancel) and ✓ (done, paste), copied from the old pill: 20 pt round buttons 6 pt in from each end, ✕ grey on dark, ✓ green on a soft green. The behaviour side is building it in its own thread. <b>What you see here when you pick Hands-free is my drawing of what is being built, not the built thing</b>; its spacing may differ. In A it replaces the old pill; in B (your installed build today) the buttons are only on the old pill.</p>
+  <p>Your words, relayed by the 0.2 coordinator, 5 December 2026: <q>when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this.</q></p>
+  <p>So Hyper's own dictation pill gets the hands-free ✕ (cancel) and ✓ (done, paste), in the old pill's look. The behaviour side has drawn it in draft pull request 515 (not merged): the ✕ sits where the red dot is, and the dot is gone while hands-free; the ✓ mirrors it on the right; both are dark circles about 19 pt across, the ✕ grey and the ✓ green; the seven middle bars sit between them; the pointer on a button lightens its circle. <b>What you see here when you pick Hands-free is my drawing from that draft, not the built thing.</b> In A it replaces the old pill; in B (your installed build today) the buttons are only on the old pill.</p>
 </div>
 
 <h2 id="s4">4. Words and errors beside Hyper</h2>
@@ -256,8 +257,9 @@
 <div class="opts" id="o-tell" style="margin-top:12px"></div>
 
 <h2 id="s7">7. A play-through with your picks</h2>
-<p class="muted">A minute of a day, sped up, at real size: something arrives and waits, you point at Hyper, dictate a line, dictate hands-free, the speech service fails once, and Hyper tells you about a meeting. The breaths and the words are shortened here so it fits; the sections show the real timings. Change any pick here or in its section.</p>
+<p class="muted">Half a minute of a day (about 33 s), sped up, at real size: something arrives and waits, you point at Hyper, dictate a line, dictate hands-free, the speech service fails once, and Hyper tells you about a meeting. The breaths and the words are shortened here so it fits; the sections show the real timings. Change any pick here or in its section.</p>
 <div class="bar local" id="scene-picks"></div>
+<p class="muted" style="margin-top:0">Each pick shows when the play-through reaches its step (press Play), except the mark, which shows at once while something waits. "Words" shows with Dictating A: with B the old pill says "Pasted", as today. The "Working, Reduce motion" pick shows only with the page's Reduce motion switch on.</p>
 <div class="bar local">
   <span class="seg" data-opt="play"><button data-v="play">Play</button><button data-v="pause">Pause</button></span>
   <span class="seg acts"><button data-act="restart">Start again</button></span>
@@ -328,7 +330,7 @@
     ] },
     { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix proposed in pull request 506)?', opts: [
       { v: 'one', l: 'A', short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
-        text: 'What pull request 506 proposes (open, in review, not merged; waiting for your yes): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged.',
+        text: 'What pull request 506 proposes (open, in review, not merged; waiting for your yes): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until draft pull request 515 moves them into Hyper\'s pill.',
         why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
         cost: 'Already proposed by the behaviour side in pull request 506; your yes is what it waits for. Key-down to recording does not change (the recorder never waits on drawing).',
         rest: 'No change at rest.' },
@@ -509,12 +511,13 @@
       r.badge = el('g', {}, r.pose);
       el('circle', { r: 8.2, fill: 'url(#markRed)', stroke: '#fff', 'stroke-width': 1.2 }, r.badge);
       r.badgeG = el('g', {}, r.badge);
-      // Hands-free on Hyper's own pill (decided 5 December 2026, being built): ✕ and ✓ copied from the old pill, 20 pt round, 6 pt in.
+      // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from draft PR 515 (not merged): the ✕ where the red dot was,
+      // the ✓ mirroring it, both dark circles (#26262b) about 19 pt across at 96 pt; the seven middle bars between them.
       r.hf = el('g', { opacity: 0 }, r.pose);
-      el('circle', { cx: 28, cy: 60, r: 12.5, fill: '#26262b' }, r.hf);
-      el('path', { d: 'M24.6 56.6L31.4 63.4M31.4 56.6L24.6 63.4', stroke: '#a1a1aa', 'stroke-width': 2, 'stroke-linecap': 'round' }, r.hf);
-      r.hfOk = el('circle', { cx: 92, cy: 60, r: 12.5, fill: 'rgba(34,197,94,.2)' }, r.hf);
-      r.hfTick = el('path', { d: 'M86.8 60.4L90.4 64L97.4 56.4', stroke: '#22c55e', 'stroke-width': 2.4, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, r.hf);
+      el('circle', { cx: 27, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      el('path', { d: 'M23.6 56.6L30.4 63.4M30.4 56.6L23.6 63.4', stroke: '#a1a1aa', 'stroke-width': 2, 'stroke-linecap': 'round' }, r.hf);
+      r.hfOk = el('circle', { cx: 93, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      r.hfTick = el('path', { d: 'M88.4 60.4L91.8 63.8L97.8 56.6', stroke: '#22c55e', 'stroke-width': 2.4, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, r.hf);
       r.spark = el('g', { opacity: 0 }, r.pose);
       el('path', { d: 'M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z', fill: '#ffe27a', filter: 'url(#glow)' }, r.spark);
       el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
@@ -613,14 +616,14 @@
       this.hfShown = still ? (this.hf ? 1 : 0) : this.hfShown + ((this.hf ? 1 : 0) - this.hfShown) * (1 - Math.exp(-dt * 10));
       const hfK = clamp((L - .5) * 2) * this.hfShown;
       r.hf.setAttribute('opacity', hfK.toFixed(2));
-      rr(r.hfOk, { fill: this.hfPressed ? 'rgba(34,197,94,.45)' : 'rgba(34,197,94,.2)' }); r.hfTick.setAttribute('stroke', this.hfPressed ? '#fff' : '#22c55e');
-      const dpos0 = mix(G.dot, L), dpos = { ...dpos0, cx: dpos0.cx + 20 * hfK };
+      rr(r.hfOk, { fill: this.hfPressed ? '#33333a' : '#26262b' });   // the pointer on ✓ lightens it (PR 515's hover)
+      const dpos = mix(G.dot, L);
       let dx = 0, dyy = (fl - 1) * 1.2 * up;
       if (p.orbit > .02 && still) { if (this.rmStyle === 'side') { dx = 34 * p.orbit; dyy += 18 * p.orbit; } }   // Reduce motion: as built the dot stays at rest; B holds it beside the head, up and to the right
       else if (p.orbit > .02) { this.orbit += dt * 3.4; dx = Math.cos(this.orbit) * 30 * p.orbit; dyy += (Math.sin(this.orbit) * 9 + 6) * p.orbit; } else this.orbit = -Math.PI / 2;
       const behind = !still && p.orbit > .5 && Math.sin(this.orbit) < -.2;
       r.dotg.setAttribute('transform', `translate(${dx.toFixed(2)} ${dyy.toFixed(2)})`);
-      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55);
+      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55) * (1 - hfK);   // hands-free: the ✕ takes the dot's place
       // The voice: one level, set at most 30 times a second; each setting draws the 11 bars once (as built: each bar on its own beat).
       if (st === 'listening' && this.speaking && lvlTick !== this.lastLvl) { this.lastLvl = lvlTick; this.phase += .42; }
       const lv = st === 'listening' && this.speaking ? lvl : 0;
@@ -629,8 +632,9 @@
         const u = i / 10, env = .45 + .55 * Math.sin(Math.PI * (.08 + u * .84));
         const jig = still ? .5 : .35 + .65 * Math.abs(Math.sin(this.phase * (1.5 + i * .17) + i * 1.9));
         const h = 5 + (still ? (this.speaking ? .5 : 0) : lv) * 22 * env * jig;
-        const bw = lerp(3.6, 1.8, hfK);
-        rr(b, { x: lerp(45 + u * 54, 57 + u * 18, hfK) - bw / 2, y: 60 - h / 2, height: h, width: bw, rx: bw / 2 });
+        // Hands-free: the seven middle bars only, between the ✕ and the ✓.
+        const mid = i >= 2 && i <= 8, hx = 42 + (i - 2) * 6;
+        rr(b, { x: lerp(45 + u * 54, mid ? hx : 45 + u * 54, hfK) - 1.8, y: 60 - h / 2, height: h, opacity: mid ? 1 : 1 - hfK });
       });
 
       // The mark when something waits (section 1). Its moment: three breaths of 3.2 s, then still.
@@ -643,7 +647,7 @@
       const ms = this.markShown * up;
       const showIcon = kind === 'icon' ? ms : 0;
       const dr = dpos.r * (1 + lv * .12) * (1 - showIcon * .2);
-      [r.dot, r.dotR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dr * (1 - hfK * .2) }));
+      [r.dot, r.dotR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dr }));
       r.dotR.setAttribute('opacity', L.toFixed(2)); r.dot.setAttribute('opacity', (1 - L).toFixed(2));
       const glowBoost = kind === 'dot' || kind === 'icon' ? ms * (.45 + br * .6) : 0;
       [r.glow, r.glowR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1 + glowBoost * 1.6) }));
@@ -683,6 +687,7 @@
     const W = desk.clientWidth, H = desk.clientHeight, S = h.size;
     const x = where === 'br' ? W - M - S : where === 'bl' ? M : Math.round(W * .3);
     const y = where === 'top' ? M : H - M - S;
+    desk.classList.toggle('tagless', where === 'top');   // at the top edge Hyper would sit on the tag
     h.place(x, y); return { W, H, S, x, y };
   }
   // R-48: beside Hyper, on the side with more room, 8 pt from the cell, centred across and slid to stay 12 pt inside.
@@ -751,7 +756,7 @@
 
   // 1. Something waits.
   const TODAY_RING = { v: 'today', name: 'Today\'s stand-in: a ring round the whole cell', ref: true,
-    text: 'What the bubble shows now, as a placeholder: a still violet ring round Hyper\'s whole square, with three breaths when something arrives. At 96 pt it cuts through the dot and the hands, which is why it is being replaced.',
+    text: 'What the bubble shows now, as a placeholder: a still violet ring round Hyper\'s whole square, with three breaths when something arrives. At 96 pt it crowds Hyper: it touches the dot\'s glow at the top and the hands at the sides, which is why it is being replaced.',
     cost: 'Built (a placeholder).', rest: 'Nothing per frame.' };
   const markHs = [];
   [TODAY_RING, ...byKey.mark.opts].forEach((o) => {
@@ -792,7 +797,7 @@
       const free = opts.dmode === 'free';
       say('Waiting.');
       at(.4, () => { h.set('listening'); h.hf = free && v === 'one';
-        say(!free ? 'You hold the key and speak.' : v === 'one' ? 'Hands-free: ✕ and ✓ on Hyper\'s own pill (my drawing of what is being built).' : 'Hands-free: ✕ and ✓ only on the old pill, as installed today.');
+        say(!free ? 'You hold the key and speak.' : v === 'one' ? 'Hands-free: ✕ and ✓ on Hyper\'s own pill (my drawing from draft PR 515, not merged).' : 'Hands-free: ✕ and ✓ only on the old pill, as installed today.');
         if (v === 'two') { show(free ? 'locked' : 'recording', '', 'cap'); pill._speaking = true; popIn(pill); } });
       at(.7, () => { h.speaking = true; });
       at(3.7, () => { h.speaking = false; pill._speaking = false; if (free) { pill.querySelector('.hf.ok')?.classList.add('pressed'); h.hfPressed = true; }
@@ -803,13 +808,14 @@
       at(5.7, () => hide());
       at(6.0, () => { h.set('idle'); say('Waiting.'); });
     }
+    g();   // placed on load, not only on Play or a resize
     return { play, h, fit: () => { g(); if (pill.style.display !== 'none') beside(pill, g()); } };
   }
   const dictFlows = byKey.dict.opts.map((o) => {
     const c = card($('o-dict'), o, 240); const desk = c.querySelector('.desk');
     desk.insertAdjacentHTML('afterend', '<div class="cap">Waiting. Press Play.</div>');
     const f = dictFlow(desk, o.v); placers.push(f.fit);
-    const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Play'; b.style.marginTop = '4px'; b.addEventListener('click', f.play); c.querySelector('.txt').appendChild(b);
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Play'; b.style.marginTop = '4px'; b.addEventListener('click', f.play); c.querySelector(':scope > .txt').appendChild(b);
     return f;
   });
 
@@ -874,7 +880,7 @@
   const sLabel = overlay(sceneDesk, ''), sPill = overlay(sceneDesk, ''), sCard = overlay(sceneDesk, 'card6');
   [sLabel, sPill, sCard].forEach((n) => (n.style.display = 'none'));
   const sg = () => hyperAt(sceneDesk, scene, 'br');
-  placers.push(sg);
+  placers.push(sg); sg();
   $('scene-picks').innerHTML = [['mark', 'Mark'], ['label', 'Label'], ['dict', 'Dictating'], ['word', 'Words'], ['err', 'Error'], ['rm', 'Working, Reduce motion'], ['tell', 'Telling']]
     .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l}</button>`).join('')}</span></span>`).join('');
   const SAVED = '<span class="caret"></span>';

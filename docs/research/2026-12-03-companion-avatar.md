@@ -322,9 +322,11 @@ around Hyper, still open above, are put to him in
 
 **Decided, not a question on the page:** hands-free on Hyper's own pill. His words, relayed by the
 0.2 coordinator (5 December 2026): "when I do the double FN. It only works on the old pill. The new
-pill doesn't work. … Just mimic, like just copying what we have. But yes, we definitely need to fix
-this." Hyper's dictation pill gets the ✕ and ✓ copied from the old pill; the behaviour side is
-building it. Round six shows a drawing of it, not the built thing.
+pill doesn't work. We should. You can also ask the style coordinator to create the style for this or
+create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix
+this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side has drawn
+it in draft pull request 515 (not merged). Round six shows a drawing from that draft, not the built
+thing.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
