@@ -750,16 +750,21 @@ async fn work_out(
     }
 }
 
+/// Writes `plan`, then calls `changed`: Today's tasks changed, so Home, its dot and the mark on
+/// Hyper follow (spec 391, R-12; R-21). A write that fails changes nothing.
 async fn apply(
     store: &SqliteTaskStore,
     plan: Plan,
     now_ms: i64,
     today: time::Date,
     rules: &hyperme_core::tasks::DayRules,
+    changed: impl FnOnce(),
 ) -> Result<Applied, String> {
-    task_actions::apply(plan, store, now_ms, today, rules)
+    let applied = task_actions::apply(plan, store, now_ms, today, rules)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    changed();
+    Ok(applied)
 }
 
 /// What the command's words were for is done: its History row goes.
@@ -794,7 +799,8 @@ async fn save(
         return failed(app, &said, "Not saved", "Daily tasks are off");
     };
     let (now_ms, today) = now(&rules);
-    match apply(&store, plan, now_ms, today, &rules).await {
+    let changed = || crate::tasks::today_changed(app);
+    match apply(&store, plan, now_ms, today, &rules, changed).await {
         Ok(applied) => {
             let mut said = said;
             said.field = lines.first().cloned();
@@ -831,6 +837,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Ok(id) => id,
                 Err(why) => return Some(failed(app, &said, "Not saved", &why.to_string())),
             };
+            crate::tasks::today_changed(app);
             let written = store
                 .open()
                 .await
@@ -2015,6 +2022,53 @@ mod tests {
             panic!("a ticket shows its preview");
         };
         assert!(!found.1.lines[0].contains("may already exist"));
+    }
+
+    /// Spec 391, R-12, R-21 (owner's live check, 5 December 2026): a task a command saves tells
+    /// the app Today changed, once, so a new task lights Home's dot and the mark on Hyper; a
+    /// write that fails tells nothing.
+    #[test]
+    fn a_saved_task_tells_today_changed() {
+        use hyperme_core::commands::task_actions::AddTask;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("hyperme-voice-tasks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("today_changed.sqlite3");
+        let _ = std::fs::remove_file(&path);
+        let store = SqliteTaskStore::open(&path).unwrap();
+        let today = date!(2026 - 12 - 05);
+        let rules = hyperme_core::tasks::DayRules::default();
+        let add = Plan {
+            change: Change::Add(vec![AddTask {
+                title: "Check the mark".to_owned(),
+                notes: None,
+                day: Some(today),
+                due: None,
+                after: None,
+            }]),
+            questions: Vec::new(),
+        };
+        let changes = AtomicUsize::new(0);
+        let changed = || {
+            changes.fetch_add(1, Ordering::SeqCst);
+        };
+        tauri::async_runtime::block_on(apply(&store, add, 1, today, &rules, changed)).unwrap();
+        assert_eq!(changes.load(Ordering::SeqCst), 1, "saved: Today changed");
+        let missing = Plan {
+            change: Change::Finish {
+                task: Pick::Task(9_999),
+                how: hyperme_core::tasks::Finish::Done,
+            },
+            questions: Vec::new(),
+        };
+        let failed =
+            tauri::async_runtime::block_on(apply(&store, missing, 2, today, &rules, changed));
+        assert!(failed.is_err());
+        assert_eq!(
+            changes.load(Ordering::SeqCst),
+            1,
+            "not saved: nothing changed"
+        );
     }
 
     fn which_report() -> Plan {

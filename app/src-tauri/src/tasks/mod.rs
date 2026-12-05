@@ -369,6 +369,24 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
 }
 
+/// Today's tasks changed outside Home's page (a scheduler job, a voice command): Home reloads,
+/// the nudges are planned again, and something new in Today lights Home's dot until Home or the
+/// quick sheet shows it (R-21). The dot's change refreshes the mark on Hyper, which reads it as
+/// Today's part; with nothing new the mark is still read, since a rolled-over task or a
+/// connector's OK may have begun or ended (spec 391, slice 5, R-12).
+pub(crate) fn today_changed(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "home");
+    plan_nudges(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if page_now(&app).await.is_ok_and(|page| page.has_new) {
+            crate::home::set_attention(&app, true);
+        } else {
+            crate::waiting_mark::refresh(&app);
+        }
+    });
+}
+
 /// The store as the scheduler's job table.
 struct SharedStore(Arc<SqliteTaskStore>);
 
@@ -385,19 +403,7 @@ struct AppUi(tauri::AppHandle);
 
 impl Ui for AppUi {
     fn refresh(&self) {
-        crate::home::refresh(&self.0, "home");
-        plan_nudges(&self.0);
-        // A rolled-over task or a connector's OK may have begun or ended (spec 391, slice 5).
-        crate::waiting_mark::refresh(&self.0);
-        // Something new in Today lights the dot until Home shows it (R-21).
-        let app = self.0.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Ok(page) = page_now(&app).await
-                && page.has_new
-            {
-                crate::home::set_attention(&app, true);
-            }
-        });
+        today_changed(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool) {
         let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
