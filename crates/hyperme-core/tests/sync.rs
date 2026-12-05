@@ -118,8 +118,8 @@ fn sync_jobs_come_from_the_presets_with_accounts() {
     assert_eq!(jobs[0].allowlist, ["list_events"]);
 }
 
-/// G-5: the arguments are filled in with today's start and the end of the 7th day after, in
-/// local time; the answer's items become events with UTC times; all-day events keep their day.
+/// G-5: the arguments are filled in with yesterday's start (spec 97 R-16, R-19: the cache keeps
+/// yesterday) and the end of the 7th day after, in local time; the answer's items become events with UTC times; all-day events keep their day.
 #[tokio::test]
 async fn the_pull_maps_the_answer_into_events() {
     let calendar = FakeCalendar::default();
@@ -159,7 +159,7 @@ async fn the_pull_maps_the_answer_into_events() {
         (server.as_str(), tool.as_str()),
         ("calendar", "list_events")
     );
-    assert_eq!(args["startTime"], "2026-11-27T00:00:00+01:00");
+    assert_eq!(args["startTime"], "2026-11-26T00:00:00+01:00");
     assert_eq!(args["endTime"], "2026-12-05T00:00:00+01:00");
 
     let stored = store.between(None, utc(26, 0, 0), utc(30, 0, 0)).unwrap();
@@ -451,7 +451,8 @@ fn retention_keeps_one_day_back_and_seven_ahead() {
             &[make("far", utc(28, 0, 0) + time::Duration::days(9))],
         )
         .unwrap();
-    let removed = store.retain(now).unwrap();
+    let (from, to) = sync::cache_window(now, &Plus1);
+    let removed = store.retain(from, to).unwrap();
     assert_eq!(removed, 2);
     let left: Vec<String> = store
         .between(None, utc(1, 0, 0), utc(30, 0, 0) + time::Duration::days(30))
@@ -576,4 +577,109 @@ async fn a_wrong_answer_leaves_the_cache_alone() {
     .unwrap_err()
     .to_string();
     assert!(error.contains("events"), "{error}");
+}
+
+/// Spec 97 R-16, R-19 (owner's live check of AC-20, 5 December 2026): the cache keeps
+/// yesterday, so the sync refreshes it too. An event deleted from yesterday in Google leaves
+/// the cache at the next sync, as one deleted from today does.
+#[tokio::test]
+async fn an_event_deleted_from_yesterday_leaves_at_the_next_sync() {
+    let calendar = FakeCalendar::default();
+    let yesterday = event(
+        "y1",
+        "Retro",
+        "2026-11-26T16:00:00+01:00",
+        "2026-11-26T17:00:00+01:00",
+    );
+    let today = event(
+        "t1",
+        "Planning",
+        "2026-11-27T10:00:00+01:00",
+        "2026-11-27T10:30:00+01:00",
+    );
+    calendar.set(vec![yesterday, today.clone()]);
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    let pull = google_pull();
+    let now = utc(27, 8, 0);
+    let sync = || {
+        sync::pull_events(
+            &calendar,
+            &store,
+            &tasks,
+            "google:personal",
+            &pull,
+            now,
+            &Plus1,
+        )
+    };
+    sync().await.unwrap();
+    let ids = |store: &MemoryEvents| -> Vec<String> {
+        store
+            .between(None, utc(25, 0, 0), utc(30, 0, 0))
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    };
+    assert_eq!(ids(&store), ["y1", "t1"]);
+
+    // Deleted from yesterday in Google: the next answer no longer holds it.
+    calendar.set(vec![today]);
+    sync().await.unwrap();
+    assert_eq!(ids(&store), ["t1"]);
+}
+
+/// Spec 97 R-19 (review of PR 553): the cache keeps all of yesterday, as Home → Calendar reads
+/// it, not only what ended in the last 24 hours: yesterday morning never looks free in the
+/// evening. It still drops what ended before yesterday and what starts after the window.
+#[test]
+fn retention_keeps_all_of_yesterday() {
+    let store = MemoryEvents::default();
+    // Times in UTC: Madrid is an hour ahead.
+    let item = |id: &str, start: UtcDateTime, minutes: i64| sync::Event {
+        account: "google:personal".to_owned(),
+        id: id.to_owned(),
+        calendar: None,
+        title: id.to_owned(),
+        start,
+        end: start + time::Duration::minutes(minutes),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: None,
+        attendees: Vec::new(),
+    };
+    let december = |day: u8, h: u8| {
+        UtcDateTime::new(
+            Date::from_calendar_date(2026, Month::December, day).unwrap(),
+            Time::from_hms(h, 0, 0).unwrap(),
+        )
+    };
+    let events = [
+        item("before", utc(25, 21, 0), 60),
+        item("morning", utc(26, 7, 0), 60),
+        item("today", utc(27, 9, 0), 60),
+        item("last", december(4, 22), 30),
+        item("after", december(4, 23), 60),
+    ];
+    store
+        .replace(
+            "google:personal",
+            utc(1, 0, 0),
+            utc(30, 0, 0) + time::Duration::days(30),
+            &events,
+        )
+        .unwrap();
+    // 21:00 in Madrid: yesterday morning ended 36 hours ago.
+    let now = utc(27, 20, 0);
+    let (from, to) = sync::cache_window(now, &Plus1);
+    assert_eq!(store.retain(from, to).unwrap(), 2);
+    let left: Vec<String> = store
+        .between(None, utc(1, 0, 0), utc(30, 0, 0) + time::Duration::days(30))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(left, ["morning", "today", "last"]);
 }

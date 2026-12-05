@@ -2987,12 +2987,14 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   const line = page.locator('.column[data-day="2026-11-27"] .now');
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Polled: right after a shift or a change of view the grid can be drawn before the line's
+  // offset follows its new height, so one read may land in between (12.13 h after D, under load).
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
   await page.keyboard.press('Shift+ArrowUp');
   await page.keyboard.press('Shift+ArrowUp');
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
   for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
   expect((await hourWindow(page)).start).toBe(12);
@@ -3003,10 +3005,10 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   await page.keyboard.press('d');
   await expect(page.locator('.column')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   await page.getByRole('button', { name: 'Earlier hours' }).click();
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
 });
 
 // AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
@@ -3422,6 +3424,38 @@ test('calendar-stale-fetch-keeps-the-running-one', async ({ page }) => {
   await expect.poll(fetched).toBe(2);
   // The first answers, stale, while the second runs; then a sync ends.
   await page.waitForTimeout(800);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await page.waitForTimeout(600);
+  expect(await fetched()).toBe(2);
+});
+
+// R-19 (review of PR 553): a sync that ends while a fetched range outside the cache is shown
+// fetches it again, so Google's newer answer (an event added by voice, one changed in Google)
+// replaces the one held, never the cache's older copy.
+test('calendar-sync-end-refetches-the-shown-range', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    let fetches = 0;
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        if (!args.fetch) return window.__fixtureCalendar(args);
+        fetches += 1;
+        return { ...window.__fixtureCalendar(args), freshness: fetches === 1 ? 'Updated 09:12' : 'Updated 09:45' };
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  const fetched = () => calendarCalls(page).then((c) => c.filter((a) => a.fetch).length);
+  await expect.poll(fetched).toBe(1);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:12');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await expect.poll(fetched).toBe(2);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:45');
+  // A range inside the cache is read again from the cache alone.
+  await page.keyboard.press('t');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
   await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
   await page.waitForTimeout(600);
   expect(await fetched()).toBe(2);

@@ -1481,14 +1481,11 @@ impl EventStore for SqliteTaskStore {
         Ok(events)
     }
 
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
         self.db()
             .execute(
                 "DELETE FROM events WHERE ends_at < ?1 OR starts_at >= ?2",
-                params![
-                    unix(now - hyperme_core::sync::KEEP_BEHIND),
-                    unix(now + hyperme_core::sync::KEEP_AHEAD)
-                ],
+                params![unix(from), unix(to)],
             )
             .map_err(events_error)
     }

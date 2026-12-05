@@ -81,11 +81,14 @@ fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
 
 // --- The fetched-range slot (design.md, "Data"; R-14, R-15) ---------------------------------
 
-/// What one fetch of a range brought: the events of the accounts that answered, and the
-/// labels of those that did not.
+/// What one fetch of a range brought: the events of the accounts that answered, the ids of
+/// those accounts, and the labels of those that did not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fetched {
     pub events: Vec<Event>,
+    /// The accounts that answered (their ids): their answer replaces the cache's events for the
+    /// range, so an event deleted or cancelled in Google is gone at once.
+    pub answered: Vec<String>,
     pub failed: Vec<String>,
     /// Accounts whose fetch Google refused for their sign-in, by label (R-21).
     pub sign_in: Vec<String>,
@@ -575,6 +578,7 @@ pub async fn read_range<S: Source>(
                         "range fetched"
                     );
                     fetched.events.extend(list);
+                    fetched.answered.push(account.id.clone());
                 }
                 Err(error) => {
                     offline &= looks_offline(&error);
@@ -609,6 +613,11 @@ pub async fn read_range<S: Source>(
     let fetched = !outside || fetchable.is_empty() || held.is_some();
     let (failed, offline, refused, scope_missing) = match held {
         Some(h) => {
+            // Google's answer replaces the cache's copy for each account that answered: the
+            // cache is refreshed only by the sync, and the layout keeps the first copy of an
+            // event, so a cached copy would bring back one deleted or cancelled since (owner's
+            // live check of AC-20). An account that failed keeps the cache's events.
+            events.retain(|e| !h.answered.contains(&e.account));
             events.extend(h.events);
             (h.failed, h.offline, h.sign_in, h.scope_missing)
         }
@@ -1615,6 +1624,132 @@ mod tests {
             assert!(text.contains(&format!("error={kind:?}")), "{kind}: {text}");
             assert!(!text.contains("Dentist"), "{text}");
         }
+    }
+
+    /// The timed events shown in `view`, by title.
+    fn shown(view: &RangeView) -> Vec<String> {
+        view.days
+            .iter()
+            .flat_map(|d| {
+                d.timed
+                    .iter()
+                    .filter_map(|t| t.event.as_ref().map(|e| e.title.clone()))
+            })
+            .collect()
+    }
+
+    /// The week 7 to 14 December reaches outside the cache (which ends on the 8th) but holds
+    /// two of its days; `cached` is in the cache on the 8th.
+    fn week_past_the_cache(cached: Event, remote: Vec<Event>, fail: Option<&'static str>) -> Fake {
+        Fake {
+            cache: vec![cached],
+            remote,
+            fail,
+            ..Fake::default()
+        }
+    }
+
+    fn standup(status: Option<&str>) -> Event {
+        let mut e = event(
+            "google:work",
+            "standup",
+            "Standup",
+            utc_datetime!(2026-12-08 09:00),
+            utc_datetime!(2026-12-08 09:15),
+        );
+        e.status = status.map(str::to_owned);
+        e
+    }
+
+    // R-13, R-16 (owner's live check of AC-20, 5 December 2026): an event deleted in Google
+    // is gone from a fetched range at once, even on a day the cache still holds it (the
+    // cache is refreshed only by the sync, every 30 minutes).
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_deleted_in_google() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(view.outside && view.fetched && view.failed.is_empty());
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // The same when Google answers it as cancelled: the fetched copy wins over the cache's.
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_cancelled_in_google() {
+        let fake = week_past_the_cache(standup(None), vec![standup(Some("cancelled"))], None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // A fetch that failed keeps the cache's events for that account, with the failed line.
+    #[tokio::test]
+    async fn a_failed_fetch_keeps_the_cached_events() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), Some("Google answered 503"));
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert_eq!(view.failed, vec!["work".to_owned()]);
+        assert_eq!(shown(&view), vec!["Standup".to_owned()]);
+    }
+
+    // Per account (review of PR 553): `work` answers without its deleted event, `personal` fails
+    // and keeps its cached event, with its line.
+    #[tokio::test]
+    async fn each_account_that_answers_replaces_only_its_own_cached_events() {
+        struct OneFails(Fake);
+        impl Source for OneFails {
+            fn cached(&self, from: UtcDateTime, to: UtcDateTime) -> Result<Vec<Event>, String> {
+                self.0.cached(from, to)
+            }
+            fn tasks(&self, from: Date, to: Date) -> Result<Vec<Task>, String> {
+                self.0.tasks(from, to)
+            }
+            async fn fetch(
+                &self,
+                account: &str,
+                from: Date,
+                to: Date,
+            ) -> Result<Vec<Event>, SyncError> {
+                if account == "google:personal" {
+                    return Err(SyncError::Failed("Google answered 503".to_owned()));
+                }
+                self.0.fetch(account, from, to).await
+            }
+        }
+        let mut lunch = standup(None);
+        lunch.account = "google:personal".to_owned();
+        lunch.id = "lunch".to_owned();
+        lunch.title = "Lunch".to_owned();
+        let source = OneFails(Fake {
+            cache: vec![standup(None), lunch],
+            ..Fake::default()
+        });
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["personal", "work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read_range(
+            &slot,
+            &source,
+            Ask {
+                from,
+                to,
+                fetch: true,
+                now: NOW,
+                zone: &Plus1,
+                accounts: &a,
+                freshness: String::new(),
+            },
+        )
+        .await
+        .expect("range");
+        assert_eq!(view.failed, vec!["personal".to_owned()]);
+        assert_eq!(shown(&view), vec!["Lunch".to_owned()]);
     }
 
     // AC-8: no account shows the connect state and the tasks; an account that needs a new
