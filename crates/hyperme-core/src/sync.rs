@@ -24,11 +24,6 @@ use crate::tasks::{NewTask, Source, TaskStore};
 /// How often a sync job runs while the user is present (R-16).
 pub const SYNC_EVERY_MINUTES: u32 = 30;
 
-/// The cache keeps events this long after they end (R-19)...
-pub const KEEP_BEHIND: Duration = Duration::days(1);
-/// ...and this far ahead of now (today and the next 7 days).
-pub const KEEP_AHEAD: Duration = Duration::days(8);
-
 /// The sync jobs (R-16): one per connector server with a pull, named
 /// `sync:<connector>-<server>`, every 30 minutes while present, for connectors with at least
 /// one account. Each may call only its pulls' tools, which the registry checked are read tools.
@@ -158,14 +153,14 @@ pub trait EventStore: Send + Sync {
         from: UtcDateTime,
         to: UtcDateTime,
     ) -> Result<Vec<Event>, String>;
-    /// Deletes events that ended more than a day ago or start more than 8 days from `now`;
-    /// returns how many (R-19).
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String>;
+    /// Deletes events that end before `from` or start at or after `to`, the bounds of
+    /// [`cache_window`]; returns how many (R-19).
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String>;
 }
 
-/// Whether an event is outside the window the cache keeps around `now`.
-pub fn outside_retention(event: &Event, now: UtcDateTime) -> bool {
-    event.end < now - KEEP_BEHIND || event.start >= now + KEEP_AHEAD
+/// Whether an event is outside the cache's window `[from, to)` ([`cache_window`]).
+pub fn outside_retention(event: &Event, from: UtcDateTime, to: UtcDateTime) -> bool {
+    event.end < from || event.start >= to
 }
 
 /// An in-memory [`EventStore`] for tests.
@@ -210,10 +205,10 @@ impl EventStore for MemoryEvents {
         Ok(found)
     }
 
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
         let mut all = self.events();
         let before = all.len();
-        all.retain(|e| !outside_retention(e, now));
+        all.retain(|e| !outside_retention(e, from, to));
         Ok(before - all.len())
     }
 }
@@ -247,25 +242,39 @@ pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
-/// The window a calendar pull asks for: from this morning's local midnight to the end of the
-/// 7th day after.
+/// The window a calendar pull asks for and replaces in the cache: from yesterday's local
+/// midnight to the end of the 7th day after today. The cache keeps yesterday (spec 97 R-16,
+/// R-19), so the sync refreshes it too, and an event deleted from yesterday leaves.
 fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime) {
     let today = local_day(now, zone);
+    let first = today.checked_sub(Duration::days(1)).unwrap_or(today);
     let end_day = today.checked_add(Duration::days(8)).unwrap_or(today);
-    (local_midnight(today, zone), local_midnight(end_day, zone))
+    (local_midnight(first, zone), local_midnight(end_day, zone))
 }
 
-/// The pull's arguments with `{today_start}`, `{today_plus_7}` and `{now}` filled in.
+/// The days the events cache keeps (spec 97 R-16, R-19), in UTC: from yesterday's local
+/// midnight to the end of the 7th day after today. The sync asks for and replaces these days,
+/// and retention keeps them, so all of yesterday stays as Home → Calendar reads it.
+pub fn cache_window(now: UtcDateTime, zone: &dyn Zone) -> (UtcDateTime, UtcDateTime) {
+    let (from, to) = window(now, zone);
+    (from.to_utc(), to.to_utc())
+}
+
+/// The pull's arguments with `{yesterday_start}`, `{today_start}`, `{today_plus_7}` and
+/// `{now}` filled in.
 pub fn expand_args(args: &BTreeMap<String, Value>, now: UtcDateTime, zone: &dyn Zone) -> Value {
-    let (start, end) = window(now, zone);
-    fill_args(args, start, end, now, zone)
+    let (first, end) = window(now, zone);
+    let today = local_midnight(local_day(now, zone), zone);
+    fill_args(args, first, today, end, now, zone)
 }
 
-/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`
-/// in every string, nested ones too; numbers, booleans and the rest pass as they are.
+/// The pull's arguments with `{yesterday_start}` replaced by `first`, `{today_start}` by
+/// `today` and `{today_plus_7}` by `end` in every string, nested ones too; numbers, booleans
+/// and the rest pass as they are.
 fn fill_args(
     args: &BTreeMap<String, Value>,
-    start: OffsetDateTime,
+    first: OffsetDateTime,
+    today: OffsetDateTime,
     end: OffsetDateTime,
     now: UtcDateTime,
     zone: &dyn Zone,
@@ -274,7 +283,8 @@ fn fill_args(
     let now_text = text(now.to_offset(zone.offset_at(now)));
     let fill = |value: &str| {
         value
-            .replace("{today_start}", &text(start))
+            .replace("{yesterday_start}", &text(first))
+            .replace("{today_start}", &text(today))
             .replace("{today_plus_7}", &text(end))
             .replace("{now}", &now_text)
     };
@@ -431,11 +441,10 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     let mut report = PullReport::default();
     let (events, skipped) = map_events(&answer, pull, account, zone)?;
     report.skipped = skipped;
-    let (from, to) = window(now, zone);
-    let (from, to) = (from.to_utc(), to.to_utc());
+    let (from, to) = cache_window(now, zone);
     let before = store.between(Some(account), from, to)?;
     store.replace(account, from, to, &events)?;
-    store.retain(now)?;
+    store.retain(from, to)?;
     report.events = events.len();
 
     if pull.mirror {
@@ -531,7 +540,8 @@ pub fn put_made(
     let Some(made) = map_event(event, pull, account, zone) else {
         return Ok(false);
     };
-    if outside_retention(&made, now) {
+    let (from, to) = cache_window(now, zone);
+    if outside_retention(&made, from, to) {
         return Ok(false);
     }
     let same_start = store.between(Some(account), made.start, made.start + Duration::SECOND)?;
@@ -544,8 +554,8 @@ pub fn put_made(
 }
 
 /// Fetches one account's events for the local days `[from, to)` (specs/232-calendar, R-13):
-/// the calendar pull's tool and mapping, with the range's local midnights in place of
-/// `{today_start}` and `{today_plus_7}`. The events are only returned: nothing is written to
+/// the calendar pull's tool and mapping, with the range's first local midnight in place of
+/// `{yesterday_start}` and `{today_start}`, and its last in place of `{today_plus_7}`. The events are only returned: nothing is written to
 /// the cache, the task store, a file, a log or a trace (R-14).
 pub async fn fetch_range<C: ToolCaller>(
     caller: &C,
@@ -562,9 +572,11 @@ pub async fn fetch_range<C: ToolCaller>(
             pull.tool
         )));
     }
+    let first = local_midnight(from, zone);
     let args = fill_args(
         &pull.args,
-        local_midnight(from, zone),
+        first,
+        first,
         local_midnight(to, zone),
         now,
         zone,
