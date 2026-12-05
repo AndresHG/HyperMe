@@ -714,9 +714,9 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
   // Layout amendment of 5 December 2026 (L-1, L-2): no list of chats beside Home's sidebar; it
   // opens from the Chats button.
-  await expect(page.locator('#chat nav.threads')).toHaveCount(0);
+  await expect(page.locator('#chat [role="listbox"]')).toHaveCount(0);
   await page.locator('#chat-list-button').click();
-  const list = page.locator('#chat nav.threads');
+  const list = page.locator('#chat [role="listbox"]');
   await expect(list.locator('h2').first()).toHaveText(/Today/);
   await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
   await page.keyboard.press('Escape');
@@ -802,7 +802,7 @@ test('home-chat-thread', async ({ page }) => {
   });
   const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
   await open(page, 'home.html#chat/1');
-  const list = page.locator('#chat nav.threads');
+  const list = page.locator('#chat [role="listbox"]');
   // The list of chats opens from the Chats button (layout amendment, L-2).
   const showList = () => page.locator('#chat-list-button').click();
   await showList();
@@ -829,6 +829,99 @@ test('home-chat-thread', async ({ page }) => {
   expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
   await page.keyboard.press('Escape');
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
+// question offers All chats…; the list is a combobox over a listbox; Tab or a click outside closes
+// it, ↑ wraps, ↵ right after typing opens a row of what was typed, ⌘N closes it; the field grows to
+// six lines, no more; and at 720 by 480 nothing runs out of its box.
+test('home-chat-list-keys', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      chat_search: ({ query }) => threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat');
+  const button = page.locator('#chat-list-button');
+  const list = page.locator('#chat [role="listbox"]');
+  const search = page.locator('#chat-search input');
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+
+  // A combobox over a listbox, the active row named by aria-activedescendant.
+  await button.click();
+  await expect(search).toHaveAttribute('role', 'combobox');
+  await expect(search).toHaveAttribute('aria-controls', 'chat-options');
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  await expect(list.locator('#chat-option-0')).toHaveAttribute('aria-selected', 'true');
+  // ↑ from the first row wraps to the last.
+  await page.keyboard.press('ArrowUp');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-6');
+  await page.keyboard.press('ArrowDown');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  // A click on a day label keeps the list; a click outside closes it.
+  await list.locator('h2').first().click();
+  await expect(list).toHaveCount(1);
+  await page.locator('#chat h1').click();
+  await expect(list).toHaveCount(0);
+  // Tab out of the search closes the list too, so Esc never meets a list left open.
+  await button.click();
+  await page.keyboard.press('Tab');
+  await expect(list).toHaveCount(0);
+  // ↵ right after typing waits for the search: it opens the chat typed, not the old first row.
+  await button.click();
+  await search.pressSequentially('piano');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // ⌘N closes an open list and starts a new question; more than five chats offer All chats….
+  await button.click();
+  await page.keyboard.press('Meta+n');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#chat .landing .all').click();
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+
+  // The field grows line by line up to six lines, then scrolls.
+  const textarea = page.locator('#chat textarea');
+  const one = (await textarea.boundingBox()).height;
+  await textarea.fill('1\n2\n3');
+  await textarea.dispatchEvent('input');
+  const three = (await textarea.boundingBox()).height;
+  expect(three).toBeGreaterThan(one);
+  await textarea.fill(Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n'));
+  await textarea.dispatchEvent('input');
+  const six = await textarea.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return 6 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom);
+  });
+  await expect.poll(async () => Math.round((await textarea.boundingBox()).height)).toBe(Math.round(six));
+
+  // Home's minimum window: nothing runs out of its box, the list stays inside the window.
+  await textarea.fill('');
+  await textarea.dispatchEvent('input');
+  await page.setViewportSize({ width: 720, height: 480 });
+  await page.locator('#chat .landing .recent .thread').first().click();
+  expect(await layoutProblems(page)).toEqual([]);
+  await button.click();
+  const box = await page.locator('#chat .popover').boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual(480);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  await expect(page).toHaveScreenshot('home-chat-narrow.png');
 });
 
 // The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with

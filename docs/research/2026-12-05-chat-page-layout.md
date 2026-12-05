@@ -42,11 +42,11 @@ one of seven sections.
 **A "Chats" pop-up beside New question, the conversation in one centred column, the field pinned
 under it.**
 
-1. No list column. The header keeps the page title, with **Delete…** (when a chat is open),
-   **Chats ⌄** and **New question** (⌘N) on the right.
+1. No list column. The header keeps the page title, with a **⋯** menu holding **Delete chat…**
+   (when a chat is open), **Chats ⌄** and **New question** (⌘N) on the right.
 2. **Chats** opens a popover under the button: a search field (focused), then the chats newest
    first by day, question and time on each row. ↑ ↓ move, ↵ opens, Esc closes and gives focus
-   back to the button; a click outside closes it.
+   back to the button; Tab out of it or a click outside closes it.
 3. The open chat takes the whole content area in one column, centred, at most 720 points wide,
    newest turn in view; a turn keeps the look it shares with the quick sheet (spec 391, D-7). At 900 points the column is about 630 points wide (was 370).
 4. **New question** with nothing asked yet shows "Ask Hyper a question", the field, and the five

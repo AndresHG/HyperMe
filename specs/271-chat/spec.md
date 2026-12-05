@@ -167,12 +167,13 @@ preview: [docs/ux/chat-page-redesign.html](../../docs/ux/chat-page-redesign.html
 where things sit, not what they do: R-1 to R-26 and AC-1 to AC-13 hold unchanged.
 
 - L-1. Chat shall show no list column beside Home's sidebar. The header keeps the page title and
-  holds, on the right, **Delete…** (while a thread is open; it asks once, R-12), **Chats** and
-  **New question** (⌘N, R-10).
+  holds, on the right, a **⋯** menu with **Delete chat…** (while a thread is open; it asks once,
+  R-12, with red only on the confirming button), **Chats** and **New question** (⌘N, R-10).
 - L-2. **Chats** shall open a popover under it holding the search field (R-13), focused, and the
   threads of R-8. ↑ and ↓ move along the rows, ↵ opens the row, a click opens a row; opening a
-  thread, Esc or a click outside closes the popover, and Esc gives focus back to **Chats**.
-  Closing it clears the search.
+  thread, Esc, ⌘N, Tab out of it or a click outside closes the popover, and Esc gives focus back
+  to **Chats**. ↵ right after typing waits for the search to finish. Closing it clears the search.
+  For screen readers the search field is a combobox over a listbox of the rows.
 - L-3. The open thread shall take Home's whole content area in one column, centred, at most 720
   points wide, with the newest turn in view when it opens and while an answer streams. Each turn
   keeps the look it shares with the quick sheet's Chat tab (spec 391, D-7).
@@ -182,9 +183,10 @@ where things sit, not what they do: R-1 to R-26 and AC-1 to AC-13 hold unchanged
 - L-5. The field of R-10 shall sit pinned under the column: one line that grows to six as the user
   types, a send button, and the line "↵ to send · ⇧↵ for a new line · hold fn to dictate". The
   20-turn line of R-11 takes its place in a full thread.
-- L-6. Page tests show Chat in light and dark at 900 by 600 (a thread, the list open) and at 1400
-  by 800 (a thread, New question), and check that the column is wider than 600 points at 900 and
-  720 points, centred, at 1400.
+- L-6. Page tests show Chat in light and dark at 900 by 600 (a thread, the list open), at 1400
+  by 800 (a thread, New question) and at Home's minimum of 720 by 480 (the list open), and check
+  that the column is wider than 600 points at 900 and 720 points, centred, at 1400, and that the
+  list stays inside the window.
 
 Rejected, with reasons in the research note: a collapsible history column (still a second menu
 when open, hidden when closed) and chats nested under Chat in Home's sidebar (mixes navigation and

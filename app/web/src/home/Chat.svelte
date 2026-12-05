@@ -40,6 +40,10 @@
   let listButton = $state<HTMLButtonElement>();
   let listBox = $state<HTMLElement>();
   let searchField = $state<HTMLInputElement>();
+  // The thread actions (L-1): Delete sits in a small menu, never as a bare button.
+  let moreOpen = $state(false);
+  let moreAt = $state({ x: 0, y: 0 });
+  const moreItems: MenuItem[] = [{ id: 'delete', label: 'Delete chat…', danger: true }];
   // New question with nothing asked yet: the page offers the recent chats (L-4).
   const RECENT = 5;
 
@@ -83,11 +87,19 @@
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
+  /** Whether the view is at (or near) its end, so a streaming answer may follow it. */
+  function nearEnd() {
+    return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+  }
+
   /** The field grows with what is typed, up to six lines, then scrolls (L-5). */
   function grow() {
     if (!field) return;
+    const style = getComputedStyle(field);
+    const line = parseFloat(style.lineHeight);
+    const box = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     field.style.height = 'auto';
-    field.style.height = `${Math.min(field.scrollHeight, 6 * 16 + 16)}px`;
+    field.style.height = `${Math.min(field.scrollHeight, 6 * line + box)}px`;
   }
 
   async function openList() {
@@ -113,7 +125,7 @@
     show(id);
   }
 
-  function listKeys(e: KeyboardEvent) {
+  async function listKeys(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -122,9 +134,15 @@
       e.preventDefault();
       const n = threads.length;
       if (n) listAt = (listAt + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
-      listBox?.querySelector<HTMLElement>(`[data-at="${listAt}"]`)?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && e.target === searchField) {
+      listBox?.querySelector<HTMLElement>(`#chat-option-${listAt}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
+      // A search still waiting to run finishes first, so ↵ opens a row of what was typed.
+      if (searchTimer !== undefined) {
+        clearTimeout(searchTimer);
+        searchTimer = undefined;
+        await load();
+      }
       const t = threads[listAt];
       if (t) pick(t.id);
     }
@@ -133,6 +151,24 @@
   function outside(e: MouseEvent) {
     const target = e.target as Node;
     if (listOpen && !listBox?.contains(target) && !listButton?.contains(target)) closeList(false);
+  }
+
+  // Focus leaving the list (Tab, a click elsewhere) closes it, so Esc never meets a list left open.
+  function focusLeft(e: FocusEvent) {
+    const to = e.relatedTarget as Node | null;
+    if (to && (listBox?.contains(to) || listButton?.contains(to))) return;
+    closeList(false);
+  }
+
+  // A click inside the list keeps the focus in its search field (rows and day labels take none).
+  function keepFocus(e: MouseEvent) {
+    if (e.target !== searchField) e.preventDefault();
+  }
+
+  function showMore(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    moreAt = { x: rect.left, y: rect.bottom + 4 };
+    moreOpen = true;
   }
 
   async function send() {
@@ -153,6 +189,8 @@
     } catch (e) {
       error = String(e);
       draft = question;
+      await tick();
+      grow();
     } finally {
       asking = null;
     }
@@ -210,6 +248,7 @@
   function pageKeys(e: KeyboardEvent) {
     if (e.metaKey && e.key.toLowerCase() === 'n') {
       e.preventDefault();
+      closeList(false);
       show(null);
     }
   }
@@ -218,12 +257,19 @@
   function searched() {
     listAt = 0;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(load, 120);
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      load();
+    }, 120);
   }
 
-  // A streaming answer stays in view while it grows.
+  // A streaming answer stays in view while it grows, unless the user scrolled up to read.
+  let following = true;
+  $effect.pre(() => {
+    if (asking?.text !== undefined) following = nearEnd();
+  });
   $effect(() => {
-    if (asking?.text !== undefined) toEnd();
+    if (asking?.text !== undefined && following) toEnd();
   });
 
   onMount(() => {
@@ -255,7 +301,6 @@
   });
 </script>
 
-
 <svelte:window onkeydown={pageKeys} onmousedown={outside} />
 
 <section id="chat" aria-labelledby="chat-title">
@@ -267,10 +312,14 @@
     <div class="tools">
       {#if open !== null}
         {#if confirmDelete}
-          <Button onclick={remove}>Delete chat</Button>
-          <Button variant="borderless" onclick={() => (confirmDelete = false)}>Keep</Button>
+          <span class="confirm" role="group" aria-label="Delete this chat?">
+            <Button onclick={remove}>Delete chat</Button>
+            <Button variant="borderless" onclick={() => (confirmDelete = false)}>Keep</Button>
+          </span>
         {:else}
-          <Button variant="borderless" onclick={() => (confirmDelete = true)} aria-label="Delete this chat…">Delete…</Button>
+          <Button variant="borderless" onclick={showMore} aria-label="More actions for this chat" aria-haspopup="menu">
+            <Icon name="more" size={16} />
+          </Button>
         {/if}
       {/if}
       <span class="anchor">
@@ -278,29 +327,57 @@
           bind:ref={listButton}
           id="chat-list-button"
           onclick={() => (listOpen ? closeList() : openList())}
-          aria-haspopup="dialog"
+          aria-haspopup="listbox"
           aria-expanded={listOpen}
+          aria-controls={listOpen ? 'chat-options' : undefined}
         >Chats <Icon name="chevron" size={12} stroke={1.6} /></Button>
         {#if listOpen}
-          <div class="popover" role="dialog" aria-label="Chats" tabindex="-1" bind:this={listBox} onkeydown={listKeys}>
+          <!-- The list of chats (L-2): a combobox (the search field) over a listbox of rows. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="popover" bind:this={listBox} onkeydown={listKeys} onfocusout={focusLeft} onmousedown={keepFocus}>
             <label class="search" id="chat-search">
               <Icon name="search" size={14} stroke={1.5} />
-              <input bind:this={searchField} bind:value={query} oninput={searched} type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" />
+              <input
+                bind:this={searchField}
+                bind:value={query}
+                oninput={searched}
+                type="search"
+                placeholder="Search chats"
+                aria-label="Search chats"
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="chat-options"
+                aria-autocomplete="list"
+                aria-activedescendant={threads.length ? `chat-option-${listAt}` : undefined}
+              />
             </label>
-            <nav class="threads" aria-label="Chats">
+            <div class="threads" id="chat-options" role="listbox" aria-label="Chats" tabindex="-1">
               {#each days as day (day.label)}
-                <h2>{day.label}</h2>
-                {#each day.items as t (t.id)}
-                  {@const at = threads.indexOf(t)}
-                  <button class="thread" class:on={t.id === open} class:at={at === listAt} data-at={at} onclick={() => pick(t.id)}>
-                    <span class="q">{t.question}</span>
-                    <span class="time">{timeFormat.format(t.updated_ms)}</span>
-                  </button>
-                {/each}
+                <div role="group" aria-labelledby="chat-day-{day.label}">
+                  <h2 id="chat-day-{day.label}">{day.label}</h2>
+                  {#each day.items as t (t.id)}
+                    {@const at = threads.indexOf(t)}
+                    <!-- svelte-ignore a11y_click_events_have_key_events -->
+                    <div
+                      class="thread"
+                      class:on={t.id === open}
+                      class:at={at === listAt}
+                      id="chat-option-{at}"
+                      role="option"
+                      aria-selected={at === listAt}
+                      tabindex="-1"
+                      onclick={() => pick(t.id)}
+                    >
+                      <span class="q">{t.question}</span>
+                      <span class="time">{timeFormat.format(t.updated_ms)}</span>
+                    </div>
+                  {/each}
+                </div>
               {:else}
                 <p class="empty">{query.trim() ? 'No chat holds those words.' : 'No chats yet.'}</p>
               {/each}
-            </nav>
+            </div>
           </div>
         {/if}
       </span>
@@ -370,13 +447,14 @@
           placeholder={open === null ? 'Ask a question' : 'Ask a follow-up'}
           aria-label={open === null ? 'Ask a question' : 'Ask a follow-up'}
         ></textarea>
-        <Button variant="primary" size="small" onclick={send} disabled={!draft.trim() || !!asking} aria-label="Send">
+        <Button variant="primary" onclick={send} disabled={!draft.trim() || !!asking} aria-label="Send">
           <Icon name="send" size={14} stroke={1.8} />
         </Button>
       </div>
       <p class="hint">↵ to send · ⇧↵ for a new line · hold fn to dictate</p>
     {/if}
   </div>
+  <Menu items={moreItems} bind:open={moreOpen} x={moreAt.x} y={moreAt.y} label="Chat actions" onpick={() => (confirmDelete = true)} />
   <Menu items={models} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} label="Switch model" onpick={(id) => regenerate(id)} />
 </section>
 
@@ -386,20 +464,25 @@
   #chat { display: flex; flex-direction: column; height: 100%; max-width: none; }
   .tools { display: flex; align-items: center; gap: var(--space-2); flex: none; }
   .anchor { position: relative; }
+  .confirm { display: flex; gap: var(--space-1); }
+  .confirm > :global(.button:first-child) { color: var(--color-red-text); }
   .popover {
     position: absolute; top: calc(100% + var(--space-1)); right: 0; z-index: 20;
-    width: 320px; max-height: min(420px, 60vh); display: flex; flex-direction: column;
-    background: var(--color-content-bg); border-radius: var(--radius-card); box-shadow: var(--shadow-popover);
-    padding: var(--space-2); outline: none;
+    width: 320px; max-height: min(420px, calc(100vh - 140px)); display: flex; flex-direction: column;
+    background: var(--color-card-bg); border-radius: var(--radius-card); box-shadow: var(--shadow-popover);
+    padding: var(--space-2); transform-origin: top right;
+    animation: pop var(--duration) var(--easing);
   }
+  @keyframes pop { from { opacity: 0; transform: scale(0.97); } }
   .search { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height); padding: 0 var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-control-bg); color: var(--color-label-secondary); flex: none; }
   .search:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   .search input { border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; flex: 1; min-width: 0; }
-  .threads { overflow-y: auto; margin-top: var(--space-1); }
-  h2 { margin: var(--space-3) 0 var(--space-1); padding: 0 var(--space-2); }
-  .thread { display: flex; align-items: baseline; gap: var(--space-2); width: 100%; min-height: var(--row-height); text-align: left; border: 0; background: none; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); color: var(--color-label); font: inherit; cursor: default; }
+  .threads { overflow-y: auto; margin-top: var(--space-1); outline: none; }
+  h2 { font-size: var(--text-subheadline); margin: var(--space-3) 0 var(--space-1); padding: 0 var(--space-2); }
+  .thread { display: flex; align-items: center; gap: var(--space-2); width: 100%; box-sizing: border-box; height: var(--row-height); text-align: left; border: 0; background: none; padding: 0 var(--space-2); border-radius: var(--radius-control); color: var(--color-label); font: inherit; font-size: var(--text-body); cursor: default; }
   .thread:hover, .thread.at { background: var(--color-hover); }
   .thread.on { background: var(--color-accent-selected); }
+  .thread:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); outline-offset: 0; }
   .thread .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .thread .time { flex: none; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
   .popover .empty { padding: var(--space-3) var(--space-2); margin: 0; }
@@ -412,13 +495,14 @@
   .landing h2 { padding: 0; margin-top: var(--space-6); }
   .recent { display: flex; flex-direction: column; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); padding: var(--space-1); }
   .all { margin-top: var(--space-2); }
-  .turns > :global(:last-child) { border-bottom: 0; }
   .ask { flex: none; padding-top: var(--space-3); }
   .ask .note { margin: 0; padding: var(--space-3) 0; text-align: center; }
-  .composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-card); background: var(--color-control-bg); box-shadow: var(--shadow-card); }
+  .composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-card); background: var(--color-card-bg); }
   .composer:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
-  textarea { flex: 1; resize: none; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }
+  textarea { flex: 1; resize: none; transition: height var(--duration) var(--easing); user-select: text; -webkit-user-select: text; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }
   textarea:focus-visible { outline: none; }
   .hint { margin: var(--space-1) 0 0; text-align: center; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
+  .turns { user-select: text; -webkit-user-select: text; }
+  @media (max-width: 830px) { header .lead { display: none; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 </style>
