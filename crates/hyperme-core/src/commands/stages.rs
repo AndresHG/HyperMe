@@ -97,12 +97,14 @@ impl Context {
         if today != now.date() {
             line.push_str(&format!(
                 " The task list's day is still {} {} (the day turns over at {:02}:{:02}), so \
-\"today\" means {} and \"tomorrow\" {}; times and \"in N hours\" count from now.",
+\"today\" means {} and \"tomorrow\" {}; times and \"in N hours\" count from now. \
+\"Tonight\" means the coming night ({} night).",
                 today.weekday(),
                 iso(today),
                 self.rules.day_start.hour(),
                 self.rules.day_start.minute(),
                 today.weekday(),
+                now.weekday(),
                 now.weekday(),
             ));
         }

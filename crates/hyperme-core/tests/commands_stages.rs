@@ -414,7 +414,7 @@ async fn a_disagreeing_date_keeps_both() {
 /// AC-6 (R-11, spec 92 Day start): "tomorrow" said at 00:25 on Saturday 5 December, in
 /// Europe/Madrid with Day start 04:00, is still said on Friday's list, so it means Saturday 5; at
 /// 04:01 the day has turned and it means Sunday 6. The prompt states the clock moment first, then
-/// the task list's day.
+/// the task list's day and what "tonight" means.
 #[tokio::test]
 async fn tomorrow_counts_from_the_day_start() {
     let rules = DayRules::default();
@@ -423,7 +423,8 @@ async fn tomorrow_counts_from_the_day_start() {
             datetime!(2026-12-05 00:25),
             "Now is Saturday 2026-12-05 00:25, time zone Europe/Madrid. The task list's day is \
 still Friday 2026-12-04 (the day turns over at 04:00), so \"today\" means Friday and \"tomorrow\" \
-Saturday; times and \"in N hours\" count from now.",
+Saturday; times and \"in N hours\" count from now. \"Tonight\" means the coming night \
+(Saturday night).",
             "2026-12-05",
         ),
         (

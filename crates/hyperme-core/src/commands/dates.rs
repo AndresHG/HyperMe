@@ -239,10 +239,15 @@ pub fn resolve_as(words: &str, now: PrimitiveDateTime, reading: Reading) -> Opti
 
 /// [`resolve_as`] by `rules`' day start (spec 92, Day start): the day words ("today",
 /// "tomorrow", a weekday, "in 3 days") count from the day the task list is on
-/// ([`DayRules::day_of`]), which before the day start is the day before `now`'s date; and a
-/// time before the day start is the night at the end of the day named, the next calendar date
-/// ("today at 2" said at 01:00 on Saturday is Saturday 02:00, as Friday's list counts it). A
-/// time alone ("at 10") is still the next time the clock shows it.
+/// ([`DayRules::day_of`]), which before the day start is the day before `now`'s date. A time
+/// alone ("at 10") is the next time the clock shows it.
+///
+/// A day word with a time keeps its calendar meaning ("tomorrow at 1am" said on Thursday
+/// afternoon is Friday 01:00), except in the after-midnight window, between midnight and the
+/// day start, where the list is still on the day before: there a time before the day start is
+/// the night at the end of the day named ("today at 2" said at 01:00 on Saturday is Saturday
+/// 02:00, "tomorrow at 1am" is Sunday 01:00), and a time that would be past is on the clock's day
+/// ("today at 10" said at 01:00 on Saturday is Saturday 10:00).
 pub fn resolve_on(
     words: &str,
     now: PrimitiveDateTime,
@@ -260,11 +265,16 @@ pub fn resolve_on(
     if !whole {
         return None;
     }
+    let after_midnight = now.time() < rules.day_start;
     match (day, time) {
-        (Some(date), Some(t)) if t < rules.day_start => Some(Said {
-            date: date.next_day()?,
-            time: Some(t),
-        }),
+        (Some(date), Some(t))
+            if after_midnight && (t < rules.day_start || date.with_time(t) <= now) =>
+        {
+            Some(Said {
+                date: date.next_day()?,
+                time: Some(t),
+            })
+        }
         (Some(date), time) => Some(Said { date, time }),
         // A time alone is today, or tomorrow once it has passed.
         (None, Some(t)) => Some(Said {
