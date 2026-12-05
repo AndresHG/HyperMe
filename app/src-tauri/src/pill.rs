@@ -884,6 +884,7 @@ pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
 
 /// The Edit form's height under the card's title: the account line, To and Subject rows, the
 /// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
+#[cfg(target_os = "macos")]
 pub const DRAFT_FORM: f64 = CARD_LINE + 2.0 * CARD_ROW + 6.0 * CARD_LINE + 8.0 + CARD_LINE;
 
 #[cfg(target_os = "macos")]
