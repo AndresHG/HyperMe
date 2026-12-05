@@ -13,11 +13,23 @@ clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
 futures-util = "0.3.34"
 hound = "3.5.1"
+# --commands runs the app's own command stages (specs/27-voice-commands): the keyword table, the
+# classifier and stage 3 prompts, the tool schemas and their check, and the app's HTTP client
+# for them, so the bench measures what ships. Path dependencies on this repository's crates.
+hyperme-core = { path = "../../crates/hyperme-core" }
+hyperme-providers = { path = "../../crates/hyperme-providers" }
 # native-tls keeps the TLS stack on the system library (Security.framework on macOS).
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "multipart", "native-tls"] }
 serde_json = "1.0.154"
+# The command's clock and the expected days in --commands. Already in the tree through
+# hyperme-core.
+time = { version = "0.3.55", default-features = false, features = ["std"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
+
+# Its own workspace: in a worktree under .claude/worktrees, Cargo would otherwise walk past this
+# repository's root (which excludes spikes) to the main checkout's root and refuse to build.
+[workspace]
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["io-util", "test-util"] }
