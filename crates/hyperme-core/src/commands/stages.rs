@@ -224,6 +224,17 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             },
         };
         noted(&tools, sure);
+        // Spec 381 R-23b: a draft in a mail thread has no fields to fill, so stage 3 is skipped
+        // and no model sees the follow-up for it.
+        if let Some(call) = self.without_fields(&tools) {
+            tracing::Span::current().record("tool", call.tool.name.as_str());
+            return Understood::Call {
+                call,
+                dates: Vec::new(),
+                sure,
+                by_fallback: false,
+            };
+        }
         let fields = tracing::info_span!(
             "fields",
             tools_offered = tools.len() as u64,
@@ -302,6 +313,22 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             },
             Err(refusal) => Understood::Refused(refusal),
         }
+    }
+
+    /// The call when the only tool offered (besides `just_dictation`) takes no fields:
+    /// `draft_reply` (spec 381 R-23b).
+    fn without_fields(&self, tools: &[String]) -> Option<ValidCall<'a>> {
+        let mut real = tools.iter().filter(|t| t.as_str() != "just_dictation");
+        let (Some(only), None) = (real.next(), real.next()) else {
+            return None;
+        };
+        (only == crate::mail::summary::DRAFT_REPLY)
+            .then(|| self.registry.get(only))
+            .flatten()
+            .map(|tool| ValidCall {
+                tool,
+                arguments: serde_json::json!({}),
+            })
     }
 
     fn check(&self, offered: &[&str], answer: ModelAnswer) -> Result<ValidCall<'a>, Refusal> {

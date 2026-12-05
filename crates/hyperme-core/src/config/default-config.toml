@@ -164,6 +164,33 @@ words = [
 ]
 tools = ["create_event"]
 
+# Mail summaries (0.3 preview, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
+# Chat thread with the summary. The thread is found on this Mac from the words; the model never
+# picks it.
+[[commands.keywords]]
+command = "mail"
+description = "summarize one email thread"
+# Only when the command opens with these words, so "remind me to summarise the email from the
+# bank" stays a task.
+words = [
+  "summarize the mail from", "summarise the mail from", "summarize the email from",
+  "summarise the email from", "summarize the emails from", "summarise the emails from",
+  "resume el correo de", "resúmeme el correo de", "resume el email de", "resúmeme el email de",
+]
+tools = ["summarize_mail"]
+opens = true
+
+# A draft asked in a mail thread in Chat (0.3 preview, spec 381 R-23): offered only there, so
+# these words mean nothing new anywhere else.
+[[commands.keywords]]
+command = "draft_reply"
+description = "write a reply draft to the email this chat is about, or rework the last draft"
+words = [
+  "draft", "borrador", "make it shorter", "make it longer", "hazlo más corto",
+  "hazlo más largo",
+]
+tools = ["draft_reply"]
+
 [[commands.keywords]]
 command = "question"
 description = "any question, including what is on the list today"

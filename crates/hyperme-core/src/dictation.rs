@@ -788,8 +788,12 @@ where
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
             let early = match (&routed, commands.as_ref()) {
+                // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
+                // router even when they open with an edit's verb ("summarize …").
                 (Route::Command { text }, Some(c))
-                    if !is_question(text) && !reads_as_edit(text) =>
+                    if !is_question(text)
+                        && (!reads_as_edit(text)
+                            || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
                     Some((c, text.clone(), None))
                 }

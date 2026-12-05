@@ -922,6 +922,76 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
+// Spec 381 slice 5 (AC-14, AC-19; R-22, R-27): a mail thread in Chat is named by its sender and
+// subject in the list, and its summary and follow-ups show as plain text: a tag, a Markdown link
+// and a web address stay text, with no live link. Invented data only.
+test('home-chat-mail', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const threads = [
+      { id: 5, started_ms: now - 60000, updated_ms: now - 60000, question: 'summarize the mail from Alex', turns: 2, title: 'Alex Rivera · Invoice 1042', mail: true },
+      { id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'What is the capital of Peru?', turns: 1, title: null, mail: false },
+    ];
+    const turn = (id, question, answer, mail = false) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false, mail });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // A search that leaves the open mail thread out of the list (security review of PR 521).
+      chat_search: () => threads.filter((t) => !t.mail),
+      chat_turns: ({ thread }) => thread === 5
+        ? [
+          turn(51, 'summarize the mail from Alex', 'Alex asks you to confirm the payment date of invoice 1042. <b>Pay here</b>: [portal](https://pay.example.test/1042) https://pay.example.test/1042', true),
+          turn(52, 'draft a response', 'Draft saved in Gmail', true),
+        ]
+        : [turn(11, 'What is the capital of Peru?', 'Lima. https://example.com/peru')],
+    };
+  });
+  await open(page, 'home.html#chat/5');
+  const list = page.locator('#chat nav.threads');
+  await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
+  await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
+  const answer = page.locator('#chat .answer').first();
+  await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  // R-23a: a draft's line offers no Regenerate or Switch model.
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-chat-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A search that leaves the open mail thread out of the list changes nothing in it: still no
+  // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-search input').fill('Peru');
+  await expect(list.locator('.thread')).toHaveCount(1);
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await page.locator('#chat-search input').fill('');
+  // Another thread keeps its links (spec 271, R-18).
+  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
+});
+
+// Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
+// both by sender and subject, keyed 1 and 2, and a pick sends only its number.
+test('pill-mail-choose', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 160 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'command', serial: 9, step: 'choose', title: 'Which mail?', lines: [],
+    options: ['Alex Rivera · Invoice 1042', 'Alex Rivera · Lunch on Friday'],
+    main: null, second: null, attention: null, similar: [], note: null, draft: null,
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Which mail?');
+  await expect(page.locator('#card')).toContainText('Alex Rivera · Lunch on Friday');
+  await expect(page).toHaveScreenshot('pill-mail-choose.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button', { hasText: 'Invoice 1042' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
@@ -1334,7 +1404,7 @@ test('sheet', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A link opens through Chat's own command (web links only).
   await answer.locator('a').click();
-  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit', thread: 2 }]);
 
   // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
   await sheetKey(page, 'tab-4');

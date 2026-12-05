@@ -898,6 +898,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 let follow_up = lock(&app).follow_up.take();
                 if let Some(thread) = follow_up {
                     let _ = with_history_mut(&app, |h| h.card_closed(thread));
+                    crate::mail_summary::prune(&app);
                 }
                 let edited = lock(&app).edited.take();
                 if let Some(text) = edited {
@@ -1588,6 +1589,16 @@ pub fn dismiss_unfinished_answer(app: &AppHandle) {
     }
 }
 
+/// The thread of the answer card a question would continue, without taking it (spec 381 R-23):
+/// the router asks whether a follow-up is in a mail thread.
+pub fn shown_answer_thread(app: &AppHandle) -> Option<i64> {
+    let shared = lock(app);
+    match shared.card.card() {
+        Some(pill::Card::Answer(view)) => Some(view.thread),
+        _ => shared.follow_up,
+    }
+}
+
 /// The thread a question continues (spec 271, R-5): the answer card on screen, or the one the
 /// dictation that asked it replaced. Taken once.
 pub fn open_answer_thread(app: &AppHandle) -> Option<i64> {
@@ -1680,6 +1691,7 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
         crate::mail_draft::Target {
             account: row.account.clone(),
             thread: row.thread.clone(),
+            chat: None,
         },
     );
     Ok(())
@@ -1868,6 +1880,8 @@ fn next_command_card(
 ) {
     match next {
         Some((step, view)) => arm_command_card(app, step, view),
+        // A summary ends on the answer card, which lives on as any answer's (spec 381 R-22).
+        None if lock(app).question_card => {}
         None => settle(app),
     }
 }
@@ -2215,6 +2229,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     {
         crate::chats::cancel_answer();
         let _ = with_history_mut(app, |h| h.card_closed(thread));
+        crate::mail_summary::prune(app);
     }
     if unfinished {
         crate::chats::cancel_answer();

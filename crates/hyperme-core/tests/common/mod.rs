@@ -623,6 +623,10 @@ pub struct FakeEdits {
     pub questions: Option<FakeQuestions>,
     /// A command handler (spec 27, slice 6), answering every command with this.
     pub commands: Option<FakeCommands>,
+    /// The 0.3 preview switch (spec 381 slice 5).
+    pub v0_3: bool,
+    /// A mail thread's answer card is on screen (spec 381 R-23).
+    pub in_mail: bool,
 }
 
 impl FakeEdits {
@@ -633,7 +637,30 @@ impl FakeEdits {
             paste_fails: false,
             questions: None,
             commands: None,
+            v0_3: false,
+            in_mail: false,
         }
+    }
+}
+
+/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23).
+struct MailAware {
+    inner: FakeCommands,
+    in_mail: bool,
+}
+
+impl hyperme_core::commands::handler::CommandHandler for MailAware {
+    fn run(
+        &self,
+        command: hyperme_core::commands::handler::Command,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
+    > {
+        self.inner.run(command)
+    }
+
+    fn in_mail_thread(&self) -> bool {
+        self.in_mail
     }
 }
 
@@ -942,7 +969,8 @@ impl Harness {
         };
         let mut engine = Engine::new(parts, settings, status_tx);
         if let Some(edits) = edits {
-            let config = hyperme_core::config::Config::default();
+            let mut config = hyperme_core::config::Config::default();
+            config.preview.v0_3 = edits.v0_3;
             engine.edits(Some(hyperme_core::dictation::Edits::from_config(
                 &config,
                 Arc::new(edits.selection),
@@ -951,7 +979,10 @@ impl Harness {
                 engine.commands(Some(
                     hyperme_core::commands::handler::Commands::from_config(
                         &config,
-                        Arc::new(commands),
+                        Arc::new(MailAware {
+                            inner: commands,
+                            in_mail: edits.in_mail,
+                        }),
                     ),
                 ));
             }

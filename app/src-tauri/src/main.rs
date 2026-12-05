@@ -73,6 +73,8 @@ mod gate391;
 #[cfg(target_os = "macos")]
 mod mail_draft;
 #[cfg(target_os = "macos")]
+mod mail_summary;
+#[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
 mod tasks;

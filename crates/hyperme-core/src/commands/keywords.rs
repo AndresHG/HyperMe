@@ -25,6 +25,11 @@ pub struct KeywordRow {
     /// The tools offered when the row matches: names, or patterns with `*` for connector tools
     /// (`*__create_issue`).
     pub tools: Vec<String>,
+    /// The row matches only when one of its keywords opens the command, so the same words later
+    /// in another command ("remind me to summarise the email from the bank") leave it alone
+    /// (spec 381, review of PR 521). Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
 }
 
 /// How sure stage 1 is.
@@ -132,8 +137,12 @@ fn row_tools(registry: &ToolRegistry, row: &KeywordRow) -> Vec<String> {
     tools
 }
 
-/// The built-in tools that exist only while the 0.3 preview is on (spec 232 R-36).
-const V0_3_TOOLS: [&str; 1] = [super::event::CREATE_EVENT];
+/// The built-in tools that exist only while the 0.3 preview is on (spec 232 R-36; spec 381 R-1).
+const V0_3_TOOLS: [&str; 3] = [
+    super::event::CREATE_EVENT,
+    crate::mail::summary::SUMMARIZE_MAIL,
+    crate::mail::summary::DRAFT_REPLY,
+];
 
 /// The keyword rows of `config`, without those whose every tool exists only in 0.3 while the
 /// 0.3 preview is off, so words such as "schedule" read as on 0.2 (spec 232 R-36).
@@ -209,7 +218,11 @@ impl KeywordTable {
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         self.rows
             .iter()
-            .filter(|(_, keywords)| keywords.iter().any(|k| find(k, &said, &folded).is_some()))
+            .filter(|(row, keywords)| {
+                keywords
+                    .iter()
+                    .any(|k| find(k, &said, &folded).is_some_and(|f| !row.opens || f.start == 0))
+            })
             .map(|(row, _)| row.command.as_str())
             .collect()
     }
@@ -226,6 +239,9 @@ impl KeywordTable {
             let Some(at) = found.iter().map(|f| f.start).min() else {
                 continue;
             };
+            if row.opens && at != 0 {
+                continue;
+            }
             let tools = row_tools(registry, row);
             if !tools.is_empty() {
                 matched.push((row, at, tools, found));

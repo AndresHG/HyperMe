@@ -91,9 +91,9 @@ export const commands = {
 	/**  Show in Finder (R-12). */
 	samplesReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_reveal", undefined, options),
 	/**  Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8). */
-	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_threads", { before, limit }, options),
+	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_threads", { before, limit }, options),
 	/**  Threads whose questions or answers hold every word of `query` (R-13). */
-	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_search", { query, before, limit }, options),
+	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_search", { query, before, limit }, options),
 	/**  The turns of one thread, oldest first. */
 	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
 	/**  Deletes a thread with its turns and audio (R-12, R-21). */
@@ -132,7 +132,7 @@ export const commands = {
 	 */
 	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
 	/**  Opens a link from an answer in the browser. */
-	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
 	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 	 *  of PR 348).
@@ -837,13 +837,34 @@ export type ChatInfo = {
 export type ChatProgress = [number, string];
 
 /**  One row of Chat's list. */
-export type ChatThread = {
+export type ChatThread = ChatThread_Serialize | ChatThread_Deserialize;
+
+/**  One row of Chat's list. */
+export type ChatThread_Deserialize = {
 	id: number,
 	started_ms: number,
 	updated_ms: number,
 	/**  The thread's first question. */
 	question: string,
 	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title?: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
+};
+
+/**  One row of Chat's list. */
+export type ChatThread_Serialize = {
+	id: number,
+	started_ms: number,
+	updated_ms: number,
+	/**  The thread's first question. */
+	question: string,
+	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -862,6 +883,11 @@ export type ChatTurn_Deserialize = {
 	model?: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -877,6 +903,11 @@ export type ChatTurn_Serialize = {
 	model: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**

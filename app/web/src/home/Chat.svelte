@@ -14,6 +14,8 @@
   // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
   let { thread = null }: { thread?: number | null } = $props();
   const MAX_TURNS = 20;
+  // A draft's line in a mail thread (spec 381 R-24): not an answer, so not regenerated (R-23a).
+  const DRAFT_LINES = ['Draft saved in Gmail', 'Draft dropped'];
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
   let query = $state('');
@@ -42,6 +44,10 @@
     return groups;
   });
   const full = $derived(turns.length >= MAX_TURNS);
+  // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
+  // show as plain text with no live link.
+  // Taken from the open thread's own turns, never the list, which a search may leave it out of.
+  const mail = $derived(turns.some((t) => t.mail));
 
   async function load() {
     // A slower earlier search never overwrites a newer one.
@@ -124,7 +130,7 @@
   }
 
   function openLink(href: string) {
-    commands.chatOpenLink(href).catch((why) => (error = String(why)));
+    commands.chatOpenLink(href, open).catch((why) => (error = String(why)));
   }
 
   function fieldKeys(e: KeyboardEvent) {
@@ -202,7 +208,7 @@
         <h2>{day.label}</h2>
         {#each day.items as t (t.id)}
           <button class="thread" class:on={t.id === open} onclick={() => show(t.id)}>
-            <span class="q">{t.question}</span>
+            <span class="q">{t.title ?? t.question}</span>
             <span class="time">{timeFormat.format(t.updated_ms)}</span>
           </button>
         {/each}
@@ -213,10 +219,10 @@
     <div class="thread-view">
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} onlink={openLink}>
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail} onlink={openLink}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
-              {#if i === turns.length - 1}
+              {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}
                 <Button size="small" variant="borderless" onclick={() => regenerate(null)}>Regenerate</Button>
                 <Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>
               {/if}
@@ -224,7 +230,7 @@
           </Turn>
         {/each}
         {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
-          <Turn pending question={asking.question} answer={asking.text} onlink={openLink} />
+          <Turn pending question={asking.question} answer={asking.text} plain={mail} onlink={openLink} />
         {/if}
       </div>
       <p class="sr" aria-live="polite">{announce}</p>

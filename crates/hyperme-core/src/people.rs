@@ -107,6 +107,15 @@ pub struct Candidate {
     pub seen: usize,
 }
 
+/// The words a mailbox is matched on, folded: those of its display name and of its address
+/// before the @. The finder of spec 381 (R-21) matches a sender with these, as `candidates` does.
+pub(crate) fn name_words(mailbox: &Mailbox) -> Vec<String> {
+    words_of(
+        mailbox.name.as_deref(),
+        mailbox.address.as_deref().unwrap_or_default(),
+    )
+}
+
 /// The words a name is matched on: those of its display name and of its address before the @.
 fn words_of(name: Option<&str>, address: &str) -> Vec<String> {
     let local = address.split('@').next().unwrap_or_default();

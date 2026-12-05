@@ -87,6 +87,7 @@ pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String
         crate::mail_draft::Target {
             account,
             thread: mirror.reference.clone(),
+            chat: None,
         },
     );
     Ok(())
