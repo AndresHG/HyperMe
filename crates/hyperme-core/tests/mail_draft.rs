@@ -398,6 +398,14 @@ fn r12_the_request_never_decides_for_the_user() {
     );
     // A mail that asks nothing gets a short acknowledgement.
     assert!(system.contains("asks nothing"), "{system}");
+    // The words around a blank answer as the user would: no hedge, no question back (slice 7
+    // rerun: "I don't know yet if I can come, I'll confirm [yes or no]").
+    assert!(
+        system.contains("as if Sam Example had answered, the blank standing for the answer"),
+        "{system}"
+    );
+    assert!(system.contains("never say Sam Example is unsure or will confirm later"));
+    assert!(system.contains("never ask the sender to choose instead"));
     // The earlier rules stay.
     assert!(system.contains("[date]") && system.contains("square brackets"));
 }

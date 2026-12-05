@@ -66,7 +66,7 @@ pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     }
 }
 
-/// The draft request (R-15, `reply_v2`: slice 7 added the rules that never decide for the user): one system message with the rules, and one user
+/// The draft request (R-15, `reply_v3`: slice 7 added the rules that never decide for the user and the words around a blank): one system message with the rules, and one user
 /// message with each message of the thread wrapped as data, the earlier turns and the last
 /// draft in their data wrapper, and the user's words between their own tags. Mail text never
 /// sits in the system message.
@@ -85,7 +85,9 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          Never decide for {who}: when the last message offers options, asks yes or no (to come, \
          attend or confirm) or asks something only the user knows (whether something arrived, \
          allergies, who comes, a date they can give), do not choose or answer; write a blank \
-         such as [Thursday or Friday], [yes or no] or [date].\n\
+         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
+         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
+         later, and never ask the sender to choose instead.\n\
          Add no proposal, deadline, meeting, question or request that the thread does not ask \
          for. When the last message asks nothing (a receipt, a notice, thanks), write only a \
          short acknowledgement.\n\
