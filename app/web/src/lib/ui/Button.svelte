@@ -32,7 +32,8 @@
   .button:active:not(:disabled) { background: var(--color-pressed); }
   .button:disabled { color: var(--color-label-tertiary); }
   .primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
-  .primary:active:not(:disabled) { filter: brightness(0.92); }
+  /* Pressed, a primary button names its own fill: the default button's pressed rule is stronger. */
+  .primary:active:not(:disabled) { background: var(--color-accent-strong); border-color: var(--color-accent-strong); }
   /* Disabled, a primary button looks as a disabled default button does, like a Mac's default button. */
   .primary:disabled { background: var(--color-control-bg); border-color: var(--color-control-border); color: var(--color-label-tertiary); }
   .borderless { border-color: transparent; background: transparent; }

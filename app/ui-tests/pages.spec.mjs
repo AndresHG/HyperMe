@@ -736,6 +736,81 @@ test('controls-disabled-primary', async ({ page }) => {
   await page.mouse.up();
 });
 
+// Review of PR 519: a pressed primary button keeps an accent fill (--color-accent-strong, "the
+// accent, pressed"), never the default button's --color-pressed. Read straight after mouse.down.
+const fills = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color }; };
+const token = (page, name) => page.evaluate((n) => {
+  const probe = document.createElement('i');
+  probe.style.backgroundColor = `var(${n})`;
+  document.body.append(probe);
+  const value = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return value;
+}, name);
+async function pressedLook(page, locator) {
+  const box = await locator.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const look = await locator.evaluate(fills);
+  // Let go elsewhere, so the press is not a click.
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  return look;
+}
+
+test('controls-primary-pressed', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  const strong = await token(page, '--color-accent-strong');
+  for (const name of ['Primary', 'Large']) {
+    const look = await pressedLook(page, page.getByRole('button', { name, exact: true }));
+    expect(look.bg).toBe(strong);
+    expect(look.bg).not.toBe(await token(page, '--color-pressed'));
+  }
+});
+
+test('settings-main-pressed', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('diagnostics'));
+  const button = page.getByRole('button', { name: 'Report a problem…' });
+  await expect(button).toBeVisible();
+  expect((await pressedLook(page, button)).bg).toBe(await token(page, '--color-accent-strong'));
+  await expect(page.locator('#report')).toHaveCount(0);
+});
+
+// The Svelte Button, .ui-button.primary and .ui-native button.main look the same in every state.
+test('controls-primary-parity', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  await page.evaluate(() => {
+    const line = document.createElement('div');
+    line.className = 'ui-native';
+    line.innerHTML = '<button class="main">Main</button> <button class="main" disabled>Main off</button> '
+      + '<button class="ui-button primary">Ui primary</button> <button class="ui-button primary" disabled>Ui primary off</button>';
+    document.querySelector('main').prepend(line);
+  });
+  const kinds = {
+    svelte: ['Primary', 'Primary disabled'],
+    native: ['Main', 'Main off'],
+    css: ['Ui primary', 'Ui primary off'],
+  };
+  const states = {};
+  for (const [kind, [on, off]] of Object.entries(kinds)) {
+    const enabled = page.getByRole('button', { name: on, exact: true });
+    const disabled = page.getByRole('button', { name: off, exact: true });
+    await page.mouse.move(0, 0);
+    const rest = await enabled.evaluate(fills);
+    await enabled.hover();
+    const hover = await enabled.evaluate(fills);
+    const pressed = await pressedLook(page, enabled);
+    const off1 = await disabled.evaluate(fills);
+    const offPressed = await pressedLook(page, disabled);
+    states[kind] = { rest, hover, pressed, disabled: off1, disabledPressed: offPressed };
+  }
+  expect(states.native).toEqual(states.svelte);
+  expect(states.css).toEqual(states.svelte);
+  expect(states.svelte.disabledPressed).toEqual(states.svelte.disabled);
+  expect(states.svelte.pressed.bg).toBe(await token(page, '--color-accent-strong'));
+});
+
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
