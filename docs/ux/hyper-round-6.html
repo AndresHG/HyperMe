@@ -174,7 +174,7 @@
 
 <h1>Hyper, round six: the things around Hyper</h1>
 <p class="lede">5 December 2026. Hyper itself stays as you have it: the look with more volume, 96 pt, no feet, the red dot while dictating, waiting alive with a breath, a blink and a small movement every 20 to 60 seconds. This page is about what sits around it, which is not designed yet: the mark when something waits, the label when you point at Hyper, whether two sets of bars show while you dictate, how words like "Pasted" and errors look beside Hyper, the working look with Reduce motion, and, as a preview of later, how Hyper tells you something. Each section has two or three options with one recommended and what each takes to build. It is a sketch in the browser; the real Hyper is drawn natively on the Mac. Pick a letter in each section and copy the line at the end, or just say the letters.</p>
-<p class="lede"><b>Answered on 5 December 2026.</b> You picked 1 B in amber, 2 A, 3 A, 4a A, 4b A, 5 A and 6 A. Only the mark is new work; the rest stays as built, and 6 is a direction for later. One thing is left to choose: which amber (section 1).</p>
+<p class="lede"><b>Answered on 5 December 2026.</b> You picked 1 B in amber, 2 A, 3 A, 4a A, 4b A, 5 A and 6 A. Only the mark is new work; the rest stays as built, and 6 is a direction for later. Two choices are left: which amber (section 1), and 1b, what happens to the mark while Hyper works (also section 1).</p>
 <div class="box">
   <h3>What you said</h3>
   <ul>
@@ -281,7 +281,7 @@
 <h2 id="s7">7. A play-through with your picks</h2>
 <p class="muted">Half a minute of a day (about 33 s), sped up, at real size: something arrives and waits, you point at Hyper, dictate a line, dictate hands-free, the speech service fails once, and Hyper tells you about a meeting. The breaths and the words are shortened here so it fits; the sections show the real timings. Change any pick here or in its section.</p>
 <div class="bar local" id="scene-picks"></div>
-<p class="muted" style="margin-top:0">Each pick shows when the play-through reaches its step (press Play), except the mark, which shows at once while something waits. "Words" shows with Dictating A: with B the old pill says "Pasted", as today. The "Working, Reduce motion" pick shows only with the page's Reduce motion switch on.</p>
+<p class="muted" style="margin-top:0">Each pick shows when the play-through reaches its step (press Play), except the mark, which shows at once while something waits. "Mark while working" (1b) shows each time Hyper works after a dictation; until you choose it, the mark is drawn as in A. "Words" shows with Dictating A: with B the old pill says "Pasted", as today. The "Working, Reduce motion" pick shows only with the page's Reduce motion switch on.</p>
 <div class="bar local">
   <span class="seg" data-opt="play"><button data-v="play">Play</button><button data-v="pause">Pause</button></span>
   <span class="seg acts"><button data-act="restart">Start again</button></span>
@@ -295,7 +295,7 @@
 </div>
 
 <h2 id="s8">8. Tell me what to change</h2>
-<p class="muted">Answered on 5 December 2026: the buttons below show your picks. One choice is left: which amber for the mark (section 1). Change anything here or in the sections, then copy the line at the bottom.</p>
+<p class="muted">Answered on 5 December 2026: the buttons below show your picks. Two choices are left: which amber for the mark (section 1), and 1b, the mark while Hyper works; both start not chosen. Change anything here or in the sections, then copy the line at the bottom.</p>
 <div id="questions"></div>
 <p><textarea id="answers" rows="3" readonly aria-label="Your picks"></textarea></p>
 <p><button class="btn" data-act="copy">Copy my picks</button> <span class="muted" id="copied"></span></p>
@@ -361,13 +361,13 @@
     ] },
     { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix in pull request 506)?', opts: [
       { v: 'one', l: 'A', picked: true, short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
-        text: 'What pull request 506 does (merged into master on 5 December 2026 and installed on your Mac the night of 4 to 5 December 2026 (master 8ce53d9, which has pull requests 506 and 515); your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until pull request 515 moves them into Hyper\'s pill.',
+        text: 'What pull request 506 does (merged into master on 5 December 2026 and installed on your Mac the night of 4 to 5 December 2026 (master 8ce53d9, which has pull requests 506 and 515); your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. Hands-free\'s ✕ and ✓ are on Hyper\'s pill too (pull request 515, in the same build).',
         why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
         cost: 'Already built by the behaviour side (pull request 506, merged) and in your app since the night of 4 to 5 December. A no would mean undoing it. Key-down to recording does not change (the recorder never waits on drawing).',
         rest: 'No change at rest.' },
       { v: 'two', l: 'B', short: 'Two, as before', name: 'Both, as before pull request 506',
         text: 'Hyper becomes the recording pill with the red dot and its bars, and the old black pill opens beside it with its own red dot and bars, then shows "Pasted". Hands-free\'s ✕ and ✓ are only on the old pill.',
-        cost: 'Nothing: it is what you have now.', rest: 'As today.' },
+        cost: 'Undo pull request 506.', rest: 'As before pull request 506.' },
     ] },
     { key: 'word', q: 'How should the short words ("Pasted", "Copied", "Nothing heard") look beside Hyper?', opts: [
       { v: 'cap', l: 'A', picked: true, short: 'The pill\'s capsule', name: 'The pill\'s own capsule, beside Hyper', rec: true,
@@ -420,7 +420,7 @@
   ];
   const byKey = Object.fromEntries(QS.map((q) => [q.key, q]));
   QS.forEach((q) => { const ans = q.opts.some((o) => o.picked); q.opts.forEach((o) => (o.answered = ans)); });   // answered: only the pick is highlighted
-  const pick = {}; QS.forEach((q) => (pick[q.key] = (q.opts.find((o) => o.picked) || q.opts.find((o) => o.rec)).v));
+  const pick = {}; QS.forEach((q) => (pick[q.key] = q.key === 'mwork' ? null : (q.opts.find((o) => o.picked) || q.opts.find((o) => o.rec)).v));   // 1b starts not chosen
   const opts = { desk: 'dark', motion: 'full', waits: 'on', what: 'meeting', amber: null, lplace: 'br', ltext: 'talk', dmode: 'held', speed: 'real',
     word: 'pasted', wplace: 'br', tell: 'telling', tcard: 'morning', play: 'pause' };
   const reduce = () => opts.motion === 'reduce';
@@ -697,7 +697,9 @@
       r.dicon.setAttribute('opacity', showIcon.toFixed(2));
       r.dicon.setAttribute('transform', `translate(${dpos.cx} ${dpos.cy}) scale(${(still ? 1 : showIcon * (1 + br * .12 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
       // B: the amber mark, popping in and pulsing.
-      const workFade = (this.o.mwork || pick.mwork) === 'fade' ? 1 - clamp(p.orbit) : 1;   // 1b: fade while working, or the dot passes behind
+      const wTarget = this.state === 'working' ? 1 : 0;   // 1b B: the mark fades while working
+      this.workK = wTarget && up < .99 ? 1 : (this.workK || 0) + (wTarget - (this.workK || 0)) * (1 - Math.exp(-dt * 8));   // from the pill: hidden at once, so it never flashes as Hyper stands up
+      const workFade = (this.o.mwork || pick.mwork) === 'fade' ? 1 - this.workK : 1;
       const bB = kind === 'badge' ? ms * workFade : 0;
       r.badge.setAttribute('opacity', bB.toFixed(2));
       r.badge.setAttribute('transform', `translate(89 25) scale(${(still ? 1 : bB * (1 + br * .14 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
@@ -941,7 +943,7 @@
   [sLabel, sPill, sCard].forEach((n) => (n.style.display = 'none'));
   const sg = () => hyperAt(sceneDesk, scene, 'br');
   placers.push(sg); sg();
-  $('scene-picks').innerHTML = [['mark', 'Mark'], ['label', 'Label'], ['dict', 'Dictating'], ['word', 'Words'], ['err', 'Error'], ['rm', 'Working, Reduce motion'], ['tell', 'Telling']]
+  $('scene-picks').innerHTML = [['mark', 'Mark'], ['mwork', 'Mark while working'], ['label', 'Label'], ['dict', 'Dictating'], ['word', 'Words'], ['err', 'Error'], ['rm', 'Working, Reduce motion'], ['tell', 'Telling']]
     .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l}</button>`).join('')}</span></span>`).join('');
   const SAVED = '<span class="caret"></span>';
   const sShow = (n, kind, label, look) => { drawPill(n, kind, label, look); tailSide(n, beside(n, sg())); popIn(n); };
@@ -989,8 +991,8 @@
       box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); });
     document.querySelectorAll('.desk.sw').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
     document.body.classList.toggle('reduce', reduce());
-    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return `${o.l} (${o.short})`; };
-    $('answers').value = `Hyper round six, my picks: 1 something waits ${name('mark')}${pick.mark === 'badge' ? `, ${opts.amber ? opts.amber + ' amber' : 'amber not chosen'}` : ''}; 1b mark while working ${name('mwork')}; 2 label ${name('label')}; 3 dictating ${name('dict')}; 4a words ${name('word')}; 4b error ${name('err')}; 5 working with Reduce motion ${name('rm')}; 6 telling you ${name('tell')}.`;
+    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return o ? `${o.l} (${o.short})` : 'not chosen'; };
+    $('answers').value = `Hyper round six, my picks: 1 something waits ${name('mark')}${pick.mark === 'badge' ? `, ${opts.amber ? opts.amber + ' amber' : 'amber not chosen'}` : ''}; 1b ${pick.mwork ? 'mark while working ' + name('mwork') : 'not chosen'}; 2 label ${name('label')}; 3 dictating ${name('dict')}; 4a words ${name('word')}; 4b error ${name('err')}; 5 working with Reduce motion ${name('rm')}; 6 telling you ${name('tell')}.`;
   }
   const onOpt = {
     ltext: () => redrawLabels(false), lplace: () => redrawLabels(false),
