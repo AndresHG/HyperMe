@@ -76,6 +76,9 @@ mod event_card;
 mod mail_draft;
 #[cfg(target_os = "macos")]
 mod mail_summary;
+// Spec 381 slice 6, AC-17: the marker-word test over every store and log.
+#[cfg(all(test, target_os = "macos"))]
+mod mail_privacy_tests;
 #[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]

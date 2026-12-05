@@ -484,12 +484,18 @@ where
         answers_model = setup.model.model(),
     );
     pending.root = Some(root.clone());
-    let span = tracing::info_span!(
-        parent: &root,
-        ANSWER,
-        tokens_in = tracing::field::Empty,
-        tokens_out = tracing::field::Empty,
-    );
+    // The answer's span starts with the request, after a mail turn's read (spec 381 R-33).
+    let answer_span = || {
+        tracing::info_span!(
+            parent: &root,
+            ANSWER,
+            tokens_in = tracing::field::Empty,
+            tokens_out = tracing::field::Empty,
+        )
+    };
+    let mut span = tracing::Span::none();
+    let about_mail = mail.is_some();
+    let mut read_failed = false;
     let mut first = true;
     let mut on_piece = |piece: &str| {
         if first {
@@ -508,17 +514,22 @@ where
                     day_used,
                     context: &setup.context,
                 };
+                span = answer_span();
                 answers
                     .answer(&question, runner, &mut on_piece)
                     .instrument(span.clone())
                     .await
             }
-            Some(mail) => match mail.read.await {
+            Some(mail) => match read_traced(mail.read, &root).await {
                 // The deadline counts from the end of the read (spec 381 R-37).
-                Err(why) => AnswerOutcome::Failed(Error {
-                    kind: ErrorKind::Other,
-                    message: why,
-                }),
+                Err(why) => {
+                    // `mail_summary::read_failure` logged it by its kind.
+                    read_failed = true;
+                    AnswerOutcome::Failed(Error {
+                        kind: ErrorKind::Other,
+                        message: why,
+                    })
+                }
                 Ok(messages) => {
                     use hyperme_core::mail::{MailParts, summary};
                     let request = summary::request(&summary::SummaryAsk {
@@ -531,6 +542,7 @@ where
                         kind: mail.kind,
                         today: mail.today,
                     });
+                    span = answer_span();
                     answers
                         .answer_mail(request, &mut on_piece)
                         .instrument(span.clone())
@@ -562,11 +574,13 @@ where
                 })
         }
         AnswerOutcome::Failed(error) => {
+            let kind = format!("{:?}", error.kind).to_lowercase();
             root.record("outcome", "failed");
-            root.record(
-                "error_kind",
-                format!("{:?}", error.kind).to_lowercase().as_str(),
-            );
+            root.record("error_kind", kind.as_str());
+            if about_mail && !read_failed {
+                // By its kind alone, never the provider's words (spec 381 R-30).
+                tracing::warn!("mail summary: model_{kind}");
+            }
             threads.failed(turn, &thread_message(&error.message))
         }
         AnswerOutcome::TooLong => {
@@ -579,6 +593,25 @@ where
     drop(root);
     saved?;
     Ok((thread, outcome))
+}
+
+/// A mail turn's thread read as its own span under `root` (spec 381 R-33): the messages read,
+/// never their text.
+async fn read_traced<F>(read: F, root: &tracing::Span) -> F::Output
+where
+    F: std::future::Future<Output = Result<Vec<hyperme_core::sync::ThreadMessage>, String>>,
+{
+    use tracing::Instrument;
+    let span = tracing::info_span!(
+        parent: root,
+        hyperme_core::trace::MAIL_READ,
+        messages = tracing::field::Empty,
+    );
+    let messages = read.instrument(span.clone()).await;
+    if let Ok(messages) = &messages {
+        span.record("messages", messages.len() as u64);
+    }
+    messages
 }
 
 /// The question handler the engine calls (spec 27 slice 8, PR 331): Chat answers it.
@@ -1160,7 +1193,7 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
 }
 
 /// What failed, short enough for the card: the provider and what went wrong (R-24).
-fn short_failure(message: &str) -> String {
+pub(crate) fn short_failure(message: &str) -> String {
     let first = message.split(". ").next().unwrap_or(message);
     first.chars().take(120).collect()
 }

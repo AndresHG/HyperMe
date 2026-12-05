@@ -3772,6 +3772,28 @@ for (const on of [true, false]) {
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }
+// Spec 381 slice 6 (AC-18, R-34): with the 0.3 preview on, Privacy says that the last messages
+// of one thread go to the answers model provider only on a draft, a summary or a follow-up; with
+// it off, Rust sends no line and the page shows none. Invented account.
+const MAIL_REQUESTS =
+  'With the 0.3 preview on, HyperMe sends the last messages of one mail thread to your answers model provider, and only when you ask for a draft, a summary or a follow-up about that thread. Nothing else is sent to sort or list your mail.';
+for (const on of [true, false]) {
+  test(`privacy-mail-requests-${on ? 'on' : 'off'}`, async ({ page }) => {
+    const view = googleView(false);
+    view.privacy.mail_requests = on ? MAIL_REQUESTS : null;
+    await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const row = page.locator('#privacy .row[data-words^="mail draft summary"]');
+    if (on) {
+      await expect(row).toContainText('Mail drafts and summaries');
+      await expect(row).toContainText(MAIL_REQUESTS);
+    } else {
+      await expect(row).toHaveCount(0);
+    }
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
 // Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
 // three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
 // subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread

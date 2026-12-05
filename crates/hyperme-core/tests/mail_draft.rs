@@ -714,7 +714,7 @@ async fn r15_a_bad_answer_is_a_failure() {
     let error = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
         .await
         .unwrap_err();
-    assert!(matches!(error, PrepareError::Model(_)), "{error:?}");
+    assert!(matches!(error, PrepareError::Model(..)), "{error:?}");
     assert!(error.retry());
 }
 

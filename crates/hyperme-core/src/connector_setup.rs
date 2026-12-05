@@ -356,7 +356,15 @@ pub struct Privacy {
     pub accounts: Vec<PrivacyAccount>,
     pub where_it_goes: String,
     pub kept: String,
+    /// With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+    /// (spec 381, R-34); `None` with it off.
+    pub mail_requests: Option<String>,
 }
+
+/// Spec 381 R-34, in plain words: what leaves the Mac when the user asks about one mail.
+pub const MAIL_REQUESTS: &str = "With the 0.3 preview on, HyperMe sends the last messages of one \
+     mail thread to your answers model provider, and only when you ask for a draft, a summary or \
+     a follow-up about that thread. Nothing else is sent to sort or list your mail.";
 
 /// The Privacy block for the connected accounts.
 pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
@@ -409,5 +417,6 @@ pub fn privacy(registry: &Registry, connectors: &Connectors) -> Privacy {
         kept: "Events are kept from 1 day back to 7 days ahead and mail details (sender, \
                subject, snippet) for 14 days, then deleted. Mail bodies are never kept on disk."
             .to_owned(),
+        mail_requests: registry.v0_3().then(|| MAIL_REQUESTS.to_owned()),
     }
 }

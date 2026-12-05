@@ -214,6 +214,28 @@ fn privacy_names_each_account_and_what_is_read() {
     assert!(block.kept.contains("never"), "{}", block.kept);
 }
 
+/// Spec 381 AC-18 (R-34): with the 0.3 preview on, Privacy says in plain words that the last
+/// messages of one thread go to the answers model provider only on a draft, a summary or a
+/// follow-up; with it off, the line is not there.
+#[test]
+fn spec381_privacy_says_what_a_mail_request_sends_only_with_0_3_on() {
+    let connectors = connectors(
+        "[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\nfeatures = [\"calendar\", \"gmail\"]\n",
+    );
+    let off = cs::registry(None, &connectors).unwrap();
+    assert_eq!(setup::privacy(&off, &connectors).mail_requests, None);
+    let on = cs::registry(None, &connectors).unwrap().with_v0_3(true);
+    let line = setup::privacy(&on, &connectors).mail_requests.unwrap();
+    for words in [
+        "last messages of one",
+        "answers model provider",
+        "only when you ask for a draft, a summary or",
+        "follow-up",
+    ] {
+        assert!(line.contains(words), "{words}: {line}");
+    }
+}
+
 /// #216: an empty Label (its "personal" is placeholder text) becomes "personal", and a label that
 /// can't be used is refused, both before the browser opens, so no unlabelled sign-in is stored.
 #[test]
