@@ -39,8 +39,8 @@ enum HyperButton: Equatable, Sendable {
 
 /// What waits for the owner, as the mark by Hyper's head shows it (spec 391, D-16 and R-12): the
 /// single most urgent kind, which Rust picks (connector, then meeting, then task, then other). The
-/// raw values are those of the proposed `hm_bubble_set_waiting(kind)` (the behaviour side's, not
-/// agreed yet), so the bubble can pass its byte straight through.
+/// raw values are those of `hm_bubble_set_waiting(kind)`, agreed with the behaviour side on
+/// 5 December 2026 (PR 535), so the bubble can pass its byte straight through.
 enum HyperWaiting: UInt8, CaseIterable, Sendable {
     case none = 0
     case task = 1
@@ -110,9 +110,12 @@ private enum Layout {
     static let perspective: CGFloat = -1 / 240
     static let eyeGlow = CGColor(srgbRed: 0x8f / 255.0, green: 0x74 / 255.0, blue: 1, alpha: 1)
     /// The mark when something waits (docs/ux/hyper-round-6.html, section 1, option B): by the
-    /// head, up and to the right, clear of the body, the hands and the dot at rest (about 13 pt
-    /// across at 96 pt). The dot's orbit while working passes behind it.
-    static let markCentre = CGPoint(x: 89, y: 25)
+    /// head, up and to the right, about 13 pt across at 96 pt. The page drew it at (89, 25); it
+    /// sits 3 higher so the right hand raised for a sheet straight above (97, 40) clears it by
+    /// 4.5 (style coordinator, review of PR 534: at least 3), while staying inside the cell through
+    /// a hop and clear of the dot at rest and the visor. The dot's orbit while working passes
+    /// behind it.
+    static let markCentre = CGPoint(x: 89, y: 22)
     static let markRadius: CGFloat = 8.2
 }
 
@@ -695,11 +698,26 @@ final class HyperLayer: CALayer {
         face.addSublayer(mouth)
     }
 
+    /// Where done's spark plays: by the head on the right, or, while the waiting mark shows there,
+    /// mirrored on the left (style coordinator, review of PR 534), so it never lands on the mark.
+    static let sparkCentre = CGPoint(x: 97, y: 30)
+    static let sparkCentreMirrored = CGPoint(x: 120 - 97, y: 30)
+
+    /// Puts the spark on the side free of the mark, mirrored there, at once.
+    private func placeSpark() {
+        let mirrored = waitingMark != .none
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spark.position = mirrored ? Self.sparkCentreMirrored : Self.sparkCentre
+        spark.sublayerTransform = mirrored ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+        CATransaction.commit()
+    }
+
     /// Done's spark: a yellow four-pointed star and two white specks by the head, turning on the
     /// star's centre. Hidden until done.
     private func buildSpark() {
         spark.bounds = CGRect(x: -20, y: -20, width: 40, height: 40)
-        spark.position = CGPoint(x: 97, y: 30)
+        spark.position = Self.sparkCentre
         spark.opacity = 0
         let star = CAShapeLayer()
         let path = CGMutablePath()
@@ -972,6 +990,7 @@ final class HyperLayer: CALayer {
             case .done:
                 pose.add(HyperEffect.hop(), forKey: HyperEffect.hopKey)
                 contact.add(HyperEffect.hopShadow(), forKey: HyperEffect.hopKey)
+                placeSpark()
                 spark.add(HyperEffect.spark(), forKey: HyperEffect.sparkKey)
             case .error:
                 pose.add(HyperEffect.shake(), forKey: HyperEffect.shakeKey)

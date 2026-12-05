@@ -113,14 +113,29 @@ final class HyperRenderTests: XCTestCase {
             $0.setPanel(.upRight, animated: false)
             $0.setWaitingMark(.meeting)
         },
-        // The sheet open straight above: the lifted right hand comes nearest the mark (it touches
-        // its lower edge, and its flourish overlaps it for a moment). Kept, not moved: the sheet
-        // opens on Waiting when something waits (R-14), which clears the mark (R-13), so the two
-        // meet only while the mark fades out or when something arrives with the sheet open.
+        // The sheet open straight above: the lifted right hand comes nearest the mark; the held
+        // pose clears it by 4.5 units (its flourish may pass behind the disc for a moment).
         Case(name: "waiting-panel-above", reduceMotion: false) {
             $0.setMode(.alive, animated: false)
             $0.setPanel(.above, animated: false)
             $0.setWaitingMark(.meeting)
+        },
+        // Working with the dot visible beside the mark, on the near side of its orbit.
+        Case(name: "waiting-working-beside", reduceMotion: false) {
+            $0.setMode(.working, animated: false)
+            $0.setWaitingMark(.meeting)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let c = HyperEffect.orbitCentre, r = HyperEffect.orbitRadius
+            $0.dotGroup.position = CGPoint(x: c.x + r.width * 0.5, y: c.y + r.height * 0.75.squareRoot())
+            CATransaction.commit()
+        },
+        // Done with the mark: the spark mirrored on the left of the head.
+        Case(name: "waiting-done", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.task)
+            $0.setMode(.done, animated: true)
+            $0.spark.opacity = 1
         },
         // Reduce motion: the mark fades in and settles exactly as the still one.
         Case(name: "reduce-waiting", reduceMotion: true, sameAs: "waiting-meeting") {

@@ -33,7 +33,8 @@ final class HyperWaitingTests: XCTestCase {
         return done()
     }
 
-    /// The raw values are those of the proposed `hm_bubble_set_waiting(kind)`.
+    /// D-16: the raw values are those of `hm_bubble_set_waiting(kind)`, agreed with the behaviour
+    /// side on 5 December 2026 (PR 535).
     func testTheKindsAreTheProposedBytes() {
         XCTAssertEqual(HyperWaiting.allCases.map(\.rawValue), [0, 1, 2, 3, 4])
         XCTAssertEqual(HyperWaiting(rawValue: 3), .connector)
@@ -57,12 +58,12 @@ final class HyperWaitingTests: XCTestCase {
         let markIndex = try XCTUnwrap(layers.firstIndex { $0 === hyper.mark })
         let dotIndex = try XCTUnwrap(layers.firstIndex { $0 === hyper.dotGroup })
         XCTAssertGreaterThan(markIndex, dotIndex)
-        XCTAssertEqual(hyper.mark.position, CGPoint(x: 89, y: 25))
+        XCTAssertEqual(hyper.mark.position, CGPoint(x: 89, y: 22))
         XCTAssertNotNil(hyper.mark.shadowPath)
         XCTAssertEqual(hyper.mark.zPosition, hyper.dotGroup.zPosition)
     }
 
-    /// Each kind has its own icon; the plain dot for anything else is filled, the others stroked.
+    /// Each kind has its own icon; the plain dot for anything else is filled, the others stroked. (D-16)
     func testEachKindHasItsIcon() {
         let kinds: [HyperWaiting] = [.task, .meeting, .connector, .other]
         let paths = kinds.map { HyperLayer.markIcon($0).path }
@@ -78,7 +79,7 @@ final class HyperWaitingTests: XCTestCase {
     }
 
     /// R-12: setting what waits never plays the moment. What already waits at start shows at
-    /// once and still, with nothing attached.
+    /// once and still, with nothing attached. (R-12)
     func testSettingAKindShowsTheMarkStill() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -107,7 +108,7 @@ final class HyperWaitingTests: XCTestCase {
     }
 
     /// The bubble calls both inside a transaction with actions disabled, on every draw: the
-    /// moment and the fade out still play (explicit animations), and a repeat changes nothing.
+    /// moment and the fade out still play (explicit animations), and a repeat changes nothing. (R-12, R-47)
     func testBothWorkWithActionsDisabled() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -133,7 +134,7 @@ final class HyperWaitingTests: XCTestCase {
         XCTAssertTrue(turnRunLoop { keys(hyper).isEmpty })
     }
 
-    /// The moment needs a mark to play on, and plays nothing while hidden or dictating.
+    /// The moment needs a mark to play on, and plays nothing while hidden or dictating. (R-12, R-46)
     func testNoMomentWithoutAMarkOrWhileHiddenOrDictating() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -149,7 +150,7 @@ final class HyperWaitingTests: XCTestCase {
         XCTAssertEqual(keys(hyper), [], "hidden")
     }
 
-    /// The moment pops and pulses: its scale goes above 1 and ends at 1; its opacity starts at 0.
+    /// The moment pops and pulses: its scale goes above 1 and ends at 1; its opacity starts at 0. (R-12)
     func testTheMomentPopsAndSettles() throws {
         let group = HyperEffect.markMoment()
         let scale = try XCTUnwrap(group.animations?.first as? CAKeyframeAnimation)
@@ -167,7 +168,7 @@ final class HyperWaitingTests: XCTestCase {
     }
 
     /// From one kind to another the icon changes at once, with no moment; the same kind again
-    /// changes nothing.
+    /// changes nothing. (D-16)
     func testAChangeOfKindSwapsTheIconOnly() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -183,7 +184,7 @@ final class HyperWaitingTests: XCTestCase {
         XCTAssertEqual(hyper.markIcon.fillColor, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
     }
 
-    /// To nothing, the mark fades out (finite) and nothing is left.
+    /// To nothing, the mark fades out (finite) and nothing is left. (R-13, R-46)
     func testNothingWaitingFadesTheMarkOut() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -244,7 +245,7 @@ final class HyperWaitingTests: XCTestCase {
 
     /// What waits, set while Hyper is the pill or hidden, is kept: the mark shows when Hyper
     /// stands up (or is shown) again, with nothing attached for it; going to nothing while hidden
-    /// attaches no fade.
+    /// attaches no fade. (R-46, D-16)
     func testAKindSetWhileDictatingOrHiddenIsKept() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
@@ -263,7 +264,7 @@ final class HyperWaitingTests: XCTestCase {
     }
 
     /// Review of PR 534: a kind set again while the mark fades out does not flicker: the fade is
-    /// removed and the mark shows still.
+    /// removed and the mark shows still. (D-16)
     func testAKindBackDuringTheFadeOutShowsStill() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -276,7 +277,7 @@ final class HyperWaitingTests: XCTestCase {
     }
 
     /// A moment under way, then nothing waiting: only the finite fade out is left (from what is on
-    /// screen), and then nothing.
+    /// screen), and then nothing. (R-13, R-46)
     func testNothingWaitingDuringAMomentLeavesOnlyTheFade() throws {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
@@ -308,6 +309,36 @@ final class HyperWaitingTests: XCTestCase {
         wait(for: [flushed], timeout: 5)
         XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey))
         XCTAssertEqual(hyper.mark.opacity, 1)
+        hyper.setMode(.still, animated: false)
+    }
+
+    /// Review of PR 534 (D-16): the right hand raised for a sheet straight above clears the mark
+    /// by at least 3 units in the held pose (before the alive float, which only lowers it).
+    func testTheRaisedHandClearsTheMark() {
+        let hyper = makeHyper()
+        hyper.setMode(.alive, animated: false)
+        hyper.setPanel(.above, animated: false)
+        let hand = hyper.handLayers[1]
+        let gap = hypot(hand.position.x - hyper.mark.position.x, hand.position.y - hyper.mark.position.y)
+            - hand.bounds.width / 2 - 8.2
+        XCTAssertGreaterThanOrEqual(gap, 3, "gap \(gap)")
+        hyper.setMode(.still, animated: false)
+    }
+
+    /// Review of PR 534 (D-16, R-46): done's spark plays by the head on the right with no mark,
+    /// and mirrored on the left while the mark shows there, so it never lands on it.
+    func testTheSparkKeepsClearOfTheMark() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.setMode(.done, animated: true)
+        XCTAssertEqual(hyper.spark.position, CGPoint(x: 97, y: 30))
+        XCTAssertTrue(CATransform3DIsIdentity(hyper.spark.sublayerTransform))
+        hyper.setMode(.still, animated: false)
+        hyper.setWaitingMark(.task)
+        hyper.setMode(.done, animated: true)
+        XCTAssertNotNil(hyper.spark.animation(forKey: HyperEffect.sparkKey))
+        XCTAssertEqual(hyper.spark.position, CGPoint(x: 23, y: 30))
+        XCTAssertEqual(hyper.spark.sublayerTransform.m11, -1)
         hyper.setMode(.still, animated: false)
     }
 }

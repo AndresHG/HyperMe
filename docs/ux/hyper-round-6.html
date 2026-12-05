@@ -174,7 +174,7 @@
 
 <h1>Hyper, round six: the things around Hyper</h1>
 <p class="lede">5 December 2026. Hyper itself stays as you have it: the look with more volume, 96 pt, no feet, the red dot while dictating, waiting alive with a breath, a blink and a small movement every 20 to 60 seconds. This page is about what sits around it, which is not designed yet: the mark when something waits, the label when you point at Hyper, whether two sets of bars show while you dictate, how words like "Pasted" and errors look beside Hyper, the working look with Reduce motion, and, as a preview of later, how Hyper tells you something. Each section has two or three options with one recommended and what each takes to build. It is a sketch in the browser; the real Hyper is drawn natively on the Mac. Pick a letter in each section and copy the line at the end, or just say the letters.</p>
-<p class="lede"><b>Answered on 5 December 2026.</b> You picked 1 B in amber, 2 A, 3 A, 4a A, 4b A, 5 A and 6 A. Only the mark is new work; the rest stays as built, and 6 is a direction for later. The two choices that were left, which amber and 1b (the mark while Hyper works), you did not pick: on 5 December 2026 you said the style can wait until you use it. So the style coordinator's defaults are taken, the deep amber and 1b A (the dot passes behind the mark): defaults taken, not picked, open to your feedback after daily use.</p>
+<p class="lede"><b>Answered on 5 December 2026.</b> You picked 1 B in amber, 2 A, 3 A, 4a A, 4b A, 5 A and 6 A. Only the mark is new work; the rest stays as built, and 6 is a direction for later. The two choices that were left, which amber and 1b (the mark while Hyper works), you did not pick: on 5 December 2026 you said, relayed by the General Coordinator: <q>On style used red or amber or whatever, I don't care now. Things should work and I will provide more feedback when I start using it.</q> So the style coordinator's defaults are taken, the deep amber and 1b A (the dot passes behind the mark): defaults taken, not picked, open to your feedback after daily use.</p>
 <div class="box">
   <h3>What you said</h3>
   <ul>
@@ -206,11 +206,13 @@
 <div class="box">
   <h3>Where the mark sits, so nothing collides</h3>
   <ul>
-    <li><b>The label when you point at Hyper</b> (A, as built): the label is 8 pt above Hyper's square; the mark sits inside the square: measured through its moment and every small movement (a lean, a hop, a shake), its top stays at least 7 pt below the square's top edge, so they are at least 15 pt apart. Near the top of the screen the label goes below Hyper, away from the mark.</li>
+    <li><b>The label when you point at Hyper</b> (A, as built): the label is 8 pt above Hyper's square; the mark sits inside the square: measured through its moment and every small movement (a lean, a hop, a shake), its top stays at least 4 pt below the square's top edge (measured again at the mark's centre of (89, 22)), so they are at least 12 pt apart. Near the top of the screen the label goes below Hyper, away from the mark.</li>
     <li><b>The pill, while you dictate</b> (A, Hyper's pill only): Hyper becomes the pill, and the mark fades out with the face and the hands; it comes back when the dictation ends, if something still waits. Nothing to collide with.</li>
     <li><b>Cards beside Hyper</b> ("Pasted", errors, answers, the sheet): they open 8 pt from Hyper's square on the side with more room; the mark's right edge stays at least 8 pt inside the square (measured the same way), so it is at least 16 pt from a card on the right and further from one on the left or above.</li>
-    <li><b>Working, right after a dictation</b>: this one collides. Hyper works for about 1 to 1.5 s, and the violet dot circles its head (in the drawing's 120 units its centre is at 60 + 30·cos, 19 + 9·sin); on every turn it passes the mark (centre 89, 25, radius 8.2) at the top right. Two ways out, below (question 1b).</li>
-    <li><b>Screen edges and the sheet</b>: at every edge of the screen the mark stays inside Hyper's square, so it never reaches the edge, a card or the sheet. When the sheet opens while something waits it opens on Waiting, and showing Waiting clears the mark (R-13, R-14).</li>
+    <li><b>Working, right after a dictation</b>: this one collides. Hyper works for about 1 to 1.5 s, and the violet dot circles its head (in the drawing's 120 units its centre is at 60 + 30·cos, 19 + 9·sin); on every turn it passes the mark (centre 89, 22, radius 8.2) at the top right. Two ways out, below (question 1b); A, the dot passes behind, is the default taken.</li>
+    <li><b>Done's spark</b>: it plays by the head on the right, where the mark is, so while the mark shows it plays mirrored on the left of the head; with no mark it stays on the right (the style coordinator's default).</li>
+    <li><b>The hand raised for a sheet straight above</b>: the mark sits at (89, 22), 3 units higher than first drawn, so the held hand clears it by about 4.5 units; its flourish may pass behind the disc for a moment.</li>
+    <li><b>Screen edges and the sheet</b>: at every edge of the screen the mark stays inside Hyper's square, so it never reaches the edge, a card or the sheet. When the sheet opens while something waits it opens on Waiting (R-14). Showing Waiting clears waiting items, but a new item in Today keeps its mark until the Today tab shows (R-13), so the mark can stay while the sheet is open.</li>
   </ul>
   <h3>1b. When Hyper works, the mark and the dot</h3>
   <p class="muted">Press <b>Hyper works</b> to see three seconds of working in each; then both go back to rest.</p>
@@ -324,10 +326,10 @@
         cost: 'About half a day (an estimate): one ring layer and a brighter glow in the dot\'s group; the three breaths are the finite animation the stand-in already has. Rust\'s ring commands (on or off, with or without breaths) stay as they are.',
         rest: 'Nothing extra. Two still layers that ride the dot\'s existing float; the breaths are one 9.6 s animation, then removed.' },
       { v: 'badge', l: 'B', short: 'Amber mark with an icon', name: 'A small mark by Hyper\'s head, in amber', changes: true, picked: true,
-        text: 'An amber mark (red when first drawn) with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes, a plain dot for anything else, only proposed) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it shows the most urgent: connector, then meeting, then task, then anything else (the behaviour side\'s proposal of 5 December 2026).',
+        text: 'An amber mark (red when first drawn) with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes, a plain dot for anything else, only proposed) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it shows the most urgent: connector, then meeting, then task, then anything else (agreed with the behaviour side on 5 December 2026, PR 535).',
         read: 'The mark is about 13 pt across and the icon about 7 pt: you can tell it is there, but the icon is hard to make out.',
         flag: 'Picked by you on 5 December 2026, in amber rather than red, since the dot is red while dictating. It replaces the violet ring of 2 December (still no number).',
-        cost: 'One to two days (an estimate): a mark layer with four small icon shapes, a pop and three pulses. Rust would send the most urgent kind that waits; the behaviour side proposed a new bubble command for it on 5 December 2026 (not agreed yet, R-47).',
+        cost: 'One to two days (an estimate): a mark layer with four small icon shapes, a pop and three pulses. Rust would send the most urgent kind that waits; a new bubble command for it was agreed with the behaviour side on 5 December 2026 (PR 535).',
         rest: 'Nothing per frame: one still layer, after a finite pop and pulses.' },
       { v: 'icon', l: 'C', short: 'The dot becomes the icon', name: 'The dot turns into the icon',
         text: 'My own: the violet dot itself grows a little and shows the tiny icon for what waits, white on violet; it breathes three times, then holds still. Hyper keeps one mark, in its own colour, and the mark says what it is about.',
@@ -702,13 +704,13 @@
       const workFade = (this.o.mwork || pick.mwork) === 'fade' ? 1 - this.workK : 1;
       const bB = kind === 'badge' ? ms * workFade : 0;
       r.badge.setAttribute('opacity', bB.toFixed(2));
-      r.badge.setAttribute('transform', `translate(89 25) scale(${(still ? 1 : bB * (1 + br * .14 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
+      r.badge.setAttribute('transform', `translate(89 22) scale(${(still ? 1 : bB * (1 + br * .14 + pop)).toFixed(3)})`);   // with Reduce motion opacity only
       const what = this.o.what || opts.what;
       const amber = this.o.amber || opts.amber || 'deep';   // until one is chosen, the recommended one
       if (this._amber !== amber) { this._amber = amber; r.badgeDisc.setAttribute('fill', `url(#markAmber-${amber})`); }
       if (this._what !== what) { this._what = what; r.badgeG.innerHTML = ICON[what]; r.diconG.innerHTML = ICON[what]; }
       r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
-      r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
+      r.spark.setAttribute('transform', `${kind === 'badge' && ms > .5 ? 'translate(120 0) scale(-1 1) ' : ''}translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
     }
   }
 
