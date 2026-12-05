@@ -598,7 +598,7 @@ pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
     let grip = opposite(l.fixed);
     let wanted = Size {
         width: match grip {
-            _ if l.centred => 2.0 * (pointer.x - l.anchor.x).abs(),
+            _ if l.centred => 2.0 * (l.anchor.x - pointer.x),
             Corner::TopLeft | Corner::BottomLeft => l.anchor.x - pointer.x,
             Corner::TopRight | Corner::BottomRight => pointer.x - l.anchor.x,
         },
@@ -1116,7 +1116,7 @@ mod tests {
     /// put instead, so it stays centred above the bubble (owner, 5 December 2026).
     #[test]
     fn a_grip_drag_keeps_the_corner_beside_the_bubble() {
-        for area in AREAS {
+        for area in AC4_AREAS {
             for place in places(area) {
                 let open = sheet(place, area, SHEET_DEFAULT);
                 let g = grip_point(open);
@@ -1142,6 +1142,32 @@ mod tests {
                     assert_close(gp.x, p.x, "grip x");
                     assert_close(gp.y, p.y, "grip y");
                 }
+            }
+        }
+    }
+
+    /// AC-18 (D-20): at the bottom centre a grip drag inward narrows the sheet by twice the move,
+    /// still centred with the grip under the pointer, and a pointer past the middle gives the
+    /// minimum rather than a mirrored sheet (review of PR 532).
+    #[test]
+    fn a_centred_sheet_narrows_evenly_and_stops_at_the_minimum() {
+        for area in AC4_AREAS {
+            let place = Place::bottom_centre(area);
+            let cc = place.cell().centre();
+            let open = sheet(place, area, SHEET_DEFAULT);
+            let g = grip_point(open);
+            let s = resize(place, area, pt(g.x + 30.0, g.y));
+            assert_close(
+                s.frame.width,
+                SHEET_DEFAULT.width - 60.0,
+                "narrowed twice the move",
+            );
+            assert_close(s.frame.centre().x, cc.x, "centred");
+            assert_close(grip_point(s).x, g.x + 30.0, "grip under the pointer");
+            for x in [cc.x, cc.x + 100.0, cc.x + 500.0] {
+                let s = resize(place, area, pt(x, g.y));
+                assert_eq!(s.frame.width, SHEET_MIN.width, "pointer at {x} on {area:?}");
+                assert_close(s.frame.centre().x, cc.x, "centred at the minimum");
             }
         }
     }
