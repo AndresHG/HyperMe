@@ -36,22 +36,51 @@ team_id() {
   [ "$_sign_team" = "not set" ] || echo "$_sign_team"
 }
 
-# Signs a measuring script's test binary with the local identity, under the app's identifier,
-# so it reads HyperMe's keys without a keychain dialog. Never the installed app: it signs only
-# a plain file (no bundle folder, no link) whose real path is outside any .app bundle. With no
-# Team ID it prints one line saying the dialog will come.
-sign_test_binary() {
+# Whether the plain file $1 is a test binary this script may sign: a single link (no hard link
+# to another file), its real path under the repository's target/ folder or the temporary folder
+# ($TMPDIR), and no folder above it holding an Info.plist (an app bundle, whatever the case of
+# its name: APFS ignores case, so a pattern on ".app" alone is not enough). Prints why not.
+_sign_allowed() {
   if [ ! -f "$1" ] || [ -L "$1" ]; then
-    echo "sign_test_binary: $1 is not a plain file; not signing it." >&2
+    echo "$1 is not a plain file"
     return 1
   fi
-  _sign_real="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
-  case "$_sign_real" in
-    *.app | *.app/*)
-      echo "sign_test_binary: $1 is inside an app bundle; not signing it." >&2
+  if [ -n "$(find "$1" -prune -links +1)" ]; then
+    echo "$1 has another name (a hard link)"
+    return 1
+  fi
+  _sign_dir=$(cd "$(dirname "$1")" && pwd -P) || { echo "$1 has no readable folder"; return 1; }
+  _sign_inside=""
+  for _sign_root in "$(dirname "$0")/../target" "${TMPDIR-}"; do
+    [ -n "$_sign_root" ] && [ -d "$_sign_root" ] || continue
+    _sign_root=$(cd "$_sign_root" && pwd -P) || continue
+    case "$_sign_dir/" in
+      "$_sign_root"/*) _sign_inside=1 ;;
+    esac
+  done
+  if [ -z "$_sign_inside" ]; then
+    echo "$1 is outside the repository's target/ folder and \$TMPDIR"
+    return 1
+  fi
+  _sign_up="$_sign_dir"
+  while :; do
+    if [ -e "$_sign_up/Info.plist" ] || [ -e "$_sign_up/Contents/Info.plist" ]; then
+      echo "$1 is inside an app bundle ($_sign_up)"
       return 1
-      ;;
-  esac
+    fi
+    [ "$_sign_up" = / ] && break
+    _sign_up=$(dirname "$_sign_up")
+  done
+}
+
+# Signs a measuring script's test binary with the local identity, under the app's identifier,
+# so it reads HyperMe's keys without a keychain dialog. Never the installed app: it signs only
+# what _sign_allowed accepts. With no Team ID it prints one line saying the dialog will come.
+sign_test_binary() {
+  if ! _sign_why=$(_sign_allowed "$1"); then
+    echo "sign_test_binary: $_sign_why; not signing it: a keychain dialog may appear." >&2
+    return 1
+  fi
   _sign_identity=$(local_signing_identity)
   _sign_team=""
   if [ -z "$_sign_identity" ]; then
