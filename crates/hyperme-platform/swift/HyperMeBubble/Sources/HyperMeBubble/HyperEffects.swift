@@ -18,6 +18,8 @@ enum HyperEffect {
     static let waveKey = "wave"
     /// The dot easing back to its rest from wherever the orbit had it when working ends.
     static let settleKey = "settle"
+    /// The mark's moment when something starts to wait (or its fade with Reduce motion).
+    static let markKey = "mark"
 
     /// Where the dot rests over the head, and the ellipse it circles while working: 30 wide each
     /// way and 9 up and down, centred 6 below the rest (the page's `orbit`).
@@ -122,6 +124,39 @@ enum HyperEffect {
         fade.duration = 0.35
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
         return group
+    }
+
+    /// The mark's moment, as the page draws it (docs/ux/hyper-round-6.html, section 1, its `tick`):
+    /// it fades in as it pops (a quarter larger over the first 0.45 s), then pulses three times, a
+    /// seventh larger at the top of each slow breath of 3.2 s (R-12's three breaths), then holds.
+    /// Finite and removed when it ends; nothing repeats.
+    static let markBreath: Double = 3.2
+    static func markMoment() -> CAAnimationGroup {
+        let duration = 3 * markBreath
+        let count = 192
+        func at(_ u: CGFloat) -> (shown: CGFloat, scale: CGFloat) {
+            let t = Double(u) * duration
+            let shown = CGFloat(1 - exp(-8 * t))
+            let breath = CGFloat((1 - cos(2 * Double.pi * t / markBreath)) / 2)
+            let pop: CGFloat = t < 0.45 ? CGFloat(sin(t / 0.45 * Double.pi)) * 0.25 : 0
+            return (shown, shown * (1 + breath * 0.14 + pop))
+        }
+        let group = CAAnimationGroup()
+        group.animations = [
+            keyframes("transform.scale", duration, samples(count) { at($0).scale }),
+            keyframes("opacity", duration, samples(count) { at($0).shown }),
+        ]
+        group.duration = duration
+        return group
+    }
+
+    /// The mark with Reduce motion: a fade in, at its full size.
+    static func markFade() -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0
+        a.toValue = 1
+        a.duration = 0.4
+        return a
     }
 
     /// Reduce motion: a change of state fades in instead of moving.

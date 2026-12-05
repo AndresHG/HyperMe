@@ -78,6 +78,40 @@ final class HyperRenderTests: XCTestCase {
             $0.setLevel(0.6)
             $0.setHovered(.finish)
         },
+        // Something waits (D-16): the amber mark by the head with each kind's icon, at rest; while
+        // working, the dot held where its orbit crosses the mark (x 89, the near half of the
+        // ellipse), so the render shows it passing behind the mark (1b A, a default).
+        Case(name: "waiting-task", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.task, animated: false)
+        },
+        Case(name: "waiting-meeting", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.meeting, animated: false)
+        },
+        Case(name: "waiting-connector", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.connector, animated: false)
+        },
+        Case(name: "waiting-other", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.other, animated: false)
+        },
+        Case(name: "waiting-working", reduceMotion: false) {
+            $0.setMode(.working, animated: false)
+            $0.setWaitingMark(.meeting, animated: false)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let c = HyperEffect.orbitCentre, r = HyperEffect.orbitRadius
+            let cos = (89 - c.x) / r.width
+            $0.dotGroup.position = CGPoint(x: 89, y: c.y + (1 - cos * cos).squareRoot() * r.height)
+            CATransaction.commit()
+        },
+        // Reduce motion: the mark fades in and settles exactly as the still one.
+        Case(name: "reduce-waiting", reduceMotion: true, sameAs: "waiting-meeting") {
+            $0.setMode(.still, animated: true)
+            $0.setWaitingMark(.meeting, animated: true)
+        },
         // Reduce motion: the same states arrive by a fade and hold still poses.
         Case(name: "reduce-working", reduceMotion: true, sameAs: "working") { $0.setMode(.working, animated: true) },
         Case(name: "reduce-done", reduceMotion: true, sameAs: "done") { $0.setMode(.done, animated: true) },

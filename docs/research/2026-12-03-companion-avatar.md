@@ -376,6 +376,29 @@ What each means for building:
 - 3 confirms pull request 506 (merged into master on 5 December 2026, installed that night).
 - 6 is a direction for later, when cards rise on their own; nothing is built for it now.
 
+## Defaults taken by the style coordinator, 5 December 2026
+
+The owner did not pick the two choices round six left open (which amber, and 1b: the mark while
+Hyper works). His words, relayed by the General Coordinator on 5 December 2026 (not said to the
+style coordinator directly):
+
+> "On style used red or amber or whatever, I don't care now. Things should work and I will provide
+> more feedback when I start using it."
+
+So the style coordinator's defaults apply. They are defaults, not his picks, and stay open to his
+feedback after daily use:
+
+- **The amber:** the deep amber, #d97706, one fixed colour in both appearances (not a token
+  lookup). The white icon on it is 3.2:1, the only one of the three drawn where it reaches 3:1.
+- **1b, the mark while Hyper works:** A, the dot passes behind the mark, which stays shown while
+  Hyper works; after a dictation the mark is back as soon as Hyper stands up from the pill.
+
+Built natively in Hyper's drawing (`Hyper.swift`, `HyperEffects.swift`) with these defaults; the
+bubble calls it once the behaviour side's `hm_bubble_set_waiting(kind)` lands.
+
+Also decided the same day: hands-free keeps the ✕ in place of the red dot on Hyper's pill. After
+his hands-on checks the owner picked "Keep ✕ (Recommended)", relayed by the 0.2 coordinator.
+
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
 Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash

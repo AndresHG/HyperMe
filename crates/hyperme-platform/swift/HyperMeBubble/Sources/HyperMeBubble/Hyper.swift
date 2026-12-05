@@ -37,6 +37,20 @@ enum HyperButton: Equatable, Sendable {
     case finish
 }
 
+/// What waits for the owner, as the mark by Hyper's head shows it (spec 391, D-16 and R-12): the
+/// single most urgent kind, which Rust picks (connector, then meeting, then task, then other). The
+/// raw values are those of the proposed `hm_bubble_set_waiting(kind)` (the behaviour side's, not
+/// agreed yet), so the bubble can pass its byte straight through.
+enum HyperWaiting: UInt8, CaseIterable, Equatable, Sendable {
+    case none = 0
+    case task = 1
+    case meeting = 2
+    /// A connector needs a yes.
+    case connector = 3
+    /// Anything else: a dictionary suggestion now, mail drafts in 0.3.
+    case other = 4
+}
+
 /// The small movements Hyper makes now and then while waiting.
 enum HyperGesture: CaseIterable, Sendable {
     case shake
@@ -95,6 +109,11 @@ private enum Layout {
     static let facePitch: CGFloat = 10 * .pi / 180
     static let perspective: CGFloat = -1 / 240
     static let eyeGlow = CGColor(srgbRed: 0x8f / 255.0, green: 0x74 / 255.0, blue: 1, alpha: 1)
+    /// The mark when something waits (docs/ux/hyper-round-6.html, section 1, option B): by the
+    /// head, up and to the right, clear of the body, the hands and the dot at rest (about 13 pt
+    /// across at 96 pt). The dot's orbit while working passes behind it.
+    static let markCentre = CGPoint(x: 89, y: 25)
+    static let markRadius: CGFloat = 8.2
 }
 
 @MainActor
@@ -134,6 +153,12 @@ final class HyperLayer: CALayer {
     private(set) lazy var dotGlow = CAGradientLayer()
     private(set) lazy var dotCore = CAGradientLayer()
     private(set) lazy var spark = CALayer()
+    /// The mark when something waits: an amber disc with a white edge and a white icon.
+    private(set) lazy var mark = CALayer()
+    private(set) lazy var markDisc = CAGradientLayer()
+    private(set) lazy var markIcon = CAShapeLayer()
+    /// What the mark shows (none: no mark).
+    private(set) var waitingMark = HyperWaiting.none
     private(set) lazy var bars = CALayer()
     private(set) var barLayers: [CALayer] = []
     private(set) lazy var cancelButton = CALayer()
@@ -347,10 +372,137 @@ final class HyperLayer: CALayer {
         dotGroup.addSublayer(dotCore)
         pose.addSublayer(dotGroup)
 
+        // Above the dot, so the orbit while working passes behind the mark (1b A, a default).
+        buildMark()
+        pose.addSublayer(mark)
+
         buildButtons()
 
         buildSpark()
         pose.addSublayer(spark)
+    }
+
+    /// The deep amber of D-16 (#d97706, a default the owner may change after daily use): one fixed
+    /// colour in both appearances, shaded as the page draws it (lighter at the top left, darker at
+    /// the edge). The white icon on #d97706 is 3.2:1.
+    static let amberMark = [rgb(0xf0a040), rgb(0xd97706), rgb(0xb86204)]
+
+    /// The mark: a disc centred on the mark's position, its icon drawn in the same frame. Hidden
+    /// until something waits. The soft shadow holds the edge on a light desktop; its path keeps
+    /// the render server from working the shape out from the pixels.
+    private func buildMark() {
+        let r = Layout.markRadius
+        let square = CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)
+        mark.bounds = square
+        mark.position = Layout.markCentre
+        mark.shadowColor = rgb(0x1a0f4d)
+        mark.shadowOpacity = 0.35
+        mark.shadowRadius = 1.5
+        mark.shadowOffset = CGSize(width: 0, height: 1)
+        mark.shadowPath = CGPath(ellipseIn: square, transform: nil)
+        mark.opacity = 0
+        radial(markDisc, Self.amberMark, [0, 0.6, 1], centre: CGPoint(x: 0.35, y: 0.3), radius: 0.8)
+        markDisc.frame = square
+        markDisc.cornerRadius = r
+        markDisc.masksToBounds = true
+        markDisc.borderColor = rgb(0xffffff)
+        markDisc.borderWidth = 1.2
+        mark.addSublayer(markDisc)
+        markIcon.bounds = square
+        markIcon.position = .zero
+        markIcon.strokeColor = rgb(0xffffff)
+        markIcon.lineCap = .round
+        markIcon.lineJoin = .round
+        mark.addSublayer(markIcon)
+    }
+
+    /// Each kind's icon in the mark, round its centre, as the page's (`ICON`): a tick for a task, a
+    /// calendar for a meeting, a plug for a connector, a plain dot for anything else (only
+    /// proposed). Strokes in white, except the dot, which is filled.
+    static func markIcon(_ kind: HyperWaiting) -> (path: CGPath, lineWidth: CGFloat, filled: Bool) {
+        let path = CGMutablePath()
+        switch kind {
+        case .none:
+            return (path, 0, false)
+        case .task:
+            path.addLines(between: [CGPoint(x: -3, y: 0.2), CGPoint(x: -1, y: 2.4), CGPoint(x: 3.2, y: -2.3)])
+            return (path, 1.7, false)
+        case .meeting:
+            path.addRoundedRect(
+                in: CGRect(x: -3.4, y: -2.8, width: 6.8, height: 6.2), cornerWidth: 1.2, cornerHeight: 1.2)
+            for (from, to) in [
+                (CGPoint(x: -3.4, y: -0.6), CGPoint(x: 3.4, y: -0.6)),
+                (CGPoint(x: -1.7, y: -4), CGPoint(x: -1.7, y: -1.9)), (CGPoint(x: 1.7, y: -4), CGPoint(x: 1.7, y: -1.9)),
+            ] {
+                path.move(to: from)
+                path.addLine(to: to)
+            }
+            return (path, 1.3, false)
+        case .connector:
+            for x in [CGFloat(-1.6), 1.6] {
+                path.move(to: CGPoint(x: x, y: -4))
+                path.addLine(to: CGPoint(x: x, y: -1.6))
+            }
+            // The plug's body: a bar, then a half circle below it (y down).
+            path.move(to: CGPoint(x: -3.1, y: -1.6))
+            path.addLine(to: CGPoint(x: 3.1, y: -1.6))
+            path.addLine(to: CGPoint(x: 3.1, y: 0.4))
+            path.addArc(center: CGPoint(x: 0, y: 0.4), radius: 3.1, startAngle: 0, endAngle: .pi, clockwise: false)
+            path.closeSubpath()
+            path.move(to: CGPoint(x: 0, y: 3.4))
+            path.addLine(to: CGPoint(x: 0, y: 4.6))
+            return (path, 1.3, false)
+        case .other:
+            path.addEllipse(in: CGRect(x: -2.3, y: -2.3, width: 4.6, height: 4.6))
+            return (path, 0, true)
+        }
+    }
+
+    /// Something waits, or nothing (spec 391, D-16, R-12). From nothing to a kind, the mark shows
+    /// with one short moment (a pop and three slow pulses, about 10 s, finite and removed when it
+    /// ends; with Reduce motion only a fade). From one kind to another the icon changes at once,
+    /// with no moment. To nothing, the mark fades out. While Hyper is hidden or is the dictating
+    /// pill only the kind is kept: the mark shows when Hyper stands up again, with no moment. The
+    /// same kind again changes nothing.
+    func setWaitingMark(_ kind: HyperWaiting, animated: Bool = true) {
+        guard kind != waitingMark else { return }
+        let arriving = waitingMark == .none
+        waitingMark = kind
+        let visible = mode != .listening && !isHidden
+        let moving = animated && visible
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if kind != .none {
+            let icon = Self.markIcon(kind)
+            markIcon.path = icon.path
+            markIcon.lineWidth = icon.lineWidth
+            markIcon.fillColor = icon.filled ? rgb(0xffffff) : nil
+        }
+        CATransaction.commit()
+        guard kind != .none else {
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+            CATransaction.begin()
+            if moving {
+                CATransaction.setAnimationDuration(0.25)
+            } else {
+                CATransaction.setDisableActions(true)
+            }
+            showMark(lie: mode == .listening)
+            CATransaction.commit()
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        showMark(lie: mode == .listening)
+        CATransaction.commit()
+        if arriving, moving {
+            mark.add(reduceMotion() ? HyperEffect.markFade() : HyperEffect.markMoment(), forKey: HyperEffect.markKey)
+        }
+    }
+
+    /// The mark shows while something waits, except while Hyper is the dictating pill.
+    private func showMark(lie: Bool) {
+        mark.opacity = waitingMark != .none && !lie ? 1 : 0
     }
 
     /// The web pill's colours (app/web/src/lib/ui/tokens.css). The web ✓'s 20% green wash turns
@@ -681,6 +833,7 @@ final class HyperLayer: CALayer {
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
         bars.opacity = lie ? 1 : 0
+        showMark(lie: lie)
         showButtons(lie: lie)
     }
 
@@ -902,6 +1055,8 @@ final class HyperLayer: CALayer {
             $0.removeAnimation(forKey: HyperEffect.waveKey)
         }
         pose.removeAnimation(forKey: HyperEffect.gestureKey)
+        // The pill hides the mark: a moment under way would hold it on screen.
+        mark.removeAnimation(forKey: HyperEffect.markKey)
     }
 
     private static let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
