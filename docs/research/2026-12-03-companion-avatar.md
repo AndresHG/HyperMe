@@ -289,6 +289,46 @@ Still open:
 - any measurement at 96 pt;
 - questions 4 and 6 above.
 
+## Said by the owner, 5 December 2026 (the installed Hyper)
+
+Said directly to the style coordinator, about the Hyper in his installed app (96 pt, more volume,
+no feet, waiting alive, the red dot while dictating):
+
+> "I think the current size of Hyper avatar is good and I think the animations are also good, like
+> we may want in the future to improve them a little bit, but for now it's more than fine."
+
+So Hyper itself stays as it is; small improvements to the animations may come later. The things
+around Hyper, still open above, are put to him in
+[hyper-round-6.html](../ux/hyper-round-6.html), each with lettered options and one recommendation.
+**Open, not decided:**
+
+1. How Hyper shows that something waits: A, a small violet ring round the dot (recommended,
+   keeps QS-6); B, a small red mark with an icon by the head (changes QS-6's violet); C, the dot
+   turning into the icon (adds an icon to QS-6). No number on Hyper in any of them.
+2. The hover label: A as today; B refined in the same place (recommended); C beside the head with
+   a hint of Hyper's glass.
+3. While dictating, one set of bars: A, Hyper's pill only, as pull request 506 does (merged into
+   master on 5 December 2026, not yet in his installed app; recommended, his yes confirms it); B,
+   both, as in his installed build. His
+   words about the installed build, relayed by the 0.2 coordinator (5 December 2026): "now I'm
+   dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So
+   it's a bit weird."
+4. The short words beside Hyper: A, the pill's own capsule (recommended); B, a speech bubble with
+   a tail (an exception to U-8). And an error with Retry: A, today's red-edged capsule
+   (recommended); B, a small card that says the words are saved.
+5. Working with Reduce motion on: A, as built (a still pose looking up, the dot at rest); B, the
+   dot held beside the head, up and to the right (recommended).
+6. When Hyper tells you something, a preview for later: A, as drawn (recommended); B, quieter;
+   C, the card only.
+
+**Decided, not a question on the page:** hands-free on Hyper's own pill. His words, relayed by the
+0.2 coordinator (5 December 2026): "when I do the double FN. It only works on the old pill. The new
+pill doesn't work. We should. You can also ask the style coordinator to create the style for this or
+create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix
+this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side has drawn
+it in pull request 515 (open, not merged). Round six shows a drawing from it, not the built
+thing.
+
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
 Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash

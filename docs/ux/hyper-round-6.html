@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyper, round six: the things around Hyper (spec 391)</title>
+<style>
+  /* Colours from app/web/src/lib/ui/tokens.css and docs/brand: violet dot #8F74FF, Hyper violet #7C5CFF,
+     recording red #FF4D4F, done green #22C55E, the pill #111113 with #A1A1AA secondary text. One CSS pixel
+     is one point at 100% zoom. Everything is inline: no network requests, no fonts, no libraries. */
+  :root {
+    color-scheme: light dark;
+    --accent: #7c5cff; --accent-strong: #6a48f5; --accent-text: #5b3fe0; --violet: #8f74ff; --red: #ff4d4f; --done: #22c55e;
+    --label: #1d1d1f; --label-2: #6e6e73; --bg: #f5f5f7; --card: #fff; --seg: #e3e3e8; --seg-on: #fff;
+    --line: rgba(0,0,0,.08); --rec: #efeaff; --rec-line: #b9a8ff; --warn: #fff4e0; --warn-line: #f0c070;
+    --pill-bg: #111113; --pill-hover: #26262b; --pill-pressed: #33333a; --pill-label: #fff; --pill-label-2: #a1a1aa; --pill-label-3: #6b6b73;
+    --pill-border-strong: #3a3a40;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--label); background: var(--bg);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --label: #f2f2f7; --label-2: #a1a1aa; --bg: #161618; --card: #232327; --seg: #2e2e34; --seg-on: #5a5a66;
+      --line: rgba(255,255,255,.1); --rec: #2a2548; --rec-line: #6a55c9; --accent-text: #b5a3ff; --accent-strong: #a48fff;
+      --warn: #3a2e16; --warn-line: #8a6a2a; }
+  }
+  body { margin: 0; padding: 24px 32px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 44px 0 6px; scroll-margin-top: 64px; }
+  h3 { font-size: 14px; margin: 22px 0 6px; }
+  p, ul, ol { max-width: 940px; }
+  .lede, .muted { color: var(--label-2); }
+  .lede { margin: 0 0 12px; }
+  .box { background: var(--card); border-radius: 12px; padding: 12px 18px; box-shadow: 0 1px 2px rgba(0,0,0,.06); max-width: 940px; box-sizing: border-box; }
+  .box ul, .box ol { padding-left: 18px; margin: 6px 0; }
+  .box li { margin: 4px 0; }
+  .box h3 { margin: 0 0 4px; }
+  q { font-style: italic; }
+  .bar { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    padding: 10px 0; background: var(--bg); box-shadow: 0 1px 0 var(--line), -32px 0 0 var(--bg), 32px 0 0 var(--bg); }
+  .bar.local { position: static; padding: 2px 0 10px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .seg { display: inline-flex; flex-wrap: wrap; background: var(--seg); border-radius: 8px; padding: 2px; vertical-align: middle; }
+  .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .seg.acts button:active { background: var(--seg-on); }
+  .seg button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .lbl { color: var(--label-2); margin-right: 6px; }
+
+  /* Desktops: always drawn light or dark, whatever the page's own theme. */
+  .desk { position: relative; border-radius: 12px; overflow: hidden; isolation: isolate; }
+  .desk.dark { background: radial-gradient(120% 90% at 25% 0%, #3b3560 0%, #1c1b2b 50%, #0d0d14 100%); color: #ececf2; }
+  .desk.light { background: radial-gradient(120% 90% at 25% 0%, #ffffff 0%, #e4e8f2 52%, #cfd6e4 100%); color: #1d1d1f; }
+  .desk .win { position: absolute; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .desk.dark .win { background: #1f1f24; border: 1px solid #34343c; }
+  .desk.light .win { background: #fff; border: 1px solid rgba(0,0,0,.08); }
+  .win .tl { position: absolute; left: 10px; top: 9px; display: flex; gap: 6px; }
+  .win .tl i { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; display: block; }
+  .win .tl i:nth-child(2) { background: #febc2e; } .win .tl i:nth-child(3) { background: #28c840; }
+  .win .txt { position: absolute; left: 16px; right: 16px; top: 32px; font-size: 13px; line-height: 1.5; }
+  .win .txt .caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -2px; background: var(--accent); }
+  .tag { position: absolute; left: 12px; top: 10px; font-size: 12px; opacity: .75; pointer-events: none; z-index: 2; }
+  .tag.r { left: auto; right: 12px; }
+  .desk.tagless > .tag { visibility: hidden; }
+  .cap { font-size: 12px; color: var(--label-2); padding: 6px 14px 0; min-height: 18px; }
+
+  /* Hyper. */
+  .av { position: absolute; width: var(--s); height: var(--s); z-index: 3; }
+  .av svg { width: 100%; height: 100%; overflow: visible; display: block; }
+
+  /* Things beside Hyper, all dark in both appearances (tokens: the pill). */
+  .ov { position: absolute; z-index: 5; box-sizing: border-box; pointer-events: none; white-space: nowrap; }
+  .ov.pop { animation: pop .22s cubic-bezier(.3,1.4,.5,1); }
+  .reduce .ov.pop { animation: fade .2s; }
+  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
+  @keyframes fade { from { opacity: 0; } }
+  /* The hover label: today, and two refinements. */
+  .lab-today { height: 25px; padding: 0 10px; border-radius: 999px; background: rgba(28,28,33,.92); color: #fff; font: 500 12px/25px -apple-system, BlinkMacSystemFont, sans-serif; }
+  .lab-ref { height: 24px; padding: 0 12px; border-radius: 999px; background: var(--pill-bg); color: var(--pill-label); font: 500 13px/24px -apple-system, BlinkMacSystemFont, sans-serif;
+    box-shadow: 0 0 0 .5px rgba(255,255,255,.12), 0 8px 24px rgba(0,0,0,.5); }
+  .lab-ref .sec, .lab-glass .sec { color: var(--pill-label-2); font-weight: 400; }
+  .lab-glass { height: 24px; padding: 0 12px 0 10px; border-radius: 999px; color: var(--pill-label); font: 500 13px/24px -apple-system, BlinkMacSystemFont, sans-serif;
+    background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,0) 55%), var(--pill-bg);
+    box-shadow: inset 0 0 0 1px rgba(143,116,255,.5), 0 8px 24px rgba(0,0,0,.5); }
+  .lab-glass::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #8f74ff 60%, #5b3fe0); margin-right: 7px; vertical-align: 1px; }
+  /* The web pill (app/web/src/pill/Pill.svelte): 32 pt high, a capsule, 13 pt medium. */
+  .wpill { height: 32px; min-width: 120px; padding: 0 32px; border-radius: 999px; background: var(--pill-bg); color: var(--pill-label);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 8px 24px rgba(0,0,0,.4); font: 500 13px/32px -apple-system, BlinkMacSystemFont, sans-serif;
+    display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .wpill.err { box-shadow: inset 0 0 0 1.5px var(--red), 0 8px 24px rgba(0,0,0,.4); }
+  .wpill .rdot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
+  .wpill .wbars { display: flex; align-items: center; gap: 2px; height: 20px; }
+  .wpill .wbars i { display: block; width: 3px; border-radius: 2px; background: #fff; opacity: .9; height: 4px; }
+  .wpill .muted { color: var(--pill-label-2); }
+  .wpill .alarm { color: var(--red); }
+  .hf { position: absolute; top: 6px; width: 20px; height: 20px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+    font: 600 11px/1 -apple-system, sans-serif; background: var(--pill-hover); color: var(--pill-label-2); }
+  .hf.x { left: 6px; } .hf.ok { right: 6px; background: rgba(34,197,94,.2); color: var(--done); font-size: 12px; }
+  .hf.pressed { background: rgba(34,197,94,.45); color: #fff; }
+  .wpill.hfonly { min-width: 0; width: 64px; padding: 0; }
+  /* Look B of the small bubble: a speech bubble with a tail towards Hyper (changes U-8 for this bubble only). */
+  .speech { border-radius: 12px; }
+  .speech::after { content: ""; position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -5px; background: var(--pill-bg); transform: rotate(45deg); }
+  .speech.tail-r::after { right: -4px; box-shadow: 1px -1px 0 0 rgba(255,255,255,.06); }
+  .speech.tail-l::after { left: -4px; box-shadow: -1px 1px 0 0 rgba(255,255,255,.06); }
+  .speech.err::after { background: var(--pill-bg); }
+  /* A stand-in for a card that rises (the morning card, a nudge): its place and size matter here, its words are spec 92's. */
+  .card6 { width: 300px; padding: 12px 14px; border-radius: 12px; background: var(--pill-bg); color: var(--pill-label); white-space: normal;
+    box-shadow: 0 0 0 .5px rgba(255,255,255,.12), 0 16px 48px rgba(0,0,0,.5); font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; }
+  .card6 .k { font-size: 11px; color: var(--pill-label-2); margin-bottom: 4px; text-transform: none; }
+  .card6 .t { font-weight: 600; }
+  .card6 .s { color: var(--pill-label-2); margin-top: 2px; }
+  .card6 .b { display: flex; gap: 6px; margin-top: 10px; }
+  .card6 .b span { border-radius: 6px; padding: 3px 9px; font-size: 12px; background: var(--pill-hover); }
+  .card6 .b span:first-child { background: var(--accent); }
+
+  /* Option cards. */
+  .opts { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 12px; }
+  .opt { background: var(--card); border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06); border: 1.5px solid transparent; display: flex; flex-direction: column; overflow: hidden; }
+  .opt.rec { border-color: var(--rec-line); }
+  .opt.ref { opacity: .92; }
+  .opt > .desk { border-radius: 0; }
+  .opt .txt { padding: 10px 14px 12px; }
+  .opt h3 { margin: 0 0 4px; font-size: 14px; }
+  .opt p { margin: 5px 0; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 20px; background: var(--rec); color: var(--accent-text); border: 1px solid var(--rec-line); vertical-align: 1px; margin-left: 4px; }
+  .badge.grey { background: var(--seg); color: var(--label-2); border-color: var(--line); }
+  .why { background: var(--rec); border-radius: 8px; padding: 6px 9px; }
+  .flag { background: var(--warn); border: 1px solid var(--warn-line); border-radius: 8px; padding: 6px 9px; }
+  .cost, .rest, .tech { color: var(--label-2); }
+  .tech { font-size: 12px; }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .scene { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; }
+  .steps { background: var(--card); border-radius: 12px; padding: 10px 6px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .steps ol { margin: 0; padding: 0 0 0 26px; }
+  .steps li { padding: 4px 6px; border-radius: 6px; color: var(--label-2); }
+  .steps li.on { background: var(--rec); color: var(--accent-text); font-weight: 600; }
+  .q { background: var(--card); border-radius: 10px; padding: 12px 16px; margin: 8px 0; max-width: 940px; box-sizing: border-box; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .q > b:first-child { color: var(--accent-strong); }
+  .q ul { margin: 6px 0; padding-left: 18px; }
+  .q .seg { margin-top: 4px; }
+  textarea { width: 100%; max-width: 940px; box-sizing: border-box; font: 12px/1.5 ui-monospace, Menlo, monospace; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--label); padding: 8px 10px; }
+  .btn { border: 0; background: var(--accent); color: #fff; font: inherit; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  @media (max-width: 1100px) { .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .scene, .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Hyper as built (round five's "vol" look, chosen 4 December 2026): the same gradients the Swift layers use. -->
+    <radialGradient id="glassV" cx=".34" cy=".2" r=".98"><stop offset="0" stop-color="#ffffff"/><stop offset=".34" stop-color="#f5f2ff"/><stop offset=".7" stop-color="#d3c8ff"/><stop offset="1" stop-color="#a391f5"/></radialGradient>
+    <radialGradient id="shadeV" cx=".3" cy=".16" r="1.1"><stop offset=".42" stop-color="#4f33d6" stop-opacity="0"/><stop offset=".8" stop-color="#4f33d6" stop-opacity=".3"/><stop offset="1" stop-color="#2c1a8f" stop-opacity=".58"/></radialGradient>
+    <linearGradient id="rimV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".4" stop-color="#fff" stop-opacity=".05"/><stop offset=".78" stop-color="#b8a6ff" stop-opacity=".45"/><stop offset="1" stop-color="#efeaff" stop-opacity="1"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#9c86ff" stop-opacity=".85"/></linearGradient>
+    <radialGradient id="ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".4" stop-color="#ece7ff"/><stop offset=".8" stop-color="#b9a8ff"/><stop offset="1" stop-color="#8e78ee"/></radialGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c36"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+    <linearGradient id="visorGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="visorRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ece6ff"/><stop offset=".5" stop-color="#ad96ff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient>
+    <radialGradient id="dot" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#cdbfff"/><stop offset=".68" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <radialGradient id="dotGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a08cff" stop-opacity=".75"/><stop offset="1" stop-color="#a08cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dotR" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff"/><stop offset=".22" stop-color="#ffc4c5"/><stop offset=".68" stop-color="#ff4d4f"/><stop offset="1" stop-color="#c8282b"/></radialGradient>
+    <radialGradient id="dotGlowR" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff6b6d" stop-opacity=".75"/><stop offset="1" stop-color="#ff6b6d" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <radialGradient id="contact" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#05030f" stop-opacity=".62"/><stop offset=".6" stop-color="#05030f" stop-opacity=".28"/><stop offset="1" stop-color="#05030f" stop-opacity="0"/></radialGradient>
+    <radialGradient id="markRed" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ff8a8c"/><stop offset=".6" stop-color="#ff4d4f"/><stop offset="1" stop-color="#d42a2d"/></radialGradient>
+    <radialGradient id="markViolet" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#c9bbff"/><stop offset=".55" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1a0f4d" flood-opacity=".38"/></filter>
+  </defs>
+</svg>
+
+<h1>Hyper, round six: the things around Hyper</h1>
+<p class="lede">5 December 2026. Hyper itself stays as you have it: the look with more volume, 96 pt, no feet, the red dot while dictating, waiting alive with a breath, a blink and a small movement every 20 to 60 seconds. This page is about what sits around it, which is not designed yet: the mark when something waits, the label when you point at Hyper, whether two sets of bars show while you dictate, how words like "Pasted" and errors look beside Hyper, the working look with Reduce motion, and, as a preview of later, how Hyper tells you something. Each section has two or three options with one recommended and what each takes to build. It is a sketch in the browser; the real Hyper is drawn natively on the Mac. Pick a letter in each section and copy the line at the end, or just say the letters.</p>
+<div class="box">
+  <h3>What you said</h3>
+  <ul>
+    <li>5 December 2026, about the installed Hyper: <q>I think the current size of Hyper avatar is good and I think the animations are also good, like we may want in the future to improve them a little bit, but for now it's more than fine.</q> So nothing on Hyper itself changes here.</li>
+    <li>2 December 2026, the mark when something waits: a violet ring, no number on Hyper; the count shows in the label when you point at Hyper and on the sheet's Waiting tab. Section 1 keeps that unless an option says it changes it.</li>
+    <li>3 December 2026: <q>instead of keeping the dot and the pill… the avatar transforms into… these waves</q>. Section 3.</li>
+    <li>5 December 2026, relayed by the 0.2 coordinator: two sets of bars while dictating look <q>a bit weird</q> (section 3), and hands-free must work on Hyper's pill (decided, being built; section 3).</li>
+  </ul>
+</div>
+
+<div class="bar">
+  <span><span class="lbl">Desktop</span><span class="seg" data-opt="desk"><button data-v="dark">Dark</button><button data-v="light">Light</button></span></span>
+  <span><span class="lbl">Motion</span><span class="seg" data-opt="motion"><button data-v="full">Full</button><button data-v="reduce">Reduce motion</button></span></span>
+  <span class="muted">Hyper at 96 pt is drawn at its real size when the browser zoom is 100%.</span>
+</div>
+
+<h2 id="s1">1. Something waits</h2>
+<p class="muted">Something you have not seen arrives (a task, a meeting soon, a connector that needs a yes). Hyper marks it with a short, finite moment, then a still mark for as long as anything waits. No number on Hyper in any option: the count is in the label when you point at Hyper ("2 waiting · Click to see") and on the sheet's Waiting tab. Press <b>Something arrives</b> to see the moment; it ends by itself.</p>
+<div class="bar local">
+  <span class="seg acts"><button data-act="arrive">Something arrives</button></span>
+  <span><span class="lbl">Waiting</span><span class="seg" data-opt="waits"><button data-v="on">Something waits</button><button data-v="off">Nothing waits</button></span></span>
+  <span><span class="lbl">What waits (B and C show it)</span><span class="seg" data-opt="what"><button data-v="task">A task</button><button data-v="meeting">A meeting</button><button data-v="connector">A connector needs a yes</button></span></span>
+</div>
+<div class="opts" id="o-mark" style="--n:4"></div>
+<h3>At real size, on both desktops</h3>
+<p class="muted">The four, left to right as above (today's stand-in, A, B, C), at 96 pt.</p>
+<div class="row">
+  <div class="desk dark" id="m-dark" style="height:150px"><span class="tag">Dark desktop</span></div>
+  <div class="desk light" id="m-light" style="height:150px"><span class="tag">Light desktop</span></div>
+</div>
+
+<h2 id="s2">2. The label when you point at Hyper</h2>
+<p class="muted">Rest the pointer on Hyper for 400 ms: Hyper waves and the label shows; it goes when the pointer leaves. A label only, no buttons. Shown at real size. Move Hyper along the screen and switch the text to see how it sits.</p>
+<div class="bar local">
+  <span><span class="lbl">Hyper sits</span><span class="seg" data-opt="lplace"><button data-v="br">Bottom right</button><button data-v="bl">Bottom left</button><button data-v="top">Top edge</button></span></span>
+  <span><span class="lbl">Text</span><span class="seg" data-opt="ltext"><button data-v="talk">Hold Fn to talk · Click to open</button><button data-v="wait">2 waiting · Click to see</button></span></span>
+  <span class="seg acts"><button data-act="hover">Point at Hyper again</button></span>
+</div>
+<div class="opts" id="o-label"></div>
+
+<h2 id="s3">3. While dictating: one set of bars or two</h2>
+<div class="box" style="margin-bottom:12px">
+  <p style="margin:0 0 6px">What you saw in the installed build, 5 December 2026 (your words, relayed by the 0.2 coordinator): <q>now I'm dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So it's a bit weird.</q></p>
+  <p style="margin:0" class="muted">The behaviour side has fixed it in pull request 506, merged into master on 5 December 2026 but not in your installed app until the next install: while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look, so Hyper's pill is the only one. Your answer here confirms it, or a no puts the old pill back. A whole dictation for each, at real size, Hyper at the bottom right: hold the key, speak, let go, "Pasted". Press Play.</p>
+</div>
+<div class="bar local">
+  <span><span class="lbl">Dictation</span><span class="seg" data-opt="dmode"><button data-v="held">Hold the key</button><button data-v="free">Hands-free</button></span></span>
+  <span><span class="lbl">Speed</span><span class="seg" data-opt="speed"><button data-v="real">Real</button><button data-v="slow">Slowed to a third</button></span></span>
+  <span class="seg acts"><button data-act="play-dict">Play both</button></span>
+</div>
+<div class="opts" id="o-dict" style="--n:2"></div>
+<div class="box" style="margin-top:12px">
+  <h3>Hands-free: decided, being built (no question)</h3>
+  <p>Your words, relayed by the 0.2 coordinator, 5 December 2026: <q>when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this.</q></p>
+  <p>So Hyper's own dictation pill gets the hands-free ✕ (cancel) and ✓ (done, paste), in the old pill's look. The behaviour side has drawn it in pull request 515 (open, not merged): the ✕ sits where the red dot is, and the dot is gone while hands-free; the ✓ mirrors it on the right; both are dark circles about 19 pt across, the ✕ grey and the ✓ green; the seven middle bars sit between them; the pointer on a button lightens its circle. <b>What you see here when you pick Hands-free is my drawing from that pull request, not the built thing.</b> In A it replaces the old pill; in B (your installed build today) the buttons are only on the old pill.</p>
+</div>
+
+<h2 id="s4">4. Words and errors beside Hyper</h2>
+<p class="muted">With 3A, nothing opens beside Hyper while you speak, but the short words after a dictation and errors with Retry still open beside it, as today (pull request 506 keeps them). They sit where cards already sit: 8 pt from Hyper, on the side with more room, never over it, for the same time they show now. At real size. Two questions: how the short words look, and how an error with Retry looks.</p>
+<div class="bar local">
+  <span><span class="lbl">Word</span><span class="seg" data-opt="word"><button data-v="pasted">Pasted</button><button data-v="copied">Copied</button><button data-v="quiet">Nothing heard</button><button data-v="replaced">Replaced · ⌘Z to undo</button></span></span>
+  <span><span class="lbl">Hyper sits</span><span class="seg" data-opt="wplace"><button data-v="br">Bottom right</button><button data-v="bl">Bottom left</button><button data-v="top">Top edge</button></span></span>
+</div>
+<h3>4a. The short words</h3>
+<div class="opts" id="o-word" style="--n:2"></div>
+<h3>4b. An error with Retry</h3>
+<p class="muted">After a failed dictation Hyper shows its error face (a worried look and a short shake, as built) and the error opens beside it. Your words are saved either way. Click to retry.</p>
+<div class="opts" id="o-err" style="--n:2"></div>
+
+<h2 id="s5">5. Working, with Reduce motion on</h2>
+<p class="muted">With the old pill's working bars gone (3A), Hyper's working look is the only sign that HyperMe is working on your words. With full motion the dot circles Hyper's head. With Reduce motion nothing moves: as built, Hyper holds a still pose looking up and the dot stays at rest. Does that still read as "working"? Each card shows waiting and working side by side, with Reduce motion on whatever the switch at the top says, enlarged and at 96 pt.</p>
+<div class="opts" id="o-rm" style="--n:2"></div>
+
+<h2 id="s6">6. When Hyper tells you something (a preview of later)</h2>
+<p class="muted">Not for building now. The cards that rise on their own (the morning card, the nudge before a meeting, a connector that needs your OK) open beside Hyper. Round four drew Hyper reacting to them: "something new" (a small hop, wide eyes, a glance at the card) and "telling you" (it talks for a moment, leaning towards the card). Here they are in the built look, with the mark you pick in section 1. The card is a stand-in; its words belong to the daily-tasks spec. One question only: does this direction look right?</p>
+<div class="bar local">
+  <span><span class="lbl">Show</span><span class="seg" data-opt="tell"><button data-v="new">Something new</button><button data-v="telling">Telling you</button><button data-v="idle">Back to waiting</button></span></span>
+  <span><span class="lbl">Card</span><span class="seg" data-opt="tcard"><button data-v="morning">The morning card</button><button data-v="nudge">A meeting nudge</button></span></span>
+</div>
+<div class="row" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)">
+  <div class="desk sw" id="t-big" style="height:330px"><span class="tag">Enlarged to 160 pt</span></div>
+  <div class="desk sw" id="t-real" style="height:330px"><span class="tag">At real size, 96 pt</span></div>
+</div>
+<div class="opts" id="o-tell" style="margin-top:12px"></div>
+
+<h2 id="s7">7. A play-through with your picks</h2>
+<p class="muted">Half a minute of a day (about 33 s), sped up, at real size: something arrives and waits, you point at Hyper, dictate a line, dictate hands-free, the speech service fails once, and Hyper tells you about a meeting. The breaths and the words are shortened here so it fits; the sections show the real timings. Change any pick here or in its section.</p>
+<div class="bar local" id="scene-picks"></div>
+<p class="muted" style="margin-top:0">Each pick shows when the play-through reaches its step (press Play), except the mark, which shows at once while something waits. "Words" shows with Dictating A: with B the old pill says "Pasted", as today. The "Working, Reduce motion" pick shows only with the page's Reduce motion switch on.</p>
+<div class="bar local">
+  <span class="seg" data-opt="play"><button data-v="play">Play</button><button data-v="pause">Pause</button></span>
+  <span class="seg acts"><button data-act="restart">Start again</button></span>
+</div>
+<div class="scene">
+  <div class="desk sw" id="scene" style="height:470px">
+    <div class="win" style="left:5%;top:7%;width:52%;height:40%"><div class="tl"><i></i><i></i><i></i></div><div class="txt" id="doc"><span class="caret"></span></div></div>
+    <div class="win" style="left:60%;top:10%;width:30%;height:30%;opacity:.85"><div class="tl"><i></i><i></i><i></i></div></div>
+  </div>
+  <div class="steps"><ol id="steps"></ol></div>
+</div>
+
+<h2 id="s8">8. Tell me what to change</h2>
+<p class="muted">Seven questions. Pick here or in the sections, then copy the line at the bottom, or just say the letters.</p>
+<div id="questions"></div>
+<p><textarea id="answers" rows="3" readonly aria-label="Your picks"></textarea></p>
+<p><button class="btn" data-act="copy">Copy my picks</button> <span class="muted" id="copied"></span></p>
+
+<script>
+(() => {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = (id) => document.getElementById(id);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const plateau = (u) => (u < .3 ? smooth(u / .3) : u > .7 ? smooth((1 - u) / .3) : 1);
+  const rr = (n, a) => { for (const k in a) n.setAttribute(k, typeof a[k] === 'number' ? a[k].toFixed(2) : a[k]); };
+  const el = (tag, a, parent) => { const n = document.createElementNS(NS, tag); rr(n, a || {}); if (parent) parent.appendChild(n); return n; };
+  const tf = (x0, y0, x, y, sx = 1, sy = 1) => `translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${-x0} ${-y0})`;
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+  // ---------- The questions, their options and the recommendation (the sections and section 7 are built from this) ----------
+  const QS = [
+    { key: 'mark', q: 'How should Hyper show that something waits?', opts: [
+      { v: 'dot', l: 'A', short: 'Ring round the dot', name: 'The violet dot carries it', rec: true,
+        text: 'When something arrives, a small violet ring appears round the dot over Hyper\'s head and breathes three times, slowly (3.2 s each), while the dot glows brighter; then the ring and the glow stay, still, until you have seen everything. It rides with the dot, so it floats with Hyper\'s breath and never touches the body or the hands.',
+        why: 'It keeps your answer of 2 December (violet, no number), it is the clearest of the three on both desktops, and it is the cheapest to build.',
+        read: 'The ring is about 17 pt across round a 10 pt dot: clear on dark; on light the violet ring reads well, the glow less so.',
+        cost: 'About half a day (an estimate): one ring layer and a brighter glow in the dot\'s group; the three breaths are the finite animation the stand-in already has. Rust\'s ring commands (on or off, with or without breaths) stay as they are.',
+        rest: 'Nothing extra. Two still layers that ride the dot\'s existing float; the breaths are one 9.6 s animation, then removed.' },
+      { v: 'badge', l: 'B', short: 'Red mark with an icon', name: 'A small red mark by Hyper\'s head', changes: true,
+        text: 'A red mark with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it would show the newest (a rule to decide).',
+        read: 'The red reads at a glance on both desktops. The mark is about 13 pt across and the icon about 7 pt: you can tell it is there, but the icon is hard to make out.',
+        flag: 'This changes your answer of 2 December: red instead of the violet ring (still no number).',
+        cost: 'One to two days (an estimate): a mark layer with three small icon shapes, a pop and three pulses. Rust would send what waits with the ring command, a change to the bubble\'s commands (R-47), plus the rule for several kinds.',
+        rest: 'Nothing per frame: one still layer, after a finite pop and pulses.' },
+      { v: 'icon', l: 'C', short: 'The dot becomes the icon', name: 'The dot turns into the icon',
+        text: 'My own: the violet dot itself grows a little and shows the tiny icon for what waits, white on violet; it breathes three times, then holds still. Hyper keeps one mark, in its own colour, and the mark says what it is about.',
+        read: 'The dot grows to about 14 pt with a 7 pt icon: violet reads on both desktops; the icon is clearer than B\'s but still small.',
+        flag: 'This adds an icon to your answer of 2 December (still violet, still no number).',
+        cost: 'One to two days (an estimate): the same Rust change as B; in the bubble, the dot\'s layer swaps to a disc with an icon while something waits, and back.',
+        rest: 'Nothing per frame: a still layer that rides the dot\'s float.' },
+    ] },
+    { key: 'label', q: 'How should the label look when you point at Hyper?', opts: [
+      { v: 'today', l: 'A', short: 'As today', name: 'As built today',
+        text: 'A dark capsule with 12 pt medium white text, centred above Hyper (below it when Hyper is at the top), 8 pt away.',
+        cost: 'Nothing.', rest: 'Nothing: the label exists only while you point at Hyper.' },
+      { v: 'ref', l: 'B', short: 'Refined, same place', name: 'Refined, in the same place', rec: true,
+        text: 'The same place, in the pill\'s own style: 13 pt, the action in white and the rest in the pill\'s grey ("Hold Fn to talk" white, "· Click to open" grey), the pill\'s near-black, a hairline edge and the shadow the app\'s popovers use, so it holds on a light desktop too.',
+        why: 'It reads faster (what to do first, how second), it matches the pill and cards you already have, and it keeps the place you know, so it is a small change.',
+        cost: 'An hour or two (an estimate): two colours in one line of text and the window\'s own shadow on the label.',
+        rest: 'Nothing: it exists only while you point at Hyper.' },
+      { v: 'glass', l: 'C', short: 'Beside the head, a hint of glass', name: 'Beside Hyper\'s head, with a hint of its glass',
+        text: 'B\'s text, with a thin violet edge, a faint sheen at the top and a small violet dot at the start, as if it came from Hyper. It sits beside Hyper\'s head on the side towards the middle of the screen, the side the sheet opens to.',
+        cost: 'About half a day (an estimate): B, plus the edge and sheen and a new place rule for the label with its tests.',
+        rest: 'Nothing: it exists only while you point at Hyper.' },
+    ] },
+    { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix in pull request 506)?', opts: [
+      { v: 'one', l: 'A', short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
+        text: 'What pull request 506 does (merged into master on 5 December 2026, not yet in your installed app; your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until pull request 515 moves them into Hyper\'s pill.',
+        why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
+        cost: 'Already built by the behaviour side (pull request 506, merged); it reaches your app with the next install. A no would mean undoing it. Key-down to recording does not change (the recorder never waits on drawing).',
+        rest: 'No change at rest.' },
+      { v: 'two', l: 'B', short: 'Two, as installed', name: 'Both, as in your installed build today',
+        text: 'Hyper becomes the recording pill with the red dot and its bars, and the old black pill opens beside it with its own red dot and bars, then shows "Pasted". Hands-free\'s ✕ and ✓ are only on the old pill.',
+        cost: 'Nothing: it is what you have now.', rest: 'As today.' },
+    ] },
+    { key: 'word', q: 'How should the short words ("Pasted", "Copied", "Nothing heard") look beside Hyper?', opts: [
+      { v: 'cap', l: 'A', short: 'The pill\'s capsule', name: 'The pill\'s own capsule, beside Hyper', rec: true,
+        text: 'Exactly the words you see in the pill today ("Pasted", "Copied", "Nothing heard" in grey, "Replaced · ⌘Z to undo"), in the same 32 pt dark capsule, now beside Hyper instead of round a second set of bars.',
+        why: 'Nothing new to learn or to draw, and it follows the rule cards already follow beside Hyper: no tail, 8 pt away.',
+        cost: 'Nothing new to draw: the pill\'s own states, placed where cards go beside Hyper (already built, and kept by pull request 506).',
+        rest: 'Nothing: it shows only for the moment the word lasts.' },
+      { v: 'speech', l: 'B', short: 'A speech bubble', name: 'A speech bubble with a small tail towards Hyper',
+        text: 'The same words in a rounder bubble, level with Hyper\'s head, with a small tail pointing at it, so it reads as Hyper speaking.',
+        flag: 'This changes the rule of 26 November (U-8): never a pointer or tail between Hyper and what opens beside it. It would be an exception for this bubble only.',
+        cost: 'Half a day to a day (an estimate): the tail and its side in the page, sent by Rust with the place.',
+        rest: 'Nothing: it shows only for the moment the word lasts.' },
+    ] },
+    { key: 'err', q: 'How should an error with Retry look beside Hyper?', opts: [
+      { v: 'cap', l: 'A', short: 'The red-edged capsule', name: 'The pill\'s error capsule, as today', rec: true,
+        text: 'Today\'s error: the 32 pt dark capsule with a red edge, ↻ and the short message with "· Retry"; a click retries. It shows for 4 s, beside Hyper, while Hyper shows its error face.',
+        why: 'It is the error you know, with the same click, and nothing new to build; Hyper\'s worried face already says something went wrong.',
+        cost: 'Nothing new to draw (already built, and kept by pull request 506).',
+        rest: 'Nothing: it shows only while the error lasts.' },
+      { v: 'card', l: 'B', short: 'A small card', name: 'A small card that says your words are saved',
+        text: 'A small dark card: the message on one line, "Your words are saved." under it in grey, and a Retry button, as round four drew it. More room to say what happened and that nothing is lost.',
+        cost: 'About a day (an estimate): a new card in the pill\'s page, sent by Rust in place of the error capsule, with its keys (Enter to retry, Esc to close) and its time on screen to decide.',
+        rest: 'Nothing: it shows only while the error lasts.' },
+    ] },
+    { key: 'rm', q: 'With Reduce motion on, does Hyper\'s still working pose read as working?', opts: [
+      { v: 'built', l: 'A', short: 'Yes, as built', name: 'As built: looking up, the dot at rest',
+        text: 'Hyper looks up with its brows raised and a flat mouth; the dot stays where it always is, over the head. Nothing moves.',
+        read: 'The change from waiting is in the eyes, brows and mouth only, a few points at 96 pt.',
+        cost: 'Nothing.', rest: 'Nothing: a still pose.' },
+      { v: 'side', l: 'B', short: 'The dot held to one side', name: 'The dot held to one side of the head', rec: true,
+        text: 'The same pose, but the dot stops beside the head, up and to the right, and Hyper looks at it. Still, nothing moves; the dot goes back over the head when the work is done (a fade).',
+        read: 'The dot leaving its usual place changes Hyper\'s outline, so it reads at a glance, on both desktops.',
+        why: 'With the old pill\'s working bars gone, a sign that shows in the outline is easier to notice than a change of eyes.',
+        cost: 'An hour or two (an estimate): with Reduce motion, the working pose places the dot at one fixed point instead of at rest; no animation.',
+        rest: 'Nothing: a still pose.' },
+    ] },
+    { key: 'tell', q: 'When Hyper tells you something: does this direction look right?', opts: [
+      { v: 'yes', l: 'A', short: 'Yes, as drawn', name: 'Yes, as drawn', rec: true,
+        text: 'Something new: a small hop, wide eyes and a glance at the card, with the mark of section 1. Telling you: Hyper leans towards the card and talks for about two seconds, then smiles and holds still.',
+        why: 'It ties the card to Hyper without words and is finite: about two seconds of movement, then still.',
+        cost: 'Later, with the cards that rise (not 0.2 work yet): two poses and a short talking mouth, about a day (an estimate).',
+        rest: 'Nothing: each is finite, then a still pose.' },
+      { v: 'quiet', l: 'B', short: 'Quieter', name: 'Quieter: a look, no hop, no talking',
+        text: 'Hyper only turns its eyes and head to the card and holds; no hop, no talking mouth.',
+        cost: 'Later, about half a day (an estimate).', rest: 'Nothing.' },
+      { v: 'none', l: 'C', short: 'Card only', name: 'The card only; Hyper does not react',
+        text: 'The card opens beside Hyper and Hyper keeps waiting as usual.',
+        cost: 'Nothing on Hyper.', rest: 'Nothing.' },
+    ] },
+  ];
+  const byKey = Object.fromEntries(QS.map((q) => [q.key, q]));
+  const pick = {}; QS.forEach((q) => (pick[q.key] = q.opts.find((o) => o.rec).v));
+  const opts = { desk: 'dark', motion: 'full', waits: 'on', what: 'meeting', lplace: 'br', ltext: 'talk', dmode: 'held', speed: 'real',
+    word: 'pasted', wplace: 'br', tell: 'telling', tcard: 'morning', play: 'pause' };
+  const reduce = () => opts.motion === 'reduce';
+
+  // ---------- Hyper as built (Hyper.swift, HyperPose.swift, HyperEffects.swift) ----------
+  // Poses: the numbers round five's rig used. Waiting: a 3.6 s breath, a blink every 5.2 s, the dot floating, the scarf
+  // swaying and the hands floating; one small movement every 20 to 60 s. Dictating: the recording pill, red dot, 11 bars.
+  const BASE = { lie: 0, tilt: 0, dy: 0, eyeS: 1, happy: 0, wide: 1, lx: 0, ly: 0, turn: 0, pitch: 0, worry: 0, browUp: 0,
+    mSmile: 1, mFlat: 0, mO: 0, mOpen: 0, dim: 0, orbit: 0 };
+  const POSE = {
+    idle: {},
+    listening: { lie: 1, mSmile: 0 },
+    working: { tilt: -5, lx: 2.6, ly: -2.6, pitch: .35, browUp: 1, mSmile: 0, mFlat: 1, orbit: 1 },
+    done: { happy: 1, tilt: 4, dy: -1.5 },
+    error: { eyeS: .62, worry: 1, mSmile: 0, mFlat: 1, dy: 3, dim: 1, ly: 2 },
+    // Not built: round four's two states, redrawn in the built look (section 5). `side` is +1 when the card is right.
+    new: (s) => ({ wide: 1.16, browUp: 1, mSmile: 0, mO: 1, lx: 2.4 * s, ly: -1.2, turn: .45 * s, tilt: 3 * s }),
+    telling: (s) => ({ mSmile: 0, mOpen: 1, tilt: 4 * s, lx: 2 * s, turn: .55 * s, browUp: .4 }),
+    look: (s) => ({ lx: 2.4 * s, turn: .5 * s }),
+  };
+  const GEST = {
+    shake: { dur: .7, f: (u, g) => { g.rot = Math.sin(u * Math.PI * 5) * 4 * (1 - u); } },
+    hop: { dur: .65, f: (u, g) => { g.y = -Math.abs(Math.sin(u * Math.PI * 2)) * (u < .5 ? 6 : 2.5); } },
+    leanLeft: { dur: 1.4, f: (u, g) => { g.rot = -7.5 * plateau(u); } },
+    leanRight: { dur: 1.4, f: (u, g) => { g.rot = 7.5 * plateau(u); } },
+  };
+  const KINDS = Object.keys(GEST);
+  const G = {
+    body: [{ x: 32, y: 28, width: 56, height: 74, rx: 28 }, { x: 8, y: 40, width: 104, height: 40, rx: 20 }],
+    dot: [{ cx: 60, cy: 13, r: 6 }, { cx: 27, cy: 60, r: 7.5 }],
+    t1: [{ x: 7, y: 52, width: 23, height: 9, rx: 4.5 }, { x: 14, y: 55.5, width: 12, height: 9, rx: 4.5 }],
+    t2: [{ x: 15, y: 66, width: 16, height: 9, rx: 4.5 }, { x: 16, y: 55.5, width: 10, height: 9, rx: 4.5 }],
+    gloss: [{ cx: 49, cy: 38, rx: 11, ry: 5 }, { cx: 52, cy: 45.5, rx: 26, ry: 3.2 }],
+    spec: [{ cx: 45.5, cy: 36, rx: 5.4, ry: 2.3 }, { cx: 32, cy: 45, rx: 10, ry: 1.5 }],
+    ground: [{ cx: 60, cy: 109, rx: 30, ry: 4.5 }, { cx: 60, cy: 88, rx: 50, ry: 4 }],
+    contact: [{ cx: 60, cy: 106.5, rx: 24, ry: 3 }, { cx: 60, cy: 84, rx: 46, ry: 2.6 }],
+  };
+  const mix = (pair, t) => { const o = {}; for (const k in pair[0]) o[k] = lerp(pair[0][k], pair[1][k], t); return o; };
+  // Tiny icons for what waits, in a box of about 8 units round (0, 0).
+  const ICON = {
+    task: '<path d="M-3 .2L-1 2.4L3.2-2.3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    meeting: '<rect x="-3.4" y="-2.8" width="6.8" height="6.2" rx="1.2" fill="none" stroke="#fff" stroke-width="1.3"/><path d="M-3.4-.6H3.4M-1.7-4V-1.9M1.7-4V-1.9" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>',
+    connector: '<path d="M-1.6-4V-1.6M1.6-4V-1.6M-3.1-1.6H3.1V.4A3.1 3.1 0 0 1-3.1.4Z M0 3.4V4.6" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  };
+  const BREATH = 3.2;   // R-12: three breaths of 3.2 s
+
+  let tNow = 0, lvl = 0, lvlTick = 0;
+  const all = [];
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.target._h) e.target._h.vis = e.isIntersecting; }), { rootMargin: '120px' }) : null;
+
+  class Hyper {
+    constructor(host, size, o = {}) {
+      this.host = host; this.size = size; this.o = o; this.state = 'idle'; this.prev = 'idle'; this.side = 1;
+      this.p = { ...BASE }; this.fadeT = 1; this.vis = true;
+      this.seed = Math.random() * 6; this.blinkAt = 1 + Math.random() * 4; this.blink = 0;
+      this.hop = 0; this.shake = 0; this.spark = 0; this.orbit = -Math.PI / 2; this.wave = 0; this.talk = 0;
+      this.gest = null; this.autoAt = 20 + Math.random() * 40;
+      this.mark = o.mark || null; this.arriveT = 1e9; this.markShown = 0; this.speaking = false; this.phase = 0; this.lastLvl = -1; this.hf = false; this.hfPressed = false; this.hfShown = 0;
+      this.build(); all.push(this); if (io) io.observe(this.div);
+    }
+    get markKind() { return this.o.markKind || pick.mark; }
+    get still() { return reduce() || !!this.o.still; }
+    get rmStyle() { return this.o.rm || pick.rm; }
+    get markOn() { return this.o.markOn ? this.o.markOn() : opts.waits === 'on'; }
+    build() {
+      const d = (this.div = document.createElement('div'));
+      d.className = 'av' + (this.size === 96 ? ' real' : ''); d.style.setProperty('--s', this.size + 'px'); d._h = this;
+      const s = el('svg', { viewBox: '0 0 120 120' }); d.appendChild(s);
+      const r = (this.r = {});
+      r.ring = el('circle', { cx: 60, cy: 60, r: 58.4, fill: 'none', stroke: '#8f74ff', 'stroke-width': 2.5, opacity: 0 }, s);   // today's stand-in: round the whole cell
+      r.ground = el('ellipse', { fill: 'url(#ground)' }, s);
+      r.contact = el('ellipse', { fill: 'url(#contact)' }, s);
+      r.pose = el('g', {}, s);
+      r.trails = el('g', {}, r.pose);
+      r.t1 = el('rect', { fill: '#fff', 'fill-opacity': .5, stroke: '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }, r.trails);
+      r.t2 = el('rect', { fill: '#fff', 'fill-opacity': .3, stroke: '#8f74ff', 'stroke-opacity': .6, 'stroke-width': .7 }, r.trails);
+      r.hands = el('g', {}, r.pose);
+      r.hl = el('circle', { fill: 'url(#ball)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.hr = el('circle', { fill: 'url(#ball)', stroke: 'url(#rim)', 'stroke-width': 1, filter: 'url(#drop)' }, r.hands);
+      r.body = el('rect', { fill: 'url(#glassV)', filter: 'url(#drop)' }, r.pose);
+      r.shade = el('rect', { fill: 'url(#shadeV)' }, r.pose);
+      r.rim = el('rect', { fill: 'none', stroke: 'url(#rimV)', 'stroke-width': 1.6 }, r.pose);
+      r.gloss = el('ellipse', { fill: '#fff', filter: 'url(#soft)', opacity: .7 }, r.pose);
+      r.spec = el('ellipse', { fill: '#fff', opacity: .95 }, r.pose);
+      r.dotLight = el('ellipse', { fill: 'url(#dotGlow)' }, r.pose);
+      r.face = el('g', {}, r.pose);
+      r.visor = el('rect', { height: 30, fill: 'url(#visor)' }, r.face);
+      r.visorGloss = el('rect', { height: 15, fill: 'url(#visorGloss)' }, r.face);
+      r.visorRim = el('rect', { height: 29, fill: 'none', stroke: 'url(#visorRim)', 'stroke-width': 1 }, r.face);
+      r.cheek = [39.5, 80.5].map((x) => el('circle', { cx: x, cy: 81, r: 3.3, fill: '#c9bbff', opacity: .5 }, r.face));
+      const clip = el('clipPath', { id: 'v' + all.length + '_' + Math.floor(Math.random() * 1e6) }, s);
+      r.clip = el('rect', { height: 30 }, clip);
+      r.look = el('g', { 'clip-path': `url(#${clip.id})` }, r.face);
+      r.eyes = el('g', { filter: 'url(#glow)' }, r.look);
+      r.eye = [51, 69].map((x) => { const g = el('g', {}, r.eyes);
+        el('rect', { x: x - 3.5, y: 52.5, width: 7, height: 11, rx: 3.5, fill: 'url(#iris)' }, g);
+        el('circle', { cx: x - 1.3, cy: 55.6, r: 1.45, fill: '#fff', opacity: .95 }, g);
+        el('circle', { cx: x + 1.1, cy: 60, r: .65, fill: '#fff', opacity: .6 }, g); g._x = x; return g; });
+      r.happy = el('g', {}, r.look);
+      r.arc = [51, 69].map((x) => { const p = el('path', { d: `M${x - 5} 59.5 Q${x} 52.5 ${x + 5} 59.5`, stroke: 'url(#iris)', 'stroke-width': 3, fill: 'none', 'stroke-linecap': 'round' }, r.happy); p._x = x; return p; });
+      r.brow = [['M46 49.5 Q51 47 56 49.5', 51], ['M64 49.5 Q69 47 74 49.5', 69]].map(([dd, x]) => { const p = el('path', { d: dd, stroke: '#c9bbff', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' }, r.look); p._x = x; return p; });
+      r.mouth = el('g', {}, r.look);
+      r.mSmile = el('path', { d: 'M55 66.5 Q60 71 65 66.5', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      r.mFlat = el('path', { d: 'M56 68 Q60 67 64 68', stroke: '#c9bbff', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' }, r.mouth);
+      r.mO = el('ellipse', { cx: 60, cy: 67.5, rx: 2.2, ry: 2.7, fill: '#c9bbff' }, r.mouth);
+      r.mOpen = el('path', { d: 'M56 66 Q60 73 64 66 Z', fill: '#c9bbff' }, r.mouth);
+      r.bars = el('g', {}, r.pose);
+      r.b = Array.from({ length: 11 }, (_, i) => el('rect', { width: 3.6, rx: 1.8, fill: i % 2 ? '#c9bbff' : '#8f74ff' }, r.bars));
+      r.dotg = el('g', {}, r.pose);
+      r.glow = el('circle', { fill: 'url(#dotGlow)' }, r.dotg);
+      r.glowR = el('circle', { fill: 'url(#dotGlowR)' }, r.dotg);
+      r.dot = el('circle', { fill: 'url(#dot)' }, r.dotg);
+      r.dotR = el('circle', { fill: 'url(#dotR)' }, r.dotg);
+      // Option A: a small ring round the dot. Option C: the dot grows into a disc with the icon.
+      r.dring = el('circle', { fill: 'none', stroke: '#8f74ff', 'stroke-width': 1.6 }, r.dotg);
+      r.dicon = el('g', {}, r.dotg);
+      r.diconDisc = el('circle', { r: 8.6, fill: 'url(#markViolet)', stroke: '#fff', 'stroke-opacity': .7, 'stroke-width': .9 }, r.dicon);
+      r.diconG = el('g', {}, r.dicon);
+      // Option B: a red mark by the head, top right, clear of the body, the dot and the hands.
+      r.badge = el('g', {}, r.pose);
+      el('circle', { r: 8.2, fill: 'url(#markRed)', stroke: '#fff', 'stroke-width': 1.2 }, r.badge);
+      r.badgeG = el('g', {}, r.badge);
+      // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from PR 515 (open, not merged): the ✕ where the red dot was,
+      // the ✓ mirroring it, both dark circles (#26262b) about 19 pt across at 96 pt; the seven middle bars between them.
+      r.hf = el('g', { opacity: 0 }, r.pose);
+      el('circle', { cx: 27, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      el('path', { d: 'M23.6 56.6L30.4 63.4M30.4 56.6L23.6 63.4', stroke: '#a1a1aa', 'stroke-width': 2, 'stroke-linecap': 'round' }, r.hf);
+      r.hfOk = el('circle', { cx: 93, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
+      r.hfTick = el('path', { d: 'M88.4 60.4L91.8 63.8L97.8 56.6', stroke: '#22c55e', 'stroke-width': 2.4, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, r.hf);
+      r.spark = el('g', { opacity: 0 }, r.pose);
+      el('path', { d: 'M97 23L98.8 28.2L104 30L98.8 31.8L97 37L95.2 31.8L90 30L95.2 28.2Z', fill: '#ffe27a', filter: 'url(#glow)' }, r.spark);
+      el('circle', { cx: 106, cy: 39, r: 1.6, fill: '#fff' }, r.spark);
+      this.host.appendChild(d);
+    }
+    place(x, y) { this.x = x; this.y = y; this.div.style.left = x + 'px'; this.div.style.top = y + 'px'; }
+    set(state, side) {
+      if (side) this.side = side;
+      if (state === this.state) return;
+      this.prev = this.state; this.state = state; this.fadeT = this.still ? 0 : 1;
+      if (this.still) return;
+      if (state === 'done') { this.hop = 1; this.spark = 1; }
+      if (state === 'error') this.shake = 1;
+      if (state === 'new' && this.tellStyle === 'yes') this.hop = 1;
+      if (state === 'telling' && this.tellStyle === 'yes') this.talk = 2.2;
+      if (state === 'listening') { this.gest = null; this.wave = 0; }
+    }
+    get tellStyle() { return this.o.tell || pick.tell; }
+    arrive(scale = 1) { this.arriveT = 0; this.arriveScale = scale; }
+    hover() { if (this.state === 'idle' && !this.still) this.wave = 1; }
+    gesture(k) { if (!this.still && this.state === 'idle') this.gest = { kind: k, t: 0 }; }
+    poseFor(st) {
+      let ps = POSE[st];
+      if ((st === 'new' || st === 'telling')) { const style = this.tellStyle; if (style === 'none') return {}; if (style === 'quiet') ps = POSE.look; }
+      return typeof ps === 'function' ? ps(this.side) : ps || {};
+    }
+    tick(dt) {
+      const r = this.r, still = this.still, t = tNow;
+      let st = this.state;
+      if (this.fadeT < 1) { this.fadeT = still ? Math.min(1, this.fadeT + dt / .36) : 1; if (this.fadeT < .5) st = this.prev; this.div.style.opacity = Math.abs(1 - 2 * this.fadeT).toFixed(2); }
+      const target = { ...BASE, ...this.poseFor(st) };
+      if (st === 'telling' && this.talk <= 0) { target.mOpen = 0; target.mSmile = 1; }
+      // The small movement while waiting: one, every 20 to 60 s at random (a one-shot timer natively).
+      if (st === 'idle' && !still && !this.o.noAuto) { this.autoAt -= dt; if (this.autoAt <= 0) { this.gesture(KINDS[Math.floor(Math.random() * KINDS.length)]); this.autoAt = 20 + Math.random() * 40; } }
+      const g = { rot: 0, x: 0, y: 0 };
+      if (this.gest) { const def = GEST[this.gest.kind]; this.gest.t += dt; const u = clamp(this.gest.t / def.dur); def.f(u, g); if (u >= 1 || still || this.state !== 'idle') { this.gest = null; g.rot = g.x = g.y = 0; } }
+      const p = this.p, kk = still ? 1 : 1 - Math.exp(-dt * 11);
+      for (const k in target) p[k] = lerp(p[k], target[k], k === 'lie' && !still ? 1 - Math.exp(-dt * 9) : kk);
+      // Blink every 5.2 s (the built loop); the breath, dot, scarf and hands on a 3.6 s loop.
+      const L = smooth(clamp(p.lie)), up = 1 - L;
+      if (!still && L < .3 && st !== 'error') { this.blinkAt -= dt; if (this.blinkAt <= 0) { this.blink = 1; this.blinkAt = 5.2; } }
+      this.blink = Math.max(0, this.blink - dt * 7);
+      const blinkS = 1 - Math.sin(this.blink * Math.PI) * .92;
+      const w = (2 * Math.PI) / 3.6, breath = still ? 0 : Math.sin(t * w + this.seed);
+      const fl = still ? 0 : Math.sin(t * w + this.seed - .7);
+      this.hop = Math.max(0, this.hop - dt * 1.9); this.shake = Math.max(0, this.shake - dt * 2.2);
+      this.spark = Math.max(0, this.spark - dt * .7); this.wave = Math.max(0, this.wave - dt / 1.1); this.talk = Math.max(0, this.talk - dt);
+      if (still) this.hop = this.shake = this.wave = this.talk = 0;
+      const hopY = -Math.sin(clamp(1 - this.hop) * Math.PI) * 7 * (this.hop > 0 ? 1 : 0);
+      const shakeX = Math.sin(t * 40) * 2.2 * this.shake;
+      const turn = clamp(p.turn, -1, 1) * up, pitch = clamp(p.pitch, -1, 1) * up;
+      const tilt = p.tilt * up + g.rot, lift = hopY + g.y;
+
+      const body = mix(G.body, L);
+      [r.body, r.shade].forEach((n) => rr(n, body));
+      rr(r.rim, { x: body.x + .6, y: body.y + .6, width: body.width - 1.2, height: body.height - 1.2, rx: body.rx - .6 });
+      const gl = mix(G.gloss, L), sp = mix(G.spec, L), slide = -tilt * .45;
+      rr(r.gloss, { ...gl, cx: gl.cx + slide * .5 });
+      rr(r.spec, { ...sp, cx: sp.cx + slide, cy: sp.cy + Math.abs(tilt) * .1 - pitch * 1.2, transform: `rotate(${(-28 * up).toFixed(1)} ${(sp.cx + slide).toFixed(1)} ${sp.cy.toFixed(1)})` });
+      const gr = mix(G.ground, L), air = 1 + lift / 14;
+      rr(r.ground, { ...gr, cx: gr.cx + 3, rx: gr.rx * 1.04, opacity: air * .8 });
+      const ct = mix(G.contact, L); rr(r.contact, { ...ct, rx: ct.rx * air, cx: ct.cx + g.x, opacity: clamp(air * air) });
+      const sx = 1 - Math.abs(turn) * .035;
+      r.pose.setAttribute('transform', `translate(${(shakeX + g.x).toFixed(2)} ${(p.dy * up + lift + breath * -.55 * up - .55 * up).toFixed(2)}) rotate(${tilt.toFixed(2)} 60 102) translate(60 102) skewY(${(turn * 1.6).toFixed(2)}) scale(${sx.toFixed(4)} 1) translate(-60 -102)`);
+
+      const t1 = mix(G.t1, L), t2 = mix(G.t2, L), sway = (still ? 0 : (Math.sin(t * w + this.seed - 1.1) + 1) * .75) * up;
+      [[r.t1, t1], [r.t2, t2]].forEach(([n, q]) => { rr(n, { ...q, x: q.x - turn * 4 - sway, opacity: clamp(1 - L * 1.6) }); });
+      r.hands.setAttribute('opacity', clamp(1 - L * 2).toFixed(2));
+      // The hover wave: the left hand lifts and waves twice (1.1 s, as built).
+      const wu = 1 - this.wave, wv = this.wave > 0 ? [0, -12, -9, -12, -9, 0] : null;
+      let wy = 0; if (wv) { const f = wu * 5, i = Math.min(4, Math.floor(f)); wy = lerp(wv[i], wv[i + 1], smooth(f - i)); }
+      const hl = { cx: 19 + turn * 4, cy: 80 + (fl + 1) * .8 + wy, r: 7 * (1 + turn * .12) }, hr = { cx: 101 + turn * 4, cy: 80 + (fl + 1) * .8, r: 7 * (1 - turn * .12) };
+      rr(r.hl, hl); rr(r.hr, hr);
+
+      let vx = 38 + turn * 5, vw = 44, vy = 44 - pitch * 3, fy = -pitch * 4.2;
+      const ex = [51, 69].map((x) => x + turn * 7.5), mx = 60 + turn * 7, cxs = [39.5, 80.5].map((x) => x + turn * 5);
+      r.face.setAttribute('opacity', clamp(1 - L * 2.2).toFixed(2));
+      rr(r.visor, { x: vx, y: vy, width: vw, rx: 15 }); rr(r.clip, { x: vx, y: vy, width: vw, rx: 15 });
+      rr(r.visorGloss, { x: vx, y: vy, width: vw, rx: 7.5 }); rr(r.visorRim, { x: vx + .5, y: vy + .5, width: vw - 1, rx: 14.5 });
+      r.cheek.forEach((n, i) => rr(n, { cx: cxs[i], cy: 81 - pitch * 2.4 }));
+      const lx = p.lx, ly = p.ly, eyeY = 58 + fy + ly, ey = p.eyeS * blinkS;
+      r.eye.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx, eyeY, p.wide, ey * p.wide)));
+      r.arc.forEach((n, i) => n.setAttribute('transform', tf(n._x, 58, ex[i] + lx, eyeY, 1, 1)));
+      r.eyes.setAttribute('opacity', (1 - p.happy).toFixed(2)); r.happy.setAttribute('opacity', p.happy.toFixed(2));
+      const bu = p.browUp, wo = p.worry;
+      r.brow.forEach((n, i) => { const sgn = i ? 1 : -1, x = n._x;
+        n.setAttribute('opacity', clamp(bu + wo).toFixed(2));
+        n.setAttribute('transform', `translate(${(ex[i] - x + lx * .5).toFixed(2)} ${(fy + ly * .4 - bu * (i ? 2.2 : 1.5)).toFixed(2)}) rotate(${(sgn * wo * 14 - (i ? bu * 8 : 0)).toFixed(1)} ${x} 49)`); });
+      r.mouth.setAttribute('transform', tf(60, 67, mx + lx * .4, 67 + fy + ly * .5, 1, 1));
+      const flap = this.talk > 0 ? .35 + .65 * Math.abs(Math.sin(t * 9) * Math.sin(t * 3.1 + 1)) : 1;
+      r.mSmile.setAttribute('opacity', p.mSmile.toFixed(2)); r.mFlat.setAttribute('opacity', p.mFlat.toFixed(2));
+      r.mO.setAttribute('opacity', p.mO.toFixed(2));
+      r.mOpen.setAttribute('opacity', p.mOpen.toFixed(2)); r.mOpen.setAttribute('transform', `translate(60 66) scale(1 ${flap.toFixed(2)}) translate(-60 -66)`);
+
+      // The dot: floats a beat behind the breath; circles the head while working; the pill's red eye while dictating.
+      this.hfShown = still ? (this.hf ? 1 : 0) : this.hfShown + ((this.hf ? 1 : 0) - this.hfShown) * (1 - Math.exp(-dt * 10));
+      const hfK = clamp((L - .5) * 2) * this.hfShown;
+      r.hf.setAttribute('opacity', hfK.toFixed(2));
+      rr(r.hfOk, { fill: this.hfPressed ? '#33333a' : '#26262b' });   // the pointer on ✓ lightens it (PR 515's hover)
+      const dpos = mix(G.dot, L);
+      let dx = 0, dyy = (fl - 1) * 1.2 * up;
+      if (p.orbit > .02 && still) { if (this.rmStyle === 'side') { dx = 34 * p.orbit; dyy += 18 * p.orbit; } }   // Reduce motion: as built the dot stays at rest; B holds it beside the head, up and to the right
+      else if (p.orbit > .02) { this.orbit += dt * 3.4; dx = Math.cos(this.orbit) * 30 * p.orbit; dyy += (Math.sin(this.orbit) * 9 + 6) * p.orbit; } else this.orbit = -Math.PI / 2;
+      const behind = !still && p.orbit > .5 && Math.sin(this.orbit) < -.2;
+      r.dotg.setAttribute('transform', `translate(${dx.toFixed(2)} ${dyy.toFixed(2)})`);
+      r.dotg.style.opacity = (behind ? .55 : 1) * (1 - p.dim * .55) * (1 - hfK);   // hands-free: the ✕ takes the dot's place
+      // The voice: one level, set at most 30 times a second; each setting draws the 11 bars once (as built: each bar on its own beat).
+      if (st === 'listening' && this.speaking && lvlTick !== this.lastLvl) { this.lastLvl = lvlTick; this.phase += .42; }
+      const lv = st === 'listening' && this.speaking ? lvl : 0;
+      r.bars.setAttribute('opacity', clamp((L - .45) * 2.4).toFixed(2));
+      if (L > .4) r.b.forEach((b, i) => {
+        const u = i / 10, env = .45 + .55 * Math.sin(Math.PI * (.08 + u * .84));
+        const jig = still ? .5 : .35 + .65 * Math.abs(Math.sin(this.phase * (1.5 + i * .17) + i * 1.9));
+        const h = 5 + (still ? (this.speaking ? .5 : 0) : lv) * 22 * env * jig;
+        // Hands-free: the seven middle bars only, between the ✕ and the ✓.
+        const mid = i >= 2 && i <= 8, hx = 42 + (i - 2) * 6;
+        rr(b, { x: lerp(45 + u * 54, mid ? hx : 45 + u * 54, hfK) - 1.8, y: 60 - h / 2, height: h, opacity: mid ? 1 : 1 - hfK });
+      });
+
+      // The mark when something waits (section 1). Its moment: three breaths of 3.2 s, then still.
+      const kind = this.markKind, on = this.markOn ? 1 : 0;
+      this.markShown = still ? on : this.markShown + (on - this.markShown) * (1 - Math.exp(-dt * 8));
+      const sc = this.arriveScale || 1;
+      this.arriveT += dt / sc;
+      const a = this.arriveT, br = !still && on && a < 3 * BREATH ? (1 - Math.cos((2 * Math.PI * a) / BREATH)) / 2 : 0;
+      const pop = !still && on && a < .45 ? Math.sin((a / .45) * Math.PI) * .25 : 0;
+      const ms = this.markShown * up;
+      const showIcon = kind === 'icon' ? ms : 0;
+      const dr = dpos.r * (1 + lv * .12) * (1 - showIcon * .2);
+      [r.dot, r.dotR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dr }));
+      r.dotR.setAttribute('opacity', L.toFixed(2)); r.dot.setAttribute('opacity', (1 - L).toFixed(2));
+      const glowBoost = kind === 'dot' || kind === 'icon' ? ms * (.45 + br * .6) : 0;
+      [r.glow, r.glowR].forEach((n) => rr(n, { cx: dpos.cx, cy: dpos.cy, r: dpos.r * (1.9 + lv * 1.1 + glowBoost * 1.6) }));
+      r.glow.setAttribute('opacity', ((1 - p.dim) * (.8 + glowBoost * .5) * (1 - L)).toFixed(2));
+      r.glowR.setAttribute('opacity', ((1 - p.dim) * (.8 + lv * .6) * L).toFixed(2));
+      rr(r.dotLight, { cx: 60 + dx * .35, cy: 33, rx: 15, ry: 5, opacity: clamp((1 - p.dim) * up * (behind ? .3 : .75)) });
+      // Today's stand-in: a ring round the whole cell (opacity breaths, as Bubble.swift's placeholder).
+      const ringA = kind === 'today' ? ms * (1 - br * .65) : 0;
+      r.ring.setAttribute('opacity', ringA.toFixed(2));
+      // A: the ring round the dot.
+      const dA = kind === 'dot' ? ms : 0;
+      rr(r.dring, { cx: dpos.cx, cy: dpos.cy, r: 10.5 + br * 2.6, opacity: dA * (1 - br * .45), 'stroke-width': 1.6 });
+      // C: the dot becomes the icon.
+      r.dicon.setAttribute('opacity', showIcon.toFixed(2));
+      r.dicon.setAttribute('transform', `translate(${dpos.cx} ${dpos.cy}) scale(${(showIcon * (1 + br * .12 + pop)).toFixed(3)})`);
+      // B: the red mark, popping in and pulsing.
+      const bB = kind === 'badge' ? ms : 0;
+      r.badge.setAttribute('opacity', bB.toFixed(2));
+      r.badge.setAttribute('transform', `translate(89 25) scale(${(bB * (1 + br * .14 + pop)).toFixed(3)})`);
+      const what = this.o.what || opts.what;
+      if (this._what !== what) { this._what = what; r.badgeG.innerHTML = ICON[what]; r.diconG.innerHTML = ICON[what]; }
+      r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
+      r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
+    }
+  }
+
+  // A made-up voice: syllables in bursts, with short pauses (the real level comes from the microphone).
+  function voice(t) {
+    const phrase = (Math.sin(t * .9) + 1) / 2 > .08 ? 1 : .15;
+    const syl = Math.pow(Math.abs(Math.sin(t * 5.3) * Math.sin(t * 2.1 + 1.3)), .7);
+    return clamp((.2 + .8 * syl) * phrase * (.75 + .25 * Math.sin(t * 13.1)) * .95);
+  }
+
+  // ---------- Places on a desk (one CSS pixel is one point) ----------
+  const M = 12, GAP = 8;   // spec 391: 12 pt from the edges, 8 pt from Hyper's cell
+  function hyperAt(desk, h, where) {
+    const W = desk.clientWidth, H = desk.clientHeight, S = h.size;
+    const x = where === 'br' ? W - M - S : where === 'bl' ? M : Math.round(W * .3);
+    const y = where === 'top' ? M : H - M - S;
+    desk.classList.toggle('tagless', where === 'top');   // at the top edge Hyper would sit on the tag
+    h.place(x, y); return { W, H, S, x, y };
+  }
+  // R-48: beside Hyper, on the side with more room, 8 pt from the cell, centred across and slid to stay 12 pt inside.
+  function beside(n, g, centreY) {
+    const bw = n.offsetWidth, bh = n.offsetHeight, right = g.W - (g.x + g.S) >= g.x;
+    const left = right ? g.x + g.S + GAP : g.x - GAP - bw;
+    const cy = centreY == null ? g.y + g.S / 2 : centreY;
+    n.style.left = left + 'px'; n.style.top = clamp(cy - bh / 2, M, g.H - M - bh) + 'px';
+    return right;
+  }
+  function overlay(desk, cls) { const n = document.createElement('div'); n.className = 'ov ' + cls; desk.appendChild(n); return n; }
+  function popIn(n) { n.classList.remove('pop'); void n.offsetWidth; n.classList.add('pop'); }
+
+  // The hover label in each look.
+  const TEXTS = { talk: ['Hold Fn to talk', ' · Click to open'], wait: ['2 waiting', ' · Click to see'] };
+  function drawLabel(n, look, g) {
+    const [a, b] = TEXTS[opts.ltext];
+    n.className = 'ov ' + (look === 'today' ? 'lab-today' : look === 'ref' ? 'lab-ref' : 'lab-glass');
+    n.innerHTML = look === 'today' ? esc(a + b) : `${esc(a)}<span class="sec">${esc(b)}</span>`;
+    n.style.display = '';
+    const lw = n.offsetWidth, lh = n.offsetHeight;
+    if (look === 'glass') { beside(n, g, g.y + g.S * .45); return; }
+    // As built (labelFrame): above Hyper when it is in the lower half, below otherwise; centred, kept 12 pt inside.
+    const above = g.y + g.S / 2 > g.H / 2;
+    n.style.top = (above ? g.y - GAP - lh : g.y + g.S + GAP) + 'px';
+    n.style.left = clamp(g.x + g.S / 2 - lw / 2, M, g.W - M - lw) + 'px';
+  }
+
+  // The web pill (Pill.svelte) and the small bubble for words: the same states.
+  const WORDS = {
+    pasted: { kind: 'done', label: 'Pasted' }, copied: { kind: 'done', label: 'Copied' }, replaced: { kind: 'done', label: 'Replaced · ⌘Z to undo' },
+    quiet: { kind: 'quiet', label: 'Nothing heard' }, retry: { kind: 'retry', label: 'Couldn’t reach the speech service · Retry' },
+  };
+  function barsHTML(n) { return `<span class="wbars">${'<i></i>'.repeat(n)}</span>`; }
+  function drawPill(n, kind, label, look) {
+    const speech = look === 'speech';
+    n.style.width = '';
+    n.className = 'ov wpill' + (speech ? ' speech' : '') + (kind === 'retry' || kind === 'error' ? ' err' : '');
+    n.style.display = '';
+    if (kind === 'recording') n.innerHTML = `<span class="rdot"></span>${barsHTML(9)}`;
+    else if (kind === 'locked') n.innerHTML = `<span class="hf x">✕</span><span class="rdot"></span>${barsHTML(9)}<span class="hf ok">✓</span>`;
+    else if (kind === 'hfonly') { n.className += ' hfonly'; n.innerHTML = '<span class="hf x">✕</span><span class="hf ok">✓</span>'; }
+    else if (kind === 'working') n.innerHTML = barsHTML(9);
+    else if (kind === 'quiet') n.innerHTML = `<span class="muted">${esc(label)}</span>`;
+    else if (kind === 'retry') n.innerHTML = `<span class="alarm">↻</span><span>${esc(label)}</span>`;
+    else n.innerHTML = `<span>${esc(label)}</span>`;
+    n._kind = kind;
+  }
+  function tailSide(n, right) { if (n.classList.contains('speech')) { n.classList.toggle('tail-l', right); n.classList.toggle('tail-r', !right); } }
+  // The web pill's own bars (its canvas in the app), driven here by the same made-up voice.
+  function drawPillBars(n, t) {
+    if (!n || n.style.display === 'none' || !n._kind || (!n._speaking && n._kind !== 'working')) return;   // still unless there is a voice
+    const bars = n.querySelectorAll('.wbars i'); if (!bars.length) return;
+    bars.forEach((b, i) => { const lv = n._kind === 'working' ? .25 + .25 * Math.sin(t * 4 - i * .7) : n._speaking ? lvl : .02;
+      b.style.height = (3 + 16 * lv * (.5 + .5 * Math.abs(Math.sin(t * (5 + i * .6) + i)))).toFixed(1) + 'px'; });
+  }
+
+  function card(parent, o, height, extraTag, leftTag) {
+    const c = document.createElement('div'); c.className = 'opt' + (o.rec ? ' rec' : '') + (o.ref ? ' ref' : '');
+    const head = (o.l ? o.l + '. ' : '') + o.name;
+    c.innerHTML = `${height ? `<div class="desk sw" style="height:${height}px"><span class="tag">${leftTag || esc(head)}</span>${extraTag ? `<span class="tag r">${extraTag}</span>` : ''}</div>` : ''}<div class="txt"><h3>${esc(head)}${o.rec ? '<span class="badge">Recommended</span>' : ''}${o.ref ? '<span class="badge grey">For comparison</span>' : ''}</h3><p>${o.text}</p>${o.read ? `<p><b>At 96 pt:</b> ${o.read}</p>` : ''}${o.flag ? `<p class="flag">${o.flag}</p>` : ''}${o.why ? `<p class="why"><b>Why:</b> ${o.why}</p>` : ''}<p class="cost"><b>To build:</b> ${o.cost}</p><p class="rest"><b>At rest:</b> ${o.rest}</p></div>`;
+    parent.appendChild(c); return c;
+  }
+  const segHTML = (q) => q.opts.map((o) => `<button data-v="${o.v}">${o.l}. ${esc(o.short)}</button>`).join('');
+  const placers = [];
+
+  // 1. Something waits.
+  const TODAY_RING = { v: 'today', name: 'Today\'s stand-in: a ring round the whole cell', ref: true,
+    text: 'What the bubble shows now, as a placeholder: a still violet ring round Hyper\'s whole square, with three breaths when something arrives. At 96 pt it crowds Hyper: it touches the dot\'s glow at the top and the hands at the sides, which is why it is being replaced.',
+    cost: 'Built (a placeholder).', rest: 'Nothing per frame.' };
+  const markHs = [];
+  [TODAY_RING, ...byKey.mark.opts].forEach((o) => {
+    const c = card($('o-mark'), o, 240, 'At 96 pt', (o.l ? o.l + ', enlarged' : 'Today, enlarged')), desk = c.querySelector('.desk');
+    const big = new Hyper(desk, 150, { markKind: o.v }), real = new Hyper(desk, 96, { markKind: o.v });
+    const fit = () => { const W = desk.clientWidth, H = desk.clientHeight; big.place(Math.max(4, W * .36 - 75), H - 150 - 30); real.place(W - 96 - 10, H - 96 - 30); };
+    fit(); placers.push(fit); markHs.push(big, real);
+  });
+  ['m-dark', 'm-light'].forEach((id) => {
+    const desk = $(id), list = ['today', 'dot', 'badge', 'icon'].map((k) => new Hyper(desk, 96, { markKind: k }));
+    const fit = () => { const W = desk.clientWidth; list.forEach((h, i) => h.place(W * (.14 + i * .22) - 48, 36)); };
+    fit(); placers.push(fit); markHs.push(...list);
+  });
+
+  // 2. The label.
+  const labelCells = byKey.label.opts.map((o) => {
+    const c = card($('o-label'), o, 220), desk = c.querySelector('.desk'), h = new Hyper(desk, 96, { markOn: () => opts.ltext === 'wait', noAuto: true }), n = overlay(desk, '');
+    const draw = () => { const g = hyperAt(desk, h, opts.lplace); drawLabel(n, o.v, g); };
+    draw(); placers.push(draw); return { h, n, draw };
+  });
+  const redrawLabels = (wave) => labelCells.forEach((x) => { x.draw(); if (wave) { popIn(x.n); x.h.hover(); } });
+
+  // 3. While dictating: a whole dictation in each card.
+  const LINE = 'Thanks for the notes. I’ll send the draft by Friday.';
+  const sp = () => (opts.speed === 'slow' ? 3 : 1);
+  function dictFlow(desk, v) {
+    desk.insertAdjacentHTML('beforeend', '<div class="win" style="left:12px;top:36px;width:58%;height:42%"><div class="tl"><i></i><i></i><i></i></div><div class="txt"><span class="caret"></span></div></div>');
+    const doc = desk.querySelector('.txt'), h = new Hyper(desk, 96, { markOn: () => false, noAuto: true }), pill = overlay(desk, ''), capEl = desk.parentElement.querySelector('.cap');
+    pill.style.display = 'none';
+    const g = () => hyperAt(desk, h, 'br');
+    let timers = [];
+    const say = (s) => (capEl.textContent = s);
+    const at = (sec, fn) => timers.push(setTimeout(fn, sec * 1000 * sp()));
+    const show = (kind, label, look) => { drawPill(pill, kind, label, look); tailSide(pill, beside(pill, g())); };
+    const hide = () => { pill.style.display = 'none'; pill._kind = null; pill._speaking = false; };
+    function play() {
+      timers.forEach(clearTimeout); timers = []; hide(); h.speaking = false; h.hf = h.hfPressed = false; h.set('idle'); doc.innerHTML = '<span class="caret"></span>'; g();
+      const free = opts.dmode === 'free';
+      say('Waiting.');
+      at(.4, () => { h.set('listening'); h.hf = free && v === 'one';
+        say(!free ? 'You hold the key and speak.' : v === 'one' ? 'Hands-free: ✕ and ✓ on Hyper\'s own pill (my drawing from PR 515, open, not merged).' : 'Hands-free: ✕ and ✓ only on the old pill, as installed today.');
+        if (v === 'two') { show(free ? 'locked' : 'recording', '', 'cap'); pill._speaking = true; popIn(pill); } });
+      at(.7, () => { h.speaking = true; });
+      at(3.7, () => { h.speaking = false; pill._speaking = false; if (free) { pill.querySelector('.hf.ok')?.classList.add('pressed'); h.hfPressed = true; }
+        say(free ? 'You press ✓.' : 'You let go.'); });
+      at(3.9, () => { h.hf = h.hfPressed = false; h.set('working'); say('Hyper works on your words.'); if (v === 'two') show('working', '', 'cap'); else hide(); });
+      at(5.1, () => { h.set('done'); doc.innerHTML = esc(LINE) + '<span class="caret"></span>'; say('Pasted. In the app "Pasted" shows for 0.6 s; Hyper\'s done look is held 0.9 s.');
+        show('done', 'Pasted', v === 'two' ? 'cap' : pick.word); popIn(pill); });
+      at(5.7, () => hide());
+      at(6.0, () => { h.set('idle'); say('Waiting.'); });
+    }
+    g();   // placed on load, not only on Play or a resize
+    return { play, h, fit: () => { g(); if (pill.style.display !== 'none') beside(pill, g()); } };
+  }
+  const dictFlows = byKey.dict.opts.map((o) => {
+    const c = card($('o-dict'), o, 240); const desk = c.querySelector('.desk');
+    desk.insertAdjacentHTML('afterend', '<div class="cap">Waiting. Press Play.</div>');
+    const f = dictFlow(desk, o.v); placers.push(f.fit);
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Play'; b.style.marginTop = '4px'; b.addEventListener('click', f.play); c.querySelector(':scope > .txt').appendChild(b);
+    return f;
+  });
+
+  // 4. The small bubble for words.
+  const wordCells = byKey.word.opts.map((o) => {
+    const c = card($('o-word'), o, 220), desk = c.querySelector('.desk'), h = new Hyper(desk, 96, { markOn: () => false, noAuto: true }), n = overlay(desk, '');
+    const draw = () => {
+      const g = hyperAt(desk, h, opts.wplace), w = opts.word;
+      h.set('idle');
+      drawPill(n, WORDS[w].kind, WORDS[w].label, o.v);
+      const right = beside(n, g, o.v === 'speech' ? g.y + g.S * .45 : null); tailSide(n, right);
+    };
+    draw(); placers.push(draw); return { draw, n };
+  });
+  // 4b. An error with Retry: today's capsule, or a small card.
+  function drawErr(n, look) {
+    if (look === 'card') { n.className = 'ov card6'; n.style.width = '250px'; n.style.display = ''; n._kind = 'errcard';
+      n.innerHTML = '<div class="t">Couldn’t reach the speech service</div><div class="s">Your words are saved.</div><div class="b"><span>Retry</span><span>Close</span></div>'; }
+    else { n.style.width = ''; drawPill(n, 'retry', WORDS.retry.label, 'cap'); }
+  }
+  const errCells = byKey.err.opts.map((o) => {
+    const c = card($('o-err'), o, 220), desk = c.querySelector('.desk'), h = new Hyper(desk, 96, { markOn: () => false, noAuto: true }), n = overlay(desk, '');
+    const draw = (fresh) => { const g = hyperAt(desk, h, opts.wplace); if (fresh) h.state = 'idle'; h.set('error'); drawErr(n, o.v); beside(n, g); };
+    draw(); placers.push(() => draw(false)); return { draw };
+  });
+
+  // 5. Working with Reduce motion: each card holds Reduce motion on.
+  byKey.rm.opts.forEach((o) => {
+    const c = card($('o-rm'), o, 230), desk = c.querySelector('.desk');
+    const hs = [[130, 'idle'], [130, 'working'], [96, 'idle'], [96, 'working']].map(([S, st]) => { const h = new Hyper(desk, S, { still: true, rm: o.v, markOn: () => false, noAuto: true }); h.set(st); h.fadeT = 1; return h; });
+    const labels = ['Waiting', 'Working', 'Waiting, 96 pt', 'Working, 96 pt'].map((t) => { const m = document.createElement('span'); m.className = 'tag'; m.style.top = 'auto'; m.style.bottom = '8px'; m.textContent = t; desk.appendChild(m); return m; });
+    const fit = () => { const W = desk.clientWidth, H = desk.clientHeight, xs = [W * .14, W * .38, W * .64, W * .84];
+      hs.forEach((h, i) => { h.place(xs[i] - h.size / 2, H - 34 - h.size); labels[i].style.left = (xs[i] - labels[i].offsetWidth / 2) + 'px'; }); };
+    fit(); placers.push(fit);
+  });
+
+  // 6. When Hyper tells you something.
+  const CARDS = {
+    morning: '<div class="k">Good morning</div><div class="t">3 tasks today, the first due at 12:00</div><div class="s">1 meeting, at 10:30</div><div class="b"><span>Open</span><span>Later</span></div>',
+    nudge: '<div class="k">In 5 minutes</div><div class="t">Your 10:30 meeting</div><div class="s">2 more things wait</div><div class="b"><span>Open</span><span>Later</span></div>',
+  };
+  const tellCells = [['t-big', 160], ['t-real', 96]].map(([id, S]) => {
+    const desk = $(id), h = new Hyper(desk, S, { markOn: () => true, noAuto: true }), n = overlay(desk, 'card6');
+    const draw = (fresh) => {
+      const W = desk.clientWidth, H = desk.clientHeight; h.place(W - M - S - (S > 96 ? 20 : 0), H - M - S - (S > 96 ? 20 : 0));
+      const g = { W, H, S, x: h.x, y: h.y };
+      n.innerHTML = CARDS[opts.tcard];
+      n.style.display = opts.tell === 'idle' ? 'none' : '';
+      const right = n.style.display === 'none' ? false : beside(n, g);
+      if (fresh) { h.state = 'idle'; h.p.mOpen = 0; }   // replay the moment
+      h.set(opts.tell, right ? 1 : -1);
+      if (fresh) { if (opts.tell === 'new' && pick.tell !== 'none') h.arrive(); if (opts.tell !== 'idle') popIn(n); }
+    };
+    draw(); placers.push(() => draw(false)); return { h, draw };
+  });
+  byKey.tell.opts.forEach((o) => card($('o-tell'), o, 0));
+
+  // 6. The play-through.
+  const sceneDesk = $('scene'), doc = $('doc');
+  let sceneWaits = false;
+  const scene = new Hyper(sceneDesk, 96, { markOn: () => sceneWaits, noAuto: true });
+  const sLabel = overlay(sceneDesk, ''), sPill = overlay(sceneDesk, ''), sCard = overlay(sceneDesk, 'card6');
+  [sLabel, sPill, sCard].forEach((n) => (n.style.display = 'none'));
+  const sg = () => hyperAt(sceneDesk, scene, 'br');
+  placers.push(sg); sg();
+  $('scene-picks').innerHTML = [['mark', 'Mark'], ['label', 'Label'], ['dict', 'Dictating'], ['word', 'Words'], ['err', 'Error'], ['rm', 'Working, Reduce motion'], ['tell', 'Telling']]
+    .map(([k, n]) => `<span><span class="lbl">${n}</span><span class="seg" data-pick="${k}">${byKey[k].opts.map((o) => `<button data-v="${o.v}">${o.l}</button>`).join('')}</span></span>`).join('');
+  const SAVED = '<span class="caret"></span>';
+  const sShow = (n, kind, label, look) => { drawPill(n, kind, label, look); tailSide(n, beside(n, sg())); popIn(n); };
+  const sHide = (...ns) => ns.forEach((n) => { n.style.display = 'none'; n._kind = null; n._speaking = false; });
+  const SCRIPT = [
+    [2.0, 'Waiting', () => { sceneWaits = false; sHide(sLabel, sPill, sCard); scene.hf = scene.hfPressed = false; scene.set('idle'); doc.innerHTML = SAVED; }],
+    [4.2, 'A meeting is added: the mark\'s moment, then still', () => { sceneWaits = true; scene.arrive(.4); }],
+    [2.6, 'You point at Hyper: it waves and the label shows', () => { opts.ltext = 'wait'; drawLabel(sLabel, pick.label, sg()); popIn(sLabel); scene.hover(); opts.ltext = 'talk'; }],
+    [3.0, 'You hold the key and dictate', () => { sHide(sLabel); scene.set('listening'); scene.speaking = true; if (pick.dict === 'two') { sShow(sPill, 'recording', ''); sPill._speaking = true; } }],
+    [1.0, 'You let go: Hyper works', () => { scene.speaking = false; scene.set('working'); if (pick.dict === 'two') sShow(sPill, 'working', ''); else sHide(sPill); }],
+    [1.6, 'Pasted', () => { scene.set('done'); doc.innerHTML = esc(LINE) + SAVED; sShow(sPill, 'done', 'Pasted', pick.dict === 'two' ? 'cap' : pick.word); }],
+    [3.0, 'Hands-free: ✕ and ✓ while you speak (being built)', () => { sHide(sPill); scene.set('listening'); scene.speaking = true; if (pick.dict === 'two') { sShow(sPill, 'locked', ''); sPill._speaking = true; } else scene.hf = true; }],
+    [.4, 'You press ✓', () => { scene.speaking = false; scene.hfPressed = true; sPill.querySelector('.hf.ok')?.classList.add('pressed'); }],
+    [1.0, 'Hyper works', () => { scene.hf = scene.hfPressed = false; scene.set('working'); if (pick.dict === 'two') sShow(sPill, 'working', ''); else sHide(sPill); }],
+    [1.6, 'Pasted', () => { scene.set('done'); doc.innerHTML = esc(LINE) + ' See you Monday.' + SAVED; sShow(sPill, 'done', 'Pasted', pick.dict === 'two' ? 'cap' : pick.word); }],
+    [2.0, 'You dictate again', () => { sHide(sPill); scene.set('listening'); scene.speaking = true; if (pick.dict === 'two') { sShow(sPill, 'recording', ''); sPill._speaking = true; } }],
+    [3.2, 'The speech service fails; your words are saved', () => { scene.speaking = false; sHide(sPill); scene.set('error'); drawErr(sPill, pick.err); beside(sPill, sg()); popIn(sPill); }],
+    [1.6, 'Five minutes before the meeting: something new', () => { sHide(sPill); sPill.style.width = ''; sCard.innerHTML = CARDS.nudge; sCard.style.display = ''; const right = beside(sCard, sg()); popIn(sCard); scene.set('new', right ? 1 : -1); }],
+    [3.6, 'Hyper tells you', () => { scene.set('telling'); }],
+    [2.4, 'The card goes back; the mark stays while something waits', () => { sHide(sCard); scene.set('idle'); }],
+  ];
+  $('steps').innerHTML = SCRIPT.map((s) => `<li>${s[1]}</li>`).join('');
+  let sceneT = 0, stepIdx = -1;
+  function sceneStep(dt) {
+    if (opts.play !== 'play') return;
+    sceneT += dt;
+    const total = SCRIPT.reduce((a, s) => a + s[0], 0);
+    if (sceneT >= total) { sceneT = 0; stepIdx = -1; }
+    let acc = 0, i = 0;
+    for (; i < SCRIPT.length; i++) { if (sceneT < acc + SCRIPT[i][0]) break; acc += SCRIPT[i][0]; }
+    if (i === stepIdx) return;
+    stepIdx = i; SCRIPT[i][2]();
+    [...$('steps').children].forEach((li, k) => li.classList.toggle('on', k === i));
+  }
+
+  // 7. The questions.
+  const QNUM = ['1', '2', '3', '4a', '4b', '5', '6'];
+  $('questions').innerHTML = QS.map((q, i) => `<div class="q"><b>${QNUM[i]}.</b> ${esc(q.q)}<ul>${q.opts.map((o) => `<li><b>${o.l}. ${esc(o.name)}.</b>${o.rec ? ` <span class="badge">Recommended</span> ${o.why}` : ''}${o.flag ? ` <i>${o.flag}</i>` : ''}</li>`).join('')}</ul><span class="lbl">Your pick</span><span class="seg" data-pick="${q.key}">${segHTML(q)}</span></div>`).join('')
+    + '<div class="q"><b>Decided, no question:</b> hands-free ✕ and ✓ on Hyper\'s own pill, copied from the old pill; the behaviour side is building it (section 3 shows my drawing of it).</div>'
+    + '<div class="q"><b>Also:</b> Hyper itself stays as you have it. Say if anything here, or anything on Hyper, looks off.</div>';
+
+  // ---------- Controls ----------
+  function sync() {
+    document.querySelectorAll('[data-pick], [data-opt]').forEach((box) => { const v = box.dataset.pick ? pick[box.dataset.pick] : opts[box.dataset.opt];
+      box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); });
+    document.querySelectorAll('.desk.sw').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
+    document.body.classList.toggle('reduce', reduce());
+    const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return `${o.l} (${o.short})`; };
+    $('answers').value = `Hyper round six, my picks: 1 something waits ${name('mark')}; 2 label ${name('label')}; 3 dictating ${name('dict')}; 4a words ${name('word')}; 4b error ${name('err')}; 5 working with Reduce motion ${name('rm')}; 6 telling you ${name('tell')}.`;
+  }
+  const onOpt = {
+    ltext: () => redrawLabels(false), lplace: () => redrawLabels(false),
+    word: () => wordCells.forEach((x) => x.draw()), wplace: () => { wordCells.forEach((x) => x.draw()); errCells.forEach((x) => x.draw(true)); },
+    tell: () => tellCells.forEach((x) => x.draw(true)), tcard: () => tellCells.forEach((x) => x.draw(true)),
+    motion: () => all.forEach((h) => { h.fadeT = 1; h.div.style.opacity = ''; }),
+    waits: (v) => { if (v === 'on') markHs.forEach((h) => h.arrive()); },
+    dmode: () => dictFlows.forEach((f) => f.play()),
+    speed: () => dictFlows.forEach((f) => f.play()),
+  };
+  const onPick = {
+    word: () => wordCells.forEach((x) => x.draw()),
+    tell: () => tellCells.forEach((x) => x.draw(true)),
+    label: () => {},
+  };
+  const ACT = {
+    arrive: () => { opts.waits = 'on'; markHs.forEach((h) => h.arrive()); sync(); },
+    hover: () => redrawLabels(true),
+    'play-dict': () => dictFlows.forEach((f) => f.play()),
+    restart: () => { sceneT = 0; stepIdx = -1; opts.play = 'play'; sync(); },
+    copy: () => { const ta = $('answers'); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(() => ($('copied').textContent = 'Copied.'), () => ($('copied').textContent = ok ? 'Copied.' : 'Select the line above and copy it.'));
+      else $('copied').textContent = ok ? 'Copied.' : 'Select the line above and copy it.'; },
+  };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const box = b.parentElement;
+    if (box.dataset.pick) { pick[box.dataset.pick] = b.dataset.v; (onPick[box.dataset.pick] || (() => {}))(b.dataset.v); sync(); }
+    else if (box.dataset.opt) { opts[box.dataset.opt] = b.dataset.v; (onOpt[box.dataset.opt] || (() => {}))(b.dataset.v); sync(); }
+    else if (b.dataset.act) ACT[b.dataset.act]();
+  });
+  window.addEventListener('resize', () => placers.forEach((f) => f()));
+  sync();
+
+  // ---------- Frame loop (the page only; natively nothing runs per frame: Core Animation runs the loops) ----------
+  let last = performance.now(), lastK = -1;
+  function frame(now) {
+    const real = clamp((now - last) / 1000), dt = Math.min(.05, real); last = now;
+    tNow = now / 1000;
+    const k = Math.floor(tNow * 30); if (k !== lastK) { lastK = k; lvl = voice(tNow); lvlTick++; }   // the level: at most 30 settings a second
+    sceneStep(real);
+    all.forEach((h) => { if (h.vis) h.tick(dt); });
+    document.querySelectorAll('.wpill').forEach((n) => drawPillBars(n, tNow));
+    requestAnimationFrame(frame);
+  }
+  all.forEach((h) => h.tick(0));
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
