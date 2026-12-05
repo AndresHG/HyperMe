@@ -82,6 +82,8 @@
   let askField = $state<HTMLInputElement | null>(null);
   let draft = $state('');
   let askStatus = $state('');
+  // The box's dictation listens: its microphone shows the recording colour (R-16).
+  let listening = $state(false);
   let boxed = $state(false);
   let fresh = $state(false);
   let sending = false;
@@ -315,6 +317,21 @@
     else release();
   }
 
+  /** A click on the box's microphone (R-16, R-23): Rust starts the box's dictation, the box
+   * taking the cursor, or ends the one it started, as releasing the key would. Its words arrive
+   * as `ask-text` and are sent only on ↵. */
+  async function dictate() {
+    touched();
+    try {
+      if (await commands.sheetAskDictate(false)) {
+        boxed = true;
+        askField?.focus();
+      }
+    } catch (e) {
+      note = String(e);
+    }
+  }
+
   function askKeys(e: KeyboardEvent) {
     touched();
     if (e.key === 'Enter' && !e.isComposing) {
@@ -322,6 +339,8 @@
       send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      // Esc cancels a dictation into the box (Rust does nothing when none runs), then lets go.
+      commands.sheetAskDictate(true).catch(() => {});
       escaping = true;
       askField?.blur();
     }
@@ -355,6 +374,7 @@
     // The status is the box's placeholder; with words already in the box, it shows after them
     // in the field (D-17, 3A).
     const offStatus = on('ask-status', (status) => (askStatus = status));
+    const offListening = on('ask-listening', (on) => (listening = on));
     // An answer streaming for the question asked from the box (R-23): only for its own thread
     // when it continues one, so an answer asked from Home never lands here.
     const offProgress = on('chat://progress', ([thread, text]) => {
@@ -386,7 +406,7 @@
       // Refused or unreadable: nothing to show.
       .catch(() => onclose());
     return () => {
-      for (const o of [off, offText, offStatus, offProgress]) o.then((u) => u());
+      for (const o of [off, offText, offStatus, offListening, offProgress]) o.then((u) => u());
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('blur', away);
@@ -524,6 +544,19 @@
             onkeydown={askKeys}
           />
           <span class="status" aria-live="polite">{askStatus && draft.trim() ? askStatus : ''}</span>
+          <!-- R-16: the microphone dictates into the box. A press keeps the cursor where it is, so
+               a second click ends the dictation without the box letting go. -->
+          <button
+            class="mic"
+            class:live={listening}
+            type="button"
+            aria-label={listening ? 'Stop dictating' : 'Dictate'}
+            aria-pressed={listening}
+            onpointerdown={(e) => e.preventDefault()}
+            onclick={dictate}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
         </div>
       </div>
     </div>
@@ -589,11 +622,16 @@
   footer.quiet { height: 0; min-height: 0; padding-block: 0; overflow: hidden; }
   footer:not(.quiet) + .ask-row { padding-top: 0; }
   /* A 28 pt field, as a macOS search field; the dictation's status sits after the words. */
-  .field { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--space-3); box-sizing: border-box; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); }
+  .field { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--space-1) 0 var(--space-3); box-sizing: border-box; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); }
   .field:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   input.ask-box { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--color-label); font: inherit; }
   input.ask-box:focus { outline: none; }
   input.ask-box::placeholder { color: var(--color-label-secondary); }
   .status { flex: none; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
+  /* D-17, 3A: a 16 pt glyph in a 20 pt button, the recording colour while the box listens. */
+  .mic { flex: none; display: grid; place-items: center; width: var(--control-height-small); height: var(--control-height-small); border: 0; border-radius: var(--radius-small); padding: 0; background: none; color: var(--color-label-secondary); }
+  .mic svg { display: block; width: 16px; height: 16px; }
+  .mic.live { color: var(--color-recording); }
+  .mic:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
   .yes { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-accent-soft); color: var(--color-accent-text); }
 </style>

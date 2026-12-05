@@ -117,6 +117,9 @@ struct Shared {
     /// The dictation running started while the box had the cursor: its words and statuses stay
     /// with the box until it is idle (review of PR 461).
     box_dictation: bool,
+    /// The ask box's microphone sent the dictation's key-down (spec 391, R-16): a second click
+    /// sends its key-up. Until the engine is idle again.
+    box_mic: bool,
 }
 
 type State = Mutex<Shared>;
@@ -286,6 +289,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         sheet_touched: Instant::now(),
         ask_cursor: false,
         box_dictation: false,
+        box_mic: false,
     }));
     settle(app);
     // Home shows the history even before the keys are in, or when one cannot be read.
@@ -935,11 +939,12 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let kind = shared.view.as_ref().map(|v| v.kind);
             if status == Status::Recording {
                 shared.box_dictation =
-                    crate::sheet_panel::dictation_keeps_sheet(kind, shared.ask_cursor);
+                    crate::sheet_panel::box_latch(kind, shared.ask_cursor, shared.box_mic);
             }
             let keeps = crate::sheet_panel::dictation_keeps_sheet(kind, shared.box_dictation);
             if status == Status::Idle {
                 shared.box_dictation = false;
+                shared.box_mic = false;
             }
             keeps
         };
@@ -948,6 +953,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             if let Some(line) = crate::sheet_panel::ask_status(&status) {
                 let _ = events::AskStatus(line).emit_to(&app, PILL);
             }
+            let listening = crate::sheet_panel::ask_listening(&status);
+            let _ = events::AskListening(listening).emit_to(&app, PILL);
             continue;
         }
         // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
@@ -2257,6 +2264,13 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     if ended {
         shared.sheet_keys.card_gone();
         set_ask_cursor(shared, false);
+        // The microphone's dictation has no key held to end it: the sheet going ends it, as
+        // releasing the key would, and its words are only copied (R-23, `words_go`).
+        if shared.box_mic
+            && let Some(events) = &shared.events
+        {
+            let _ = events.try_send(Event::KeyUp);
+        }
     }
     shared.view = view;
     ended
@@ -2314,6 +2328,62 @@ pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
+/// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
+/// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
+/// the box) cancels a dictation into the box instead. Hands-free and the key's own rules are
+/// the engine's, unchanged. Returns whether a dictation started.
+pub fn ask_mic(app: &AppHandle, cancel: bool) -> Result<bool, String> {
+    use crate::sheet_panel::{Mic, mic_click};
+    let (mic, events, boxed) = {
+        let shared = lock(app);
+        (
+            mic_click(
+                shared.view.as_ref().map(|v| v.kind),
+                shared.busy,
+                shared.box_mic,
+            ),
+            shared.events.clone(),
+            shared.box_mic || shared.box_dictation,
+        )
+    };
+    let Some(events) = events else {
+        return Err("Dictation is not ready yet".to_owned());
+    };
+    if cancel {
+        if boxed {
+            let _ = events.try_send(Event::Esc);
+        }
+        return Ok(false);
+    }
+    match mic {
+        Mic::Start => {
+            ask_take_cursor(app)?;
+            {
+                let mut shared = lock(app);
+                // Checked again: a dictation or a close may have come since.
+                if shared.busy || shared.box_mic || !shared.ask_cursor {
+                    drop(shared);
+                    ask_release(app, false);
+                    return Err("Hyper is busy; try again".to_owned());
+                }
+                shared.box_mic = true;
+            }
+            if events.try_send(Event::KeyDown).is_err() {
+                lock(app).box_mic = false;
+                return Err("HyperMe is busy; try again".to_owned());
+            }
+            Ok(true)
+        }
+        Mic::Stop => {
+            let _ = events.try_send(Event::KeyUp);
+            Ok(false)
+        }
+        Mic::Busy => Err("Hyper is still busy with a dictation".to_owned()),
+        Mic::NoSheet => Err("The ask box is on the open quick sheet".to_owned()),
+    }
 }
 
 /// Esc in the box, or the box let go (R-24): the keyboard goes back to the app that had it, and
