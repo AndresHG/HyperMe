@@ -249,31 +249,62 @@ slowest `--stt-ms` speech time pass the app's 4 s deadline. It names misses by c
 verdict, tool and route only, never the words or the fields, and so does the console.
 
 Models are `provider:model[:effort]`, with `provider` one of `groq`, `openai`, `anthropic`,
-`cerebras` or `gemini`, and `off` for no `reasoning_effort`; each reads its key from
-`<PROVIDER>_API_KEY`. Model names come only from the command line. Repeat `--fields` to compare.
+`cerebras` or `gemini` (OpenAI-compatible chat), or, for stage 3 only, `openai-responses`
+(OpenAI's Responses API) or `anthropic-messages` (Anthropic's Messages API), the APIs that call
+tools while the model reasons (issue #547). `off` leaves the effort out; for Claude it turns
+thinking off and forces the tool, `between-tools` is Sonnet 5.5's way to turn thinking off, and
+`low`, `medium` or `high` is adaptive thinking at that effort. Each reads its key from
+`<PROVIDER>_API_KEY` (`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` for the two new ones). Model
+names come only from the command line. Repeat `--fields` to compare.
+
+Stage 2 is asked once per case and run, and every stage 3 model gets that answer: the rows
+compare stage 3 alone, and the classifier's host gets one request per case instead of one per
+model. Each row still counts stage 2's time, and a stage 2 failure fails the case on every row.
+An effort a catalogue model does not take is refused before the run starts. On Groq's free plan (8,000 tokens a minute for gpt-oss) asking it once per model put
+every model over the limit on the same cases.
+
+Each row has a price: stage 3's tokens per case (from the provider's `usage`, a retry
+included) at the model's price, as USD per 1,000 commands. Prices come from the app's catalogue
+(`crates/hyperme-core/src/config/default-providers.toml`, each with the day it was checked), or
+from `prices.json` here for a model the catalogue does not price, with its source page and
+date. A second table gives tokens in and out per command, the price used and its source, and
+the misses counted by reason: the stage, and a rate limit (HTTP 429), another HTTP status, a
+rejected key, a timeout or an invalid call. Each miss line names its reason too.
+
 The app's keys are one keychain item (service `HyperMe`, account `HyperMe keys`, a JSON object
 by provider). Reading it shows a keychain dialog; nothing is printed:
 
 ```bash
 keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w)
-export GROQ_API_KEY=$(printf %s "$keys" | jq -r .groq)
-export OPENAI_API_KEY=$(printf %s "$keys" | jq -r .openai)
+export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty')
+export OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty')
+export ANTHROPIC_API_KEY=$(printf %s "$keys" | jq -r '.anthropic // empty')
 unset keys
-CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 2 \
+CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 1 \
   --classifier groq:openai/gpt-oss-20b:low \
-  --fields openai:gpt-6-luna:none --fields openai:gpt-6-luna:low \
-  --fields openai:gpt-6-luna:medium --fields openai:gpt-6.1-terra:none \
-  --fields groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-120b:medium
+  --fields openai:gpt-6-luna:none \
+  --fields openai-responses:gpt-6-luna:none \
+  --fields openai-responses:gpt-6-luna:low \
+  --fields openai-responses:gpt-6-luna:medium \
+  --fields openai:gpt-6.1-terra:none \
+  --fields anthropic-messages:claude-haiku-5-5:off \
+  --fields anthropic-messages:claude-haiku-5-5:low \
+  --fields anthropic-messages:claude-sonnet-5-5:between-tools
 ```
 
-OpenAI's model pages (checked 5 December 2026) say `gpt-6-luna` supports function calling on
-Chat Completions only with `reasoning_effort` `none`; the app uses Chat Completions, so the
-`low` and `medium` runs are expected to fail fast, which the run confirms or refutes.
+A row whose key is not in the keychain item (its variable is then empty) is not run: the
+console and the report say "Not run: … is not set", and the other rows run as usual. So the
+command works whether or not an Anthropic key is stored.
 
-These are real paid calls: 55 cases, 2 runs and the six models above are about 660 stage 3
-requests of about 1,500 tokens, about USD 0.50 in all (most of it `gpt-6.1-terra`), and 20 to
-30 minutes. On a free Groq tier they also use the day's token allowance that dictation's cleanup
-shares, so keep runs few. The report is printed and written to `target/command-models.md`,
+Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
+smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
+path, as a baseline for the Responses rows.
+
+These are real paid calls: 55 cases and the eight models above are about 450 stage 3 requests
+of 1,500 to 2,500 tokens. At the catalogue's prices that is about USD 0.60 in all, about USD
+0.40 of it Sonnet 5.5 on the Anthropic key, and 10 to 20 minutes. On a free Groq tier stage 2
+uses the day's token allowance that dictation's cleanup shares, so keep runs few. The report is
+printed and written to `target/command-models.md`,
 never to `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
 
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
@@ -330,7 +361,7 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
 | `--commands-file PATH` | `commands.json` | Command cases for `--commands` |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
-| `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare |
+| `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare (also `openai-responses:` and `anthropic-messages:`) |
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
 | `--stt-ms LIST` | `200` | 0.1 speech times in ms, comma-separated, added for release to card |
 | `--app NAME` | `Slack` | Frontmost app named in the stage 3 request |
