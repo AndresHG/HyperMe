@@ -23,7 +23,6 @@ use hyperme_core::warnings::{Stderr, WarningsLayer};
 use hyperme_platform::card_keys::{CardKeys, CardSlot, macos::MacCardKeyTap};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
-use hyperme_platform::keychain::KeychainStore;
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
@@ -370,7 +369,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // An unreadable dictionary store leaves dictation working without it; Settings shows why.
     let dictionary = crate::dictionary::current(app);
     let providers = with_dictionary(
-        any::resolve(&config, &KeychainStore::new()).map_err(|e| e.message)?,
+        any::resolve(&config, &crate::settings::provider_keychain()).map_err(|e| e.message)?,
         &dictionary,
         &config,
     );
@@ -619,7 +618,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
     let config = config(app).map_err(|e| format!("Config: {e}"))?;
     let dictionary = crate::dictionary::current(app);
     let providers = with_dictionary(
-        any::resolve(&config, &KeychainStore::new()).map_err(|e| e.message)?,
+        any::resolve(&config, &crate::settings::provider_keychain()).map_err(|e| e.message)?,
         &dictionary,
         &config,
     );
@@ -1718,9 +1717,13 @@ fn build_command_models(
     config: &Config,
     providers: &Providers<any::Speech, any::Cleanup>,
 ) -> Option<Arc<any::CommandModels>> {
-    any::command_models(config, &KeychainStore::new(), &providers.cleanup)
-        .ok()
-        .map(Arc::new)
+    any::command_models(
+        config,
+        &crate::settings::provider_keychain(),
+        &providers.cleanup,
+    )
+    .ok()
+    .map(Arc::new)
 }
 
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.

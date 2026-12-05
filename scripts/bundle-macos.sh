@@ -5,14 +5,12 @@
 #   scripts/bundle-macos.sh [--dest DIR] [--no-build] [--identity NAME] [--register-scheme]
 #                           [--print-plist]
 #
-# Signs with the first identity it finds, best first:
-#   1. "Apple Development: ..." (free, from your Apple ID in Xcode > Settings > Accounts >
-#      Manage Certificates). Its Team ID gives the app a stable keychain partition, so the
-#      keychain stops asking for your password after every rebuild (docs/RELEASING.md).
-#   2. "HyperMe Local Signing" (scripts/create-signing-identity.sh): permission grants survive
-#      rebuilds, but with no Team ID the keychain asks once per key after each rebuild.
-#   3. Ad-hoc: macOS asks for the permissions again after every rebuild.
-# HYPERME_LOCAL_IDENTITY names an identity to use instead. Local use only: not notarised.
+# Signs with the local identity scripts/signing.sh picks, best first: HYPERME_LOCAL_IDENTITY,
+# then "Apple Development: ..." (its Team ID gives the app a stable keychain partition, so the
+# keychain stops asking for your password after every rebuild; docs/RELEASING.md), then
+# "HyperMe Local Signing" (permission grants survive rebuilds, but with no Team ID the keychain
+# asks after each rebuild), then ad-hoc (macOS asks for the permissions again after every
+# rebuild). Local use only: not notarised.
 #
 # --identity signs with that identity instead, with the hardened runtime, a secure timestamp
 # and app/src-tauri/entitlements.plist, as notarisation needs. scripts/release-macos.sh passes
@@ -46,6 +44,8 @@ esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+# shellcheck source=scripts/signing.sh
+. scripts/signing.sh
 # custom-protocol: the app serves its embedded pages, not the Vite server of `tauri dev`.
 [ "$build" = 1 ] && cargo build --release -p hyperme-app --features custom-protocol
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -114,11 +114,7 @@ iconutil -c icns "$set_dir" -o "$bundle/Contents/Resources/HyperMe.icns"
 info_plist > "$bundle/Contents/Info.plist"
 
 
-identity="HyperMe Local Signing"
-# The one Apple Development identity, if there is exactly one (several: set HYPERME_LOCAL_IDENTITY).
-apple_dev=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p')
-[ "$(printf '%s' "$apple_dev" | grep -c .)" = 1 ] || apple_dev=""
-local_identity="${HYPERME_LOCAL_IDENTITY:-$apple_dev}"
+local_identity=$(local_signing_identity)
 if [ -n "$release_identity" ]; then
   codesign --force --sign "$release_identity" --identifier org.hyperme.HyperMe \
     --options runtime --timestamp --entitlements app/src-tauri/entitlements.plist "$bundle"
@@ -126,9 +122,7 @@ if [ -n "$release_identity" ]; then
 elif [ -n "$local_identity" ]; then
   codesign --force --sign "$local_identity" --identifier org.hyperme.HyperMe "$bundle"
   signed="with \"$local_identity\""
-elif security find-identity -v -p codesigning | grep -q "\"$identity\""; then
-  codesign --force --sign "$identity" --identifier org.hyperme.HyperMe "$bundle"
-  signed="with \"$identity\" (grants survive rebuilds)"
+  [ "$local_identity" = "HyperMe Local Signing" ] && signed="$signed (grants survive rebuilds)"
 else
   codesign --force --sign - --identifier org.hyperme.HyperMe "$bundle"
   signed="ad-hoc (run scripts/create-signing-identity.sh once so grants survive rebuilds)"
@@ -137,9 +131,9 @@ codesign --verify --strict "$bundle"
 # The keychain lets a build read HyperMe's keys without a password prompt only if the build's
 # partition is already on each key's list. A Team ID gives every build the same partition
 # ("teamid:..."); without one it is "cdhash:...", new with every build (docs/RELEASING.md).
-team=$(codesign -dv "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+team=$(team_id "$bundle")
 case "$team" in
-  ""|"not set") keychain_note="no Team ID: the keychain will ask for your password once per key after this rebuild" ;;
+  "") keychain_note="no Team ID: the keychain will ask for your password once per key after this rebuild" ;;
   *) keychain_note="Team ID $team: keychain keys stay readable across rebuilds" ;;
 esac
 
