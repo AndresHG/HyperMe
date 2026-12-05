@@ -80,6 +80,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   decisions E-1 to E-12 (section 9.1, 29 November 2026)
 - `docs/research/2026-11-29-trackers.md`: GitHub and Linear MCP servers for "create a ticket" and
   task-list mirrors (research for #270; decided 29 November 2026: GitHub device-flow sign-in, Linear in 0.3)
+- `docs/research/2026-11-30-speech-providers.md`: speech providers measured on the owner's clips,
+  30 November 2026: Speechmatics, OpenAI `gpt-transcribe`, Soniox and Gemini on speed, accuracy and
+  cost. Verdict: keep Speechmatics (research; long dictations still open)
 - `docs/UX.md`: UX and UI by phase (one shape at the bottom centre: dot, pill, card and quick sheet; the Home window; settings and menus), with mockups in `docs/ux/` (draft)
 - `docs/DESIGN.md`: the macOS design system (native window chrome, the type scale, the 4-point
   grid, radii, semantic colours, behaviour rules) and `app/web/src/lib/ui/tokens.css`. Required
