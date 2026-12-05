@@ -459,6 +459,8 @@ pub async fn review(
     let pulled = pull_server(&caller, &store, connector, server, account, now).await;
     // A Review never raises the alert: the user is already looking.
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
+    // Its "Needs your OK" may have ended or begun: the mark follows (spec 391, slice 5).
+    crate::waiting_mark::refresh(app);
     Ok(check_line(connector, server, &pulled))
 }
 
@@ -591,7 +593,7 @@ impl Syncer for McpSyncer {
             let pulled = pull_server(&caller, &self.store, connector, server, &account, now).await;
             failures.extend(pulled.failures);
             match after_pull(&*self.store, &account, &server.id, pulled.end, today) {
-                Ok(true) => crate::runtime::show_card(
+                Ok(true) => crate::runtime::rise_on_its_own(
                     &self.app,
                     crate::pill::Card::Alert(needs_ok_alert(
                         connector,
@@ -599,7 +601,7 @@ impl Syncer for McpSyncer {
                         &entry.label,
                         &account,
                     )),
-                    false,
+                    crate::pill::OwnCard::alert(&format!("needs-ok:{account}:{}", server.id)),
                 ),
                 Ok(false) => {}
                 Err(e) => tracing::warn!("server state: {e}"),

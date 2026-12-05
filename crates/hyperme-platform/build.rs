@@ -31,6 +31,7 @@ mod mac {
         "hm_bubble_place",
         "hm_bubble_set_label",
         "hm_bubble_set_ring",
+        "hm_bubble_set_waiting",
         "hm_bubble_set_sheet_open",
         "hm_bubble_set_activity",
         "hm_bubble_set_level",

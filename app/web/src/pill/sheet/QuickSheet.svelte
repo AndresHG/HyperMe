@@ -57,6 +57,13 @@
   // twice (review of PR 425).
   let busy = false;
   let note = $state('');
+  // The last note that is news, not a failure: any other note is an error, shown in red (D-17).
+  let calm = $state('');
+  const failed = $derived(note !== '' && note !== calm);
+  const say = (text: string) => {
+    calm = text;
+    note = text;
+  };
   // "Close … in GitHub too?" after Done on a mirrored issue, asked in the note line (owner,
   // 4 December 2026, R-18): ↵ or Yes closes it there; any other key, a tab switch or closing the
   // sheet leaves the offer unanswered and the issue open. Never answered No for the owner.
@@ -87,6 +94,15 @@
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to choose' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
+  // The note line has something to say, so it takes room above the box (D-17, 3A).
+  const speaking = $derived(Boolean(offer || note || hint));
+  let noteLine = $state<HTMLElement | null>(null);
+  // When the line takes room the rows' area shrinks: the selected row stays in view.
+  $effect(() => {
+    if (speaking && selected >= 0) {
+      requestAnimationFrame(() => noteLine?.closest('#sheet')?.querySelector('.content .sel')?.scrollIntoView({ block: 'nearest' }));
+    }
+  });
   const lines = $derived(today.state === 'ready' ? today.value.page.lines : []);
   const items = $derived(dictations.state === 'ready' ? dictations.value : []);
   const counts = $derived<Record<SheetTab, number>>({
@@ -151,7 +167,7 @@
         offer = asked;
         offerAt = performance.now();
         offerKeys = !keyedWhileActing;
-        note = asked ? '' : 'Done · ⌘Z to undo';
+        say(asked ? '' : 'Done · ⌘Z to undo');
       }
     } catch (e) {
       note = String(e);
@@ -164,7 +180,7 @@
   /** Yes to the offer: the issue is closed in GitHub, through the command Home's Today uses. */
   async function closeAtSource(asked: CloseOfferView) {
     offer = null;
-    note = await commands.tasksCloseAtSource(asked.task, true).catch((e) => String(e));
+    await commands.tasksCloseAtSource(asked.task, true).then(say, (e) => (note = String(e)));
   }
 
   async function undoDone() {
@@ -188,12 +204,16 @@
   }
 
   async function copy(item: Item) {
-    await commands.homeCopy(item.id).then(() => (note = 'Copied')).catch((e) => (note = String(e)));
+    await commands.homeCopy(item.id).then(() => say('Copied')).catch((e) => (note = String(e)));
   }
 
   async function paste(item: Item) {
-    const outcome = await commands.homePaste(item.id).catch((e) => ({ pasted: false, notice: String(e) }));
-    note = outcome.notice ?? (outcome.pasted ? 'Pasted' : 'Copied');
+    try {
+      const outcome = await commands.homePaste(item.id);
+      say(outcome.notice ?? (outcome.pasted ? 'Pasted' : 'Copied'));
+    } catch (e) {
+      note = String(e);
+    }
   }
 
   /** Open in HyperMe ⌘↑ (R-27): Home at the same place, then the sheet closes. */
@@ -332,12 +352,9 @@
     const off = on('sheet-key', key);
     // A dictation while the box has the cursor: its words, and how it goes (R-23).
     const offText = on('ask-text', (text) => (draft = draft.trim() ? `${draft.trimEnd()} ${text}` : text));
-    // The status is the box's placeholder; with words already in the box, the note line says it.
-    const offStatus = on('ask-status', (status) => {
-      if (status && draft.trim()) note = status;
-      else if (!status && note === askStatus) note = '';
-      askStatus = status;
-    });
+    // The status is the box's placeholder; with words already in the box, it shows after them
+    // in the field (D-17, 3A).
+    const offStatus = on('ask-status', (status) => (askStatus = status));
     // An answer streaming for the question asked from the box (R-23): only for its own thread
     // when it continues one, so an answer asked from Home never lands here.
     const offProgress = on('chat://progress', ([thread, text]) => {
@@ -390,14 +407,19 @@
       <span class="date">{date}</span>
       <button class="pop" onclick={() => key('pop-out')}>Open in HyperMe{#if held}<kbd>⌘↑</kbd>{/if}</button>
     </header>
-    <div class="tabs" role="tablist">
-      {#each TABS as t (t.id)}
-        <button role="tab" class="tab" aria-selected={tab === t.id} onclick={() => show(t.id)}
-          >{t.label}{#if counts[t.id]}<span class="count">{counts[t.id]}</span>{/if}</button
-        >
-      {/each}
+    <!-- The tabs drawn as Home's segmented control (D-17, 1A). -->
+    <div class="tabs">
+      <div class="segments" role="tablist">
+        {#each TABS as t (t.id)}
+          <button role="tab" class="tab" aria-selected={tab === t.id} onclick={() => show(t.id)}
+            >{t.label}{#if counts[t.id]}<span class="count">{counts[t.id]}</span>{/if}</button
+          >
+        {/each}
+      </div>
     </div>
-    <div class="content" role="tabpanel">
+    <!-- Every text on the date's edge (D-17, 2A): a row's own inset puts its text there, and the
+         chat turns, which have none, keep the sheet's. -->
+    <div class="content" class:chat={tab === 'chat'} role="tabpanel">
       {#if tab === 'today'}
         {#if today.state === 'failed'}
           <p class="unread">Could not load <button onclick={readToday}>Retry</button></p>
@@ -473,33 +495,40 @@
         </div>
       {/if}
     </div>
-    <!-- The ask box, on every tab (QS-1, R-23). It takes the keyboard only when pressed, or when
-         the shortcut opened the sheet (R-24). -->
-    <div class="ask-row">
-      <input
-        bind:this={askField}
-        bind:value={draft}
-        class="ask-box"
-        type="text"
-        placeholder={askStatus || ASK_PLACEHOLDER}
-        aria-label="Ask Hyper"
-        autocomplete="off"
-        spellcheck="false"
-        onpointerdown={takeCursor}
-        onblur={letGo}
-        onkeydown={askKeys}
-      />
+    <div class="bottom">
+      <!-- The note line, above the box; it takes room only when it has something (D-17, 3A), but
+           stays in the page so its live note is announced (review of PR 529). -->
+      <footer bind:this={noteLine} class:quiet={!speaking}>
+        {#if offer}
+          <!-- The offer's question is the app's own words around the issue's name: plain text. -->
+          <span class="note ask" aria-live="polite">{offer.question}</span>
+          <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held && offerKeys}<kbd>↵</kbd>{/if}</button>
+        {:else}
+          <span class="note" class:error={failed} aria-live="polite">{note}</span>
+        {/if}
+        {#if hint}<span class="hint">{hint}</span>{/if}
+      </footer>
+      <!-- The ask box, on every tab (QS-1, R-23). It takes the keyboard only when pressed, or when
+           the shortcut opened the sheet (R-24). A dictation's status shows after the words. -->
+      <div class="ask-row">
+        <div class="field">
+          <input
+            bind:this={askField}
+            bind:value={draft}
+            class="ask-box"
+            type="text"
+            placeholder={askStatus || ASK_PLACEHOLDER}
+            aria-label="Ask Hyper"
+            autocomplete="off"
+            spellcheck="false"
+            onpointerdown={takeCursor}
+            onblur={letGo}
+            onkeydown={askKeys}
+          />
+          <span class="status" aria-live="polite">{askStatus && draft.trim() ? askStatus : ''}</span>
+        </div>
+      </div>
     </div>
-    <footer>
-      {#if offer}
-        <!-- The offer's question is the app's own words around the issue's name: plain text. -->
-        <span class="note ask" aria-live="polite">{offer.question}</span>
-        <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held && offerKeys}<kbd>↵</kbd>{/if}</button>
-      {:else}
-        <span class="note" aria-live="polite">{note}</span>
-      {/if}
-      {#if hint}<span class="hint">{hint}</span>{/if}
-    </footer>
   </div>
 {/if}
 
@@ -526,14 +555,20 @@
   .date { flex: 1; min-width: 0; font: var(--weight-semibold) var(--text-title3) var(--font-system); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button { font: inherit; color: inherit; }
   .pop, .older { flex: none; border: 0; background: none; padding: 0; color: var(--color-accent-text); font-size: var(--text-callout); }
-  .older { margin: var(--space-3) var(--space-2) 0; }
   kbd { font: inherit; opacity: 0.7; margin-left: var(--space-1); }
-  .tabs { display: flex; gap: var(--space-1); padding: var(--space-3) var(--space-4) var(--space-2); border-bottom: 1px solid var(--color-separator); }
-  .tab { display: flex; align-items: center; gap: var(--space-1); height: var(--control-height); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--color-label-secondary); font-size: var(--text-callout); font-weight: var(--weight-medium); white-space: nowrap; }
-  .tab:hover { background: var(--color-hover); }
-  .tab[aria-selected='true'] { background: var(--color-fill); color: var(--color-label); }
-  .count { padding: 0 var(--space-1); border-radius: var(--radius-capsule); background: var(--color-accent-soft); color: var(--color-accent-text); font-size: var(--text-caption); }
-  .content { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); }
+  /* D-17, 1A: Home's segmented control (lib/ui/Segmented.svelte) with the same tokens; it is a
+     radio group, so its look is copied, not the component. No hover fill, as on macOS. The
+     count is plain, in its label's colour. */
+  .tabs { display: flex; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-separator); }
+  .segments { display: inline-flex; min-width: 0; padding: var(--segment-inset); gap: var(--segment-inset); border-radius: var(--radius-control); background: var(--color-fill); }
+  .tab { display: flex; align-items: center; justify-content: center; gap: var(--space-1); height: calc(var(--control-height) - 2 * var(--segment-inset)); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-small); background: none; color: var(--color-label-secondary); font-size: var(--text-body); white-space: nowrap; }
+  .tab[aria-selected='true'] { background: var(--color-control-bg); box-shadow: var(--shadow-card); color: var(--color-label); font-weight: var(--weight-medium); }
+  .tab:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
+  .count { font-size: var(--text-caption); }
+  /* D-17, 2A: 8 pt here and a row's own 8 pt put every text 16 pt in, on the date's edge. */
+  .content { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); }
+  .content.chat { padding: var(--space-2) var(--space-4); }
+  .content.chat .empty, .content.chat .unread { margin-inline: 0; }
   .list { display: flex; flex-direction: column; gap: var(--space-1); }
   .empty, .done-line { margin: var(--space-3) var(--space-2) 0; color: var(--color-label-secondary); }
   .unread { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-2) 0; color: var(--color-label-secondary); }
@@ -542,15 +577,25 @@
   .dictation { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; padding: var(--space-2); border-radius: var(--radius-control); }
   .dictation:hover { background: var(--color-hover); }
   .dictation.sel { background: var(--color-accent-soft); }
-  footer { display: flex; align-items: center; gap: var(--space-2); height: var(--row-height); padding: 0 var(--space-4); border-top: 1px solid var(--color-separator); font-size: var(--text-subheadline); color: var(--color-label-secondary); }
+  /* D-17, 3A and 4A: the note line sits above the box and shows only when it has something;
+     an error is red on up to two lines, the hint readable. */
+  .bottom { border-top: 1px solid var(--color-separator); }
+  footer { display: flex; align-items: center; gap: var(--space-2); box-sizing: content-box; min-height: var(--control-height); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-subheadline); color: var(--color-label-secondary); }
   .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hint { flex: none; color: var(--color-label-tertiary); }
+  .note.error { color: var(--color-red-text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+  .hint { flex: none; }
   .ask { color: var(--color-label); }
-  .chat-links { display: flex; align-items: baseline; justify-content: space-between; }
-  .new { flex: none; margin: var(--space-3) var(--space-2) 0; border: 0; background: none; padding: 0; color: var(--color-accent-text); font-size: var(--text-callout); }
-  .ask-row { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--color-separator); }
-  input.ask-box { width: 100%; box-sizing: border-box; height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-fill); color: var(--color-label); font: inherit; }
-  input.ask-box:focus { outline: none; border-color: var(--color-accent); }
-  input.ask-box::placeholder { color: var(--color-label-tertiary); }
+  .chat-links { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-3); }
+  .new { flex: none; height: var(--control-height-small); padding: 0 var(--space-2); border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-control-bg); color: var(--color-label); font-size: var(--text-callout); }
+  .ask-row { padding: var(--space-2) var(--space-4); }
+  footer.quiet { height: 0; min-height: 0; padding-block: 0; overflow: hidden; }
+  footer:not(.quiet) + .ask-row { padding-top: 0; }
+  /* A 28 pt field, as a macOS search field; the dictation's status sits after the words. */
+  .field { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--space-3); box-sizing: border-box; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); }
+  .field:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
+  input.ask-box { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--color-label); font: inherit; }
+  input.ask-box:focus { outline: none; }
+  input.ask-box::placeholder { color: var(--color-label-secondary); }
+  .status { flex: none; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
   .yes { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-accent-soft); color: var(--color-accent-text); }
 </style>

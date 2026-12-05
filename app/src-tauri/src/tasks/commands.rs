@@ -11,6 +11,7 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let mut page = today_page(&view, &meetings, now, &MacClock);
     let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
     mark_replies(&mut page, &view, &mirrors);
+    page.later = load_later(&store, &MacClock, &rules, now).await?;
     Ok(page)
 }
 
@@ -168,6 +169,7 @@ pub async fn tasks_act(
         // The task is open again: its "Close … too?" offer no longer applies (review of PR 446).
         forget_close_offer(id);
         plan_nudges(&app);
+        crate::waiting_mark::refresh(&app);
         return Ok(None);
     }
     let action = match (action.as_str(), value) {
@@ -181,6 +183,8 @@ pub async fn tasks_act(
     };
     act(&store, id, action, today, ms(now)).await?;
     plan_nudges(&app);
+    // A rolled-over task kept, moved or dropped no longer waits (spec 391, slice 5).
+    crate::waiting_mark::refresh(&app);
     let Some(task) = before else {
         return Ok(None);
     };

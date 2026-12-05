@@ -372,6 +372,51 @@ pub fn order_today<'a>(
     Today { lines, waiting }
 }
 
+/// A task under "Later" in Today (#531): open, and dated after today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaterLine<'a> {
+    pub task: &'a Task,
+    /// The day it comes into Today: the earlier of its day and its due date.
+    pub day: Date,
+    /// Its first open blocker, while it waits on one.
+    pub on: Option<&'a Task>,
+}
+
+/// The open tasks that come into Today after `today` (#531): by the day they come in, then
+/// those due at a time that day by that time, then by creation. `tasks` must hold the open
+/// tasks and their open blockers ([`TaskStore::open`] does).
+pub fn order_later(tasks: &[Task], today: Date) -> Vec<LaterLine<'_>> {
+    let index = Index::new(tasks);
+    let mut lines: Vec<LaterLine<'_>> = tasks
+        .iter()
+        .filter(|t| t.status == Status::Open && !belongs_to(t, today))
+        .filter_map(|task| {
+            let day = [task.day, task.due.map(|d| d.date)]
+                .into_iter()
+                .flatten()
+                .min()?;
+            Some(LaterLine {
+                task,
+                day,
+                on: index.first_open_blocker(task),
+            })
+        })
+        .collect();
+    let timed = |l: &LaterLine<'_>| l.task.due.filter(|d| d.date == l.day).and_then(|d| d.time);
+    lines.sort_by(|a, b| {
+        a.day
+            .cmp(&b.day)
+            .then_with(|| match (timed(a), timed(b)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            })
+            .then_with(|| by_creation(a.task, b.task))
+    });
+    lines
+}
+
 fn belongs_to(task: &Task, today: Date) -> bool {
     task.status == Status::Open
         && (task.day.is_some_and(|d| d <= today)

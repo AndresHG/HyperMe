@@ -121,6 +121,53 @@ test('home-today-and-hints', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
+// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
+// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
+// group (home.png).
+test('home-today-later', async ({ page }) => {
+  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  await open(page, 'home.html#home');
+  await expect(page.locator('#today-root .tasks-title')).toBeVisible();
+  await expect(page.locator('#later')).toHaveCount(0);
+  await page.addInitScript((later) => {
+    window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
+  }, [
+    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
+    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
+    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+  ]);
+  await open(page, 'home.html#home');
+  const later = page.locator('#later');
+  await expect(later.locator('h2')).toHaveText('Later · 5');
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
+  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const more = later.getByRole('button', { name: 'Show 2 more' });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
+  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+  const reads = (await invokes(page, 'home_today')).length;
+  await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
+  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
+  await later.locator('[data-piece="task-row"]').nth(4).hover();
+  await later.getByRole('button', { name: 'Drop' }).last().click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
+  // Rename: double-click the title, type, ↵.
+  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await later.getByRole('button', { name: 'Show less' }).click();
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+});
+
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
 // ask Hyper to edit it.
 test('settings-privacy-voice-edits', async ({ page }) => {
@@ -1430,7 +1477,9 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
     { id: 2, action: 'undone', value: null },
   ]);
-  await expect(sheet.locator('.note')).toHaveText('');
+  // Nothing to say: the note line is empty and takes no room (D-17).
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(sheet.locator('footer')).toHaveClass(/quiet/);
   // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
@@ -1746,13 +1795,97 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
   await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
-  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  // With words in the box, the status shows in the field after them (D-17, 3A) and goes when
+  // the dictation ends; the note line stays away.
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
-  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await expect(page.locator('#sheet .field .status')).toHaveText('Writing…');
+  await expect(page.locator('#sheet footer')).toHaveClass(/quiet/);
   await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
-  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(page.locator('#sheet .field .status')).toHaveText('');
   await expect(box).toHaveValue('when is the dentist? tomorrow');
+});
+
+// D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
+// only when it has something, and the 28 pt field sits right under the rows otherwise; when it
+// shows, the rows' area shrinks by 24 pt (28 for a two-line error); an error is in the red text token on
+// up to two lines; "Click to choose" and the placeholder in the secondary label colour; no
+// microphone yet; the selected segment and its count in Home's segmented colours. The note and the
+// field's status stay in the page, empty, so VoiceOver announces what they come to say (review of
+// PR 529).
+test('sheet-note-line', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = () => {
+      throw new Error('Commands need the speech and cleanup keys; add them in Settings, then try again from the box or say it after the name');
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const line = sheet.locator('footer');
+  const field = sheet.locator('.field');
+  const note = line.locator('.note[aria-live="polite"]');
+  const status = field.locator('.status[aria-live="polite"]');
+  // The sheet's own (dark) value of a token.
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const tokenBg = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = (l) => l.evaluate((el) => getComputedStyle(el).color);
+  // 1A: the selected segment on the control's own fill, its label and count in the label colour;
+  // the others and their counts in the secondary label colour.
+  const selected = sheet.locator('[role="tab"][aria-selected="true"]');
+  expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await tokenBg('--color-control-bg'));
+  expect(await colour(selected)).toBe(await tokenIn('--color-label'));
+  expect(await colour(selected.locator('.count'))).toBe(await tokenIn('--color-label'));
+  expect(await colour(sheet.locator('[role="tab"]', { hasText: 'Waiting' }).locator('.count'))).toBe(await tokenIn('--color-label-secondary'));
+  // 3A: no microphone until it works; the placeholder readable.
+  await expect(field.locator('button')).toHaveCount(0);
+  expect(await askBox(page).evaluate((el) => getComputedStyle(el, '::placeholder').color)).toBe(await tokenIn('--color-label-secondary'));
+  // Nothing to say: the line takes no room, but its live note is there, empty.
+  await expect(note).toHaveText('');
+  await expect(status).toHaveText('');
+  expect((await line.boundingBox())?.height ?? 0).toBe(0);
+  expect((await field.boundingBox()).height).toBe(28);
+  // The top of the bottom block, where the rows' area ends.
+  const rowsEnd = async () => (await sheet.locator('.bottom').boundingBox()).y;
+  const rest = await rowsEnd();
+  // Keys not held: the line shows the hint alone, readable, and the rows' area shrinks 24 pt.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(line.locator('.hint')).toHaveText('Click to choose');
+  expect(await colour(line.locator('.hint'))).toBe(await tokenIn('--color-label-secondary'));
+  expect(rest - (await rowsEnd())).toBe(24);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(line.locator('.hint')).toHaveCount(0);
+  expect(await rowsEnd()).toBe(rest);
+  // A failed ask: the error in the live note above the field, red, two lines at most.
+  await askBox(page).click();
+  await askBox(page).fill('fail');
+  await askBox(page).press('Enter');
+  const error = line.locator('.note.error');
+  await expect(note).toContainText('Commands need the speech');
+  await expect(error).toHaveCount(1);
+  expect(await colour(error)).toBe(await tokenIn('--color-red-text'));
+  const [lineBox, fieldBox, errorBox] = [await line.boundingBox(), await field.boundingBox(), await error.boundingBox()];
+  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(fieldBox.y);
+  expect(errorBox.height).toBe(28);
+  expect(rest - (await rowsEnd())).toBe(28);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-error.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A dictation's status lands in the field's live region, after the words.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(status).toHaveText('Writing…');
 });
 
 // A sheet that cannot open (Rust refuses its read) draws nothing.
@@ -2801,8 +2934,10 @@ for (const [name, time, hour] of [['late', '2026-11-27T23:30:00+01:00', 23.5], [
     expect(await nowAt(page)).toBeCloseTo(hour, 2);
     await page.keyboard.press('d');
     await expect(page.locator('.column')).toHaveCount(1);
+    // The day's own answer, not the blank day shown until it comes (#499).
+    await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
     await expect(page.locator('.now')).toBeVisible();
-    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+    await expect.poll(() => nowAt(page)).toBeCloseTo(hour, 2);
   });
 }
 
@@ -3245,6 +3380,90 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
 
+// #499 (AC-12, R-16): a week step keeps the grid in place and redraws only what changed. Until
+// the next week's first answer comes, its days show empty with "Loading…", never the week
+// before and never a blank page; the frame and the day columns stay the same elements.
+test('calendar-week-step-keeps-the-grid', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.from === '2026-11-30' && !args.fetch
+          ? new Promise((done) => { window.__release = () => done(window.__fixtureCalendar(args)); })
+          : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector('.week .frame').__kept = true;
+    document.querySelector('.grid .column').__kept = true;
+  });
+  const kept = () => page.evaluate(() => [document.querySelector('.week .frame')?.__kept, document.querySelector('.grid .column')?.__kept]);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
+  await expect(page.locator('.grid .loading')).toHaveCount(7);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  expect(await kept()).toEqual([true, true]);
+  await page.evaluate(() => window.__release());
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  expect(await kept()).toEqual([true, true]);
+});
+
+// Review of PR 524: Day view stays mounted through a step now, so a strip opened with "+N more"
+// belongs to its day: the next day opens with its strip closed.
+test('calendar-day-more-closes-on-step', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        const answer = window.__fixtureCalendar(args);
+        const sample = window.__fixtureCalendar({ from: '2026-11-27', to: '2026-11-28', fetch: false }).days[0].tasks[0];
+        for (const d of answer.days) {
+          for (let n = 0; n < 7; n++) d.tasks.push({ ...sample, id: 9000 + n, title: `Extra ${d.day} ${n}` });
+        }
+        return answer;
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await page.locator('.strip .more').click();
+  await expect(page.locator('.strip.open')).toHaveCount(1);
+  await expect(page.locator('.strip .more')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Saturday 28 November 2026');
+  await expect(page.locator('.strip')).toHaveCount(1);
+  await expect(page.locator('.strip.open')).toHaveCount(0);
+  await expect(page.locator('.strip .more')).toBeVisible();
+});
+
+// Review of PR 524 (R-16): a read that fails after a step shows the failure alone; the blank
+// days it leaves are not "Loading…".
+test('calendar-week-failed-read-is-not-loading', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        if (args.from === '2026-11-30') throw new Error('Could not read the calendar');
+        return window.__fixtureCalendar(args);
+      },
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar .error')).toContainText('Could not read the calendar');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toHaveCount(0);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+});
+
 // Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
 // account page offers "Default for events" and, for an account signed in before, "Sign in again
 // to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
@@ -3424,7 +3643,7 @@ test('home-today-reply', async ({ page }) => {
           { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
           { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
         ],
-        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true, later: [],
       },
     };
   });
@@ -3500,6 +3719,15 @@ test('pill-draft-card', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 338 });
   await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, editing: true }));
   await expect(page.getByLabel('To')).toBeFocused();
+  // Live check of PR 470: the form opened before the panel was key, so typing needed a click.
+  // The panel becoming key (the window's focus) puts the cursor back in the form, and keeps a
+  // field the user already chose.
+  await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event('focus')); });
+  await expect(page.getByLabel('To')).toBeFocused();
+  await page.getByLabel('Text').focus();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('Text')).toBeFocused();
+  await page.getByLabel('To').focus();
   await expect(page.getByLabel('Subject')).toHaveValue('Re: Invoice 1042');
   await expect(page.getByLabel('Text')).toHaveValue(/We will pay invoice 1042 on \[date\]/);
   expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);

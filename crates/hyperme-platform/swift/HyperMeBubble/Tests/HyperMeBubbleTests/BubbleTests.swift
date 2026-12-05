@@ -281,6 +281,8 @@ final class BubbleTests: XCTestCase {
             $0.ringOn = true
             $0.breathe = true
         }
+        changed(.waitingKind(.connector)) { $0.waitingKind = .connector }
+        changed(.waitingKind(.none)) { $0.waitingKind = .none }
         changed(.sheetOpen(true)) { $0.sheetOpen = true }
         changed(.activity(.listening)) { $0.activity = .listening }
         changed(.activity(.working)) { $0.activity = .working }
@@ -332,8 +334,8 @@ final class BubbleTests: XCTestCase {
     /// fade, the dot easing home) have ended, the animations attached are exactly those the state
     /// allows: the waiting mode's loops while idle (alive's five, or none for still), the orbit
     /// while working, none while listening, done or in error, none at all while hidden. Run for
-    /// both waiting modes the owner may choose (`bubbleWaitingMode`). The ring's breaths are
-    /// tested on their own (`testTheRingPlaceholder`).
+    /// both waiting modes the owner may choose (`bubbleWaitingMode`). The mark's moment is tested
+    /// on its own (`testTheWaitingKindDrawsHypersMarkAndTheMomentFollowsTheRing`).
     func testExactlyTheStatesAnimationsRemain() {
         for waiting in [HyperMode.alive, .still] {
             let controller = makeController()
@@ -422,8 +424,7 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// R-46: with Reduce motion (the hook pinned) nothing repeats in any state, the ring does not
-    /// breathe, the hover wave does not play and no small-movement timer is armed.
+    /// R-46: with Reduce motion (the hook pinned) nothing repeats in any state, the hover wave does not play and no small-movement timer is armed.
     func testReduceMotionLeavesNothingRepeating() {
         let controller = makeController()
         controller.view.reduceMotion = { true }
@@ -438,7 +439,6 @@ final class BubbleTests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             XCTAssertTrue(
                 attached(controller).allSatisfy { $0.1.repeatCount != .infinity }, "\(command)")
-            XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "\(command)")
             XCTAssertNil(controller.view.hyper.handLayers[0].animation(forKey: HyperEffect.waveKey))
             XCTAssertFalse(controller.view.hyper.gestureScheduled, "\(command)")
         }
@@ -693,14 +693,13 @@ final class BubbleTests: XCTestCase {
     }
 
     /// R-46: the bubble draws Hyper, sized to the 96 pt cell, in every build; the placeholder dot
-    /// is gone and the ring's placeholder sits behind Hyper.
+    /// is gone, and so is the ring's placeholder (D-16: Hyper's mark replaces it).
     func testTheBubbleDrawsHyperInTheCell() {
         let view = makeController().view
         XCTAssertTrue(view.hyper.superlayer === view.drawing)
         XCTAssertTrue(view.drawing.superlayer === view.layer)
         XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 96, height: 96))
-        XCTAssertEqual(view.drawing.sublayers?.first, view.ring, "the ring is behind Hyper")
-        XCTAssertEqual(view.drawing.sublayers?.count, 2, "Hyper and the ring, nothing else")
+        XCTAssertEqual(view.drawing.sublayers?.count, 1, "Hyper, nothing else: no ring")
         XCTAssertEqual(view.drawing.sublayers?.last, view.hyper)
     }
 
@@ -747,7 +746,7 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(hyper.mode, .working)
         XCTAssertEqual(hyper.panel, .above, "an open sheet with no side: straight above")
         XCTAssertNotNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
-        XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "no breaths replayed")
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment replayed")
         controller.apply(.activity(.idle))
         controller.apply(.sheetOpen(false))
         XCTAssertTrue(hyper.gestureScheduled, "waiting again: the next small movement is armed")
@@ -859,38 +858,76 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// The ring's placeholder (its real look is not decided): a still violet ring behind Hyper,
-    /// with three finite breaths when Rust asks for them, none with Reduce motion.
-    func testTheRingPlaceholder() throws {
+    /// D-16, R-12: the waiting kind reaches Hyper's mark, shown or hidden; what waits shows
+    /// still, and the moment plays only when the ring turns on with breathe while shown (Rust:
+    /// something arrived). A repeat plays nothing; asked for while hidden it is dropped. With
+    /// Reduce motion Hyper plays its own opacity fade. No ring is drawn on Hyper.
+    func testTheWaitingKindDrawsHypersMarkAndTheMomentFollowsTheRing() {
         let controller = makeShownController()
-        let ring = controller.view.ring
-        XCTAssertTrue(ring.isHidden)
+        let hyper = controller.view.hyper
+        controller.apply(.waitingKind(.meeting))
+        XCTAssertEqual(hyper.waitingMark, .meeting)
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "the kind alone plays nothing")
         controller.apply(.ring(on: true, breathe: false))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "there at start: still")
         controller.apply(.ring(on: true, breathe: true))
-        let breath = try XCTUnwrap(ring.animation(forKey: BubbleView.ringBreathKey))
-        XCTAssertEqual(breath.repeatCount, 3)
-        XCTAssertTrue(breath.autoreverses)
-        XCTAssertEqual(breath.duration * 2, 3.2, accuracy: 0.001, "R-12: 3.2 s each")
+        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey), "something arrived")
+        hyper.mark.removeAllAnimations()
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "a repeat plays nothing")
+        controller.apply(.waitingKind(.connector))
+        XCTAssertEqual(hyper.waitingMark, .connector, "a more urgent kind swaps the icon")
         controller.apply(.ring(on: false, breathe: false))
-        XCTAssertTrue(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        controller.apply(.waitingKind(.none))
+        XCTAssertEqual(hyper.waitingMark, .none)
+        controller.apply(.show(false))
+        controller.apply(.waitingKind(.task))
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertEqual(hyper.waitingMark, .task, "recorded while hidden")
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment while hidden")
+        controller.apply(.show(true))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "asked while hidden: dropped")
+        controller.apply(.ring(on: false, breathe: false))
         controller.view.reduceMotion = { true }
         controller.apply(.ring(on: true, breathe: true))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        let fade = hyper.mark.animation(forKey: HyperEffect.markKey)
+        XCTAssertNotNil(fade, "Reduce motion: the fade")
+        XCTAssertFalse(fade is CAAnimationGroup, "the opacity fade, not the full moment")
         controller.apply(.show(false))
     }
 
+    /// Hyper is built on the first show (lazily): a kind sent before that shows at once, still.
+    func testAKindSentBeforeHyperIsBuiltShowsOnFirstShow() {
+        let controller = makeController()
+        controller.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
+        controller.apply(.waitingKind(.other))
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertFalse(controller.view.hyperBuilt)
+        controller.apply(.show(true))
+        XCTAssertEqual(controller.view.hyper.waitingMark, .other)
+        XCTAssertEqual(controller.view.hyper.mark.opacity, 1, "shown, still")
+        XCTAssertNil(controller.view.hyper.mark.animation(forKey: HyperEffect.markKey))
+        controller.apply(.show(false))
+    }
+
+    /// The C interface's numbers, agreed with the behaviour side: anything else is ignored.
+    func testTheWaitingKindsNumbers() {
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 0), BubbleWaitingKind.none)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 1), .task)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 2), .meeting)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 3), .connector)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 4), .other)
+        XCTAssertNil(BubbleWaitingKind(rawValue: 5))
+    }
+
     /// A change of backing scale (a move to another screen) reaches every part of Hyper, its
-    /// masks and the ring; before AppKit's first call the view starts at the main screen's scale.
+    /// masks and its mark; before AppKit's first call the view starts at the main screen's scale.
     func testTheBackingScaleReachesHyper() throws {
         let view = makeController().view
         let start = NSScreen.main?.backingScaleFactor ?? 2
         _ = view.hyper
         let layers = layerTree(try XCTUnwrap(view.layer))
-        XCTAssertTrue(layers.contains { $0 === view.ring })
+        XCTAssertTrue(layers.contains { $0 === view.hyper.mark })
         let masks = layers.compactMap(\.mask)
         XCTAssertFalse(masks.isEmpty)
         XCTAssertTrue(masks.allSatisfy { mask in layers.contains { $0 === mask } }, "masks are walked")
@@ -906,27 +943,6 @@ final class BubbleTests: XCTestCase {
         let later = makeController().view
         later.applyBackingScale(3)
         XCTAssertTrue(later.hyper.allSublayers().allSatisfy { $0.contentsScale == 3 && $0.rasterizationScale == 3 })
-    }
-
-    /// PLACEHOLDER contract, pinned so a change is seen (the ring's look and Rust's contract are
-    /// not decided): breaths play only when the stored state turns to ring on with breathe while
-    /// shown. A second ring(true, true) does not breathe again, and one asked for while hidden is
-    /// dropped.
-    func testRingPlaceholderContractRepeatedOrHiddenBreathsDoNotPlay() {
-        let controller = makeShownController()
-        let ring = controller.view.ring
-        controller.apply(.ring(on: true, breathe: true))
-        XCTAssertNotNil(ring.animation(forKey: BubbleView.ringBreathKey))
-        ring.removeAllAnimations()
-        controller.apply(.ring(on: true, breathe: true))
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey), "placeholder: a repeat does not breathe")
-        controller.apply(.ring(on: false, breathe: false))
-        controller.apply(.show(false))
-        controller.apply(.ring(on: true, breathe: true))
-        controller.apply(.show(true))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey), "placeholder: asked while hidden, dropped")
-        controller.apply(.show(false))
     }
 
     /// Shown while a dictation already listens with a level: the pill at once, the level drawn

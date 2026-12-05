@@ -1966,6 +1966,19 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
+	label: string,
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
+	lines: LineRow[],
+};
+
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -2868,10 +2881,10 @@ export type TaskRowView = {
 	rolled: number,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2882,9 +2895,14 @@ export type TodayPage_Deserialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2895,6 +2913,11 @@ export type TodayPage_Serialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
 /**  The colour of a state. */

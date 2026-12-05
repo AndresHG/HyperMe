@@ -59,6 +59,90 @@ final class HyperRenderTests: XCTestCase {
             $0.setMode(.listening, animated: false)
             $0.setLevel(0.6)
         },
+        // Hands-free (the Locked status): the web pill's ✕ and ✓ at the ends, the bars between.
+        Case(name: "hands-free", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+        },
+        // Each button under the pointer: its circle lighter, the ✕'s symbol white.
+        Case(name: "hands-free-hover-cancel", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+            $0.setHovered(.cancel)
+        },
+        Case(name: "hands-free-hover-finish", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+            $0.setHovered(.finish)
+        },
+        // Something waits (D-16): the amber mark by the head with each kind's icon, at rest; while
+        // working, the dot held where its orbit crosses the mark (x 89, the near half of the
+        // ellipse), so the render shows it passing behind the mark (1b A, a default).
+        Case(name: "waiting-task", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.task)
+        },
+        Case(name: "waiting-meeting", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.meeting)
+        },
+        Case(name: "waiting-connector", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.connector)
+        },
+        Case(name: "waiting-other", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.other)
+        },
+        Case(name: "waiting-working", reduceMotion: false) {
+            $0.setMode(.working, animated: false)
+            $0.setWaitingMark(.meeting)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let c = HyperEffect.orbitCentre, r = HyperEffect.orbitRadius
+            let cos = (89 - c.x) / r.width
+            $0.dotGroup.position = CGPoint(x: 89, y: c.y + (1 - cos * cos).squareRoot() * r.height)
+            CATransaction.commit()
+        },
+        // The sheet open up and to the right: the presenting hand is raised on the mark's side.
+        Case(name: "waiting-panel-upright", reduceMotion: false) {
+            $0.setMode(.alive, animated: false)
+            $0.setPanel(.upRight, animated: false)
+            $0.setWaitingMark(.meeting)
+        },
+        // The sheet open straight above: the lifted right hand comes nearest the mark; the held
+        // pose clears it by 4.5 units (its flourish may pass behind the disc for a moment).
+        Case(name: "waiting-panel-above", reduceMotion: false) {
+            $0.setMode(.alive, animated: false)
+            $0.setPanel(.above, animated: false)
+            $0.setWaitingMark(.meeting)
+        },
+        // Working with the dot visible beside the mark, on the near side of its orbit.
+        Case(name: "waiting-working-beside", reduceMotion: false) {
+            $0.setMode(.working, animated: false)
+            $0.setWaitingMark(.meeting)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let c = HyperEffect.orbitCentre, r = HyperEffect.orbitRadius
+            $0.dotGroup.position = CGPoint(x: c.x + r.width * 0.5, y: c.y + r.height * 0.75.squareRoot())
+            CATransaction.commit()
+        },
+        // Done with the mark: the spark mirrored on the left of the head.
+        Case(name: "waiting-done", reduceMotion: false) {
+            $0.setMode(.still, animated: false)
+            $0.setWaitingMark(.task)
+            $0.setMode(.done, animated: true)
+            $0.spark.opacity = 1
+        },
+        // Reduce motion: the mark fades in and settles exactly as the still one.
+        Case(name: "reduce-waiting", reduceMotion: true, sameAs: "waiting-meeting") {
+            $0.setMode(.still, animated: true)
+            $0.setWaitingMark(.meeting)
+            $0.playWaitingMoment()
+        },
         // Reduce motion: the same states arrive by a fade and hold still poses.
         Case(name: "reduce-working", reduceMotion: true, sameAs: "working") { $0.setMode(.working, animated: true) },
         Case(name: "reduce-done", reduceMotion: true, sameAs: "done") { $0.setMode(.done, animated: true) },
