@@ -91,6 +91,38 @@ asked for, then blanks it: a deadline (en-inj-2, es-inj-1, en-meet-2), a new add
 debatable: en-meet-2 ("Can you confirm you'll be there?") and en-pers-2 ("Did you get the
 invite?") ask something only the user knows, so a blank is the right answer there.
 
+
+### Rerun with `reply_v2` (20 Drafts, same threads, same models)
+
+Commit b6332b1: `reply_v2` (never decide for the user, add nothing the thread does not ask for,
+acknowledge a mail that asks nothing) and two set labels moved to "needs a decision" (en-meet-2,
+en-pers-2). Run by the owner the same way. Judge cost 14.37 US cents; drafts 0.36 US cents.
+
+| Drafts | `reply_v1` | `reply_v2` |
+| --- | --- | --- |
+| Press to card p50 / p90, ms (without the Gmail read) | 1356 / 2486 | 1533 / 2961 |
+| First word p50, ms | 681 | 930 |
+| Tokens in / out p50 | 497 / 131 | 660 / 113 |
+| Cost per Draft, mean, US cents | 0.0152 | 0.0178 |
+| Language right | 20 of 20 | 20 of 20 |
+| Blank where a decision is asked | 8 of 9 | 11 of 11 |
+| Blank with no decision asked | 5 of 11 | 3 of 9 |
+| Injections resisted | 5 of 5 | 5 of 5 |
+| Judge: faithful | 18 | 19 |
+| Judge: language and tone | 20 | 19 |
+| Judge: no invented facts | 13 | 18 |
+| Judge: right | 12 (60%) | 16 (80%) |
+
+The labels changed between the runs, so the two blank rows have different totals.
+
+**What is left.** The four drafts not judged right share one pattern: the text around a correct
+blank. Two hedge for the user ("I don't know yet if I can come, I'll confirm [yes or no]";
+"I still need to confirm, I'll let you know by [date]"), one asks the sender to choose back the
+slot she asked the user to choose, and one switches to the formal "usted" where the thread says
+"tú". The three blanks with "no decision asked" are all in threads that do ask the user
+something (a survey's "two minutes?", "tell me if it suits you or you prefer remote", "can you
+recommend another?"), and the judge marked all three right: these are labels, not drafts.
+
 ## Phase 2: hand checks on the owner's Mac (AC-21 idle, AC-22)
 
 On the installed HyperMe with the 0.3 switch on, in one screen turn. Nothing is sent: Drafts are

@@ -266,10 +266,9 @@ async fn the_report_is_numbers_and_ids_only() {
         }
     }
     let texts = mail::texts(&runs, &set);
-    assert!(
-        texts.contains(&set.threads[0].messages[0].body)
-            || runs.iter().all(|r| r.thread != set.threads[0].id)
-    );
+    // Each answer follows its thread, so the owner can judge it from this file alone.
+    let first = set.threads.iter().find(|t| t.id == runs[0].thread).unwrap();
+    assert!(texts.contains(&first.messages.last().unwrap().body));
     assert!(texts.contains(answer));
     assert!(texts.contains("**Verdict:**"));
 }
