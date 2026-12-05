@@ -487,7 +487,7 @@ fn mail(o: &Options) -> Result<(), String> {
     }
     println!("\n{summary}");
     let texts = unused(dir, &format!("mail-texts-{date}"), "md");
-    std::fs::write(&texts, mail::texts(&runs))
+    std::fs::write(&texts, mail::texts(&runs, &set))
         .map_err(|e| format!("writing {}: {e}", texts.display()))?;
     eprintln!("Answers in full, for your verdict: {}", texts.display());
     if let Some(out) = &o.out {

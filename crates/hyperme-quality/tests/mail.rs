@@ -265,7 +265,11 @@ async fn the_report_is_numbers_and_ids_only() {
             assert!(!report.contains(&m.from), "{}", m.from);
         }
     }
-    let texts = mail::texts(&runs);
+    let texts = mail::texts(&runs, &set);
+    assert!(
+        texts.contains(&set.threads[0].messages[0].body)
+            || runs.iter().all(|r| r.thread != set.threads[0].id)
+    );
     assert!(texts.contains(answer));
     assert!(texts.contains("**Verdict:**"));
 }

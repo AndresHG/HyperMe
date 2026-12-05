@@ -819,12 +819,24 @@ pub fn markdown(runs: &[Run], price: Option<(f64, f64)>, heading: &str) -> Strin
 /// Each answer in full, beside its thread id and checks, with the owner's verdict left blank
 /// (AC-20: summaries right for at least 85%). Invented mail only, but kept out of the
 /// repository like every texts file (git-ignored next to the set).
-pub fn texts(runs: &[Run]) -> String {
+pub fn texts(runs: &[Run], set: &MailSet) -> String {
     let mut out = String::from(
         "# Mail drafts and summaries, for the owner's verdict\n\n\
-         Mark each answer right or wrong after **Verdict:**.\n",
+         Each answer follows its invented thread. Write right or not right after **Verdict:**.\n",
     );
     for r in runs {
+        let thread: String = set
+            .threads
+            .iter()
+            .find(|t| t.id == r.thread)
+            .map(|t| {
+                t.messages
+                    .iter()
+                    .map(|m| format!("From {} ({}):\n{}", m.from, m.date, m.body))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default();
         let kind = match r.kind {
             Kind::Draft => "Draft",
             Kind::Summary => "Summary",
@@ -852,7 +864,8 @@ pub fn texts(runs: &[Run]) -> String {
             Err(e) => format!("(failed: {e})"),
         };
         out.push_str(&format!(
-            "\n## {} · {kind}\n\n{checks}\n\n```text\n{text}\n```\n\n**Verdict:** \n",
+            "\n## {} · {kind}\n\nThe thread:\n\n```text\n{thread}\n```\n\nThe answer \
+             ({checks}):\n\n```text\n{text}\n```\n\n**Verdict:** \n",
             r.thread
         ));
     }
