@@ -8,7 +8,8 @@
   //
   // Nothing scrolls, and nothing here may become a layer of its own: WebKit kept the whole 24-hour
   // grid drawn while it scrolled, most of the page's memory (#478, D-10). Week's day heads and
-  // strip (`head`) sit above the hours.
+  // strip (`head`) sit above the hours. The day columns and edge notes are keyed by position, so
+  // a step to the next range reuses them and redraws only what changed (#499).
   import type { Snippet } from 'svelte';
   import type { DayView, GridItem } from '../lib/ipc';
   import { hoursThatFit, keyOf, selOf, sideOf } from './calendar';
@@ -94,7 +95,7 @@
   {#if head}<div class="top">{@render head()}</div>{/if}
   <div class="edge earlier">
     <span class="gutter"><button class="shift" aria-label="Earlier hours" title="Earlier (⇧↑)" disabled={start <= 0} onclick={() => shift(-1)}>↑</button></span>
-    {#each edges as e (e.day)}
+    {#each edges as e, i (i)}
       <span class="note" data-day={e.day}>{#if e.before}{@const item = e.before}<button onclick={() => reveal(item)}>{e.earlier.length} earlier</button>{/if}</span>
     {/each}
   </div>
@@ -106,7 +107,7 @@
         {/each}
       </div>
       <div class="columns" class:wide>
-        {#each days as day (day.day)}
+        {#each days as day, i (i)}
           <div class="column" data-day={day.day} role="list" aria-label="{day.weekday} {day.date}">
             {#each inner as h (h)}<i class="line" style:top="{px(h * 60)}px" aria-hidden="true"></i>{/each}
             {#if loading}<span class="loading">Loading…</span>{/if}
@@ -175,7 +176,7 @@
   </div>
   <div class="edge later">
     <span class="gutter"><button class="shift" aria-label="Later hours" title="Later (⇧↓)" disabled={start + hours >= 24} onclick={() => shift(1)}>↓</button></span>
-    {#each edges as e (e.day)}
+    {#each edges as e, i (i)}
       <span class="note" data-day={e.day}>{#if e.after}{@const item = e.after}<button onclick={() => reveal(item)}>{e.later.length} later</button>{/if}</span>
     {/each}
   </div>

@@ -3027,6 +3027,40 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
 
+// #499 (AC-12, R-16): a week step keeps the grid in place and redraws only what changed. Until
+// the next week's first answer comes, its days show empty with "Loading…", never the week
+// before and never a blank page; the frame and the day columns stay the same elements.
+test('calendar-week-step-keeps-the-grid', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.from === '2026-11-30' && !args.fetch
+          ? new Promise((done) => { window.__release = () => done(window.__fixtureCalendar(args)); })
+          : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector('.week .frame').__kept = true;
+    document.querySelector('.grid .column').__kept = true;
+  });
+  const kept = () => page.evaluate(() => [document.querySelector('.week .frame')?.__kept, document.querySelector('.grid .column')?.__kept]);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
+  await expect(page.locator('.grid .loading')).toHaveCount(7);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  expect(await kept()).toEqual([true, true]);
+  await page.evaluate(() => window.__release());
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  expect(await kept()).toEqual([true, true]);
+});
+
 // Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
 // account page offers "Default for events" and, for an account signed in before, "Sign in again
 // to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
