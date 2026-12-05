@@ -228,6 +228,24 @@ impl Ends for AppHandle {
     }
 }
 
+/// Where a command's task writes go, and who hears that Today changed: the app, or a test's
+/// fake.
+trait TaskWrites: Ends {
+    fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String>;
+    /// Today's tasks changed: Home, its dot and the mark on Hyper follow (spec 391, R-12; spec
+    /// 92, R-21).
+    fn today_changed(&self);
+}
+
+impl TaskWrites for AppHandle {
+    fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String> {
+        crate::tasks::state(self)
+    }
+    fn today_changed(&self) {
+        crate::tasks::today_changed(self);
+    }
+}
+
 /// [`dropped`], over any [`Ends`].
 fn let_go(ends: &impl Ends, step: Step) {
     if discards_words(&step)
@@ -750,21 +768,16 @@ async fn work_out(
     }
 }
 
-/// Writes `plan`, then calls `changed`: Today's tasks changed, so Home, its dot and the mark on
-/// Hyper follow (spec 391, R-12; R-21). A write that fails changes nothing.
 async fn apply(
     store: &SqliteTaskStore,
     plan: Plan,
     now_ms: i64,
     today: time::Date,
     rules: &hyperme_core::tasks::DayRules,
-    changed: impl FnOnce(),
 ) -> Result<Applied, String> {
-    let applied = task_actions::apply(plan, store, now_ms, today, rules)
+    task_actions::apply(plan, store, now_ms, today, rules)
         .await
-        .map_err(|e| e.to_string())?;
-    changed();
-    Ok(applied)
+        .map_err(|e| e.to_string())
 }
 
 /// What the command's words were for is done: its History row goes.
@@ -778,30 +791,30 @@ fn finished(app: &AppHandle, said: &Said) {
 
 /// A command that could not go on: it ends failed, and its card says why (with Paste as text
 /// when no History entry keeps the words).
-fn failed(app: &AppHandle, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
+fn failed(app: &impl Ends, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
     let mut said = said.clone();
     said.steps.push(format!("{title}: {line}"));
-    ended(app, End::Failed, &said, None);
+    app.end(End::Failed, &said, None);
     notice_for(Some(&said), title, line)
 }
 
 /// Applies `plan` and gives the done card, or says it could not. The words' History row stays
 /// until the done card ends (`dropped`), so ⌘Z then Esc never loses them.
 async fn save(
-    app: &AppHandle,
+    app: &impl TaskWrites,
     plan: Plan,
     said: Said,
     title: &'static str,
     lines: Vec<String>,
     confirmed: bool,
 ) -> (Step, CommandView) {
-    let Ok((store, rules)) = crate::tasks::state(app) else {
+    let Ok((store, rules)) = app.tasks() else {
         return failed(app, &said, "Not saved", "Daily tasks are off");
     };
     let (now_ms, today) = now(&rules);
-    let changed = || crate::tasks::today_changed(app);
-    match apply(&store, plan, now_ms, today, &rules, changed).await {
+    match apply(&store, plan, now_ms, today, &rules).await {
         Ok(applied) => {
+            app.today_changed();
             let mut said = said;
             said.field = lines.first().cloned();
             said.steps
@@ -828,37 +841,97 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             title,
             lines,
         } => Some(save(app, plan, said, title, lines, false).await),
-        Step::Offline { task, said } => {
-            let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
-            };
-            let title = task.title.clone();
-            let id = match store.add(task).await {
-                Ok(id) => id,
-                Err(why) => return Some(failed(app, &said, "Not saved", &why.to_string())),
-            };
-            crate::tasks::today_changed(app);
-            let written = store
-                .open()
-                .await
-                .ok()
-                .and_then(|open| open.into_iter().find(|t| t.id == id))
-                .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
-                .into_iter()
-                .collect();
-            Some((
-                Step::Done {
-                    undo: Some(Undo::Remove(written)),
-                    said,
-                    confirmed: false,
-                },
-                done_card("Saved offline", vec![title, "Check the date".to_owned()]),
-            ))
-        }
+        Step::Offline { task, said } => Some(save_offline(app, task, said).await),
         other => {
             dropped(app, other);
             None
         }
+    }
+}
+
+/// Saves a task said while offline as it was heard, and gives the done card that asks to check
+/// its date, or says it could not.
+async fn save_offline(
+    app: &impl TaskWrites,
+    task: hyperme_core::tasks::NewTask,
+    said: Said,
+) -> (Step, CommandView) {
+    let Ok((store, _)) = app.tasks() else {
+        return failed(app, &said, "Not saved", "Daily tasks are off");
+    };
+    let title = task.title.clone();
+    let id = match store.add(task).await {
+        Ok(id) => id,
+        Err(why) => return failed(app, &said, "Not saved", &why.to_string()),
+    };
+    app.today_changed();
+    let written = store
+        .open()
+        .await
+        .ok()
+        .and_then(|open| open.into_iter().find(|t| t.id == id))
+        .map(|task| hyperme_core::tasks::TaskGuard::of(&task))
+        .into_iter()
+        .collect();
+    (
+        Step::Done {
+            undo: Some(Undo::Remove(written)),
+            said,
+            confirmed: false,
+        },
+        done_card("Saved offline", vec![title, "Check the date".to_owned()]),
+    )
+}
+
+/// ⌘Z on a done card: undoes the command's task change, and Today follows (an undone add is no
+/// longer new). A command that stays done, whatever stopped the undo, lets go of its words' row;
+/// a ⌘Z that did not undo keeps the record, so the Commands page can still offer Undo, or Undo
+/// anyway (review of PR 365).
+async fn undo_done(
+    app: &impl TaskWrites,
+    undo: Option<Undo>,
+    said: Said,
+    confirmed: bool,
+) -> (Step, CommandView) {
+    let end = if confirmed { End::Confirmed } else { End::Done };
+    let stays_done = |said: &Said, line: &str, kept: Option<Undo>| {
+        app.finish(said);
+        app.end(end, said, kept);
+        notice_for(None, "Not undone", line)
+    };
+    let Ok((store, _)) = app.tasks() else {
+        return stays_done(&said, "Daily tasks are off", undo);
+    };
+    let Some(undo) = undo else {
+        return stays_done(&said, "Nothing to undo", None);
+    };
+    let kept = undo.clone();
+    match task_actions::undo(undo, &*store).await {
+        Ok(()) => {
+            app.today_changed();
+            (
+                Step::Undone { said: said.clone() },
+                CommandView {
+                    serial: 0,
+                    step: CommandStep::Undone,
+                    title: "Undone".to_owned(),
+                    lines: vec![said.words],
+                    options: vec![],
+                    main: Some("Paste as text".to_owned()),
+                    second: None,
+                    attention: None,
+                    similar: Vec::new(),
+                    note: None,
+                },
+            )
+        }
+        Err(UndoError::EditedSince) => {
+            stays_done(&said, "Edited since: nothing was changed", Some(kept))
+        }
+        Err(UndoError::NothingLeft) => {
+            stays_done(&said, "Nothing left to undo: nothing was changed", None)
+        }
+        Err(UndoError::Store(why)) => stays_done(&said, &why.to_string(), Some(kept)),
     }
 }
 
@@ -910,51 +983,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             undo,
             said,
             confirmed,
-        } => {
-            let end = if confirmed { End::Confirmed } else { End::Done };
-            // A command that stays done, whatever stopped the undo: its words' row goes.
-            // A ⌘Z that did not undo keeps the record, so the Commands page can still offer
-            // Undo, or Undo anyway (review of PR 365).
-            let stays_done = |app: &AppHandle, said: &Said, line: &str, kept: Option<Undo>| {
-                finished(app, said);
-                ended(app, end, said, kept);
-                notice_for(None, "Not undone", line)
-            };
-            let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(stays_done(app, &said, "Daily tasks are off", undo));
-            };
-            let Some(undo) = undo else {
-                return Some(stays_done(app, &said, "Nothing to undo", None));
-            };
-            let kept = undo.clone();
-            Some(match task_actions::undo(undo, &*store).await {
-                Ok(()) => (
-                    Step::Undone { said: said.clone() },
-                    CommandView {
-                        serial: 0,
-                        step: CommandStep::Undone,
-                        title: "Undone".to_owned(),
-                        lines: vec![said.words],
-                        options: vec![],
-                        main: Some("Paste as text".to_owned()),
-                        second: None,
-                        attention: None,
-                        similar: Vec::new(),
-                        note: None,
-                    },
-                ),
-                Err(UndoError::EditedSince) => {
-                    stays_done(app, &said, "Edited since: nothing was changed", Some(kept))
-                }
-                Err(UndoError::NothingLeft) => stays_done(
-                    app,
-                    &said,
-                    "Nothing left to undo: nothing was changed",
-                    None,
-                ),
-                Err(UndoError::Store(why)) => stays_done(app, &said, &why.to_string(), Some(kept)),
-            })
-        }
+        } => Some(undo_done(app, undo, said, confirmed).await),
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
             Err(other) => {
@@ -2024,36 +2053,104 @@ mod tests {
         assert!(!found.1.lines[0].contains("may already exist"));
     }
 
-    /// Spec 391, R-12, R-21 (owner's live check, 5 December 2026): a task a command saves tells
-    /// the app Today changed, once, so a new task lights Home's dot and the mark on Hyper; a
-    /// write that fails tells nothing.
-    #[test]
-    fn a_saved_task_tells_today_changed() {
+    /// The task store and the "Today changed" calls a command makes, beside its rows. Its
+    /// folder goes when it does.
+    struct Writes {
+        rows: Rows,
+        store: Arc<SqliteTaskStore>,
+        changes: std::sync::atomic::AtomicUsize,
+        dir: std::path::PathBuf,
+    }
+
+    impl Writes {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("hyperme-voice-tasks-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let store = Arc::new(SqliteTaskStore::open(&dir.join("tasks.sqlite3")).unwrap());
+            Writes {
+                rows: Rows::default(),
+                store,
+                changes: Default::default(),
+                dir,
+            }
+        }
+        fn changes(&self) -> usize {
+            self.changes.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for Writes {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Ends for Writes {
+        fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
+            self.rows.end(end, said, undo);
+        }
+        fn finish(&self, said: &Said) {
+            self.rows.finish(said);
+        }
+    }
+
+    impl TaskWrites for Writes {
+        fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String> {
+            Ok((self.store.clone(), hyperme_core::tasks::DayRules::default()))
+        }
+        fn today_changed(&self) {
+            self.changes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn add_today(title: &str) -> Plan {
         use hyperme_core::commands::task_actions::AddTask;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let dir = std::env::temp_dir().join(format!("hyperme-voice-tasks-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("today_changed.sqlite3");
-        let _ = std::fs::remove_file(&path);
-        let store = SqliteTaskStore::open(&path).unwrap();
-        let today = date!(2026 - 12 - 05);
-        let rules = hyperme_core::tasks::DayRules::default();
-        let add = Plan {
+        let (_, today) = now(&hyperme_core::tasks::DayRules::default());
+        Plan {
             change: Change::Add(vec![AddTask {
-                title: "Check the mark".to_owned(),
+                title: title.to_owned(),
                 notes: None,
                 day: Some(today),
                 due: None,
                 after: None,
             }]),
             questions: Vec::new(),
+        }
+    }
+
+    /// Spec 391, R-12; spec 92, R-21 (owner's live check, 5 December 2026): a task a command
+    /// saves, and its ⌘Z, each tell the app Today changed once, so Home's dot and the mark on
+    /// Hyper follow; a write that fails tells nothing.
+    #[test]
+    fn a_saved_task_and_its_undo_tell_today_changed() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let app = Writes::new("save");
+        let (step, _) = tauri::async_runtime::block_on(save(
+            &app,
+            add_today("Check the mark"),
+            said(None),
+            "Added",
+            vec!["Check the mark".to_owned()],
+            false,
+        ));
+        assert_eq!(app.changes(), 1, "saved: Today changed");
+        let Step::Done {
+            undo,
+            said: words,
+            confirmed,
+        } = step
+        else {
+            panic!("a saved task gives the done card");
         };
-        let changes = AtomicUsize::new(0);
-        let changed = || {
-            changes.fetch_add(1, Ordering::SeqCst);
-        };
-        tauri::async_runtime::block_on(apply(&store, add, 1, today, &rules, changed)).unwrap();
-        assert_eq!(changes.load(Ordering::SeqCst), 1, "saved: Today changed");
+        let (step, _) = tauri::async_runtime::block_on(undo_done(&app, undo, words, confirmed));
+        assert!(matches!(step, Step::Undone { .. }));
+        assert_eq!(app.changes(), 2, "undone: Today changed again");
+        let open = tauri::async_runtime::block_on(app.store.open()).unwrap();
+        assert!(open.is_empty(), "the undone add is gone");
+
         let missing = Plan {
             change: Change::Finish {
                 task: Pick::Task(9_999),
@@ -2061,14 +2158,38 @@ mod tests {
             },
             questions: Vec::new(),
         };
-        let failed =
-            tauri::async_runtime::block_on(apply(&store, missing, 2, today, &rules, changed));
-        assert!(failed.is_err());
-        assert_eq!(
-            changes.load(Ordering::SeqCst),
-            1,
-            "not saved: nothing changed"
-        );
+        let (step, _) = tauri::async_runtime::block_on(save(
+            &app,
+            missing,
+            said(None),
+            "Done",
+            Vec::new(),
+            false,
+        ));
+        assert!(matches!(step, Step::Notice(_)));
+        assert_eq!(app.changes(), 2, "not saved: nothing changed");
+        assert_eq!(rows(&app.rows).last().unwrap().outcome, O::Failed);
+    }
+
+    /// The same for a task said while offline: saved as heard, Today changed once.
+    #[test]
+    fn a_task_saved_offline_tells_today_changed() {
+        let app = Writes::new("offline");
+        let (_, today) = now(&hyperme_core::tasks::DayRules::default());
+        let task = hyperme_core::tasks::NewTask {
+            title: "Check the mark".to_owned(),
+            notes: None,
+            day: Some(today),
+            due: None,
+            source: hyperme_core::tasks::Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: 1,
+            arrived_day: today,
+            check_date: true,
+        };
+        let (step, _) = tauri::async_runtime::block_on(save_offline(&app, task, said(None)));
+        assert!(matches!(step, Step::Done { .. }));
+        assert_eq!(app.changes(), 1);
     }
 
     fn which_report() -> Plan {

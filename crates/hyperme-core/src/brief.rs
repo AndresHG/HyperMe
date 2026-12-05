@@ -179,7 +179,7 @@ pub fn today(snapshot: &[Task], now: &Now) -> TodayView {
     let order = order_today(snapshot, now.today, now.day_began_ms, &now.rules);
     let by_id: HashMap<TaskId, &Task> = snapshot.iter().map(|t| (t.id, t)).collect();
     let new_after = new_after(now);
-    let is_new = |task: &Task| new_after.is_some_and(|after| arrived_at(task, &by_id) > after);
+    let is_new = |task: &Task| arrived_at(task, &by_id) > new_after;
 
     let lines: Vec<TaskLine> = order
         .lines
@@ -305,10 +305,11 @@ pub fn fit_rows(todos: usize, mail: usize, room: f64, todo_h: f64, mail_h: f64) 
 }
 
 /// Items after this instant are new: the later of the morning card and the last look at
-/// Today. Nothing is new before the morning card.
-fn new_after(now: &Now) -> Option<i64> {
-    let shown = now.morning_shown_ms?;
-    Some(now.today_seen_ms.map_or(shown, |seen| seen.max(shown)))
+/// Today. With no morning card today (a weekend, or before the card), Day start stands in for
+/// it (R-21, amended: owner, 5 December 2026, picked "Since you last looked").
+fn new_after(now: &Now) -> i64 {
+    let from = now.morning_shown_ms.unwrap_or(now.day_began_ms);
+    now.today_seen_ms.map_or(from, |seen| seen.max(from))
 }
 
 /// When a task arrived in Today: created, or unblocked by its last blocker finishing.
