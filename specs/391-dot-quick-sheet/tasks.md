@@ -67,8 +67,13 @@ by Hyper:
     owner found "a bit weird" on 5 December 2026: PR 506 proposes that while Hyper shows the web
     pill draws neither the recording look nor the plain working look, only states with words or
     buttons and cards (R-48 and AC-22 proposed, waiting for the owner; `pill::change_with`).
-    Hands-free still shows the web pill with its bars and its ✕ and ✓, since Hyper has no
-    buttons yet: open for the owner;
+    Hands-free is Hyper's own since 5 December 2026 (owner: "when I do the double FN. It only
+    works on the old pill. The new pill doesn't work. We should. You can also ask the style
+    coordinator to create the style for this or create it yourself. Just mimic, like just copying
+    what we have. But yes, we definitely need to fix this."): Hyper's pill shows the web pill's ✕
+    and ✓ (R-7, R-51 amended), and while Hyper shows the web pill shows no hands-free view and
+    gets no level (PR 515). Left: the style coordinator's review of the look, and the owner's live
+    check (double Fn, ✕ cancels, ✓ pastes, hover);
   - any measurement at 96 pt.
 
 Deferred from the reviews of #446, each to a later slice or an issue:
