@@ -206,6 +206,43 @@ earlier ones here: Google first for mail and calendar, actions wait for Enter, d
 email before meetings, first users are people in tech companies (developers first), and the
 research checks are dropped.
 
+## The build path
+
+Every new piece of code follows these steps, in this order (owner, 6 December 2026). The size of
+the change (S, M or L, `CONTRIBUTING.md`) sets how heavy each step is; a step is never skipped
+without saying so in the pull request.
+
+1. **Understand it.** Say what the feature or fix is and why, in the issue.
+2. **Ask the owner about behaviour.** Any choice about what the user sees or what HyperMe does is
+   his; ask in plain words before building. Run a longer interview only when the behaviour is
+   still unclear after that, never as a ritual.
+3. **Look before building.** Search this repository for code that does the job or comes close,
+   and generalise it so both places share it. Then look for a well-kept, widely used library.
+   This can happen before or after the spec, but before code. Say what was found in the issue
+   (S, M) or in the spec's "Prior art and reuse" section (L).
+4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
+   approved before production code.
+5. **Review the design (L, and any M that adds a module or changes an interface).** An architect
+   pass and a critic pass on the spec and design, each in a clean context, before the spec is
+   approved. Their findings are answered in the spec.
+6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
+   logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
+   cover the same behaviour twice.
+7. **Review the result in a clean context.** After the code is written and the tests pass, a
+   reviewer that did not write it checks that the change does what was agreed, misses nothing
+   and overlaps nothing that exists. The review is told what the costly failure would be and
+   answers MERGE or FIX FIRST with file and line. Anything that takes keyboard or mouse input
+   from other apps, or touches the live dictation path, gets two independent reviews. Merge only
+   after the fixes are pushed and every check is green.
+
+| Step | S | M | L |
+| --- | --- | --- | --- |
+| Owner's answer on behaviour | if any behaviour changes | yes | yes |
+| Reuse and library check | one line in the issue | in the issue | in the spec |
+| Written down as | repro and expected behaviour | `AC-n` in the issue | spec, approved |
+| Architect and critic on the design | no | when it adds a module or changes an interface | yes |
+| Clean-context review after the code | one | one | one, or two for input and dictation code |
+
 ## Spec first, test first
 
 - Size every change S, M or L before coding (`CONTRIBUTING.md`). L gets
