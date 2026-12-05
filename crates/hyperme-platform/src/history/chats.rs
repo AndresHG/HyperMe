@@ -365,7 +365,12 @@ impl SqliteHistory {
         let found = self.db.query_row(
             "SELECT mail_account, mail_thread FROM chat_threads WHERE id = ?1",
             params![thread],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
         );
         match found {
             Ok((Some(account), Some(thread))) => Ok(Some(MailRef { account, thread })),

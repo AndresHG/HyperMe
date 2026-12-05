@@ -22,7 +22,6 @@ const MARKER: &str = "zephyr-marker-1042";
 /// cleanup fallback `spare` at `spare`, with both switches on.
 fn config(main: &str, spare: &str) -> Config {
     let base = DEFAULT_CONFIG
-        .replace("v0_2 = false", "v0_2 = true")
         .replace("v0_3 = false", "v0_3 = true")
         .replace(
             "provider = \"groq\"",

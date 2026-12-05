@@ -5,7 +5,7 @@ CH-5 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md
 **Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
 a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
-([plan](../../docs/plans/2026-11-29-v0-2.md)).
+([plan](../../docs/plans/2026-11-29-v0-2.md)); the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"), so Chat is always on.
 **Traces to:** [PRD](../../docs/PRD.md) 7.2 (answers in a card from the pill, their own model,
 switch model and regenerate), Q-11, section 8 ("A chat app" is a non-goal), section 9 (privacy);
 spec [27](../27-voice-commands/spec.md) R-13 (read class), R-28, R-30, C-6 and slice 8; spec

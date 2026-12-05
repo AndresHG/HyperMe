@@ -360,27 +360,25 @@ pub enum Auth {
 /// The preview switch a connector waits for (spec 382 R-1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Preview {
-    /// Offered whatever the switches say.
+    /// Offered whatever the switch says.
     #[default]
     None,
-    /// Offered with the 0.2 switch on (docs/plans/2026-11-29-v0-2.md).
-    V0_2,
-    /// Offered with the 0.3 switch on, which builds on 0.2 (docs/plans/2026-12-01-v0-3.md).
+    /// Offered with the 0.3 switch on (docs/plans/2026-12-01-v0-3.md).
     V0_3,
 }
 
 impl Preview {
-    /// Whether a connector at this level is offered and used with these switches.
-    pub fn allowed(self, v0_2: bool, v0_3: bool) -> bool {
+    /// Whether a connector at this level is offered and used with the 0.3 switch as given.
+    pub fn allowed(self, v0_3: bool) -> bool {
         match self {
             Preview::None => true,
-            Preview::V0_2 => v0_2,
-            Preview::V0_3 => v0_2 && v0_3,
+            Preview::V0_3 => v0_3,
         }
     }
 }
 
-/// A preset's `preview`: `true` (0.2, as GitHub has said since #339), `"v0_2"` or `"v0_3"`.
+/// A preset's `preview`: `"v0_3"`, or `false`. `true` and `"v0_2"` (0.2, as GitHub said since
+/// #339) still parse and mean no switch: the 0.2 switch was removed on 4 December 2026.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PreviewFile {
@@ -392,8 +390,8 @@ impl PreviewFile {
     fn level(&self) -> Result<Preview, String> {
         match self {
             PreviewFile::Flag(false) => Ok(Preview::None),
-            PreviewFile::Flag(true) => Ok(Preview::V0_2),
-            PreviewFile::Version(v) if v == "v0_2" => Ok(Preview::V0_2),
+            PreviewFile::Flag(true) => Ok(Preview::None),
+            PreviewFile::Version(v) if v == "v0_2" => Ok(Preview::None),
             PreviewFile::Version(v) if v == "v0_3" => Ok(Preview::V0_3),
             PreviewFile::Version(v) => {
                 Err(format!("preview {v:?} must be true, \"v0_2\" or \"v0_3\""))
@@ -1444,16 +1442,16 @@ mod tests {
         assert!(refused(&elsewhere).contains("issuer is only for"));
     }
 
-    /// Spec 382 R-1, R-12: `preview` is true, "v0_2" or "v0_3"; `unlisted` is ask or off, never
+    /// Spec 382 R-1, R-12: `preview` is true, "v0_2" (both now no switch) or "v0_3"; `unlisted` is ask or off, never
     /// read.
     #[test]
     fn preview_and_unlisted_take_known_values_only() {
         let with =
             |line: &str| discovered(&format!("issuer = \"https://mcp.example.com\"\n{line}"));
         let level = |line: &str| parse_preset(&with(line), "t", false).map(|c| c.preview);
-        assert_eq!(level("preview = true"), Ok(Preview::V0_2));
+        assert_eq!(level("preview = true"), Ok(Preview::None));
         assert_eq!(level("preview = false"), Ok(Preview::None));
-        assert_eq!(level("preview = \"v0_2\""), Ok(Preview::V0_2));
+        assert_eq!(level("preview = \"v0_2\""), Ok(Preview::None));
         assert_eq!(level("preview = \"v0_3\""), Ok(Preview::V0_3));
         assert!(refused(&with("preview = \"v0_4\"")).contains("v0_4"));
 

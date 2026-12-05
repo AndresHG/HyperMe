@@ -10,9 +10,8 @@
 # path, words, read, first token and release to replaced), for the app matrix in
 # specs/151-voice-edits/live-check.md: do one edit per app, in the listed order.
 #
-# Before: turn on Settings → Privacy → Timing log, and the 0.2 preview (Settings → General →
-# Show advanced → Advanced). Note the time with `date +%s000` and pass it as --since. Then do 30
-# edits ("Hyper, make this shorter", "Hyper, translate to English", ...) over selections of up to
+# Before: turn on Settings → Privacy → Timing log. Note the time with `date +%s000` and pass it
+# as --since. Then do 30 edits ("Hyper, make this shorter", "Hyper, translate to English", ...) over selections of up to
 # 100 words, across TextEdit, Notes, Mail, Safari, Chrome, Slack and VS Code.
 #
 # Prints, for the Accessibility path and the copy path apart: the count, and the median and 90th

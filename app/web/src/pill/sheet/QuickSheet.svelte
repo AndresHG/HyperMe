@@ -366,7 +366,7 @@
         if (tab === 'chat' || tab === 'dictations') read(tab);
 
       })
-      // Refused (the 0.2 preview is off) or unreadable: nothing to show.
+      // Refused or unreadable: nothing to show.
       .catch(() => onclose());
     return () => {
       for (const o of [off, offText, offStatus, offProgress]) o.then((u) => u());

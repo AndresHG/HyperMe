@@ -27,27 +27,22 @@ pub struct Section {
 /// Commands join later.
 /// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
 /// with their own changes.
-pub fn sections(dictionary_present: bool, preview: bool, preview_v0_3: bool) -> Vec<Section> {
+pub fn sections(dictionary_present: bool, preview_v0_3: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
-    let mut list = vec![("home", "Home", "home.html")];
-    // Spec 271, R-7 (CH-4): Chat second, with the 0.2 preview.
-    if preview {
-        list.push(("chat", "Chat", "home.html"));
-    }
-    list.push(("history", "History", "home.html"));
-    // #231: Commands after History, with the 0.2 preview (spec 271, CH-4).
-    if preview {
-        list.push(("commands", "Commands", "home.html"));
-    }
+    // Spec 271, R-7 (CH-4): Chat second; #231: Commands after History.
+    let mut list = vec![
+        ("home", "Home", "home.html"),
+        ("chat", "Chat", "home.html"),
+        ("history", "History", "home.html"),
+        ("commands", "Commands", "home.html"),
+    ];
     if dictionary_present {
         list.push(("dictionary", "Dictionary", "home-dictionary.html"));
     }
-    // Spec 235, R-7: Insights after the Dictionary, with the 0.2 preview only.
-    if preview {
-        list.push(("insights", "Insights", "home.html"));
-    }
+    // Spec 235, R-7: Insights after the Dictionary.
+    list.push(("insights", "Insights", "home.html"));
     // Spec 232, R-1: Calendar seventh, with the 0.3 preview only (R-36).
-    if preview && preview_v0_3 {
+    if preview_v0_3 {
         list.push(("calendar", "Calendar", "home.html"));
     }
     list.into_iter()
@@ -99,8 +94,7 @@ pub fn hash(resolved: (&str, Option<&str>)) -> String {
 }
 
 /// The URL hash for an answer's thread (spec 391, R-29, AC-13): Chat at that thread by its id,
-/// `chat/42`. A thread not known yet opens Chat as before; with the 0.2 preview off there is no
-/// Chat, and it resolves as the plain `chat` target always did.
+/// `chat/42`. A thread not known yet opens Chat as before.
 pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
     let chat = hash(resolve("chat", sections, &[]));
     if thread > 0 && chat == "chat" {
@@ -452,18 +446,13 @@ mod window {
         state(app).dictionary.is_some()
     }
 
-    /// The 0.2 preview switch: Chat and Insights show only with it (spec 271, spec 235, R-7).
-    fn preview_on(app: &AppHandle) -> bool {
-        hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref())
-    }
-
     /// The 0.3 preview switch: Calendar shows only with it (spec 232, R-1, R-36).
     fn preview_v0_3_on(app: &AppHandle) -> bool {
         hyperme_core::preview::v0_3_or_off(crate::runtime::config(app).ok().as_deref())
     }
 
     fn sections_now(app: &AppHandle) -> Vec<Section> {
-        sections(has_dictionary(app), preview_on(app), preview_v0_3_on(app))
+        sections(has_dictionary(app), preview_v0_3_on(app))
     }
 
     /// The window's size and position, kept between openings (R-4).
@@ -806,17 +795,8 @@ mod window {
         pub unknown_settings: u32,
     }
 
-    /// The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-    /// `hyperme_core::preview::v0_2`; a config that does not load counts as off.
-    #[tauri::command(async)]
-    #[specta::specta]
-    pub fn preview_v0_2(app: AppHandle) -> bool {
-        hyperme_core::preview::v0_2_or_off(crate::runtime::config(&app).ok().as_deref())
-    }
-
     /// The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-    /// `hyperme_core::preview::v0_3`, on only with 0.2 on too; a config that does not load
-    /// counts as off.
+    /// `hyperme_core::preview::v0_3`; a config that does not load counts as off.
     #[tauri::command(async)]
     #[specta::specta]
     pub fn preview_v0_3(app: AppHandle) -> bool {
@@ -1174,25 +1154,16 @@ mod window {
 mod tests {
     use super::*;
 
-    /// AC-4 (R-5, R-21): Home, History and, once a dictionary exists, Dictionary, in order, with
-    /// their keys; every view is a sidebar item (V0.1 redesign, owner, 27 November 2026).
+    /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
+    /// and Insights, in order, with their keys; every view is a sidebar item (spec 271, R-7,
+    /// CH-4; spec 235, R-7). The keys follow the order of the sections shown.
     #[test]
     fn sections_list_only_what_exists() {
         let ids = |list: Vec<Section>| -> Vec<(&str, &str)> {
             list.iter().map(|s| (s.id, s.shortcut)).collect()
         };
         assert_eq!(
-            ids(sections(false, false, false)),
-            [("home", "⌘1"), ("history", "⌘2")]
-        );
-        assert_eq!(
-            ids(sections(true, false, false)),
-            [("home", "⌘1"), ("history", "⌘2"), ("dictionary", "⌘3")]
-        );
-        // Spec 271, R-7 (CH-4) and spec 235, R-7: with the 0.2 preview, Chat is second and
-        // Insights last; the keys follow the order of the sections shown.
-        assert_eq!(
-            ids(sections(true, true, false)),
+            ids(sections(true, false)),
             [
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
@@ -1202,11 +1173,11 @@ mod tests {
                 ("insights", "⌘6")
             ]
         );
-        assert_eq!(ids(sections(false, true, false))[4], ("insights", "⌘5"));
+        assert_eq!(ids(sections(false, false))[4], ("insights", "⌘5"));
         // Spec 232, AC-1 (R-1, R-36): with the 0.3 preview, Calendar is seventh with ⌘7; with
-        // it off there is no Calendar and no ⌘7. The 0.3 switch alone adds nothing.
+        // it off there is no Calendar and no ⌘7.
         assert_eq!(
-            ids(sections(true, true, true)),
+            ids(sections(true, true)),
             [
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
@@ -1217,16 +1188,7 @@ mod tests {
                 ("calendar", "⌘7")
             ]
         );
-        assert!(
-            sections(true, true, false)
-                .iter()
-                .all(|s| s.id != "calendar")
-        );
-        assert!(
-            sections(true, false, true)
-                .iter()
-                .all(|s| s.id != "calendar")
-        );
+        assert!(sections(true, false).iter().all(|s| s.id != "calendar"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }
@@ -1235,7 +1197,7 @@ mod tests {
     /// anything else the Home page.
     #[test]
     fn targets_resolve() {
-        let s = sections(false, false, false);
+        let s = sections(false, false);
         let brief = [Block {
             id: "brief",
             title: "Brief",
@@ -1250,9 +1212,9 @@ mod tests {
         assert_eq!(hash(("home", Some("brief"))), "home/brief");
         assert_eq!(hash(("history", None)), "history");
         // Spec 232, R-36: with the 0.3 preview off, "calendar" opens the Home page.
-        let no_calendar = sections(true, true, false);
+        let no_calendar = sections(true, false);
         assert_eq!(resolve("calendar", &no_calendar, &blocks()), ("home", None));
-        let with_calendar = sections(true, true, true);
+        let with_calendar = sections(true, true);
         assert_eq!(
             resolve("calendar", &with_calendar, &blocks()),
             ("calendar", None)
@@ -1260,17 +1222,13 @@ mod tests {
     }
 
     /// Spec 391, AC-13 (R-29): ⌘O on an answer card opens Chat at that answer's thread, by its
-    /// id, not the newest thread; a thread not known yet opens Chat as before. With the 0.2
-    /// preview off there is no Chat, so it opens the Home page, as "chat" always did in 0.1.
+    /// id, not the newest thread; a thread not known yet opens Chat as before.
     #[test]
     fn an_answer_opens_chat_at_its_own_thread() {
-        let on = sections(false, true, false);
+        let on = sections(false, false);
         assert_eq!(thread_hash(42, &on), "chat/42");
         assert_eq!(thread_hash(0, &on), "chat");
         assert_eq!(thread_hash(-3, &on), "chat");
-        let off = sections(false, false, false);
-        assert_eq!(thread_hash(42, &off), "home");
-        assert_eq!(thread_hash(0, &off), "home");
     }
 
     /// Spec 391, AC-13 (R-29), review of PR 398: an open Home moves to an answer's thread

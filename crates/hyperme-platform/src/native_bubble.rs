@@ -1,7 +1,9 @@
 //! The bubble behind one small trait (spec 391, design.md "Linux and Windows"): the native Swift
-//! bubble on macOS with the 0.2 preview on ([`macos::NativeBubble`]), and the web bead the pill's
-//! page draws everywhere else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
+//! bubble on macOS ([`macos::NativeBubble`]), and the web bead the pill's page draws everywhere
+//! else ([`WebBead`]). The Swift side decides nothing (R-47): it reports
 //! [`Event`]s and takes the commands of [`Bubble`].
+
+use hyperme_core::geometry::PanelSide;
 
 /// What the native bubble reports (R-47). Coordinates are AppKit screen points, bottom-left
 /// origin; the app converts them where `hyperme_core::geometry` needs top-left ones.
@@ -48,6 +50,20 @@ impl Event {
     }
 }
 
+/// The sheet's side as one byte across the C interface: 0 for none, then 1 to 6 in the order of
+/// the bubble's `HyperPanel` (upLeft, above, upRight, downLeft, below, downRight).
+pub fn panel_raw(side: Option<PanelSide>) -> u8 {
+    match side {
+        None => 0,
+        Some(PanelSide::UpLeft) => 1,
+        Some(PanelSide::Above) => 2,
+        Some(PanelSide::UpRight) => 3,
+        Some(PanelSide::DownLeft) => 4,
+        Some(PanelSide::Below) => 5,
+        Some(PanelSide::DownRight) => 6,
+    }
+}
+
 /// Idle, listening or working (R-51); done briefly after a finished dictation, error after a
 /// failed one (both then idle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,15 +87,17 @@ pub trait Bubble {
     /// The hover label's text; `None` hides it.
     fn set_label(&self, text: Option<&str>);
     fn set_ring(&self, on: bool, breathe: bool);
-    fn set_sheet_open(&self, open: bool);
+    /// The sheet open or closed, and where it lies from the bubble (R-10), so Hyper can look at
+    /// it; `None` when closed.
+    fn set_sheet_open(&self, open: bool, side: Option<PanelSide>);
     fn set_activity(&self, activity: Activity);
     /// The voice level while listening, 0 to 1 (the pill's own number, never audio), at most 30
     /// times a second.
     fn set_level(&self, level: f32);
 }
 
-/// Today's bead, drawn by the pill's page: Linux, Windows and the Mac with the preview off. The
-/// page draws it from the pill's view, so every command here does nothing.
+/// Today's bead, drawn by the pill's page: Linux, Windows and a Mac where the native bubble could
+/// not be created. The page draws it from the pill's view, so every command here does nothing.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebBead;
 
@@ -91,7 +109,7 @@ impl Bubble for WebBead {
     fn place(&self, _x: f64, _y: f64, _glide_ms: u32) {}
     fn set_label(&self, _text: Option<&str>) {}
     fn set_ring(&self, _on: bool, _breathe: bool) {}
-    fn set_sheet_open(&self, _open: bool) {}
+    fn set_sheet_open(&self, _open: bool, _side: Option<PanelSide>) {}
     fn set_activity(&self, _activity: Activity) {}
     fn set_level(&self, _level: f32) {}
 }
@@ -99,7 +117,7 @@ impl Bubble for WebBead {
 /// What a click on the web bead opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeadClick {
-    /// Settings at General: the Mac with the preview off, as in 0.1 (R-37).
+    /// Settings at General: the Mac without its native bubble, as in 0.1 (R-37).
     SettingsGeneral,
     /// The Home window: Linux and Windows, whatever the preview (R-49).
     Home,
@@ -134,7 +152,7 @@ pub mod macos {
 
     use objc2::MainThreadMarker;
 
-    use super::{Activity, Bubble, Event};
+    use super::{Activity, Bubble, Event, PanelSide};
 
     type Callback = extern "C" fn(u8, f64, f64, f64, f64, u32);
     /// Pointer x, y, the panel's new origin x, y, the event's timestamp and when the panel moved.
@@ -146,7 +164,7 @@ pub mod macos {
         fn hm_bubble_place(x: f64, y: f64, glide_ms: u32);
         fn hm_bubble_set_label(bytes: *const u8, length: isize);
         fn hm_bubble_set_ring(on: bool, breathe: bool);
-        fn hm_bubble_set_sheet_open(open: bool);
+        fn hm_bubble_set_sheet_open(open: bool, side: u8);
         fn hm_bubble_set_activity(activity: u8);
         fn hm_bubble_set_level(level: f32);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
@@ -297,9 +315,9 @@ pub mod macos {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_ring(on, breathe) }
         }
-        fn set_sheet_open(&self, open: bool) {
+        fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
             // SAFETY: main thread.
-            unsafe { hm_bubble_set_sheet_open(open) }
+            unsafe { hm_bubble_set_sheet_open(open, super::panel_raw(side)) }
         }
         fn set_activity(&self, activity: Activity) {
             // SAFETY: main thread.
@@ -358,6 +376,23 @@ mod tests {
         assert_eq!(Event::from_raw(99, 0.0, 0.0, 0.0, 0.0, 0), None);
     }
 
+    /// Owner's rule of 4 December 2026: each side the sheet can lie on crosses the C interface as
+    /// the byte Swift reads as the same `HyperPanel`; closed is 0.
+    #[test]
+    fn panel_sides_cross_as_their_bytes() {
+        assert_eq!(panel_raw(None), 0);
+        let sides = [
+            PanelSide::UpLeft,
+            PanelSide::Above,
+            PanelSide::UpRight,
+            PanelSide::DownLeft,
+            PanelSide::Below,
+            PanelSide::DownRight,
+        ];
+        let bytes: Vec<u8> = sides.iter().map(|s| panel_raw(Some(*s))).collect();
+        assert_eq!(bytes, [1, 2, 3, 4, 5, 6]);
+    }
+
     /// AC-21: a sink that panics never unwinds into Swift; an unknown kind reaches no sink.
     #[test]
     fn delivery_catches_a_panicking_sink() {
@@ -371,7 +406,7 @@ mod tests {
     }
 
     /// AC-22, R-37, R-49: the web bead is not native, and its click opens Settings at General on
-    /// the Mac (the preview off) and Home on Linux and Windows.
+    /// the Mac (no native bubble) and Home on Linux and Windows.
     #[test]
     fn the_web_bead_opens_settings_on_the_mac_and_home_elsewhere() {
         assert!(!WebBead.is_native());

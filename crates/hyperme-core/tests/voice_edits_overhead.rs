@@ -8,8 +8,8 @@
 //!   cargo test --release -p hyperme-core --test voice_edits_overhead -- --ignored --nocapture
 //!
 //! Every provider is a fake that answers at once, and the selection reader answers at once, so
-//! the numbers are the engine's own work: "before" is an engine without edits (the 0.2 preview
-//! off, the exact 0.1 path), "after" is the same dictation with edits on and text selected (the
+//! the numbers are the engine's own work: "before" is an engine without edits (the exact 0.1
+//! path), "after" is the same dictation with edits on and text selected (the
 //! probe on the blocking pool, then the router). The edit row is a voice edit with an instant
 //! model. Runs alternate in blocks so drift hits each alike. The live numbers with a real model
 //! and real Accessibility (AC-17) come from the owner's Mac.

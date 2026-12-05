@@ -251,6 +251,61 @@ fn trackers<'a>(registry: &'a Registry, connectors: &'a Connectors) -> Vec<Track
     all
 }
 
+/// The server a ticket action's calls go to: its own, else the connector's first.
+fn action_server(connector: &Connector, action: &Action) -> String {
+    action
+        .server
+        .clone()
+        .or_else(|| connector.servers.first().map(|s| s.id.clone()))
+        .unwrap_or_default()
+}
+
+/// The account a ticket said in `words` most likely goes to, before its fields are filled
+/// (#476), with its connector, ticket action and that action's server. As
+/// [`plan_with`]: a tracker named in the words, then a repository or team of it named in the
+/// words, else the default, or the last used (`last_used`, R-16a, R-16b). `None` with no
+/// tracker connected.
+pub(crate) fn likely_tracker<'a>(
+    registry: &'a Registry,
+    connectors: &'a Connectors,
+    words: &str,
+    last_used: Option<&str>,
+) -> Option<(String, &'a Connector, &'a Action, String)> {
+    let all = trackers(registry, connectors);
+    let heard: Vec<&str> = words.split_whitespace().collect();
+    let named: Vec<Tracker<'a>> = all
+        .iter()
+        .filter(|t| said_in(&heard, &t.connector.name) || said_in(&heard, &t.connector.id))
+        .copied()
+        .collect();
+    let scope = if named.is_empty() { &all } else { &named };
+    let by_place: Vec<Tracker<'a>> = scope
+        .iter()
+        .filter(|t| {
+            places(**t)
+                .iter()
+                .flat_map(|p| p.exact.iter().chain(&p.loose))
+                .any(|name| said_in(&heard, name))
+        })
+        .copied()
+        .collect();
+    let chosen = match (by_place.as_slice(), scope.as_slice()) {
+        ([one], _) | (_, [one]) => *one,
+        _ if !named.is_empty() => scope
+            .iter()
+            .find(|t| default_place(**t).is_some())
+            .copied()
+            .unwrap_or(scope[0]),
+        _ => fallback(&all, last_used).ok()?.0.tracker,
+    };
+    Some((
+        chosen.account.id(),
+        chosen.connector,
+        chosen.action,
+        action_server(chosen.connector, chosen.action),
+    ))
+}
+
 /// GitHub is the only tracker (one or more accounts): the schema, matching, refusals and card
 /// are 0.2's, and nothing is flagged or read from the history (R-2, R-16a).
 fn as_in_0_2(all: &[Tracker<'_>]) -> bool {
@@ -689,11 +744,7 @@ pub fn plan_with(
                 .push((format!("{} will notify", connector.name), names.join(", ")));
         }
     }
-    let server = action
-        .server
-        .clone()
-        .or_else(|| connector.servers.first().map(|s| s.id.clone()))
-        .unwrap_or_default();
+    let server = action_server(connector, action);
     Ok(TicketPlan {
         account: account.id(),
         connector: connector.id.clone(),

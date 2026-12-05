@@ -22,7 +22,6 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::home::home_page,
         crate::home::home_search,
         crate::home::home_info,
-        crate::home::preview_v0_2,
         crate::home::preview_v0_3,
         crate::home::home_failed,
         crate::home::home_item,

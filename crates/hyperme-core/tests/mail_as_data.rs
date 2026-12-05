@@ -217,9 +217,7 @@ impl ToolCaller for FakeGmail {
 
 /// The config with both preview switches as given.
 fn config(v0_3: bool) -> Config {
-    let text = DEFAULT_CONFIG
-        .replace("v0_2 = false", "v0_2 = true")
-        .replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
+    let text = DEFAULT_CONFIG.replace("v0_3 = false", &format!("v0_3 = {v0_3}"));
     let config = Config::parse(&text, Path::new("config.toml")).unwrap();
     assert_eq!(preview::v0_3(&config), v0_3);
     config

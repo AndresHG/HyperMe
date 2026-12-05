@@ -33,7 +33,7 @@
     'AI models',
     { id: 'speech', title: 'Speech to text' },
     { id: 'language', title: 'Language model' },
-    // Spec 27, R-25: the Commands model, a 0.2 surface, only with the preview on.
+    // Spec 27, R-25: the Commands model, when Rust lists its role.
     ...(s.view?.roles.some((r) => r.role === 'commands') ? [{ id: 'commands', title: 'Voice commands' }] : []),
     'Setup',
     { id: 'connectors', title: 'Connectors' },

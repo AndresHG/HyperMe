@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use hyperme_core::dictation::Status;
-use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
+use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
@@ -122,12 +122,6 @@ impl LevelGate {
 
 use crate::bubble_place::Places;
 use crate::sheet_panel::Close;
-
-/// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
-/// off it is never created and the pill's page draws the 0.1 bead.
-pub fn wanted(mac: bool, preview: bool) -> bool {
-    mac && preview
-}
 
 /// Where the bubble is, in top-left logical points, with the usable area of its screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -273,6 +267,15 @@ pub fn on_event(
     }
 }
 
+/// What the bubble is told about the sheet (R-47, owner's rule of 4 December 2026): whether it is
+/// open and, while open, where it lies from the bubble at `spot`, so Hyper can look at it.
+pub fn sheet_command(showing: bool, spot: Option<Spot>) -> (bool, Option<PanelSide>) {
+    let side = spot
+        .filter(|_| showing)
+        .map(|s| geometry::panel_side(s.place, s.area));
+    (showing, side)
+}
+
 /// R-11: Reset position puts the bubble back at the main screen's bottom centre, gliding; not
 /// during a dictation (R-7), whose pill is beside the bubble (review of PR 456).
 pub fn reset(screens: &Screens, busy: bool) -> Action {
@@ -351,7 +354,7 @@ pub mod mac {
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static WRITTEN: Mutex<u64> = Mutex::new(0);
 
-    /// The native bubble exists (macOS, the preview on): the pill's page draws no bead.
+    /// The native bubble exists (macOS, once created): the pill's page draws no bead.
     pub fn active() -> bool {
         ACTIVE.load(Ordering::Relaxed)
     }
@@ -372,13 +375,11 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
-    /// Creates the bubble when the preview is on, at the place saved for this screen arrangement
-    /// or else the bottom centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on the main thread, before the runtime
-    /// first settles the pill. With the preview off it creates nothing (R-37).
-    pub fn install(app: &AppHandle, preview: bool, show: bool) {
-        if !super::wanted(true, preview) {
-            return;
-        }
+    /// Creates the bubble at the place saved for this screen arrangement or else the bottom
+    /// centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on
+    /// the main thread, before the runtime first settles the pill. If it cannot be created, the
+    /// pill's page draws the bead instead, as on Linux and Windows (R-45).
+    pub fn install(app: &AppHandle, show: bool) {
         let Some(screens) = screens(app) else {
             return;
         };
@@ -460,9 +461,10 @@ pub mod mac {
             return;
         }
         let _ = app.run_on_main_thread(|| {
+            let (open, side) = super::sheet_command(crate::runtime::sheet_showing(), spot());
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
-                    bubble.set_sheet_open(crate::runtime::sheet_showing());
+                    bubble.set_sheet_open(open, side);
                 }
             });
         });
@@ -864,7 +866,7 @@ mod tests {
             area: short,
         };
         let room = card_room(spot);
-        assert_eq!(room, 600.0 - 12.0 - 60.0 - 8.0 - 12.0);
+        assert_eq!(room, 600.0 - 12.0 - 96.0 - 8.0 - 12.0);
         // A card that tall placed beside the bubble stays on that screen.
         let (_, y) = beside(spot, (360.0, room));
         assert!(y >= short.y + 12.0, "{y}");
@@ -904,8 +906,8 @@ mod tests {
         fn set_ring(&self, on: bool, breathe: bool) {
             self.0.borrow_mut().push(format!("ring {on} {breathe}"));
         }
-        fn set_sheet_open(&self, open: bool) {
-            self.0.borrow_mut().push(format!("sheet {open}"));
+        fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
+            self.0.borrow_mut().push(format!("sheet {open} {side:?}"));
         }
         fn set_activity(&self, activity: Activity) {
             self.0.borrow_mut().push(format!("activity {activity:?}"));
@@ -939,26 +941,17 @@ mod tests {
         screens().start().unwrap()
     }
 
-    /// AC-1 (native part), R-37, R-45: never created with the preview off, nor off the Mac.
-    #[test]
-    fn the_native_bubble_exists_only_on_the_mac_with_the_preview_on() {
-        assert!(wanted(true, true));
-        assert!(!wanted(true, false));
-        assert!(!wanted(false, true));
-        assert!(!wanted(false, false));
-    }
-
     /// The first place is the bottom centre of the main screen, 12 pt above the Dock (R-1),
     /// sent to Swift in AppKit's bottom-left points.
     #[test]
     fn the_bubble_starts_at_the_bottom_centre_in_appkit_points() {
         let spot = start();
         assert_eq!(spot.place.edge, Edge::Bottom);
-        assert_eq!(spot.place.origin, Point { x: 726.0, y: 866.0 });
+        assert_eq!(spot.place.origin, Point { x: 708.0, y: 830.0 });
         let fake = Fake::default();
         command(&Action::Place(spot), &fake, 982.0);
-        // 982 - 866 - 60 = 56: the Dock's 44 pt plus the 12 pt margin.
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        // 982 - 830 - 96 = 56: the Dock's 44 pt plus the 12 pt margin.
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     fn on(event: Event, spot: Spot) -> Action {
@@ -1033,8 +1026,8 @@ mod tests {
         assert_eq!(action, Action::Snapped(want));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        // 982 - 422 - 60 = 500.
-        assert_eq!(*fake.0.borrow(), vec!["place 12 500 180".to_owned()]);
+        // 982 - 422 - 96 = 464.
+        assert_eq!(*fake.0.borrow(), vec!["place 12 464 180".to_owned()]);
     }
 
     /// R-7, review of PR 456: a drag that ends during a dictation puts the bubble back where it
@@ -1050,7 +1043,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
@@ -1058,8 +1051,8 @@ mod tests {
     /// and off every screen snaps where `geometry::snap` says (its corner and tie rules are
     /// proved by `hyperme_core::geometry`'s own tests, such as
     /// `corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top`), inside the usable area
-    /// and 12 pt in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
-    /// it, never over it and inside the area.
+    /// and 12 pt in; the sheet then opens 8 pt from it toward the screen's middle, and a pill
+    /// and a card beside it, never over it and inside the area.
     #[test]
     fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
         let small = screens().areas[0];
@@ -1117,12 +1110,12 @@ mod tests {
             let sheet = crate::sheet_panel::frame(place, area);
             assert!(!sheet.overlaps(&cell), "sheet at {x},{y}");
             assert!(area.holds(&sheet, 0.0), "sheet at {x},{y}");
-            let gap = match place.edge {
-                Edge::Bottom => cell.y - sheet.bottom(),
-                Edge::Top => sheet.y - cell.bottom(),
-                Edge::Left => sheet.x - cell.right(),
-                Edge::Right => cell.x - sheet.right(),
-            };
+            // 8 pt from the bubble on the side the owner's rule gives (diagonally toward the
+            // middle, or straight up or down from the middle of an edge).
+            let gap = (sheet.x - cell.right())
+                .max(cell.x - sheet.right())
+                .max(sheet.y - cell.bottom())
+                .max(cell.y - sheet.bottom());
             assert!(
                 (gap - geometry::GAP).abs() <= 0.5,
                 "sheet gap {gap} at {x},{y}"
@@ -1168,7 +1161,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
 
         // The owner left it top right on this arrangement before: it goes back there.
         let area = screens().areas[0];
@@ -1190,6 +1183,40 @@ mod tests {
         );
     }
 
+    /// Owner's rule of 4 December 2026: the bubble is told the sheet's side while it is open (up
+    /// and left from the bottom-right corner, straight up from the bottom centre), and none when
+    /// it is closed.
+    #[test]
+    fn the_bubble_is_told_where_the_open_sheet_lies() {
+        let area = screens().areas[0];
+        let corner = Spot {
+            place: geometry::snap(
+                Point {
+                    x: area.right() - 1.0,
+                    y: area.bottom() - 1.0,
+                },
+                &[area],
+            )
+            .unwrap()
+            .1,
+            area,
+        };
+        assert_eq!(
+            sheet_command(true, Some(corner)),
+            (true, Some(PanelSide::UpLeft))
+        );
+        assert_eq!(
+            sheet_command(true, Some(start())),
+            (true, Some(PanelSide::Above))
+        );
+        assert_eq!(sheet_command(false, Some(corner)), (false, None));
+        assert_eq!(sheet_command(true, None), (true, None));
+        let fake = Fake::default();
+        let (open, side) = sheet_command(true, Some(corner));
+        fake.set_sheet_open(open, side);
+        assert_eq!(*fake.0.borrow(), vec!["sheet true Some(UpLeft)".to_owned()]);
+    }
+
     /// R-11, R-7, review of PR 456: Reset position glides the bubble to the main screen's bottom
     /// centre with one place command, and does nothing during a dictation.
     #[test]
@@ -1198,7 +1225,7 @@ mod tests {
         assert_eq!(action, Action::Snapped(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 180".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 180".to_owned()]);
         assert_eq!(reset(&screens(), true), Action::Nothing);
         assert_eq!(reset(&Screens::default(), false), Action::Nothing);
     }
@@ -1261,9 +1288,9 @@ mod tests {
     fn the_pill_and_cards_open_beside_the_bubble_never_over_it() {
         let spot = start();
         let pill = beside(spot, (120.0, 32.0));
-        assert_eq!(pill, (696.0, 866.0 - 8.0 - 32.0));
+        assert_eq!(pill, (696.0, 830.0 - 8.0 - 32.0));
         let card = beside(spot, (360.0, 200.0));
-        assert_eq!(card, (576.0, 866.0 - 8.0 - 200.0));
+        assert_eq!(card, (576.0, 830.0 - 8.0 - 200.0));
         let cell = spot.place.cell();
         for ((x, y), (w, h)) in [(pill, (120.0, 32.0)), (card, (360.0, 200.0))] {
             let frame = Rect {

@@ -72,20 +72,12 @@ fn with_store<T>(
     }
 }
 
-/// The dictionary for dictation: empty if the store could not be read. The name's entry joins
-/// it only while the 0.2 preview switch is on (spec 27, R-4): with the switch off, dictation is
-/// byte-identical to 0.1.
+/// The dictionary for dictation: empty if the store could not be read, with the name's entry
+/// joined (spec 27, R-4).
 pub fn current(app: &AppHandle) -> Dictionary {
-    live(
-        app,
+    hyperme_core::dictionary::live(
         &with_store(app, |store, _| store.dictionary()).unwrap_or_default(),
     )
-}
-
-/// `stored` as dictation uses it, by the preview switch (spec 27, R-4).
-pub fn live(app: &AppHandle, stored: &Dictionary) -> Dictionary {
-    let preview = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    hyperme_core::dictionary::live(stored, preview)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

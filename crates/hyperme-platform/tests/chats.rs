@@ -523,11 +523,15 @@ fn spec381_a_summary_thread_carries_its_mail_ref_and_title() {
         chats(true, Retention::Days(30)),
     );
     let (plain, _) = store.ask(None, "Capital of Peru?", None).unwrap();
-    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    let (mail, turn) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
     store
         .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
         .unwrap();
-    store.answered(turn, "Alex asks for the payment date.", None).unwrap();
+    store
+        .answered(turn, "Alex asks for the payment date.", None)
+        .unwrap();
 
     assert_eq!(store.mail_ref(mail).unwrap(), Some(alex()));
     assert_eq!(store.mail_ref(plain).unwrap(), None);
@@ -552,8 +556,12 @@ fn spec381_a_mail_thread_goes_after_14_days_and_others_stay() {
     );
     let (plain, plain_turn) = store.ask(None, "Capital of Peru?", None).unwrap();
     store.answered(plain_turn, "Lima.", None).unwrap();
-    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
-    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    let (mail, turn) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
+    store
+        .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
     store.answered(turn, "A summary.", None).unwrap();
 
     // Thirteen days on, a follow-up: the mail thread's clock does not restart.
@@ -564,7 +572,12 @@ fn spec381_a_mail_thread_goes_after_14_days_and_others_stay() {
 
     clock.fetch_add(DAY_MS + 1, Ordering::SeqCst);
     store.cleanup().unwrap();
-    let left: Vec<i64> = store.threads(None, 50).unwrap().iter().map(|t| t.id).collect();
+    let left: Vec<i64> = store
+        .threads(None, 50)
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
     assert_eq!(left, vec![plain]);
     assert!(store.turns(mail).unwrap().is_empty());
 }
@@ -578,8 +591,12 @@ fn spec381_chats_shorter_days_apply_to_mail_threads() {
         history(true, Retention::Days(30), 1024),
         chats(true, Retention::Days(7)),
     );
-    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
-    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    let (mail, turn) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
+    store
+        .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
     store.answered(turn, "A summary.", None).unwrap();
     clock.fetch_add(8 * DAY_MS, Ordering::SeqCst);
     store.cleanup().unwrap();
@@ -597,9 +614,15 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
         chats(true, Retention::Days(30)),
     );
     let (plain, _) = store.ask(None, "Capital of Peru?", None).unwrap();
-    let (mine, _) = store.ask(None, "summarize the mail from Alex", None).unwrap();
-    store.tie_mail(mine, &alex(), "Alex Rivera · Invoice 1042").unwrap();
-    let (work, _) = store.ask(None, "summarize the mail from Sam", None).unwrap();
+    let (mine, _) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
+    store
+        .tie_mail(mine, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
+    let (work, _) = store
+        .ask(None, "summarize the mail from Sam", None)
+        .unwrap();
     let other = hyperme_platform::history::MailRef {
         account: "google:work".to_owned(),
         thread: "t-7".to_owned(),
@@ -607,7 +630,12 @@ fn spec381_disconnect_deletes_that_accounts_mail_threads() {
     store.tie_mail(work, &other, "Sam · Offsite").unwrap();
 
     store.delete_mail_threads("google:personal").unwrap();
-    let mut left: Vec<i64> = store.threads(None, 50).unwrap().iter().map(|t| t.id).collect();
+    let mut left: Vec<i64> = store
+        .threads(None, 50)
+        .unwrap()
+        .iter()
+        .map(|t| t.id)
+        .collect();
     left.sort_unstable();
     assert_eq!(left, vec![plain, work]);
 }
@@ -622,12 +650,20 @@ fn spec381_keep_chats_off_keeps_no_mail_thread_after_the_card() {
         history(true, Retention::Days(30), 1024),
         chats(false, Retention::Days(30)),
     );
-    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
-    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    let (mail, turn) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
+    store
+        .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
     store.answered(turn, "A summary.", None).unwrap();
     let (_, follow) = store.ask(Some(mail), "What date?", None).unwrap();
     store.answered(follow, "Friday.", None).unwrap();
-    assert_eq!(store.turns(mail).unwrap().len(), 2, "follow-ups work while open");
+    assert_eq!(
+        store.turns(mail).unwrap().len(),
+        2,
+        "follow-ups work while open"
+    );
     store.card_closed(mail).unwrap();
     assert!(store.threads(None, 50).unwrap().is_empty());
     assert_eq!(store.mail_ref(mail).unwrap(), None);
@@ -642,8 +678,12 @@ fn spec381_a_draft_note_is_a_turn_without_the_draft() {
         history(true, Retention::Days(30), 1024),
         chats(true, Retention::Days(30)),
     );
-    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
-    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    let (mail, turn) = store
+        .ask(None, "summarize the mail from Alex", None)
+        .unwrap();
+    store
+        .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
     store.answered(turn, "A summary.", None).unwrap();
     store
         .ask_answered(Some(mail), "draft a response", None, "Draft saved in Gmail")

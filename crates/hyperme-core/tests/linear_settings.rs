@@ -279,9 +279,9 @@ fn tool_switches_ask_the_0_3_switch() {
 fn add_offers_linear_only_with_0_3() {
     let connectors = connectors("");
     let registry = cs::registry(None, &connectors).unwrap();
-    let off = cs::add_choices(&registry.clone().with_v0_3(false), &connectors, true);
+    let off = cs::add_choices(&registry.clone().with_v0_3(false), &connectors);
     assert!(!off.iter().any(|c| c.id == "linear"));
-    let on = cs::add_choices(&registry.with_v0_3(true), &connectors, true);
+    let on = cs::add_choices(&registry.with_v0_3(true), &connectors);
     let linear = on.iter().find(|c| c.id == "linear").unwrap();
     assert!(linear.ready);
     assert_eq!(linear.note, "Sign in in your browser");

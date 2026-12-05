@@ -60,7 +60,6 @@ fn card(decision: Decision) -> Card {
 /// "Create a ticket for this in Linear", planned as the app plans it, with GitHub beside it.
 fn plan() -> TicketPlan {
     let text = include_str!("../../hyperme-core/src/config/default-config.toml")
-        .replace("v0_2 = false", "v0_2 = true")
         .replace("v0_3 = false", "v0_3 = true");
     let text = format!(
         "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\

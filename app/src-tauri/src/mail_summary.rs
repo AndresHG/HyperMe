@@ -673,8 +673,8 @@ mod app {
 
 #[cfg(target_os = "macos")]
 pub use app::{
-    answer, ask_typed, draft_step, dropped, in_mail, note, open_in_mail, pick, prune, route,
-    saved, start, summarize,
+    answer, ask_typed, draft_step, dropped, in_mail, note, open_in_mail, pick, prune, route, saved,
+    start, summarize,
 };
 
 #[cfg(test)]
@@ -711,7 +711,11 @@ mod tests {
         assert!(chat.second, "R-20b");
         assert_eq!(chat.words, "make it shorter");
         assert_eq!(chat.said, ["make it shorter"]);
-        assert_eq!(format!("{chat:?}").contains("shorter"), false, "no words in Debug");
+        assert_eq!(
+            format!("{chat:?}").contains("shorter"),
+            false,
+            "no words in Debug"
+        );
         forget(|thread| thread != 9_001);
         assert!(last_draft(9_001).is_none());
     }
@@ -738,7 +742,6 @@ mod tests {
         use hyperme_core::commands::tools::ToolRegistry;
         use hyperme_core::mail::summary::{DRAFT_REPLY, SUMMARIZE_MAIL};
         let mut config = hyperme_core::config::Config::default();
-        config.preview.v0_2 = true;
         let in_mail = InMail {
             thread: 4,
             mail: alex(),

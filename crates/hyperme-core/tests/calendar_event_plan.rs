@@ -474,7 +474,6 @@ fn with_0_3_off_the_plan_refuses() {
 
 fn config(v0_3: bool) -> Config {
     let mut config = Config::default();
-    config.preview.v0_2 = true;
     config.preview.v0_3 = v0_3;
     config
 }
@@ -551,9 +550,9 @@ fn with_0_3_off_the_router_is_as_before() {
     );
 
     let handler: Arc<dyn CommandHandler> = Arc::new(Nothing);
-    let off = Commands::from_config(&config(false), handler.clone()).unwrap();
+    let off = Commands::from_config(&config(false), handler.clone());
     assert!(!off.is_command("put this on my calendar for Friday"));
-    let on = Commands::from_config(&config(true), handler).unwrap();
+    let on = Commands::from_config(&config(true), handler);
     assert!(on.is_command("put this on my calendar for Friday"));
 }
 

@@ -57,9 +57,9 @@ struct Shared {
     show_while_idle: bool,
     /// Hotkey listening must live as long as the app.
     _hotkey: Option<HotkeyListener>,
-    /// The optional command key's listener (spec 27, R-26), with the 0.2 preview on.
+    /// The optional command key's listener (spec 27, R-26).
     _command_hotkey: Option<HotkeyListener>,
-    /// The quick-sheet shortcut's listener (spec 391, R-6), with the 0.2 preview on.
+    /// The quick-sheet shortcut's listener (spec 391, R-6).
     _sheet_hotkey: Option<HotkeyListener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
@@ -322,11 +322,8 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
             HistorySettings::from_config(&config.history),
         )
         .ok();
-        // Chat's own retention (spec 271, R-19), with the 0.2 preview only; a failure here only
-        // delays its cleanup.
-        if let Some(store) = inner.store.as_mut()
-            && hyperme_core::preview::v0_2(config)
-        {
+        // Chat's own retention (spec 271, R-19); a failure here only delays its cleanup.
+        if let Some(store) = inner.store.as_mut() {
             let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
         }
         // Insights' daily totals (spec 235, R-1, R-4, R-5): the Mac's days, Keep usage stats,
@@ -341,13 +338,13 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
     }
 }
 
-/// Whether pasted dictations are counted (spec 235, R-4): read before any work, so with the
-/// preview or Keep usage stats off a dictation costs nothing more than in 0.1.
+/// Whether pasted dictations are counted (spec 235, R-4): read before any work, so with Keep
+/// usage stats off a dictation costs nothing more than in 0.1.
 static USAGE_ON: AtomicBool = AtomicBool::new(false);
 
-/// Keep usage stats, with the 0.2 preview only: with it off nothing is counted, as in 0.1.
+/// Keep usage stats.
 fn keep_usage(config: &Config) -> bool {
-    hyperme_core::preview::v0_2(config) && config.history.keep_usage
+    config.history.keep_usage
 }
 
 /// Applies Keep usage stats now (spec 235, R-4).
@@ -443,20 +440,24 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         ..Settings::from_config(&config)
     };
     let mut engine = Engine::new(parts, settings, status_tx);
-    // Spec 151, R-33: voice edits only while the 0.2 preview switch is on.
-    engine.edits(Edits::from_config(
+    // Spec 151: voice edits.
+    engine.edits(Some(Edits::from_config(
         &config,
         Arc::new(hyperme_platform::selection::MacSelection),
+    )));
+    // Spec 27 slice 8, spec 271: questions go to Chat.
+    engine.questions(Some(
+        hyperme_core::commands::questions::Questions::from_config(
+            &config,
+            Arc::new(crate::chats::ChatQuestions(app.clone())),
+        ),
     ));
-    // Spec 27 slice 8, spec 271: questions go to Chat, only while the preview switch is on.
-    engine.questions(hyperme_core::commands::questions::Questions::from_config(
-        &config,
-        Arc::new(crate::chats::ChatQuestions(app.clone())),
-    ));
-    // Spec 27, slice 6: voice commands, behind the same switch.
-    engine.commands(hyperme_core::commands::handler::Commands::from_config(
-        &config,
-        Arc::new(crate::voice_commands::AppCommands(app.clone())),
+    // Spec 27, slice 6: voice commands.
+    engine.commands(Some(
+        hyperme_core::commands::handler::Commands::from_config(
+            &config,
+            Arc::new(crate::voice_commands::AppCommands(app.clone())),
+        ),
     ));
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
@@ -483,14 +484,10 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     Ok(())
 }
 
-/// The optional command key (spec 27, R-26): only with the 0.2 preview on and a key set. Its
-/// key-down starts a dictation routed as a command without the name; its key-up ends it like the
+/// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
 /// dictation key's. A key that cannot be listened to leaves dictation working without it.
 fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option<HotkeyListener> {
     let key = config.dictation.command_hotkey.as_ref()?;
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
     let (tx, mut rx) = mpsc::channel(64);
     let listener = match HotkeyListener::start(key, tx) {
         Ok(listener) => listener,
@@ -514,14 +511,10 @@ fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option
     Some(listener)
 }
 
-/// The quick-sheet shortcut (spec 391, R-6, QS-4): only with the 0.2 preview on, not turned off,
-/// and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
+/// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
 /// opens the sheet with the cursor in the ask box, or closes it.
 fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyListener> {
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
     if let Some(what) = config.dictation.sheet_shortcut_clash() {
         tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
         return None;
@@ -550,12 +543,11 @@ fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyLis
 /// The quick-sheet shortcut was pressed (R-6, R-7, AC-17): decided from the view on screen now.
 fn sheet_shortcut(app: &AppHandle) {
     use crate::sheet_panel::{Close, Shortcut, on_shortcut};
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     let (kind, busy) = {
         let shared = lock(app);
         (shared.view.as_ref().map(|v| v.kind), shared.busy)
     };
-    match on_shortcut(kind, busy, preview) {
+    match on_shortcut(kind, busy) {
         Shortcut::OpenInBox => {
             let Some(generation) = open_sheet(app, true) else {
                 return;
@@ -663,9 +655,6 @@ pub fn live_providers(app: &AppHandle) -> Option<Arc<Providers<any::Speech, any:
 /// Applies Keep chats and Chat's days now (spec 271, R-19, R-20).
 pub fn refresh_chats(app: &AppHandle) {
     let config = config(app).unwrap_or_default();
-    if !hyperme_core::preview::v0_2(&config) {
-        return;
-    }
     let _ = with_history_mut(app, |h| {
         h.set_chat_settings(ChatSettings::from_config(&config.history))
     });
@@ -745,8 +734,8 @@ fn with_dictionary(
 /// Hands a dictionary saved in Settings to the running dictation (spec 93, R-10a). Before the
 /// dictation is running there is nothing to update: it reads the file when it starts.
 pub fn update_dictionary(app: &AppHandle, dictionary: Dictionary) {
-    // Spec 27, R-4: the name's entry only while the 0.2 preview switch is on.
-    let dictionary = crate::dictionary::live(app, &dictionary);
+    // Spec 27, R-4: the name's entry joins.
+    let dictionary = hyperme_core::dictionary::live(&dictionary);
     if let Some(updates) = lock(app).dictionary.clone() {
         updates.send(dictionary);
     }
@@ -1302,10 +1291,7 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
         self,
         macos::{input_is_ascii, secure_input_on},
     };
-    // A 0.2 surface: with the preview switch off no tap is ever made and the page is as in 0.1
-    // (review of PR 334).
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
-    let keys = pill::card_keys_for(card, preview);
+    let keys = card.keys();
     // The gate's copy holds no keys: they would be taken from the owner's own copy.
     #[cfg(feature = "gate391")]
     let keys = if crate::gate391::on() {
@@ -1628,9 +1614,6 @@ fn build_command_models(
     config: &Config,
     providers: &Providers<any::Speech, any::Cleanup>,
 ) -> Option<Arc<any::CommandModels>> {
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
     any::command_models(config, &KeychainStore::new(), &providers.cleanup)
         .ok()
         .map(Arc::new)
@@ -1964,7 +1947,7 @@ fn shadow(app: &AppHandle, on: bool) {
 }
 
 /// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
-/// (spec 391, the preview on) the pill's panel is ordered out at rest: the bubble draws itself.
+/// (spec 391) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
     let show_while_idle = lock(app).show_while_idle;
     match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
@@ -2104,12 +2087,11 @@ fn set_ask_cursor(shared: &mut Shared, on: bool) {
 /// The ask box was clicked, or the sheet opened by the shortcut (R-6, R-24): the box takes the
 /// cursor, the sheet's keys let go so none is taken while it has it (AC-10), and the pill's panel
 /// becomes key without activating the app (the panel is non-activating). Refused unless the
-/// sheet is open with the 0.2 preview on.
+/// sheet is open.
 pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     {
         let mut shared = lock(app);
-        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind), preview) {
+        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind)) {
             return Err("The ask box is on the open quick sheet".to_owned());
         }
         set_ask_cursor(&mut shared, true);
@@ -2300,7 +2282,7 @@ pub fn pill_clicked(app: AppHandle) {
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
-            // The bead, or its hover label (spec 391, R-3; only with the 0.2 preview).
+            // The bead, or its hover label (spec 391, R-3).
             crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
             shared.events.clone(),
@@ -2414,8 +2396,7 @@ fn place_sheet(app: &AppHandle) {
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
-    let keys = crate::sheet_panel::keys(preview);
+    let keys = &crate::sheet_panel::KEYS;
     // Asked of the system before the lock is taken (review of PR 446).
     let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
     let secure = secure_input_on();

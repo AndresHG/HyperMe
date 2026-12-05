@@ -9,8 +9,7 @@
 //! - a question goes back to the engine for the question handler; anything else is pasted.
 //!
 //! The card is shown once the dictation is idle (the runtime's status loop), and its keys come
-//! from card keys; every card also works by click. Behind the 0.2 preview switch: the engine
-//! gets this handler only with the switch on.
+//! from card keys; every card also works by click.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -33,7 +32,7 @@ use tauri::AppHandle;
 
 use crate::pill::{CommandStep, CommandView};
 
-/// The command handler the engine is given while the 0.2 preview switch is on.
+/// The command handler the engine is given.
 pub struct AppCommands(pub AppHandle);
 
 impl CommandHandler for AppCommands {
@@ -669,7 +668,19 @@ async fn work_out_in(
     );
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.now.date();
-    match stages.understand(&command.text, &context).await {
+    // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
+    // similar-search session of the one account it most likely goes to opens while stage 3
+    // fills it in, so the search beside its card costs one request. No words are sent. The
+    // router calls `noted` once.
+    let noted = |tools: &[String], sure: bool| {
+        if warms_search(tools, sure) {
+            crate::tasks::warm_search(app, command.text.clone());
+        }
+    };
+    match stages
+        .understand_noting(&command.text, &context, &noted)
+        .await
+    {
         Understood::Paste | Understood::Refused(_) => Ok(None),
         Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
@@ -780,9 +791,9 @@ async fn work_out_in(
                         }
                     }
                 }
-                hyperme_core::mail::summary::SUMMARIZE_MAIL => {
-                    Ok(Some(crate::mail_summary::route(app, &call.arguments, &said).await))
-                }
+                hyperme_core::mail::summary::SUMMARIZE_MAIL => Ok(Some(
+                    crate::mail_summary::route(app, &call.arguments, &said).await,
+                )),
                 hyperme_core::mail::summary::DRAFT_REPLY => {
                     Ok(in_mail.map(|m| crate::mail_summary::draft_step(app, m, &said)))
                 }
@@ -1219,6 +1230,37 @@ fn job_after(registry: &hyperme_core::registry::Registry, plan: &TicketPlan) -> 
 /// only an index, so the app never opens a link the page made up.
 static SIMILAR_LINKS: std::sync::Mutex<Option<(u64, Vec<Option<String>>)>> =
     std::sync::Mutex::new(None);
+
+/// Whether the router's choice opens a ticket's similar-search session early (#476): only when
+/// it is sure the words are a ticket, a ticket keyword at their start or the classifier's ticket
+/// row, never a ticket keyword further on ("is the bug in the release fixed"). The owner allowed
+/// that early connection, with no words sent, even when the ticket is then dropped (owner,
+/// 4 December 2026; spec 382 R-32a).
+fn warms_search(tools: &[String], sure: bool) -> bool {
+    sure && tools.iter().any(|t| t == CREATE_TICKET)
+}
+
+/// The account a ticket said in `words` most likely searches, whose session opens early
+/// (#476): the tracker or team named, else the default, or the last used, which `last_used`
+/// reads from the history only when two trackers route by it (R-16a, R-16b). One account, never
+/// every tracker.
+pub(crate) fn warm_target(
+    registry: &hyperme_core::registry::Registry,
+    config: &hyperme_core::config::Config,
+    words: &str,
+    last_used: impl FnOnce() -> Option<String>,
+) -> Option<similar::SearchTarget> {
+    let last = ticket::routes_by_last_used(registry, &config.connectors)
+        .then(last_used)
+        .flatten();
+    similar::likely_target(
+        registry,
+        &config.connectors,
+        words,
+        last.as_deref(),
+        hyperme_core::preview::v0_3(config),
+    )
+}
 
 /// The ticket a step's card shows, for its similar-issues search.
 pub fn ticket_of(step: &Step) -> Option<TicketPlan> {
@@ -1832,7 +1874,6 @@ mod tests {
     #[test]
     fn only_a_linear_ticket_asks_for_a_pull() {
         let text = include_str!("../../../crates/hyperme-core/src/config/default-config.toml")
-            .replace("v0_2 = false", "v0_2 = true")
             .replace("v0_3 = false", "v0_3 = true");
         let text = format!(
             "{text}\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
@@ -2258,6 +2299,68 @@ mod tests {
         .map(|e| log_row(e, &said, None).outcome)
         .collect();
         assert_eq!(outcomes, O::ALL);
+    }
+
+    /// #476 (owner, 4 December 2026): the early search session opens only when the router is
+    /// sure of a ticket: a ticket keyword at the start or the classifier's ticket row; not a
+    /// ticket keyword further on, nor another row.
+    #[test]
+    fn the_warm_up_fires_only_on_a_sure_ticket() {
+        let ticket = vec![CREATE_TICKET.to_owned(), "just_dictation".to_owned()];
+        assert!(warms_search(&ticket, true));
+        assert!(!warms_search(&ticket, false), "a keyword further on");
+        assert!(!warms_search(&["add_tasks".to_owned()], true));
+    }
+
+    /// #476 (owner, 4 December 2026): with both trackers connected, the warm-up targets one
+    /// account: the one the words name, else the last used, else the first connected; so "a
+    /// Linear ticket" builds no GitHub client and reads no GitHub Keychain item.
+    #[test]
+    fn the_warm_up_targets_the_account_the_ticket_likely_goes_to() {
+        let text = hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+            + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+               default_repo = \"octo-org/rocket\"\n\
+               [[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n\
+               features = [\"linear\", \"linear.write\"]\ndefault_destination = \"MOB\"\n\
+               destinations = [{ id = \"MOB\", name = \"Mobile\" }]\n";
+        let config =
+            hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                .unwrap();
+        let registry = hyperme_core::preview::gate_pulls(
+            hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+            &config,
+        );
+        let target = |words: &str, last: Option<&str>| {
+            warm_target(&registry, &config, words, || last.map(str::to_owned))
+                .map(|t| (t.account, t.connector))
+        };
+        assert_eq!(
+            target("a Linear ticket for the crash on wake", Some("github:work")),
+            Some(("linear:test".to_owned(), "linear".to_owned())),
+            "the tracker named wins over the last used"
+        );
+        assert_eq!(
+            target("ticket for the crash on wake", Some("linear:test")),
+            Some(("linear:test".to_owned(), "linear".to_owned()))
+        );
+        assert_eq!(
+            target("ticket for the crash on wake", None),
+            Some(("github:work".to_owned(), "github".to_owned()))
+        );
+
+        // GitHub alone: the history is never read (R-16a).
+        let alone = hyperme_core::config::Config::parse(
+            &(hyperme_core::config::DEFAULT_CONFIG.replace("v0_3 = false", "v0_3 = true")
+                + "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+                   default_repo = \"octo-org/rocket\"\n"),
+            std::path::Path::new("config.toml"),
+        )
+        .unwrap();
+        let registry = hyperme_core::connector_settings::registry(None, &alone.connectors).unwrap();
+        let found = warm_target(&registry, &alone, "ticket for the crash", || {
+            panic!("the history is read with GitHub alone")
+        });
+        assert_eq!(found.map(|t| t.account).as_deref(), Some("github:work"));
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when

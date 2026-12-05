@@ -841,9 +841,9 @@ mod app {
 }
 
 #[cfg(target_os = "macos")]
-pub use app::{main, open_thread, rebuilt, start, switch_changed};
-#[cfg(target_os = "macos")]
 pub(crate) use app::{Place, first, place, thread_caller};
+#[cfg(target_os = "macos")]
+pub use app::{main, open_thread, rebuilt, start, switch_changed};
 
 #[cfg(test)]
 mod tests {

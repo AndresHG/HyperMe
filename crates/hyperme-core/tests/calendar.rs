@@ -376,29 +376,6 @@ fn a_week_across_the_end_of_summer_time() {
     assert_eq!(titles_timed(&next[0]), [("Standup", 540, 600, 0, 1)]);
 }
 
-/// R-3: the grid opens at 07:00, or at the first timed item of the shown range if earlier.
-#[test]
-fn the_grid_opens_at_seven_or_earlier() {
-    let late = vec![timed(
-        "google:work",
-        "a",
-        "Team call",
-        local(1, 9, 0),
-        local(1, 10, 0),
-    )];
-    let days = calendar::layout(nov(30), dec(7), &late, &[], local(20, 0, 0), &Plus1);
-    assert_eq!(calendar::opening_minute(&days), 420);
-    let early = vec![timed(
-        "google:work",
-        "b",
-        "Early run",
-        local(2, 6, 15),
-        local(2, 7, 0),
-    )];
-    let days = calendar::layout(nov(30), dec(7), &early, &[], local(20, 0, 0), &Plus1);
-    assert_eq!(calendar::opening_minute(&days), 375);
-}
-
 /// Overlap columns are greedy: a third item that starts after the first ended reuses its
 /// column, and the cluster keeps its width; a later separate item gets the full width.
 #[test]

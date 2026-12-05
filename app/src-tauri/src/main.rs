@@ -213,14 +213,13 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             tray(app.handle())?;
             pill(app.handle())?;
-            // Spec 391: the native bubble, with the 0.2 preview, before the runtime first settles
-            // the pill (so the page never draws the bead beside it).
+            // Spec 391: the native bubble, before the runtime first settles the pill (so the page
+            // never draws the bead beside it).
             #[cfg(target_os = "macos")]
             {
                 let config = runtime::config(app.handle()).ok();
                 native_bubble::mac::install(
                     app.handle(),
-                    hyperme_core::preview::v0_2_or_off(config.as_deref()),
                     config
                         .as_deref()
                         .is_none_or(|c| c.dictation.show_while_idle),
@@ -240,12 +239,9 @@ fn main() {
                 spike391::start(app.handle());
                 return Ok(());
             }
-            // Spec 391: the bubble's hover label and right-click menu, with the 0.2 preview.
+            // Spec 391: the bubble's hover label and right-click menu.
             #[cfg(target_os = "macos")]
-            bubble::mac::install(
-                app.handle(),
-                hyperme_core::preview::v0_2_or_off(runtime::config(app.handle()).ok().as_deref()),
-            );
+            bubble::mac::install(app.handle());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
@@ -407,7 +403,7 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
 }
 
 /// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
-/// bubble's right-click menu too. Only with the native bubble (R-37: the preview off has none).
+/// bubble's right-click menu too. Only with the native bubble.
 #[cfg(target_os = "macos")]
 fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
     let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
@@ -533,7 +529,7 @@ mod tests {
     }
 
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
-    /// activates the app, and with the 0.2 preview the bubble only clears its Resizable bit
+    /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
     /// AppKit window made on the main thread, so its flags are checked where they are set.
     #[test]
