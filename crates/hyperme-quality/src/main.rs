@@ -194,7 +194,10 @@ impl hyperme_core::secrets::SecretStore for EnvOrKeychain<'_> {
 #[cfg(target_os = "macos")]
 fn keychain_key(provider: &str) -> Result<Option<String>, String> {
     use hyperme_core::secrets::SecretStore;
+    // Read-only: the harness runs from a build folder and must never rewrite the installed
+    // app's keys item, not even to move an old key into it (issue 522).
     hyperme_platform::keychain::KeychainStore::new()
+        .read_only()
         .get(provider)
         .map_err(|e| e.to_string())
 }
