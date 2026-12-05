@@ -298,3 +298,70 @@ pub async fn run_draft<C: Confirmer + Sync>(
         .filter(|l| l.starts_with(GMAIL_WEB));
     Ok(DraftEnd::Saved { link })
 }
+
+/// How an event command ended after its card (spec 232 R-27 to R-29).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventEnd {
+    /// Esc on the card: nothing was sent.
+    Dropped,
+    /// Google added the event; the event from its answer, when the answer held one, for the
+    /// done card's Open and the cache (R-29).
+    Added { event: Option<Value> },
+}
+
+/// What the card says when the write got no answer in time (R-28): no second ↵.
+pub const EVENT_MAY_HAVE_BEEN_ADDED: &str = "This event may have been added: check your calendar";
+
+/// Runs an event plan through its card (spec 232 R-27, R-28): `actions::gate` first, which must
+/// answer Confirm, so a refusal or a switch set to "read" adds nothing; the card always shows;
+/// Esc sends nothing; ↵ sends `create_event` exactly once under `limit`, never retried. Refused
+/// too, before any call: arguments that name guests or would notify anyone (CAL-6), which the
+/// plan never makes.
+pub async fn run_event<C: Confirmer + Sync>(
+    server: &RemoteServer,
+    connector: &Connector,
+    account: &AccountEntry,
+    plan: &hyperme_core::commands::event::EventPlan,
+    confirmer: &C,
+    limit: std::time::Duration,
+) -> Result<EventEnd, ActionError> {
+    if actions::gate(connector, account, &plan.tool).map_err(ActionError::Refused)? != Gate::Confirm
+    {
+        return Err(ActionError::Refused(format!(
+            "{} must ask before it runs",
+            plan.tool
+        )));
+    }
+    let written = write_after_enter(
+        server,
+        &plan.tool,
+        plan.arguments.clone(),
+        &plan.preview,
+        confirmer,
+        |args| {
+            let guests = ["attendees", "attendeeEmails"]
+                .iter()
+                .any(|key| args.get(key).is_some());
+            if guests || args["notificationLevel"] != "NONE" {
+                return Err(ActionError::Refused(
+                    "Nothing was added: an event never invites anyone".to_owned(),
+                ));
+            }
+            Ok(())
+        },
+        Limit {
+            time: limit,
+            approver: None,
+            timed_out: EVENT_MAY_HAVE_BEEN_ADDED.to_owned(),
+        },
+        // Never the server's words: they may quote the event.
+        OnRefusal::Fixed("Google refused the event; nothing was added"),
+    )
+    .await?;
+    Ok(match written {
+        Written::Dropped => EventEnd::Dropped,
+        Written::Answered(answer) => EventEnd::Added {
+            event: hyperme_core::commands::event::created(&answer),
+        },
+    })
+}

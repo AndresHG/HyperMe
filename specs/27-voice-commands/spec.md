@@ -173,6 +173,9 @@ EARS form. "The app" is HyperMe on macOS.
   *As built, 29 November 2026 (slice 4):* only stage 3 falls back; a classifier error shows the
   failure at once. The fallback stands in for a failing provider, never for a bad answer: two
   invalid answers from the Commands model are refused (R-23) without reaching the fallback.
+  *Amended 5 December 2026 (issue #547):* the cleanup fallback speaks the chat protocol whatever
+  protocol the Commands model speaks, so a Commands model on the Responses or Messages API (R-25)
+  falls back to a chat model as before.
 - R-22. When offline, a task command shall still save, with the spoken words as its title and a
   "check the date" mark, since the store is local.
 - R-23. When the model returns no tool, `just_dictation`, or a call that fails validation, the app
@@ -208,6 +211,15 @@ EARS form. "The app" is HyperMe on macOS.
   R-10), the app shall ask the model once more; that is a model call, never a write, so R-16 holds. Answers keep their own row (PRD 7.2). The catalogue marks which models can
   call tools. The classifier stage uses the cleanup row, whose connection is already warm, and adds
   no row (C-8).
+  *Amended 5 December 2026 (issue #547; owner: "we should definitely be able to use reasoning"):*
+  the Commands row may also use two protocols that call tools while the model reasons: OpenAI's
+  Responses API ("OpenAI, with reasoning", on the OpenAI key) and Anthropic's Messages API
+  ("Anthropic, with thinking", on the Anthropic key, which a Claude plan's monthly API credits pay
+  for). Chat Completions calls tools with `gpt-6-luna` only at effort none; the OpenAI
+  compatibility layer of Anthropic ignores the effort. Their effort settings are the catalogue's:
+  for Claude, `off`, `between-tools` (Sonnet 5.5) or an effort with adaptive thinking. A Claude
+  request that thinks lets the model choose its tool, since a forced tool skips or refuses
+  thinking; an answer with no tool is invalid and asked again once, as above.
 - R-26. Settings shall offer the optional command key (PRD Q-3), unset by default.
 - R-27. Settings shall list the tools available to commands, grouped by built-in and connector, with
   each one's class, and a switch to turn a tool off.
@@ -381,7 +393,7 @@ For the owner (interview of 28 November 2026):
 | --- | --- | --- | --- |
 | C-1 | A fixed set of commands or open-ended | Open phrasing over a fixed list of tools (built-in plus connectors), one tool call per command; chaining later | Decided 28 November 2026 (owner): A, on the project chat card, confirmed by approving this spec |
 | C-2 | How intent is classified | Keyword pre-filter, then one tool-calling request [rules only; a nano classifier then a second model] | Decided 28 November 2026 (owner): three stages. Keywords first; a tiny classifier only when they do not decide; a small model fills the fields |
-| C-3 | Which model runs commands | A new Commands row in AI models [one row shared with answers; reuse cleanup] | Owner, 28 November 2026: a small model of the Luna or Haiku class fills the fields; the Commands row (A) confirmed by approving this spec. **Amended by the owner, 29 November 2026**, after the measurement in [`docs/results/2026-11-29-command-stages.md`](../../docs/results/2026-11-29-command-stages.md) (Luna missed AC-15 at 1134 ms median): Groq `openai/gpt-oss-20b` is the default (585 ms median), an invalid tool call is asked again once automatically, and Luna- and Haiku-class models stay selectable in Settings |
+| C-3 | Which model runs commands | A new Commands row in AI models [one row shared with answers; reuse cleanup] | Owner, 28 November 2026: a small model of the Luna or Haiku class fills the fields; the Commands row (A) confirmed by approving this spec. **Amended by the owner, 29 November 2026**, after the measurement in [`docs/results/2026-11-29-command-stages.md`](../../docs/results/2026-11-29-command-stages.md) (Luna missed AC-15 at 1134 ms median): Groq `openai/gpt-oss-20b` is the default (585 ms median), an invalid tool call is asked again once automatically, and Luna- and Haiku-class models stay selectable in Settings. **Amended by the owner, 5 December 2026:** accuracy before speed ("I'm fine with taking even one more second"); reasoning models are selectable through the Responses and Messages APIs (R-25, issue #547), and the default changes only on a measured run with price beside it |
 | C-4 | What Hyper does when it isn't sure | Best guess on a card that waits for ↵, Paste as text [paste as dictation; words only] | Decided 28 November 2026 (owner): as recommended |
 | C-5 | Undo | ⌘Z for 5 s, plus Undo in the Commands page until the end of the day [5 s only] | Decided 28 November 2026 (owner): as recommended |
 | C-6 | Which commands ship in 0.2 | Tasks, task changes, what's on today, questions, voice edits, GitHub tickets | Decided 28 November 2026 (owner): tasks and task changes; questions and "what's on today" go to a Chat tab (#271); GitHub tickets, and Linear after research (#270); calendar events in 0.3 |

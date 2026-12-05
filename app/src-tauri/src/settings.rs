@@ -322,7 +322,8 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                         .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
-                            reasoning_effort: m.reasoning_effort.clone(),
+                            // The whole menu, `off` included where the protocol takes it (#547).
+                            reasoning_effort: entry.protocol.efforts(&m.reasoning_effort),
                         })
                         .collect(),
                 })

@@ -19,13 +19,20 @@ pub enum Protocol {
     OpenaiChat,
     /// OpenAI's Realtime API in a transcription session (slice 8).
     OpenaiRealtime,
+    /// OpenAI's Responses API, for voice commands' fields: the only OpenAI API that calls
+    /// tools with reasoning on (issue #547).
+    OpenaiResponses,
+    /// Anthropic's Messages API, for voice commands' fields with Claude's thinking (issue #547).
+    AnthropicMessages,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 3] = [
+    pub const ALL: [Protocol; 5] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
+        Protocol::OpenaiResponses,
+        Protocol::AnthropicMessages,
     ];
 
     /// The name written in the catalogue.
@@ -34,6 +41,8 @@ impl Protocol {
             Protocol::SpeechmaticsRt => "speechmatics-rt",
             Protocol::OpenaiChat => "openai-chat",
             Protocol::OpenaiRealtime => "openai-realtime",
+            Protocol::OpenaiResponses => "openai-responses",
+            Protocol::AnthropicMessages => "anthropic-messages",
         }
     }
 
@@ -42,14 +51,35 @@ impl Protocol {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
             Protocol::OpenaiChat => &[Role::Cleanup, Role::Commands],
+            Protocol::OpenaiResponses | Protocol::AnthropicMessages => &[Role::Commands],
         }
+    }
+
+    /// The effort values a model of this protocol takes, for Settings' menu and the config
+    /// check: on the chat protocol `off` (the field left out) and the model's own list; on the
+    /// Responses and Messages APIs only the model's list, since there `off` is not "no
+    /// reasoning" (Responses then uses the model's default) or is refused (Claude Sonnet 5.5),
+    /// so the catalogue lists `off` where a model takes it (issue #547).
+    pub fn efforts(self, listed: &[String]) -> Vec<String> {
+        let mut efforts = match self {
+            Protocol::OpenaiChat => vec!["off".to_owned()],
+            _ => Vec::new(),
+        };
+        for effort in listed {
+            if !efforts.contains(effort) {
+                efforts.push(effort.clone());
+            }
+        }
+        efforts
     }
 
     /// The URL schemes its endpoint may use.
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
-            Protocol::OpenaiChat => &["https", "http"],
+            Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+                &["https", "http"]
+            }
         }
     }
 }
