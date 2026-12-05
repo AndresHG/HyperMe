@@ -122,8 +122,9 @@ test('home-today-and-hints', async ({ page }) => {
 });
 
 // #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
-// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done goes
-// through tasks_act and reads the day again. With nothing later there is no group (home.png).
+// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
+// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
+// group (home.png).
 test('home-today-later', async ({ page }) => {
   const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
   await open(page, 'home.html#home');
@@ -158,6 +159,11 @@ test('home-today-later', async ({ page }) => {
   await later.locator('[data-piece="task-row"]').nth(4).hover();
   await later.getByRole('button', { name: 'Drop' }).last().click();
   await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
+  // Rename: double-click the title, type, ↵.
+  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
   await later.getByRole('button', { name: 'Show less' }).click();
   await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
 });

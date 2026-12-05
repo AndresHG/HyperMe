@@ -1863,7 +1863,10 @@ export type LaterDay = {
 	day: string,
 	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
 	label: string,
-	/**  Marks: `due 10:00` or `due` for a due date that day, `after <blocker>` while waiting. */
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
 	lines: LineRow[],
 };
 
