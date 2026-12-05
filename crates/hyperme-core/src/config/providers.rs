@@ -19,13 +19,20 @@ pub enum Protocol {
     OpenaiChat,
     /// OpenAI's Realtime API in a transcription session (slice 8).
     OpenaiRealtime,
+    /// OpenAI's Responses API, for voice commands' fields: the only OpenAI API that calls
+    /// tools with reasoning on (issue #547).
+    OpenaiResponses,
+    /// Anthropic's Messages API, for voice commands' fields with Claude's thinking (issue #547).
+    AnthropicMessages,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 3] = [
+    pub const ALL: [Protocol; 5] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
+        Protocol::OpenaiResponses,
+        Protocol::AnthropicMessages,
     ];
 
     /// The name written in the catalogue.
@@ -34,6 +41,8 @@ impl Protocol {
             Protocol::SpeechmaticsRt => "speechmatics-rt",
             Protocol::OpenaiChat => "openai-chat",
             Protocol::OpenaiRealtime => "openai-realtime",
+            Protocol::OpenaiResponses => "openai-responses",
+            Protocol::AnthropicMessages => "anthropic-messages",
         }
     }
 
@@ -42,6 +51,7 @@ impl Protocol {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
             Protocol::OpenaiChat => &[Role::Cleanup, Role::Commands],
+            Protocol::OpenaiResponses | Protocol::AnthropicMessages => &[Role::Commands],
         }
     }
 
@@ -49,7 +59,9 @@ impl Protocol {
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
-            Protocol::OpenaiChat => &["https", "http"],
+            Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+                &["https", "http"]
+            }
         }
     }
 }

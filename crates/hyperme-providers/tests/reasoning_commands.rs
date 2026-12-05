@@ -1,0 +1,518 @@
+//! Stage 3 of a voice command (specs/27-voice-commands) over OpenAI's Responses API and
+//! Anthropic's Messages API, so the Commands model can reason (issue #547, AC-1 to AC-7).
+//! Against a local server; no test calls a paid API or needs a key.
+
+use std::time::Duration;
+
+use hyperme_core::commands::keywords::KeywordTable;
+use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
+use hyperme_core::commands::tools::ToolRegistry;
+use hyperme_core::config::Config;
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+use hyperme_core::traits::ErrorKind;
+use hyperme_providers::any;
+use hyperme_providers::commands::{
+    ChatModel, FieldsModel, MessagesModel, ResponsesModel, TokenUsage,
+};
+use serde_json::{Value, json};
+
+mod chat_server;
+use chat_server::*;
+
+const KEY: &str = "not-a-real-key-for-tests";
+
+fn context() -> Context {
+    Context {
+        now: time::macros::datetime!(2026-11-26 09:00),
+        rules: hyperme_core::tasks::DayRules::default(),
+        time_zone: "Europe/Madrid".to_owned(),
+        app: Some("Notes".to_owned()),
+        dictionary: String::new(),
+        selection: None,
+    }
+}
+
+/// The JSON body of a raw request the server saw.
+fn body(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    serde_json::from_str(body).unwrap()
+}
+
+/// The request's header lines, lower-cased.
+fn head(request: &str) -> String {
+    request.split_once("\r\n\r\n").unwrap().0.to_lowercase()
+}
+
+fn ok(body: Value) -> Answer {
+    answer("200 OK", "application/json", &body.to_string())
+}
+
+/// A Responses answer: a reasoning item, then one function call.
+fn responses_call(name: &str, arguments: &str) -> Answer {
+    ok(json!({
+        "id": "resp_1", "object": "response", "status": "completed",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": []},
+            {"type": "function_call", "id": "fc_1", "call_id": "call_1",
+             "name": name, "arguments": arguments, "status": "completed"},
+        ],
+        "usage": {"input_tokens": 700, "output_tokens": 90,
+                  "output_tokens_details": {"reasoning_tokens": 40}},
+    }))
+}
+
+/// A Messages answer: a thinking block, then one tool use.
+fn messages_call(name: &str, input: Value) -> Answer {
+    ok(json!({
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "sig"},
+            {"type": "tool_use", "id": "toolu_1", "name": name, "input": input},
+        ],
+        "stop_reason": "tool_use",
+        "usage": {"input_tokens": 812, "output_tokens": 64},
+    }))
+}
+
+struct World {
+    registry: ToolRegistry,
+    table: KeywordTable,
+}
+
+fn world() -> World {
+    World {
+        registry: ToolRegistry::built_in(),
+        table: KeywordTable::new(&Config::default().commands.keywords),
+    }
+}
+
+/// Stage 3 alone: the words hit the tasks row, so stage 2 is never asked.
+async fn understand<'a, F: CommandModel + Sync>(w: &'a World, fields: &'a F) -> Understood<'a> {
+    Stages {
+        registry: &w.registry,
+        table: &w.table,
+        classifier: fields,
+        fields,
+        fallback: None,
+        deadline: Duration::from_secs(4),
+    }
+    .understand("remind me to call the dentist", &context())
+    .await
+}
+
+fn responses(endpoint: &str, effort: &str) -> ResponsesModel {
+    ResponsesModel::new("openai-responses", endpoint, "gpt-6-luna", effort, KEY).unwrap()
+}
+
+fn messages(endpoint: &str, effort: &str) -> MessagesModel {
+    MessagesModel::new(
+        "anthropic-messages",
+        endpoint,
+        "claude-haiku-5-5",
+        effort,
+        KEY,
+    )
+    .unwrap()
+}
+
+/// AC-1: the Responses request carries the instructions, the input, the function tools,
+/// `tool_choice: required`, `store: false` and the effort; the call comes back parsed.
+#[tokio::test]
+async fn responses_sends_tools_with_reasoning_and_reads_the_call() {
+    let (base, requests) = serve(
+        models(),
+        responses_call("add_tasks", r#"{"tasks":[{"title":"Call the dentist"}]}"#),
+    )
+    .await;
+    let fields = responses(&base, "low");
+    let w = world();
+    let understood = understand(&w, &fields).await;
+    let Understood::Call { call, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(call.tool.name, "add_tasks");
+    assert_eq!(call.arguments["tasks"][0]["title"], "Call the dentist");
+
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0].starts_with("POST /v1/responses"),
+        "{}",
+        requests[0]
+    );
+    assert!(head(&requests[0]).contains(&format!("authorization: bearer {KEY}")));
+    let sent = body(&requests[0]);
+    assert_eq!(sent["model"], "gpt-6-luna");
+    assert_eq!(sent["reasoning"], json!({"effort": "low"}));
+    assert_eq!(sent["tool_choice"], "required");
+    assert_eq!(sent["store"], false);
+    assert!(sent["instructions"].as_str().unwrap().contains("tool"));
+    assert!(sent["input"].as_str().unwrap().contains("call the dentist"));
+    let tools = sent["tools"].as_array().unwrap();
+    assert!(tools.iter().all(|t| t["type"] == "function"));
+    let add = tools.iter().find(|t| t["name"] == "add_tasks").unwrap();
+    assert!(add["description"].is_string());
+    assert_eq!(add["parameters"]["type"], "object");
+    // R-30: no field beyond what the stage needs.
+    let mut keys: Vec<&str> = sent
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "input",
+            "instructions",
+            "model",
+            "reasoning",
+            "store",
+            "tool_choice",
+            "tools"
+        ]
+    );
+}
+
+/// AC-1: `off` leaves `reasoning` out; `none` is sent as written.
+#[tokio::test]
+async fn responses_effort_off_sends_no_reasoning() {
+    let answer = responses_call("add_tasks", r#"{"tasks":[{"title":"x"}]}"#);
+    let (base, requests) = serve(models(), answer).await;
+    let w = world();
+    understand(&w, &responses(&base, "off")).await;
+    understand(&w, &responses(&base, "none")).await;
+    let requests = requests.lock().unwrap();
+    assert!(body(&requests[0]).get("reasoning").is_none());
+    assert_eq!(body(&requests[1])["reasoning"], json!({"effort": "none"}));
+}
+
+/// AC-1: arguments that are not JSON make the answer invalid, and it is asked again once.
+#[tokio::test]
+async fn responses_bad_arguments_are_invalid_and_asked_again() {
+    let (base, requests) = serve(models(), responses_call("add_tasks", "{not json")).await;
+    let w = world();
+    let model = responses(&base, "low");
+    let understood = understand(&w, &model).await;
+    assert!(
+        matches!(understood, Understood::Refused(_)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+/// AC-2: Anthropic's headers, never a Bearer one; system, max_tokens, tools with
+/// `input_schema`; thinking off forces the tool.
+#[tokio::test]
+async fn messages_off_forces_the_tool_without_thinking() {
+    let (base, requests) = serve(
+        models(),
+        messages_call(
+            "add_tasks",
+            json!({"tasks": [{"title": "Call the dentist"}]}),
+        ),
+    )
+    .await;
+    let w = world();
+    let model = messages(&base, "off");
+    let understood = understand(&w, &model).await;
+    let Understood::Call { call, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert_eq!(call.arguments["tasks"][0]["title"], "Call the dentist");
+
+    let requests = requests.lock().unwrap();
+    assert!(
+        requests[0].starts_with("POST /v1/messages"),
+        "{}",
+        requests[0]
+    );
+    let head = head(&requests[0]);
+    assert!(head.contains(&format!("x-api-key: {KEY}")), "{head}");
+    assert!(head.contains("anthropic-version: 2023-06-01"), "{head}");
+    assert!(!head.contains("authorization:"), "{head}");
+    let sent = body(&requests[0]);
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    assert!(sent["system"].as_str().unwrap().contains("tool"));
+    assert!(sent["max_tokens"].as_u64().unwrap() >= 1024);
+    assert_eq!(sent["messages"][0]["role"], "user");
+    assert!(
+        sent["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("call the dentist")
+    );
+    let add = sent["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "add_tasks")
+        .unwrap();
+    assert_eq!(add["input_schema"]["type"], "object");
+    assert!(add["description"].is_string());
+    assert_eq!(sent["thinking"], json!({"type": "disabled"}));
+    assert_eq!(sent["tool_choice"], json!({"type": "any"}));
+    assert!(sent.get("output_config").is_none());
+}
+
+/// AC-2: an effort turns adaptive thinking on with `output_config.effort` and leaves the
+/// choice of tool to the model, since a forced tool skips (Haiku 5.5) or refuses (Sonnet 5.5)
+/// thinking; `between-tools` is Sonnet 5.5's way to turn thinking off.
+#[tokio::test]
+async fn messages_effort_thinks_and_lets_the_model_choose() {
+    let (base, requests) = serve(
+        models(),
+        messages_call("add_tasks", json!({"tasks": [{"title": "x"}]})),
+    )
+    .await;
+    let w = world();
+    understand(&w, &messages(&base, "low")).await;
+    understand(&w, &messages(&base, "between-tools")).await;
+    let requests = requests.lock().unwrap();
+    let low = body(&requests[0]);
+    assert_eq!(low["thinking"], json!({"type": "adaptive"}));
+    assert_eq!(low["output_config"], json!({"effort": "low"}));
+    assert_eq!(low["tool_choice"], json!({"type": "auto"}));
+    let between = body(&requests[1]);
+    assert_eq!(between["thinking"], json!({"type": "between_tools"}));
+    assert!(between.get("output_config").is_none());
+    assert_eq!(between["tool_choice"], json!({"type": "auto"}));
+}
+
+/// AC-2: an answer in words, with no tool use, is invalid and asked again once.
+#[tokio::test]
+async fn messages_without_a_tool_use_is_invalid() {
+    let words = ok(json!({
+        "id": "msg_1", "type": "message", "role": "assistant",
+        "content": [{"type": "text", "text": "Sure, I will add that."}],
+        "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
+    }));
+    let (base, requests) = serve(models(), words).await;
+    let model = messages(&base, "low");
+    assert!(matches!(
+        model.call_tool("s", "u", &[]).await.unwrap(),
+        ModelAnswer::Invalid
+    ));
+    let w = world();
+    let understood = understand(&w, &model).await;
+    assert!(
+        matches!(understood, Understood::Refused(_)),
+        "{understood:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 3);
+}
+
+/// AC-3: each model adds up the tokens its answers report.
+#[tokio::test]
+async fn every_fields_model_counts_tokens() {
+    let w = world();
+
+    let (base, _) = serve(
+        models(),
+        responses_call("add_tasks", r#"{"tasks":[{"title":"x"}]}"#),
+    )
+    .await;
+    let r = responses(&base, "low");
+    understand(&w, &r).await;
+    understand(&w, &r).await;
+    assert_eq!(
+        r.usage(),
+        TokenUsage {
+            input: 1400,
+            output: 180
+        }
+    );
+
+    let (base, _) = serve(
+        models(),
+        messages_call("add_tasks", json!({"tasks": [{"title": "x"}]})),
+    )
+    .await;
+    let m = messages(&base, "low");
+    understand(&w, &m).await;
+    assert_eq!(
+        m.usage(),
+        TokenUsage {
+            input: 812,
+            output: 64
+        }
+    );
+
+    let chat_answer = ok(json!({
+        "choices": [{"index": 0, "message": {"role": "assistant", "tool_calls": [
+            {"id": "c1", "type": "function",
+             "function": {"name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"x\"}]}"}}]}}],
+        "usage": {"prompt_tokens": 500, "completion_tokens": 30, "total_tokens": 530},
+    }));
+    let (base, _) = serve(models(), chat_answer).await;
+    let c = FieldsModel::Chat(ChatModel::new("openai", &base, "gpt-6-luna", "none", KEY).unwrap());
+    understand(&w, &c).await;
+    assert_eq!(
+        c.usage(),
+        TokenUsage {
+            input: 500,
+            output: 30
+        }
+    );
+}
+
+/// AC-4: a failure names its HTTP status; a rejected key never shows the body; the key is in
+/// no error and no `Debug` print.
+#[tokio::test]
+async fn failures_name_the_status_and_never_the_key() {
+    let limited = answer(
+        "429 Too Many Requests",
+        "application/json",
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#,
+    );
+    let (base, _) = serve(models(), limited).await;
+    let error = messages(&base, "off")
+        .call_tool("s", "u", &[])
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("429"), "{}", error.message);
+    let (base, _) = serve(
+        models(),
+        answer("429 Too Many Requests", "application/json", "{}"),
+    )
+    .await;
+    let error = responses(&base, "low")
+        .call_tool("s", "u", &[])
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("429"), "{}", error.message);
+
+    let echo = format!(r#"{{"error":{{"message":"bad key {KEY}"}}}}"#);
+    let rejected = answer("401 Unauthorized", "application/json", &echo);
+    let (base, _) = serve(models(), rejected).await;
+    for error in [
+        messages(&base, "off")
+            .call_tool("s", "u", &[])
+            .await
+            .unwrap_err(),
+        responses(&base, "off")
+            .call_tool("s", "u", &[])
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.kind, ErrorKind::Auth);
+        assert!(!error.message.contains(KEY), "{}", error.message);
+    }
+    assert!(!format!("{:?}", messages(&base, "off")).contains(KEY));
+    assert!(!format!("{:?}", responses(&base, "off")).contains(KEY));
+}
+
+/// A config whose Commands model is on `provider` at `endpoint`.
+fn config_with(provider: &str, model: &str, effort: &str, endpoint: &str) -> Config {
+    let mut config = Config::default();
+    config.commands.provider = provider.to_owned();
+    config.commands.model = model.to_owned();
+    config.commands.reasoning_effort = effort.to_owned();
+    config.commands.endpoint = endpoint.to_owned();
+    config
+}
+
+fn keys(config: &Config) -> MemorySecretStore {
+    let keys = MemorySecretStore::default();
+    for provider in ["openai", "anthropic", "groq", "speechmatics"] {
+        keys.set(config.key_account(provider), KEY).unwrap();
+    }
+    keys
+}
+
+/// AC-5 and AC-6: both entries are Commands providers on the OpenAI and Anthropic keys, and
+/// Settings' Test runs against each.
+#[tokio::test]
+async fn settings_test_runs_on_both_protocols() {
+    let (base, requests) = serve(
+        models(),
+        messages_call("just_dictation", json!({"text": "test"})),
+    )
+    .await;
+    let config = config_with("anthropic-messages", "claude-haiku-5-5", "off", &base);
+    any::check_commands(&config, &keys(&config))
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(requests.lock().unwrap()[0].starts_with("POST /v1/messages"));
+
+    let (base, requests) = serve(
+        models(),
+        responses_call("just_dictation", r#"{"text":"test"}"#),
+    )
+    .await;
+    let config = config_with("openai-responses", "gpt-6-luna", "low", &base);
+    any::check_commands(&config, &keys(&config))
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(requests.lock().unwrap()[0].starts_with("POST /v1/responses"));
+}
+
+/// The default config file with `section`'s provider and model replaced.
+fn with_provider(section: &str, provider: &str, model: &str) -> String {
+    let default = hyperme_core::config::DEFAULT_CONFIG;
+    let at = default.find(section).unwrap();
+    let (head, tail) = default.split_at(at);
+    let tail = tail
+        .replacen(
+            "provider = \"groq\"",
+            &format!("provider = \"{provider}\""),
+            1,
+        )
+        .replacen(
+            "model = \"openai/gpt-oss-20b\"",
+            &format!("model = \"{model}\""),
+            1,
+        );
+    format!("{head}{tail}")
+}
+
+/// AC-5: the two entries share the OpenAI and Anthropic keys, and can only do commands.
+#[test]
+fn the_entries_are_for_commands_on_existing_keys() {
+    let config = Config::default();
+    assert_eq!(
+        config.key_account("openai-responses"),
+        config.key_account("openai")
+    );
+    assert_eq!(
+        config.key_account("anthropic-messages"),
+        config.key_account("anthropic")
+    );
+    for provider in ["openai-responses", "anthropic-messages"] {
+        let text = with_provider("[cleanup]", provider, "x");
+        let error = Config::parse(&text, std::path::Path::new("config.toml")).unwrap_err();
+        assert!(error.to_string().contains("cleanup"), "{error}");
+    }
+    let text = with_provider("[commands]", "anthropic-messages", "claude-haiku-5-5");
+    let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+    assert_eq!(config.commands.provider, "anthropic-messages");
+}
+
+/// AC-7: the default Commands model is unchanged.
+#[test]
+fn the_default_commands_model_is_unchanged() {
+    let config = Config::default();
+    assert_eq!(config.commands.provider, "groq");
+    assert_eq!(config.commands.model, "openai/gpt-oss-20b");
+    assert_eq!(config.commands.reasoning_effort, "low");
+}
+
+/// The app's wiring: a Commands provider on another protocol builds that model, with the
+/// cleanup fallback beside it.
+#[test]
+fn command_models_builds_the_protocol_named() {
+    let config = config_with(
+        "anthropic-messages",
+        "claude-haiku-5-5",
+        "low",
+        "https://api.anthropic.com/v1",
+    );
+    let keys = keys(&config);
+    let providers = any::resolve(&config, &keys).unwrap();
+    let models = any::command_models(&config, &keys, &providers.cleanup).unwrap();
+    assert!(matches!(models.fields, FieldsModel::Messages(_)));
+    assert_eq!(models.fields.model(), "claude-haiku-5-5");
+}
