@@ -1,0 +1,11 @@
+{
+  "_about": "Prices for --commands in USD per million tokens, for models the app's catalogue (crates/hyperme-core/src/config/default-providers.toml) does not price. The catalogue's own prices, each with the day it was checked, are used first. Keyed provider:model as on the command line. Check them before a run that decides anything.",
+  "models": {
+    "groq:openai/gpt-oss-120b": {
+      "input_per_million_usd": 0.33,
+      "output_per_million_usd": 0.71,
+      "source": "https://console.groq.com/docs/model/openai/gpt-oss-120b",
+      "checked": "2026-12-05"
+    }
+  }
+}
