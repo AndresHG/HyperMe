@@ -108,6 +108,7 @@ fn plan_for(args: &Value, words: &str) -> EventPlan {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &hyperme_core::tasks::DayRules::default(),
     )
     .unwrap()
     .in_zone("Europe/Madrid")

@@ -761,6 +761,7 @@ async fn work_out(
                         said,
                         connectors.clone(),
                         config.connectors.clone(),
+                        crate::tasks::command_rules(app, &config),
                     )
                     .await;
                     Ok(Some((step, Some(card))))

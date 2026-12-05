@@ -111,6 +111,7 @@ fn plan() -> event::EventPlan {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &hyperme_core::tasks::DayRules::default(),
     )
     .unwrap()
 }

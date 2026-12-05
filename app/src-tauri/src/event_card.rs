@@ -274,6 +274,7 @@ mod app {
         said: Said,
         registry: hyperme_core::registry::Registry,
         connectors: hyperme_core::config::Connectors,
+        rules: hyperme_core::tasks::DayRules,
     ) -> (crate::voice_commands::Step, CommandView) {
         let app = app.clone();
         let words = said.text.clone();
@@ -291,6 +292,7 @@ mod app {
                 MacClock.now(),
                 &MacClock,
                 cache,
+                &rules,
             )
             .map(|plan| plan.in_zone(&hyperme_platform::presence::zone_name()))
         })
