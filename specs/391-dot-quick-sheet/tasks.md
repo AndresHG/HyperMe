@@ -35,6 +35,14 @@ PR 405".
 | 9 | The look (QS-11, B the logo pill): drawn with Core Animation at rest, hovered (started by a label), ringed, with the sheet open, light and dark, Reduce motion; reference images; `geometry::CELL` becomes a width and height (look B plus room for its ring and listening trails), and R-39's, AC-18's and AC-4's beside figures recomputed in their tests (amended 4 December 2026: see the note below) | AC-18 (new cell), AC-4 (beside frames with the new cell), AC-20 (images, no animation at rest) | S | 1, 6, 6b |
 | 10 | Live check on the owner's Mac: AC-3 in full, 20 clicks to first frame, a 30 s drag, a 10 s resize, idle footprint and CPU with the native bubble, the ring and the sheet, the bubble and pill together over 20 dictations; numbers to `docs/results/` | AC-3, AC-16, AC-23 (again, with everything in) | S | 1 to 9 |
 
+Slice 4's leftover, the ask box's microphone (R-16, D-17 3A; the owner's "Only once it works",
+5 December 2026): drawn and wired in one pull request (`feat/391-ask-box-mic`). A click puts the
+cursor in the box and sends the hotkey's own key-down into the engine (`runtime::ask_mic`); a
+second click sends the key-up; Esc cancels. A dictation the microphone started is the box's
+(`sheet_panel::box_latch`), so its words land in the box or, with the sheet gone, are only copied;
+the sheet going while it listens ends it. Left: the owner's live check and the style
+coordinator's look at it.
+
 Slice 3's first pull request (#425) checks AC-19 by pixels for the task row, meeting line, chat
 turn and dictation text. The Waiting tab's row (`app/web/src/lib/pieces/WaitingRow.svelte`) has no
 twin in Home yet: it joins that check when Home's Home page lists the waiting items

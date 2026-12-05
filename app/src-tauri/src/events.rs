@@ -46,6 +46,12 @@ pub struct AskText(pub String);
 #[tauri_specta(event_name = "ask-status")]
 pub struct AskStatus(pub String);
 
+/// The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
+/// colour; false once it stops listening.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "ask-listening")]
+pub struct AskListening(pub bool);
+
 /// An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "chat://progress")]

@@ -1782,11 +1782,146 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await expect(box).toHaveValue('when is the dentist? tomorrow');
 });
 
+// R-16, R-23 (the owner's "Only once it works", 5 December 2026; D-17, 3A): the box's microphone,
+// a 16 pt glyph in a 20 pt button inside the field, in the secondary label colour. A click puts
+// the cursor in the box and starts the box's dictation (Rust takes the cursor); it turns the
+// recording colour while it listens; a second click ends it, the box keeping the cursor; the
+// words land in the box and are sent only on Enter. Esc cancels the box's dictation and lets go.
+test('sheet-ask-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    let running = false;
+    window.__mockOverrides.sheet_ask = () => ({ kind: 'thread', thread: 2 });
+    window.__mockOverrides.sheet_ask_dictate = ({ cancel }) => {
+      if (cancel) { running = false; return false; }
+      running = !running;
+      return running;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const box = askBox(page);
+  const mic = sheet.locator('.field button.mic');
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = () => mic.evaluate((el) => getComputedStyle(el).color);
+  // Its size and look, at rest.
+  await expect(mic).toHaveCount(1);
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  const micBox = await mic.boundingBox();
+  expect([micBox.width, micBox.height]).toEqual([20, 20]);
+  const glyph = await mic.locator('svg').boundingBox();
+  expect([glyph.width, glyph.height]).toEqual([16, 16]);
+  expect(await colour()).toBe(await tokenIn('--color-label-secondary'));
+  // Inside the field, after the box.
+  const fieldBox = await sheet.locator('.field').boundingBox();
+  expect(micBox.y).toBeGreaterThanOrEqual(fieldBox.y);
+  expect(micBox.y + micBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height);
+  expect(micBox.x).toBeGreaterThan((await box.boundingBox()).x);
+  // Its hover and pressed fills stay inside the field's rounded edge (style coordinator,
+  // 5 December 2026): 4 pt in from the right, top and bottom, with its own small radius.
+  expect(fieldBox.x + fieldBox.width - (micBox.x + micBox.width)).toBeGreaterThanOrEqual(4);
+  expect(micBox.y - fieldBox.y).toBeGreaterThanOrEqual(4);
+  expect(fieldBox.y + fieldBox.height - (micBox.y + micBox.height)).toBeGreaterThanOrEqual(4);
+  expect(await mic.evaluate((el) => getComputedStyle(el).borderTopRightRadius)).toBe('5px');
+  await expect(box).not.toBeFocused();
+  // A click starts the box's dictation; Rust takes the cursor, the box gets it.
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  // Listening: the recording colour.
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect.poll(colour).toBe(await tokenIn('--color-recording'));
+  await expect(box).toHaveAttribute('placeholder', 'Listening…');
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-microphone.png');
+  // A second click ends it; the box keeps the cursor (no release).
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
+  // The words land in the box and wait for Enter.
+  await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('when is the dentist?');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
+  // Esc while it listens cancels the box's dictation and gives the keyboard back.
+  await mic.click();
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await box.press('Escape');
+  expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
+  await expect(box).not.toBeFocused();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  // Not in the Tab order: Tab would take the cursor out of the box.
+  await expect(mic).toHaveAttribute('tabindex', '-1');
+  // A fast double click is one click while the first is on its way.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__micDone = done; });
+  });
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await mic.click();
+  await mic.click();
+  expect((await invokes(page, 'sheet_ask_dictate')).length).toBe(before + 1);
+  await page.evaluate(() => window.__micDone(true));
+  await expect(box).toBeFocused();
+  // A dictation held with the key while the box had the cursor: the microphone shows it and a
+  // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
+  await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(box).toBeFocused();
+  // A refused start says why; the box keeps the cursor it had, and the page tells Rust nothing.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  const released = (await invokes(page, 'sheet_ask_release')).length;
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(released);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
+// (the box let go meanwhile) cancels it before the sheet closes, rather than the close ending
+// it with its words kept on the clipboard.
+// The close waits for the cancel, so the engine gets Esc before the close's key-up (review).
+test('sheet-esc-cancels-the-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await sheetKey(page, 'escape');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await page.evaluate(() => window.__cancelDone(false));
+  await expect.poll(() => invokes(page, 'sheet_close')).toHaveLength(1);
+});
+
 // D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
 // only when it has something, and the 28 pt field sits right under the rows otherwise; when it
 // shows, the rows' area shrinks by 24 pt (28 for a two-line error); an error is in the red text token on
-// up to two lines; "Click to choose" and the placeholder in the secondary label colour; no
-// microphone yet; the selected segment and its count in Home's segmented colours. The note and the
+// up to two lines; "Click to choose" and the placeholder in the secondary label colour; the
+// microphone in the field; the selected segment and its count in Home's segmented colours. The note and the
 // field's status stay in the page, empty, so VoiceOver announces what they come to say (review of
 // PR 529).
 test('sheet-note-line', async ({ page }) => {
@@ -1825,8 +1960,8 @@ test('sheet-note-line', async ({ page }) => {
   expect(await colour(selected)).toBe(await tokenIn('--color-label'));
   expect(await colour(selected.locator('.count'))).toBe(await tokenIn('--color-label'));
   expect(await colour(sheet.locator('[role="tab"]', { hasText: 'Waiting' }).locator('.count'))).toBe(await tokenIn('--color-label-secondary'));
-  // 3A: no microphone until it works; the placeholder readable.
-  await expect(field.locator('button')).toHaveCount(0);
+  // 3A: the microphone, once it works (sheet-ask-microphone); the placeholder readable.
+  await expect(field.locator('button')).toHaveCount(1);
   expect(await askBox(page).evaluate((el) => getComputedStyle(el, '::placeholder').color)).toBe(await tokenIn('--color-label-secondary'));
   // Nothing to say: the line takes no room, but its live note is there, empty.
   await expect(note).toHaveText('');
