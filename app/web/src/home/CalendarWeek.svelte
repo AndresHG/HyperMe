@@ -4,7 +4,8 @@
   // events and then its tasks without a due time, up to four rows; and seven columns of the hour
   // grid Day view uses (CalendarGrid). A task in the strip is compact, its circle and title (it is
   // marked done there); renaming, another day and drop are in Day view. Clicking a day head, or "+N more", opens that day in Day
-  // view (R-11). Tasks show by their day only, never inside an event (R-7).
+  // view (R-11). Tasks show by their day only, never inside an event (R-7). Heads and strip cells
+  // are keyed by position, as the grid's columns are, so a step reuses them (#499).
   import type { DayView, GridItem, TaskAction } from '../lib/ipc';
   import TaskRow from '../lib/pieces/TaskRow.svelte';
   import CalendarGrid from './CalendarGrid.svelte';
@@ -61,7 +62,8 @@
     {#snippet head()}
       <div class="row heads">
         <span class="gutter"></span>
-        {#each days as day (day.day)}
+        <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
+        {#each days as day, i (i)}
           <button class="head" data-day={day.day} title="Open {day.weekday} in Day view" onclick={() => openDay(day.day)}>
             <span class="weekday">{short(day.weekday)}</span>
             <span class="date" class:today={day.today}>{day.date}</span>
@@ -71,7 +73,8 @@
       {#if anyStrip}
         <div class="row cells">
           <span class="gutter"></span>
-          {#each strip as s (s.day.day)}
+          <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
+          {#each strip as s, i (i)}
             <div class="cell" data-day={s.day.day}>
               {#each s.events as e (e.key)}
                 <button
