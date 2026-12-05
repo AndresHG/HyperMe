@@ -207,6 +207,23 @@ final class BubbleTests: XCTestCase {
         controller.pressEnded(at: NSPoint(x: 460, y: 310))
     }
 
+    /// Review of PR 513, the wiring: a real glide (the panel ordered in, far off every screen)
+    /// ends through AppKit's own animation completion, which clears `gliding`, and it lands on
+    /// its place. With the animator's `setFrameOrigin` the completion ran but the window never
+    /// moved: the snap's glide left Hyper where it was dropped.
+    func testARealGlideEndsThroughItsCompletion() {
+        let controller = makeShownController()
+        defer { controller.apply(.show(false)) }
+        controller.apply(.place(x: offscreen + 200, y: offscreen, glideMs: 60))
+        XCTAssertTrue(controller.gliding)
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while controller.gliding, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        XCTAssertFalse(controller.gliding, "the completion ran")
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: offscreen + 200, y: offscreen))
+    }
+
     /// A drag that comes back under the slop is still a drag: it started once and ends once.
     func testADragThatComesBackIsStillOneDrag() {
         let controller = makeController()

@@ -339,7 +339,11 @@ public final class BubbleController {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = glide
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrameOrigin(origin)
+            // A window's animatable property is its frame through `setFrame(_:display:)`; the
+            // animator's `setFrameOrigin` ran its completion but left the window where it was
+            // (found by testARealGlideEndsThroughItsCompletion, 5 December 2026).
+            panel.animator().setFrame(
+                NSRect(origin: origin, size: panel.frame.size), display: false)
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated { self?.glideEnded(token) }
         }
@@ -353,7 +357,7 @@ public final class BubbleController {
         gliding = false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
-            panel.animator().setFrameOrigin(panel.frame.origin)
+            panel.animator().setFrame(panel.frame, display: false)
         }
     }
 
