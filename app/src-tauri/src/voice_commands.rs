@@ -119,7 +119,7 @@ impl Said {
 }
 
 /// A tool's plain label on the Commands page.
-fn label_of(tool: &str) -> &'static str {
+pub(crate) fn label_of(tool: &str) -> &'static str {
     match tool {
         "add_tasks" => "Task",
         "update_task" => "Task change",
@@ -163,7 +163,11 @@ impl End {
 /// The command log's row for a command that ended `end` (#284). `undo` is kept only for a
 /// command still done: a ⌘Z on its card ends it Undone, with no record, so the Commands page
 /// can never undo it again.
-fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::history::NewCommand {
+pub(crate) fn log_row(
+    end: End,
+    said: &Said,
+    undo: Option<Undo>,
+) -> hyperme_platform::history::NewCommand {
     let undo = undo
         .filter(|_| matches!(end, End::Done | End::Confirmed))
         .and_then(|u| serde_json::to_string(&u).ok());

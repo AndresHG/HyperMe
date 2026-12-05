@@ -187,6 +187,18 @@ pub fn said(target: &Target) -> Said {
     }
 }
 
+/// A Draft's root span (spec 381 R-33): `draft::prepare` run inside it records the read, the
+/// answer's tokens, the outcome and the model; the app adds the provider. Numbers and names only.
+pub fn draft_root() -> tracing::Span {
+    tracing::info_span!(
+        hyperme_core::trace::DRAFT,
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+        answers_provider = tracing::field::Empty,
+        answers_model = tracing::field::Empty,
+    )
+}
+
 /// The account's label from its id: `personal` from `google:personal`.
 fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
@@ -443,16 +455,36 @@ mod app {
         target: Target,
         said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
+        use tracing::Instrument;
         crate::runtime::show_command_notice(app, writing());
         let cards = OpenCards::default();
-        let prepared =
-            hyperme_core::approval::within(DEADLINE, &cards, prepare(app, &target, &cards))
-                .await
-                .unwrap_or(Err(Prepare::TooLong));
+        // The Draft's trace (R-33): press to card, the read and the answer as its spans.
+        let root = draft_root();
+        let prepared = hyperme_core::approval::within(
+            DEADLINE,
+            &cards,
+            prepare(app, &target, &cards).instrument(root.clone()),
+        )
+        .await
+        .unwrap_or(Err(Prepare::TooLong));
+        match &prepared {
+            Err(Prepare::TooLong) => {
+                root.record("outcome", "failed");
+                root.record("error_kind", "deadline");
+            }
+            Err(Prepare::Not(_)) => {
+                root.record("outcome", "failed");
+                root.record("error_kind", "setup");
+            }
+            // `draft::prepare` recorded its own outcome and logged its failure by kind.
+            _ => {}
+        }
         // The switch went off meanwhile: the answer is not used (R-2).
         let place = match place(app, &target.account) {
             Ok(place) => place,
             Err(why) => {
+                // The switch went off: no card was shown.
+                root.record("outcome", "dropped");
                 return ended(
                     app,
                     said,
@@ -481,6 +513,8 @@ mod app {
                     thread: ready.thread,
                 };
                 let Ok(found) = place.connector() else {
+                    root.record("outcome", "failed");
+                    root.record("error_kind", "setup");
                     return ended(
                         app,
                         said,
@@ -500,8 +534,7 @@ mod app {
                 failed_view("No draft", &why, true),
             ),
             Err(Prepare::Error(error)) => {
-                // Logged by its kind only, never a body (R-30).
-                tracing::warn!("draft: {}", kind_of(&error));
+                // `draft::prepare` logged it by its kind only, never a body (R-30).
                 let line = error.words(&label);
                 if error.retry() {
                     (
@@ -517,16 +550,6 @@ mod app {
                     )
                 }
             }
-        }
-    }
-
-    /// The kind of a failure, for the log: no words of the server or the model.
-    fn kind_of(error: &PrepareError) -> &'static str {
-        match error {
-            PrepareError::NotApproved(_) => "not approved",
-            PrepareError::SignInAgain => "sign in again",
-            PrepareError::Read => "read failed",
-            PrepareError::Model(_) => "model failed",
         }
     }
 
@@ -559,6 +582,7 @@ mod app {
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;
+        tracing::Span::current().record("answers_provider", place.config.answers.provider.as_str());
         let cached = crate::tasks::shared_store(app)
             .and_then(|store| store.all(Some(&target.account)).ok())
             .unwrap_or_default();
@@ -711,16 +735,35 @@ mod app {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
         });
-        let end = run_draft(
-            &server,
-            connector,
-            &place.entry,
-            draft::arguments(&card.fields, &card.body),
-            &hyperme_providers::actions::Pressed,
-            approver,
-            DRAFT_WRITE_LIMIT,
-        )
-        .await;
+        // The save's own trace (R-33): the one write, its outcome and its kind.
+        let root = tracing::info_span!(
+            hyperme_core::trace::DRAFT_WRITE,
+            outcome = tracing::field::Empty,
+            error_kind = tracing::field::Empty,
+        );
+        let end = {
+            use tracing::Instrument;
+            run_draft(
+                &server,
+                connector,
+                &place.entry,
+                draft::arguments(&card.fields, &card.body),
+                &hyperme_providers::actions::Pressed,
+                approver,
+                DRAFT_WRITE_LIMIT,
+            )
+            .instrument(root.clone())
+            .await
+        };
+        match &end {
+            Ok(DraftEnd::Saved { .. }) => root.record("outcome", "saved"),
+            Ok(DraftEnd::Dropped) => root.record("outcome", "dropped"),
+            Err(why) => {
+                root.record("error_kind", write_kind(why));
+                root.record("outcome", "failed")
+            }
+        };
+        drop(root);
         match end {
             Ok(DraftEnd::Saved { link }) => {
                 // The thread keeps the line, never the draft (R-24).
@@ -749,6 +792,7 @@ mod app {
                 )
             }
             Err(ActionError::TimedOut(line)) => {
+                tracing::warn!("draft write: timed_out");
                 said.steps.push("No answer in time".to_owned());
                 ended(app, said, End::Failed, failed_view("Draft", &line, false))
             }
@@ -765,7 +809,7 @@ mod app {
         match error {
             ActionError::Refused(_) => "refused",
             ActionError::Connector(_) => "connector",
-            ActionError::TimedOut(_) => "timed out",
+            ActionError::TimedOut(_) => "timed_out",
         }
     }
 
