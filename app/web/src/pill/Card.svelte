@@ -164,7 +164,9 @@
     {:else}
     <div class="keys">
       {#if card.main}
-        <button class="main" disabled={card.draft ? !card.draft.ready : false} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}{#if held && (!card.draft || card.draft.ready)}<kbd>{mainKey(card.step)}</kbd>{/if}</button>
+        <!-- Spec 27, R-15 (owner, 5 December 2026): on a done card Undo is a plain button, not the
+             highlighted one, so it never reads as "accept"; it still answers ⌘Z. -->
+        <button class:main={card.step !== 'done'} disabled={card.draft ? !card.draft.ready : false} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}{#if held && (!card.draft || card.draft.ready)}<kbd>{mainKey(card.step)}</kbd>{/if}</button>
       {/if}
       {#if card.second}
         <button onclick={() => commands.cardCommandSecond(card.serial)}>{card.second}{#if held}<kbd>⌘↵</kbd>{/if}</button>

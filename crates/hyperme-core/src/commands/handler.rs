@@ -2,7 +2,9 @@
 //! that is neither a question nor an edit to a [`CommandHandler`]. The handler, in the app, works
 //! out what was meant (stages 1 to 3, within the deadline, R-20) and either takes it, leaving a
 //! card the app shows once the dictation has ended (the done, choice, best-guess or ticket
-//! card), or hands it back: to be pasted as a dictation (R-23) or asked as a question.
+//! card, or the "didn't understand" card), or hands it back as a question. It never hands
+//! the words back to be pasted: words routed by the name or the command key are always a
+//! command (R-23 as amended 5 December 2026), so [`Ran`] has no way to say "paste".
 //!
 //! Interactive cards never run inside the engine: the dictation ends as soon as the handler has
 //! decided, so the next dictation is never held up by a card waiting for a key.
@@ -42,8 +44,6 @@ pub struct Command {
 pub enum Ran {
     /// The handler took it; its card follows once the dictation has ended.
     Taken,
-    /// Not a command after all: paste the words as a dictation (R-23).
-    Paste,
     /// A question: the engine hands it to the question handler.
     Question,
     /// The message names what failed (the provider, the deadline) and never holds a key. The

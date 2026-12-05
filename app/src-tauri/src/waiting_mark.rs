@@ -216,4 +216,26 @@ mod tests {
         );
         assert!(unseen_items(&[], &[], &[], false, &[]).is_empty());
     }
+
+    /// R-12, R-13 (owner's live check, 5 December 2026): Home's dot turning on for a new item in
+    /// Today makes the mark send a task, breathing; a look at Today clears it.
+    #[test]
+    fn a_new_today_item_breathes_as_a_task_until_today_is_seen() {
+        let mut mark = Mark::new();
+        assert_eq!(
+            mark.update(&unseen_items(&[], &[], &[], false, &[])),
+            Sends::default()
+        );
+        let sends = mark.update(&unseen_items(&[], &[], &[], true, &[]));
+        assert_eq!(sends.waiting, Some(WaitingKind::Task));
+        assert_eq!(sends.ring, Some((true, true)));
+        let looked = mark.look(Group::Today);
+        assert_eq!(looked.waiting, Some(WaitingKind::None));
+        assert_eq!(looked.ring, Some((false, false)));
+        // `today_seen` turns the dot off before it looks: that read sends nothing more.
+        assert_eq!(
+            mark.update(&unseen_items(&[], &[], &[], false, &[])),
+            Sends::default()
+        );
+    }
 }

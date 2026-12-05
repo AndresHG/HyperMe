@@ -542,6 +542,13 @@ export const commands = {
 	 *  had it, and the sheet takes its keys again.
 	 */
 	sheetAskRelease: (escape: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", { escape }, options),
+	/**
+	 *  A click on the box's microphone (R-16, R-23): starts a dictation into the box, the box taking
+	 *  the cursor, or ends the one it started; `cancel` (Esc in the box) cancels a dictation into
+	 *  the box. Returns whether a dictation started, so the page puts the cursor in the box only
+	 *  then. Its words arrive as `ask-text` and are sent only on ↵.
+	 */
+	sheetAskDictate: (cancel: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("sheet_ask_dictate", { cancel }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -583,6 +590,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
 	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
@@ -760,6 +768,12 @@ export type ApprovalLine_Serialize = {
 	 */
 	action: string | null,
 };
+
+/**
+ *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
+ *  colour; false once it stops listening.
+ */
+export type AskListening = boolean;
 
 /**
  *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's

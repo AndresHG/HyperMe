@@ -91,6 +91,16 @@ pub fn sheet_ask_release(app: AppHandle, escape: bool) {
     crate::runtime::ask_release(&app, escape);
 }
 
+/// A click on the box's microphone (R-16, R-23): starts a dictation into the box, the box taking
+/// the cursor, or ends the one it started; `cancel` (Esc in the box) cancels a dictation into
+/// the box. Returns whether a dictation started, so the page puts the cursor in the box only
+/// then. Its words arrive as `ask-text` and are sent only on ↵.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn sheet_ask_dictate(app: AppHandle, cancel: bool) -> Result<bool, String> {
+    crate::runtime::ask_mic(&app, cancel)
+}
+
 /// Text typed in the box and sent with ↵ (R-23): through the command router as if said after
 /// the name. A command shows its card, which closes the sheet and gives the keyboard back; a
 /// question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and

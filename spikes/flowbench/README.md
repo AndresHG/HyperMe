@@ -224,31 +224,57 @@ Then drop `es-01 en-01` for all samples, and repeat with `--stt-provider deepgra
   did not on 25 November 2026: the session was refused (see `--vocab` above).
   Not verified there: the exact form of Speechmatics `language_hints`.
 
-## 9. Time voice-command stages (spec 27, slice 1)
+## 9. Score voice-command models (spec 27)
 
-`--commands` times stages 2 and 3 of a voice command (`specs/27-voice-commands/spec.md`):
-the classifier (one short request that answers with a command name, on the cleanup model) and
-the fields (one tool-calling request). It reads the synthetic command texts in `commands.json`
-(English and Spanish, written for the bench, never spoken by anyone), warms each connection,
-then sends the requests one after another and times each from send to the parsed answer.
-Release to card adds the 0.1 speech times given with `--stt-ms`, pairing every speech time with
-every command.
+`--commands` runs each case in `commands.json` through the app's own command stages
+(`specs/27-voice-commands/spec.md`) and scores each stage 3 model. The bench depends on
+`hyperme-core` and `hyperme-providers`, so what it measures is what ships: the router strips
+"Hyper, ", stage 1 matches the default config's keyword rows (with a GitHub account connected,
+so the ticket row is on), stage 2 asks the classifier when no single row decides, and stage 3 is
+the app's one tool-calling request with its prompt, tool schemas, schema check, one retry of an
+invalid call and date check (`Stages::understand`, `ChatModel`). The context is the Mac's clock
+and time zone, the app's day rules and an empty personal dictionary. No fallback model is used.
 
-Models are `provider:model[:effort]`, with `provider` one of `groq`, `openai`, `anthropic` or
-`cerebras`; each reads its key from `<PROVIDER>_API_KEY`. Repeat `--fields` to compare models:
+Each case names the tool it expects (`expect`: a name, or a list of names that are all right),
+and for tasks how many (`tasks`) and the day of the first task (`day`: `today`, `tomorrow` or
+`none`; leave it out to not check the day). Cases are written for the bench, in English and
+Spanish, never spoken by anyone; `--commands-file` takes another file of the same shape, such
+as a private one outside the repository. A case is scored as one of: right (tool, task count
+and day), wrong count, wrong day (no date, another date, or a date the card would show twice
+because the words and the model disagree), wrong tool, **pasted as dictation** (a real command
+the app would paste: the worst miss), invalid call (refused after its retry), or failed. The
+report gives per model: those counts, right by language, how many cases went to the classifier,
+stage 3 p50 / p90 (a retry included), stages 1 to 3 p50 / p90, and how many cases plus the
+slowest `--stt-ms` speech time pass the app's 4 s deadline. It names misses by case id, run,
+verdict, tool and route only, never the words or the fields, and so does the console.
+
+Models are `provider:model[:effort]`, with `provider` one of `groq`, `openai`, `anthropic`,
+`cerebras` or `gemini`, and `off` for no `reasoning_effort`; each reads its key from
+`<PROVIDER>_API_KEY`. Model names come only from the command line. Repeat `--fields` to compare.
+The app's keys are one keychain item (service `HyperMe`, account `HyperMe keys`, a JSON object
+by provider). Reading it shows a keychain dialog; nothing is printed:
 
 ```bash
-GROQ_API_KEY=$(security find-generic-password -a "$USER" -s GROQ_API_KEY -w) \
-OPENAI_API_KEY=$(security find-generic-password -a "$USER" -s OPENAI_API_KEY -w) \
-cargo run --release -- --commands --runs 2 \
+keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w)
+export GROQ_API_KEY=$(printf %s "$keys" | jq -r .groq)
+export OPENAI_API_KEY=$(printf %s "$keys" | jq -r .openai)
+unset keys
+CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 2 \
   --classifier groq:openai/gpt-oss-20b:low \
-  --fields openai:gpt-6-luna:none --fields groq:openai/gpt-oss-20b:low
+  --fields openai:gpt-6-luna:none --fields openai:gpt-6-luna:low \
+  --fields openai:gpt-6-luna:medium --fields openai:gpt-6.1-terra:none \
+  --fields groq:openai/gpt-oss-20b:low --fields groq:openai/gpt-oss-120b:medium
 ```
 
-These are real paid calls: a 30-command run with two stage 3 models costs about a cent. On a
-free Groq tier they also use the day's token allowance that dictation's cleanup shares, so keep
-runs few. The report is printed and written to `target/command-stages.md`, never to
-`docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
+OpenAI's model pages (checked 5 December 2026) say `gpt-6-luna` supports function calling on
+Chat Completions only with `reasoning_effort` `none`; the app uses Chat Completions, so the
+`low` and `medium` runs are expected to fail fast, which the run confirms or refutes.
+
+These are real paid calls: 55 cases, 2 runs and the six models above are about 660 stage 3
+requests of about 1,500 tokens, about USD 0.50 in all (most of it `gpt-6.1-terra`), and 20 to
+30 minutes. On a free Groq tier they also use the day's token allowance that dictation's cleanup
+shares, so keep runs few. The report is printed and written to `target/command-models.md`,
+never to `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
 
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
@@ -301,8 +327,8 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--mic` | | Live microphone instead of samples |
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
-| `--commands` | off | Time voice-command stages 2 and 3 (section 9) |
-| `--commands-file PATH` | `commands.json` | Command texts for `--commands` |
+| `--commands` | off | Score voice-command models through the app's stages (section 9) |
+| `--commands-file PATH` | `commands.json` | Command cases for `--commands` |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
 | `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare |
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
@@ -358,7 +384,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/stt/deepgram.rs` | Deepgram streaming WebSocket |
 | `src/stt/ws.rs` | What the streaming providers share: socket, reader, end of speech |
 | `src/net.rs` | TCP round trips, `--net` |
-| `src/commands.rs` | `--commands`: the classifier and tool-call requests, their timing |
+| `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |
