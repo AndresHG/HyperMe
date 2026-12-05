@@ -595,7 +595,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
 - AC-12 *(fake)*: A new Today item and each R-17 source set the ring; showing the Today tab clears
   Today's part and its "new" marks, the Waiting tab clears the waiting part, Home's Home page clears
   both, and Home's sidebar dot follows; the native bubble (a fake) receives `ring(on, breathe)` with
-  the breaths only for something not seen before. (R-12, R-13)
+  the breaths only for something not seen before, and on Hyper `set_waiting(kind)` once per change.
+  (R-12, R-13) *Slice 5 delivers all but Home's part: Home's Home page clears Today's part only and
+  the dot follows Today's new items only, until Home lists waiting items (issue 536).*
 - AC-13 *(fake)*: An answer card of one line shows "Open in Chat ⌘O", and ⌘O opens Home at that
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;

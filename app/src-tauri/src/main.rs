@@ -556,6 +556,31 @@ mod tests {
                 "{path} gives the keyboard back"
             );
         }
+        // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
+        // does, so nothing after it hides the card or leaves its keys held; every other path
+        // that ends the sheet drops what was held.
+        let hide = &runtime[runtime.find("fn hide_as(").expect("hide_as")..];
+        let hide = &hide[..hide.find("\n}\n").expect("end of fn")];
+        let rise = hide
+            .find("rise_held(app)")
+            .expect("hide_as rises held cards");
+        assert!(
+            !hide[rise..].contains("emit"),
+            "nothing is emitted after the card rises"
+        );
+        assert!(
+            !hide[rise..].contains("place("),
+            "nothing moves the panel after it"
+        );
+        for path in ["fn show_when(", "fn show_card_as("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(
+                body.contains("shared.held.clear()"),
+                "{path} drops held cards"
+            );
+            assert!(!body.contains("rise_held("), "{path} does not rise them");
+        }
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

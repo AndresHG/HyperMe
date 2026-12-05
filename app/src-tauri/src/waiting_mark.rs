@@ -85,6 +85,12 @@ fn read_then(app: &AppHandle, looked: Option<Group>) {
             Ok(t) => t.stale,
             Err(e) if crate::tasks::state(&app).is_ok() => {
                 tracing::warn!("waiting mark: tasks: {e}");
+                // The owner's look still counts, over the last good read.
+                if let Some(group) = looked {
+                    let mut mark = lock(&MARK);
+                    let sends = mark.look(group);
+                    crate::native_bubble::mac::send_mark(&app, sends);
+                }
                 return;
             }
             Err(_) => Vec::new(),
