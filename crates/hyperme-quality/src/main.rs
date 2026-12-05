@@ -31,8 +31,11 @@ usage:
                        [--out FILE]
   hyperme-quality mail --set crates/hyperme-quality/sets/mail [--config FILE] [--drafts 20]
                        [--summaries 10] [--pace-ms N] [--network TEXT] [--out FILE] [--dry-run]
+                       [--judge-model MODEL [--judge-provider ID] [--judge-price IN,OUT]]
 
 `mail` reads no config unless --config names one: it never opens the app's data folder.
+--judge-model scores each answer with that model (on the answers provider, or
+--judge-provider) against a rubric; --judge-price is its US dollars per million tokens.
 
 Keys come from SPEECHMATICS_API_KEY / GROQ_API_KEY (the provider name in capitals, then
 _API_KEY), or else from the keychain entries the app uses.
@@ -78,6 +81,9 @@ struct Options {
     drafts: Option<u64>,
     summaries: Option<u64>,
     dry_run: bool,
+    judge_model: Option<String>,
+    judge_provider: Option<String>,
+    judge_price: Option<(f64, f64)>,
 }
 
 impl Options {
@@ -127,6 +133,17 @@ impl Options {
                 "--drafts" => o.drafts = Some(number(value()?)?),
                 "--summaries" => o.summaries = Some(number(value()?)?),
                 "--dry-run" => o.dry_run = true,
+                "--judge-model" => o.judge_model = Some(value()?),
+                "--judge-provider" => o.judge_provider = Some(value()?),
+                "--judge-price" => {
+                    let v = value()?;
+                    let parsed = v
+                        .split_once(',')
+                        .and_then(|(i, o)| Some((i.trim().parse().ok()?, o.trim().parse().ok()?)));
+                    o.judge_price = Some(parsed.ok_or_else(|| {
+                        format!("--judge-price takes IN,OUT dollars per million, not {v:?}")
+                    })?);
+                }
                 other => return Err(format!("unknown option {other}\n\n{USAGE}")),
             }
         }
@@ -341,7 +358,7 @@ fn mail(o: &Options) -> Result<(), String> {
             .join(", ")
     };
     eprintln!(
-        "Answers model: {} `{}`, reasoning {} (config: {config_from})\n{} drafts: {}\n{} summaries: {}\n{} paid requests",
+        "Answers model: {} `{}`, reasoning {} (config: {config_from})\n{} drafts: {}\n{} summaries: {}\n{} paid requests, and as many judge requests with --judge-model",
         a.provider,
         a.model,
         a.reasoning_effort,
@@ -351,6 +368,13 @@ fn mail(o: &Options) -> Result<(), String> {
         ids(&summaries),
         drafts.len() + summaries.len(),
     );
+    let judge_provider = o
+        .judge_provider
+        .clone()
+        .unwrap_or_else(|| a.provider.clone());
+    if let Some(m) = &o.judge_model {
+        eprintln!("Judge: {judge_provider} `{m}`");
+    }
     if o.dry_run {
         return Ok(());
     }
@@ -363,6 +387,26 @@ fn mail(o: &Options) -> Result<(), String> {
         hyperme_providers::any::cleanup_with_fallback(&config, &keys).map_err(|e| e.message)?;
     let model =
         hyperme_providers::any::answers_model(&config, &keys, &cleanup).map_err(|e| e.message)?;
+    let judge = match &o.judge_model {
+        None => None,
+        Some(m) => {
+            let endpoint = config
+                .provider(&judge_provider)
+                .map(|p| p.endpoint.clone())
+                .ok_or_else(|| format!("{judge_provider} is not in the provider catalogue"))?;
+            let key = key(config.key_account(&judge_provider))?;
+            Some(
+                hyperme_providers::commands::ChatModel::new(
+                    &judge_provider,
+                    &endpoint,
+                    m,
+                    "off",
+                    &key,
+                )
+                .map_err(|e| e.message)?,
+            )
+        }
+    };
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let deadline = Duration::from_millis(a.deadline_ms);
     let pace = Duration::from_millis(o.pace_ms.unwrap_or(500));
@@ -400,6 +444,23 @@ fn mail(o: &Options) -> Result<(), String> {
             runs.push(r);
             tokio::time::sleep(pace).await;
         }
+        if let Some(judge) = &judge {
+            for r in &mut runs {
+                r.judged = mail::judge(judge, pull, &set, r).await;
+                if let Some(j) = &r.judged {
+                    eprintln!(
+                        "judge {:?} {}: {}",
+                        r.kind,
+                        r.thread,
+                        match j {
+                            Ok(s) => format!("right {}", s.right),
+                            Err(e) => e.clone(),
+                        }
+                    );
+                }
+                tokio::time::sleep(pace).await;
+            }
+        }
         runs
     });
     let date = command("date", &["+%F"]).unwrap_or_default();
@@ -420,7 +481,10 @@ fn mail(o: &Options) -> Result<(), String> {
         drafts.len(),
         summaries.len(),
     );
-    let summary = mail::markdown(&runs, price, &heading);
+    let mut summary = mail::markdown(&runs, price, &heading);
+    if let Some(m) = &o.judge_model {
+        summary.push_str(&mail::judge_markdown(&runs, o.judge_price, m));
+    }
     println!("\n{summary}");
     let texts = unused(dir, &format!("mail-texts-{date}"), "md");
     std::fs::write(&texts, mail::texts(&runs))

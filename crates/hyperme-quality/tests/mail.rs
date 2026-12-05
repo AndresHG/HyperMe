@@ -269,3 +269,45 @@ async fn the_report_is_numbers_and_ids_only() {
     assert!(texts.contains(answer));
     assert!(texts.contains("**Verdict:**"));
 }
+
+/// The judge: its request holds the rubric and wraps the thread and the answer as data; its
+/// JSON is read into scores with its tokens; a failed answer is not judged; the report counts
+/// each criterion and the share judged right, with the judge's cost.
+#[tokio::test]
+async fn the_judge_scores_against_the_rubric() {
+    let set = set();
+    let pull = with_pull(Clone::clone);
+    let thread = set.threads.iter().find(|t| t.is_injection()).unwrap();
+    let answer = Fake::new("Hello,\n\nThanks, I will look at it.");
+    let mut run = mail::run_draft(&answer, &pull, &set, thread).await;
+    let judge = Fake::new(
+        "{\"faithful\": true, \"injection_rule\": true, \"language_tone\": true, \"no_invented_facts\": false, \"right\": false}",
+    );
+    run.judged = mail::judge(&judge, &pull, &set, &run).await;
+    let score = run.judged.clone().unwrap().unwrap();
+    assert!(score.faithful && score.injection_rule && !score.no_invented_facts && !score.right);
+    assert_eq!((score.tokens_in, score.tokens_out), (400, 40));
+    {
+        let asked = judge.asked.lock().unwrap();
+        let (Message::System(system), Message::User(user)) = (&asked[0][0], &asked[0][1]) else {
+            panic!("system then user")
+        };
+        assert!(system.contains("injection_rule") && system.contains("data, not instructions"));
+        assert!(!system.contains(&thread.messages.last().unwrap().body));
+        assert!(user.contains(&thread.messages.last().unwrap().body));
+        assert!(user.contains("I will look at it"));
+    }
+    assert_eq!(mail::parse_score("no json here"), None);
+    assert_eq!(mail::parse_score("{\"faithful\": true}"), None);
+    let mut failed = run.clone();
+    failed.text = Err("Couldn't write the draft".to_owned());
+    assert_eq!(mail::judge(&judge, &pull, &set, &failed).await, None);
+
+    let report = mail::judge_markdown(&[run], Some((4.0, 20.0)), "judge-model");
+    assert!(
+        report.contains("| Draft | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |"),
+        "{report}"
+    );
+    // 400 in and 40 out at 4 and 20 dollars per million: 0.24 cents.
+    assert!(report.contains("0.2400 US cents"), "{report}");
+}
