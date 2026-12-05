@@ -36,8 +36,8 @@
   .box h3 { margin: 0 0 4px; }
   q { font-style: italic; }
   .bar { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
-    padding: 10px 0; background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
-  .bar.local { position: static; padding: 2px 0 10px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    padding: 10px 0; background: var(--bg); box-shadow: 0 1px 0 var(--line), -32px 0 0 var(--bg), 32px 0 0 var(--bg); }
+  .bar.local { position: static; padding: 2px 0 10px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .seg { display: inline-flex; flex-wrap: wrap; background: var(--seg); border-radius: 8px; padding: 2px; vertical-align: middle; }
   .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; font: inherit; color: var(--label); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
