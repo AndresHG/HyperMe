@@ -307,12 +307,24 @@ around Hyper, still open above, are put to him in
    turning into the icon (adds an icon to QS-6). No number on Hyper in any of them.
 2. The hover label: A as today; B refined in the same place (recommended); C beside the head with
    a hint of Hyper's glass.
-3. While dictating: A, two sets of bars as today; B, Hyper's pill only, with nothing beside it
-   unless there is something to say (recommended).
-4. The small bubble for words, if 3B: A, the pill's own capsule beside Hyper (recommended); B, a
-   speech bubble with a tail (an exception to U-8).
-5. When Hyper tells you something, a preview for later: A, as drawn (recommended); B, quieter;
+3. While dictating, one set of bars: A, Hyper's pill only, as pull request 506 proposes (open, in
+   review, not merged; recommended, waiting for his yes); B, both, as in his installed build. His
+   words about the installed build, relayed by the 0.2 coordinator (5 December 2026): "now I'm
+   dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So
+   it's a bit weird."
+4. The short words beside Hyper: A, the pill's own capsule (recommended); B, a speech bubble with
+   a tail (an exception to U-8). And an error with Retry: A, today's red-edged capsule
+   (recommended); B, a small card that says the words are saved.
+5. Working with Reduce motion on: A, as built (a still pose looking up, the dot at rest); B, the
+   dot held beside the head, up and to the right (recommended).
+6. When Hyper tells you something, a preview for later: A, as drawn (recommended); B, quieter;
    C, the card only.
+
+**Decided, not a question on the page:** hands-free on Hyper's own pill. His words, relayed by the
+0.2 coordinator (5 December 2026): "when I do the double FN. It only works on the old pill. The new
+pill doesn't work. … Just mimic, like just copying what we have. But yes, we definitely need to fix
+this." Hyper's dictation pill gets the ✕ and ✓ copied from the old pill; the behaviour side is
+building it. Round six shows a drawing of it, not the built thing.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
