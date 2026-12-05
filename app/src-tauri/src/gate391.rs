@@ -140,6 +140,8 @@ pub fn event(app: &AppHandle, event: Event) {
         Event::DragEnded { .. } => "drag_ended",
         Event::ScreensChanged => "screens_changed",
         Event::ClickedOutside => "clicked_outside",
+        Event::Cancel => "cancel",
+        Event::Finish => "finish",
     };
     focus(app, name, 0);
     let app = app.clone();

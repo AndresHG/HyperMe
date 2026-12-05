@@ -38,6 +38,9 @@ pub enum Change {
     Hide,
     /// The previous view stays as it is (its own timer hides it).
     Keep,
+    /// Nothing shows because Hyper draws the dictation (spec 391, R-48): the panel empties as
+    /// when a pill state takes its place, so a card on it leaves as [`AnswerLeaves::FollowUp`].
+    Clear,
 }
 
 fn show(kind: &'static str, label: &str, hide_after_ms: Option<u64>) -> Change {
@@ -141,6 +144,140 @@ pub fn rest(show_while_idle: bool) -> Change {
 /// owner never sees two bubbles (R-45). Without it, [`rest`] as in 0.1.
 pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
     rest(show_while_idle && !native_bubble)
+}
+
+/// The pill for a status with Hyper on screen or not (spec 391, R-48 as proposed on
+/// 5 December 2026): Hyper draws the recording, hands-free with its ✕ and ✓ (owner, the same day),
+/// and the plain working state itself (R-51), so the pill shows none of them and the owner never
+/// sees two dictation pills; every state with words still shows beside it. Without it (Linux,
+/// Windows, or Hyper hidden), [`change_for`].
+pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
+    match change_for(status) {
+        Change::Show(view)
+            if hyper_shown
+                && view.label.is_empty()
+                && matches!(view.kind, "recording" | "locked" | "working") =>
+        {
+            Change::Clear
+        }
+        other => other,
+    }
+}
+
+/// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
+/// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
+pub fn page_wants_level(hyper_shown: bool) -> bool {
+    !hyper_shown
+}
+
+#[cfg(test)]
+/// Every status, one of each variant, for the R-48 tests here and in `native_bubble`: a new
+/// variant fails to compile here until it is added, so they cover the whole set (review of
+/// PR 506).
+pub(crate) fn every_status() -> Vec<Status> {
+    let all = vec![
+        Status::Idle,
+        Status::Recording,
+        Status::Locked,
+        Status::Transcribing,
+        Status::Cleaning,
+        Status::Pasting,
+        Status::Done {
+            raw: false,
+            via: None,
+        },
+        Status::Done {
+            raw: false,
+            via: Some("Groq".into()),
+        },
+        Status::Done {
+            raw: true,
+            via: None,
+        },
+        Status::Cancelled,
+        Status::NothingHeard,
+        Status::StillWorking,
+        Status::SecureInput,
+        Status::Failed {
+            message: "no network".into(),
+            retry: false,
+        },
+        Status::Failed {
+            message: "no network".into(),
+            retry: true,
+        },
+        Status::Copied { raw: false },
+        Status::Copied { raw: true },
+        Status::Editing,
+        Status::Replaced { via: None },
+        Status::Replaced {
+            via: Some("Groq".into()),
+        },
+        Status::Edited { text: "x".into() },
+        Status::SelectTextFirst,
+        Status::NotAnEdit,
+        Status::SelectionTooLong { limit: 5000 },
+        Status::Question,
+        Status::Answered,
+        Status::Action,
+        Status::Acted,
+    ];
+    for status in &all {
+        match status {
+            Status::Idle
+            | Status::Recording
+            | Status::Locked
+            | Status::Transcribing
+            | Status::Cleaning
+            | Status::Pasting
+            | Status::Done { .. }
+            | Status::Cancelled
+            | Status::NothingHeard
+            | Status::StillWorking
+            | Status::SecureInput
+            | Status::Failed { .. }
+            | Status::Copied { .. }
+            | Status::Editing
+            | Status::Replaced { .. }
+            | Status::Edited { .. }
+            | Status::SelectTextFirst
+            | Status::NotAnEdit
+            | Status::SelectionTooLong { .. }
+            | Status::Question
+            | Status::Answered
+            | Status::Action
+            | Status::Acted => {}
+        }
+    }
+    all
+}
+
+/// What becomes of an answer card's thread when the card leaves the panel (spec 271).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerLeaves {
+    /// Something takes the card's place (a pill state, another card, or a dictation Hyper draws):
+    /// the thread waits for the dictation, which a question continues (R-5); `cancel` stops an
+    /// answer still streaming.
+    FollowUp { thread: i64, cancel: bool },
+    /// The panel empties for good: the card is closed, its answer stops and, with Keep chats off,
+    /// its thread goes (R-20, R-23).
+    Closed { thread: i64 },
+}
+
+/// The fate of the card leaving the panel: `replaced` when something takes its place.
+pub fn answer_leaves(card: Option<&Card>, replaced: bool) -> Option<AnswerLeaves> {
+    let Some(Card::Answer(answer)) = card else {
+        return None;
+    };
+    let thread = answer.thread;
+    Some(if replaced {
+        AnswerLeaves::FollowUp {
+            thread,
+            cancel: answer_unfinished(answer),
+        }
+    } else {
+        AnswerLeaves::Closed { thread }
+    })
 }
 
 /// What the pill's panel does, from what is on it when the main thread gets to it (review of
@@ -1416,6 +1553,104 @@ mod tests {
         assert_eq!(rest_for(false, true), Change::Hide);
         assert_eq!(rest_for(true, false), rest(true));
         assert_eq!(rest_for(false, false), rest(false));
+    }
+
+    /// Spec 391, R-48 and AC-22 as proposed on 5 December 2026 (owner: "I see the old black pill
+    /// and the new Avatar transformed into a dictation pill"): while Hyper shows, it draws the
+    /// recording and the plain working state itself, so the pill's page shows neither; every
+    /// state with words (done, errors, retry, "Still working", "Editing…") is unchanged. Hands-free
+    /// too is Hyper's, with its ✕ and ✓ (owner, 5 December 2026: "when I do the double FN. It only
+    /// works on the old pill. The new pill doesn't work"). Without Hyper on screen (Linux,
+    /// Windows, Hyper hidden), the pill as in 0.1, hands-free bars and buttons included.
+    #[test]
+    fn while_hyper_shows_the_pill_draws_no_recording_look() {
+        let drawn_by_hyper = [
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+        ];
+        for status in every_status() {
+            assert_eq!(
+                change_with(&status, false),
+                change_for(&status),
+                "{status:?}"
+            );
+            let expected = if drawn_by_hyper.contains(&status) {
+                Change::Clear
+            } else {
+                change_for(&status)
+            };
+            assert_eq!(change_with(&status, true), expected, "{status:?}");
+        }
+    }
+
+    /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
+    /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
+    /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
+    #[test]
+    fn locked_with_hyper_shown_hides_the_web_hands_free_pill() {
+        assert_eq!(change_with(&Status::Locked, true), Change::Clear);
+        let Change::Show(view) = change_with(&Status::Locked, false) else {
+            panic!("without Hyper the hands-free pill shows");
+        };
+        assert_eq!(view.kind, "locked");
+    }
+
+    /// Spec 391, R-48, R-51: the page gets the level only when it draws bars, which with Hyper
+    /// on screen is never: Hyper draws them, hands-free's included.
+    #[test]
+    fn the_page_gets_the_level_only_when_it_draws_bars() {
+        assert!(page_wants_level(false));
+        assert!(!page_wants_level(true));
+    }
+
+    fn answer(thread: i64, done: bool) -> Card {
+        Card::Answer(AnswerView {
+            thread,
+            title: "Q".into(),
+            text: String::new(),
+            done,
+            failed: None,
+            note: None,
+        })
+    }
+
+    /// Review of PR 506 (spec 271, R-5, R-20): a dictation Hyper draws takes an answer card's
+    /// place as the recording pill did, so a question asked over it continues its thread and the
+    /// thread is never deleted; only an answer still streaming stops. A panel emptied for good
+    /// closes the card, as before.
+    #[test]
+    fn a_dictation_hyper_draws_keeps_the_answer_thread_for_a_follow_up() {
+        let replaced = |card: &Card| answer_leaves(Some(card), true);
+        assert_eq!(
+            replaced(&answer(7, true)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: false
+            })
+        );
+        assert_eq!(
+            replaced(&answer(7, false)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: true
+            })
+        );
+        assert_eq!(
+            answer_leaves(Some(&answer(7, true)), false),
+            Some(AnswerLeaves::Closed { thread: 7 })
+        );
+        assert_eq!(answer_leaves(None, true), None);
+        let alert = Card::Alert(AlertView {
+            title: "t".into(),
+            detail: "d".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert_eq!(answer_leaves(Some(&alert), true), None);
     }
 
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an

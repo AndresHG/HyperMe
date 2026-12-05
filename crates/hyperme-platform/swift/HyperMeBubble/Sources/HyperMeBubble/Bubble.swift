@@ -17,6 +17,10 @@ public enum BubbleEventKind: UInt8, Sendable {
     case screensChanged = 7
     /// A press in another app while the sheet is open (spec 391, R-43): Rust closes the sheet.
     case clickedOutside = 8
+    /// A click on the hands-free pill's ✕ (#167): Rust cancels the dictation, as the web pill's ✕.
+    case cancel = 9
+    /// A click on the hands-free pill's ✓: Rust finishes and pastes, as the web pill's ✓.
+    case finish = 10
 }
 
 public struct BubbleEvent: Equatable, Sendable {
@@ -38,6 +42,11 @@ public enum BubbleActivity: UInt8, Sendable {
     case done = 3
     /// Briefly after a failed dictation, then idle.
     case error = 4
+    /// Listening hands-free (the Locked status, a double press of Fn): the pill with ✕ and ✓.
+    case handsFree = 5
+
+    /// Whether a dictation records: held, or hands-free.
+    var listens: Bool { self == .listening || self == .handsFree }
 }
 
 /// What Rust asks of the bubble (R-47).
@@ -196,9 +205,20 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
+    /// Where the window server has the panel, in AppKit screen points; `nil` when it cannot say.
+    /// Read at the end of its drag (`windowServerFrame`); tests put their own here.
+    var serverFrame: @MainActor (NSWindow) -> NSRect? = windowServerFrame
+    /// The count of glides started; a glide's end acts only while it is the latest.
+    private(set) var glides = 0
+    /// A glide into a place runs: the panel is between places and left alone.
+    private(set) var gliding = false
     /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
+    /// When ✕ or ✓ was last reported (seconds since boot).
+    var lastButtonPress: TimeInterval?
+    /// The time now, seconds since boot (a closure so tests can move it).
+    var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     #if HYPER_SPIKE
     /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
@@ -274,7 +294,7 @@ public final class BubbleController {
         case .level(let level):
             // Only while listening: a level queued before Listening or after it is dropped, and
             // one that is not a number (NaN passes min and max) is never drawn.
-            guard state.activity == .listening, level.isFinite else { return }
+            guard state.activity.listens, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
@@ -328,11 +348,53 @@ public final class BubbleController {
             panel.setFrameOrigin(origin)
             return
         }
+        let token = startGlide()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = glide
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrameOrigin(origin)
+            // A window's animatable property is its frame through `setFrame(_:display:)`; the
+            // animator's `setFrameOrigin` ran its completion but left the window where it was
+            // (found by testARealGlideEndsThroughItsCompletion, 5 December 2026).
+            panel.animator().setFrame(
+                NSRect(origin: origin, size: panel.frame.size), display: false)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.glideEnded(token) }
         }
+    }
+
+    /// A press during a glide stops it where the panel is, so the drag starts from what is on
+    /// screen and the glide's end never pulls it away (review of PR 513).
+    func stopGlide() {
+        guard gliding else { return }
+        glides += 1
+        gliding = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().setFrame(panel.frame, display: false)
+        }
+    }
+
+    /// A glide starts; returns its token for `glideEnded`.
+    func startGlide() -> Int {
+        glides += 1
+        gliding = true
+        return glides
+    }
+
+    /// The glide `token` ended: if it is the latest and no press or drag runs, the panel is put
+    /// exactly at its place, so nothing that moved it during the glide leaves the bubble beside
+    /// Rust's place (bug of 5 December 2026). Only onto a screen that is there: a place on a
+    /// screen that went while it glided is left to the screen change Rust handles, never hidden.
+    func glideEnded(_ token: Int, screens: [NSRect] = NSScreen.screens.map(\.frame)) {
+        guard token == glides else { return }
+        gliding = false
+        let cell = NSRect(origin: state.origin, size: panel.frame.size)
+        let off = hypot(
+            panel.frame.origin.x - state.origin.x, panel.frame.origin.y - state.origin.y)
+        guard press == nil, !dragging, off >= 0.5,
+            screens.contains(where: { $0.intersects(cell) })
+        else { return }
+        panel.setFrameOrigin(state.origin)
     }
 
     // MARK: Pointer (screen points)
@@ -347,6 +409,7 @@ public final class BubbleController {
     }
 
     func pressBegan(at point: NSPoint) {
+        stopGlide()
         press = (point, panel.frame.origin)
         dragging = false
     }
@@ -354,7 +417,7 @@ public final class BubbleController {
     /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
     /// it); done and error come after it, so it may be. Rust agrees: its busy flag clears with the
     /// engine's Idle, which comes straight after Done or Failed.
-    var mayDrag: Bool { state.activity != .listening && state.activity != .working }
+    var mayDrag: Bool { !state.activity.listens && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {
@@ -392,19 +455,36 @@ public final class BubbleController {
     func pressEnded(at point: NSPoint) {
         guard press != nil else { return }
         pressMoved(to: point)
+        endPress(at: point)
+    }
+
+    /// The button is up after the window server's drag, the pointer last at `point`: the bubble
+    /// stays where the window server put it. AppKit's `frame` can still hold an earlier step of
+    /// the drag, even the frame from before it (bug of 5 December 2026: Rust snapped back to the
+    /// old place and the sheet opened beside it while Hyper sat where it was dropped), so the
+    /// window server's own bounds are read and AppKit is set to them before the drop is reported.
+    /// If it cannot say, the drop is the press's origin moved as far as the pointer, which held
+    /// the bubble at a fixed offset.
+    func windowServerDragEnded(at point: NSPoint) {
+        guard let press, dragging else { return }
+        let dropped =
+            serverFrame(panel)?.origin
+            ?? NSPoint(
+                x: press.origin.x + point.x - press.start.x,
+                y: press.origin.y + point.y - press.start.y)
+        panel.setFrameOrigin(dropped)
         endPress()
     }
 
-    /// The button is up after the window server's drag: the bubble stays where it put it.
-    func windowServerDragEnded() {
-        guard press != nil, dragging else { return }
-        endPress()
-    }
-
-    private func endPress() {
+    private func endPress(at point: NSPoint? = nil) {
+        let start = press?.start
         press = nil
         guard dragging else {
-            emit(BubbleEvent(kind: .click))
+            if let kind = buttonPressed(from: start, to: point) {
+                emitButton(kind)
+            } else if !justPressedButton {
+                emit(BubbleEvent(kind: .click))
+            }
             return
         }
         dragging = false
@@ -420,6 +500,61 @@ public final class BubbleController {
         pending = []
         queued.forEach(apply)
         updateLabel()
+    }
+}
+
+/// The window server's bounds for `window`, in AppKit screen points (bottom-left origin), or
+/// `nil` when it does not list the window. The bounds of the app's own windows need no permission.
+/// AppKit's `frame` lags the window server at the end of its drag (bug of 5 December 2026).
+@MainActor
+func windowServerFrame(_ window: NSWindow) -> NSRect? {
+    guard window.windowNumber > 0,
+        let list = CGWindowListCopyWindowInfo(
+            .optionIncludingWindow, CGWindowID(window.windowNumber)) as? [[String: Any]],
+        let dict = list.first?[kCGWindowBounds as String] as? NSDictionary,
+        let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary),
+        // The window server's top-left points flip on the main screen, the one at (0, 0).
+        let main = NSScreen.screens.first
+    else { return nil }
+    return NSRect(
+        x: bounds.minX, y: main.frame.maxY - bounds.maxY, width: bounds.width,
+        height: bounds.height)
+}
+
+/// A click this soon after ✕ or ✓ is the rest of a double-click, dropped: the dictation is over by
+/// then, and a click on the idle bubble would open the sheet (review of PR 515).
+let afterButtonQuiet: TimeInterval = 0.4
+
+extension BubbleController {
+    /// Whether ✕ or ✓ was pressed within `afterButtonQuiet`.
+    var justPressedButton: Bool {
+        guard let last = lastButtonPress else { return false }
+        return clock() - last < afterButtonQuiet
+    }
+
+    /// Reports ✕ (`.cancel`) or ✓ (`.finish`) and starts the quiet after it.
+    func emitButton(_ kind: BubbleEventKind) {
+        lastButtonPress = clock()
+        emit(BubbleEvent(kind: kind))
+    }
+
+    /// VoiceOver pressed a button: as a click on it, while the buttons show.
+    @discardableResult
+    func pressButton(_ button: HyperButton) -> Bool {
+        guard state.activity == .handsFree, view.hyper.buttonsShown else { return false }
+        emitButton(button == .cancel ? .cancel : .finish)
+        return true
+    }
+
+    /// The hands-free button pressed and let go on (#167): ✕ is cancel, ✓ is finish; nil for a
+    /// press anywhere else, or one that slid off the button it began on, which stays a click
+    /// (Rust ignores clicks while hands-free).
+    func buttonPressed(from start: NSPoint?, to end: NSPoint?) -> BubbleEventKind? {
+        guard state.activity == .handsFree, let start, let end,
+            let button = view.handsFreeButton(at: start, origin: panel.frame.origin),
+            view.handsFreeButton(at: end, origin: panel.frame.origin) == button
+        else { return nil }
+        return button == .cancel ? .cancel : .finish
     }
 }
 
@@ -462,6 +597,8 @@ final class BubbleView: NSView {
         return hyper
     }
     private var built: HyperLayer?
+    /// VoiceOver's ✕ and ✓ while they show.
+    private(set) var handsFreeElements: [HandsFreeElement] = []
     /// Whether Hyper's layers exist yet (tests).
     var hyperBuilt: Bool { built != nil }
     /// PLACEHOLDER for the ring when something waits, whose look is not decided: a still violet
@@ -513,10 +650,11 @@ final class BubbleView: NSView {
         ring.isHidden = true
         drawing.addSublayer(ring)
         layer?.addSublayer(drawing)
+        // Moves too, for the hands-free buttons' hover colours: only acted on while they show.
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero,
-                options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
                 owner: self))
         // The panel is deferred, so AppKit's first backing-properties call may come late or not
         // at all: start at the main screen's scale.
@@ -536,6 +674,7 @@ final class BubbleView: NSView {
     /// changed only in fields Hyper does not show, as the origin) attaches nothing and restarts
     /// nothing. The one exception is the level while listening, drawn once more (see below).
     func draw(_ state: DrawnState) {
+        defer { refreshHandsFreeAids() }
         let before = drawn
         drawn = state
         let next = modes.activity(state.activity)
@@ -562,6 +701,8 @@ final class BubbleView: NSView {
             resume(state, panel: panel)
             return
         }
+        // Hands-free before the mode, so a pill that morphs in already has its ✕ and ✓.
+        hyper.setHandsFree(state.activity == .handsFree)
         if let next { show(next, animated: true) }
         // Opened, closed, or moved to another side while open (a drag re-places the sheet).
         if panel != sheetPanel(before) { hyper.setPanel(panel) }
@@ -571,7 +712,7 @@ final class BubbleView: NSView {
         // only the level changed or nothing did. The draw does not see the command itself (the
         // controller passes only the state), so a repeated identical command while listening, as
         // Locked after Recording, also draws the bars once, which is harmless.
-        if state.activity == .listening, onlyLevelChanged(state, before) { drawLevel(state.level) }
+        if state.activity.listens, onlyLevelChanged(state, before) { drawLevel(state.level) }
         // Hover: Rust sent a label (R-47), not the pointer's entry.
         if before.label == nil, state.label != nil { hyper.wave() }
         // PLACEHOLDER contract for the ring (its look and Rust's contract are not decided): the
@@ -605,8 +746,9 @@ final class BubbleView: NSView {
     /// once.
     private func resume(_ state: DrawnState, panel: HyperPanel?) {
         hyper.setPanel(panel, animated: false)
+        hyper.setHandsFree(state.activity == .handsFree, animated: false)
         show(modes.shown, animated: false)
-        if state.activity == .listening, state.level != 0 { drawLevel(state.level) }
+        if state.activity.listens, state.level != 0 { drawLevel(state.level) }
         hyper.idleGestures = true
         #if HYPER_SPIKE
         // Shown already listening: its first frame is marked here.
@@ -671,7 +813,49 @@ final class BubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseEntered(with event: NSEvent) { controller?.pointerEntered() }
-    override func mouseExited(with event: NSEvent) { controller?.pointerLeft() }
+    override func mouseExited(with event: NSEvent) {
+        built?.setHovered(nil)
+        controller?.pointerLeft()
+    }
+
+    /// The hands-free button under the pointer takes its hover colours; nothing otherwise.
+    override func mouseMoved(with event: NSEvent) {
+        guard let built, built.handsFree else { return }
+        built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    /// VoiceOver's ✕ and ✓ while they show (the web pill's labels), after the view's own children.
+    override func accessibilityChildren() -> [Any]? {
+        (super.accessibilityChildren() ?? []) + handsFreeElements
+    }
+
+    /// The buttons' VoiceOver elements and tooltips follow whether they show: added when the
+    /// hands-free pill shows, removed when it goes or the bubble hides.
+    func refreshHandsFreeAids() {
+        let shows = live && built?.buttonsShown == true
+        guard shows == handsFreeElements.isEmpty else { return }
+        removeAllToolTips()
+        handsFreeElements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
+        for element in handsFreeElements {
+            if let frame = built?.buttonFrame(element.button) {
+                addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
+            }
+        }
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    /// A button's circle in screen points, or nil when it does not show.
+    func screenFrame(of button: HyperButton) -> NSRect? {
+        guard let frame = built?.buttonFrame(button) else { return nil }
+        let inWindow = convert(frame, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
+    /// The hands-free button at a screen point, with the panel at `origin`; nil when none shows.
+    func handsFreeButton(at point: NSPoint, origin: NSPoint) -> HyperButton? {
+        guard let built else { return nil }
+        return built.button(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         controller?.rightPress(at: NSEvent.mouseLocation)
@@ -688,7 +872,10 @@ final class BubbleView: NSView {
             controller.rightPress(at: NSEvent.mouseLocation)
             return
         }
-        controller.pressBegan(at: NSEvent.mouseLocation)
+        controller.pressBegan(at: window.convertPoint(toScreen: event.locationInWindow))
+        if let built, built.handsFree {
+            built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+        }
         let tick = 1.0 / Double(max(window.screen?.maximumFramesPerSecond ?? 60, 60))
         while true {
             let next = window.nextEvent(
@@ -698,6 +885,10 @@ final class BubbleView: NSView {
             // A release elsewhere ends the press too.
             if next?.type == .leftMouseUp || (next == nil && NSEvent.pressedMouseButtons & 1 == 0) {
                 controller.pressEnded(at: NSEvent.mouseLocation)
+                // No mouse moves come during the press: the hover follows where it let go.
+                if let built, built.handsFree {
+                    built.setHovered(built.button(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+                }
                 return
             }
             if controller.mayDrag, controller.passesSlop(NSEvent.mouseLocation) {
@@ -713,14 +904,55 @@ final class BubbleView: NSView {
         controller.beginDrag()
         window.performDrag(with: down)
         // `performDrag` may return before the button is up: wait for it, sampling for the probe.
+        // The pointer where the button came up: the mouse-up's own location when this loop sees
+        // it, else (`performDrag` took it) where the pointer is now.
+        var released = NSEvent.mouseLocation
         while NSEvent.pressedMouseButtons & 1 != 0 {
             let next = window.nextEvent(
                 matching: [.leftMouseDragged, .leftMouseUp],
                 until: Date(timeIntervalSinceNow: tick), inMode: .eventTracking, dequeue: true)
             controller.eventTime = next?.timestamp ?? ProcessInfo.processInfo.systemUptime
-            if next?.type == .leftMouseUp { break }
-            controller.sampleDrag(at: NSEvent.mouseLocation)
+            if let up = next, up.type == .leftMouseUp {
+                released = window.convertPoint(toScreen: up.locationInWindow)
+                break
+            }
+            released = NSEvent.mouseLocation
+            controller.sampleDrag(at: released)
         }
-        controller.windowServerDragEnded()
+        controller.windowServerDragEnded(at: released)
+    }
+}
+
+/// One hands-free button for VoiceOver (review of PR 515): the web pill's `aria-label` and
+/// tooltip, its circle on screen, and a press that acts as a click on it.
+final class HandsFreeElement: NSAccessibilityElement {
+    let button: HyperButton
+    /// Read only on the main thread, where AppKit asks (the view is main-actor bound).
+    nonisolated(unsafe) private weak var view: BubbleView?
+
+    /// The web pill's tooltips (`title` in app/web/src/pill/Pill.svelte).
+    var toolTip: String { button == .cancel ? "Cancel (Esc)" : "Done, paste" }
+
+    @MainActor
+    init(_ button: HyperButton, in view: BubbleView) {
+        self.button = button
+        self.view = view
+        super.init()
+        setAccessibilityRole(.button)
+        // The web pill's `aria-label`s.
+        setAccessibilityLabel(button == .cancel ? "Cancel dictation" : "Done, paste")
+        setAccessibilityHelp(toolTip)
+        setAccessibilityParent(view)
+    }
+
+    // AppKit asks on the main thread; the overrides are nonisolated in its declaration.
+    override func accessibilityFrame() -> NSRect {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.screenFrame(of: button) ?? .zero }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.controller?.pressButton(button) ?? false }
     }
 }

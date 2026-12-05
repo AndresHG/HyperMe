@@ -19,8 +19,28 @@ use serde::Serialize;
 use tauri::AppHandle;
 use time::UtcDateTime;
 
-/// The keychain service of connector tokens (design.md, "Signing in").
-pub const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
+/// The keychain service of the installed app's connector tokens (design.md, "Signing in").
+const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
+
+/// The keychain service of a test copy's connector tokens. The Keychain keeps every entry of a
+/// service in one shared item, rewritten whole on each change (`hyperme-platform` keychain.rs),
+/// so a test copy on the installed app's service could overwrite a refresh token the installed
+/// app just rotated, and leave its own tokens in the owner's item (security review of PR 517).
+const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
+
+/// The connector keychain service for a copy that is, or is not, a test copy.
+pub fn keychain_service_for(test_copy: bool) -> &'static str {
+    if test_copy {
+        TEST_COPY_KEYCHAIN_SERVICE
+    } else {
+        KEYCHAIN_SERVICE
+    }
+}
+
+/// This process's connector keychain: a test copy never names the installed app's service.
+pub fn connector_keychain() -> KeychainStore {
+    KeychainStore::with_service(keychain_service_for(crate::install::running_test_copy()))
+}
 
 /// Preset files the user added, beside the config.
 fn presets_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -420,7 +440,7 @@ pub fn connectors_view(app: AppHandle) -> View {
                 &config.connectors,
                 // What this version reads: no mail pull before the 0.3 preview.
                 &hyperme_core::preview::gate_pulls(registry, &config),
-                &KeychainStore::with_service(KEYCHAIN_SERVICE),
+                &connector_keychain(),
                 &Local {
                     status: &*data,
                     log: &*data,
@@ -617,7 +637,7 @@ pub fn connectors_set_token(
     if !bearer {
         return Err(format!("{connector} does not take a bearer token"));
     }
-    KeychainStore::with_service(KEYCHAIN_SERVICE)
+    connector_keychain()
         .set(&connector, &token)
         .map_err(|e| e.to_string())
 }
@@ -650,7 +670,7 @@ pub async fn connectors_save_client(
     client_secret: String,
 ) -> Result<u64, String> {
     let preset = connector_of(&app, &connector)?;
-    let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
+    let store = connector_keychain();
     let secret = Some(client_secret).filter(|s| !s.trim().is_empty());
     setup::save_client(
         &store,
@@ -739,7 +759,7 @@ pub async fn connectors_sign_in(
     // The features with no switch of their own join their server here, never from the page:
     // adding events with the calendar, only while the 0.3 switch is on (spec 232 R-32).
     let features = setup_core::sign_in_features(&preset, &features);
-    let store = std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+    let store = std::sync::Arc::new(connector_keychain());
     if matches!(preset.auth, Auth::Discovered { .. }) {
         return sign_in_discovered(&app, preset, store, label, features).await;
     }
@@ -1047,7 +1067,7 @@ pub async fn connectors_device_wait(
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
     let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
-        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+        std::sync::Arc::new(connector_keychain());
     let account = format!("{connector}:{label}");
     setup::save_device_token(&*store, &account, &token).map_err(sign_in_error)?;
     let auth = setup::account_auth(&preset, store, &account).map_err(sign_in_error)?;
@@ -1093,7 +1113,7 @@ pub async fn connectors_paste_token(
     let label = setup_core::account_label(&label).map_err(fail)?;
     let preset = device_preset(&app, &connector).map_err(fail)?;
     let store: std::sync::Arc<dyn SecretStore + Send + Sync> =
-        std::sync::Arc::new(KeychainStore::with_service(KEYCHAIN_SERVICE));
+        std::sync::Arc::new(connector_keychain());
     let account = format!("{connector}:{label}");
     setup::paste_token(&preset, store.clone(), &account, &token)
         .await
@@ -1180,7 +1200,7 @@ pub async fn connectors_disconnect(app: AppHandle, account: String) -> Result<()
     // No client keeps a disconnected account's token (spec 382, PR 437).
     crate::tasks::forget_auth(&account);
     let preset = connector_of(&app, &connector)?;
-    let store = KeychainStore::with_service(KEYCHAIN_SERVICE);
+    let store = connector_keychain();
     let data = account_data(&app)?;
     if matches!(preset.auth, Auth::Discovered { .. }) {
         // Revoked at the endpoint the metadata gave; the items and data go either way (R-10).
@@ -1321,6 +1341,76 @@ pub fn connectors_open_link(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The installed or release app keeps `ai.hyperme.connector` exactly, so an install from
+    /// master still finds the owner's connector secrets; a test copy uses `.dev`. Both follow
+    /// the one test-copy rule that picks the data folder, so the two can never disagree.
+    #[test]
+    fn the_keychain_service_follows_the_data_folders_rule() {
+        use crate::install::{data_folder_name, is_test_copy};
+        use std::path::Path;
+        for installed in [
+            "/Applications/HyperMe.app/Contents/MacOS/hyperme",
+            "/Users/me/Applications/HyperMe.app/Contents/MacOS/hyperme",
+            "/private/var/folders/x1/abc/T/AppTranslocation/1234/d/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            let test_copy = is_test_copy(Path::new(installed));
+            assert_eq!(
+                keychain_service_for(test_copy),
+                "ai.hyperme.connector",
+                "{installed}"
+            );
+            assert_eq!(data_folder_name(test_copy), "HyperMe", "{installed}");
+        }
+        for copy in [
+            "/Users/me/Github/hyperme/target/debug/hyperme",
+            "/Users/me/Github/hyperme/target/release/bundle/HyperMe.app/Contents/MacOS/hyperme",
+            "/private/tmp/claude-501/x/scratchpad/perfapp/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            let test_copy = is_test_copy(Path::new(copy));
+            assert_eq!(
+                keychain_service_for(test_copy),
+                "ai.hyperme.connector.dev",
+                "{copy}"
+            );
+            assert_eq!(data_folder_name(test_copy), "HyperMe Dev", "{copy}");
+        }
+    }
+
+    /// Security review of PR 517: a test copy never names the installed app's connector
+    /// keychain service, so it cannot rewrite the owner's shared item; the installed app keeps
+    /// its service. Every connector keychain in the app goes through `connector_keychain`.
+    #[test]
+    fn a_test_copy_never_uses_the_installed_apps_keychain_service() {
+        assert_eq!(keychain_service_for(false), "ai.hyperme.connector");
+        assert_eq!(keychain_service_for(true), "ai.hyperme.connector.dev");
+        assert_ne!(keychain_service_for(true), KEYCHAIN_SERVICE);
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Built here, so this test's own text never matches.
+                let call = ["with_service(", "KEYCHAIN_SERVICE)"].concat();
+                let qualified = ["with_service(crate::connectors::", "KEYCHAIN_SERVICE)"].concat();
+                let named = text.matches(&call).count() + text.matches(&qualified).count();
+                assert_eq!(
+                    named,
+                    0,
+                    "{} names the installed app's service",
+                    path.display()
+                );
+            }
+        }
+    }
 
     /// #140: a link from outside the app (a notification, a browser, `open hyperme://...`)
     /// goes to the same place as inside it: settings links to their Settings row, home links to

@@ -26,6 +26,7 @@ use crate::dictionary;
 use crate::registry::{Action, Connector, Registry};
 use crate::schedule::Zone;
 use crate::sync::{self, Event, EventStore, ToolCaller, local_day, local_midnight};
+use crate::tasks::DayRules;
 
 /// The built-in tool's name, the same as the preset's action (`plan_only`, so Google's own
 /// tool never reaches the router).
@@ -405,12 +406,17 @@ fn normal(text: &str, all_day: bool) -> String {
 /// The longest run of `said`'s words that `dates.rs` reads whole as a day with a time, or a day
 /// alone when `all_day`: the start when the model's words for it were not the user's
 /// ("Thursday 1pm" for "on Thursday at one"). Never the model's value (review of PR 468).
-fn read_from_words(said: &str, now: PrimitiveDateTime, all_day: bool) -> Option<String> {
+fn read_from_words(
+    said: &str,
+    now: PrimitiveDateTime,
+    rules: &DayRules,
+    all_day: bool,
+) -> Option<String> {
     let words: Vec<&str> = said.split_whitespace().collect();
     for len in (1..=words.len().min(MAX_DATE_WORDS)).rev() {
         for window in words.windows(len) {
             let phrase = window.join(" ");
-            let fits = dates::resolve_as(&phrase, now, Reading::Event)
+            let fits = dates::resolve_on(&phrase, now, rules, Reading::Event)
                 .is_some_and(|read| all_day || read.time.is_some());
             if fits {
                 return Some(phrase);
@@ -610,6 +616,9 @@ fn cached_clashes(
 /// the name stripped: a date, a calendar or "all day" the model filled in counts only when the
 /// words hold it. `cache` answers the clashes for a day inside it; for a later day the plan
 /// says "Checking for clashes…" and [`check_clashes`] makes the one read. Nothing is sent.
+/// The date words are read by `rules`' day start as a task's are (spec 92, Day start; spec 27
+/// R-11): at 00:25 "tomorrow" is the date the clock already shows.
+#[allow(clippy::too_many_arguments)]
 pub fn plan(
     args: &Value,
     words: &str,
@@ -618,6 +627,7 @@ pub fn plan(
     now: UtcDateTime,
     zone: &dyn Zone,
     cache: &dyn EventStore,
+    rules: &DayRules,
 ) -> Result<EventPlan, EventError> {
     let all = calendars(registry, connectors);
     if all.is_empty() {
@@ -646,7 +656,14 @@ pub fn plan(
         .filter(|w| dates::said_in(w, words))
         .map(|w| normal(w, all_day));
     let check_of = |phrase: Option<&str>| {
-        dates::check_one(phrase, field("when_iso"), &said, local_now, Reading::Event)
+        dates::check_one(
+            phrase,
+            field("when_iso"),
+            &said,
+            local_now,
+            rules,
+            Reading::Event,
+        )
     };
     let has_start = |check: &Option<DateCheck>| {
         check
@@ -657,7 +674,7 @@ pub fn plan(
     let mut check = check_of(start_words.as_deref());
     if !has_start(&check) {
         // The model's words for the date were not the user's: read the user's own.
-        if let Some(phrase) = read_from_words(&said, local_now, all_day) {
+        if let Some(phrase) = read_from_words(&said, local_now, rules, all_day) {
             check = check_of(Some(&phrase));
         }
     }

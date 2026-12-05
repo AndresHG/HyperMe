@@ -547,7 +547,8 @@ mod tests {
         // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
         // panel stays ordered in beside the native bubble, so hiding the view is not enough).
         let runtime = include_str!("runtime.rs");
-        for path in ["fn show_when(", "fn show_card_as(", "fn hide_when("] {
+        // `hide_when` and a dictation Hyper draws both empty the panel through `hide_as`.
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
             assert!(body.contains("had_key"), "{path} reads the key holder");

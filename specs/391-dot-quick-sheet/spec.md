@@ -146,7 +146,10 @@ question (2 December 2026).
   the owner on 4 December 2026).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen (in its place with the 0.1 bead; beside the native bubble,
-  R-48).
+  R-48). *Amended 5 December 2026 (owner: "when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this."):* the one exception is
+  hands-free (the Locked status): the ✕ and ✓ on Hyper's pill (R-51) take hover (their hover
+  colours, no movement) and clicks; the rest of the bubble still ignores them, and it is never
+  dragged.
 
 ### Moving the bubble *(QS-3)*
 
@@ -361,11 +364,21 @@ its answers.
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
+  *Proposed 5 December 2026, waiting for the owner's approval (the owner's report on the installed
+  build: "I see the old black pill and the new Avatar transformed into a dictation pill. So it's a
+  bit weird."):* while the native bubble shows,
+  Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
+  and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
+  (done, raw, copied, nothing heard, errors and retry, "Still
+  working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
+  off), and on Linux and Windows, the pill is as in 0.1. *Hands-free decided by the owner,
+  5 December 2026 (quoted in R-7):* Hyper's own pill has the ✕ and ✓ (R-51), so while Hyper shows
+  the pill's panel shows no hands-free pill either and the page gets no voice level.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
   are states Rust sets (idle, listening, working), not a level sent many times a second; the voice
-  itself shows in the pill. With Reduce motion the working dot is still. Amended 4 December 2026
+  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as proposed in R-48). With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
   from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
@@ -378,7 +391,25 @@ its answers.
   finite look (done: happy eyes, a spark and a hop; error: a worried face and a short shake) whose
   pose is held while Rust holds the activity (900 ms and 1500 ms, R-47); an effect under way
   finishes after it (done's spark lasts about 1.4 s). With Reduce motion each is a still pose
-  reached by a fade.
+  reached by a fade. *Amended 5 December 2026 (owner, quoted in R-7: double Fn worked only on the
+  old pill):* Rust also sets hands-free, from the Locked status. Hyper stays the recording pill and
+  shows the web pill's ✕ at the left and ✓ at the right (`app/web/src/pill/Pill.svelte`: the same
+  symbols, the dark circle `--color-pill-hover`, the ✕'s grey symbol and the ✓'s green
+  `--color-done`, and the lighter `--color-pill-pressed` circle on hover). What gives way to fit
+  them, since Hyper's pill is about 83 pt wide against the web pill's 140: the ✕ takes the red
+  dot's place (the web pill shows no dot while hands-free), the ✓ mirrors it, the buttons are
+  about 19 pt rather than 20, the bars keep their middle seven between the buttons (same width,
+  colours and level), and the ✓ has the ✕'s dark circle rather than the web's pale green wash,
+  which reads too weak on Hyper's light glass (style coordinator, 5 December 2026; the look is
+  the style coordinator's to confirm). A click on the ✕ cancels and one on the ✓ finishes and
+  pastes, through the same command as the web pill's buttons (`runtime::pill_hands_free`); a
+  press that slides off its button is a plain click, which Rust ignores while hands-free. Esc and
+  Fn work as before. Review of PR 515: a ✕ or ✓ acts only while the bubble still shows
+  hands-free, so a late click never cancels a dictation already sent for transcription; the second
+  click of a double-click on a button (within 0.4 s) is dropped, so it never opens the sheet; and
+  VoiceOver finds the two as buttons with the web pill's labels ("Cancel dictation", "Done,
+  paste") and tooltips ("Cancel (Esc)", "Done, paste") while they show. The buttons and the dot change within the existing transaction (0.18 s
+  between held and hands-free); with Reduce motion at once; nothing runs while hidden.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -595,6 +626,12 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   listening, done or in error, none while hidden, and none with Reduce motion
   (`BubbleTests.swift`, `HyperTests.swift`; the measuring build's phases and size switch in
   `HyperSpikeTests.swift`). Hovered is not a rendered state; the hover wave is checked by key.
+  *Amended 5 December 2026 (R-7, R-51, hands-free):* Hyper is also rendered hands-free, plain and
+  with each button hovered, at 72 and 96 pt, light and dark; `HandsFreeTests.swift` checks that the
+  buttons show only while hands-free on the pill, sit at its ends with seven bars between, are hit
+  where they are drawn, take the hover colours, change at once with Reduce motion, and that a click
+  on each reports cancel or finish (bytes 9 and 10; hands-free is activity byte 5), which the Rust
+  side turns into `pill_hands_free(false)` and `pill_hands_free(true)`.
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
   opens or closes the sheet, a right-click shows the menu at the reported point, a drag end snaps
   through `hyperme_core::geometry` and sends one place command with the glide, a screen change
@@ -602,7 +639,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
-  bubble; the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
+  bubble; the recording, hands-free and plain working statuses show no pill while the native bubble shows and
+  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48; hands-free
+  decided by the owner the same day); the bubble gets `listening` on the Recording status, `hands-free` on Locked, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without
@@ -611,7 +650,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   100 s with the native bubble shown, ringed and not, against the 0.1 bead; a 30 s drag recorded at
   the display's rate with the bubble's lag behind the pointer; 83 hovers, clicks, drags and menus
   with TextEdit frontmost and the focus checked at each and 300 ms later, as in the slice 1 spike;
-  key-down to recording and key-down to the pill's first frame (`scripts/measure-pill.sh`) over 20
+  key-down to recording and key-down to the pill's first frame with Hyper hidden
+  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as proposed in R-48) over 20
   dictations against 0.1. Numbers to `docs/results/`. (R-2, R-33 to R-36, R-50)
 
 ## Non-goals (0.2)

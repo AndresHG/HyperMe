@@ -337,9 +337,18 @@ pub(crate) fn mail_on(app: &tauri::AppHandle) -> bool {
     tasks_on(app).is_ok_and(|t| t.v0_3)
 }
 
-fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
+pub(crate) fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
     let tasks = tasks_on(app)?;
     Ok((tasks.store.clone(), tasks.rules))
+}
+
+/// The day start and workdays a command or a question reads its date words by (spec 92, Day
+/// start): Today's own rules while daily tasks run, so the two never disagree; else `config`'s.
+pub(crate) fn command_rules(
+    app: &tauri::AppHandle,
+    config: &hyperme_core::config::Config,
+) -> DayRules {
+    state(app).map_or_else(|_| config.tasks.day_rules(), |(_, rules)| rules)
 }
 
 /// The store as the scheduler's job table.
