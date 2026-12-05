@@ -367,7 +367,8 @@ pub enum PanelSide {
 /// How the sheet sits for one bubble place: which way it lies, the sheet corner that stays at
 /// `anchor` (the corner nearest the bubble), the most room it may take, and how it slides to
 /// stay inside (only straight above or below, where the sheet leans and slides along the edge
-/// once its leaning side meets the margin).
+/// once its leaning side meets the margin). A centred sheet (the bottom centre) keeps `anchor.x`
+/// as its middle instead of its fixed corner's side, and grows evenly both ways.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Layout {
     side: PanelSide,
@@ -375,6 +376,7 @@ struct Layout {
     anchor: Point,
     max: Size,
     slides: bool,
+    centred: bool,
 }
 
 /// The opposite corner.
@@ -393,7 +395,8 @@ fn opposite(c: Corner) -> Corner {
 /// toward the middle, its bottom (or top) lined up with the bubble's, so it lies up-left,
 /// up-right, down-left or down-right. In the middle third it goes straight up (or down), 8 pt
 /// from the bubble, lined up with the bubble's side on the side with less room, so it leans to
-/// the side with more room (the left on a tie, as at the bottom centre). On a side edge it sits
+/// the side with more room; at the exact bottom centre (the default place) it is centred above
+/// the bubble instead (owner, 5 December 2026), its grip top left. On a side edge it sits
 /// beside the bubble toward the middle, rising from the lower half (the middle included) and
 /// dropping from the upper half, as tall as the room on that side (a sheet opened already slid
 /// would jump back to its corner at the first drag). Always fully inside, never over the bubble.
@@ -441,6 +444,7 @@ fn layout(place: Place, area: Rect) -> Layout {
             anchor: Point { x, y },
             max: size(w, h),
             slides: false,
+            centred: false,
         }
     };
     match place.edge {
@@ -449,9 +453,17 @@ fn layout(place: Place, area: Rect) -> Layout {
             if corner_left || corner_right {
                 return beside(corner_right, up);
             }
-            // Straight up or down, leaning to the side with more room.
+            // Straight up or down, leaning to the side with more room; centred above the
+            // bubble at the exact bottom centre.
+            let centred = up && (cc.x - ac.x).abs() < EPS;
             let lean_left = right_half;
-            let x = if lean_left { cell.right() } else { cell.x };
+            let x = if centred {
+                cc.x
+            } else if lean_left {
+                cell.right()
+            } else {
+                cell.x
+            };
             let y = if up {
                 cell.y - GAP
             } else {
@@ -474,6 +486,7 @@ fn layout(place: Place, area: Rect) -> Layout {
                 anchor: Point { x, y },
                 max: size(hi_x - lo_x, h),
                 slides: true,
+                centred,
             }
         }
         Edge::Left => beside(false, lower_half),
@@ -484,6 +497,7 @@ fn layout(place: Place, area: Rect) -> Layout {
 /// The frame of a `size` sheet in `layout`, inside `area`.
 fn frame_in(l: Layout, area: Rect, size: Size) -> Rect {
     let x = match l.fixed {
+        _ if l.centred => l.anchor.x - size.width / 2.0,
         Corner::TopLeft | Corner::BottomLeft => l.anchor.x,
         Corner::TopRight | Corner::BottomRight => l.anchor.x - size.width,
     };
@@ -577,12 +591,14 @@ pub fn sheet(place: Place, area: Rect, saved: Size) -> Sheet {
 /// opened already slid (a saved size wider than its leaning side), the caller passes the pointer
 /// offset from the unslid grip, taken at the press (slice 3b), or the first move would narrow it. The corner beside the bubble
 /// stays put and the grip's corner follows the pointer until a limit stops it; straight above
-/// or below, a sheet that reaches the margin on its leaning side slides the other way.
+/// or below, a sheet that reaches the margin on its leaning side slides the other way. A centred
+/// sheet (the bottom centre) keeps its middle above the bubble and grows evenly both ways.
 pub fn resize(place: Place, area: Rect, pointer: Point) -> Sheet {
     let l = layout(place, area);
     let grip = opposite(l.fixed);
     let wanted = Size {
         width: match grip {
+            _ if l.centred => 2.0 * (pointer.x - l.anchor.x).abs(),
             Corner::TopLeft | Corner::BottomLeft => l.anchor.x - pointer.x,
             Corner::TopRight | Corner::BottomRight => pointer.x - l.anchor.x,
         },
@@ -993,18 +1009,29 @@ mod tests {
         }
     }
 
-    /// AC-18: from the default place the sheet goes straight up, leaning left (a tie), its right
-    /// side lined up with the bubble's; from the bottom-right corner it sits up and left, beside
-    /// the bubble, the bottoms lined up.
+    /// AC-18 (owner, 5 December 2026, "Straight up"): from the default place the sheet goes
+    /// straight up, centred above the bubble; from the bottom-right corner it sits up and left,
+    /// beside the bubble, the bottoms lined up.
     #[test]
     fn the_sheet_from_the_bottom_centre_and_the_bottom_right_corner() {
+        for area in AC4_AREAS {
+            let place = Place::bottom_centre(area);
+            let s = sheet(place, area, SHEET_DEFAULT);
+            assert_eq!(s.side, PanelSide::Above);
+            assert_close(s.frame.centre().x, place.cell().centre().x, "centred");
+            assert_close(s.frame.bottom(), place.cell().y - GAP, "8 pt above");
+            // A card beside the bubble there is centred above it too (R-48).
+            let card = grow_from(place, area, size(360.0, 96.0), Growth::Beside);
+            assert_close(card.centre().x, place.cell().centre().x, "card centred");
+            assert_close(card.bottom(), place.cell().y - GAP, "card 8 pt above");
+        }
         let place = Place::bottom_centre(LAPTOP);
         let s = sheet(place, LAPTOP, SHEET_DEFAULT).frame;
-        // Cell at x 708, y 938 - 12 - CELL; sheet bottom 8 pt above it, right side at 804.
+        // Cell at x 708 (centre 756), y 938 - 12 - CELL; sheet bottom 8 pt above it.
         assert_eq!(
             s,
             Rect {
-                x: 804.0 - 420.0,
+                x: 756.0 - 210.0,
                 y: 938.0 - MARGIN - CELL - GAP - 520.0,
                 width: 420.0,
                 height: 520.0
@@ -1085,7 +1112,8 @@ mod tests {
     }
 
     /// AC-18: during a drag the corner beside the bubble stays put and the grip stays under the
-    /// pointer, wherever the bubble is.
+    /// pointer, wherever the bubble is; at the bottom centre the sheet's middle and its bottom stay
+    /// put instead, so it stays centred above the bubble (owner, 5 December 2026).
     #[test]
     fn a_grip_drag_keeps_the_corner_beside_the_bubble() {
         for area in AREAS {
@@ -1094,13 +1122,21 @@ mod tests {
                 let g = grip_point(open);
                 let away = |v: f64, c: f64| (v - c).signum();
                 let cc = place.cell().centre();
+                let centred = place == Place::bottom_centre(area);
                 for (dx, dy) in [(-30.0, -40.0), (-20.0, -60.0), (-50.0, -10.0)] {
+                    // A centred sheet narrows by twice the move, so it widens here instead of
+                    // stopping at the minimum.
+                    let dx = if centred { -dx } else { dx };
                     let p = pt(g.x + dx * away(g.x, cc.x), g.y + dy * away(g.y, cc.y));
                     let s = resize(place, area, p);
                     assert_eq!(s.grip, open.grip);
                     assert_eq!(s.side, open.side);
                     let (a, b) = (fixed_point(s), fixed_point(open));
-                    assert_close(a.x, b.x, "fixed x");
+                    if centred {
+                        assert_close(s.frame.centre().x, cc.x, "centred");
+                    } else {
+                        assert_close(a.x, b.x, "fixed x");
+                    }
                     assert_close(a.y, b.y, "fixed y");
                     let gp = grip_point(s);
                     assert_close(gp.x, p.x, "grip x");
