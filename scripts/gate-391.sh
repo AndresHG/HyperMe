@@ -59,6 +59,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -x "$app" ] || { echo "No app at $app: build it with --features custom-protocol,gate391." >&2; exit 1; }
+# Signed with the local Team ID identity, so the copy reads the provider keys without a
+# keychain dialog that would block its main thread (issue 522); otherwise one line says so.
+# shellcheck source=scripts/signing.sh
+. "$(dirname "$0")/signing.sh"
+sign_test_binary "$app" || true
 
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 [ -f "$config" ] || { echo "No test-copy config at $config: run a test copy once first." >&2; exit 1; }

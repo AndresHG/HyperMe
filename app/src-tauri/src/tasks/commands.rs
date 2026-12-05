@@ -11,6 +11,7 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let mut page = today_page(&view, &meetings, now, &MacClock);
     let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
     mark_replies(&mut page, &view, &mirrors);
+    page.later = load_later(&store, &MacClock, &rules, now).await?;
     Ok(page)
 }
 
