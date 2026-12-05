@@ -884,13 +884,15 @@ final class BubbleTests: XCTestCase {
         controller.apply(.waitingKind(.task))
         controller.apply(.ring(on: true, breathe: true))
         XCTAssertEqual(hyper.waitingMark, .task, "recorded while hidden")
-        hyper.mark.removeAllAnimations()
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment while hidden")
         controller.apply(.show(true))
         XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "asked while hidden: dropped")
         controller.apply(.ring(on: false, breathe: false))
         controller.view.reduceMotion = { true }
         controller.apply(.ring(on: true, breathe: true))
-        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey), "Reduce motion: the fade")
+        let fade = hyper.mark.animation(forKey: HyperEffect.markKey)
+        XCTAssertNotNil(fade, "Reduce motion: the fade")
+        XCTAssertFalse(fade is CAAnimationGroup, "the opacity fade, not the full moment")
         controller.apply(.show(false))
     }
 
@@ -903,6 +905,7 @@ final class BubbleTests: XCTestCase {
         XCTAssertFalse(controller.view.hyperBuilt)
         controller.apply(.show(true))
         XCTAssertEqual(controller.view.hyper.waitingMark, .other)
+        XCTAssertEqual(controller.view.hyper.mark.opacity, 1, "shown, still")
         XCTAssertNil(controller.view.hyper.mark.animation(forKey: HyperEffect.markKey))
         controller.apply(.show(false))
     }
