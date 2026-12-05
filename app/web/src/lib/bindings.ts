@@ -806,7 +806,12 @@ export type Block = {
  *  are written ↵ waits for them (owner, 5 December 2026, "Stop, words in box").
  */
 export type BoxPhase = "listening" | "writing" | 
-/**  Nothing is recording or being written for the box. */
+/**
+ *  A "Hyper, …" question or command spoken into the box is still running (review of
+ *  PR 551): ↵ waits, so the old draft is never sent beside it.
+ */
+"working" | 
+/**  Nothing is recording, being written or running for the box. */
 "idle";
 
 /**  The morning card or an alert, shown in the pill's place. */

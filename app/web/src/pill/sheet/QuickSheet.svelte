@@ -84,10 +84,11 @@
   let draft = $state('');
   let askStatus = $state('');
   // Where the box's dictation is (`sheet_panel::BoxPhase`): listening, its microphone shows the
-  // recording colour (R-16); writing, its words are not in the box yet.
+  // recording colour (R-16); writing, its words are not in the box yet; working, a question or
+  // command spoken into it still runs.
   let phase = $state<BoxPhase>('idle');
   const listening = $derived(phase === 'listening');
-  const writing = $derived(phase === 'writing');
+  const working = $derived(phase === 'writing' || phase === 'working');
   let boxed = $state(false);
   let fresh = $state(false);
   let sending = false;
@@ -254,9 +255,11 @@
     }
     if (k === 'up') selected = rows ? Math.max(0, selected - 1) : -1;
     else if (k === 'down') selected = rows ? Math.min(rows - 1, selected + 1) : -1;
-    // ↵ while the box's dictation listens ends it, as in the box (R-23), rather than acting on
-    // the selected row.
-    else if (k === 'enter' && listening) dictate();
+    // While the box's dictation runs, ↵ and ⌘↵ never act on the selected row; ↵ while it
+    // listens ends it, as in the box (R-23).
+    else if ((k === 'enter' || k === 'cmd-enter') && dictating()) {
+      if (k === 'enter' && listening) dictate();
+    }
     else if (k === 'enter' || k === 'cmd-enter') main(k === 'cmd-enter');
     else if (k === 'undo') undoDone();
     else if (k === 'pop-out') popOut(tab, tab === 'chat' && chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null);
@@ -333,18 +336,25 @@
   /** A click on the box's microphone (R-16, R-23): Rust starts the box's dictation, the box
    * taking the cursor, or ends the one it started, as releasing the key would. Its words arrive
    * as `ask-text` and are sent only on ↵. */
-  // A click on its way: a fast double click is one click, so Rust never sees two starts. A
-  // dictation it started stays on its way until Rust's first `ask-phase` (every start ends in
-  // one, idle at the latest), so a ↵ before it listens sends nothing.
-  let micBusy = false;
+  // `inFlight`: a click on its way; a fast double click is one click, so Rust never sees two
+  // starts. `awaitingPhase`: a dictation it started has had no `ask-phase` yet (every start ends
+  // in one, idle at the latest), so a ↵ before it listens sends nothing. `phases` counts the
+  // phases, so one that came before the click's answer counts.
+  let inFlight = false;
+  let awaitingPhase = false;
+  let phases = 0;
+  /** The box's dictation runs or is about to: ↵ neither sends the box nor acts on a row. */
+  function dictating() {
+    return listening || working || inFlight || awaitingPhase;
+  }
   async function dictate() {
     touched();
-    if (micBusy) return;
-    micBusy = true;
-    let started = false;
+    if (inFlight) return;
+    inFlight = true;
+    const seen = phases;
     try {
-      started = await commands.sheetAskDictate(false);
-      if (started) {
+      if (await commands.sheetAskDictate(false)) {
+        awaitingPhase = phases === seen;
         boxed = true;
         askField?.focus();
       }
@@ -352,19 +362,23 @@
       // Refused: Rust gave back only a cursor it took itself, so the box stays as it was.
       note = String(e);
     }
-    if (!started) micBusy = false;
+    inFlight = false;
   }
 
   function askKeys(e: KeyboardEvent) {
     touched();
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
+      // A held ↵ repeats: only its first press counts, so the press that ended a dictation
+      // never sends its words once they land (review of PR 551).
+      if (e.repeat) return;
       // ↵ while the box's dictation listens ends it, as a second click on the microphone would,
       // and sends nothing; its words land in the box and wait for another ↵. While a click is
-      // on its way or the words are being written, ↵ waits for them rather than sending a box
-      // without them (R-23; owner, 5 December 2026, "Stop, words in box").
+      // on its way, the words are being written or a question spoken into the box runs, ↵ waits
+      // rather than sending the box without them (R-23; owner, 5 December 2026, "Stop, words
+      // in box").
       if (listening) dictate();
-      else if (!micBusy && !writing) send();
+      else if (!dictating()) send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Esc cancels a dictation into the box (Rust does nothing when none runs), then lets go.
@@ -404,7 +418,8 @@
     const offStatus = on('ask-status', (status) => (askStatus = status));
     const offPhase = on('ask-phase', (next) => {
       phase = next;
-      micBusy = false;
+      phases += 1;
+      awaitingPhase = false;
     });
     // An answer streaming for the question asked from the box (R-23): only for its own thread
     // when it continues one, so an answer asked from Home never lands here.

@@ -280,9 +280,12 @@ proposal yet). 0.3 adds mail drafts.
   box instead of pasting them elsewhere (spec 271, R-10).
   ↵ while a dictation into the box is listening (started by the microphone or held with the key)
   ends it, as a second click on the microphone does: its words land in the box when they are
-  written, and nothing is sent. ↵ while they are being written ("Writing…") waits and sends
-  nothing; once they are in the box, ↵ sends the box as usual. Esc while it listens cancels it,
-  and nothing lands in the box (owner, 5 December 2026, picked "Stop, words in box").
+  written, and nothing is sent. ↵ while they are being written ("Writing…"), while a question or
+  command spoken into the box still runs, or between a microphone click and the start of
+  listening, waits and sends nothing; a held ↵ counts once. Once the words are in the box, ↵
+  sends the box as usual. The rule covers the whole sheet: while the box's dictation runs, the
+  sheet's ↵ and ⌘↵ (R-25) never act on the selected row. Esc while it listens cancels it, and
+  nothing lands in the box (owner, 5 December 2026, picked "Stop, words in box").
 - R-24. Only the ask box shall take keyboard focus, and only when the user clicks into it or opens
   the sheet with the shortcut (R-6); the app is not activated and keeps its place in the window
   order. Esc in the box, or closing the sheet, gives the keyboard back to the app that had it.

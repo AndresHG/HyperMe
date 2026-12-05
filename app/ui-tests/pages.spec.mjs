@@ -2041,6 +2041,22 @@ test('sheet-ask-microphone-enter', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('more');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  // A "Hyper, …" question or command spoken into the box is still working (review of PR 551):
+  // Enter waits rather than sending the old draft beside it.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'working'));
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  // A held Enter's repeats do nothing: the press that stopped listening never sends the words
+  // once they land (review of PR 551).
+  const repeat = () => box.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await repeat();
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(before);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await repeat();
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
 });
 
 // R-23 (owner, 5 December 2026, "Stop, words in box"): with the box let go while its dictation
@@ -2056,6 +2072,45 @@ test('sheet-enter-stops-the-microphone', async ({ page }) => {
   await sheetKey(page, 'enter');
   await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
   expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  // While its words are written, or a question spoken into it works, neither ↵ nor ⌘↵ acts on
+  // the selected row (review of PR 551).
+  for (const phase of ['writing', 'working']) {
+    await page.evaluate((p) => window.__mockEmit('ask-phase', p), phase);
+    await sheetKey(page, 'enter');
+  }
+  expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  // ⌘↵ on Dictations pastes the selected one again, except while the box's dictation runs.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'tab-4');
+  await sheetKey(page, 'down');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await sheetKey(page, 'cmd-enter');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await sheetKey(page, 'cmd-enter');
+  expect(await invokes(page, 'home_paste')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'cmd-enter');
+  await expect.poll(() => invokes(page, 'home_paste')).toHaveLength(1);
+});
+
+// Review of PR 551: a started dictation waits for Rust's first phase, but a second click while
+// it waits still reaches Rust (the click is no longer on its way), so it can be stopped; a fast
+// double click while the first is on its way is still one click.
+test('sheet-microphone-click-waits-only-for-its-own-call', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => true;
+  });
+  const box = askBox(page);
+  const mic = page.locator('#sheet .field button.mic');
+  await mic.click();
+  await expect(box).toBeFocused();
+  await mic.click();
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
+  // Enter still waits for the phase.
+  await box.fill('old');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
 });
 
 // R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens

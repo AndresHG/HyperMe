@@ -118,7 +118,10 @@ pub fn mic_click(view: Option<&str>, busy: bool, ours: bool) -> Mic {
 pub enum BoxPhase {
     Listening,
     Writing,
-    /// Nothing is recording or being written for the box.
+    /// A "Hyper, …" question or command spoken into the box is still running (review of
+    /// PR 551): ↵ waits, so the old draft is never sent beside it.
+    Working,
+    /// Nothing is recording, being written or running for the box.
     Idle,
 }
 
@@ -128,7 +131,8 @@ impl BoxPhase {
         match self {
             BoxPhase::Listening => "Listening…",
             BoxPhase::Writing => "Writing…",
-            BoxPhase::Idle => "",
+            // The question's answer or the command's card says how it goes, not the box.
+            BoxPhase::Working | BoxPhase::Idle => "",
         }
     }
 }
@@ -143,6 +147,7 @@ pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
         | Status::Pasting
         | Status::StillWorking
         | Status::Editing => BoxPhase::Writing,
+        Status::Question | Status::Action => BoxPhase::Working,
         _ => BoxPhase::Idle,
     }
 }
@@ -642,10 +647,22 @@ mod tests {
         ] {
             assert_eq!(box_phase(&status), BoxPhase::Writing, "{status:?}");
         }
+        // A "Hyper, …" question or command spoken into the box is still running (review of
+        // PR 551): ↵ must not send the old draft meanwhile.
+        for status in [Status::Question, Status::Action] {
+            assert_eq!(box_phase(&status), BoxPhase::Working, "{status:?}");
+        }
+        assert_eq!(ask_status(&Status::Question).as_deref(), Some(""));
         for status in [
             Status::Idle,
             Status::Cancelled,
             Status::NothingHeard,
+            Status::Answered,
+            Status::Acted,
+            Status::Failed {
+                message: "offline".to_owned(),
+                retry: false,
+            },
             Status::Done {
                 raw: false,
                 via: None,
