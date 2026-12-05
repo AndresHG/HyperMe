@@ -929,12 +929,7 @@ where
                     .await;
                 }
                 // R-4: nothing selected. Words that read as an edit say "Select text first".
-                Some((command, None))
-                    if edit::reads_as_edit(&command, &edits.config.verbs)
-                        && !commands.as_ref().is_some_and(|c| {
-                            c.wins_over_edit(&command, matches!(probe, Probe::Empty))
-                        }) =>
-                {
+                Some((command, None)) if edit::reads_as_edit(&command, &edits.config.verbs) => {
                     discard(history);
                     trace.end(Outcome::Cancelled);
                     emit(Status::SelectTextFirst);

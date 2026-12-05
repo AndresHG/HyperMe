@@ -1481,9 +1481,9 @@ async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
     dictate(&h).await;
     h.until(&replaced()).await;
     assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
-    // Security review of PR 521: when the app cannot say what is selected and the copy finds
-    // nothing (it may have timed out over a real selection), a draft's words stay an edit,
-    // while the summary row still reaches the router.
+    // Second dictation review of PR 521: when the app cannot say what is selected and the copy
+    // finds nothing (it may have timed out over a real selection), every edit's words still
+    // say "Select text first", a mail card open or not, in both languages.
     let unknown = |log: &Log| FakeEdits {
         v0_3: true,
         in_mail: true,
@@ -1493,14 +1493,58 @@ async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
         }),
         ..FakeEdits::on(FakeSelection::with(log, Probe::Unknown { pid: None }))
     };
+    for said in [
+        "Hyper, make it shorter",
+        "Hyper, hazlo más corto",
+        "Hyper, summarize the mail from Alex",
+        "Hyper, resume el correo de Álex",
+    ] {
+        let log = Log::new();
+        let mut h = engine(&log, said, unknown(&log));
+        dictate(&h).await;
+        h.until(&Status::SelectTextFirst).await;
+        assert!(
+            position(&log, "command: ").is_none(),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
+
+    // Without the name, the words are a dictation: pasted, never a command.
     let log = Log::new();
-    let mut h = engine(&log, "Hyper, make it shorter", unknown(&log));
+    let mut h = engine(&log, "summarize the mail from Alex", mail(&log, true, true));
     dictate(&h).await;
-    h.until(&Status::SelectTextFirst).await;
+    h.until(&Status::Done {
+        raw: false,
+        via: None,
+    })
+    .await;
     assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
-    let log = Log::new();
-    let mut h = engine(&log, "Hyper, summarize the mail from Alex", unknown(&log));
-    dictate(&h).await;
-    h.until(&Status::Acted).await;
-    assert!(position(&log, "command: ").is_some(), "{:?}", log.entries());
+    assert_eq!(log.pasted(), ["Cleaned dictation."]);
+
+    // With text selected, the summary's words are an edit too, in both languages.
+    for said in [
+        "Hyper, summarize the mail from Alex",
+        "Hyper, resume el correo de Álex",
+        "Hyper, hazlo más corto",
+    ] {
+        let log = Log::new();
+        let edits = FakeEdits {
+            v0_3: true,
+            in_mail: true,
+            commands: Some(FakeCommands {
+                log: log.clone(),
+                ran: Some(Ran::Taken),
+            }),
+            ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+        };
+        let mut h = engine(&log, said, edits);
+        dictate(&h).await;
+        h.until(&replaced()).await;
+        assert!(
+            position(&log, "command: ").is_none(),
+            "{said}: {:?}",
+            log.entries()
+        );
+    }
 }
