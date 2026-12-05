@@ -1094,6 +1094,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let unfinished = card_replaced(&mut shared);
         let dropped = shared.command.take();
         let own = shared.own.take();
+        // A pill state in the sheet's place (a dictation): what was held has left its mark and
+        // does not rise later (review of PR 535).
+        if sheet_ended {
+            shared.held.clear();
+        }
         (
             shared.generation,
             was_pill,
@@ -1108,7 +1113,6 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
     own_left(app, own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
-        rise_held(app);
     }
     if keyboard_back {
         give_keyboard_back(app);
@@ -1219,23 +1223,28 @@ fn place_current(app: &AppHandle) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, false);
+    show_card_as(app, card, update, false, None);
 }
 
 /// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
 /// bubble instead (R-53); otherwise shown, and if it cannot show now (a dictation records) or
 /// leaves without an answer, it stays as its mark (R-31).
 pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
-    if sheet_showing() {
-        own_left(app, Some(&own));
-        lock(app).held.push((card, own));
-        return;
+    let mark = own.clone();
+    // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
+    // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
+    if show_card_as(app, card, false, false, Some(own)) != CardFate::Shown {
+        own_left(app, Some(&mark));
     }
-    if show_card_as(app, card, false, false) {
-        lock(app).own = Some(own);
-    } else {
-        own_left(app, Some(&own));
-    }
+}
+
+/// What became of a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardFate {
+    Shown,
+    /// It rose on its own while the sheet was open: held until the sheet closes (R-53).
+    Held,
+    Refused,
 }
 
 /// A card that rose on its own left without an answer, or was held: its mark (R-31, R-53).
@@ -1257,13 +1266,22 @@ fn own_answered(app: &AppHandle) {
     }
 }
 
-/// The sheet closed (R-53): the newest held card that still applies rises; the others stay as
-/// their marks.
+/// The sheet closed with nothing in its place (R-53): the newest held card that still applies
+/// rises (`pill::held_rises`); the others stay as their marks. Call it last, after the panel's
+/// own work, so nothing hides the card it shows (review of PR 535).
 fn rise_held(app: &AppHandle) {
     let held = std::mem::take(&mut lock(app).held);
+    if held.is_empty() {
+        return;
+    }
     let now = time::UtcDateTime::now();
     let now_ms = (now.unix_timestamp_nanos() / 1_000_000) as i64;
-    if let Some((card, own)) = held.into_iter().rev().find(|(_, own)| own.applies(now_ms)) {
+    let rises = pill::held_rises(held, now_ms, crate::waiting_mark::is_missed, |server| {
+        crate::tasks::needs_ok_now(app)
+            .iter()
+            .any(|w| format!("{}:{}", w.account, w.server) == server)
+    });
+    if let Some((card, own)) = rises {
         rise_on_its_own(app, card, own);
     }
 }
@@ -1271,13 +1289,35 @@ fn rise_held(app: &AppHandle) {
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, true);
+    show_card_as(app, card, update, true, None);
 }
 
-/// Returns whether the card showed.
-fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool) -> bool {
+/// Shows a card. `own`: it rose on its own (spec 391, R-30), so while the sheet is open it is
+/// held instead (R-53), and once shown it is the card that leaves a mark if not answered.
+fn show_card_as(
+    app: &AppHandle,
+    card: pill::Card,
+    update: bool,
+    question: bool,
+    own: Option<pill::OwnCard>,
+) -> CardFate {
     let generation = {
         let mut shared = lock(app);
+        let sheet_open = crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind));
+        if let Some(own) = own.as_ref().filter(|_| sheet_open) {
+            shared.held.push((card, own.clone()));
+            return CardFate::Held;
+        }
+        // A sync filled in a morning card that is held: the held one rises with it (R-18).
+        if update
+            && let Some(held) = shared
+                .held
+                .iter_mut()
+                .find(|(c, _)| std::mem::discriminant(c) == std::mem::discriminant(&card))
+        {
+            held.0 = card;
+            return CardFate::Refused;
+        }
         // An update replaces only a card of the same kind still on screen: a morning card a
         // sync filled in (R-18), or an answer as it streams (spec 271, R-1).
         let same_on_screen = shared
@@ -1286,7 +1326,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             .is_some_and(|on| std::mem::discriminant(on) == std::mem::discriminant(&card));
         // A dictation in progress is never interrupted, except by its own question's card.
         if !pill::card_may_show(update, same_on_screen, shared.busy, question) {
-            return false;
+            return CardFate::Refused;
         }
         // An update of a command card (the similar issues, spec 382 R-29) reaches only the card
         // that asked for it, while it still holds its step.
@@ -1295,10 +1335,14 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             && let pill::Card::Command(view) = &card
             && shared.command.current() != Some(view.serial)
         {
-            return false;
+            return CardFate::Refused;
         }
         // A new card in the place of one that rose on its own and was not answered (R-31).
-        let replaced_own = if update { None } else { shared.own.take() };
+        let replaced_own = if update {
+            None
+        } else {
+            std::mem::replace(&mut shared.own, own)
+        };
         if !update {
             shared.question_card = question;
         }
@@ -1313,6 +1357,11 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
                 retry: false,
             }),
         );
+        // A card in the sheet's place (a command from the ask box): what was held while the
+        // sheet was open has left its mark already and does not rise later (review of PR 535).
+        if sheet_ended {
+            shared.held.clear();
+        }
         shared.card.show(card.clone(), update);
         // Another kind of card in a command card's place: the command's step goes with its card
         // (review of PR 355), so its timer can never hide the new one.
@@ -1348,7 +1397,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
         && let pill::Card::Command(view) = &card
         && lock(app).command.current() != Some(view.serial)
     {
-        return false;
+        return CardFate::Refused;
     }
     let (width, height) = card.size();
     if let Some(window) = app.get_webview_window(PILL) {
@@ -1365,7 +1414,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
     // screen, so it stays until Copy or Close instead of shrinking back after a minute.
     if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
-        return true;
+        return CardFate::Shown;
     }
     let app = app.clone();
     let linger = card.linger_ms();
@@ -1375,7 +1424,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             settle(&app);
         }
     });
-    true
+    CardFate::Shown
 }
 
 /// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
@@ -1904,7 +1953,6 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     own_left(app, own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
-        rise_held(app);
     }
     // The sheet closed while its box had the cursor (review of PR 461): with the native bubble
     // the empty panel stays ordered in, so it must give up key status itself.
@@ -1932,6 +1980,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
+    // Last, so nothing above hides the card it shows (review of PR 535).
+    if sheet_ended {
+        rise_held(app);
+    }
     true
 }
 

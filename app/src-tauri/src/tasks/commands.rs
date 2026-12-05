@@ -133,6 +133,7 @@ pub async fn tasks_act(
         // The task is open again: its "Close … too?" offer no longer applies (review of PR 446).
         forget_close_offer(id);
         plan_nudges(&app);
+        crate::waiting_mark::refresh(&app);
         return Ok(None);
     }
     let action = match (action.as_str(), value) {
@@ -146,6 +147,8 @@ pub async fn tasks_act(
     };
     act(&store, id, action, today, ms(now)).await?;
     plan_nudges(&app);
+    // A rolled-over task kept, moved or dropped no longer waits (spec 391, slice 5).
+    crate::waiting_mark::refresh(&app);
     let Some(task) = before else {
         return Ok(None);
     };

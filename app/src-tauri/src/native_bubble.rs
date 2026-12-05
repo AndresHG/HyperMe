@@ -514,11 +514,9 @@ pub mod mac {
         super::command(&Action::Place(spot), bubble, screens.main_height);
     }
 
-    /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
-    /// this, so updates queued in either order end the same way: while it is open the bubble
-    /// watches for a click in another app. Nothing without the native bubble.
     /// Sends what the mark changed (slice 5), on the main thread; nothing without a native
-    /// bubble (Linux and Windows keep today's dot).
+    /// bubble (Linux and Windows keep today's dot). Only queues (on the main thread it runs at
+    /// once, touching nothing but the bubble), so the caller may hold the mark's lock.
     pub fn send_mark(app: &AppHandle, sends: hyperme_core::waiting_mark::Sends) {
         if !active() || sends == hyperme_core::waiting_mark::Sends::default() {
             return;
@@ -526,6 +524,9 @@ pub mod mac {
         let _ = app.run_on_main_thread(move || with_native(|bubble| super::mark(sends, bubble)));
     }
 
+    /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
+    /// this, so updates queued in either order end the same way: while it is open the bubble
+    /// watches for a click in another app. Nothing without the native bubble.
     pub fn sync_sheet(app: &AppHandle) {
         if !active() {
             return;
@@ -773,7 +774,7 @@ mod tests {
     use super::*;
 
     /// AC-12, D-16: a change of what waits sends exactly one waiting command, kind before ring;
-    /// the same state again sends nothing; Today's look clears it with one command each.
+    /// the same state again sends nothing; a look at Waiting clears it with one command each.
     #[test]
     fn a_change_of_what_waits_sends_one_command_and_repeats_none() {
         use hyperme_core::waiting_mark::{Group, Mark, Unseen};

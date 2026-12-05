@@ -1006,10 +1006,36 @@ impl OwnCard {
         }
     }
 
-    /// Whether a held card still applies at `now_ms` and rises when the sheet closes (R-53).
+    /// Whether a held card's moment has not passed at `now_ms` (a meeting nudge before the
+    /// meeting begins).
     pub fn applies(&self, now_ms: i64) -> bool {
         self.until_ms.is_none_or(|until| now_ms < until)
     }
+
+    /// The connector's account and server a "Needs your OK" alert is about.
+    pub fn needs_ok(&self) -> Option<&str> {
+        self.key.strip_prefix("card:needs-ok:")
+    }
+}
+
+/// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
+/// applies. Its moment has not passed, its mark still waits (`missed`: a look at Today ends it,
+/// its item then shown), and a connector's alert only while `needs_ok` still lists its account
+/// and server. The others stay as their marks.
+pub fn held_rises<C>(
+    held: Vec<(C, OwnCard)>,
+    now_ms: i64,
+    missed: impl Fn(&str) -> bool,
+    needs_ok: impl Fn(&str) -> bool,
+) -> Option<(C, OwnCard)> {
+    held.into_iter().rev().find(|(_, own)| {
+        own.applies(now_ms)
+            && match (own.missed, own.needs_ok()) {
+                (Some(_), _) => missed(&own.key),
+                (None, Some(server)) => needs_ok(server),
+                (None, None) => true,
+            }
+    })
 }
 
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
@@ -2562,5 +2588,35 @@ mod own_card_tests {
         let failed = OwnCard::alert("job:sync");
         assert_eq!(failed.missed, None);
         assert!(failed.applies(0));
+    }
+
+    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
+    /// meeting whose start has passed, a card whose mark a look at Today ended, and a
+    /// connector's alert once the connector no longer needs its OK do not.
+    #[test]
+    fn the_newest_held_card_that_still_applies_rises() {
+        use super::held_rises;
+        let held = |cards: &[OwnCard]| -> Vec<(usize, OwnCard)> {
+            cards.iter().cloned().enumerate().collect()
+        };
+        let morning = OwnCard::morning();
+        let meeting = OwnCard::nudge("meeting:1000");
+        let ok = OwnCard::alert("needs-ok:google:work:gmail");
+        let all = |_: &str| true;
+        let cards = [morning.clone(), meeting.clone(), ok.clone()];
+        let rises = held_rises(held(&cards), 0, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(2), "the newest");
+        let answered = |s: &str| s != "google:work:gmail";
+        let rises = held_rises(held(&cards), 0, all, answered).map(|(i, _)| i);
+        assert_eq!(rises, Some(1), "the OK was given in the sheet");
+        let rises = held_rises(held(&cards[..2]), 1000, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(0), "the meeting has begun");
+        let seen = |_: &str| false;
+        assert_eq!(
+            held_rises(held(&cards[..2]), 0, seen, all),
+            None,
+            "Today was seen"
+        );
+        assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
     }
 }

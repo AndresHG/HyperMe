@@ -212,13 +212,17 @@ question (2 December 2026).
   When several are unseen, Rust sends the single most urgent kind: connector, then meeting, then
   task, then other. It sends the kind only when it changes, before the ring, and the ring
   (`ring(on, breathe)`) still carries the mark being on and the moment when something arrives:
-  breathe is true while anything that arrived since the mark was last clear is unseen; what was
-  already there when HyperMe started shows still. Swift stores the kind and draws it; it decides
-  nothing.
+  breathe is true while anything that arrived during this run is unseen, item by item; what was
+  already there when HyperMe started shows still. The moment plays when breathe turns on; a
+  second arrival while it is already on only changes the icon (review of PR 535). Swift stores
+  the kind and draws it; it decides nothing.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
   sidebar dot follows the same state.
+  *Note (slice 5, review of PR 535):* until Home's Home page lists waiting items, showing it
+  clears only Today's part, so a connector's OK is never cleared unseen; Home's sidebar dot still
+  follows Today's new items only (issue 536).
 
 *Note:* while a meeting is recorded (0.4), the ring will be red and steady whatever else waits
 (UX.md safety rule). Nothing in 0.2 sets it.
@@ -469,6 +473,9 @@ its answers.
 - R-31. A card that rose on its own and was not answered shall shrink back into the bubble (beside
   the native bubble, slide back into its side) as its ring, and its item stays in the sheet (UX.md,
   "Alerts").
+  *Note (slice 5):* "answered" includes Later and ✕. A connector's "Needs your OK" leaves no
+  mark of its own (its item already waits in Waiting), and the alert that a job failed twice
+  leaves none (it has no item in the sheet; Settings shows it).
 - R-53. While the sheet is open, a card that would rise on its own (R-30) shall not show: it rings
   the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
   (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the

@@ -86,7 +86,8 @@ pub struct Unseen {
 pub struct Sends {
     pub waiting: Option<WaitingKind>,
     /// `ring(on, breathe)` (R-47): on while anything unseen remains; breathe while something
-    /// that arrived since the owner last cleared the mark is among it (R-12).
+    /// that arrived during this run is among it (R-12). A later arrival while it already
+    /// breathes only changes the kind: the moment plays when breathe turns on.
     pub ring: Option<(bool, bool)>,
 }
 
@@ -99,8 +100,9 @@ pub struct Mark {
     seen: BTreeSet<String>,
     /// Whether one read has happened: what is there at the first read did not arrive now.
     started: bool,
-    /// Something arrived since the mark was last clear.
-    arrived: bool,
+    /// Keys that arrived after the first read and are not seen yet: while any is, the ring
+    /// breathes (R-12). Forgotten when seen or gone.
+    arrived: BTreeSet<String>,
     sent_kind: WaitingKind,
     sent_ring: (bool, bool),
 }
@@ -118,7 +120,7 @@ impl Mark {
             items: Vec::new(),
             seen: BTreeSet::new(),
             started: false,
-            arrived: false,
+            arrived: BTreeSet::new(),
             sent_kind: WaitingKind::None,
             sent_ring: (false, false),
         }
@@ -127,16 +129,19 @@ impl Mark {
     /// A new read of everything that waits.
     pub fn update(&mut self, items: &[Unseen]) -> Sends {
         let before: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
-        let new = items
-            .iter()
-            .any(|i| !before.contains(i.key.as_str()) && !self.seen.contains(&i.key));
-        if self.started && new {
-            self.arrived = true;
+        if self.started {
+            let new: Vec<String> = items
+                .iter()
+                .filter(|i| !before.contains(i.key.as_str()) && !self.seen.contains(&i.key))
+                .map(|i| i.key.clone())
+                .collect();
+            self.arrived.extend(new);
         }
         self.started = true;
         self.items = items.to_vec();
         let now: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
         self.seen.retain(|k| now.contains(k.as_str()));
+        self.arrived.retain(|k| now.contains(k.as_str()));
         self.sends()
     }
 
@@ -144,6 +149,7 @@ impl Mark {
     pub fn look(&mut self, group: Group) -> Sends {
         for item in self.items.iter().filter(|i| i.group == group) {
             self.seen.insert(item.key.clone());
+            self.arrived.remove(&item.key);
         }
         self.sends()
     }
@@ -156,10 +162,7 @@ impl Mark {
                 .map(|i| i.kind),
         );
         let on = kind != WaitingKind::None;
-        if !on {
-            self.arrived = false;
-        }
-        let ring = (on, on && self.arrived);
+        let ring = (on, on && !self.arrived.is_empty());
         let sends = Sends {
             waiting: (kind != self.sent_kind).then_some(kind),
             ring: (ring != self.sent_ring).then_some(ring),

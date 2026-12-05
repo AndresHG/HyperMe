@@ -10,7 +10,7 @@
 use std::sync::Mutex;
 
 use hyperme_core::sheet::{ConnectorWait, StaleWait, SuggestionWait, WaitingSource};
-use hyperme_core::waiting_mark::{Group, Mark, Unseen, WaitingKind};
+use hyperme_core::waiting_mark::{Group, Mark, Sends, Unseen, WaitingKind};
 use tauri::AppHandle;
 
 /// What the owner has seen, across reads.
@@ -69,13 +69,26 @@ pub fn unseen_items(
 
 /// Reads what waits now and sends the bubble what changed.
 pub fn refresh(app: &AppHandle) {
+    read_then(app, None);
+}
+
+/// One read of everything that waits, then, if `looked`, that group is seen: reads and looks
+/// run one at a time in the order asked, so a look marks what the owner is shown, not an older
+/// read (review of PR 535).
+fn read_then(app: &AppHandle, looked: Option<Group>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let _one = READ.lock().await;
-        let stale = crate::tasks::sheet_tasks_now(&app, 0)
-            .await
-            .map(|t| t.stale)
-            .unwrap_or_default();
+        // A task store that exists but cannot be read now is not "nothing waits": the read is
+        // skipped, so seen items are not forgotten and do not breathe again (review of PR 535).
+        let stale = match crate::tasks::sheet_tasks_now(&app, 0).await {
+            Ok(t) => t.stale,
+            Err(e) if crate::tasks::state(&app).is_ok() => {
+                tracing::warn!("waiting mark: tasks: {e}");
+                return;
+            }
+            Err(_) => Vec::new(),
+        };
         let items = unseen_items(
             &crate::tasks::needs_ok_now(&app),
             &stale,
@@ -83,22 +96,29 @@ pub fn refresh(app: &AppHandle) {
             crate::home::attention(&app),
             &lock(&MISSED),
         );
-        let sends = lock(&MARK).update(&items);
+        // Queued for the main thread while the mark is still locked, so sends reach the bubble
+        // in the order the mark decided them (review of PR 535).
+        let mut mark = lock(&MARK);
+        let mut sends = mark.update(&items);
+        if let Some(group) = looked {
+            let after = mark.look(group);
+            sends = Sends {
+                waiting: after.waiting.or(sends.waiting),
+                ring: after.ring.or(sends.ring),
+            };
+        }
         crate::native_bubble::mac::send_mark(&app, sends);
     });
 }
 
 /// The owner looked at `group` (R-13): the sheet's Today or Waiting tab, or Home's Home page
-/// (both). Looking at Today also ends the missed cards: their items are in Today.
+/// (Today only, until Home lists waiting items). Looking at Today also ends the missed cards:
+/// their items are in Today.
 pub fn look(app: &AppHandle, group: Group) {
-    let sends = lock(&MARK).look(group);
-    crate::native_bubble::mac::send_mark(app, sends);
     if group == Group::Today {
-        let had = !std::mem::take(&mut *lock(&MISSED)).is_empty();
-        if had {
-            refresh(app);
-        }
+        lock(&MISSED).clear();
     }
+    read_then(app, Some(group));
 }
 
 /// A card that rose on its own was held or left unanswered (R-31, R-53): it waits as `kind`.
@@ -115,6 +135,12 @@ pub fn missed(app: &AppHandle, key: &str, kind: WaitingKind) {
         });
     }
     refresh(app);
+}
+
+/// Whether a held card's mark still waits: a look at Today ends it (R-53: it then no longer
+/// applies).
+pub fn is_missed(key: &str) -> bool {
+    lock(&MISSED).iter().any(|m| m.key == key)
 }
 
 /// The owner answered a card that rose on its own: it no longer waits.

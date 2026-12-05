@@ -167,7 +167,8 @@ pub fn start(app: &tauri::AppHandle) {
     std::mem::forget(observers);
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
     // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
-    // goes, and both parts of the mark on Hyper clear (spec 391, R-13).
+    // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part
+    // stays: Home's Home page does not list waiting items yet (review of PR 535).
     {
         use tauri_specta::Event as _;
         let app = app.clone();
@@ -176,7 +177,6 @@ pub fn start(app: &tauri::AppHandle) {
                 return;
             }
             today_seen(&app);
-            crate::waiting_mark::look(&app, hyperme_core::waiting_mark::Group::Waiting);
         });
     }
     let app = app.clone();
@@ -356,16 +356,16 @@ pub(crate) fn command_rules(
 
 /// Today was shown, in Home's Home page or the quick sheet's Today tab (R-21; spec 391, R-13):
 /// what arrived until now is no longer "new", Home's dot goes, and Today's part of the mark on
-/// Hyper clears. Nothing while daily tasks are off.
+/// Hyper clears.
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
     use hyperme_platform::presence::MacClock;
-    let Ok((store, rules)) = state(app) else {
-        return;
-    };
-    let now = UtcDateTime::now();
-    let (today, _) = today_of(&MacClock, &rules, now);
-    let _ = store.mark_seen(today, ms(now));
-    crate::home::set_attention(app, false);
+    if let Ok((store, rules)) = state(app) {
+        let now = UtcDateTime::now();
+        let (today, _) = today_of(&MacClock, &rules, now);
+        let _ = store.mark_seen(today, ms(now));
+        crate::home::set_attention(app, false);
+    }
+    // Missed cards clear even with daily tasks off (review of PR 535).
     crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
 }
 

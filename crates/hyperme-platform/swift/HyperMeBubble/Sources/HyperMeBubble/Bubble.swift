@@ -763,8 +763,9 @@ final class BubbleView: NSView {
     /// STAND-IN until the style side draws the mark: the ring's placeholder turns amber while
     /// something waits, with no icon. When the style side's `HyperLayer.setWaitingMark` lands
     /// (branch `feat/391-waiting-mark`), this becomes
-    /// `built?.setWaitingMark(HyperWaiting(rawValue: kind.rawValue) ?? .none)`, and `resume`
-    /// applies `state.waitingKind` without animation once Hyper is built (it is built lazily).
+    /// `built?.setWaitingMark(HyperWaiting(rawValue: kind.rawValue) ?? .none)` (never plays the
+    /// moment), `resume` applies `state.waitingKind` once Hyper is built (it is built lazily), and
+    /// where the ring's breaths start below, `hyper.playWaitingMoment()` follows it (PR 534).
     func showWaitingKind(_ kind: BubbleWaitingKind) {
         guard kind != shownWaitingKind else { return }
         shownWaitingKind = kind

@@ -166,3 +166,35 @@ fn the_kind_is_the_most_urgent_unseen_item() {
     assert_eq!(sends.waiting, Some(WaitingKind::Task));
     assert_eq!(sends.ring, Some((true, true)));
 }
+
+/// R-12 (review of PR 535): breathe follows what arrived, item by item. Once what arrived is
+/// seen, an item that was there at start keeps the mark on but still; the next arrival breathes
+/// again.
+#[test]
+fn breathe_ends_when_what_arrived_is_seen() {
+    let mut mark = Mark::default();
+    mark.update(&[waiting("stale:1", WaitingKind::Task)]);
+    let items = [
+        waiting("stale:1", WaitingKind::Task),
+        item("today:new", WaitingKind::Task, Group::Today),
+    ];
+    assert_eq!(mark.update(&items).ring, Some((true, true)));
+    let looked = mark.look(Group::Today);
+    assert_eq!(
+        looked.ring,
+        Some((true, false)),
+        "stale:1 still unseen, still"
+    );
+    assert_eq!(looked.waiting, Option::None);
+    let again = mark.update(&[
+        waiting("stale:1", WaitingKind::Task),
+        item("today:new", WaitingKind::Task, Group::Today),
+        waiting("connector:a", WaitingKind::Connector),
+    ]);
+    assert_eq!(again.waiting, Some(WaitingKind::Connector));
+    assert_eq!(
+        again.ring,
+        Some((true, true)),
+        "a new arrival breathes again"
+    );
+}
