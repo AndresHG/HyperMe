@@ -196,6 +196,13 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
+    /// Where the window server has the panel, in AppKit screen points; `nil` when it cannot say.
+    /// Read at the end of its drag (`windowServerFrame`); tests put their own here.
+    var serverFrame: @MainActor (NSWindow) -> NSRect? = windowServerFrame
+    /// The count of glides started; a glide's end acts only while it is the latest.
+    private(set) var glides = 0
+    /// A glide into a place runs: the panel is between places and left alone.
+    private(set) var gliding = false
     /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
@@ -328,11 +335,53 @@ public final class BubbleController {
             panel.setFrameOrigin(origin)
             return
         }
+        let token = startGlide()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = glide
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrameOrigin(origin)
+            // A window's animatable property is its frame through `setFrame(_:display:)`; the
+            // animator's `setFrameOrigin` ran its completion but left the window where it was
+            // (found by testARealGlideEndsThroughItsCompletion, 5 December 2026).
+            panel.animator().setFrame(
+                NSRect(origin: origin, size: panel.frame.size), display: false)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.glideEnded(token) }
         }
+    }
+
+    /// A press during a glide stops it where the panel is, so the drag starts from what is on
+    /// screen and the glide's end never pulls it away (review of PR 513).
+    func stopGlide() {
+        guard gliding else { return }
+        glides += 1
+        gliding = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().setFrame(panel.frame, display: false)
+        }
+    }
+
+    /// A glide starts; returns its token for `glideEnded`.
+    func startGlide() -> Int {
+        glides += 1
+        gliding = true
+        return glides
+    }
+
+    /// The glide `token` ended: if it is the latest and no press or drag runs, the panel is put
+    /// exactly at its place, so nothing that moved it during the glide leaves the bubble beside
+    /// Rust's place (bug of 5 December 2026). Only onto a screen that is there: a place on a
+    /// screen that went while it glided is left to the screen change Rust handles, never hidden.
+    func glideEnded(_ token: Int, screens: [NSRect] = NSScreen.screens.map(\.frame)) {
+        guard token == glides else { return }
+        gliding = false
+        let cell = NSRect(origin: state.origin, size: panel.frame.size)
+        let off = hypot(
+            panel.frame.origin.x - state.origin.x, panel.frame.origin.y - state.origin.y)
+        guard press == nil, !dragging, off >= 0.5,
+            screens.contains(where: { $0.intersects(cell) })
+        else { return }
+        panel.setFrameOrigin(state.origin)
     }
 
     // MARK: Pointer (screen points)
@@ -347,6 +396,7 @@ public final class BubbleController {
     }
 
     func pressBegan(at point: NSPoint) {
+        stopGlide()
         press = (point, panel.frame.origin)
         dragging = false
     }
@@ -395,9 +445,21 @@ public final class BubbleController {
         endPress()
     }
 
-    /// The button is up after the window server's drag: the bubble stays where it put it.
-    func windowServerDragEnded() {
-        guard press != nil, dragging else { return }
+    /// The button is up after the window server's drag, the pointer last at `point`: the bubble
+    /// stays where the window server put it. AppKit's `frame` can still hold an earlier step of
+    /// the drag, even the frame from before it (bug of 5 December 2026: Rust snapped back to the
+    /// old place and the sheet opened beside it while Hyper sat where it was dropped), so the
+    /// window server's own bounds are read and AppKit is set to them before the drop is reported.
+    /// If it cannot say, the drop is the press's origin moved as far as the pointer, which held
+    /// the bubble at a fixed offset.
+    func windowServerDragEnded(at point: NSPoint) {
+        guard let press, dragging else { return }
+        let dropped =
+            serverFrame(panel)?.origin
+            ?? NSPoint(
+                x: press.origin.x + point.x - press.start.x,
+                y: press.origin.y + point.y - press.start.y)
+        panel.setFrameOrigin(dropped)
         endPress()
     }
 
@@ -421,6 +483,24 @@ public final class BubbleController {
         queued.forEach(apply)
         updateLabel()
     }
+}
+
+/// The window server's bounds for `window`, in AppKit screen points (bottom-left origin), or
+/// `nil` when it does not list the window. The bounds of the app's own windows need no permission.
+/// AppKit's `frame` lags the window server at the end of its drag (bug of 5 December 2026).
+@MainActor
+func windowServerFrame(_ window: NSWindow) -> NSRect? {
+    guard window.windowNumber > 0,
+        let list = CGWindowListCopyWindowInfo(
+            .optionIncludingWindow, CGWindowID(window.windowNumber)) as? [[String: Any]],
+        let dict = list.first?[kCGWindowBounds as String] as? NSDictionary,
+        let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary),
+        // The window server's top-left points flip on the main screen, the one at (0, 0).
+        let main = NSScreen.screens.first
+    else { return nil }
+    return NSRect(
+        x: bounds.minX, y: main.frame.maxY - bounds.maxY, width: bounds.width,
+        height: bounds.height)
 }
 
 /// Where Hyper looks: the open sheet's side as Rust sent it (R-10, the owner's rule of
@@ -688,7 +768,7 @@ final class BubbleView: NSView {
             controller.rightPress(at: NSEvent.mouseLocation)
             return
         }
-        controller.pressBegan(at: NSEvent.mouseLocation)
+        controller.pressBegan(at: window.convertPoint(toScreen: event.locationInWindow))
         let tick = 1.0 / Double(max(window.screen?.maximumFramesPerSecond ?? 60, 60))
         while true {
             let next = window.nextEvent(
@@ -713,14 +793,21 @@ final class BubbleView: NSView {
         controller.beginDrag()
         window.performDrag(with: down)
         // `performDrag` may return before the button is up: wait for it, sampling for the probe.
+        // The pointer where the button came up: the mouse-up's own location when this loop sees
+        // it, else (`performDrag` took it) where the pointer is now.
+        var released = NSEvent.mouseLocation
         while NSEvent.pressedMouseButtons & 1 != 0 {
             let next = window.nextEvent(
                 matching: [.leftMouseDragged, .leftMouseUp],
                 until: Date(timeIntervalSinceNow: tick), inMode: .eventTracking, dequeue: true)
             controller.eventTime = next?.timestamp ?? ProcessInfo.processInfo.systemUptime
-            if next?.type == .leftMouseUp { break }
-            controller.sampleDrag(at: NSEvent.mouseLocation)
+            if let up = next, up.type == .leftMouseUp {
+                released = window.convertPoint(toScreen: up.locationInWindow)
+                break
+            }
+            released = NSEvent.mouseLocation
+            controller.sampleDrag(at: released)
         }
-        controller.windowServerDragEnded()
+        controller.windowServerDragEnded(at: released)
     }
 }

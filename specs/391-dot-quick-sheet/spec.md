@@ -361,11 +361,20 @@ its answers.
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
+  *Proposed 5 December 2026, waiting for the owner's approval (the owner's report on the installed
+  build: "I see the old black pill and the new Avatar transformed into a dictation pill. So it's a
+  bit weird."):* while the native bubble shows,
+  Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
+  and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
+  or buttons (done, raw, copied, nothing heard, errors and retry, hands-free with ✕ and ✓, "Still
+  working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
+  off), and on Linux and Windows, the pill is as in 0.1. Open for the owner: hands-free still shows
+  the pill's bars beside Hyper, for its ✕ and ✓, until Hyper has buttons.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
   are states Rust sets (idle, listening, working), not a level sent many times a second; the voice
-  itself shows in the pill. With Reduce motion the working dot is still. Amended 4 December 2026
+  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as proposed in R-48). With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
   from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
@@ -602,7 +611,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
-  bubble; the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
+  bubble; the recording and plain working statuses show no pill while the native bubble shows and
+  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48); the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without
@@ -611,7 +621,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   100 s with the native bubble shown, ringed and not, against the 0.1 bead; a 30 s drag recorded at
   the display's rate with the bubble's lag behind the pointer; 83 hovers, clicks, drags and menus
   with TextEdit frontmost and the focus checked at each and 300 ms later, as in the slice 1 spike;
-  key-down to recording and key-down to the pill's first frame (`scripts/measure-pill.sh`) over 20
+  key-down to recording and key-down to the pill's first frame with Hyper hidden
+  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as proposed in R-48) over 20
   dictations against 0.1. Numbers to `docs/results/`. (R-2, R-33 to R-36, R-50)
 
 ## Non-goals (0.2)
