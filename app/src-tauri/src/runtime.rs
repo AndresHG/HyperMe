@@ -1467,7 +1467,11 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
     use hyperme_platform::card_keys::CardEvent;
-    {
+    // One read under one lock, let go before anything is called, since each call locks again (a
+    // held guard froze the app, live check of PR 470): whether the key's card is still the one
+    // on screen, what the key does on it, and its command's serial. A key for a card replaced
+    // in between never acts on the new one.
+    let (answer, command) = {
         let mut shared = lock(app);
         if !shared.card.is_current(serial) {
             // From a card that is gone or was replaced; with no card at all, let go
@@ -1477,10 +1481,19 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
             }
             return;
         }
-    }
+        match &event {
+            CardEvent::Key(key) => (
+                shared.card.card().and_then(|card| card.answer(*key)),
+                shared.command.current(),
+            ),
+            CardEvent::Released | CardEvent::Lost => {
+                shared.card.keys().let_go();
+                (None, None)
+            }
+        }
+    };
     let state = match event {
-        CardEvent::Key(key) => {
-            let answer = lock(app).card.card().and_then(|card| card.answer(key));
+        CardEvent::Key(_) => {
             match answer {
                 Some(pill::CardAnswer::OpenToday) => card_open_today(app.clone()),
                 // Spec 151, R-19a: Copy puts the edited text on the clipboard, as the click does.
@@ -1507,22 +1520,20 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         let _ = crate::chats::answer_regenerate(app).await;
                     });
                 }
-                // The key came from the card on screen (its tap's serial was checked above), so
-                // it answers with that card's command serial. Read through `command_serial`, so
-                // the lock is let go before the call, which locks again (a held guard froze the
-                // app, live check of PR 470).
+                // The key came from the card on screen (checked in the read above), so it answers
+                // with that card's command serial.
                 Some(pill::CardAnswer::CommandMain) => {
-                    if let Some(serial) = command_serial(app) {
+                    if let Some(serial) = command {
                         card_command_main(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::CommandSecond) => {
-                    if let Some(serial) = command_serial(app) {
+                    if let Some(serial) = command {
                         card_command_second(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
-                    if let Some(serial) = command_serial(app) {
+                    if let Some(serial) = command {
                         card_command_pick(app.clone(), serial, n);
                     }
                 }
@@ -1533,7 +1544,6 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
         CardEvent::Released => "click",
         CardEvent::Lost => "unavailable",
     };
-    lock(app).card.keys().let_go();
     let _ = events::CardKeys(state.to_owned()).emit_to(app, PILL);
 }
 
