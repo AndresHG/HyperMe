@@ -209,11 +209,7 @@ question (2 December 2026).
   is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
   connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the
   single most urgent kind (connector, then meeting, then task, then other) and Swift only draws
-  it. How it works today (Rust's contract, the behaviour side's, once per cycle):
-  - Only the most urgent kind shows.
-  - A more urgent arrival during a cycle, or the top item clearing, swaps the icon with no moment.
-  - The moment plays once per cycle from cleared to arrived, not once per item.
-  - Something that arrives while the bubble is hidden shows still when it is shown again.
+  it. When the moment plays is the behaviour side's and is written by PR 535.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
