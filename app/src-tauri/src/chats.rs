@@ -224,6 +224,10 @@ fn setup(
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
+            today: config
+                .tasks
+                .day_rules()
+                .day_of(time::PrimitiveDateTime::new(local.date(), local.time())),
             time_zone: hyperme_platform::presence::zone_name(),
             app: None,
             dictionary: crate::dictionary::current(app)
@@ -1070,6 +1074,7 @@ mod tests {
             rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
             context: hyperme_core::commands::stages::Context {
                 now: time::macros::datetime!(2026-11-27 12:00),
+                today: time::macros::date!(2026 - 11 - 27),
                 time_zone: "Europe/Madrid".to_owned(),
                 app: None,
                 dictionary: String::new(),

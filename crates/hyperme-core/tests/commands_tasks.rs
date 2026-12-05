@@ -73,7 +73,7 @@ async fn plan(
         arguments,
     }];
     let call = validate_call(&registry, &[name], &calls).unwrap();
-    let dates = check_dates(&call.arguments, said, NOW);
+    let dates = check_dates(&call.arguments, said, NOW, NOW.date());
     let open = store.open().await.unwrap();
     task_actions::plan(&call, &dates, &open)
 }

@@ -597,8 +597,11 @@ async fn work_out(
     let table = KeywordTable::new(&config.commands.keywords);
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
+    let local = time::PrimitiveDateTime::new(local.date(), local.time());
     let context = Context {
-        now: time::PrimitiveDateTime::new(local.date(), local.time()),
+        now: local,
+        // Spec 92, Day start: at 00:25 "tomorrow" is the date the clock already shows.
+        today: config.tasks.day_rules().day_of(local),
         time_zone: hyperme_platform::presence::zone_name(),
         app: command.app.clone(),
         dictionary,
@@ -617,7 +620,7 @@ async fn work_out(
         Stage1::Hit { ref command, .. } if command == "tasks"
     );
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
-    let today = context.now.date();
+    let today = context.today;
     // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
     // similar-search session of the one account it most likely goes to opens while stage 3
     // fills it in, so the search beside its card costs one request. No words are sent. The
@@ -790,7 +793,7 @@ async fn save(
     let Ok(store) = crate::tasks::task_store(app) else {
         return failed(app, &said, "Not saved", "Daily tasks are off");
     };
-    let (now_ms, today) = now();
+    let (now_ms, today) = now(app);
     match apply(&store, plan, now_ms, today).await {
         Ok(applied) => {
             let mut said = said;
@@ -1016,15 +1019,19 @@ fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
     config.commands.off.iter().any(|name| name == tool)
 }
 
-fn now() -> (i64, time::Date) {
+/// Now in Unix ms, and the day the task list is on by the day start (spec 92).
+fn now(app: &AppHandle) -> (i64, time::Date) {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
+    let rules = crate::runtime::config(app)
+        .map(|c| c.tasks.day_rules())
+        .unwrap_or_default();
     (
         (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64,
-        local.date(),
+        rules.day_of(time::PrimitiveDateTime::new(local.date(), local.time())),
     )
 }
 

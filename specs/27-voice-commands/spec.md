@@ -101,6 +101,12 @@ EARS form. "The app" is HyperMe on macOS.
   asks a question. (c) "this Friday" and "este viernes" are the coming Friday, today when today
   is Friday; "Friday", "next Friday", "el próximo viernes" and "el viernes que viene" are the
   next Friday after today; 12am is midnight.
+  *Amended 5 December 2026, following spec 92's approved Day start:* "today", "tomorrow", a
+  weekday and "in N days" count from the day the task list is on, not the clock's date: before
+  the Day start (04:00 by default) that is the day before, so "tomorrow" said at 00:25 is the
+  date the clock already shows. A time alone ("at 10") is still the next time the clock shows
+  it. The fields prompt names the same day. The owner hit this at 00:25 on 5 December: a task
+  meant for the next morning went a day later.
 - R-12. One command is one tool call in 0.2. Several steps in one sentence ("first X, then Y") are
   handled only where a tool takes a list, as `add_tasks` does for chains (spec 92, R-8).
 
@@ -262,6 +268,9 @@ EARS form. "The app" is HyperMe on macOS.
   local; a model ISO date that disagrees is not used: the task is saved with Friday 27 at 10:00
   (amended 29 November 2026). A model date with no date words said saves no date, and a phrase
   the app reads only in part takes the model's value (refined 29 November 2026). (R-11)
+  Said at 00:25 on Saturday 5 December, with the Day start at 04:00, "tomorrow" resolves to
+  Saturday 5 and "today" to Friday 4; said at 04:01, "tomorrow" is Sunday 6 (R-11 as amended
+  5 December 2026, spec 92 Day start).
 - AC-7. A task command saves at once and shows the done card; ⌘Z within 5 s removes the task and
   offers Paste as text, which pastes the original words. (R-13, R-15)
 - AC-8. A GitHub ticket command shows a preview; Esc creates nothing (test MCP server counts calls);

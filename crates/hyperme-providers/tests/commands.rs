@@ -48,6 +48,7 @@ fn body(request: &str) -> Value {
 fn context() -> Context {
     Context {
         now: time::macros::datetime!(2026-11-26 09:00),
+        today: time::macros::date!(2026 - 11 - 26),
         time_zone: "Europe/Madrid".to_owned(),
         app: Some("Notes".to_owned()),
         dictionary: String::new(),

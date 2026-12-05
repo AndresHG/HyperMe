@@ -10,9 +10,10 @@ use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::{Refusal, Tool, ToolCall, ToolRegistry};
 use hyperme_core::config::Config;
+use hyperme_core::tasks::DayRules;
 use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
-use time::macros::datetime;
+use time::macros::{date, datetime};
 
 /// What a fake model was asked.
 #[derive(Debug, Clone)]
@@ -96,6 +97,7 @@ fn failed(kind: ErrorKind, message: &str) -> Result<ModelAnswer, Error> {
 fn context() -> Context {
     Context {
         now: datetime!(2026-11-26 09:00),
+        today: date!(2026 - 11 - 26),
         time_zone: "Europe/Madrid".to_owned(),
         app: Some("Notes".to_owned()),
         dictionary: "\n\nThe speaker's dictionary: HyperMe.".to_owned(),
@@ -407,6 +409,52 @@ async fn a_disagreeing_date_keeps_both() {
             ),
         ]
     );
+}
+
+/// AC-6 (R-11, spec 92 Day start): "tomorrow" said at 00:25 on Saturday 5 December, in
+/// Europe/Madrid with Day start 04:00, is still said on Friday's list, so it means Saturday 5; at
+/// 04:01 the day has turned and it means Sunday 6. The prompt names the same day.
+#[tokio::test]
+async fn tomorrow_counts_from_the_day_start() {
+    let rules = DayRules::default();
+    for (now, today, tomorrow) in [
+        (
+            datetime!(2026-12-05 00:25),
+            "Friday 2026-12-04",
+            "2026-12-05",
+        ),
+        (
+            datetime!(2026-12-05 04:01),
+            "Saturday 2026-12-05",
+            "2026-12-06",
+        ),
+    ] {
+        let world = world();
+        let classifier = Fake::default();
+        let fields = Fake::answering(vec![call(
+            "add_tasks",
+            json!({"tasks": [{"title": "This", "day": "tomorrow"}]}),
+        )]);
+        let context = Context {
+            now,
+            today: rules.day_of(now),
+            time_zone: "Europe/Madrid".to_owned(),
+            ..context()
+        };
+        let understood = stages(&world, &classifier, &fields)
+            .understand("remind me about this tomorrow", &context)
+            .await;
+        let Understood::Call { dates, .. } = understood else {
+            panic!("{understood:?}");
+        };
+        assert_eq!(
+            dates[0].check,
+            DateCheck::WordsOnly(tomorrow.to_owned()),
+            "{now}"
+        );
+        let system = &fields.asked()[0].system;
+        assert!(system.contains(&format!("Today is {today}")), "{system}");
+    }
 }
 
 /// AC-9 (R-20): a model slower than the deadline gives "took too long".
