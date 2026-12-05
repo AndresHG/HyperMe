@@ -186,7 +186,7 @@
             {:else if ['failed', 'took_too_long', 'dropped'].includes(r.outcome) && r.said}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); retry(r); }}>Retry</Button>
             {:else if r.link && /^https?:\/\/[^\s/]/.test(r.link)}
-              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '').catch((why: unknown) => (error = String(why))); }}>Open</Button>
+              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '', null).catch((why: unknown) => (error = String(why))); }}>Open</Button>
             {/if}
           </span>
         </div>

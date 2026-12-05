@@ -121,6 +121,53 @@ test('home-today-and-hints', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
+// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
+// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
+// group (home.png).
+test('home-today-later', async ({ page }) => {
+  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  await open(page, 'home.html#home');
+  await expect(page.locator('#today-root .tasks-title')).toBeVisible();
+  await expect(page.locator('#later')).toHaveCount(0);
+  await page.addInitScript((later) => {
+    window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
+  }, [
+    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
+    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
+    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+  ]);
+  await open(page, 'home.html#home');
+  const later = page.locator('#later');
+  await expect(later.locator('h2')).toHaveText('Later · 5');
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
+  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const more = later.getByRole('button', { name: 'Show 2 more' });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
+  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+  const reads = (await invokes(page, 'home_today')).length;
+  await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
+  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
+  await later.locator('[data-piece="task-row"]').nth(4).hover();
+  await later.getByRole('button', { name: 'Drop' }).last().click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
+  // Rename: double-click the title, type, ↵.
+  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await later.getByRole('button', { name: 'Show less' }).click();
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+});
+
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
 // ask Hyper to edit it.
 test('settings-privacy-voice-edits', async ({ page }) => {
@@ -911,6 +958,81 @@ test('home-chat', async ({ page, baseURL }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(1);
 });
 
+// Spec 381 slice 5 (AC-14, AC-19; R-22, R-27): a mail thread in Chat is named by its sender and
+// subject in the list, and its summary and follow-ups show as plain text: a tag, a Markdown link
+// and a web address stay text, with no live link. Invented data only.
+test('home-chat-mail', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const threads = [
+      { id: 5, started_ms: now - 60000, updated_ms: now - 60000, question: 'summarize the mail from Alex', turns: 2, title: 'Alex Rivera · Invoice 1042', mail: true },
+      { id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'What is the capital of Peru?', turns: 1, title: null, mail: false },
+    ];
+    const turn = (id, question, answer, mail = false) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false, mail });
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // A search that leaves the open mail thread out of the list (security review of PR 521).
+      chat_search: () => threads.filter((t) => !t.mail),
+      chat_turns: ({ thread }) => thread === 5
+        ? [
+          turn(51, 'summarize the mail from Alex', 'Alex asks you to confirm the payment date of invoice 1042. <b>Pay here</b>: [portal](https://pay.example.test/1042) https://pay.example.test/1042', true),
+          turn(52, 'draft a response', 'Draft saved in Gmail', true),
+        ]
+        : [turn(11, 'What is the capital of Peru?', 'Lima. https://example.com/peru')],
+    };
+  });
+  await open(page, 'home.html#chat/5');
+  // The list of chats is the Chats pop-up (spec 271, L-2).
+  await page.locator('#chat-list-button').click();
+  const list = page.locator('#chat [role="listbox"]');
+  await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
+  await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  const answer = page.locator('#chat .answer').first();
+  await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  // R-23a: a draft's line offers no Regenerate or Switch model.
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-chat-mail.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A search that leaves the open mail thread out of the list changes nothing in it: still no
+  // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-list-button').click();
+  await page.locator('#chat-search input').fill('Peru');
+  await expect(list.locator('.thread')).toHaveCount(1);
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await page.locator('#chat-search input').fill('');
+  // Another thread keeps its links (spec 271, R-18).
+  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
+});
+
+// Spec 381 slice 5 (AC-14, R-21): two threads fit "summarize the mail from Alex": the card shows
+// both by sender and subject, keyed 1 and 2, and a pick sends only its number.
+test('pill-mail-choose', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 160 });
+  await page.evaluate(() => window.__mockEmit('card', {
+    kind: 'command', serial: 9, step: 'choose', title: 'Which mail?', lines: [],
+    options: ['Alex Rivera · Invoice 1042', 'Alex Rivera · Lunch on Friday'],
+    main: null, second: null, attention: null, similar: [], note: null, draft: null,
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Which mail?');
+  await expect(page.locator('#card')).toContainText('Alex Rivera · Lunch on Friday');
+  await expect(page).toHaveScreenshot('pill-mail-choose.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button', { hasText: 'Invoice 1042' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
@@ -1252,6 +1374,52 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
+// #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
+// card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
+// for named words the model read as dictation shows the words, Try again (↵, the main button) and
+// Paste as text (⌘↵), which pastes only on a click.
+test('pill-command-cards', async ({ page }) => {
+  // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, options: [], second: null, attention: null, similar: [], note: null, ...over });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const undo = page.locator('#card .keys button', { hasText: 'Undo' });
+  await expect(undo).toHaveText('Undo⌘Z');
+  await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('pill-command-done.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await undo.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3]);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Didn\u2019t understand');
+  // The words in the quiet line (secondary colour), not a strong one.
+  await expect(page.locator('#card .line')).toHaveText('Hyper, add a task to check the mark today');
+  await expect(page.locator('#card .line.strong')).toHaveCount(0);
+  await expect(page.locator('#card .keys button.main')).toHaveText('Try again↵');
+  const paste = page.locator('#card .keys button', { hasText: 'Paste as text' });
+  await expect(paste).toHaveText('Paste as text⌘↵');
+  await expect(paste).not.toHaveClass(/main/);
+  await expect(page).toHaveScreenshot('pill-command-unclear.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Nothing is pasted until Paste as text is clicked.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second'))).toEqual([]);
+  await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3, 4]);
+  // A fresh card (Rust answers each card once): Paste as text sends its second action.
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 5, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await paste.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {
@@ -1391,7 +1559,7 @@ test('sheet', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A link opens through Chat's own command (web links only).
   await answer.locator('a').click();
-  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit', thread: 2 }]);
 
   // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
   await sheetKey(page, 'tab-4');
@@ -1510,7 +1678,9 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
     { id: 2, action: 'undone', value: null },
   ]);
-  await expect(sheet.locator('.note')).toHaveText('');
+  // Nothing to say: the note line is empty and takes no room (D-17).
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(sheet.locator('footer')).toHaveClass(/quiet/);
   // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
@@ -1826,13 +1996,232 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
   await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
-  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  // With words in the box, the status shows in the field after them (D-17, 3A) and goes when
+  // the dictation ends; the note line stays away.
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
-  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await expect(page.locator('#sheet .field .status')).toHaveText('Writing…');
+  await expect(page.locator('#sheet footer')).toHaveClass(/quiet/);
   await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
-  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(page.locator('#sheet .field .status')).toHaveText('');
   await expect(box).toHaveValue('when is the dentist? tomorrow');
+});
+
+// R-16, R-23 (the owner's "Only once it works", 5 December 2026; D-17, 3A): the box's microphone,
+// a 16 pt glyph in a 20 pt button inside the field, in the secondary label colour. A click puts
+// the cursor in the box and starts the box's dictation (Rust takes the cursor); it turns the
+// recording colour while it listens; a second click ends it, the box keeping the cursor; the
+// words land in the box and are sent only on Enter. Esc cancels the box's dictation and lets go.
+test('sheet-ask-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    let running = false;
+    window.__mockOverrides.sheet_ask = () => ({ kind: 'thread', thread: 2 });
+    window.__mockOverrides.sheet_ask_dictate = ({ cancel }) => {
+      if (cancel) { running = false; return false; }
+      running = !running;
+      return running;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const box = askBox(page);
+  const mic = sheet.locator('.field button.mic');
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = () => mic.evaluate((el) => getComputedStyle(el).color);
+  // Its size and look, at rest.
+  await expect(mic).toHaveCount(1);
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  const micBox = await mic.boundingBox();
+  expect([micBox.width, micBox.height]).toEqual([20, 20]);
+  const glyph = await mic.locator('svg').boundingBox();
+  expect([glyph.width, glyph.height]).toEqual([16, 16]);
+  expect(await colour()).toBe(await tokenIn('--color-label-secondary'));
+  // Inside the field, after the box.
+  const fieldBox = await sheet.locator('.field').boundingBox();
+  expect(micBox.y).toBeGreaterThanOrEqual(fieldBox.y);
+  expect(micBox.y + micBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height);
+  expect(micBox.x).toBeGreaterThan((await box.boundingBox()).x);
+  // Its hover and pressed fills stay inside the field's rounded edge (style coordinator,
+  // 5 December 2026): 4 pt in from the right, top and bottom, with its own small radius.
+  expect(fieldBox.x + fieldBox.width - (micBox.x + micBox.width)).toBeGreaterThanOrEqual(4);
+  expect(micBox.y - fieldBox.y).toBeGreaterThanOrEqual(4);
+  expect(fieldBox.y + fieldBox.height - (micBox.y + micBox.height)).toBeGreaterThanOrEqual(4);
+  expect(await mic.evaluate((el) => getComputedStyle(el).borderTopRightRadius)).toBe('5px');
+  await expect(box).not.toBeFocused();
+  // A click starts the box's dictation; Rust takes the cursor, the box gets it.
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
+  // Listening: the recording colour.
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await expect(mic).toHaveAttribute('aria-label', 'Dictate');
+  await expect.poll(colour).toBe(await tokenIn('--color-recording'));
+  await expect(box).toHaveAttribute('placeholder', 'Listening…');
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-microphone.png');
+  // A second click ends it; the box keeps the cursor (no release).
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
+  // The words land in the box and wait for Enter.
+  await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('when is the dentist?');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
+  // Esc while it listens cancels the box's dictation and gives the keyboard back.
+  await mic.click();
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await box.press('Escape');
+  expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
+  await expect(box).not.toBeFocused();
+  await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  // Not in the Tab order: Tab would take the cursor out of the box.
+  await expect(mic).toHaveAttribute('tabindex', '-1');
+  // A fast double click is one click while the first is on its way.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__micDone = done; });
+  });
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await mic.click();
+  await mic.click();
+  expect((await invokes(page, 'sheet_ask_dictate')).length).toBe(before + 1);
+  await page.evaluate(() => window.__micDone(true));
+  await expect(box).toBeFocused();
+  // A dictation held with the key while the box had the cursor: the microphone shows it and a
+  // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
+  await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(box).toBeFocused();
+  // A refused start says why; the box keeps the cursor it had, and the page tells Rust nothing.
+  await page.evaluate(() => {
+    window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  const released = (await invokes(page, 'sheet_ask_release')).length;
+  await mic.click();
+  await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
+  await expect(box).toBeFocused();
+  expect(await invokes(page, 'sheet_ask_release')).toHaveLength(released);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
+// (the box let go meanwhile) cancels it before the sheet closes, rather than the close ending
+// it with its words kept on the clipboard.
+// The close waits for the cancel, so the engine gets Esc before the close's key-up (review).
+test('sheet-esc-cancels-the-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
+  });
+  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await sheetKey(page, 'escape');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await page.evaluate(() => window.__cancelDone(false));
+  await expect.poll(() => invokes(page, 'sheet_close')).toHaveLength(1);
+});
+
+// D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
+// only when it has something, and the 28 pt field sits right under the rows otherwise; when it
+// shows, the rows' area shrinks by 24 pt (28 for a two-line error); an error is in the red text token on
+// up to two lines; "Click to choose" and the placeholder in the secondary label colour; the
+// microphone in the field; the selected segment and its count in Home's segmented colours. The note and the
+// field's status stay in the page, empty, so VoiceOver announces what they come to say (review of
+// PR 529).
+test('sheet-note-line', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = () => {
+      throw new Error('Commands need the speech and cleanup keys; add them in Settings, then try again from the box or say it after the name');
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const line = sheet.locator('footer');
+  const field = sheet.locator('.field');
+  const note = line.locator('.note[aria-live="polite"]');
+  const status = field.locator('.status[aria-live="polite"]');
+  // The sheet's own (dark) value of a token.
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const tokenBg = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = (l) => l.evaluate((el) => getComputedStyle(el).color);
+  // 1A: the selected segment on the control's own fill, its label and count in the label colour;
+  // the others and their counts in the secondary label colour.
+  const selected = sheet.locator('[role="tab"][aria-selected="true"]');
+  expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await tokenBg('--color-control-bg'));
+  expect(await colour(selected)).toBe(await tokenIn('--color-label'));
+  expect(await colour(selected.locator('.count'))).toBe(await tokenIn('--color-label'));
+  expect(await colour(sheet.locator('[role="tab"]', { hasText: 'Waiting' }).locator('.count'))).toBe(await tokenIn('--color-label-secondary'));
+  // 3A: the microphone, once it works (sheet-ask-microphone); the placeholder readable.
+  await expect(field.locator('button')).toHaveCount(1);
+  expect(await askBox(page).evaluate((el) => getComputedStyle(el, '::placeholder').color)).toBe(await tokenIn('--color-label-secondary'));
+  // Nothing to say: the line takes no room, but its live note is there, empty.
+  await expect(note).toHaveText('');
+  await expect(status).toHaveText('');
+  expect((await line.boundingBox())?.height ?? 0).toBe(0);
+  expect((await field.boundingBox()).height).toBe(28);
+  // The top of the bottom block, where the rows' area ends.
+  const rowsEnd = async () => (await sheet.locator('.bottom').boundingBox()).y;
+  const rest = await rowsEnd();
+  // Keys not held: the line shows the hint alone, readable, and the rows' area shrinks 24 pt.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(line.locator('.hint')).toHaveText('Click to choose');
+  expect(await colour(line.locator('.hint'))).toBe(await tokenIn('--color-label-secondary'));
+  expect(rest - (await rowsEnd())).toBe(24);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(line.locator('.hint')).toHaveCount(0);
+  expect(await rowsEnd()).toBe(rest);
+  // A failed ask: the error in the live note above the field, red, two lines at most.
+  await askBox(page).click();
+  await askBox(page).fill('fail');
+  await askBox(page).press('Enter');
+  const error = line.locator('.note.error');
+  await expect(note).toContainText('Commands need the speech');
+  await expect(error).toHaveCount(1);
+  expect(await colour(error)).toBe(await tokenIn('--color-red-text'));
+  const [lineBox, fieldBox, errorBox] = [await line.boundingBox(), await field.boundingBox(), await error.boundingBox()];
+  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(fieldBox.y);
+  expect(errorBox.height).toBe(28);
+  expect(rest - (await rowsEnd())).toBe(28);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-error.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A dictation's status lands in the field's live region, after the words.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(status).toHaveText('Writing…');
 });
 
 // A sheet that cannot open (Rust refuses its read) draws nothing.
@@ -2881,8 +3270,10 @@ for (const [name, time, hour] of [['late', '2026-11-27T23:30:00+01:00', 23.5], [
     expect(await nowAt(page)).toBeCloseTo(hour, 2);
     await page.keyboard.press('d');
     await expect(page.locator('.column')).toHaveCount(1);
+    // The day's own answer, not the blank day shown until it comes (#499).
+    await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
     await expect(page.locator('.now')).toBeVisible();
-    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+    await expect.poll(() => nowAt(page)).toBeCloseTo(hour, 2);
   });
 }
 
@@ -3325,6 +3716,90 @@ test('calendar-week-never-shows-the-week-before', async ({ page }) => {
   await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
 });
 
+// #499 (AC-12, R-16): a week step keeps the grid in place and redraws only what changed. Until
+// the next week's first answer comes, its days show empty with "Loading…", never the week
+// before and never a blank page; the frame and the day columns stay the same elements.
+test('calendar-week-step-keeps-the-grid', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) =>
+        args.from === '2026-11-30' && !args.fetch
+          ? new Promise((done) => { window.__release = () => done(window.__fixtureCalendar(args)); })
+          : window.__fixtureCalendar(args),
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.evaluate(() => {
+    document.querySelector('.week .frame').__kept = true;
+    document.querySelector('.grid .column').__kept = true;
+  });
+  const kept = () => page.evaluate(() => [document.querySelector('.week .frame')?.__kept, document.querySelector('.grid .column')?.__kept]);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
+  await expect(page.locator('.grid .loading')).toHaveCount(7);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toContainText('Loading…');
+  expect(await kept()).toEqual([true, true]);
+  await page.evaluate(() => window.__release());
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  expect(await kept()).toEqual([true, true]);
+});
+
+// Review of PR 524: Day view stays mounted through a step now, so a strip opened with "+N more"
+// belongs to its day: the next day opens with its strip closed.
+test('calendar-day-more-closes-on-step', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        const answer = window.__fixtureCalendar(args);
+        const sample = window.__fixtureCalendar({ from: '2026-11-27', to: '2026-11-28', fetch: false }).days[0].tasks[0];
+        for (const d of answer.days) {
+          for (let n = 0; n < 7; n++) d.tasks.push({ ...sample, id: 9000 + n, title: `Extra ${d.day} ${n}` });
+        }
+        return answer;
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await page.locator('.strip .more').click();
+  await expect(page.locator('.strip.open')).toHaveCount(1);
+  await expect(page.locator('.strip .more')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Saturday 28 November 2026');
+  await expect(page.locator('.strip')).toHaveCount(1);
+  await expect(page.locator('.strip.open')).toHaveCount(0);
+  await expect(page.locator('.strip .more')).toBeVisible();
+});
+
+// Review of PR 524 (R-16): a read that fails after a step shows the failure alone; the blank
+// days it leaves are not "Loading…".
+test('calendar-week-failed-read-is-not-loading', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        if (args.from === '2026-11-30') throw new Error('Could not read the calendar');
+        return window.__fixtureCalendar(args);
+      },
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar .error')).toContainText('Could not read the calendar');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toHaveCount(0);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+});
+
 // Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
 // account page offers "Default for events" and, for an account signed in before, "Sign in again
 // to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
@@ -3472,6 +3947,10 @@ test('pill-card-mail', async ({ page }) => {
   expect(invokes.map((i) => i.cmd).filter((c) => /chat|ask|tool|draft|connector/.test(c))).toEqual([]);
   await page.locator('#card .more-line').first().click();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('card_open_today');
+  // Spec 381 slice 4 (R-11): Draft sends the row's thread id only.
+  await page.locator('#card .mail').nth(0).getByRole('button', { name: 'Draft' }).click();
+  const drafts = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_mail_draft').map((i) => i.args.thread));
+  expect(drafts).toEqual(['t-Alex Rivera']);
 });
 
 // Spec 381 AC-1 (R-1): with the 0.3 preview off the view has no new fields, and the card is
@@ -3500,18 +3979,108 @@ test('home-today-reply', async ({ page }) => {
           { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
           { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
         ],
-        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true, later: [],
       },
     };
   });
   await open(page, 'home.html#home');
   const rows = page.locator('#today-root [data-piece="task-row"]');
   await expect(rows).toHaveCount(3);
-  await expect(page.locator('#today-root button.reply')).toHaveCount(1);
-  await expect(rows.nth(1).locator('button.reply')).toHaveText('Reply');
+  // Spec 381 slice 4 (AC-5, R-9): Reply and Draft, on the Reply task only.
+  await expect(page.locator('#today-root button.reply')).toHaveCount(2);
+  await expect(rows.nth(1).locator('button.reply')).toHaveText(['Reply', 'Draft']);
   expect(await layoutProblems(page)).toEqual([]);
-  await rows.nth(1).locator('button.reply').click();
+  await rows.nth(1).getByRole('button', { name: 'Reply', exact: true }).click();
   const invokes = await page.evaluate(() => window.__mockInvokes);
   expect(invokes.filter((i) => i.cmd === 'tasks_reply').map((i) => i.args.id)).toEqual([7]);
   await expect(page.locator('nav a')).not.toContainText(['Mail']);
+  await rows.nth(1).getByRole('button', { name: 'Draft', exact: true }).click();
+  const after = await page.evaluate(() => window.__mockInvokes);
+  expect(after.filter((i) => i.cmd === 'tasks_draft').map((i) => i.args.id)).toEqual([7]);
+});
+
+// Spec 381 slice 4 (AC-6, AC-7, AC-9, AC-11, R-17 to R-19): the draft's card shows the account,
+// To, Subject and the first lines of the text as ↵ sends them, the blank highlighted, each link
+// not in the user's words marked with where it came from; ↵ saves. With To empty the card says
+// so and ↵ is refused. Draft on the morning card sends the row's thread id only. Invented data.
+test('pill-draft-card', async ({ page }) => {
+  const card = (over) => ({
+    kind: 'command', serial: 4, step: 'confirm', title: 'New draft in Google · personal', lines: [], options: [],
+    main: 'Save draft', second: null, attention: null, similar: [], note: null,
+    draft: {
+      account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
+      text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.', text_rows: 3,
+      blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
+      more: false, all: false, editing: false,
+      ...over,
+    },
+  });
+  // 246 pt is pill.rs `Card::size` for this card: 3 field rows, 3 text rows and 1 mark.
+  await open(page, 'pill.html', { width: 360, height: 246 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card mark')).toHaveText('[date]');
+  await expect(page.locator('#card .line.mark')).toContainText('from the mail');
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector('#card');
+    return card.scrollHeight - card.clientHeight;
+  });
+  expect(fits).toBe(0);
+  await expect(page).toHaveScreenshot('pill-draft-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_main').map((i) => i.args.serial))).toEqual([4]);
+
+  // R-18: ⌘K (or More) offers Show all and Open in Gmail; each sends the card's serial only.
+  await expect(page.locator('#card .keys button', { hasText: 'More' })).toHaveText('More⌘K');
+  await page.locator('#card .keys button', { hasText: 'More' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_more').map((i) => i.args.serial))).toEqual([4]);
+  // 278 pt: the same card with ⌘K's row of buttons (CARD_ROW).
+  await page.setViewportSize({ width: 360, height: 278 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ more: true }));
+  await expect(page.locator('#card .more-actions button')).toHaveText(['Edit', 'Show all', 'Open in Gmail']);
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-draft-card-more.png');
+  await page.locator('#card .more-actions button', { hasText: 'Show all' }).click();
+  await page.locator('#card .more-actions button', { hasText: 'Open in Gmail' }).click();
+  const more = await page.evaluate(() => window.__mockInvokes.map((i) => i.cmd));
+  for (const cmd of ['card_draft_show_all', 'card_draft_open_thread']) expect(more).toContain(cmd);
+  await page.setViewportSize({ width: 360, height: 246 });
+
+  // R-17, R-18 as amended (owner, 4 December 2026): Edit opens a To, Subject and Text form; ⌘↵
+  // sends the three fields with the card's serial; Esc leaves; what was refused shows.
+  await page.locator('#card .more-actions button', { hasText: 'Edit' }).click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit').map((i) => i.args.serial))).toEqual([4]);
+  // 338 pt: the title, DRAFT_FORM (232 pt) and the keys.
+  await page.setViewportSize({ width: 360, height: 338 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, editing: true }));
+  await expect(page.getByLabel('To')).toBeFocused();
+  // Live check of PR 470: the form opened before the panel was key, so typing needed a click.
+  // The panel becoming key (the window's focus) puts the cursor back in the form, and keeps a
+  // field the user already chose.
+  await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event('focus')); });
+  await expect(page.getByLabel('To')).toBeFocused();
+  await page.getByLabel('Text').focus();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('Text')).toBeFocused();
+  await page.getByLabel('To').focus();
+  await expect(page.getByLabel('Subject')).toHaveValue('Re: Invoice 1042');
+  await expect(page.getByLabel('Text')).toHaveValue(/We will pay invoice 1042 on \[date\]/);
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await page.getByLabel('To').fill('Sam <sam@example.test>');
+  await expect(page).toHaveScreenshot('pill-draft-card-edit.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.getByLabel('Text').press('Meta+Enter');
+  const applied = await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_apply').map((i) => i.args));
+  expect(applied).toEqual([{ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' }]);
+  await page.getByLabel('Subject').press('Escape');
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_draft_edit_cancel').map((i) => i.args.serial))).toEqual([4]);
+  await page.setViewportSize({ width: 360, height: 246 });
+
+  // AC-9: To empty: the card says so, and Save draft is refused.
+  await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, marks: [], warnings: ['To is empty: nobody to save it for'] }));
+  await expect(page.locator('#card .field .attention')).toHaveText('empty');
+  await expect(page.locator('#card button.main')).toBeDisabled();
+  await expect(page.locator('#card button.main kbd')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
 });

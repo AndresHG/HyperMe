@@ -19,6 +19,9 @@ bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look i
 redesigned, so QS-11's answer stands until that work replaces it.
 Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
 R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
+Amended on 5 December 2026 for the mark when something waits (D-16, R-12), for the owner's
+three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up),
+and when slice 5 agreed the waiting command (R-12, R-47).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -91,7 +94,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - The sheet starts medium (420 by 520 pt); the owner drags its grip to any size he likes, and it
   keeps that size (QS-2).
 - When something new needs the owner, the bubble's violet halo breathes three times and stays as
-  a still ring (U-13) until he looks. Cards rise on their own only for the few things that cannot
+  a still ring (U-13) until he looks (on Hyper, the amber mark, D-16). Cards rise on their own only for the few things that cannot
   wait (R-30).
 - The owner can drag the bubble anywhere; it snaps to the nearest edge, stays there, and the pill,
   cards and sheet grow from wherever it is (QS-3). It starts at the bottom centre.
@@ -110,7 +113,8 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - **Hyper:** the companion the native bubble draws (D-12).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
-  slow breaths when something new arrives (U-13).
+  slow breaths when something new arrives (U-13). On Hyper both become the amber mark with an icon
+  for what waits (D-16); the bead on Linux and Windows keeps the violet ring.
 - **Waiting item:** something that needs the owner's yes or answer before it goes on (R-17).
 - **Sheet keys:** the sheet answers ↑, ↓, ↵, Esc and its ⌘ keys without taking focus, as cards do
   ("keys until you type", [UX.md](../../docs/UX.md) principle 2).
@@ -146,7 +150,10 @@ question (2 December 2026).
   the owner on 4 December 2026).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen (in its place with the 0.1 bead; beside the native bubble,
-  R-48).
+  R-48). *Amended 5 December 2026 (owner: "when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this."):* the one exception is
+  hands-free (the Locked status): the ✕ and ✓ on Hyper's pill (R-51) take hover (their hover
+  colours, no movement) and clicks; the rest of the bubble still ignores them, and it is never
+  dragged.
 
 ### Moving the bubble *(QS-3)*
 
@@ -179,11 +186,14 @@ question (2 December 2026).
   to change after trying it on the install:* on the bottom or top edge the outer thirds
   are the corners, where the sheet sits beside the bubble toward the middle with their bottoms (or
   tops) level; in the middle third it goes straight up (or down), lined up with the bubble's side
-  on the side with less room (the left on a tie, so at the bottom centre it opens up and to the
-  left, where the pill goes right on a tie, R-48) and sliding along the edge only once that side
-  meets the margin; on a side edge it sits beside the bubble toward the middle, rising from the
-  lower half (the middle included) and dropping from the upper half. The side is sent to the
-  native bubble with the sheet-open command, so Hyper can look at it (R-47).
+  on the side with less room (the left on a tie, as at the top centre) and sliding along the edge
+  only once that side meets the margin; on a side edge it sits beside the bubble toward the
+  middle, rising from the lower half (the middle included) and dropping from the upper half. The
+  side is sent to the native bubble with the sheet-open command, so Hyper can look at it (R-47).
+  *Decided by the owner, 5 December 2026 ("Straight up", chosen from options after his hands-on checks of build 8ce53d9, D-20):* at the exact
+  bottom centre (the default place, R-11) the sheet and the pill's cards open straight up,
+  centred above Hyper, 8 pt from it, instead of leaning to the left. Every other place on an edge
+  keeps the rule above, and the shape stays fully on screen.
 - R-11. "Reset position" in the right-click menu and in Settings → General shall put the bubble
   back at the bottom centre.
 
@@ -193,11 +203,36 @@ question (2 December 2026).
   breathing three times (3.2 s each), then a still ring while anything unseen remains (U-13). No
   number on the bubble. "Something" is: a new item in Today (a task captured by voice, a task
   newly unblocked, an item from a sync; today's signal for Home's sidebar dot, spec 92 R-21), and
-  each new waiting item of R-17.
+  each new waiting item of R-17. Spec 92 R-21 was amended on 5 December 2026 (owner, 5 December
+  2026, picked "Since you last looked"): with no morning card today, a new item in Today is one
+  that arrived after the last look at Today, or after Day start with no look yet, so the mark
+  shows on weekends and before the card too.
+  Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
+  mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
+  Hyper's head, with a short finite moment when something arrives during the run (the ring's
+  breaths) and then still; what already waits when the bubble starts shows still, with no moment;
+  still no number on the bubble. The bead on Linux and Windows keeps the violet halo and ring.
+  Rust tells the bubble what waits with one more command of R-47, `hm_bubble_set_waiting(kind)`
+  (agreed by the behaviour and style sides on 5 December 2026, slice 5): 0 nothing unseen waits, 1
+  task (a task rolled over that asks keep, pick a day or drop; a new item in Today; a morning card
+  or task nudge left unanswered, R-31), 2 meeting (a meeting nudge left unanswered or held, R-31,
+  R-53), 3 a connector needs a yes (spec 166), 4 other (dictionary suggestions, proposals; 0.3
+  mail drafts). When several are unseen, Rust sends the single most urgent kind: connector, then
+  meeting, then task, then other. It sends the kind only when it changes, before the ring, and the
+  ring (`ring(on, breathe)`) still carries the mark being on and the moment: breathe is true while
+  anything that arrived during this run is unseen, item by item. The moment plays when breathe
+  turns on: when something arrives and nothing that arrived earlier is still unseen. A more urgent
+  arrival while it is already on only swaps the icon, with no moment; once what arrived has been
+  seen, the next arrival plays it again, even if older items still wait (review of PR 535). On
+  Hyper the mark's moment replaces the ring's breaths: the ring is not drawn (PR 535). Swift
+  stores the kind and draws it; it decides nothing.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
   sidebar dot follows the same state.
+  *Note (slice 5, review of PR 535):* until Home's Home page lists waiting items, showing it
+  clears only Today's part, so a connector's OK is never cleared unseen; Home's sidebar dot still
+  follows Today's new items only (issue 536).
 
 *Note:* while a meeting is recorded (0.4), the ring will be red and steady whatever else waits
 (UX.md safety rule). Nothing in 0.2 sets it.
@@ -272,13 +307,15 @@ proposal yet). 0.3 adds mail drafts.
 ### Resizing the sheet *(QS-2)*
 
 - R-38. The sheet shall have a grip in the corner farthest from the bubble, opposite the corner
-  beside it that R-10 places (amended 4 December 2026 with the owner's rule; the corners are
+  beside it that R-10 places (at the bottom centre, see below) (amended 4 December 2026 with the owner's rule; the corners are
   unchanged: top-left for a bubble at the bottom centre and at the bottom-right corner, top-right
   at the bottom-left corner, and so on, as AC-18 lists). Dragging the grip, the far edge, or the
   side edge at the grip resizes the sheet. The corner beside the bubble never moves and the grip
   stays under the pointer; straight above or below the bubble, once the sheet's leaning side
   reaches its limit (12 pt inside the usable area), the sheet slides along the edge and the grip
-  stops there. The sheet so stays where R-10 puts it, and reopens exactly where it was left.
+  stops there. At the bottom centre, where the sheet is centred above the bubble (D-20), its
+  bottom never moves and it widens or narrows evenly on both sides, so it stays centred, the grip
+  under the pointer. The sheet so stays where R-10 puts it, and reopens exactly where it was left.
 - R-39. The sheet shall be at least 360 pt wide and 400 pt tall (the four tabs with their counts,
   three rows and the ask box fit), and at most the room R-10 gives it: the usable area of the
   bubble's screen, 12 pt in from every edge, on the sheet's side of the bubble and 8 pt from it
@@ -339,7 +376,7 @@ its answers.
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
   at a frame with or without the 180 ms glide, the label's text or none, the ring on or off with or
-  without its breaths, the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
+  without its breaths, what waits (the kind of R-12, D-16), the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
@@ -356,25 +393,29 @@ its answers.
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
   from its cell, never over it: on a side edge, away from the edge; on the bottom or top edge, to
   the side of the bubble with more room along that edge (to the right on a tie), so in a corner it
-  goes toward the screen. Across, it is centred on the bubble and slid only as far as needed to stay
+  goes toward the screen; at the exact bottom centre it goes straight up, centred above the
+  bubble (owner, 5 December 2026, "Straight up", D-20; until slice 6b every pill and card on the
+  bottom edge goes straight up, centred on the bubble and slid to stay inside, as geometry's
+  `Beside`). Across, it is centred on the bubble and slid only as far as needed to stay
   12 pt inside the usable area, so on the top edge the tops line up, and on the bottom edge the
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
-  *Proposed 5 December 2026, waiting for the owner's approval (the owner's report on the installed
-  build: "I see the old black pill and the new Avatar transformed into a dictation pill. So it's a
-  bit weird."):* while the native bubble shows,
+  *Proposed 5 December 2026 (the owner's report on the installed build: "I see the old black pill
+  and the new Avatar transformed into a dictation pill. So it's a bit weird."); approved by the
+  owner the same day ("Yes, one pill", chosen from options after his hands-on checks of build 8ce53d9, D-18):* while the native bubble shows,
   Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
   and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
-  or buttons (done, raw, copied, nothing heard, errors and retry, hands-free with ✕ and ✓, "Still
+  (done, raw, copied, nothing heard, errors and retry, "Still
   working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
-  off), and on Linux and Windows, the pill is as in 0.1. Open for the owner: hands-free still shows
-  the pill's bars beside Hyper, for its ✕ and ✓, until Hyper has buttons.
+  off), and on Linux and Windows, the pill is as in 0.1. *Hands-free decided by the owner,
+  5 December 2026 (quoted in R-7):* Hyper's own pill has the ✕ and ✓ (R-51), so while Hyper shows
+  the pill's panel shows no hands-free pill either and the page gets no voice level.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
   are states Rust sets (idle, listening, working), not a level sent many times a second; the voice
-  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as proposed in R-48). With Reduce motion the working dot is still. Amended 4 December 2026
+  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as R-48 says). With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
   from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
@@ -387,7 +428,26 @@ its answers.
   finite look (done: happy eyes, a spark and a hop; error: a worried face and a short shake) whose
   pose is held while Rust holds the activity (900 ms and 1500 ms, R-47); an effect under way
   finishes after it (done's spark lasts about 1.4 s). With Reduce motion each is a still pose
-  reached by a fade.
+  reached by a fade. *Amended 5 December 2026 (owner, quoted in R-7: double Fn worked only on the
+  old pill):* Rust also sets hands-free, from the Locked status. Hyper stays the recording pill and
+  shows the web pill's ✕ at the left and ✓ at the right (`app/web/src/pill/Pill.svelte`: the same
+  symbols, the dark circle `--color-pill-hover`, the ✕'s grey symbol and the ✓'s green
+  `--color-done`, and the lighter `--color-pill-pressed` circle on hover). What gives way to fit
+  them, since Hyper's pill is about 83 pt wide against the web pill's 140: the ✕ takes the red
+  dot's place (the web pill shows no dot while hands-free; kept by the owner, 5 December 2026,
+  "Keep ✕", chosen from options after his hands-on checks of build 8ce53d9, D-19), the ✓ mirrors it, the buttons are
+  about 19 pt rather than 20, the bars keep their middle seven between the buttons (same width,
+  colours and level), and the ✓ has the ✕'s dark circle rather than the web's pale green wash,
+  which reads too weak on Hyper's light glass (style coordinator, 5 December 2026; the look is
+  the style coordinator's to confirm). A click on the ✕ cancels and one on the ✓ finishes and
+  pastes, through the same command as the web pill's buttons (`runtime::pill_hands_free`); a
+  press that slides off its button is a plain click, which Rust ignores while hands-free. Esc and
+  Fn work as before. Review of PR 515: a ✕ or ✓ acts only while the bubble still shows
+  hands-free, so a late click never cancels a dictation already sent for transcription; the second
+  click of a double-click on a button (within 0.4 s) is dropped, so it never opens the sheet; and
+  VoiceOver finds the two as buttons with the web pill's labels ("Cancel dictation", "Done,
+  paste") and tooltips ("Cancel (Esc)", "Done, paste") while they show. The buttons and the dot change within the existing transaction (0.18 s
+  between held and hands-free); with Reduce motion at once; nothing runs while hidden.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -429,6 +489,9 @@ its answers.
 - R-31. A card that rose on its own and was not answered shall shrink back into the bubble (beside
   the native bubble, slide back into its side) as its ring, and its item stays in the sheet (UX.md,
   "Alerts").
+  *Note (slice 5):* "answered" includes Later and ✕. A connector's "Needs your OK" leaves no
+  mark of its own (its item already waits in Waiting), and the alert that a job failed twice
+  leaves none (it has no item in the sheet; Settings shows it).
 - R-53. While the sheet is open, a card that would rise on its own (R-30) shall not show: it rings
   the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
   (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the
@@ -464,7 +527,7 @@ its answers.
   60 pt (`docs/results/2026-12-04-hyper-gate-60.md`): the app's CPU was 0.090% still over 100 s
   and 0.087% alive over 80 s, both above the 0.062% of D-10. They were shown to the owner on
   4 December 2026 before he chose "Breathe and blink", and he made no remark on them. Not measured:
-  the render server's cost of the loops, and anything at 96 pt.
+  the render server's cost of the loops. At 96 pt (`docs/results/2026-12-05-hyper-gate-96.md`): 0.040% still, 0.062% alive.
 - R-36. The bubble shall add no process at rest: the native bubble is a static library linked into
   HyperMe's own binary and runs on its main thread, with no helper app (D-8, design.md).
 
@@ -507,7 +570,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   snapped place and edge follow R-9 (the corner and tie rules included); the sheet opens toward
   the screen's middle as R-10 says, and the pill and every card size open beside the bubble as R-48 says
   (away from a side edge; on the bottom and top edges toward the side with more room, right on a
-  tie; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
+  tie; at the exact bottom centre the sheet and every card straight up, centred on the bubble; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
   inside the usable area; the sheet
   is 8 pt from the bubble and never over it (the 4 pt click rule is AC-20's); a saved place for a missing
   screen falls back to the bottom centre. (R-8 to R-11, R-48)
@@ -538,7 +601,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
 - AC-12 *(fake)*: A new Today item and each R-17 source set the ring; showing the Today tab clears
   Today's part and its "new" marks, the Waiting tab clears the waiting part, Home's Home page clears
   both, and Home's sidebar dot follows; the native bubble (a fake) receives `ring(on, breathe)` with
-  the breaths only for something not seen before. (R-12, R-13)
+  the breaths only for something not seen before, and on Hyper `set_waiting(kind)` once per change.
+  (R-12, R-13) *Slice 5 delivers all but Home's part: Home's Home page clears Today's part only and
+  the dot follows Today's new items only, until Home lists waiting items (issue 536).*
 - AC-13 *(fake)*: An answer card of one line shows "Open in Chat ⌘O", and ⌘O opens Home at that
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;
@@ -562,7 +627,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   corner, up and right from the bottom-left, down and left from the top-right, down and right
   from the top-left, straight up from the middle third of the bottom edge and down from that of
   the top edge, and on a side edge toward the middle, up from the lower half and down from the
-  upper half; at the bottom centre it opens straight up, its right side level with the bubble's,
+  upper half; at the bottom centre it opens straight up, centred above the bubble (D-20),
   and at the bottom-right corner beside the bubble with their bottoms level; on every place 8 pt
   from the bubble and fully inside. Grip corner:
   top-left for a bubble at the bottom centre and at the bottom-right corner; top-right at the
@@ -571,7 +636,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   edge above it; top-left for the right edge at or below the middle; bottom-left for the right edge
   above it. During a grip drag the corner beside the bubble does not move and the grip stays
   under the pointer; straight above the bubble a sheet that reaches the margin on its leaning side
-  slides along the edge. The size stops at 360 by 400 pt and at R-39's largest, and
+  slides along the edge; at the bottom centre the sheet's bottom and middle do not move, so it
+  stays centred. The size stops at 360 by 400 pt and at R-39's largest, and
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
@@ -596,14 +662,21 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51) *Amended
   4 December 2026 (D-12 to D-14), to what the tests check, replacing the 1 s rule above:* the bubble's drawing is rendered
   offscreen at rest, listening, working, done, error, with the sheet open up and to the left, with
-  the sheet open below and with the ring, at the 96 pt cell, light and dark (16 references,
+  the sheet open below and with the waiting mark (a task, sent as the kind then the ring; the ring
+  placeholder is no longer drawn, PR 535), at the 96 pt cell, light and dark (16 references,
   `BubbleRenderTests.swift`), and Hyper alone in each state, each panel
-  direction and three Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`). After each
+  direction, the waiting mark (D-16) and four Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`; 36 references for the mark: its four kinds, while working with the dot behind it and beside it, done with the spark on the left, and the sheet open above and up and to the right; its Reduce motion case compared with the still one). After each
   command, once its finite effects have ended, exactly the state's allowed repeating animations
   remain, by key: alive's loops while waiting, the orbit while working, none in still, none while
   listening, done or in error, none while hidden, and none with Reduce motion
   (`BubbleTests.swift`, `HyperTests.swift`; the measuring build's phases and size switch in
   `HyperSpikeTests.swift`). Hovered is not a rendered state; the hover wave is checked by key.
+  *Amended 5 December 2026 (R-7, R-51, hands-free):* Hyper is also rendered hands-free, plain and
+  with each button hovered, at 72 and 96 pt, light and dark; `HandsFreeTests.swift` checks that the
+  buttons show only while hands-free on the pill, sit at its ends with seven bars between, are hit
+  where they are drawn, take the hover colours, change at once with Reduce motion, and that a click
+  on each reports cancel or finish (bytes 9 and 10; hands-free is activity byte 5), which the Rust
+  side turns into `pill_hands_free(false)` and `pill_hands_free(true)`.
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
   opens or closes the sheet, a right-click shows the menu at the reported point, a drag end snaps
   through `hyperme_core::geometry` and sends one place command with the glide, a screen change
@@ -611,8 +684,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
-  bubble; the recording and plain working statuses show no pill while the native bubble shows and
-  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48); the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
+  bubble; the recording, hands-free and plain working statuses show no pill while the native bubble shows and
+  the same pill as 0.1 without it (approved by the owner, 5 December 2026, "Yes, one pill", R-48,
+  D-18; hands-free decided by the owner the same day); the bubble gets `listening` on the Recording status, `hands-free` on Locked, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without
@@ -622,7 +696,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the display's rate with the bubble's lag behind the pointer; 83 hovers, clicks, drags and menus
   with TextEdit frontmost and the focus checked at each and 300 ms later, as in the slice 1 spike;
   key-down to recording and key-down to the pill's first frame with Hyper hidden
-  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as proposed in R-48) over 20
+  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as R-48 says) over 20
   dictations against 0.1. Numbers to `docs/results/`. (R-2, R-33 to R-36, R-50)
 
 ## Non-goals (0.2)
@@ -680,7 +754,7 @@ choice of a native Swift bubble; QS-11 and QS-12 came with it, and he answered b
 | QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds |
 | QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A. Changed by the owner, 4 December 2026, "⌥Space instead (Recommended)" (relayed by the 0.2 coordinator), because ⌃⌥Space is macOS's "Select next source in Input menu" with two keyboard layouts, so both would fire: ⌥Space by default, HyperMe warns of a clash, changeable in Settings, with a None choice |
 | QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
-| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
+| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A. Changed on 5 December 2026 by D-16: an amber mark with an icon, still no number |
 | QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |
 | QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag. B: a native bubble that opens the current sheet. C: everything native | Decided by the owner, 2 December 2026: B, "Native Swift bubble (Recommended)": on the Mac the bubble is a small native Swift piece, floating, draggable, a bit bigger, the HyperMe logo with live effects; everything else stays in Rust and the current interface; Linux and Windows keep today's fixed bubble that opens the full app; memory and smoothness measured before it merges (D-8). This replaces the earlier "open for later" |
 | QS-11 | What the native bubble looks like ([mockups](../../docs/ux/native-bubble-looks.svg)); this changes U-13's 14 pt bead on the Mac | A: a bigger glass bead (24 pt) with the logo's pill inside; the violet halo as today. D (not drawn): the same bigger glass bead with no logo, today's bead only larger. B: the speed pill itself, the logo on its dark tile (36 by 22 pt); on hover it moves forward and its trails appear; when something waits its violet dot glows with each breath and a ring stays; it widens into the recording pill. C: a violet orb (28 pt) with the logo's pill inside and a glow | Decided by the owner, 2 December 2026, after seeing the mockups (relayed by the 0.2 coordinator, who quoted him): "B: the logo pill (Recommended)". It was recommended because it is the logo and the same shape as the recording pill |
@@ -709,3 +783,8 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
+| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust tells the bubble what waits with `hm_bubble_set_waiting(kind)`, agreed by the behaviour and style sides on 5 December 2026 (R-12, R-47; slice 5, PR 535). The owner's pick reached this spec through the style coordinator, who asked him on the round six page; the behaviour side built on it without asking him again. Which amber was left open ([round six](../../docs/ux/hyper-round-6.html), section 1). *Amended 5 December 2026:* the owner left the style for later ("On style used red or amber or whatever, I don't care now. Things should work and I will provide more feedback when I start using it.", relayed by the General Coordinator, not said to the style coordinator directly), so the style coordinator's defaults apply, open to his feedback after daily use: the deep amber #d97706, one fixed colour in both appearances, and 1b A, the dot's orbit while working passes behind the mark, which stays shown. The style coordinator's reading, confirmed by PR 535: on Hyper the mark's moment is the three breaths of R-12 and R-35; it replaces the ring's breaths and does not add to them. The style coordinator's defaults from the reviews of PR 534: while the mark shows, done's spark plays mirrored on the left of the head; the mark sits at (89, 22) in the 120-unit drawing, 3 higher than the page drew it, so the right hand raised for a sheet straight above clears it by at least 3 units (the flourish may pass behind it). Hand-over, done: PR 534 (the drawing) merged first; PR 535 (the behaviour side) wires it, calls `playWaitingMoment()` in `draw` beside the ring's breaths and not inside `breathe()` (which returns early with Reduce motion, so the mark's fade would never play), stops drawing the ring placeholder on Hyper (removing its colours if unused, and updating the "with the ring" bubble references and AC-20's wording), and resolves the R-12 and D-16 conflicts keeping its agreed command and these amendments | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)". The defaults: his words relayed by the General Coordinator, not said to the style coordinator directly, in the research note's "[Defaults taken by the style coordinator, 5 December 2026](../../docs/research/2026-12-03-companion-avatar.md#defaults-taken-by-the-style-coordinator-5-december-2026)" |
+| D-17 | The quick sheet's look, from the polish page (`docs/ux/quick-sheet-polish.html`, PR 509): 1A the tabs as one segmented control, counts plain; 2A every text on the date's edge, in the sheet only (Home's pieces unchanged, AC-19); 3A a 28 pt ask box with a readable placeholder, "Writing…" in the box, and the note line above it only when it has something (an error in red on up to two lines, the GitHub offer in the same line; the rows' area then shrinks by 24 pt, 28 for a two-line error); 4A "New" a small button and "Click to choose" readable; 5A a quiet grip (`--color-label-secondary`), the sheet's colour and edge as today. The microphone in the box comes only once it works, and the grip is drawn with resizing (slice 3b) | Owner, 5 December 2026, said directly to the style coordinator: the owner picked 1A, 2A, 3A and 4A; on 5: "I'm happy to go towards your recommendation, the one you lean to." and, asked whether the five stand for the small panel, "whatever you recommend"; on the microphone the owner picked "Only once it works" |
+| D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
+| D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
+| D-20 | At the exact bottom centre the sheet and the pill's cards open straight up, centred above Hyper, instead of leaning left; every other edge place keeps leaning, always fully on screen (R-10, R-38, R-48, AC-4, AC-18) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Straight up" |

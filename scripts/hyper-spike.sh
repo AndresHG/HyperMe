@@ -31,6 +31,11 @@ done
 # The spike is compiled only into gate391 builds; a release build has no phases.
 nm "$app" 2>/dev/null | grep -q HyperSpike ||
   { echo "$app has no Hyper spike: build it with --features custom-protocol,gate391." >&2; exit 1; }
+# Signed with the local Team ID identity, so the copy reads the provider keys without a
+# keychain dialog that would block its main thread (issue 522); otherwise one line says so.
+# shellcheck source=scripts/signing.sh
+. "$(dirname "$0")/signing.sh"
+sign_test_binary "$app" || true
 config="$HOME/Library/Application Support/HyperMe Dev/config.toml"
 
 work=$(mktemp -d)

@@ -2,7 +2,9 @@
 //! that is neither a question nor an edit to a [`CommandHandler`]. The handler, in the app, works
 //! out what was meant (stages 1 to 3, within the deadline, R-20) and either takes it, leaving a
 //! card the app shows once the dictation has ended (the done, choice, best-guess or ticket
-//! card), or hands it back: to be pasted as a dictation (R-23) or asked as a question.
+//! card, or the "didn't understand" card), or hands it back as a question. It never hands
+//! the words back to be pasted: words routed by the name or the command key are always a
+//! command (R-23 as amended 5 December 2026), so [`Ran`] has no way to say "paste".
 //!
 //! Interactive cards never run inside the engine: the dictation ends as soon as the handler has
 //! decided, so the next dictation is never held up by a card waiting for a key.
@@ -42,8 +44,6 @@ pub struct Command {
 pub enum Ran {
     /// The handler took it; its card follows once the dictation has ended.
     Taken,
-    /// Not a command after all: paste the words as a dictation (R-23).
-    Paste,
     /// A question: the engine hands it to the question handler.
     Question,
     /// The message names what failed (the provider, the deadline) and never holds a key. The
@@ -56,6 +56,12 @@ pub enum Ran {
 /// Esc on the pill drops the future.
 pub trait CommandHandler: Send + Sync {
     fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>>;
+
+    /// Whether the answer card on screen is a mail thread's (spec 381 R-23): a draft's words
+    /// then go to the router rather than ending as an edit with nothing selected.
+    fn in_mail_thread(&self) -> bool {
+        false
+    }
 }
 
 /// Commands.
@@ -79,6 +85,22 @@ impl Commands {
         }
     }
 
+    /// Whether words that read as an edit, said with nothing selected, go to the router anyway
+    /// (spec 381 R-21, R-23): those a 0.3 row names, "summarize the mail from Alex" (the
+    /// `mail` row), and a draft's words while a mail thread's answer card is open. The engine
+    /// asks only when the app said nothing is selected (a `Route::Command`); a copy that found
+    /// nothing still says "Select text first". A draft's words ("make it shorter") are also an
+    /// edit's, so they win only when `proved_empty`, not in a secure field (security review of
+    /// PR 521). The rows exist only with the 0.3 switch on, so with it off nothing changes
+    /// (spec 151).
+    pub fn wins_over_edit(&self, text: &str, proved_empty: bool) -> bool {
+        let rows = self.table.rows_said(text);
+        rows.contains(&crate::mail::summary::SUMMARY_ROW)
+            || (proved_empty
+                && rows.contains(&crate::mail::summary::DRAFT_REPLY)
+                && self.handler.in_mail_thread())
+    }
+
     /// Whether words said over a selection are a command rather than an edit (R-5): a keyword
     /// row other than questions matches ("create a ticket for this", "remind me about this").
     /// The engine asks only when the words do not read as an edit.
@@ -86,6 +108,8 @@ impl Commands {
         self.table
             .rows_said(text)
             .iter()
-            .any(|row| *row != "question")
+            // A draft in a mail thread is only for Chat (spec 381 R-23): over a selection its
+            // words stay an edit, as before 0.3.
+            .any(|row| *row != "question" && *row != crate::mail::summary::DRAFT_REPLY)
     }
 }

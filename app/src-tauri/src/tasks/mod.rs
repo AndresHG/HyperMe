@@ -14,7 +14,7 @@ use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner};
 use hyperme_core::sync;
 use hyperme_core::tasks::{
-    DayRules, Finish, Group, NewTask, Source, TaskId, TaskStore, TaskUpdate,
+    DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
 };
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde::Serialize;
@@ -166,18 +166,17 @@ pub fn start(app: &tauri::AppHandle) {
     // the app.
     std::mem::forget(observers);
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
-    // Home showed Today: what arrived until now is no longer "new" (R-21), and the dot goes.
+    // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
+    // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part
+    // stays: Home's Home page does not list waiting items yet (review of PR 535).
     {
         use tauri_specta::Event as _;
-        let (app, store) = (app.clone(), store.clone());
+        let app = app.clone();
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
             if event.payload.0 != "today" {
                 return;
             }
-            let now = UtcDateTime::now();
-            let (today, _) = today_of(&MacClock, &rules, now);
-            let _ = store.mark_seen(today, ms(now));
-            crate::home::set_attention(&app, false);
+            today_seen(&app);
         });
     }
     let app = app.clone();
@@ -198,7 +197,11 @@ pub fn start(app: &tauri::AppHandle) {
                         copy: None,
                     },
                 };
-                crate::runtime::show_card(&app, crate::pill::Card::Alert(alert), false);
+                crate::runtime::rise_on_its_own(
+                    &app,
+                    crate::pill::Card::Alert(alert),
+                    crate::pill::OwnCard::alert(&format!("job:{job}")),
+                );
             }
         });
     }
@@ -351,6 +354,66 @@ pub(crate) fn command_rules(
     state(app).map_or_else(|_| config.tasks.day_rules(), |(_, rules)| rules)
 }
 
+/// Today was shown, in Home's Home page or the quick sheet's Today tab (R-21; spec 391, R-13):
+/// what arrived until now is no longer "new", Home's dot goes, and Today's part of the mark on
+/// Hyper clears.
+pub(crate) fn today_seen(app: &tauri::AppHandle) {
+    use hyperme_platform::presence::MacClock;
+    {
+        // A read of Today that began before this look no longer sets the dot (review of PR 538).
+        let mut looks = lock_looks();
+        *looks += 1;
+        if let Ok((store, rules)) = state(app) {
+            let now = UtcDateTime::now();
+            let (today, _) = today_of(&MacClock, &rules, now);
+            let _ = store.mark_seen(today, ms(now));
+            crate::home::set_attention(app, false);
+        }
+    }
+    // Missed cards clear even with daily tasks off (review of PR 535).
+    crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
+}
+
+/// How many times Today was looked at in this run: a read of Today sets Home's dot only if no
+/// look came while it ran, so it never relights the dot over a look (review of PR 538).
+static LOOKS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+fn lock_looks() -> std::sync::MutexGuard<'static, u64> {
+    LOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Home's dot after a read of Today that began at look `began` and ended at look `ended`: on
+/// when it holds something new, off when it does not (an undo took the new task away), and as
+/// it was when the read failed or Today was looked at meanwhile.
+fn dot_after(has_new: Result<bool, String>, began: u64, ended: u64) -> Option<bool> {
+    if began != ended {
+        return None;
+    }
+    has_new.ok()
+}
+
+/// Today's tasks changed outside Home's page (a scheduler job, a voice command or its undo):
+/// Home reloads, the nudges are planned again, and Home's dot follows whether Today holds
+/// something new (R-21; [`dot_after`]). The dot's change refreshes the mark on Hyper, which reads
+/// it as Today's part; without one the mark is still read, since a rolled-over task or a
+/// connector's OK may have begun or ended (spec 391, slice 5, R-12).
+pub(crate) fn today_changed(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "home");
+    plan_nudges(app);
+    let began = *lock_looks();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let has_new = page_now(&app).await.map(|page| page.has_new);
+        let looks = lock_looks();
+        match dot_after(has_new, began, *looks) {
+            Some(on) => crate::home::set_attention(&app, on),
+            None => crate::waiting_mark::refresh(&app),
+        }
+    });
+}
+
 /// The store as the scheduler's job table.
 struct SharedStore(Arc<SqliteTaskStore>);
 
@@ -367,30 +430,25 @@ struct AppUi(tauri::AppHandle);
 
 impl Ui for AppUi {
     fn refresh(&self) {
-        crate::home::refresh(&self.0, "home");
-        plan_nudges(&self.0);
-        // Something new in Today lights the dot until Home shows it (R-21).
-        let app = self.0.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Ok(page) = page_now(&app).await
-                && page.has_new
-            {
-                crate::home::set_attention(&app, true);
-            }
-        });
+        today_changed(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool) {
-        crate::runtime::show_card(
-            &self.0,
-            crate::pill::Card::Morning(crate::pill::morning_view_in(
-                card,
-                crate::runtime::card_room(&self.0),
-            )),
-            update,
-        );
+        let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
+            card,
+            crate::runtime::card_room(&self.0),
+        ));
+        if update {
+            crate::runtime::show_card(&self.0, view, true);
+        } else {
+            crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning());
+        }
     }
-    fn nudge(&self, card: &crate::pill::AlertView) {
-        crate::runtime::show_card(&self.0, crate::pill::Card::Alert(card.clone()), false);
+    fn nudge(&self, id: &str, card: &crate::pill::AlertView) {
+        crate::runtime::rise_on_its_own(
+            &self.0,
+            crate::pill::Card::Alert(card.clone()),
+            crate::pill::OwnCard::nudge(id),
+        );
     }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).

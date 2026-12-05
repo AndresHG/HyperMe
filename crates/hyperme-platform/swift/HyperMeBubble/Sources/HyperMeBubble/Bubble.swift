@@ -1,7 +1,7 @@
 // The native bubble (spec 391, D-8, R-45 to R-47): a non-activating panel, its layers, its drag,
 // and the events it reports. It decides nothing about what HyperMe does: Rust says what a click
 // means, where the bubble goes and what it shows. It draws Hyper (Hyper.swift) in the 96 pt cell,
-// following the drawn state; the ring and the sheet's direction are placeholders for now.
+// following the drawn state, the mark for what waits included (D-16).
 import AppKit
 import QuartzCore
 
@@ -17,6 +17,10 @@ public enum BubbleEventKind: UInt8, Sendable {
     case screensChanged = 7
     /// A press in another app while the sheet is open (spec 391, R-43): Rust closes the sheet.
     case clickedOutside = 8
+    /// A click on the hands-free pill's ✕ (#167): Rust cancels the dictation, as the web pill's ✕.
+    case cancel = 9
+    /// A click on the hands-free pill's ✓: Rust finishes and pastes, as the web pill's ✓.
+    case finish = 10
 }
 
 public struct BubbleEvent: Equatable, Sendable {
@@ -38,6 +42,26 @@ public enum BubbleActivity: UInt8, Sendable {
     case done = 3
     /// Briefly after a failed dictation, then idle.
     case error = 4
+    /// Listening hands-free (the Locked status, a double press of Fn): the pill with ✕ and ✓.
+    case handsFree = 5
+
+    /// Whether a dictation records: held, or hands-free.
+    var listens: Bool { self == .listening || self == .handsFree }
+}
+
+/// What waits and the owner has not seen (spec 391, R-12, D-16): Rust sends the single most
+/// urgent one, and the bubble draws its amber mark with that kind's icon. The numbers are the C
+/// interface's (`hm_bubble_set_waiting`).
+public enum BubbleWaitingKind: UInt8, Sendable {
+    case none = 0
+    /// A rolled-over task asking keep, pick a day or drop; a new item in Today; a missed card.
+    case task = 1
+    /// A meeting nudge left unanswered.
+    case meeting = 2
+    /// A connector needs the owner's OK (spec 166).
+    case connector = 3
+    /// Anything else: dictionary suggestions; mail drafts in 0.3.
+    case other = 4
 }
 
 /// What Rust asks of the bubble (R-47).
@@ -46,6 +70,7 @@ public enum BubbleCommand: Equatable, Sendable {
     case place(x: Double, y: Double, glideMs: UInt32)
     case label(String?)
     case ring(on: Bool, breathe: Bool)
+    case waitingKind(BubbleWaitingKind)
     /// The sheet open or closed and, while open, where it lies from the bubble (R-10), so Hyper
     /// can look at it: the C interface's byte, read with `HyperPanel(raw:)` (0 is none).
     case sheetOpen(Bool, side: UInt8 = 0)
@@ -86,6 +111,7 @@ public struct DrawnState: Equatable, Sendable {
     public var label: String?
     public var ringOn = false
     public var breathe = false
+    public var waitingKind = BubbleWaitingKind.none
     public var sheetOpen = false
     /// Where the open sheet lies from the bubble; nil while it is closed.
     var sheetSide: HyperPanel?
@@ -206,6 +232,10 @@ public final class BubbleController {
     /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
+    /// When ✕ or ✓ was last reported (seconds since boot).
+    var lastButtonPress: TimeInterval?
+    /// The time now, seconds since boot (a closure so tests can move it).
+    var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     #if HYPER_SPIKE
     /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
@@ -274,6 +304,8 @@ public final class BubbleController {
         case .ring(let on, let breathe):
             state.ringOn = on
             state.breathe = breathe
+        case .waitingKind(let kind):
+            state.waitingKind = kind
         case .sheetOpen(let open, let side):
             state.sheetOpen = open
             state.sheetSide = open ? HyperPanel(raw: side) : nil
@@ -281,7 +313,7 @@ public final class BubbleController {
         case .level(let level):
             // Only while listening: a level queued before Listening or after it is dropped, and
             // one that is not a number (NaN passes min and max) is never drawn.
-            guard state.activity == .listening, level.isFinite else { return }
+            guard state.activity.listens, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
@@ -404,7 +436,7 @@ public final class BubbleController {
     /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
     /// it); done and error come after it, so it may be. Rust agrees: its busy flag clears with the
     /// engine's Idle, which comes straight after Done or Failed.
-    var mayDrag: Bool { state.activity != .listening && state.activity != .working }
+    var mayDrag: Bool { !state.activity.listens && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {
@@ -442,7 +474,7 @@ public final class BubbleController {
     func pressEnded(at point: NSPoint) {
         guard press != nil else { return }
         pressMoved(to: point)
-        endPress()
+        endPress(at: point)
     }
 
     /// The button is up after the window server's drag, the pointer last at `point`: the bubble
@@ -463,10 +495,15 @@ public final class BubbleController {
         endPress()
     }
 
-    private func endPress() {
+    private func endPress(at point: NSPoint? = nil) {
+        let start = press?.start
         press = nil
         guard dragging else {
-            emit(BubbleEvent(kind: .click))
+            if let kind = buttonPressed(from: start, to: point) {
+                emitButton(kind)
+            } else if !justPressedButton {
+                emit(BubbleEvent(kind: .click))
+            }
             return
         }
         dragging = false
@@ -503,6 +540,43 @@ func windowServerFrame(_ window: NSWindow) -> NSRect? {
         height: bounds.height)
 }
 
+/// A click this soon after ✕ or ✓ is the rest of a double-click, dropped: the dictation is over by
+/// then, and a click on the idle bubble would open the sheet (review of PR 515).
+let afterButtonQuiet: TimeInterval = 0.4
+
+extension BubbleController {
+    /// Whether ✕ or ✓ was pressed within `afterButtonQuiet`.
+    var justPressedButton: Bool {
+        guard let last = lastButtonPress else { return false }
+        return clock() - last < afterButtonQuiet
+    }
+
+    /// Reports ✕ (`.cancel`) or ✓ (`.finish`) and starts the quiet after it.
+    func emitButton(_ kind: BubbleEventKind) {
+        lastButtonPress = clock()
+        emit(BubbleEvent(kind: kind))
+    }
+
+    /// VoiceOver pressed a button: as a click on it, while the buttons show.
+    @discardableResult
+    func pressButton(_ button: HyperButton) -> Bool {
+        guard state.activity == .handsFree, view.hyper.buttonsShown else { return false }
+        emitButton(button == .cancel ? .cancel : .finish)
+        return true
+    }
+
+    /// The hands-free button pressed and let go on (#167): ✕ is cancel, ✓ is finish; nil for a
+    /// press anywhere else, or one that slid off the button it began on, which stays a click
+    /// (Rust ignores clicks while hands-free).
+    func buttonPressed(from start: NSPoint?, to end: NSPoint?) -> BubbleEventKind? {
+        guard state.activity == .handsFree, let start, let end,
+            let button = view.handsFreeButton(at: start, origin: panel.frame.origin),
+            view.handsFreeButton(at: end, origin: panel.frame.origin) == button
+        else { return nil }
+        return button == .cancel ? .cancel : .finish
+    }
+}
+
 /// Where Hyper looks: the open sheet's side as Rust sent it (R-10, the owner's rule of
 /// 4 December 2026), straight above when an open sheet came without one, nowhere when closed.
 /// Swift computes no edges or screen geometry: where the sheet is stays Rust's to say.
@@ -516,7 +590,7 @@ func sheetPanel(_ state: DrawnState) -> HyperPanel? {
 /// The owner is choosing between the two (spec 391, R-35 and R-46 read "still at rest" today).
 let bubbleWaitingMode = HyperMode.alive
 
-/// The bubble's view: Hyper and the ring's placeholder, the tracking area and the press loop.
+/// The bubble's view: Hyper (with its mark for what waits), the tracking area and the press loop.
 final class BubbleView: NSView {
     weak var controller: BubbleController?
     /// Hyper, sized to the panel: the 96 pt cell (a measuring build may set another side). Built
@@ -542,14 +616,13 @@ final class BubbleView: NSView {
         return hyper
     }
     private var built: HyperLayer?
+    /// VoiceOver's ✕ and ✓ while they show.
+    private(set) var handsFreeElements: [HandsFreeElement] = []
     /// Whether Hyper's layers exist yet (tests).
     var hyperBuilt: Bool { built != nil }
-    /// PLACEHOLDER for the ring when something waits, whose look is not decided: a still violet
-    /// ring around the cell, behind Hyper, with three finite breaths when Rust asks for them.
-    let ring = CAShapeLayer()
-    /// The ring and Hyper, in one layer so a test can render the bubble's drawing on its own.
+    /// Hyper, in one layer so a test can render the bubble's drawing on its own. The old ring
+    /// placeholder is gone: on Hyper the mark replaces it (D-16).
     let drawing = CALayer()
-    static let ringBreathKey = "ringBreath"
     /// What Hyper shows for the activity, and the waiting mode.
     private var modes = HyperActivity(base: bubbleWaitingMode)
     /// The state drawn last, nil before the first draw.
@@ -562,7 +635,7 @@ final class BubbleView: NSView {
     /// How many level commands drew the bars (tests: once each, only while listening).
     private(set) var levelsDrawn = 0
     #endif
-    /// Reduce motion, for Hyper and the ring alike (a closure so tests can pin it).
+    /// Reduce motion, for Hyper and its mark (a closure so tests can pin it).
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } {
         didSet { built?.reduceMotion = reduceMotion }
     }
@@ -584,19 +657,12 @@ final class BubbleView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         drawing.frame = bounds
-        let width: CGFloat = 2
-        ring.frame = bounds
-        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: width / 2 + 0.5, dy: width / 2 + 0.5), transform: nil)
-        ring.fillColor = nil
-        ring.strokeColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
-        ring.lineWidth = width
-        ring.isHidden = true
-        drawing.addSublayer(ring)
         layer?.addSublayer(drawing)
+        // Moves too, for the hands-free buttons' hover colours: only acted on while they show.
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero,
-                options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
                 owner: self))
         // The panel is deferred, so AppKit's first backing-properties call may come late or not
         // at all: start at the main screen's scale.
@@ -616,6 +682,7 @@ final class BubbleView: NSView {
     /// changed only in fields Hyper does not show, as the origin) attaches nothing and restarts
     /// nothing. The one exception is the level while listening, drawn once more (see below).
     func draw(_ state: DrawnState) {
+        defer { refreshHandsFreeAids() }
         let before = drawn
         drawn = state
         let next = modes.activity(state.activity)
@@ -627,7 +694,9 @@ final class BubbleView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         built?.isHidden = !live
-        ring.isHidden = !state.ringOn
+        // D-16: the mark for what waits, on every draw (a kind already drawn changes nothing;
+        // hidden or dictating, Hyper only records it). Never the moment: that is below.
+        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind))
         CATransaction.commit()
         let panel = sheetPanel(state)
         guard live else {
@@ -635,13 +704,14 @@ final class BubbleView: NSView {
                 if wasLive || before == nil { rest(built) }
                 built.setPanel(panel, animated: false)
             }
-            ring.removeAllAnimations()
             return
         }
         guard wasLive, let before else {
             resume(state, panel: panel)
             return
         }
+        // Hands-free before the mode, so a pill that morphs in already has its ✕ and ✓.
+        hyper.setHandsFree(state.activity == .handsFree)
         if let next { show(next, animated: true) }
         // Opened, closed, or moved to another side while open (a drag re-places the sheet).
         if panel != sheetPanel(before) { hyper.setPanel(panel) }
@@ -651,21 +721,23 @@ final class BubbleView: NSView {
         // only the level changed or nothing did. The draw does not see the command itself (the
         // controller passes only the state), so a repeated identical command while listening, as
         // Locked after Recording, also draws the bars once, which is harmless.
-        if state.activity == .listening, onlyLevelChanged(state, before) { drawLevel(state.level) }
+        if state.activity.listens, onlyLevelChanged(state, before) { drawLevel(state.level) }
         // Hover: Rust sent a label (R-47), not the pointer's entry.
         if before.label == nil, state.label != nil { hyper.wave() }
-        // PLACEHOLDER contract for the ring (its look and Rust's contract are not decided): the
-        // breaths play only when the stored state turns to ring on with breathe while the bubble
-        // shows. A second ring(true, true) while the ring is already on and breathing does not
-        // breathe again, and a breath asked for while the bubble is hidden is dropped (shown
-        // again, the ring is still). The controller stores the state; which contract Rust follows
-        // is the behaviour side's to say.
-        let breathing = state.ringOn && state.breathe
-        if !breathing {
-            ring.removeAnimation(forKey: Self.ringBreathKey)
-        } else if !(before.ringOn && before.breathe) {
-            breathe()
+        // R-12, D-16: the mark's moment plays when the ring turns to on with breathe while the
+        // bubble shows (Rust: something arrived during the run). A second ring(true, true) while
+        // it already breathes plays nothing, and one asked for while hidden is dropped (shown
+        // again, the mark is still). Called here and not inside a helper that returns early with
+        // Reduce motion: Hyper plays its opacity-only fade then. `setWaitingMark` ran above, so
+        // the mark is there for the moment.
+        if state.ringOn, state.breathe, !(before.ringOn && before.breathe) {
+            hyper.playWaitingMoment()
         }
+    }
+
+    /// The C interface's kind as Hyper's: the same numbers (agreed with the style side).
+    static func hyperWaiting(_ kind: BubbleWaitingKind) -> HyperWaiting {
+        HyperWaiting(rawValue: kind.rawValue) ?? .none
     }
 
     private func onlyLevelChanged(_ state: DrawnState, _ before: DrawnState) -> Bool {
@@ -685,8 +757,11 @@ final class BubbleView: NSView {
     /// once.
     private func resume(_ state: DrawnState, panel: HyperPanel?) {
         hyper.setPanel(panel, animated: false)
+        // What already waits shows still (Hyper may have been built just now, lazily).
+        hyper.setWaitingMark(Self.hyperWaiting(state.waitingKind))
+        hyper.setHandsFree(state.activity == .handsFree, animated: false)
         show(modes.shown, animated: false)
-        if state.activity == .listening, state.level != 0 { drawLevel(state.level) }
+        if state.activity.listens, state.level != 0 { drawLevel(state.level) }
         hyper.idleGestures = true
         #if HYPER_SPIKE
         // Shown already listening: its first frame is marked here.
@@ -707,20 +782,6 @@ final class BubbleView: NSView {
         #if DEBUG
         levelsDrawn += 1
         #endif
-    }
-
-    /// The ring's placeholder breathes three times and stops; with Reduce motion it stays still.
-    private func breathe() {
-        guard !reduceMotion() else { return }
-        let breath = CABasicAnimation(keyPath: "opacity")
-        breath.fromValue = 1
-        breath.toValue = 0.35
-        // R-12: three breaths of 3.2 s each, 1.6 s each way.
-        breath.duration = 1.6
-        breath.autoreverses = true
-        breath.repeatCount = 3
-        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ring.add(breath, forKey: Self.ringBreathKey)
     }
 
     /// A new waiting mode: `bubbleWaitingMode` from the start, a spike phase's mode in a measuring
@@ -751,7 +812,49 @@ final class BubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseEntered(with event: NSEvent) { controller?.pointerEntered() }
-    override func mouseExited(with event: NSEvent) { controller?.pointerLeft() }
+    override func mouseExited(with event: NSEvent) {
+        built?.setHovered(nil)
+        controller?.pointerLeft()
+    }
+
+    /// The hands-free button under the pointer takes its hover colours; nothing otherwise.
+    override func mouseMoved(with event: NSEvent) {
+        guard let built, built.handsFree else { return }
+        built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    /// VoiceOver's ✕ and ✓ while they show (the web pill's labels), after the view's own children.
+    override func accessibilityChildren() -> [Any]? {
+        (super.accessibilityChildren() ?? []) + handsFreeElements
+    }
+
+    /// The buttons' VoiceOver elements and tooltips follow whether they show: added when the
+    /// hands-free pill shows, removed when it goes or the bubble hides.
+    func refreshHandsFreeAids() {
+        let shows = live && built?.buttonsShown == true
+        guard shows == handsFreeElements.isEmpty else { return }
+        removeAllToolTips()
+        handsFreeElements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
+        for element in handsFreeElements {
+            if let frame = built?.buttonFrame(element.button) {
+                addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
+            }
+        }
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    /// A button's circle in screen points, or nil when it does not show.
+    func screenFrame(of button: HyperButton) -> NSRect? {
+        guard let frame = built?.buttonFrame(button) else { return nil }
+        let inWindow = convert(frame, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
+    /// The hands-free button at a screen point, with the panel at `origin`; nil when none shows.
+    func handsFreeButton(at point: NSPoint, origin: NSPoint) -> HyperButton? {
+        guard let built else { return nil }
+        return built.button(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         controller?.rightPress(at: NSEvent.mouseLocation)
@@ -769,6 +872,9 @@ final class BubbleView: NSView {
             return
         }
         controller.pressBegan(at: window.convertPoint(toScreen: event.locationInWindow))
+        if let built, built.handsFree {
+            built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+        }
         let tick = 1.0 / Double(max(window.screen?.maximumFramesPerSecond ?? 60, 60))
         while true {
             let next = window.nextEvent(
@@ -778,6 +884,10 @@ final class BubbleView: NSView {
             // A release elsewhere ends the press too.
             if next?.type == .leftMouseUp || (next == nil && NSEvent.pressedMouseButtons & 1 == 0) {
                 controller.pressEnded(at: NSEvent.mouseLocation)
+                // No mouse moves come during the press: the hover follows where it let go.
+                if let built, built.handsFree {
+                    built.setHovered(built.button(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+                }
                 return
             }
             if controller.mayDrag, controller.passesSlop(NSEvent.mouseLocation) {
@@ -809,5 +919,39 @@ final class BubbleView: NSView {
             controller.sampleDrag(at: released)
         }
         controller.windowServerDragEnded(at: released)
+    }
+}
+
+/// One hands-free button for VoiceOver (review of PR 515): the web pill's `aria-label` and
+/// tooltip, its circle on screen, and a press that acts as a click on it.
+final class HandsFreeElement: NSAccessibilityElement {
+    let button: HyperButton
+    /// Read only on the main thread, where AppKit asks (the view is main-actor bound).
+    nonisolated(unsafe) private weak var view: BubbleView?
+
+    /// The web pill's tooltips (`title` in app/web/src/pill/Pill.svelte).
+    var toolTip: String { button == .cancel ? "Cancel (Esc)" : "Done, paste" }
+
+    @MainActor
+    init(_ button: HyperButton, in view: BubbleView) {
+        self.button = button
+        self.view = view
+        super.init()
+        setAccessibilityRole(.button)
+        // The web pill's `aria-label`s.
+        setAccessibilityLabel(button == .cancel ? "Cancel dictation" : "Done, paste")
+        setAccessibilityHelp(toolTip)
+        setAccessibilityParent(view)
+    }
+
+    // AppKit asks on the main thread; the overrides are nonisolated in its declaration.
+    override func accessibilityFrame() -> NSRect {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.screenFrame(of: button) ?? .zero }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.controller?.pressButton(button) ?? false }
     }
 }

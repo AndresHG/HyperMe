@@ -65,6 +65,39 @@ impl Mailbox {
     }
 }
 
+impl Mailbox {
+    /// Splits a list of mailboxes at commas and semicolons, but not inside a quoted name or
+    /// inside `<…>`, so `"Doe, Jane" <j@x.test>, sam@x.test` is two (review of PR 470); each
+    /// entry is read by [`Mailbox::parse`]. Empty entries are left out.
+    pub fn parse_list(text: &str) -> Vec<Mailbox> {
+        let mut out = Vec::new();
+        let mut entry = String::new();
+        let (mut quoted, mut bracket, mut escaped) = (false, false, false);
+        for c in text.chars() {
+            if escaped {
+                escaped = false;
+            } else if quoted && c == '\\' {
+                escaped = true;
+            } else if c == '"' && !bracket {
+                quoted = !quoted;
+            } else if c == '<' && !quoted {
+                bracket = true;
+            } else if c == '>' && !quoted {
+                bracket = false;
+            } else if (c == ',' || c == ';') && !quoted && !bracket {
+                out.push(std::mem::take(&mut entry));
+                continue;
+            }
+            entry.push(c);
+        }
+        out.push(entry);
+        out.iter()
+            .filter(|e| !e.trim().is_empty())
+            .map(|e| Mailbox::parse(e))
+            .collect()
+    }
+}
+
 /// Someone a spoken name may mean: an address, the first display name seen with it, and how
 /// many times the caches hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +105,15 @@ pub struct Candidate {
     pub address: String,
     pub name: Option<String>,
     pub seen: usize,
+}
+
+/// The words a mailbox is matched on, folded: those of its display name and of its address
+/// before the @. The finder of spec 381 (R-21) matches a sender with these, as `candidates` does.
+pub(crate) fn name_words(mailbox: &Mailbox) -> Vec<String> {
+    words_of(
+        mailbox.name.as_deref(),
+        mailbox.address.as_deref().unwrap_or_default(),
+    )
 }
 
 /// The words a name is matched on: those of its display name and of its address before the @.

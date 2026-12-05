@@ -55,6 +55,14 @@ public func hmBubbleSetRing(_ on: Bool, _ breathe: Bool) {
     MainActor.assumeIsolated { sharedController?.apply(.ring(on: on, breathe: breathe)) }
 }
 
+/// What waits and is unseen (spec 391, R-12, D-16), the single most urgent kind Rust chose: 0
+/// nothing, 1 task, 2 meeting, 3 a connector needs a yes, 4 other; anything else is ignored.
+@_cdecl("hm_bubble_set_waiting")
+public func hmBubbleSetWaiting(_ kind: UInt8) {
+    guard let kind = BubbleWaitingKind(rawValue: kind) else { return }
+    MainActor.assumeIsolated { sharedController?.apply(.waitingKind(kind)) }
+}
+
 /// The sheet open or closed, and its side: 0 none, 1 to 6 upLeft, above, upRight, downLeft,
 /// below, downRight (`HyperPanel(raw:)`).
 @_cdecl("hm_bubble_set_sheet_open")
@@ -68,7 +76,7 @@ public func hmBubbleSetLevel(_ level: Float) {
     MainActor.assumeIsolated { sharedController?.apply(.level(level)) }
 }
 
-/// 0 idle, 1 listening, 2 working, 3 done, 4 error; anything else is ignored.
+/// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored.
 @_cdecl("hm_bubble_set_activity")
 public func hmBubbleSetActivity(_ activity: UInt8) {
     guard let activity = BubbleActivity(rawValue: activity) else { return }

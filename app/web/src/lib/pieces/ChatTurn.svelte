@@ -2,7 +2,8 @@
   // One turn of a chat thread: the question, then the answer as plain text with its links, never
   // HTML (spec 271, R-18). Shared by Home's Chat and the quick sheet's Chat tab (spec 391, R-20,
   // R-44, D-7). `failed` replaces the answer with why it failed; `pending` is an answer still
-  // coming, "Thinking…" until its first words. The page adds its own buttons under it.
+  // coming, "Thinking…" until its first words. The page adds its own buttons under it. `plain`:
+  // a mail thread's turn (spec 381 R-27), shown as plain text with no live link.
   import type { Snippet } from 'svelte';
 
   let {
@@ -10,6 +11,7 @@
     answer,
     failed = null,
     pending = false,
+    plain = false,
     onlink,
     actions,
   }: {
@@ -17,6 +19,7 @@
     answer: string | null;
     failed?: string | null;
     pending?: boolean;
+    plain?: boolean;
     onlink: (href: string) => void;
     actions?: Snippet;
   } = $props();
@@ -41,6 +44,8 @@
     <p class="answer failed">{failed}</p>
   {:else if pending}
     <p class="answer" class:thinking={!answer}>{answer || 'Thinking…'}</p>
+  {:else if plain}
+    <p class="answer">{answer ?? ''}</p>
   {:else}
     <p class="answer">{#each pieces(answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); onlink(p.href ?? ''); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
   {/if}

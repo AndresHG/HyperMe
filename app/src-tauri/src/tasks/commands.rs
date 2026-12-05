@@ -11,6 +11,7 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let mut page = today_page(&view, &meetings, now, &MacClock);
     let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
     mark_replies(&mut page, &view, &mirrors);
+    page.later = load_later(&store, &MacClock, &rules, now).await?;
     Ok(page)
 }
 
@@ -55,6 +56,41 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
         return Err("Reply opens Gmail only".to_owned());
     }
     tasks_open_meeting(link)
+}
+
+/// Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+/// shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+/// ↵, and a saved draft leaves the task open (spec 97, R-27).
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, rules) = state(&app)?;
+    let pulls = mail_pulls(&app);
+    if pulls.is_empty() {
+        return Err("Draft needs the 0.3 preview and a mail account".to_owned());
+    }
+    let now = UtcDateTime::now();
+    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let mirror = view
+        .lines
+        .iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.mirror.as_ref())
+        .filter(|m| pulls.iter().any(|(server, _)| *server == m.name))
+        .ok_or("This task has no mail to reply to")?;
+    let account = mirror
+        .account
+        .clone()
+        .ok_or("This task has no mail account")?;
+    crate::mail_draft::start(
+        &app,
+        crate::mail_draft::Target {
+            account,
+            thread: mirror.reference.clone(),
+            chat: None,
+        },
+    );
+    Ok(())
 }
 
 /// The Today block for Home.
@@ -133,6 +169,7 @@ pub async fn tasks_act(
         // The task is open again: its "Close … too?" offer no longer applies (review of PR 446).
         forget_close_offer(id);
         plan_nudges(&app);
+        crate::waiting_mark::refresh(&app);
         return Ok(None);
     }
     let action = match (action.as_str(), value) {
@@ -146,6 +183,8 @@ pub async fn tasks_act(
     };
     act(&store, id, action, today, ms(now)).await?;
     plan_nudges(&app);
+    // A rolled-over task kept, moved or dropped no longer waits (spec 391, slice 5).
+    crate::waiting_mark::refresh(&app);
     let Some(task) = before else {
         return Ok(None);
     };

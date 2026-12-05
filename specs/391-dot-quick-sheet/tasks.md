@@ -27,13 +27,21 @@ PR 405".
 | 3 | The sheet on screen, in the pill's panel beside the native bubble. First, move Home's task rows, next-event line, chat thread and history rows into shared pieces that Home and the pill's page both use, with Home's screenshots unchanged (AC-19); then `View.kind = "sheet"`, one resize (saved size, fitted) then the spring, the sheet 8 pt beyond the bubble's own panel, a click event from the bubble closing it (R-43), `Sheet.svelte` with the four tabs from the tokens, the card-keys tap extended (↑, ↓, ⌘1 to ⌘4, ⌘↑), close causes with the click-outside monitor, mark done with ⌘Z, pop-out targets including Chat by thread id, screenshots | AC-8, AC-10, AC-11, AC-15 (sheet images), AC-19 | M | 1, 2, 2a |
 | 3b | Resizing the sheet: the grip drawn in its corner, PR 405's local event monitor and tracking loop on the pill's panel (from the cut PR 405), the "press ended" message, saved size and double-click reset, only the grip resizes (the spike found no resize cursor while another app is in front), live reflow as the owner chose | AC-2 (resize), AC-15 (sizes, grip corners), AC-18 | M | 3, PR 405 cut and merged |
 | 4 | The ask box: the pill's panel becomes key only when the box is clicked (spike (a), else (b) in design.md), typed text through the command router, dictation into the box, Esc gives the keyboard back | AC-3 (ask half), AC-9 | M | 3 |
-| 5 | Ring and pop-ups: ring state with emitters for each waiting source, cleared per R-13, sent to the native bubble as `ring(on, breathe)` and to Home's dot from the same state; which events pop a card and which only ring | AC-12, AC-14 (including cards held while the sheet is open, R-53) | S | 1, 3 |
+| 5 | Ring and pop-ups: ring state with emitters for each waiting source, cleared per R-13, sent to the native bubble as `ring(on, breathe)` and, on Hyper, `set_waiting(kind)` (D-16, amended 5 December 2026), and to Home's dot from the same state (Home's dot left to issue 536); which events pop a card and which only ring | AC-12, AC-14 (including cards held while the sheet is open, R-53) | S | 1, 3 |
 | 6 | Moving the bubble (QS-3): drag end snapped through `geometry::snap` and glided into place, the saved place and edge per screen arrangement, `screens_changed` re-placing it, every card and the sheet grown from the bubble's edge, Reset position | AC-4, AC-15 (top-edge image), AC-21 (screen change) | M | 1a, 2a, 3 |
 | 6b | Pill and cards beside the bubble (QS-12): `Growth::Alongside` in `hyperme_core::geometry` with tests for every edge, both ties and corners on both usable areas; the pill's panel framed from it; the pill's page sliding the pill out from the bubble's side and back; `activity(listening | working | idle)` sent from `show_statuses` after the Recording status, so the recorder never waits; look B's listening and working states drawn in Swift (amended 4 December 2026: see the note below) | AC-4 (pill and cards), AC-20 (listening, working), AC-22 | M | 1, 2a |
 | 7 | Answer to thread: "Open in Chat ⌘O" on every answer card, ⌘O by thread id | AC-13 | S | none (can land first) |
 | 8 | Shortcut: the quick-sheet shortcut in Settings → Shortcuts with a clash check, ⌥Space by default, or None (QS-4, changed 4 December 2026), opening with the cursor in the ask box | AC-17 | S | 4 |
 | 9 | The look (QS-11, B the logo pill): drawn with Core Animation at rest, hovered (started by a label), ringed, with the sheet open, light and dark, Reduce motion; reference images; `geometry::CELL` becomes a width and height (look B plus room for its ring and listening trails), and R-39's, AC-18's and AC-4's beside figures recomputed in their tests (amended 4 December 2026: see the note below) | AC-18 (new cell), AC-4 (beside frames with the new cell), AC-20 (images, no animation at rest) | S | 1, 6, 6b |
 | 10 | Live check on the owner's Mac: AC-3 in full, 20 clicks to first frame, a 30 s drag, a 10 s resize, idle footprint and CPU with the native bubble, the ring and the sheet, the bubble and pill together over 20 dictations; numbers to `docs/results/` | AC-3, AC-16, AC-23 (again, with everything in) | S | 1 to 9 |
+
+Slice 4's leftover, the ask box's microphone (R-16, D-17 3A; the owner's "Only once it works",
+5 December 2026): drawn and wired in one pull request (`feat/391-ask-box-mic`). A click puts the
+cursor in the box and sends the hotkey's own key-down into the engine (`runtime::ask_mic`); a
+second click sends the key-up; Esc cancels. A dictation the microphone started is the box's
+(`sheet_panel::box_latch`), so its words land in the box or, with the sheet gone, are only copied;
+the sheet going while it listens ends it. Left: the owner's live check and the style
+coordinator's look at it.
 
 Slice 3's first pull request (#425) checks AC-19 by pixels for the task row, meeting line, chat
 turn and dictation text. The Waiting tab's row (`app/web/src/lib/pieces/WaitingRow.svelte`) has no
@@ -57,19 +65,25 @@ by Hyper:
   Hyper presenting it straight up, since Rust sent no side yet.
 - PR 487 sends the sheet's side with the sheet-open command, so Hyper presents the sheet where it
   opens (R-54); PR 504 made the cell 96 pt (D-15) and recorded the bubble's references at 96 pt,
-  with the sheet open up and to the left and below.
+  with the sheet open up and to the left and below; the gate at 96 pt is in `docs/results/2026-12-05-hyper-gate-96.md`.
 - Still open for the look:
-  - the ring's look (a placeholder: a still violet ring with three breaths, which cuts through the
-    dot over Hyper's head and its hands at 96 pt);
+  - the mark's look (D-16, the amber mark with an icon): drawn by PR 534 and wired by PR 535
+    (`setWaitingMark` on every draw, `playWaitingMoment` when the ring turns on with breathe); the
+    ring placeholder is no longer drawn on Hyper;
   - the hover label's look (as #456 left it);
   - the ask box's look;
   - the two sets of bars while dictating (Hyper's pill and the web pill beside it), which the
     owner found "a bit weird" on 5 December 2026: PR 506 proposes that while Hyper shows the web
     pill draws neither the recording look nor the plain working look, only states with words or
     buttons and cards (R-48 and AC-22 proposed, waiting for the owner; `pill::change_with`).
-    Hands-free still shows the web pill with its bars and its ✕ and ✓, since Hyper has no
-    buttons yet: open for the owner;
-  - any measurement at 96 pt.
+    Hands-free is Hyper's own since 5 December 2026 (owner: "when I do the double FN. It only
+    works on the old pill. The new pill doesn't work. We should. You can also ask the style
+    coordinator to create the style for this or create it yourself. Just mimic, like just copying
+    what we have. But yes, we definitely need to fix this."): Hyper's pill shows the web pill's ✕
+    and ✓ (R-7, R-51 amended), and while Hyper shows the web pill shows no hands-free view and
+    gets no level (PR 515). Left: the style coordinator's review of the look, and the owner's live
+    check (double Fn, ✕ cancels, ✓ pastes, hover);
+  - measured at 96 pt on 5 December 2026 (`docs/results/2026-12-05-hyper-gate-96.md`); the owner's review of it.
 
 Deferred from the reviews of #446, each to a later slice or an issue:
 

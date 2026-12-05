@@ -12,6 +12,7 @@
     selected = false,
     actions = ['done', 'tomorrow', 'rename', 'drop'],
     reply = null,
+    draft = null,
   }: {
     /** Calendar's task rows have no `reply`; only Today's lines carry it. */
     line: Omit<LineRow, 'reply'> & { reply?: boolean };
@@ -22,6 +23,9 @@
     /** Spec 381 R-9: Reply on a Reply task opens its thread in Gmail. Rust marks the line
      *  (`line.reply`) only with the 0.3 preview on; Home's Today passes this. */
     reply?: (() => void) | null;
+    /** Spec 381 R-9, R-11: Draft on a Reply task writes a reply for its thread; nothing is saved
+     *  before ↵ on the pill's card. Shown with Reply. */
+    draft?: (() => void) | null;
   } = $props();
 
   const can = (action: TaskAction) => actions.includes(action);
@@ -84,6 +88,7 @@
   {/if}
   {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
   {#if line.reply && reply}<button class="reply" onclick={reply}>Reply</button>{/if}
+  {#if line.reply && draft}<button class="reply" onclick={draft}>Draft</button>{/if}
 </div>
 
 <style>

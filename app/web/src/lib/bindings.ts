@@ -91,9 +91,9 @@ export const commands = {
 	/**  Show in Finder (R-12). */
 	samplesReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_reveal", undefined, options),
 	/**  Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8). */
-	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_threads", { before, limit }, options),
+	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_threads", { before, limit }, options),
 	/**  Threads whose questions or answers hold every word of `query` (R-13). */
-	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_search", { query, before, limit }, options),
+	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_search", { query, before, limit }, options),
 	/**  The turns of one thread, oldest first. */
 	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
 	/**  Deletes a thread with its turns and audio (R-12, R-21). */
@@ -132,7 +132,7 @@ export const commands = {
 	 */
 	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
 	/**  Opens a link from an answer in the browser. */
-	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
 	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 	 *  of PR 348).
@@ -218,6 +218,33 @@ export const commands = {
 	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
 	 */
 	cardMailReply: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { thread }, options),
+	/**
+	 *  Draft on a mail of the morning card (spec 381 R-11): reads that thread, writes a reply and
+	 *  shows its preview card in place of the morning card. The row is found by its thread id
+	 *  among the rows on screen, never by position. Nothing is created before ↵.
+	 */
+	cardMailDraft: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_draft", { thread }, options),
+	/**  ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18). */
+	cardCommandMore: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_more", { serial }, options),
+	/**  Show all on a draft's card: the whole text (spec 381 R-18). */
+	cardDraftShowAll: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_show_all", { serial }, options),
+	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
+	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
+	/**
+	 *  Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card
+	 *  becomes a To, Subject and Text form, and only now may the pill take focus; the card keys let
+	 *  go, so the form types in the page. ⌘↵ applies (`card_draft_apply`), Esc leaves
+	 *  (`card_draft_edit_cancel`).
+	 */
+	cardDraftEdit: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit", { serial }, options),
+	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
+	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
+	/**
+	 *  ⌘↵ on a draft's Edit form: the draft takes the user's To, subject and text, and the card is
+	 *  built again from the arguments ↵ will send (R-18). A refused field keeps the form open and
+	 *  says why.
+	 */
+	cardDraftApply: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_apply", { serial, to, subject, text }, options),
 	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
@@ -454,6 +481,12 @@ export const commands = {
 	 *  Only with the 0.3 preview on; nothing reaches a model and nothing is created.
 	 */
 	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
+	/**
+	 *  Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+	 *  shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+	 *  ↵, and a saved draft leaves the task open (spec 97, R-27).
+	 */
+	tasksDraft: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_draft", { id }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
 	/**
@@ -509,6 +542,13 @@ export const commands = {
 	 *  had it, and the sheet takes its keys again.
 	 */
 	sheetAskRelease: (escape: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", { escape }, options),
+	/**
+	 *  A click on the box's microphone (R-16, R-23): starts a dictation into the box, the box taking
+	 *  the cursor, or ends the one it started; `cancel` (Esc in the box) cancels a dictation into
+	 *  the box. Returns whether a dictation started, so the page puts the cursor in the box only
+	 *  then. Its words arrive as `ask-text` and are sent only on ↵.
+	 */
+	sheetAskDictate: (cancel: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("sheet_ask_dictate", { cancel }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -550,6 +590,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
 	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
@@ -729,6 +770,12 @@ export type ApprovalLine_Serialize = {
 };
 
 /**
+ *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
+ *  colour; false once it stops listening.
+ */
+export type AskListening = boolean;
+
+/**
  *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
  *  message, or empty once it is over.
  */
@@ -790,13 +837,34 @@ export type ChatInfo = {
 export type ChatProgress = [number, string];
 
 /**  One row of Chat's list. */
-export type ChatThread = {
+export type ChatThread = ChatThread_Serialize | ChatThread_Deserialize;
+
+/**  One row of Chat's list. */
+export type ChatThread_Deserialize = {
 	id: number,
 	started_ms: number,
 	updated_ms: number,
 	/**  The thread's first question. */
 	question: string,
 	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title?: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
+};
+
+/**  One row of Chat's list. */
+export type ChatThread_Serialize = {
+	id: number,
+	started_ms: number,
+	updated_ms: number,
+	/**  The thread's first question. */
+	question: string,
+	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -815,6 +883,11 @@ export type ChatTurn_Deserialize = {
 	model?: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -830,6 +903,11 @@ export type ChatTurn_Serialize = {
 	model: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**
@@ -895,6 +973,8 @@ export type CommandCard_Deserialize = {
 	similar: SimilarRow[],
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note?: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft?: DraftCard | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -926,6 +1006,8 @@ export type CommandCard_Serialize = {
 	similar: SimilarRow[],
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft: DraftCard | null,
 };
 
 /**  One row of the page. */
@@ -1527,6 +1609,47 @@ export type DictionaryView_Serialize = {
 };
 
 /**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard = {
+	/**  "Google · personal". */
+	account: string,
+	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
+	to: string,
+	subject: string,
+	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	text: string,
+	/**  How many lines of the text the card shows, so the page and the panel agree. */
+	text_rows: number,
+	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
+	blanks: string[],
+	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
+	marks: DraftMark[],
+	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
+	warnings: string[],
+	/**  ↵ saves: To has someone (R-17). */
+	ready: boolean,
+	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	more: boolean,
+	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
+	all: boolean,
+	/**
+	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
+	 */
+	editing: boolean,
+};
+
+/**  One mark on a draft (R-19). */
+export type DraftMark = {
+	text: string,
+	/**  "from the mail" or "not from you or the mail". */
+	words: string,
+};
+
+/**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
  *  link, which shows as text and never opens (R-9, AC-5, AC-10).
  */
@@ -1857,6 +1980,19 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
+	label: string,
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
+	lines: LineRow[],
+};
+
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -1933,6 +2069,8 @@ export type MailRow_Deserialize = {
 	 *  opens another thread (review of PR 451).
 	 */
 	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
 	sender: string,
 	subject: string,
 	preview: string,
@@ -1949,6 +2087,8 @@ export type MailRow_Serialize = {
 	 *  opens another thread (review of PR 451).
 	 */
 	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
 	sender: string,
 	subject: string,
 	preview: string,
@@ -2755,10 +2895,10 @@ export type TaskRowView = {
 	rolled: number,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2769,9 +2909,14 @@ export type TodayPage_Deserialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2782,6 +2927,11 @@ export type TodayPage_Serialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
 /**  The colour of a state. */

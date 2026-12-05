@@ -15,14 +15,17 @@ use std::time::Duration;
 
 use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
+use hyperme_core::waiting_mark::Sends;
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
-/// recorder has already started) or hands-free; "done" from a pasted or copied dictation, "error"
+/// recorder has already started), "hands-free" from Locked (Hyper's pill with ✕ and ✓, owner,
+/// 5 December 2026); "done" from a pasted or copied dictation, "error"
 /// from a failed one; `None` leaves the bubble as it is.
 pub fn activity_for(status: &Status) -> Option<Activity> {
     match status {
-        Status::Recording | Status::Locked => Some(Activity::Listening),
+        Status::Recording => Some(Activity::Listening),
+        Status::Locked => Some(Activity::HandsFree),
         Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
         Status::Done { .. } | Status::Copied { .. } => Some(Activity::Done),
         Status::Failed { .. } => Some(Activity::Error),
@@ -49,6 +52,14 @@ pub struct Send {
 /// but hidden ("Show while idle" off) stays hidden during a dictation, so the pill shows it.
 pub fn draws_dictation(active: bool, shown: bool) -> bool {
     active && shown
+}
+
+/// A click on the hands-free pill's ✓ (`stop`) or ✕, with `last` the activity last sent to the
+/// bubble: the command to run, only while that is still hands-free. Esc cancels in any phase of a
+/// dictation, so a ✕ that lands after Locked ended (a late click, or one queued while the words
+/// went off to be transcribed) must not throw the dictation away (review of PR 515).
+pub fn hands_free_press(stop: bool, last: Option<Activity>) -> Option<bool> {
+    (last == Some(Activity::HandsFree)).then_some(stop)
 }
 
 /// Whether a send still applies when its turn on the main thread comes: an immediate one always
@@ -213,6 +224,11 @@ pub enum Action {
     /// point while the top-left places stay the same (review of PR 513). At once, and an open
     /// sheet stays open.
     Reaffirm(Spot),
+    /// The hands-free pill's ✓ (`stop`) or ✕: the same command as the web pill's buttons
+    /// (`runtime::pill_hands_free`, #167 AC-4).
+    HandsFree {
+        stop: bool,
+    },
 }
 
 /// AC-21: the action for `event` with the bubble at `spot`; `busy` while a dictation records or
@@ -231,6 +247,8 @@ pub fn on_event(
         Event::RightClick { x, y } => Action::Menu((x, y)),
         Event::Click => Action::Clicked,
         Event::ClickedOutside => Action::CloseSheet(Close::Outside),
+        Event::Cancel => Action::HandsFree { stop: false },
+        Event::Finish => Action::HandsFree { stop: true },
         Event::DragStarted => Action::CloseSheet(Close::Drag),
         // R-7: the bubble is not dragged during a dictation (Swift starts none); if one ends
         // anyway it goes back, so the pill stays beside it, and nothing is saved.
@@ -317,6 +335,18 @@ pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
     bubble.place(x, y, glide);
 }
 
+/// Slice 5 (R-12, D-16): what the mark changed, sent to the bubble: the waiting kind first, so
+/// Hyper knows the icon when the ring's moment plays, then the ring. Nothing that did not
+/// change is sent ([`hyperme_core::waiting_mark::Mark`] decides).
+pub fn mark(sends: Sends, bubble: &dyn Bubble) {
+    if let Some(kind) = sends.waiting {
+        bubble.set_waiting(kind);
+    }
+    if let Some((on, breathe)) = sends.ring {
+        bubble.set_ring(on, breathe);
+    }
+}
+
 /// Where a pill or card of `size` goes beside the bubble, so it never covers it: 8 pt beyond
 /// its cell, away from its edge (geometry's `Beside`, until slice 6b's `Alongside`).
 pub fn beside(spot: Spot, size: (f64, f64)) -> (f64, f64) {
@@ -381,6 +411,16 @@ pub mod mac {
         )
     }
 
+    /// Shows or hides the bubble and records it: the one place that does, so whether Hyper or
+    /// the pill draws a dictation, hands-free's ✕ and ✓ included, never drifts from what is on
+    /// screen (`draws_dictation`; review of PR 515). Only the bubble's creation calls it today. A
+    /// later caller that hides Hyper mid-dictation must run the current status through
+    /// `pill::change_with` again, so the web pill's hands-free view (its ✕ and ✓) comes back.
+    fn set_shown(bubble: &NativeBubble, show: bool) {
+        bubble.show(show);
+        SHOWN.store(show, Ordering::Relaxed);
+    }
+
     /// Where the bubble is while it shows; `None` with no native bubble or while it is hidden.
     pub fn spot() -> Option<Spot> {
         if !SHOWN.load(Ordering::Relaxed) {
@@ -421,12 +461,9 @@ pub mod mac {
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
-        bubble.show(show);
+        set_shown(&bubble, show);
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
-        // Set once here: nothing shows or hides the bubble later today. Anything that does must
-        // update it, or the pill and Hyper both draw a dictation, or neither (`draws_dictation`).
-        SHOWN.store(show, Ordering::Relaxed);
         #[cfg(feature = "gate391")]
         crate::gate391::install(app, &bubble);
         let app = app.clone();
@@ -475,6 +512,16 @@ pub mod mac {
         };
         set_spot(spot);
         super::command(&Action::Place(spot), bubble, screens.main_height);
+    }
+
+    /// Sends what the mark changed (slice 5), on the main thread; nothing without a native
+    /// bubble (Linux and Windows keep today's dot). Only queues (on the main thread it runs at
+    /// once, touching nothing but the bubble), so the caller may hold the mark's lock.
+    pub fn send_mark(app: &AppHandle, sends: hyperme_core::waiting_mark::Sends) {
+        if !active() || sends == hyperme_core::waiting_mark::Sends::default() {
+            return;
+        }
+        let _ = app.run_on_main_thread(move || with_native(|bubble| super::mark(sends, bubble)));
     }
 
     /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
@@ -556,6 +603,13 @@ pub mod mac {
             }
             Action::Place(spot) | Action::Reaffirm(spot) => {
                 place(app, action, spot, screens.main_height)
+            }
+            Action::HandsFree { stop } => {
+                if let Some(stop) =
+                    super::hands_free_press(stop, crate::runtime::bubble_activity_now())
+                {
+                    crate::runtime::pill_hands_free(app.clone(), stop);
+                }
             }
         }
     }
@@ -715,8 +769,40 @@ mod tests {
     use std::cell::RefCell;
 
     use hyperme_core::geometry::Edge;
+    use hyperme_platform::native_bubble::WaitingKind;
 
     use super::*;
+
+    /// AC-12, D-16: a change of what waits sends exactly one waiting command, kind before ring;
+    /// the same state again sends nothing; a look at Waiting clears it with one command each.
+    #[test]
+    fn a_change_of_what_waits_sends_one_command_and_repeats_none() {
+        use hyperme_core::waiting_mark::{Group, Mark, Unseen};
+        let bubble = Fake::default();
+        let mut state = Mark::default();
+        mark(state.update(&[]), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "nothing waits: nothing sent");
+        let items = [
+            Unseen {
+                key: "dictionary:a".into(),
+                kind: WaitingKind::Other,
+                group: Group::Waiting,
+            },
+            Unseen {
+                key: "connector:g".into(),
+                kind: WaitingKind::Connector,
+                group: Group::Waiting,
+            },
+        ];
+        mark(state.update(&items), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 3", "ring true true"]);
+        bubble.0.borrow_mut().clear();
+        mark(state.update(&items), &bubble);
+        mark(state.update(&items), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "repeats send none");
+        mark(state.look(Group::Waiting), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 0", "ring false false"]);
+    }
 
     /// R-48 (review of PR 506): Hyper draws the dictation only while it is on screen; created
     /// but hidden, or never created (Linux, Windows, a failed create), the pill does.
@@ -735,15 +821,23 @@ mod tests {
         use crate::pill::{change_for, change_with, every_status};
         for status in every_status() {
             if change_with(&status, true) != change_for(&status) {
+                let activity = activity_for(&status);
                 assert!(
-                    matches!(
-                        activity_for(&status),
-                        Some(Activity::Listening | Activity::Working)
-                    ),
+                    activity.is_some_and(|a| a.listens() || a == Activity::Working),
                     "{status:?}"
                 );
             }
         }
+        // Hands-free is Hyper's pill with its ✕ and ✓ (owner, 5 December 2026: "when I do the
+        // double FN. It only works on the old pill. The new pill doesn't work").
+        assert_ne!(
+            change_with(&hyperme_core::dictation::Status::Locked, true),
+            change_for(&hyperme_core::dictation::Status::Locked)
+        );
+        assert_eq!(
+            activity_for(&hyperme_core::dictation::Status::Locked),
+            Some(Activity::HandsFree)
+        );
     }
 
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
@@ -754,7 +848,8 @@ mod tests {
     fn dictation_statuses_map_to_the_bubble_activity() {
         use hyperme_core::dictation::Status;
         assert_eq!(activity_for(&Status::Recording), Some(Activity::Listening));
-        assert_eq!(activity_for(&Status::Locked), Some(Activity::Listening));
+        // Locked is hands-free: Hyper's pill with ✕ and ✓ (owner, 5 December 2026).
+        assert_eq!(activity_for(&Status::Locked), Some(Activity::HandsFree));
         assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
@@ -970,6 +1065,9 @@ mod tests {
         fn set_ring(&self, on: bool, breathe: bool) {
             self.0.borrow_mut().push(format!("ring {on} {breathe}"));
         }
+        fn set_waiting(&self, kind: WaitingKind) {
+            self.0.borrow_mut().push(format!("waiting {}", kind.raw()));
+        }
         fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
             self.0.borrow_mut().push(format!("sheet {open} {side:?}"));
         }
@@ -1047,6 +1145,49 @@ mod tests {
             command(&action, &fake, 982.0);
         }
         assert!(fake.0.borrow().is_empty());
+    }
+
+    /// #167, spec 391 R-51 (owner, 5 December 2026: "when I do the double FN. It only works on
+    /// the old pill. The new pill doesn't work"): the ✕ on Hyper's hands-free pill cancels and
+    /// the ✓ finishes, as the web pill's buttons, and neither sends the bubble anything.
+    #[test]
+    fn the_hands_free_buttons_cancel_and_finish() {
+        assert_eq!(
+            on(Event::Cancel, start()),
+            Action::HandsFree { stop: false }
+        );
+        let action = on(Event::Finish, start());
+        assert_eq!(action, Action::HandsFree { stop: true });
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        assert!(fake.0.borrow().is_empty());
+    }
+
+    /// Review of PR 515: the ✕ and ✓ act only while the bubble still shows hands-free. A ✕ that
+    /// lands after Transcribing (the dictation already sent) or at any other time does nothing,
+    /// since Esc would cancel a dictation in any phase.
+    #[test]
+    fn a_late_hands_free_click_does_nothing() {
+        use hyperme_core::dictation::Status;
+        let hands_free = activity_for(&Status::Locked);
+        assert_eq!(hands_free_press(false, hands_free), Some(false));
+        assert_eq!(hands_free_press(true, hands_free), Some(true));
+        for status in [
+            Status::Recording,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+            Status::Idle,
+        ] {
+            for stop in [false, true] {
+                assert_eq!(
+                    hands_free_press(stop, activity_for(&status)),
+                    None,
+                    "{status:?}"
+                );
+            }
+        }
+        assert_eq!(hands_free_press(false, None), None);
     }
 
     /// AC-11, R-26, R-43: a click in another app and the start of a drag close the sheet (the

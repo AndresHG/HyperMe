@@ -536,7 +536,16 @@ fn with_0_3_off_the_router_is_as_before() {
     assert!(tools.get(CREATE_EVENT).is_none());
     let off = keywords::rows(&config(false));
     assert!(off.iter().all(|row| row.command != "event"));
-    assert_eq!(off.len(), Config::default().commands.keywords.len() - 1);
+    // The 0.3 rows: the event's, and spec 381's mail summary and draft in Chat.
+    let v0_3_rows = ["event", "mail", "draft_reply"];
+    assert!(
+        off.iter()
+            .all(|row| !v0_3_rows.contains(&row.command.as_str()))
+    );
+    assert_eq!(
+        off.len(),
+        Config::default().commands.keywords.len() - v0_3_rows.len()
+    );
     // The default table (every row) reads the same with no `create_event` in the registry.
     let table = KeywordTable::new(&Config::default().commands.keywords);
     assert_eq!(
@@ -563,7 +572,7 @@ struct Nothing;
 
 impl CommandHandler for Nothing {
     fn run(&self, _command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
-        Box::pin(async { Ran::Paste })
+        Box::pin(async { Ran::Taken })
     }
 }
 
