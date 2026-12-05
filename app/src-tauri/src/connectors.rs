@@ -20,13 +20,13 @@ use tauri::AppHandle;
 use time::UtcDateTime;
 
 /// The keychain service of the installed app's connector tokens (design.md, "Signing in").
-pub const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
+const KEYCHAIN_SERVICE: &str = "ai.hyperme.connector";
 
 /// The keychain service of a test copy's connector tokens. The Keychain keeps every entry of a
 /// service in one shared item, rewritten whole on each change (`hyperme-platform` keychain.rs),
 /// so a test copy on the installed app's service could overwrite a refresh token the installed
 /// app just rotated, and leave its own tokens in the owner's item (security review of PR 517).
-pub const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
+const TEST_COPY_KEYCHAIN_SERVICE: &str = "ai.hyperme.connector.dev";
 
 /// The connector keychain service for a copy that is, or is not, a test copy.
 pub fn keychain_service_for(test_copy: bool) -> &'static str {
