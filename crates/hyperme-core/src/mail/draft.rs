@@ -744,7 +744,7 @@ where
         .map_err(|e| match e {
             SyncError::NeedsUser(state) => PrepareError::NotApproved(state),
             SyncError::SignInAgain => PrepareError::SignInAgain,
-            SyncError::Failed(_) => PrepareError::Read,
+            SyncError::Failed(_) | SyncError::ScopeMissing(_) => PrepareError::Read,
         })?;
     read.record("messages", thread.len() as u64);
     drop(read);

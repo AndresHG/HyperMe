@@ -141,7 +141,7 @@
       return {
         from, to, title,
         days, outside, fetched: !outside || fetch, stale: false, no_account: false,
-        sign_in: [], failed: [], offline: false, freshness: 'Updated 09:12',
+        sign_in: [], failed: [], scope_missing: [], offline: false, freshness: 'Updated 09:12',
       };
     },
     calendar_view_get: 'day',

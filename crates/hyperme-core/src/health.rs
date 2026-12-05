@@ -111,6 +111,7 @@ where
         },
         Err(SyncError::NeedsUser(state)) => SyncOutcome::NeedsUser(state),
         Err(SyncError::Failed(reason)) => SyncOutcome::Failed(reason),
+        Err(error @ SyncError::ScopeMissing(_)) => SyncOutcome::Failed(error.to_string()),
     }
 }
 
