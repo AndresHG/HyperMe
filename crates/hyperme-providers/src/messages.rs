@@ -29,8 +29,8 @@ use crate::chat::ChatHost;
 use crate::commands::{Meter, TokenUsage, exchange, unreadable};
 
 /// Room for the thinking and the call. A command's call is a few hundred tokens; thinking at a
-/// low or medium effort stays well under this, and a request that hits it is a failure the
-/// bench names, not a cut-off call (the answer would have no `tool_use`).
+/// low or medium effort stays well under this. An answer cut off here has no `tool_use`, so it
+/// is invalid and asked again once.
 const MAX_TOKENS: u32 = 8192;
 
 /// How a request thinks, from the configured effort.
@@ -161,9 +161,10 @@ impl CommandModel for MessagesModel {
                 })
             })
             .collect();
+        // One call per answer: stage 3 refuses several (R-10).
         body["tool_choice"] = match self.thinking {
-            Thinking::Off => json!({"type": "any"}),
-            _ => json!({"type": "auto"}),
+            Thinking::Off => json!({"type": "any", "disable_parallel_tool_use": true}),
+            _ => json!({"type": "auto", "disable_parallel_tool_use": true}),
         };
         let answer = self.send(&body).await?;
         let mut calls = Vec::new();

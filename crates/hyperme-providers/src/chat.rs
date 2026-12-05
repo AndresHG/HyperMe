@@ -51,7 +51,12 @@ impl ChatHost {
         if !key.is_empty() {
             auth.insert(AUTHORIZATION, secret(provider, &format!("Bearer {key}"))?);
         }
-        Self::with_headers(provider, endpoint, auth)
+        Self::with_headers(
+            provider,
+            endpoint,
+            auth,
+            reqwest::redirect::Policy::default(),
+        )
     }
 
     /// Anthropic's Messages API: the key as `x-api-key`, and the API version.
@@ -62,12 +67,20 @@ impl ChatHost {
             HeaderName::from_static("anthropic-version"),
             HeaderValue::from_static(ANTHROPIC_VERSION),
         );
-        Self::with_headers(provider, endpoint, auth)
+        // reqwest drops `Authorization` on a redirect to another host, but not `x-api-key`, so
+        // this host follows no redirect at all.
+        Self::with_headers(provider, endpoint, auth, reqwest::redirect::Policy::none())
     }
 
-    fn with_headers(provider: &str, endpoint: &str, auth: HeaderMap) -> Result<Self, Error> {
+    fn with_headers(
+        provider: &str,
+        endpoint: &str,
+        auth: HeaderMap,
+        redirect: reqwest::redirect::Policy,
+    ) -> Result<Self, Error> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(redirect)
             .build()
             .map_err(|e| {
                 provider_error(
@@ -196,4 +209,21 @@ fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
     })?;
     header.set_sensitive(true);
     Ok(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AC-4 (#547): the key's header is marked sensitive on both kinds of host, so no `Debug`
+    /// print of a request shows it.
+    #[test]
+    fn the_key_header_is_sensitive() {
+        let bearer = ChatHost::new("openai", "https://example.invalid/v1", "k").unwrap();
+        assert!(bearer.auth[AUTHORIZATION].is_sensitive());
+        let claude = ChatHost::anthropic("anthropic", "https://example.invalid/v1", "k").unwrap();
+        assert!(claude.auth["x-api-key"].is_sensitive());
+        assert!(!format!("{:?}", claude.auth).contains("\"k\""));
+        assert!(!claude.auth.contains_key(AUTHORIZATION));
+    }
 }

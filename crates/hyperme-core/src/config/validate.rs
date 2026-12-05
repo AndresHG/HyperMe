@@ -256,6 +256,25 @@ impl Config {
             scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;
         }
         named("commands.reasoning_effort", &m.reasoning_effort)?;
+        // Issue #547: on the Responses and Messages APIs an effort the catalogue does not list
+        // for the model is refused there, or means something else, so it is refused here.
+        if fields.protocol != Protocol::OpenaiChat
+            && let Some(model) = fields.models.iter().find(|x| x.id == m.model)
+            && !model.reasoning_effort.is_empty()
+        {
+            let efforts = fields.protocol.efforts(&model.reasoning_effort);
+            if !efforts.contains(&m.reasoning_effort) {
+                invalid(
+                    "commands.reasoning_effort",
+                    format!(
+                        "is {:?}, which {} does not take: pick one of {}",
+                        m.reasoning_effort,
+                        m.model,
+                        efforts.join(", ")
+                    ),
+                )?;
+            }
+        }
         range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
         // R-27: only a built-in tool can be switched off here, and never `just_dictation`, which
         // keeps every command one step from plain text (R-8a, R-23).

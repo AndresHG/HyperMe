@@ -87,10 +87,12 @@
       .catch(() => (hint = null));
   });
 
+  // A catalogue model's menu comes whole from the app, with "off" only where its protocol takes
+  // it (#547: Claude Sonnet 5.5 refuses "off"); a model typed by hand gets "off" and its own.
   const efforts = $derived.by(() => {
     const info = shown?.models.find((m) => m.id === activeModel);
-    const own = info ? info.reasoning_effort : r?.reasoning_effort && r.reasoning_effort !== 'off' ? [r.reasoning_effort] : [];
-    return ['off', ...own];
+    if (info) return info.reasoning_effort;
+    return r?.reasoning_effort && r.reasoning_effort !== 'off' ? ['off', r.reasoning_effort] : ['off'];
   });
 
   async function choose(provider: string, model: string) {

@@ -132,6 +132,8 @@ impl CommandModel for ResponsesModel {
             })
             .collect();
         body["tool_choice"] = json!("required");
+        // One call per answer: stage 3 refuses several (R-10).
+        body["parallel_tool_calls"] = json!(false);
         let answer = self.send(&body).await?;
         let mut calls = Vec::new();
         for call in items(&answer, "function_call") {
@@ -144,6 +146,10 @@ impl CommandModel for ResponsesModel {
                 name: name.to_owned(),
                 arguments,
             });
+        }
+        // No call (an answer in words, or one cut off as `incomplete`): asked again once.
+        if calls.is_empty() {
+            return Ok(ModelAnswer::Invalid);
         }
         Ok(ModelAnswer::Calls(calls))
     }

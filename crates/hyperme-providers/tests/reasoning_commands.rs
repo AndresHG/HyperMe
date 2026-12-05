@@ -145,6 +145,7 @@ async fn responses_sends_tools_with_reasoning_and_reads_the_call() {
     assert_eq!(sent["model"], "gpt-6-luna");
     assert_eq!(sent["reasoning"], json!({"effort": "low"}));
     assert_eq!(sent["tool_choice"], "required");
+    assert_eq!(sent["parallel_tool_calls"], false);
     assert_eq!(sent["store"], false);
     assert!(sent["instructions"].as_str().unwrap().contains("tool"));
     assert!(sent["input"].as_str().unwrap().contains("call the dentist"));
@@ -167,6 +168,7 @@ async fn responses_sends_tools_with_reasoning_and_reads_the_call() {
             "input",
             "instructions",
             "model",
+            "parallel_tool_calls",
             "reasoning",
             "store",
             "tool_choice",
@@ -252,7 +254,10 @@ async fn messages_off_forces_the_tool_without_thinking() {
     assert_eq!(add["input_schema"]["type"], "object");
     assert!(add["description"].is_string());
     assert_eq!(sent["thinking"], json!({"type": "disabled"}));
-    assert_eq!(sent["tool_choice"], json!({"type": "any"}));
+    assert_eq!(
+        sent["tool_choice"],
+        json!({"type": "any", "disable_parallel_tool_use": true})
+    );
     assert!(sent.get("output_config").is_none());
 }
 
@@ -273,11 +278,14 @@ async fn messages_effort_thinks_and_lets_the_model_choose() {
     let low = body(&requests[0]);
     assert_eq!(low["thinking"], json!({"type": "adaptive"}));
     assert_eq!(low["output_config"], json!({"effort": "low"}));
-    assert_eq!(low["tool_choice"], json!({"type": "auto"}));
+    assert_eq!(
+        low["tool_choice"],
+        json!({"type": "auto", "disable_parallel_tool_use": true})
+    );
     let between = body(&requests[1]);
     assert_eq!(between["thinking"], json!({"type": "between_tools"}));
     assert!(between.get("output_config").is_none());
-    assert_eq!(between["tool_choice"], json!({"type": "auto"}));
+    assert_eq!(between["tool_choice"]["type"], "auto");
 }
 
 /// AC-2: an answer in words, with no tool use, is invalid and asked again once.
@@ -384,21 +392,36 @@ async fn failures_name_the_status_and_never_the_key() {
     assert!(error.message.contains("429"), "{}", error.message);
 
     let echo = format!(r#"{{"error":{{"message":"bad key {KEY}"}}}}"#);
-    let rejected = answer("401 Unauthorized", "application/json", &echo);
-    let (base, _) = serve(models(), rejected).await;
-    for error in [
-        messages(&base, "off")
-            .call_tool("s", "u", &[])
-            .await
-            .unwrap_err(),
-        responses(&base, "off")
-            .call_tool("s", "u", &[])
-            .await
-            .unwrap_err(),
-    ] {
-        assert_eq!(error.kind, ErrorKind::Auth);
-        assert!(!error.message.contains(KEY), "{}", error.message);
+    for status in ["401 Unauthorized", "403 Forbidden"] {
+        let rejected = answer(status, "application/json", &echo);
+        let (base, _) = serve(models(), rejected).await;
+        for error in [
+            messages(&base, "off")
+                .call_tool("s", "u", &[])
+                .await
+                .unwrap_err(),
+            responses(&base, "off")
+                .call_tool("s", "u", &[])
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(error.kind, ErrorKind::Auth);
+            assert!(!error.message.contains(KEY), "{}", error.message);
+        }
     }
+    // Any other failure shows at most 300 characters of its body.
+    let long = "x".repeat(1000);
+    let (base, _) = serve(
+        models(),
+        answer("500 Internal Server Error", "text/plain", &long),
+    )
+    .await;
+    let error = messages(&base, "off")
+        .call_tool("s", "u", &[])
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("500"));
+    assert!(error.message.len() < 400, "{}", error.message.len());
     assert!(!format!("{:?}", messages(&base, "off")).contains(KEY));
     assert!(!format!("{:?}", responses(&base, "off")).contains(KEY));
 }
@@ -483,8 +506,14 @@ fn the_entries_are_for_commands_on_existing_keys() {
     );
     for provider in ["openai-responses", "anthropic-messages"] {
         let text = with_provider("[cleanup]", provider, "x");
-        let error = Config::parse(&text, std::path::Path::new("config.toml")).unwrap_err();
-        assert!(error.to_string().contains("cleanup"), "{error}");
+        let error = Config::parse(&text, std::path::Path::new("config.toml"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot do cleanup"), "{error}");
+        assert!(
+            error.contains("groq"),
+            "names the providers that can: {error}"
+        );
     }
     let text = with_provider("[commands]", "anthropic-messages", "claude-haiku-5-5");
     let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
@@ -515,4 +544,99 @@ fn command_models_builds_the_protocol_named() {
     let models = any::command_models(&config, &keys, &providers.cleanup).unwrap();
     assert!(matches!(models.fields, FieldsModel::Messages(_)));
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
+}
+
+/// Issue #547, review: Settings offers a model exactly the efforts its protocol takes, and the
+/// config refuses another, so Sonnet 5.5 never gets `off` and Responses never gets an `off`
+/// that would mean the model's default.
+#[test]
+fn efforts_are_the_ones_the_model_takes() {
+    let config = Config::default();
+    let efforts = |provider: &str, model: &str| {
+        let entry = config.provider(provider).unwrap();
+        let listed = &entry
+            .models
+            .iter()
+            .find(|m| m.id == model)
+            .unwrap()
+            .reasoning_effort;
+        entry.protocol.efforts(listed)
+    };
+    assert_eq!(
+        efforts("anthropic-messages", "claude-sonnet-5-5"),
+        ["between-tools", "low", "medium", "high"]
+    );
+    assert_eq!(
+        efforts("anthropic-messages", "claude-haiku-5-5"),
+        ["off", "low", "medium", "high"]
+    );
+    assert_eq!(
+        efforts("openai-responses", "gpt-6-luna"),
+        ["none", "low", "medium", "high"]
+    );
+    // The chat protocol keeps "off" first, as before.
+    assert_eq!(efforts("groq", "openai/gpt-oss-20b")[0], "off");
+
+    let with_effort = |provider: &str, model: &str, effort: &str| {
+        let text = with_provider("[commands]", provider, model).replacen(
+            "reasoning_effort = \"low\"\n# From key release to the card",
+            &format!("reasoning_effort = \"{effort}\"\n# From key release to the card"),
+            1,
+        );
+        Config::parse(&text, std::path::Path::new("config.toml"))
+    };
+    let refused = with_effort("anthropic-messages", "claude-sonnet-5-5", "off")
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("commands.reasoning_effort"), "{refused}");
+    assert!(refused.contains("between-tools"), "{refused}");
+    assert!(with_effort("openai-responses", "gpt-6-luna", "off").is_err());
+    let ok = with_effort("anthropic-messages", "claude-haiku-5-5", "off").unwrap();
+    assert_eq!(ok.commands.reasoning_effort, "off");
+    assert!(with_effort("anthropic-messages", "claude-sonnet-5-5", "between-tools").is_ok());
+}
+
+/// R-21 as amended (#547): beside a Commands model on the Messages API, the cleanup fallback is
+/// a chat model, and a failing Messages answer reaches it.
+#[tokio::test]
+async fn a_failing_messages_model_falls_back_to_chat() {
+    let (claude, _) = serve(
+        models(),
+        answer("500 Internal Server Error", "application/json", "{}"),
+    )
+    .await;
+    let chat_answer = ok(
+        json!({"choices": [{"index": 0, "message": {"role": "assistant",
+        "tool_calls": [{"id": "c1", "type": "function", "function": {
+            "name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"Call the dentist\"}]}"}}]}}]}),
+    );
+    let (spare, spare_requests) = serve(models(), chat_answer).await;
+    let mut config = config_with("anthropic-messages", "claude-haiku-5-5", "off", &claude);
+    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+        provider: "openai".to_owned(),
+        model: "gpt-6-luna".to_owned(),
+    });
+    config.providers.get_mut("openai").unwrap().endpoint = spare;
+    let keys = keys(&config);
+    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let models = any::command_models(&config, &keys, &cleanup).unwrap();
+    assert!(matches!(models.fields, FieldsModel::Messages(_)));
+    assert!(matches!(models.fallback, Some(FieldsModel::Chat(_))));
+
+    let w = world();
+    let understood = Stages {
+        registry: &w.registry,
+        table: &w.table,
+        classifier: &models.classifier,
+        fields: &models.fields,
+        fallback: models.fallback.as_ref(),
+        deadline: Duration::from_secs(4),
+    }
+    .understand("remind me to call the dentist", &context())
+    .await;
+    let Understood::Call { by_fallback, .. } = understood else {
+        panic!("{understood:?}");
+    };
+    assert!(by_fallback);
+    assert!(spare_requests.lock().unwrap()[0].starts_with("POST /v1/chat/completions"));
 }

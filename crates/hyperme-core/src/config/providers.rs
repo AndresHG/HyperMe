@@ -55,6 +55,24 @@ impl Protocol {
         }
     }
 
+    /// The effort values a model of this protocol takes, for Settings' menu and the config
+    /// check: on the chat protocol `off` (the field left out) and the model's own list; on the
+    /// Responses and Messages APIs only the model's list, since there `off` is not "no
+    /// reasoning" (Responses then uses the model's default) or is refused (Claude Sonnet 5.5),
+    /// so the catalogue lists `off` where a model takes it (issue #547).
+    pub fn efforts(self, listed: &[String]) -> Vec<String> {
+        let mut efforts = match self {
+            Protocol::OpenaiChat => vec!["off".to_owned()],
+            _ => Vec::new(),
+        };
+        for effort in listed {
+            if !efforts.contains(effort) {
+                efforts.push(effort.clone());
+            }
+        }
+        efforts
+    }
+
     /// The URL schemes its endpoint may use.
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
