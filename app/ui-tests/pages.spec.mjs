@@ -1360,7 +1360,9 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
     { id: 2, action: 'undone', value: null },
   ]);
-  await expect(sheet.locator('.note')).toHaveText('');
+  // Nothing to say: the note line is empty and takes no room (D-17).
+  await expect(sheet.locator('footer .note')).toHaveText('');
+  await expect(sheet.locator('footer')).toHaveClass(/quiet/);
   // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
@@ -1676,13 +1678,97 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
   await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
-  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  // With words in the box, the status shows in the field after them (D-17, 3A) and goes when
+  // the dictation ends; the note line stays away.
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
-  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await expect(page.locator('#sheet .field .status')).toHaveText('Writing…');
+  await expect(page.locator('#sheet footer')).toHaveClass(/quiet/);
   await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
-  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(page.locator('#sheet .field .status')).toHaveText('');
   await expect(box).toHaveValue('when is the dentist? tomorrow');
+});
+
+// D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
+// only when it has something, and the 28 pt field sits right under the rows otherwise; when it
+// shows, the rows' area shrinks by 24 pt (28 for a two-line error); an error is in the red text token on
+// up to two lines; "Click to choose" and the placeholder in the secondary label colour; no
+// microphone yet; the selected segment and its count in Home's segmented colours. The note and the
+// field's status stay in the page, empty, so VoiceOver announces what they come to say (review of
+// PR 529).
+test('sheet-note-line', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = () => {
+      throw new Error('Commands need the speech and cleanup keys; add them in Settings, then try again from the box or say it after the name');
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const line = sheet.locator('footer');
+  const field = sheet.locator('.field');
+  const note = line.locator('.note[aria-live="polite"]');
+  const status = field.locator('.status[aria-live="polite"]');
+  // The sheet's own (dark) value of a token.
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  const tokenBg = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return value;
+  }, name);
+  const colour = (l) => l.evaluate((el) => getComputedStyle(el).color);
+  // 1A: the selected segment on the control's own fill, its label and count in the label colour;
+  // the others and their counts in the secondary label colour.
+  const selected = sheet.locator('[role="tab"][aria-selected="true"]');
+  expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await tokenBg('--color-control-bg'));
+  expect(await colour(selected)).toBe(await tokenIn('--color-label'));
+  expect(await colour(selected.locator('.count'))).toBe(await tokenIn('--color-label'));
+  expect(await colour(sheet.locator('[role="tab"]', { hasText: 'Waiting' }).locator('.count'))).toBe(await tokenIn('--color-label-secondary'));
+  // 3A: no microphone until it works; the placeholder readable.
+  await expect(field.locator('button')).toHaveCount(0);
+  expect(await askBox(page).evaluate((el) => getComputedStyle(el, '::placeholder').color)).toBe(await tokenIn('--color-label-secondary'));
+  // Nothing to say: the line takes no room, but its live note is there, empty.
+  await expect(note).toHaveText('');
+  await expect(status).toHaveText('');
+  expect((await line.boundingBox())?.height ?? 0).toBe(0);
+  expect((await field.boundingBox()).height).toBe(28);
+  // The top of the bottom block, where the rows' area ends.
+  const rowsEnd = async () => (await sheet.locator('.bottom').boundingBox()).y;
+  const rest = await rowsEnd();
+  // Keys not held: the line shows the hint alone, readable, and the rows' area shrinks 24 pt.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(line.locator('.hint')).toHaveText('Click to choose');
+  expect(await colour(line.locator('.hint'))).toBe(await tokenIn('--color-label-secondary'));
+  expect(rest - (await rowsEnd())).toBe(24);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(line.locator('.hint')).toHaveCount(0);
+  expect(await rowsEnd()).toBe(rest);
+  // A failed ask: the error in the live note above the field, red, two lines at most.
+  await askBox(page).click();
+  await askBox(page).fill('fail');
+  await askBox(page).press('Enter');
+  const error = line.locator('.note.error');
+  await expect(note).toContainText('Commands need the speech');
+  await expect(error).toHaveCount(1);
+  expect(await colour(error)).toBe(await tokenIn('--color-red-text'));
+  const [lineBox, fieldBox, errorBox] = [await line.boundingBox(), await field.boundingBox(), await error.boundingBox()];
+  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(fieldBox.y);
+  expect(errorBox.height).toBe(28);
+  expect(rest - (await rowsEnd())).toBe(28);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('sheet-ask-error.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // A dictation's status lands in the field's live region, after the words.
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  await expect(status).toHaveText('Writing…');
 });
 
 // A sheet that cannot open (Rust refuses its read) draws nothing.
