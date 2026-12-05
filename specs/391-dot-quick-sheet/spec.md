@@ -199,11 +199,15 @@ question (2 December 2026).
   newly unblocked, an item from a sync; today's signal for Home's sidebar dot, spec 92 R-21), and
   each new waiting item of R-17.
   Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
-  mark with an icon for what waits (a task, a meeting, a connector), beside Hyper's head, with a
+  mark with an icon for what waits (a task, a meeting, a connector, or something else), beside Hyper's head, with a
   short finite moment when something arrives and then still; still no number on the bubble. The
   bead on Linux and Windows keeps the violet halo and ring. Showing the icon needs
   Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour side's
-  to design and is not agreed yet; until it is, R-47 stands as written.
+  to design and is not agreed yet; until it is, R-47 stands as written. *Note:* the behaviour
+  side proposed on 5 December 2026, final only once its slice 5 pull request is reviewed, a
+  command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 connector OK,
+  4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the single most urgent kind
+  (connector, then meeting, then task, then other) and Swift only draws it.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
@@ -745,4 +749,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
-| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust telling the bubble what waits is the behaviour side's interface change, not agreed yet. Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |
+| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust telling the bubble what waits is the behaviour side's interface change, not agreed yet (its proposal of 5 December 2026 is noted under R-12). Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |

@@ -197,18 +197,18 @@
   <span class="seg acts"><button data-act="arrive">Something arrives</button></span>
   <span><span class="lbl">Waiting</span><span class="seg" data-opt="waits"><button data-v="on">Something waits</button><button data-v="off">Nothing waits</button></span></span>
   <span><span class="lbl">Amber</span><span class="seg" data-opt="amber"><button data-v="bright">Bright</button><button data-v="deep">Deep</button><button data-v="burnt">Burnt</button></span></span>
-  <span><span class="lbl">What waits (B and C show it)</span><span class="seg" data-opt="what"><button data-v="task">A task</button><button data-v="meeting">A meeting</button><button data-v="connector">A connector needs a yes</button></span></span>
+  <span><span class="lbl">What waits (B and C show it)</span><span class="seg" data-opt="what"><button data-v="task">A task</button><button data-v="meeting">A meeting</button><button data-v="connector">A connector needs a yes</button><button data-v="other">Something else</button></span></span>
 </div>
 <div class="opts" id="o-mark" style="--n:4"></div>
 <h3>The mark you picked: B in amber. Which amber?</h3>
-<p class="muted">Each amber at 96 pt, real size, on the dark and the light desktop, with the three icons: a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes. Press <b>Something arrives</b> above for the moment (a pop, then three slow pulses of 3.2 s); then it holds still for as long as anything waits. With the page's Reduce motion switch on, the mark fades in and holds still: no pop, no pulses. Contrast is for the flat colour: the white icon on the amber, and the amber against the middle of each desktop (#1c1b2b dark, #e4e8f2 light). Icons need 3:1 to be easy to make out.</p>
+<p class="muted">Each amber at 96 pt, real size, on the dark and the light desktop, with the four icons: a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes, and a plain dot for anything else (a dictionary suggestion now, mail drafts in 0.3). When several kinds wait, the mark shows the most urgent one: connector, then meeting, then task, then anything else. The dot is proposed because "something else" has no single meaning: a plain dot says only "something waits" and reads clearly at 7 pt, where a bell would repeat what the whole mark already says and suggest urgency it may not have. Press <b>Something arrives</b> above for the moment (a pop, then three slow pulses of 3.2 s); then it holds still for as long as anything waits. With the page's Reduce motion switch on, the mark fades in and holds still: no pop, no pulses. Contrast is for the flat colour: the white icon on the amber, and the amber against the middle of each desktop (#1c1b2b dark, #e4e8f2 light). Icons need 3:1 to be easy to make out.</p>
 <div class="opts" id="o-amber" style="--n:3"></div>
 <div class="box">
   <h3>Where the mark sits, so nothing collides</h3>
   <ul>
     <li><b>The label when you point at Hyper</b> (A, as built): the label is 8 pt above Hyper's square; the mark sits inside the square: measured through its moment and every small movement (a lean, a hop, a shake), its top stays at least 7 pt below the square's top edge, so they are at least 15 pt apart. Near the top of the screen the label goes below Hyper, away from the mark.</li>
     <li><b>The pill, while you dictate</b> (A, Hyper's pill only): Hyper becomes the pill, and the mark fades out with the face and the hands; it comes back when the dictation ends, if something still waits. Nothing to collide with.</li>
-    <li><b>Cards beside Hyper</b> ("Pasted", errors, answers, the sheet): they open 8 pt from Hyper's square on the side with more room; the mark's right edge stays at least 9 pt inside the square (measured the same way), so it is at least 17 pt from a card on the right and further from one on the left or above.</li>
+    <li><b>Cards beside Hyper</b> ("Pasted", errors, answers, the sheet): they open 8 pt from Hyper's square on the side with more room; the mark's right edge stays at least 8 pt inside the square (measured the same way), so it is at least 16 pt from a card on the right and further from one on the left or above.</li>
   </ul>
 </div>
 <h3>At real size, on both desktops</h3>
@@ -318,10 +318,10 @@
         cost: 'About half a day (an estimate): one ring layer and a brighter glow in the dot\'s group; the three breaths are the finite animation the stand-in already has. Rust\'s ring commands (on or off, with or without breaths) stay as they are.',
         rest: 'Nothing extra. Two still layers that ride the dot\'s existing float; the breaths are one 9.6 s animation, then removed.' },
       { v: 'badge', l: 'B', short: 'Amber mark with an icon', name: 'A small mark by Hyper\'s head, in amber', changes: true, picked: true,
-        text: 'An amber mark (red when first drawn) with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it would show the newest (a rule to decide).',
+        text: 'An amber mark (red when first drawn) with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes, a plain dot for anything else) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it shows the most urgent: connector, then meeting, then task, then anything else (the behaviour side\'s proposal of 5 December 2026).',
         read: 'The mark is about 13 pt across and the icon about 7 pt: you can tell it is there, but the icon is hard to make out.',
         flag: 'Picked by you on 5 December 2026, in amber rather than red, since the dot is red while dictating. It replaces the violet ring of 2 December (still no number).',
-        cost: 'One to two days (an estimate): a mark layer with three small icon shapes, a pop and three pulses. Rust would send what waits with the ring command, a change to the bubble\'s commands (R-47), plus the rule for several kinds.',
+        cost: 'One to two days (an estimate): a mark layer with four small icon shapes, a pop and three pulses. Rust would send the most urgent kind that waits; the behaviour side proposed a new bubble command for it on 5 December 2026 (not agreed yet, R-47).',
         rest: 'Nothing per frame: one still layer, after a finite pop and pulses.' },
       { v: 'icon', l: 'C', short: 'The dot becomes the icon', name: 'The dot turns into the icon',
         text: 'My own: the violet dot itself grows a little and shows the tiny icon for what waits, white on violet; it breathes three times, then holds still. Hyper keeps one mark, in its own colour, and the mark says what it is about.',
@@ -447,6 +447,7 @@
   const ICON = {
     task: '<path d="M-3 .2L-1 2.4L3.2-2.3" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
     meeting: '<rect x="-3.4" y="-2.8" width="6.8" height="6.2" rx="1.2" fill="none" stroke="#fff" stroke-width="1.3"/><path d="M-3.4-.6H3.4M-1.7-4V-1.9M1.7-4V-1.9" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>',
+    other: '<circle r="2.3" fill="#fff"/>',   // something else waits: a plain dot, no meaning claimed
     connector: '<path d="M-1.6-4V-1.6M1.6-4V-1.6M-3.1-1.6H3.1V.4A3.1 3.1 0 0 1-3.1.4Z M0 3.4V4.6" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   };
   const BREATH = 3.2;   // R-12: three breaths of 3.2 s
@@ -797,8 +798,8 @@
     c.innerHTML = `<div class="desk dark" style="height:150px"><span class="tag">Dark desktop</span></div><div class="desk light" style="height:150px"><span class="tag">Light desktop</span></div><div class="txt"><h3>${esc(a.name)}${a.rec ? '<span class="badge">Recommended</span>' : ''}</h3><p>${a.text}</p><p>${a.src} White icon on it ${a.white}:1; against the dark desktop ${a.dark}:1, the light one ${a.light}:1.</p>${a.why ? `<p class="why"><b>Why:</b> ${a.why}</p>` : ''}<p class="cost"><b>To build:</b> the same for all three: one colour in B's mark layer.</p><p class="rest"><b>At rest:</b> nothing per frame: one still layer after the moment.</p></div>`;
     $('o-amber').appendChild(c);
     c.querySelectorAll('.desk').forEach((desk) => {
-      const list = ['task', 'meeting', 'connector'].map((w) => new Hyper(desk, 96, { markKind: 'badge', amber: a.v, what: w }));
-      const fit = () => { const W = desk.clientWidth, H = desk.clientHeight, gap = Math.max(0, (W - 3 * 96) / 4); list.forEach((h, i) => h.place(gap + i * (96 + gap), H - 96 - 12)); };
+      const list = ['task', 'meeting', 'connector', 'other'].map((w) => new Hyper(desk, 96, { markKind: 'badge', amber: a.v, what: w }));
+      const fit = () => { const W = desk.clientWidth, H = desk.clientHeight, gap = Math.max(0, (W - 4 * 96) / 5); list.forEach((h, i) => h.place(gap + i * (96 + gap), H - 96 - 12)); };
       fit(); placers.push(fit); markHs.push(...list);
     });
   });

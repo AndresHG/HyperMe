@@ -338,7 +338,7 @@ clicked.
 1. Something waits: he picked "B: red mark with an icon". Asked which colour, since the dot is red
    while dictating (D-14) and he had chosen violet on 2 December, he picked "Same mark, in amber"
    (the other options were "Red, as drawn" and "Same mark, in violet"). So the mark is B's (its
-   place by the head, top right, its size and its three icons: a tick for a task, a calendar for a
+   place by the head, top right, its size and its icons: a tick for a task, a calendar for a
    meeting, a plug for a connector that needs a yes) in amber, with no number on Hyper. This
    replaces the violet ring of 2 December (QS-6).
 2. The hover label: he picked "A: as built today".
@@ -355,7 +355,12 @@ What each means for building:
   (a pop and three slow pulses), then still; with Reduce motion a fade and a still mark. The count
   stays in the hover label and the sheet's Waiting tab. Rust must tell the bubble what waits (a
   task, a meeting, a connector), a change to the bubble's commands that is the behaviour side's
-  and not agreed yet; spec 391 records the decision as D-16. Which amber is still open:
+  and not agreed yet; spec 391 records the decision as D-16. The behaviour side proposed it on
+  5 December 2026 (final only once its slice 5 pull request is reviewed): one command carrying the
+  single most urgent kind (nothing, task, meeting, connector, or other), with connector before
+  meeting before task before other; Swift only draws it. "Other" covers dictionary suggestions now
+  and mail drafts in 0.3; the page proposes a plain dot for it, since it has no single meaning and
+  a bell would repeat what the mark already says. Which amber is still open:
   [hyper-round-6.html](../ux/hyper-round-6.html), section 1, draws three (the app's orange token,
   a deep amber #d97706, the orange text token) and recommends the deep amber, the only one where
   the white icon reaches 3:1.
