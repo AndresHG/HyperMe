@@ -815,10 +815,9 @@ async fn forward_audio(
         {
             last = Instant::now();
             let level = pill::level(frame);
-            // Spec 391, R-48: while Hyper draws the dictation the page draws no bars, so it
-            // gets the level only for hands-free's pill (review of PR 506).
-            let kind = lock(&app).view.as_ref().map(|v| v.kind);
-            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation(), kind) {
+            // Spec 391, R-48, R-51: while Hyper draws the dictation, hands-free included, the
+            // page draws no bars, so it gets no level (review of PR 506).
+            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation()) {
                 let _ = events::Level(level).emit_to(&app, PILL);
             }
             // Spec 391: the same number to the native bubble, only once it listens (after the
@@ -945,7 +944,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             continue;
         }
-        // Spec 391, R-48: while Hyper shows, it is the only recording and working look.
+        // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
         match pill::change_with(&status, hyper_shown) {
             Change::Show(view) => show(&app, view),

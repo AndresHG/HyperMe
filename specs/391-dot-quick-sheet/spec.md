@@ -369,10 +369,11 @@ its answers.
   bit weird."):* while the native bubble shows,
   Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
   and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
-  or buttons (done, raw, copied, nothing heard, errors and retry, hands-free with ✕ and ✓, "Still
+  (done, raw, copied, nothing heard, errors and retry, "Still
   working", "Editing…", "Question", "Action") and for cards. With Hyper hidden ("Show while idle"
-  off), and on Linux and Windows, the pill is as in 0.1. Open for the owner: hands-free still shows
-  the pill's bars beside Hyper, for its ✕ and ✓, until Hyper has buttons.
+  off), and on Linux and Windows, the pill is as in 0.1. *Hands-free decided by the owner,
+  5 December 2026 (quoted in R-7):* Hyper's own pill has the ✕ and ✓ (R-51), so while Hyper shows
+  the pill's panel shows no hands-free pill either and the page gets no voice level.
 - R-51. While a dictation records, the native bubble shall show that it is listening: with look B,
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
@@ -634,8 +635,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
-  bubble; the recording and plain working statuses show no pill while the native bubble shows and
-  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48); the bubble gets `listening` on the Recording status, `working` on Transcribing and `idle`
+  bubble; the recording, hands-free and plain working statuses show no pill while the native bubble shows and
+  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48; hands-free
+  decided by the owner the same day); the bubble gets `listening` on the Recording status, `hands-free` on Locked, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without

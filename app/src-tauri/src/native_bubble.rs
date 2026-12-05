@@ -745,15 +745,23 @@ mod tests {
         use crate::pill::{change_for, change_with, every_status};
         for status in every_status() {
             if change_with(&status, true) != change_for(&status) {
+                let activity = activity_for(&status);
                 assert!(
-                    matches!(
-                        activity_for(&status),
-                        Some(Activity::Listening | Activity::Working)
-                    ),
+                    activity.is_some_and(|a| a.listens() || a == Activity::Working),
                     "{status:?}"
                 );
             }
         }
+        // Hands-free is Hyper's pill with its ✕ and ✓ (owner, 5 December 2026: "when I do the
+        // double FN. It only works on the old pill. The new pill doesn't work").
+        assert_ne!(
+            change_with(&hyperme_core::dictation::Status::Locked, true),
+            change_for(&hyperme_core::dictation::Status::Locked)
+        );
+        assert_eq!(
+            activity_for(&hyperme_core::dictation::Status::Locked),
+            Some(Activity::HandsFree)
+        );
     }
 
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has

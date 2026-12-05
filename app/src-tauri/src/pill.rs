@@ -147,15 +147,16 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
 }
 
 /// The pill for a status with Hyper on screen or not (spec 391, R-48 as proposed on
-/// 5 December 2026): Hyper draws the recording and the plain working state itself (R-51), so the
-/// pill shows neither and the owner never sees two dictation pills; every state with words or
-/// buttons still shows beside it. Without it (Linux, Windows, or Hyper hidden), [`change_for`].
+/// 5 December 2026): Hyper draws the recording, hands-free with its ✕ and ✓ (owner, the same day),
+/// and the plain working state itself (R-51), so the pill shows none of them and the owner never
+/// sees two dictation pills; every state with words still shows beside it. Without it (Linux,
+/// Windows, or Hyper hidden), [`change_for`].
 pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     match change_for(status) {
         Change::Show(view)
             if hyper_shown
                 && view.label.is_empty()
-                && matches!(view.kind, "recording" | "working") =>
+                && matches!(view.kind, "recording" | "locked" | "working") =>
         {
             Change::Clear
         }
@@ -163,10 +164,10 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
-/// Whether the pill's page gets the voice level: always without Hyper on screen; with it, only
-/// while hands-free's pill (bars and buttons) is on the panel (spec 391, R-48).
-pub fn page_wants_level(hyper_shown: bool, kind: Option<&str>) -> bool {
-    !hyper_shown || kind == Some("locked")
+/// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
+/// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
+pub fn page_wants_level(hyper_shown: bool) -> bool {
+    !hyper_shown
 }
 
 #[cfg(test)]
@@ -1326,13 +1327,15 @@ mod tests {
     /// Spec 391, R-48 and AC-22 as proposed on 5 December 2026 (owner: "I see the old black pill
     /// and the new Avatar transformed into a dictation pill"): while Hyper shows, it draws the
     /// recording and the plain working state itself, so the pill's page shows neither; every
-    /// state with words or buttons (done, errors, retry, hands-free with its buttons, "Still
-    /// working", "Editing…") is unchanged. Without Hyper on screen (Linux, Windows, Hyper
-    /// hidden), the pill as in 0.1.
+    /// state with words (done, errors, retry, "Still working", "Editing…") is unchanged. Hands-free
+    /// too is Hyper's, with its ✕ and ✓ (owner, 5 December 2026: "when I do the double FN. It only
+    /// works on the old pill. The new pill doesn't work"). Without Hyper on screen (Linux,
+    /// Windows, Hyper hidden), the pill as in 0.1, hands-free bars and buttons included.
     #[test]
     fn while_hyper_shows_the_pill_draws_no_recording_look() {
         let drawn_by_hyper = [
             Status::Recording,
+            Status::Locked,
             Status::Transcribing,
             Status::Cleaning,
             Status::Pasting,
@@ -1352,23 +1355,24 @@ mod tests {
         }
     }
 
-    /// Spec 391, R-48: the page gets the level only when it draws bars.
+    /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
+    /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
+    /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
+    #[test]
+    fn locked_with_hyper_shown_hides_the_web_hands_free_pill() {
+        assert_eq!(change_with(&Status::Locked, true), Change::Clear);
+        let Change::Show(view) = change_with(&Status::Locked, false) else {
+            panic!("without Hyper the hands-free pill shows");
+        };
+        assert_eq!(view.kind, "locked");
+    }
+
+    /// Spec 391, R-48, R-51: the page gets the level only when it draws bars, which with Hyper
+    /// on screen is never: Hyper draws them, hands-free's included.
     #[test]
     fn the_page_gets_the_level_only_when_it_draws_bars() {
-        for kind in [
-            None,
-            Some("recording"),
-            Some("working"),
-            Some("card"),
-            Some("locked"),
-        ] {
-            assert!(page_wants_level(false, kind), "{kind:?}");
-            assert_eq!(
-                page_wants_level(true, kind),
-                kind == Some("locked"),
-                "{kind:?}"
-            );
-        }
+        assert!(page_wants_level(false));
+        assert!(!page_wants_level(true));
     }
 
     fn answer(thread: i64, done: bool) -> Card {
