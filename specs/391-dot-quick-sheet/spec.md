@@ -146,7 +146,10 @@ question (2 December 2026).
   the owner on 4 December 2026).
 - R-7. While a dictation records or works, the bubble shall not respond to hover, click, drag or
   the shortcut: the pill is on screen (in its place with the 0.1 bead; beside the native bubble,
-  R-48).
+  R-48). *Amended 5 December 2026 (owner: "when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this."):* the one exception is
+  hands-free (the Locked status): the ✕ and ✓ on Hyper's pill (R-51) take hover (their hover
+  colours, no movement) and clicks; the rest of the bubble still ignores them, and it is never
+  dragged.
 
 ### Moving the bubble *(QS-3)*
 
@@ -387,7 +390,21 @@ its answers.
   finite look (done: happy eyes, a spark and a hop; error: a worried face and a short shake) whose
   pose is held while Rust holds the activity (900 ms and 1500 ms, R-47); an effect under way
   finishes after it (done's spark lasts about 1.4 s). With Reduce motion each is a still pose
-  reached by a fade.
+  reached by a fade. *Amended 5 December 2026 (owner, quoted in R-7: double Fn worked only on the
+  old pill):* Rust also sets hands-free, from the Locked status. Hyper stays the recording pill and
+  shows the web pill's ✕ at the left and ✓ at the right (`app/web/src/pill/Pill.svelte`: the same
+  symbols, the dark circle `--color-pill-hover`, the ✕'s grey symbol and the ✓'s green
+  `--color-done`, and the lighter `--color-pill-pressed` circle on hover). What gives way to fit
+  them, since Hyper's pill is about 83 pt wide against the web pill's 140: the ✕ takes the red
+  dot's place (the web pill shows no dot while hands-free), the ✓ mirrors it, the buttons are
+  about 19 pt rather than 20, the bars keep their middle seven between the buttons (same width,
+  colours and level), and the ✓ has the ✕'s dark circle rather than the web's pale green wash,
+  which reads too weak on Hyper's light glass (style coordinator, 5 December 2026; the look is
+  the style coordinator's to confirm). A click on the ✕ cancels and one on the ✓ finishes and
+  pastes, through the same command as the web pill's buttons (`runtime::pill_hands_free`); a
+  press that slides off its button is a plain click, which Rust ignores while hands-free. Esc and
+  Fn work as before. The buttons and the dot change within the existing transaction (0.18 s
+  between held and hands-free); with Reduce motion at once; nothing runs while hidden.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started
   (`show_statuses`, `runtime.rs:708`), and the pill's frame is computed in Rust from the bubble's
@@ -604,6 +621,12 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   listening, done or in error, none while hidden, and none with Reduce motion
   (`BubbleTests.swift`, `HyperTests.swift`; the measuring build's phases and size switch in
   `HyperSpikeTests.swift`). Hovered is not a rendered state; the hover wave is checked by key.
+  *Amended 5 December 2026 (R-7, R-51, hands-free):* Hyper is also rendered hands-free, plain and
+  with each button hovered, at 72 and 96 pt, light and dark; `HandsFreeTests.swift` checks that the
+  buttons show only while hands-free on the pill, sit at its ends with seven bars between, are hit
+  where they are drawn, take the hover colours, change at once with Reduce motion, and that a click
+  on each reports cancel or finish (bytes 9 and 10; hands-free is activity byte 5), which the Rust
+  side turns into `pill_hands_free(false)` and `pill_hands_free(true)`.
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
   opens or closes the sheet, a right-click shows the menu at the reported point, a drag end snaps
   through `hyperme_core::geometry` and sends one place command with the glide, a screen change

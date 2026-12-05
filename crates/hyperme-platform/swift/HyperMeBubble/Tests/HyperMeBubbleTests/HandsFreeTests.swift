@@ -103,8 +103,8 @@ final class HandsFreeTests: XCTestCase {
         XCTAssertEqual(small.button(at: CGPoint(x: 27 * 0.6, y: 72 - 60 * 0.6)), .cancel)
     }
 
-    /// The web pill's hover colours: the ✕'s symbol turns white, the ✓'s background stronger;
-    /// leaving hands-free drops the hover.
+    /// The web pill's hover colours: the hovered button's circle lightens (`--color-pill-pressed`)
+    /// and the ✕'s symbol turns white; leaving hands-free drops the hover.
     func testHoverTakesTheWebPillsHoverColours() throws {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
@@ -175,6 +175,19 @@ final class HandsFreeTests: XCTestCase {
         click(controller, at: finishPoint)
         XCTAssertEqual(events.map(\.kind), [.click, .click])
         controller.apply(.show(false))
+    }
+
+    /// Held and hands-free are one pill: switching between them changes no mode; leaving them
+    /// does, and so does a dictation that starts while a measuring build waits in listening
+    /// (review of this change: its made-up voice must stop).
+    func testHeldAndHandsFreeAreOnePill() {
+        var modes = HyperActivity(base: .alive)
+        XCTAssertEqual(modes.activity(.listening), .listening)
+        XCTAssertNil(modes.activity(.handsFree), "Locked")
+        XCTAssertNil(modes.activity(.listening))
+        XCTAssertEqual(modes.activity(.working), .working)
+        var spike = HyperActivity(base: .listening)
+        XCTAssertEqual(spike.activity(.listening), .listening, "a real dictation in the listening phase")
     }
 
     /// The C interface's activity byte 5 is hands-free; the event kinds 9 and 10 are what Rust

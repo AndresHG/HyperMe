@@ -77,12 +77,15 @@ private enum Layout {
     static let barWidth: CGFloat = 3.6
     /// Hands-free (owner, 5 December 2026: "Just mimic, like just copying what we have"): the web
     /// pill's ✕ at the left and ✓ at the right (app/web/src/pill/Pill.svelte, `.hf`), each its
-    /// 20 pt button at the pill's height, here 22 units (about 18 pt at 96 pt). The web pill is
-    /// 140 pt wide and this one about 83 pt, so the ✕ takes the dot's place (the web pill shows no
-    /// dot while hands-free), the ✓ mirrors it, and the bars keep their middle seven between them.
+    /// 20 pt button: 24 units here (about 19 pt at 96 pt), with 7 units of glass around it. The web
+    /// pill is 140 pt wide and this one about 83 pt, so the ✕ takes the dot's place (the web pill
+    /// shows no dot while hands-free), the ✓ mirrors it, and the bars keep their middle seven
+    /// between them, 3 units from each button.
     static let cancelCentre = CGPoint(x: 27, y: 60)
     static let finishCentre = CGPoint(x: 93, y: 60)
-    static let buttonRadius: CGFloat = 11
+    static let buttonRadius: CGFloat = 12
+    /// The symbols' stroke, as the smile's.
+    static let glyphStroke: CGFloat = 2
     /// A press this far outside a button still hits it.
     static let buttonSlop: CGFloat = 2
     static let handsFreeBars = 2...8
@@ -350,16 +353,27 @@ final class HyperLayer: CALayer {
         pose.addSublayer(spark)
     }
 
-    /// The web pill's colours (app/web/src/lib/ui/tokens.css): ✕ `--color-pill-hover` with
-    /// `--color-pill-label-secondary`, on hover `--color-pill-pressed` with `--color-pill-label`;
-    /// ✓ `--color-done-soft` with `--color-done`, on hover `--color-done-soft-strong`.
+    /// The web pill's colours (app/web/src/lib/ui/tokens.css). The web ✓'s 20% green wash turns
+    /// pale mint on Hyper's light glass and reads weaker than the ✕, so the ✓ takes the ✕'s dark
+    /// circle with the web ✓'s green symbol (style coordinator, 5 December 2026).
     static let buttonColours: [HyperButton: (back: CGColor, glyph: CGColor, hoverBack: CGColor, hoverGlyph: CGColor)] = [
-        .cancel: (rgb(0x26262b), rgb(0xa1a1aa), rgb(0x33333a), rgb(0xffffff)),
-        .finish: (rgb(0x22c55e, 0.2), rgb(0x22c55e), rgb(0x22c55e, 0.32), rgb(0x22c55e)),
+        .cancel: (
+            rgb(0x26262b),  // --color-pill-hover
+            rgb(0xa1a1aa),  // --color-pill-label-secondary
+            rgb(0x33333a),  // --color-pill-pressed (the web .hf:hover)
+            rgb(0xffffff)  // --color-pill-label
+        ),
+        .finish: (
+            rgb(0x26262b),  // --color-pill-hover
+            rgb(0x22c55e),  // --color-done
+            rgb(0x33333a),  // --color-pill-pressed
+            rgb(0x22c55e)  // --color-done
+        ),
     ]
 
     /// The hands-free buttons: a circle each with its symbol drawn as strokes, as the web pill's
-    /// semibold ✕ (11 pt) and ✓ (12 pt) in its 20 pt circles. Hidden until the pill is hands-free.
+    /// semibold ✕ (11 pt) and ✓ (12 pt) in its 20 pt circles, round caps. Hidden until the pill is
+    /// hands-free.
     private func buildButtons() {
         let r = Layout.buttonRadius
         for (button, layer, centre) in [
@@ -372,19 +386,19 @@ final class HyperLayer: CALayer {
             glyph.frame = layer.bounds
             let path = CGMutablePath()
             if button == .cancel {
-                let a: CGFloat = 3.6
+                let a: CGFloat = 3.9
                 path.move(to: CGPoint(x: r - a, y: r - a))
                 path.addLine(to: CGPoint(x: r + a, y: r + a))
                 path.move(to: CGPoint(x: r + a, y: r - a))
                 path.addLine(to: CGPoint(x: r - a, y: r + a))
             } else {
-                path.move(to: CGPoint(x: r - 4.4, y: r + 0.2))
-                path.addLine(to: CGPoint(x: r - 1.4, y: r + 3.4))
-                path.addLine(to: CGPoint(x: r + 4.4, y: r - 3.6))
+                path.move(to: CGPoint(x: r - 4.8, y: r + 0.2))
+                path.addLine(to: CGPoint(x: r - 1.5, y: r + 3.7))
+                path.addLine(to: CGPoint(x: r + 4.8, y: r - 3.9))
             }
             glyph.path = path
             glyph.fillColor = nil
-            glyph.lineWidth = 1.9
+            glyph.lineWidth = Layout.glyphStroke
             glyph.lineCap = .round
             glyph.lineJoin = .round
             layer.addSublayer(glyph)
@@ -694,8 +708,14 @@ final class HyperLayer: CALayer {
         }
         colourButtons()
         showButtons(lie: lie)
-        if lie { layoutBars() }
         CATransaction.commit()
+        // The bars move at once: the next level, 1/30 s later, would cut a slide short.
+        if lie {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layoutBars()
+            CATransaction.commit()
+        }
     }
 
     /// The pointer over a button, or nil: its hover colours at once, as the web pill's `:hover`.
@@ -770,7 +790,8 @@ final class HyperLayer: CALayer {
                 dotGlow.removeAnimation(forKey: Self.dotColourKey)
             }
         }
-        if moving, orbiting {
+        // No settle into the hands-free pill: the dot is hidden behind the ✕ there.
+        if moving, orbiting, !(lying && handsFree) {
             dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
         }
         if lying { setLevel(level) }
@@ -1169,13 +1190,15 @@ struct HyperActivity: Equatable, Sendable {
         }
     }
 
-    /// The activity Rust sent. One that shows the same mode (Locked after Recording, which is
-    /// hands-free and still the pill) changes no mode.
+    /// The activity Rust sent. The same one again changes nothing, and so does a change between
+    /// held and hands-free (Locked after Recording): both are the pill, whose buttons
+    /// `setHandsFree` shows. Any other change returns its mode, even the waiting one (a measuring
+    /// build may wait in listening, and a real dictation must still stop its made-up voice).
     mutating func activity(_ next: BubbleActivity) -> HyperMode? {
         guard next != current else { return nil }
-        let before = shown
+        let samePill = next.listens && current.listens
         current = next
-        return shown == before ? nil : shown
+        return samePill ? nil : shown
     }
 
     /// A new waiting mode. During a dictation it is kept for the next idle and nothing changes now.

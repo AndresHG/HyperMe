@@ -823,6 +823,10 @@ final class BubbleView: NSView {
             // A release elsewhere ends the press too.
             if next?.type == .leftMouseUp || (next == nil && NSEvent.pressedMouseButtons & 1 == 0) {
                 controller.pressEnded(at: NSEvent.mouseLocation)
+                // No mouse moves come during the press: the hover follows where it let go.
+                if let built, built.handsFree {
+                    built.setHovered(built.button(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+                }
                 return
             }
             if controller.mayDrag, controller.passesSlop(NSEvent.mouseLocation) {

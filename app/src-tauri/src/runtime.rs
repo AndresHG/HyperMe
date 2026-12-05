@@ -981,8 +981,8 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     }
     let activity = send.activity;
     let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
-    // The level goes only while listening; anything else stops it at once.
-    if activity != Activity::Listening {
+    // The level goes only while listening, held or hands-free; anything else stops it at once.
+    if !activity.listens() {
         BUBBLE_LISTENING.store(false, Ordering::SeqCst);
     }
     // A dictation takes the hover label away (R-7).
@@ -998,7 +998,7 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
             if !crate::native_bubble::still_applies(send, count, now) {
                 return;
             }
-            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
+            BUBBLE_LISTENING.store(activity.listens(), Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
                 hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
             });
