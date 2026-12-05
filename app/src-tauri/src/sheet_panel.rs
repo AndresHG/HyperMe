@@ -76,10 +76,11 @@ pub fn dictation_keeps_sheet(view: Option<&str>, box_has_cursor: bool) -> bool {
 }
 
 /// Whether a dictation starting now is the box's (R-23), latched at its first status: the box
-/// has the cursor, or the box's microphone started it (`from_mic`), which holds even when the
-/// cursor left the box before the dictation's first status.
+/// has the cursor on the open sheet, or the box's microphone started it (`from_mic`), which holds
+/// whatever happened before the first status (the cursor left, the sheet went; review of the
+/// microphone), so its words are never pasted into the app in front (`words_go`).
 pub fn box_latch(view: Option<&str>, box_has_cursor: bool, from_mic: bool) -> bool {
-    dictation_keeps_sheet(view, box_has_cursor || from_mic)
+    from_mic || dictation_keeps_sheet(view, box_has_cursor)
 }
 
 /// What a click on the ask box's microphone does (R-16, R-23).
@@ -87,7 +88,7 @@ pub fn box_latch(view: Option<&str>, box_has_cursor: bool, from_mic: bool) -> bo
 pub enum Mic {
     /// The box takes the cursor and a dictation starts into it, as the hotkey's key-down would.
     Start,
-    /// The dictation the microphone started ends, as releasing the key would.
+    /// The box's dictation ends, as releasing the key would (or the hands-free stop button).
     Stop,
     /// Another dictation is running or still being written: nothing starts.
     Busy,
@@ -95,12 +96,12 @@ pub enum Mic {
     NoSheet,
 }
 
-/// `busy`: a dictation is running; `from_mic`: the microphone started the one running (or sent
-/// its key-down, whose first status has not come yet).
-pub fn mic_click(view: Option<&str>, busy: bool, from_mic: bool) -> Mic {
+/// `busy`: a dictation is running; `ours`: the one running is the box's: the microphone started
+/// it (or sent its key-down, whose first status has not come yet), or it was latched to the box.
+pub fn mic_click(view: Option<&str>, busy: bool, ours: bool) -> Mic {
     if view != Some(KIND) {
         Mic::NoSheet
-    } else if from_mic {
+    } else if ours {
         Mic::Stop
     } else if busy {
         Mic::Busy
@@ -560,15 +561,18 @@ mod tests {
     }
 
     /// R-16, R-23: a click on the box's microphone starts a dictation into the box on the open
-    /// sheet, a second click ends the one it started, and nothing starts over another dictation
-    /// or without the sheet.
+    /// sheet, a second click ends any dictation into the box (the microphone's, or one held or
+    /// made hands-free with the key while the box had the cursor; review of the microphone), and nothing
+    /// starts over another dictation or without the sheet.
     #[test]
     fn the_microphone_starts_and_ends_a_dictation_into_the_box() {
         assert_eq!(mic_click(Some(KIND), false, false), Mic::Start);
         assert_eq!(mic_click(Some(KIND), true, true), Mic::Stop);
         // Its key-down sent, its first status not here yet: the second click still ends it.
         assert_eq!(mic_click(Some(KIND), false, true), Mic::Stop);
-        // A dictation held with the key, or still being written: the microphone waits.
+        // `ours` covers a dictation into the box started with the key, so the microphone that
+        // shows it listening can stop it.
+        // A dictation into the app in front, or still being written: the microphone waits.
         assert_eq!(mic_click(Some(KIND), true, false), Mic::Busy);
         for view in [None, Some("card"), Some("recording"), Some("idle")] {
             assert_eq!(mic_click(view, false, false), Mic::NoSheet, "{view:?}");
@@ -583,10 +587,14 @@ mod tests {
         assert!(box_latch(Some(KIND), false, true));
         assert!(box_latch(Some(KIND), true, false));
         assert!(!box_latch(Some(KIND), false, false));
-        assert!(!box_latch(Some("card"), true, true));
+        assert!(!box_latch(Some("card"), true, false));
+        assert!(!box_latch(None, true, false));
         let latched = box_latch(Some(KIND), false, true);
         assert_eq!(words_go(latched, false, true), Words::Box);
-        assert_eq!(words_go(latched, false, false), Words::Clipboard);
+        // The sheet went before the first status (review of the microphone): only copied.
+        let gone = box_latch(None, false, true);
+        assert!(gone);
+        assert_eq!(words_go(gone, false, false), Words::Clipboard);
     }
 
     /// The microphone takes the recording colour only while the box's dictation listens.

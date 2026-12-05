@@ -253,7 +253,12 @@
     else if (k === 'enter' || k === 'cmd-enter') main(k === 'cmd-enter');
     else if (k === 'undo') undoDone();
     else if (k === 'pop-out') popOut(tab, tab === 'chat' && chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null);
-    else if (k === 'escape') onclose();
+    else if (k === 'escape') {
+      // Esc cancels a dictation into the box first, rather than the close ending it, which
+      // would keep its words on the clipboard (review of the microphone).
+      if (listening) commands.sheetAskDictate(true).catch(() => {});
+      onclose();
+    }
     else if (k.startsWith('tab-')) {
       const t = TABS[Number(k.slice(4)) - 1];
       if (t) show(t.id);
@@ -320,16 +325,22 @@
   /** A click on the box's microphone (R-16, R-23): Rust starts the box's dictation, the box
    * taking the cursor, or ends the one it started, as releasing the key would. Its words arrive
    * as `ask-text` and are sent only on ↵. */
+  // A click on its way: a fast double click is one click, so Rust never sees two starts.
+  let micBusy = false;
   async function dictate() {
     touched();
+    if (micBusy) return;
+    micBusy = true;
     try {
       if (await commands.sheetAskDictate(false)) {
         boxed = true;
         askField?.focus();
       }
     } catch (e) {
+      // Refused: Rust gave back only a cursor it took itself, so the box stays as it was.
       note = String(e);
     }
+    micBusy = false;
   }
 
   function askKeys(e: KeyboardEvent) {
@@ -545,14 +556,17 @@
           />
           <span class="status" aria-live="polite">{askStatus && draft.trim() ? askStatus : ''}</span>
           <!-- R-16: the microphone dictates into the box. A press keeps the cursor where it is, so
-               a second click ends the dictation without the box letting go. -->
+               a second click ends the dictation without the box letting go. Not in the Tab
+               order: Tab would take the cursor out of the box; the hotkey is the keyboard's way. -->
           <button
             class="mic"
             class:live={listening}
             type="button"
-            aria-label={listening ? 'Stop dictating' : 'Dictate'}
+            tabindex="-1"
+            aria-label="Dictate"
             aria-pressed={listening}
             onpointerdown={(e) => e.preventDefault()}
+            onmousedown={(e) => e.preventDefault()}
             onclick={dictate}
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -632,6 +646,8 @@
   .mic { flex: none; display: grid; place-items: center; width: var(--control-height-small); height: var(--control-height-small); border: 0; border-radius: var(--radius-small); padding: 0; background: none; color: var(--color-label-secondary); }
   .mic svg { display: block; width: 16px; height: 16px; }
   .mic.live { color: var(--color-recording); }
+  .mic:hover { background: var(--color-hover); }
+  .mic:active { background: var(--color-pressed); }
   .mic:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); }
   .yes { flex: none; font-size: var(--text-callout); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--color-separator); background: var(--color-accent-soft); color: var(--color-accent-text); }
 </style>

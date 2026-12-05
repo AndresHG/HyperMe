@@ -848,6 +848,18 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
     let mut released: Option<Instant> = None;
     let mut bubble = crate::native_bubble::ActivityFollower::default();
     while let Some(status) = statuses.recv().await {
+        // Spec 391, R-23: at the engine's idle the box's flags clear with `busy`, in one
+        // critical section and before any other idle work, so a microphone click in between
+        // never starts a dictation whose flags are then wiped (review of the microphone).
+        let idle_box = (status == Status::Idle).then(|| {
+            let mut shared = lock(&app);
+            shared.busy = false;
+            shared.box_mic = false;
+            std::mem::take(&mut shared.box_dictation)
+        });
+        if idle_box.is_some() {
+            let _ = events::AskListening(false).emit_to(&app, PILL);
+        }
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
@@ -941,12 +953,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 shared.box_dictation =
                     crate::sheet_panel::box_latch(kind, shared.ask_cursor, shared.box_mic);
             }
-            let keeps = crate::sheet_panel::dictation_keeps_sheet(kind, shared.box_dictation);
-            if status == Status::Idle {
-                shared.box_dictation = false;
-                shared.box_mic = false;
-            }
-            keeps
+            let boxed = idle_box.unwrap_or(shared.box_dictation);
+            crate::sheet_panel::dictation_keeps_sheet(kind, boxed)
         };
         if keeps_sheet {
             touch_sheet(&app);
@@ -2269,7 +2277,10 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
         if shared.box_mic
             && let Some(events) = &shared.events
         {
+            // Held: the key-up ends it; hands-free: the stop button's event (review of the
+            // microphone). Each is ignored in the other hold.
             let _ = events.try_send(Event::KeyUp);
+            let _ = events.try_send(Event::Stop);
         }
     }
     shared.view = view;
@@ -2337,48 +2348,55 @@ pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
 /// the engine's, unchanged. Returns whether a dictation started.
 pub fn ask_mic(app: &AppHandle, cancel: bool) -> Result<bool, String> {
     use crate::sheet_panel::{Mic, mic_click};
-    let (mic, events, boxed) = {
+    let (mic, ours, events) = {
         let shared = lock(app);
+        let ours = shared.box_mic || shared.box_dictation;
         (
-            mic_click(
-                shared.view.as_ref().map(|v| v.kind),
-                shared.busy,
-                shared.box_mic,
-            ),
+            mic_click(shared.view.as_ref().map(|v| v.kind), shared.busy, ours),
+            ours,
             shared.events.clone(),
-            shared.box_mic || shared.box_dictation,
         )
     };
     let Some(events) = events else {
         return Err("Dictation is not ready yet".to_owned());
     };
     if cancel {
-        if boxed {
+        if ours {
             let _ = events.try_send(Event::Esc);
         }
         return Ok(false);
     }
     match mic {
         Mic::Start => {
+            let had_cursor = lock(app).ask_cursor;
             ask_take_cursor(app)?;
+            // Refused after all (a dictation or a close came since, or the engine's queue is
+            // full): the cursor goes back only if this call took it (review of the microphone).
+            let refuse = |message: &str| {
+                if !had_cursor {
+                    ask_release(app, false);
+                }
+                Err(message.to_owned())
+            };
             {
                 let mut shared = lock(app);
-                // Checked again: a dictation or a close may have come since.
                 if shared.busy || shared.box_mic || !shared.ask_cursor {
                     drop(shared);
-                    ask_release(app, false);
-                    return Err("Hyper is busy; try again".to_owned());
+                    return refuse("Hyper is busy; try again");
                 }
                 shared.box_mic = true;
             }
             if events.try_send(Event::KeyDown).is_err() {
                 lock(app).box_mic = false;
-                return Err("HyperMe is busy; try again".to_owned());
+                return refuse("HyperMe is busy; try again");
             }
             Ok(true)
         }
         Mic::Stop => {
+            // Held (the microphone's, or the key's): the key-up ends it. Hands-free: the stop
+            // button's event ends it. Each is ignored in the other hold, and once it is writing.
             let _ = events.try_send(Event::KeyUp);
+            let _ = events.try_send(Event::Stop);
             Ok(false)
         }
         Mic::Busy => Err("Hyper is still busy with a dictation".to_owned()),
