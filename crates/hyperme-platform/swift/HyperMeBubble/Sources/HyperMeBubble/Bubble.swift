@@ -196,6 +196,11 @@ public final class BubbleController {
     /// The timestamp of the event the drag loop is handling (seconds since boot).
     var eventTime: TimeInterval = 0
     private var screens: NSObjectProtocol?
+    private var moves: NSObjectProtocol?
+    /// The count of glides started; a glide's end acts only while it is the latest.
+    private(set) var glides = 0
+    /// A glide into a place runs: the panel is between places and left alone.
+    private(set) var gliding = false
     /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
@@ -238,6 +243,11 @@ public final class BubbleController {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.emit(BubbleEvent(kind: .screensChanged)) }
+        }
+        moves = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelMoved() }
         }
     }
 
@@ -328,11 +338,39 @@ public final class BubbleController {
             panel.setFrameOrigin(origin)
             return
         }
+        let token = startGlide()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = glide
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrameOrigin(origin)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.glideEnded(token) }
         }
+    }
+
+    /// A glide starts; returns its token for `glideEnded`.
+    func startGlide() -> Int {
+        glides += 1
+        gliding = true
+        return glides
+    }
+
+    /// The glide `token` ended: if it is the latest, the panel is put exactly at its place, so a
+    /// step of the window server's drag that landed during it never leaves the bubble elsewhere
+    /// (bug of 5 December 2026).
+    func glideEnded(_ token: Int) {
+        guard token == glides else { return }
+        gliding = false
+        panelMoved()
+    }
+
+    /// The panel moved. The bubble is only where Rust last placed it (R-9) or where a drag holds
+    /// it: a move from elsewhere while no press, drag or glide runs (a late step of the window
+    /// server's drag, macOS moving windows when a screen goes) is undone, so Rust's place, which
+    /// the sheet opens beside, is always where Hyper is (bug of 5 December 2026).
+    func panelMoved() {
+        guard press == nil, !dragging, !gliding, panel.frame.origin != state.origin else { return }
+        panel.setFrameOrigin(state.origin)
     }
 
     // MARK: Pointer (screen points)
@@ -395,9 +433,17 @@ public final class BubbleController {
         endPress()
     }
 
-    /// The button is up after the window server's drag: the bubble stays where it put it.
-    func windowServerDragEnded() {
-        guard press != nil, dragging else { return }
+    /// The button is up after the window server's drag, with the pointer at `point`: the bubble
+    /// stays where it was let go. That is the press's origin moved as far as the pointer, which
+    /// held it at a fixed offset; AppKit's `frame` can still hold an earlier step of the drag
+    /// (bug of 5 December 2026: Rust snapped from a point 28 pt off and the sheet opened beside a
+    /// place Hyper was not at), so the panel is put there too.
+    func windowServerDragEnded(at point: NSPoint) {
+        guard let press, dragging else { return }
+        panel.setFrameOrigin(
+            NSPoint(
+                x: press.origin.x + point.x - press.start.x,
+                y: press.origin.y + point.y - press.start.y))
         endPress()
     }
 
@@ -721,6 +767,6 @@ final class BubbleView: NSView {
             if next?.type == .leftMouseUp { break }
             controller.sampleDrag(at: NSEvent.mouseLocation)
         }
-        controller.windowServerDragEnded()
+        controller.windowServerDragEnded(at: NSEvent.mouseLocation)
     }
 }

@@ -1183,6 +1183,137 @@ mod tests {
         );
     }
 
+    /// Bug of 5 December 2026, the owner: "the panel is being opened from the old position". A
+    /// drag to a new place, then a click: the drop's frame (Swift reports where the pointer let
+    /// go, not a lagging frame) snaps to the new place, which is the spot when the click comes
+    /// (events are handled in order), so the sheet anchors beside the new place, never the old.
+    #[test]
+    fn a_drag_then_a_click_opens_the_sheet_beside_the_new_place() {
+        let screens = screens();
+        let area = screens.areas[0];
+        let old = start();
+        // Dragged from the bottom centre up to the right edge, 300 pt from the top.
+        let dropped = Point {
+            x: area.right() - 60.0,
+            y: 300.0,
+        };
+        let (x, y) = to_appkit(dropped, geometry::CELL, screens.main_height);
+        let action = on_event(
+            Event::DragEnded {
+                frame: (x, y, geometry::CELL, geometry::CELL),
+                screen: 1,
+            },
+            old,
+            &screens,
+            &Places::default(),
+            false,
+        );
+        let Action::Snapped(new) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(new.place.edge, Edge::Right);
+        assert_ne!(new, old);
+        // The click that follows is handled with the new spot.
+        assert_eq!(
+            on_event(
+                Event::Click,
+                new,
+                &Screens::default(),
+                &Places::default(),
+                false
+            ),
+            Action::Clicked
+        );
+        let sheet = crate::sheet_panel::frame(new.place, new.area);
+        let cell = new.place.cell();
+        assert_eq!(sheet.right(), cell.x - geometry::GAP);
+        assert!(
+            sheet.y < cell.bottom() && cell.y < sheet.bottom(),
+            "{sheet:?}"
+        );
+        let old_sheet = crate::sheet_panel::frame(old.place, old.area);
+        assert_ne!(sheet, old_sheet);
+        assert!(!sheet.overlaps(&cell));
+    }
+
+    /// Bug of 5 December 2026, R-9, R-10: the owner's arrangement with two screens above and to
+    /// the left of the built-in one (negative coordinates). A drop on the upper screen, reported
+    /// in AppKit's bottom-left points, snaps on that screen, and the sheet opens beside the
+    /// bubble there, inside that screen. A place saved for a screen that is gone from the list
+    /// gives the main screen's bottom centre.
+    #[test]
+    fn a_drop_on_a_screen_above_opens_the_sheet_there_and_a_gone_screen_resets() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let screens = Screens {
+            areas: vec![
+                rect(0.0, 33.0, 1512.0, 884.0),
+                rect(-5016.0, -1415.0, 2560.0, 1415.0),
+                rect(-2456.0, -1415.0, 2560.0, 1415.0),
+            ],
+            frames: vec![
+                rect(0.0, 0.0, 1512.0, 982.0),
+                rect(-5016.0, -1440.0, 2560.0, 1440.0),
+                rect(-2456.0, -1440.0, 2560.0, 1440.0),
+            ],
+            main: 0,
+            main_height: 982.0,
+        };
+        // Let go near the bottom-right of the right-hand upper screen: its cell's top-left at
+        // (-50, -150) top-left, which is (-50, 982 + 150 - 96) in AppKit's points.
+        let (x, y) = to_appkit(
+            Point {
+                x: -50.0,
+                y: -150.0,
+            },
+            geometry::CELL,
+            982.0,
+        );
+        let action = on_event(
+            Event::DragEnded {
+                frame: (x, y, geometry::CELL, geometry::CELL),
+                screen: 3,
+            },
+            screens.start().unwrap(),
+            &screens,
+            &Places::default(),
+            false,
+        );
+        let Action::Snapped(spot) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(spot.area, screens.areas[2]);
+        assert_eq!(spot.place.edge, Edge::Bottom);
+        let frame = crate::sheet_panel::frame(spot.place, spot.area);
+        assert!(spot.area.holds(&frame, geometry::MARGIN), "{frame:?}");
+        assert!(!frame.overlaps(&spot.place.cell()));
+        assert_eq!(
+            sheet_command(true, Some(spot)),
+            (true, Some(PanelSide::UpLeft))
+        );
+
+        // Saved on the upper screen; with the same arrangement but that screen missing from the
+        // list, the bubble goes to the main screen's bottom centre, never off every screen.
+        let mut places = Places::default();
+        places.put(&screens.frames, 2, spot.place);
+        assert_eq!(screens.restored(&places), Some(spot));
+        let gone = Screens {
+            areas: screens.areas[..2].to_vec(),
+            ..screens.clone()
+        };
+        assert_eq!(gone.restored(&places), gone.start());
+        let only_built_in = Screens {
+            areas: screens.areas[..1].to_vec(),
+            frames: screens.frames[..1].to_vec(),
+            ..screens.clone()
+        };
+        assert_eq!(only_built_in.restored(&places), only_built_in.start());
+    }
+
     /// Owner's rule of 4 December 2026: the bubble is told the sheet's side while it is open (up
     /// and left from the bottom-right corner, straight up from the bottom centre), and none when
     /// it is closed.
