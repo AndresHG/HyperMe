@@ -121,6 +121,53 @@ test('home-today-and-hints', async ({ page }) => {
   await expect(page.locator('#home header')).toContainText('Say "Hyper, add a task…"');
 });
 
+// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
+// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
+// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
+// group (home.png).
+test('home-today-later', async ({ page }) => {
+  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  await open(page, 'home.html#home');
+  await expect(page.locator('#today-root .tasks-title')).toBeVisible();
+  await expect(page.locator('#later')).toHaveCount(0);
+  await page.addInitScript((later) => {
+    window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
+  }, [
+    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
+    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
+    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+  ]);
+  await open(page, 'home.html#home');
+  const later = page.locator('#later');
+  await expect(later.locator('h2')).toHaveText('Later · 5');
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
+  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const more = later.getByRole('button', { name: 'Show 2 more' });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
+  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+  const reads = (await invokes(page, 'home_today')).length;
+  await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
+  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
+  await later.locator('[data-piece="task-row"]').nth(4).hover();
+  await later.getByRole('button', { name: 'Drop' }).last().click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
+  // Rename: double-click the title, type, ↵.
+  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await later.getByRole('button', { name: 'Show less' }).click();
+  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+});
+
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
 // ask Hyper to edit it.
 test('settings-privacy-voice-edits', async ({ page }) => {
@@ -3522,7 +3569,7 @@ test('home-today-reply', async ({ page }) => {
           { id: 7, title: 'Reply: Invoice 1042', marks: ['new'], rolled: 0, stale: false, reply: true },
           { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0, stale: false, reply: false },
         ],
-        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true,
+        done_today: 0, waiting: [], today: '2026-11-27', tomorrow: '2026-11-28', meetings: [], has_new: true, later: [],
       },
     };
   });
