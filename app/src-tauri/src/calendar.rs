@@ -1477,6 +1477,92 @@ mod tests {
         assert_eq!(view.days[0].tasks.len(), 1);
     }
 
+    /// The timed events shown in `view`, by title.
+    fn shown(view: &RangeView) -> Vec<String> {
+        view.days
+            .iter()
+            .flat_map(|d| {
+                d.timed
+                    .iter()
+                    .filter_map(|t| t.event.as_ref().map(|e| e.title.clone()))
+            })
+            .collect()
+    }
+
+    /// The week 7 to 14 December reaches outside the cache (which ends on the 8th) but holds
+    /// two of its days; `cached` is in the cache on the 8th.
+    fn week_past_the_cache(cached: Event, remote: Vec<Event>, fail: Option<&'static str>) -> Fake {
+        Fake {
+            cache: vec![cached],
+            remote,
+            fail,
+            ..Fake::default()
+        }
+    }
+
+    fn standup(status: Option<&str>) -> Event {
+        let mut e = event(
+            "google:work",
+            "standup",
+            "Standup",
+            utc_datetime!(2026-12-08 09:00),
+            utc_datetime!(2026-12-08 09:15),
+        );
+        e.status = status.map(str::to_owned);
+        e
+    }
+
+    // R-13, R-16 (owner's live check of AC-20, 5 December 2026): an event deleted in Google
+    // is gone from a fetched range at once, even on a day the cache still holds it (the
+    // cache is refreshed only by the sync, every 30 minutes).
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_deleted_in_google() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(view.outside && view.fetched && view.failed.is_empty());
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // The same when Google answers it as cancelled: the fetched copy wins over the cache's.
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_cancelled_in_google() {
+        let fake = week_past_the_cache(standup(None), vec![standup(Some("cancelled"))], None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // A fetch that failed keeps the cache's events for that account, with the failed line.
+    #[tokio::test]
+    async fn a_failed_fetch_keeps_the_cached_events() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), Some("Google answered 503"));
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert_eq!(view.failed, vec!["work".to_owned()]);
+        assert_eq!(shown(&view), vec!["Standup".to_owned()]);
+    }
+
+    // Yesterday is never refreshed by the sync (its window starts today), so a day before
+    // today is outside the cache and is fetched, never shown from the cache alone.
+    #[test]
+    fn yesterday_is_outside_the_cache() {
+        let today = date!(2026 - 12 - 01);
+        assert!(!in_cache(today - Duration::days(1), today, today));
+        assert!(in_cache(today, today + Duration::days(1), today));
+        assert!(in_cache(
+            today + Duration::days(7),
+            today + Duration::days(8),
+            today
+        ));
+    }
+
     // AC-8: no account shows the connect state and the tasks; an account that needs a new
     // sign-in keeps its cached events, is named, and is never fetched.
     #[tokio::test]
