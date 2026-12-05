@@ -798,7 +798,9 @@ mod app {
         limit: Duration,
     ) -> Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError> {
         use hyperme_providers::actions::{DraftEnd, run_draft};
-        use tracing::Instrument;
+        // The root times the write by its own life and has no child spans, so the write runs
+        // outside it: a connection the write opens keeps no handle on it, and the trace closes
+        // when the write ends, not when the server goes.
         let root = tracing::info_span!(
             hyperme_core::trace::DRAFT_WRITE,
             outcome = tracing::field::Empty,
@@ -813,7 +815,6 @@ mod app {
             approver,
             limit,
         )
-        .instrument(root.clone())
         .await;
         match &end {
             Ok(DraftEnd::Saved { .. }) => root.record("outcome", "saved"),
