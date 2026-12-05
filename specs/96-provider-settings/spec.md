@@ -57,6 +57,10 @@ mechanism later and are named only so the design leaves room for them.
 - R-2. The code shall know protocols, not providers: one client per protocol. Every cleanup
   provider in this spec shall use the OpenAI-compatible chat protocol, so adding one is a
   catalogue entry, not code.
+  *Amended 5 December 2026 (issue #547):* the Commands role (spec 27, R-25) gains two protocols
+  that call tools while the model reasons, `openai-responses` and `anthropic-messages`. They fill
+  the Commands role only, and their catalogue entries take the OpenAI and Anthropic keys
+  (`key_from`), so a user adds no key for them.
 - R-3. Each role in the config shall name one provider and one model from the catalogue, and may
   name a fallback provider and model.
 - R-4. When the app reads a config written before this change, it shall keep working without

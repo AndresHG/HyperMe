@@ -1772,6 +1772,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-general-category",
+ "url",
 ]
 
 [[package]]

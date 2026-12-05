@@ -1115,24 +1115,11 @@ async fn a_command_goes_to_the_command_handler() {
     assert!(position(&log, "question: ").is_none());
 }
 
-/// AC-B2 (R-23): a command the handler hands back is pasted as a dictation; one it reads as a
-/// question goes to the question handler.
+/// AC-B2 (R-23 as amended 5 December 2026): a command the handler reads as a question goes to
+/// the question handler. The handler can never hand a named command back to be pasted: `Ran`
+/// has no such answer, so the "didn't understand" card is the app's, and nothing is pasted.
 #[tokio::test(start_paused = true)]
-async fn a_command_handed_back_is_pasted_or_asked() {
-    let log = Log::new();
-    let mut h = engine(
-        &log,
-        "Hyper, add milk to the shopping list",
-        with_commands(&log, Some(Ran::Paste), Some(Asked::Answered)),
-    );
-    dictate(&h).await;
-    h.until(&Status::Done {
-        raw: false,
-        via: None,
-    })
-    .await;
-    assert_eq!(log.pasted(), ["Cleaned dictation."]);
-
+async fn a_command_handed_back_is_asked_never_pasted() {
     let log = Log::new();
     let mut h = engine(
         &log,

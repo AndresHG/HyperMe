@@ -1063,6 +1063,7 @@ mod tests {
         to: Date,
         fetch: bool,
     ) -> RangeView {
+        register_fetch_logs();
         read_range(
             slot,
             fake,
@@ -1078,6 +1079,56 @@ mod tests {
         )
         .await
         .expect("range")
+    }
+
+    /// Registers the call sites of a fetch's trace lines ("range fetched" and "range fetch
+    /// failed") once, before any test reaches them (CI on PR 517). A trace line's call site
+    /// registers the first time it runs at a level some live subscriber wants, and when at most
+    /// one dispatcher is registered, its interest is read from the registering thread's own
+    /// dispatcher only. So a test thread with none, registering these while
+    /// [`fetch_logs_no_event_text`]'s dispatcher is the one live, would switch them off for that
+    /// test, which then sees nothing. Here they register under a dispatcher that wants them, and
+    /// every other test thread waits until they have: from then on only a new dispatcher changes
+    /// their interest, and it asks every live dispatcher.
+    fn register_fetch_logs() {
+        static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        REGISTERED.get_or_init(|| {
+            std::thread::spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .unwrap();
+                let wants_all = tracing::Dispatch::new(Capture(Arc::default()));
+                runtime.block_on(tracing::instrument::WithSubscriber::with_subscriber(
+                    async {
+                        for fail in [None, Some("offline")] {
+                            let fake = Fake {
+                                fail,
+                                ..Fake::default()
+                            };
+                            read_range(
+                                &Mutex::new(Slot::default()),
+                                &fake,
+                                Ask {
+                                    from: date!(2026 - 12 - 22),
+                                    to: date!(2026 - 12 - 23),
+                                    fetch: true,
+                                    now: NOW,
+                                    zone: &Plus1,
+                                    accounts: &accounts(&["warm-up"]),
+                                    freshness: String::new(),
+                                },
+                            )
+                            .await
+                            .expect("range");
+                        }
+                    },
+                    wants_all,
+                ));
+            })
+            .join()
+            .unwrap();
+        });
     }
 
     // AC-3 (UI half): one day of the data puts all-day events and untimed tasks in the strip,
@@ -1521,6 +1572,7 @@ mod tests {
     // title or a link.
     #[tokio::test]
     async fn fetch_logs_no_event_text() {
+        use tracing::instrument::WithSubscriber;
         let mut far = event(
             "google:work",
             "far",
@@ -1533,13 +1585,13 @@ mod tests {
             remote: vec![far],
             ..Fake::default()
         };
-        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-        let subscriber = Capture(lines.clone());
         let slot = Mutex::new(Slot::default());
         let a = accounts(&["work"]);
-        let guard = tracing::subscriber::set_default(subscriber);
-        // Another test thread may have cached "no subscriber wants this" for the call sites.
-        tracing::callsite::rebuild_interest_cache();
+        // The fetch's call sites are registered before the dispatcher is made, so making it
+        // sets their interest and no other thread can turn them off for this test.
+        register_fetch_logs();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let dispatch = tracing::Dispatch::new(Capture(lines.clone()));
         read(
             &slot,
             &fake,
@@ -1548,8 +1600,8 @@ mod tests {
             date!(2026 - 12 - 23),
             true,
         )
+        .with_subscriber(dispatch)
         .await;
-        drop(guard);
         let text = lines.lock().unwrap().join("\n");
         assert!(text.contains("work") && text.contains("events=1"), "{text}");
         assert!(

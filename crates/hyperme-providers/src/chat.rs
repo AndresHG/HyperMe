@@ -1,5 +1,6 @@
-//! One OpenAI-compatible chat host: its HTTP client, key and error handling, shared by cleanup
-//! and the voice-command models. Sharing it shares the connection pool, so the classifier
+//! One model host: its HTTP client, key and error handling, shared by cleanup and the
+//! voice-command models. OpenAI-compatible hosts take the key as a Bearer header; Anthropic's
+//! Messages API takes it as `x-api-key` (issue #547). Sharing it shares the connection pool, so the classifier
 //! (specs/27-voice-commands, C-8) and a Commands model on the same host find the connection the
 //! cleanup warm-up opened on key-down (R-34).
 
@@ -9,12 +10,16 @@ use std::time::Duration;
 
 use hyperme_core::traits::{Error, ErrorKind};
 use reqwest::StatusCode;
-use reqwest::header::{AUTHORIZATION, HeaderValue};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 
 use crate::cleanup::{model_not_found, provider_error};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The Messages API version sent to Anthropic: docs.claude.com, "Versions"; the request sends no
+/// sampling field, so the oldest stable version and the newest read it the same.
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// A host and the key for it. Cloning it shares the client and its connections.
 #[derive(Clone)]
@@ -24,9 +29,9 @@ pub struct ChatHost {
     provider: String,
     /// Base URL, without a trailing slash.
     endpoint: String,
-    /// The `Authorization` header, marked sensitive. `None` for a server that needs no key, such
-    /// as one on this Mac, so no header is sent at all.
-    auth: Option<HeaderValue>,
+    /// The key's header (`Authorization` or `x-api-key`), marked sensitive, and any other header
+    /// the protocol needs. Empty for a server that needs no key, such as one on this Mac.
+    auth: HeaderMap,
 }
 
 impl fmt::Debug for ChatHost {
@@ -39,23 +44,43 @@ impl fmt::Debug for ChatHost {
 }
 
 impl ChatHost {
-    /// `key` comes from the keychain; empty for a server that needs none.
+    /// `key` comes from the keychain, sent as a Bearer header; empty for a server that needs
+    /// none.
     pub fn new(provider: &str, endpoint: &str, key: &str) -> Result<Self, Error> {
-        let auth = if key.is_empty() {
-            None
-        } else {
-            let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
-                provider_error(
-                    provider,
-                    ErrorKind::Auth,
-                    "the key has characters a header cannot carry. Check it in Settings",
-                )
-            })?;
-            auth.set_sensitive(true);
-            Some(auth)
-        };
+        let mut auth = HeaderMap::new();
+        if !key.is_empty() {
+            auth.insert(AUTHORIZATION, secret(provider, &format!("Bearer {key}"))?);
+        }
+        Self::with_headers(
+            provider,
+            endpoint,
+            auth,
+            reqwest::redirect::Policy::default(),
+        )
+    }
+
+    /// Anthropic's Messages API: the key as `x-api-key`, and the API version.
+    pub fn anthropic(provider: &str, endpoint: &str, key: &str) -> Result<Self, Error> {
+        let mut auth = HeaderMap::new();
+        auth.insert(HeaderName::from_static("x-api-key"), secret(provider, key)?);
+        auth.insert(
+            HeaderName::from_static("anthropic-version"),
+            HeaderValue::from_static(ANTHROPIC_VERSION),
+        );
+        // reqwest drops `Authorization` on a redirect to another host, but not `x-api-key`, so
+        // this host follows no redirect at all.
+        Self::with_headers(provider, endpoint, auth, reqwest::redirect::Policy::none())
+    }
+
+    fn with_headers(
+        provider: &str,
+        endpoint: &str,
+        auth: HeaderMap,
+        redirect: reqwest::redirect::Policy,
+    ) -> Result<Self, Error> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(redirect)
             .build()
             .map_err(|e| {
                 provider_error(
@@ -86,10 +111,7 @@ impl ChatHost {
     }
 
     fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match &self.auth {
-            Some(auth) => request.header(AUTHORIZATION, auth.clone()),
-            None => request,
-        }
+        request.headers(self.auth.clone())
     }
 
     pub(crate) fn error(&self, kind: ErrorKind, what: impl fmt::Display) -> Error {
@@ -111,14 +133,21 @@ impl ChatHost {
         role: &str,
         body: &Value,
     ) -> Result<reqwest::Response, Error> {
-        self.authorized(
-            self.http
-                .post(format!("{}/chat/completions", self.endpoint)),
-        )
-        .json(body)
-        .send()
-        .await
-        .map_err(|e| self.network(role, &e))
+        self.post(role, "chat/completions", body).await
+    }
+
+    /// Sends `body` to `{endpoint}/{path}`. The response is not checked yet.
+    pub(crate) async fn post(
+        &self,
+        role: &str,
+        path: &str,
+        body: &Value,
+    ) -> Result<reqwest::Response, Error> {
+        self.authorized(self.http.post(format!("{}/{path}", self.endpoint)))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| self.network(role, &e))
     }
 
     /// Opens the connection ahead of time (R-2, R-34): `GET /models`, its body read so the
@@ -166,5 +195,35 @@ impl ChatHost {
         }
         let body: String = body.chars().take(300).collect();
         self.error(ErrorKind::Other, format!("HTTP {status}: {}", body.trim()))
+    }
+}
+
+/// A header value holding a key, marked sensitive so no `Debug` print shows it.
+fn secret(provider: &str, value: &str) -> Result<HeaderValue, Error> {
+    let mut header = HeaderValue::from_str(value).map_err(|_| {
+        provider_error(
+            provider,
+            ErrorKind::Auth,
+            "the key has characters a header cannot carry. Check it in Settings",
+        )
+    })?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AC-4 (#547): the key's header is marked sensitive on both kinds of host, so no `Debug`
+    /// print of a request shows it.
+    #[test]
+    fn the_key_header_is_sensitive() {
+        let bearer = ChatHost::new("openai", "https://example.invalid/v1", "k").unwrap();
+        assert!(bearer.auth[AUTHORIZATION].is_sensitive());
+        let claude = ChatHost::anthropic("anthropic", "https://example.invalid/v1", "k").unwrap();
+        assert!(claude.auth["x-api-key"].is_sensitive());
+        assert!(!format!("{:?}", claude.auth).contains("\"k\""));
+        assert!(!claude.auth.contains_key(AUTHORIZATION));
     }
 }
