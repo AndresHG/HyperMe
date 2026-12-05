@@ -487,30 +487,60 @@ fn map_events(
     let mut events = Vec::new();
     let mut skipped = 0;
     for item in items(answer, pull)? {
-        let field = |name: &str| text_at(item, &pull.fields, name);
-        let parsed = (|| {
-            let (start, all_day) = time_at(&field("start")?, zone)?;
-            let (end, _) = time_at(&field("end")?, zone)?;
-            Some(Event {
-                account: account.to_owned(),
-                id: field("id")?,
-                calendar: field("calendar"),
-                title: field("title").unwrap_or_else(|| "(no title)".to_owned()),
-                start,
-                end,
-                all_day,
-                url: field("url"),
-                status: field("status"),
-                organizer: organizer_at(item, &pull.fields),
-                attendees: attendees_at(item, &pull.fields),
-            })
-        })();
-        match parsed {
+        match map_event(item, pull, account, zone) {
             Some(event) => events.push(event),
             None => skipped += 1,
         }
     }
     Ok((events, skipped))
+}
+
+/// One calendar item as an event, with the pull's fields; `None` without the fields an event
+/// needs.
+fn map_event(item: &Value, pull: &Pull, account: &str, zone: &dyn Zone) -> Option<Event> {
+    let field = |name: &str| text_at(item, &pull.fields, name);
+    let (start, all_day) = time_at(&field("start")?, zone)?;
+    let (end, _) = time_at(&field("end")?, zone)?;
+    Some(Event {
+        account: account.to_owned(),
+        id: field("id")?,
+        calendar: field("calendar"),
+        title: field("title").unwrap_or_else(|| "(no title)".to_owned()),
+        start,
+        end,
+        all_day,
+        url: field("url"),
+        status: field("status"),
+        organizer: organizer_at(item, &pull.fields),
+        attendees: attendees_at(item, &pull.fields),
+    })
+}
+
+/// Puts the event a confirmed `create_event` just made into the cache (specs/232-calendar,
+/// R-29), read from the write's answer with the calendar pull's fields: `Ok(true)` when it is
+/// there, `Ok(false)` when it is outside the days the cache keeps or the answer lacks what an
+/// event needs. Nothing else in the cache changes; the next sync replaces it with Google's copy.
+pub fn put_made(
+    store: &dyn EventStore,
+    account: &str,
+    pull: &Pull,
+    event: &Value,
+    now: UtcDateTime,
+    zone: &dyn Zone,
+) -> Result<bool, String> {
+    let Some(made) = map_event(event, pull, account, zone) else {
+        return Ok(false);
+    };
+    if outside_retention(&made, now) {
+        return Ok(false);
+    }
+    let same_start = store.between(Some(account), made.start, made.start + Duration::SECOND)?;
+    if same_start.iter().any(|e| e.id == made.id) {
+        return Ok(true);
+    }
+    // An empty range replaces nothing: the one event is added beside the others.
+    store.replace(account, made.start, made.start, std::slice::from_ref(&made))?;
+    Ok(true)
 }
 
 /// Fetches one account's events for the local days `[from, to)` (specs/232-calendar, R-13):

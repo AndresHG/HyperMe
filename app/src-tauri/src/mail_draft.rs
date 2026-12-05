@@ -104,10 +104,13 @@ pub fn end_when_let_go(step: &Step) -> End {
     }
 }
 
-/// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, in
-/// any of its steps; any other command's card stays.
+/// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, or
+/// an event's (spec 232 R-36), in any of their steps; any other command's card stays.
 pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
-    matches!(step, crate::voice_commands::Step::Mail { .. })
+    matches!(
+        step,
+        crate::voice_commands::Step::Mail { .. } | crate::voice_commands::Step::Event { .. }
+    )
 }
 
 /// What the command log keeps of a Draft (R-32): the button, the tool's label, the account and

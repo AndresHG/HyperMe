@@ -146,6 +146,44 @@ pub struct EventPlan {
     pub clashes: Clashes,
 }
 
+impl EventPlan {
+    /// The plan with the Mac's IANA time zone in the write (B1): the plan reads times in the
+    /// Mac's zone and sends them with no offset, which Google would otherwise read in the
+    /// account's zone. An empty name leaves Google's default. The card does not change.
+    pub fn in_zone(mut self, iana: &str) -> EventPlan {
+        if let (false, Value::Object(call)) = (iana.is_empty(), &mut self.arguments) {
+            call.insert("timeZone".to_owned(), json!(iana));
+        }
+        self
+    }
+}
+
+/// The event `create_event` made, from its answer (B1): the Event itself as structured content,
+/// or as JSON text when the server gave only text.
+pub fn created(answer: &Value) -> Option<Value> {
+    if answer["structuredContent"].is_object() {
+        return Some(answer["structuredContent"].clone());
+    }
+    answer["content"][0]["text"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object)
+}
+
+/// Google Calendar's own pages: the only places the done card's Open may go (R-29).
+const CALENDAR_PAGES: [&str; 2] = [
+    "https://calendar.google.com/",
+    "https://www.google.com/calendar/",
+];
+
+/// The event's Google Calendar page, for the done card's Open (R-29).
+pub fn open_link(event: &Value) -> Option<String> {
+    event["htmlLink"]
+        .as_str()
+        .filter(|link| CALENDAR_PAGES.iter().any(|page| link.starts_with(page)))
+        .map(str::to_owned)
+}
+
 /// The connector's event action, if it has one: the preset's `create_event`, plan only.
 fn event_action(connector: &Connector) -> Option<&Action> {
     connector

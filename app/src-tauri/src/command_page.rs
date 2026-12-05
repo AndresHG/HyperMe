@@ -198,7 +198,12 @@ pub async fn command_retry(app: AppHandle, id: i64) -> Result<(), String> {
     let words = row
         .said
         .ok_or("History is off, so the words were not kept")?;
-    let ticket = row.tool == hyperme_core::commands::ticket::CREATE_TICKET;
+    // A ticket or an event may exist already: the first attempt may have made it (spec 232 R-30).
+    let ticket = [
+        hyperme_core::commands::ticket::CREATE_TICKET,
+        hyperme_core::commands::event::CREATE_EVENT,
+    ]
+    .contains(&row.tool.as_str());
     crate::voice_commands::retry(&app, words, id, ticket).await
 }
 

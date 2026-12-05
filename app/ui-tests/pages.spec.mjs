@@ -3302,3 +3302,52 @@ test('pill-draft-card', async ({ page }) => {
   await expect(page.locator('#card button.main kbd')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
 });
+
+// Spec 232 slice B4 (AC-15, R-27 to R-30): the event's preview card shows What, When, Calendar,
+// Where and each clash as plain text (a title from someone else's invitation never becomes
+// markup), ↵ Add to calendar; a retry says first, in the attention colour, that it may already
+// be there; the done card offers Open and says how to undo. Invented data.
+test('pill-event-card', async ({ page }) => {
+  const card = (over) => ({
+    kind: 'command', serial: 7, step: 'confirm', title: 'New event in Google · personal',
+    lines: [
+      'What: Lunch with Sam', 'When: Thu 3 Dec, 13:00–13:30', 'Calendar: personal',
+      'Where: Casa Pepe', 'Overlaps with "<b>Design review</b>" 13:15',
+    ],
+    options: [], main: 'Add to calendar', second: null, attention: null, similar: [], note: null, draft: null,
+    ...over,
+  });
+  // 206 pt is pill.rs `Card::size` for five lines: 2 × 20 pt padding, the title, the lines, the keys.
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 5 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .line').nth(4)).toHaveText('Overlaps with "<b>Design review</b>" 13:15');
+  await expect(page.locator('#card b')).toHaveCount(0);
+  await expect(page.locator('#card .keys button.main')).toHaveText('Add to calendar↵');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_main').map((i) => i.args.serial))).toEqual([7]);
+
+  // R-30: a retry from the Commands page, its warning first in the attention colour.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 6 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({
+    lines: ['This event may already be on your calendar', ...card({}).lines], attention: 0,
+  }));
+  await expect(page.locator('#card .line.attention')).toHaveText('This event may already be on your calendar');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card-retry.png');
+
+  // R-29: added, with Open and the undo line.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 2 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({
+    serial: 8, title: 'Added to your calendar', main: 'Open',
+    lines: ['Calendar: personal', 'To undo it, open it and delete it in Google Calendar'],
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .keys button.main')).toHaveText('Open↵');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card-added.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
