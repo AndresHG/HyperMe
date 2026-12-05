@@ -18,6 +18,8 @@ enum HyperEffect {
     static let waveKey = "wave"
     /// The dot easing back to its rest from wherever the orbit had it when working ends.
     static let settleKey = "settle"
+    /// The mark's moment when something starts to wait (or its fade with Reduce motion).
+    static let markKey = "mark"
 
     /// Where the dot rests over the head, and the ellipse it circles while working: 30 wide each
     /// way and 9 up and down, centred 6 below the rest (the page's `orbit`).
@@ -124,12 +126,51 @@ enum HyperEffect {
         return group
     }
 
-    /// Reduce motion: a change of state fades in instead of moving.
-    static func fade() -> CABasicAnimation {
+    /// The breath of the mark's moment: R-12's 3.2 s.
+    static let markBreath: Double = 3.2
+
+    /// The mark's moment, as the page draws it (docs/ux/hyper-round-6.html, section 1, its `tick`):
+    /// it fades in as it pops (a quarter larger over the first 0.45 s), then pulses three times, a
+    /// seventh larger at the top of each slow breath of 3.2 s, then holds. On Hyper it is the
+    /// three breaths of R-12 and R-35 (it replaces the ring's breaths; it does not add to them).
+    /// Finite and removed when it ends; nothing repeats.
+    static func markMoment() -> CAAnimationGroup {
+        let duration = 3 * markBreath
+        let count = 192
+        func at(_ u: CGFloat) -> (shown: CGFloat, scale: CGFloat) {
+            let t = Double(u) * duration
+            // The page's ease in, held at exactly 1 once it is all but there.
+            let ease = 1 - exp(-8 * t)
+            let shown = CGFloat(ease > 0.99 ? 1 : ease)
+            let breath = CGFloat((1 - cos(2 * Double.pi * t / markBreath)) / 2)
+            let pop: CGFloat = t < 0.45 ? CGFloat(sin(t / 0.45 * Double.pi)) * 0.25 : 0
+            return (shown, shown * (1 + breath * 0.14 + pop))
+        }
+        let group = CAAnimationGroup()
+        group.animations = [
+            keyframes("transform.scale", duration, samples(count) { at($0).scale }),
+            keyframes("opacity", duration, samples(count) { at($0).shown }),
+        ]
+        group.duration = duration
+        return group
+    }
+
+    /// One opacity change over `duration`: the fades of a state, and of the mark.
+    private static func opacity(from: Float, to: Float, _ duration: Double) -> CABasicAnimation {
         let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = 0.3
-        a.toValue = 1
-        a.duration = 0.3
+        a.fromValue = from
+        a.toValue = to
+        a.duration = duration
         return a
     }
+
+    /// The mark with Reduce motion: a fade in, at its full size.
+    static func markFade() -> CABasicAnimation { opacity(from: 0, to: 1, 0.4) }
+
+    /// The mark going away when nothing waits: a short fade out from what is on screen (opacity
+    /// only, so the same with Reduce motion).
+    static func markFadeOut(from start: Float = 1) -> CABasicAnimation { opacity(from: start, to: 0, 0.25) }
+
+    /// Reduce motion: a change of state fades in instead of moving.
+    static func fade() -> CABasicAnimation { opacity(from: 0.3, to: 1, 0.3) }
 }

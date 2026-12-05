@@ -36,6 +36,14 @@
     editError = '';
     queueMicrotask(() => (d.to ? textInput : toInput)?.focus());
   });
+  // The form shows before Rust has made the panel key, so its first focus may not take; once
+  // the panel is key the cursor goes back into the form, unless a field of it already has it
+  // (live check of PR 470).
+  let editForm = $state<HTMLElement>();
+  function panelKey() {
+    if (editFor === -1 || !editForm || editForm.contains(document.activeElement)) return;
+    (editTo ? textInput : toInput)?.focus();
+  }
   async function applyEdit(serial: number) {
     try {
       await commands.cardDraftApply(serial, editTo, editSubject, editText);
@@ -68,6 +76,8 @@
     return out;
   };
 </script>
+
+<svelte:window onfocus={panelKey} />
 
 <div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
   {#if card?.kind === 'answer'}
@@ -106,7 +116,7 @@
     {#if card.draft?.editing}
       {@const serial = card.serial}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="edit-form" onkeydown={(e) => editKey(e, serial)}>
+      <div class="edit-form" bind:this={editForm} onkeydown={(e) => editKey(e, serial)}>
         <div class="line">{card.draft.account}</div>
         <label class="edit-row"><span class="label">To</span><input bind:this={toInput} bind:value={editTo} aria-label="To" placeholder="name@example.com" /></label>
         <label class="edit-row"><span class="label">Subject</span><input bind:value={editSubject} aria-label="Subject" /></label>

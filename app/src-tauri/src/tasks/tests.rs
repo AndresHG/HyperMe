@@ -41,7 +41,7 @@ impl Ui for Arc<FakeUi> {
     fn morning(&self, card: &MorningCard, update: bool) {
         self.cards.lock().unwrap().push((card.clone(), update));
     }
-    fn nudge(&self, card: &crate::pill::AlertView) {
+    fn nudge(&self, _id: &str, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
     }
     fn sync_ended(&self, job: &str) {
@@ -1557,4 +1557,172 @@ fn a_reply_tasks_link_is_its_thread() {
         Some("https://mail.google.com/mail/#all/18c2f0")
     );
     assert_eq!(reply_link(&mirror("github"), &pulls), None);
+}
+
+// --- Later (#531) ----------------------------------------------------------------------------
+
+fn dec(d: u8) -> Date {
+    Date::from_calendar_date(2026, Month::December, d).unwrap()
+}
+
+/// #531 AC-3: Later's days from Friday 27 November: "Tomorrow", then weekday names for the rest
+/// of the coming week, then short dates; each day's rows are Home's task rows, a due time marked.
+#[test]
+fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
+    let store = store("later_labels");
+    for (title, planned) in [
+        ("A week on", dec(4)),
+        ("Six days on", dec(3)),
+        ("Sunday's", day(29)),
+        ("Saturday's", day(28)),
+        ("Today's", day(FRI)),
+    ] {
+        block_on(store.add(task(title, planned, day(FRI)))).unwrap();
+    }
+    let mut timed = task("Dentist", day(28), day(FRI));
+    timed.due = Some(hyperme_core::tasks::Due {
+        date: day(28),
+        time: Some(Time::from_hms(10, 0, 0).unwrap()),
+    });
+    block_on(store.add(timed)).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    let days: Vec<(&str, &str)> = later
+        .iter()
+        .map(|d| (d.label.as_str(), d.day.as_str()))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("Tomorrow", "2026-11-28"),
+            ("Sunday", "2026-11-29"),
+            ("Thursday", "2026-12-03"),
+            ("Fri 4 Dec", "2026-12-04"),
+        ]
+    );
+    let tomorrow: Vec<(&str, &[String])> = later[0]
+        .lines
+        .iter()
+        .map(|l| (l.title.as_str(), l.marks.as_slice()))
+        .collect();
+    assert_eq!(
+        tomorrow,
+        [
+            ("Dentist", &["by 10:00".to_owned()][..]),
+            ("Saturday's", &[][..])
+        ]
+    );
+}
+
+/// #531 AC-3, review of PR 531: a deadline after the listed day is shown, a deadline without a
+/// time reads "deadline", and a date in another year carries the year.
+#[test]
+fn later_marks_deadlines_and_years() {
+    let store = store("later_deadlines");
+    let due = |date: Date| Some(hyperme_core::tasks::Due { date, time: None });
+    let mut plan = task("Draft the report", day(28), day(FRI));
+    plan.due = due(dec(4));
+    block_on(store.add(plan)).unwrap();
+    let mut file = task("File the taxes", day(30), day(FRI));
+    file.due = due(day(30));
+    block_on(store.add(file)).unwrap();
+    let next_year = Date::from_calendar_date(2027, Month::January, 8).unwrap();
+    block_on(store.add(task("Renew the domain", next_year, day(FRI)))).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
+    assert_eq!(later[1].lines[0].marks, ["deadline"]);
+    assert_eq!(later[2].label, "Fri 8 Jan 2027");
+}
+
+/// #531 AC-2, the owner's case: at 00:25 on Saturday 28 the logical day is still Friday (Day
+/// start 04:00), so a task for Saturday is Later's "Tomorrow", not Today's. At 04:00 it moves to
+/// Today and leaves Later.
+#[test]
+fn later_counts_today_from_day_start() {
+    let store = store("later_day_start");
+    block_on(store.add(task("Call the bank", day(28), day(FRI)))).unwrap();
+    let rules = DayRules::default();
+
+    let night = local(28, 0, 25);
+    let later = block_on(load_later(&store, &FixedClock(night), &rules, night)).unwrap();
+    assert_eq!(later.len(), 1);
+    assert_eq!(later[0].label, "Tomorrow");
+    assert_eq!(later[0].lines[0].title, "Call the bank");
+    let view = block_on(load_today(&store, &FixedClock(night), &rules, night)).unwrap();
+    assert!(view.lines.is_empty());
+
+    let morning = local(28, 4, 0);
+    let later = block_on(load_later(&store, &FixedClock(morning), &rules, morning)).unwrap();
+    assert!(later.is_empty());
+    let view = block_on(load_today(&store, &FixedClock(morning), &rules, morning)).unwrap();
+    assert_eq!(view.lines[0].title, "Call the bank");
+}
+
+/// #531 AC-4: a later task waiting on an open blocker shows, marked "after" the blocker.
+#[test]
+fn a_waiting_later_task_is_marked_after_its_blocker() {
+    let store = store("later_waiting");
+    let ins = block_on(store.add(task("Call the insurance", day(FRI), day(FRI)))).unwrap();
+    let mut send = task("Send Ana the numbers", day(28), day(FRI));
+    send.blocked_by = vec![ins];
+    block_on(store.add(send)).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
+}
+
+/// #531 AC-6: a Later row's actions are Today's: done counts in today's log and leaves Later,
+/// rename renames, drop drops.
+#[test]
+fn later_rows_act_like_todays() {
+    let store = store("later_act");
+    let done = block_on(store.add(task("Renew the passport", day(30), day(FRI)))).unwrap();
+    let renamed = block_on(store.add(task("Book a room", day(30), day(FRI)))).unwrap();
+    let dropped = block_on(store.add(task("Old idea", dec(10), day(FRI)))).unwrap();
+    let now = local(FRI, 9, 30);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+
+    block_on(act(&store, done, Act::Done, day(FRI), ms(now))).unwrap();
+    block_on(act(
+        &store,
+        renamed,
+        Act::Rename("Book the offsite room".into()),
+        day(FRI),
+        ms(now),
+    ))
+    .unwrap();
+    block_on(act(&store, dropped, Act::Drop, day(FRI), ms(now))).unwrap();
+
+    let later = block_on(load_later(&store, &clock, &rules, now)).unwrap();
+    let titles: Vec<&str> = later
+        .iter()
+        .flat_map(|d| d.lines.iter().map(|l| l.title.as_str()))
+        .collect();
+    assert_eq!(titles, ["Book the offsite room"]);
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    assert_eq!(view.done_today, 1);
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
 }

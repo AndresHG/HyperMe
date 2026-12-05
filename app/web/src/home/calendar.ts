@@ -1,7 +1,7 @@
 // Small helpers for the Calendar section (specs/232-calendar): days as `YYYY-MM-DD`, the
 // range a view shows, and the key of an item on the grid. Nothing is stored by the page
 // (spec 98, R-24).
-import type { GridItem } from '../lib/ipc';
+import type { DayView, GridItem } from '../lib/ipc';
 
 /** A local day as `YYYY-MM-DD`. */
 export function iso(d: Date): string {
@@ -29,6 +29,19 @@ export function keyOf(item: GridItem): string {
  * key in each of them, and each copy is a stop of its own for ↑ and ↓ (R-22a). */
 export function selOf(day: string, item: GridItem): string {
   return `${day}/${keyOf(item)}`;
+}
+
+/** The days of `[from, to)` with nothing on them yet: what a step shows until the range's first
+ *  answer, with "Loading…", so the grid stays in place and only its contents change (#499, R-16). */
+export function blankDays(from: string, to: string): DayView[] {
+  const today = iso(new Date());
+  const days: DayView[] = [];
+  for (let day = from; day < to; day = addDays(day, 1)) {
+    const [y = 1970, m = 1, d = 1] = day.split('-').map(Number);
+    const weekday = new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'long' });
+    days.push({ day, weekday, date: String(d), today: day === today, all_day: [], tasks: [], timed: [], now: null });
+  }
+  return days;
 }
 
 /** The Monday of `day`'s week: Week view starts on Monday (R-3). */

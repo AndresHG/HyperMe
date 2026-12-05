@@ -94,6 +94,13 @@ says which Team ID the build has. The first build signed with it asks once more 
 and for Accessibility (a new signer); later rebuilds ask for neither. Releases keep the local
 signing identity.
 
+The measuring scripts (`scripts/gate-391.sh`, `scripts/hyper-spike.sh`) sign their test binary
+the same way before they start it (`scripts/signing.sh` picks the identity for all three), so a
+fresh `target/release/hyperme` reads the keys without a dialog that would block its main
+thread. With no Team ID identity they say at start-up that a keychain dialog will appear and
+the owner must answer it. Test copies only read the provider keys: their Settings refuse to save
+one, and they never move an old per-key item into the shared one (issue 522).
+
 ### Apple Developer ID (deferred by the owner, 27 November 2026)
 
 1. Enrol in the Apple Developer Program as an individual (developer.apple.com/programs).

@@ -1165,6 +1165,90 @@ pub enum Card {
     Command(CommandView),
 }
 
+/// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
+/// twice, a connector's "Needs your OK". Every other card (a command, an answer, an edit) was
+/// just asked for. While the sheet is open it is held and rings the bubble instead (R-53); left
+/// without an answer it shrinks back into the bubble as its mark (R-31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCard {
+    /// Stable for the same thing, so the mark counts it once.
+    pub key: String,
+    /// The mark it leaves when held or not answered; `None` when its item already waits
+    /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
+    /// job, which Settings shows).
+    pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
+    /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
+    pub until_ms: Option<i64>,
+}
+
+impl OwnCard {
+    /// The morning card: its items are in Today.
+    pub fn morning() -> Self {
+        OwnCard {
+            key: "card:morning".to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
+            until_ms: None,
+        }
+    }
+
+    /// A nudge by its job id (`tasks::nudges_for`): `meeting:<start ms>` until the meeting
+    /// begins, `task:<id>` a due task.
+    pub fn nudge(id: &str) -> Self {
+        use hyperme_core::waiting_mark::WaitingKind;
+        let start = id.strip_prefix("meeting:").map(|ms| ms.parse::<i64>().ok());
+        OwnCard {
+            key: format!("card:{id}"),
+            missed: Some(if start.is_some() {
+                WaitingKind::Meeting
+            } else {
+                WaitingKind::Task
+            }),
+            until_ms: start.flatten(),
+        }
+    }
+
+    /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
+    /// (spec 166, R-8): neither leaves a mark of its own.
+    pub fn alert(key: &str) -> Self {
+        OwnCard {
+            key: format!("card:{key}"),
+            missed: None,
+            until_ms: None,
+        }
+    }
+
+    /// Whether a held card's moment has not passed at `now_ms` (a meeting nudge before the
+    /// meeting begins).
+    pub fn applies(&self, now_ms: i64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms < until)
+    }
+
+    /// The connector's account and server a "Needs your OK" alert is about.
+    pub fn needs_ok(&self) -> Option<&str> {
+        self.key.strip_prefix("card:needs-ok:")
+    }
+}
+
+/// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
+/// applies. Its moment has not passed, its mark still waits (`missed`: a look at Today ends it,
+/// its item then shown), and a connector's alert only while `needs_ok` still lists its account
+/// and server. The others stay as their marks.
+pub fn held_rises<C>(
+    held: Vec<(C, OwnCard)>,
+    now_ms: i64,
+    missed: impl Fn(&str) -> bool,
+    needs_ok: impl Fn(&str) -> bool,
+) -> Option<(C, OwnCard)> {
+    held.into_iter().rev().find(|(_, own)| {
+        own.applies(now_ms)
+            && match (own.missed, own.needs_ok()) {
+                (Some(_), _) => missed(&own.key),
+                (None, Some(server)) => needs_ok(server),
+                (None, None) => true,
+            }
+    })
+}
+
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
 /// nothing over a dictation in progress except that dictation's own question card (spec 271,
 /// R-1, R-6).
@@ -2885,5 +2969,63 @@ mod draft_card_tests {
         for holder in [KeyHolder::Nobody, KeyHolder::AskBox, KeyHolder::EditForm] {
             assert_eq!(KeyHolder::from_u8(holder as u8), holder);
         }
+    }
+}
+
+#[cfg(test)]
+mod own_card_tests {
+    use hyperme_core::waiting_mark::WaitingKind;
+
+    use super::OwnCard;
+
+    /// Spec 391, AC-14, R-31, R-53: a meeting nudge leaves a meeting mark and rises after the
+    /// sheet closes only before the meeting begins; a task nudge and the morning card leave a
+    /// task mark and always apply; an alert leaves none.
+    #[test]
+    fn cards_that_rise_on_their_own_and_what_they_leave() {
+        let meeting = OwnCard::nudge("meeting:1000");
+        assert_eq!(meeting.key, "card:meeting:1000");
+        assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
+        assert!(meeting.applies(999));
+        assert!(!meeting.applies(1000), "the meeting has begun");
+        let task = OwnCard::nudge("task:7");
+        assert_eq!(task.missed, Some(WaitingKind::Task));
+        assert!(task.applies(i64::MAX));
+        let morning = OwnCard::morning();
+        assert_eq!(morning.missed, Some(WaitingKind::Task));
+        assert!(morning.applies(i64::MAX));
+        let failed = OwnCard::alert("job:sync");
+        assert_eq!(failed.missed, None);
+        assert!(failed.applies(0));
+    }
+
+    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
+    /// meeting whose start has passed, a card whose mark a look at Today ended, and a
+    /// connector's alert once the connector no longer needs its OK do not.
+    #[test]
+    fn the_newest_held_card_that_still_applies_rises() {
+        use super::held_rises;
+        let held = |cards: &[OwnCard]| -> Vec<(usize, OwnCard)> {
+            cards.iter().cloned().enumerate().collect()
+        };
+        let morning = OwnCard::morning();
+        let meeting = OwnCard::nudge("meeting:1000");
+        let ok = OwnCard::alert("needs-ok:google:work:gmail");
+        let all = |_: &str| true;
+        let cards = [morning.clone(), meeting.clone(), ok.clone()];
+        let rises = held_rises(held(&cards), 0, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(2), "the newest");
+        let answered = |s: &str| s != "google:work:gmail";
+        let rises = held_rises(held(&cards), 0, all, answered).map(|(i, _)| i);
+        assert_eq!(rises, Some(1), "the OK was given in the sheet");
+        let rises = held_rises(held(&cards[..2]), 1000, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(0), "the meeting has begun");
+        let seen = |_: &str| false;
+        assert_eq!(
+            held_rises(held(&cards[..2]), 0, seen, all),
+            None,
+            "Today was seen"
+        );
+        assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
     }
 }
