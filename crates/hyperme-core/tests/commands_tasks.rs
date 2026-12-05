@@ -11,7 +11,7 @@ use hyperme_core::commands::task_actions::{
 };
 use hyperme_core::commands::tools::{ToolCall, ToolRegistry, validate_call};
 use hyperme_core::tasks::{
-    Due, Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
+    DayRules, Due, Finish, NewTask, Source, Status, Task, TaskError, TaskId, TaskStore, TaskUpdate,
 };
 use serde_json::{Value, json};
 use time::macros::{date, datetime, time};
@@ -73,13 +73,13 @@ async fn plan(
         arguments,
     }];
     let call = validate_call(&registry, &[name], &calls).unwrap();
-    let dates = check_dates(&call.arguments, said, NOW, NOW.date());
+    let dates = check_dates(&call.arguments, said, NOW, &DayRules::default());
     let open = store.open().await.unwrap();
     task_actions::plan(&call, &dates, &open)
 }
 
 async fn apply(store: &MemoryTaskStore, plan: Plan) -> task_actions::Applied {
-    task_actions::apply(plan, store, NOW_MS, TODAY)
+    task_actions::apply(plan, store, NOW_MS, TODAY, &DayRules::default())
         .await
         .unwrap()
 }
@@ -114,6 +114,44 @@ async fn a_reminder_is_added_at_once_and_undone() {
 
     task_actions::undo(applied.undo, &store).await.unwrap();
     assert!(titles(&store).await.is_empty());
+}
+
+/// AC-1a (spec 92 AC-1 and Day start; spec 27 R-11 as amended 5 December 2026): "remind me at 2"
+/// said at 01:00 on Saturday 5 December is due Saturday 02:00 and planned for Friday 4, the day
+/// the list is still on, so it shows in Today at once rather than at 04:00.
+#[tokio::test]
+async fn a_due_time_before_the_day_start_is_on_the_day_before() {
+    let store = MemoryTaskStore::default();
+    let rules = DayRules::default();
+    let night = datetime!(2026-12-05 01:00);
+    let registry = ToolRegistry::built_in();
+    let calls = [ToolCall {
+        name: "add_tasks".to_owned(),
+        arguments: json!({"tasks": [{"title": "Take the pill", "due": "at 2",
+                                     "due_iso": "2026-12-05T02:00"}]}),
+    }];
+    let call = validate_call(&registry, &["add_tasks"], &calls).unwrap();
+    let dates = check_dates(
+        &call.arguments,
+        "remind me at 2 to take the pill",
+        night,
+        &rules,
+    );
+    let plan = task_actions::plan(&call, &dates, &[]).unwrap();
+    let today = rules.day_of(night);
+    let applied = task_actions::apply(plan, &store, NOW_MS, today, &rules)
+        .await
+        .unwrap();
+    let added = task(&store, applied.ids[0]).await;
+    assert_eq!(added.day, Some(date!(2026 - 12 - 04)));
+    assert_eq!(
+        added.due,
+        Some(Due {
+            date: date!(2026 - 12 - 05),
+            time: Some(time!(02:00))
+        })
+    );
+    assert_eq!(added.arrived_day, date!(2026 - 12 - 04));
 }
 
 /// AC-3a (spec 92 AC-3, R-8): a chain of three adds three tasks, each blocked by the one before.
@@ -181,7 +219,7 @@ async fn a_named_blocker_with_two_matches_asks_which() {
         [car, home]
     );
     assert!(
-        task_actions::apply(plan.clone(), &store, NOW_MS, TODAY)
+        task_actions::apply(plan.clone(), &store, NOW_MS, TODAY, &DayRules::default())
             .await
             .is_err()
     );
@@ -416,7 +454,7 @@ async fn a_blocker_loop_writes_nothing() {
             },
             questions: vec![],
         };
-        let error = task_actions::apply(change, &store, NOW_MS, TODAY)
+        let error = task_actions::apply(change, &store, NOW_MS, TODAY, &DayRules::default())
             .await
             .unwrap_err();
         assert!(matches!(error, TaskError::Cycle(_)), "{error:?}");
@@ -450,7 +488,7 @@ async fn a_failed_chain_leaves_nothing() {
         ]),
         questions: vec![],
     };
-    let error = task_actions::apply(chain, &store, NOW_MS, TODAY)
+    let error = task_actions::apply(chain, &store, NOW_MS, TODAY, &DayRules::default())
         .await
         .unwrap_err();
     assert_eq!(error, TaskError::NotFound(999));
@@ -686,6 +724,7 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
         &store,
         NOW_MS + 2,
         TODAY,
+        &DayRules::default(),
     )
     .await
     .unwrap();

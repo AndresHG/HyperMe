@@ -18,9 +18,11 @@
 //! and the time zone only enter through `now`. No crate reads Spanish date words, so this is
 //! local.
 //!
-//! A command counts its day words from `today`, the day the task list is on (spec 92's Day start,
-//! [`crate::tasks::DayRules::day_of`]): at 00:25, before the 04:00 day start, "tomorrow" is the
-//! date the clock already shows. A time alone is still the next time the clock shows it.
+//! A command reads its words by spec 92's Day start ([`crate::tasks::DayRules`]): day words count
+//! from the day the task list is on, so at 00:25, before the 04:00 day start, "tomorrow" is the
+//! date the clock already shows; and a time before the day start belongs to the end of the day
+//! named, so "today at 2" said at 01:00 is the coming 02:00. A time alone is still the next time
+//! the clock shows it.
 
 use std::fmt;
 
@@ -28,6 +30,7 @@ use serde_json::Value;
 use time::{Date, Duration, PrimitiveDateTime, Time, Weekday};
 
 use crate::dictionary;
+use crate::tasks::DayRules;
 
 /// A day, and a time when one was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,26 +83,26 @@ pub struct CheckedDate {
 const PAIRS: [(&str, &str); 2] = [("day", "day_iso"), ("due", "due_iso")];
 
 /// Checks every date in `arguments` against `said`, the transcript with the name stripped, read
-/// at `now` (local time) with day words counted from `today` (see [`resolve_on`]). A date whose
-/// words were not said is left out.
+/// at `now` (local time) by `rules`' day start (see [`resolve_on`]). A date whose words were not
+/// said is left out.
 pub fn check_dates(
     arguments: &Value,
     said: &str,
     now: PrimitiveDateTime,
-    today: Date,
+    rules: &DayRules,
 ) -> Vec<CheckedDate> {
     let said = tokens(said);
     let mut found = Vec::new();
-    let at = At { now, today };
-    walk(arguments, String::new(), &said, at, &mut found);
+    let when = At { now, rules };
+    walk(arguments, String::new(), &said, when, &mut found);
     found
 }
 
-/// When a command was said: the clock, and the day its day words count from.
+/// When a command was said: the clock, and the rules its day words are read by.
 #[derive(Clone, Copy)]
-struct At {
+struct At<'r> {
     now: PrimitiveDateTime,
-    today: Date,
+    rules: &'r DayRules,
 }
 
 fn walk(value: &Value, at: String, said: &[String], when: At, found: &mut Vec<CheckedDate>) {
@@ -117,7 +120,7 @@ fn walk(value: &Value, at: String, said: &[String], when: At, found: &mut Vec<Ch
                 };
                 let model = map.get(iso_key).and_then(Value::as_str);
                 let Some(check) = compare(
-                    resolve_on(words, when.now, when.today, Reading::Task),
+                    resolve_on(words, when.now, when.rules, Reading::Task),
                     model,
                 ) else {
                     continue;
@@ -162,10 +165,11 @@ pub fn check_one(
     model: Option<&str>,
     said: &str,
     now: PrimitiveDateTime,
+    rules: &DayRules,
     reading: Reading,
 ) -> Option<DateCheck> {
     let words = words.filter(|w| was_said(w, &tokens(said)))?;
-    compare(resolve_as(words, now, reading), model)
+    compare(resolve_on(words, now, rules, reading), model)
 }
 
 /// Whether `words` occur, word for word, in `said` (case and accents aside).
@@ -226,22 +230,28 @@ pub enum Reading {
 
 /// [`resolve`], with a bare hour read as `reading` says.
 pub fn resolve_as(words: &str, now: PrimitiveDateTime, reading: Reading) -> Option<Said> {
-    resolve_on(words, now, now.date(), reading)
+    let midnight = DayRules {
+        day_start: Time::MIDNIGHT,
+        ..DayRules::default()
+    };
+    resolve_on(words, now, &midnight, reading)
 }
 
-/// [`resolve_as`], with the day words ("today", "tomorrow", a weekday, "in 3 days") counted
-/// from `today` rather than from `now`'s date: the day the task list is on, which before the day
-/// start is the day before (spec 92, Day start; [`crate::tasks::DayRules::day_of`]). A time
-/// alone ("at 10") is still the next time the clock shows it.
+/// [`resolve_as`] by `rules`' day start (spec 92, Day start): the day words ("today",
+/// "tomorrow", a weekday, "in 3 days") count from the day the task list is on
+/// ([`DayRules::day_of`]), which before the day start is the day before `now`'s date; and a
+/// time before the day start is the night at the end of the day named, the next calendar date
+/// ("today at 2" said at 01:00 on Saturday is Saturday 02:00, as Friday's list counts it). A
+/// time alone ("at 10") is still the next time the clock shows it.
 pub fn resolve_on(
     words: &str,
     now: PrimitiveDateTime,
-    today: Date,
+    rules: &DayRules,
     reading: Reading,
 ) -> Option<Said> {
     let tokens = tokens(words);
     let mut used = vec![false; tokens.len()];
-    let day = day(&tokens, &mut used, today)?;
+    let day = day(&tokens, &mut used, rules.day_of(now))?;
     let time = time_of(&tokens, &mut used, reading)?;
     let whole = tokens
         .iter()
@@ -251,6 +261,10 @@ pub fn resolve_on(
         return None;
     }
     match (day, time) {
+        (Some(date), Some(t)) if t < rules.day_start => Some(Said {
+            date: date.next_day()?,
+            time: Some(t),
+        }),
         (Some(date), time) => Some(Said { date, time }),
         // A time alone is today, or tomorrow once it has passed.
         (None, Some(t)) => Some(Said {

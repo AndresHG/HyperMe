@@ -132,7 +132,7 @@ impl ToolRunner for Runner {
 fn context() -> Context {
     Context {
         now: datetime!(2026-11-27 12:30),
-        today: time::macros::date!(2026 - 11 - 27),
+        rules: hyperme_core::tasks::DayRules::default(),
         time_zone: "Europe/Madrid".to_owned(),
         app: Some("SecretApp".to_owned()),
         dictionary: "\n\nNames: Calliope".to_owned(),

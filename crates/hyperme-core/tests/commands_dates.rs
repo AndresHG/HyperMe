@@ -136,8 +136,7 @@ fn midnight_daylight_saving_and_zone() {
 fn day_words_count_from_the_day_start() {
     let rules = DayRules::default();
     let read_on = |words: &str, now: PrimitiveDateTime| {
-        dates::resolve_on(words, now, rules.day_of(now), dates::Reading::Task)
-            .map(|s| s.to_string())
+        dates::resolve_on(words, now, &rules, dates::Reading::Task).map(|s| s.to_string())
     };
     let night = datetime!(2026-12-05 00:25);
     assert_eq!(read_on("tomorrow", night).as_deref(), Some("2026-12-05"));
@@ -160,16 +159,37 @@ fn day_words_count_from_the_day_start() {
     assert_eq!(read_on("today", morning).as_deref(), Some("2026-12-05"));
     // check_dates reads the same way.
     let arguments = json!({"tasks": [{"title": "This", "day": "tomorrow"}]});
-    let checked = check_dates(
-        &arguments,
-        "remind me about this tomorrow",
-        night,
-        rules.day_of(night),
-    );
+    let checked = check_dates(&arguments, "remind me about this tomorrow", night, &rules);
     assert_eq!(
         checked[0].check,
         DateCheck::WordsOnly("2026-12-05".to_owned())
     );
+}
+
+/// AC-6 (R-11 as amended 5 December 2026, spec 92 Day start): a time before the day start is the
+/// night at the end of the day named. At 01:00 on Saturday 5 December the list is still on Friday:
+/// "today at 2" and "hoy a las 2" are the coming 02:00 on Saturday, not 23 hours ago, and
+/// "tomorrow at 1am" is the night after Saturday, not this minute.
+#[test]
+fn a_time_before_the_day_start_is_the_night_after_the_day() {
+    let rules = DayRules::default();
+    let read_on = |words: &str| {
+        dates::resolve_on(
+            words,
+            datetime!(2026-12-05 01:00),
+            &rules,
+            dates::Reading::Task,
+        )
+        .map(|s| s.to_string())
+    };
+    assert_eq!(read_on("today at 2").as_deref(), Some("2026-12-05T02:00"));
+    assert_eq!(read_on("hoy a las 2").as_deref(), Some("2026-12-05T02:00"));
+    assert_eq!(
+        read_on("tomorrow at 1am").as_deref(),
+        Some("2026-12-06T01:00")
+    );
+    assert_eq!(read_on("today at 10").as_deref(), Some("2026-12-04T10:00"));
+    assert_eq!(read_on("at 2").as_deref(), Some("2026-12-05T02:00"));
 }
 
 /// AC-6c (R-11, R-30): a date is kept only when its words were said. No words with a model date,
@@ -185,7 +205,7 @@ fn an_unsaid_date_is_dropped() {
         &arguments,
         "add call the dentist, send the form and buy milk tomorrow at 10",
         NOW,
-        NOW.date(),
+        &DayRules::default(),
     );
     let fields: Vec<(&str, &DateCheck)> = checked
         .iter()
@@ -205,7 +225,12 @@ fn an_unsaid_date_is_dropped() {
 #[test]
 fn a_partly_read_phrase_keeps_the_model_value() {
     let arguments = json!({"day": "viernes 4", "day_iso": "2026-12-04"});
-    let checked = check_dates(&arguments, "Mueve el informe al Viernes 4", NOW, NOW.date());
+    let checked = check_dates(
+        &arguments,
+        "Mueve el informe al Viernes 4",
+        NOW,
+        &DayRules::default(),
+    );
     assert_eq!(checked.len(), 1);
     assert_eq!(
         checked[0].check,
@@ -213,7 +238,12 @@ fn a_partly_read_phrase_keeps_the_model_value() {
     );
 
     let arguments = json!({"day": "mañana", "day_iso": "2026-11-27"});
-    let checked = check_dates(&arguments, "Recuérdame MAÑANA llamar", NOW, NOW.date());
+    let checked = check_dates(
+        &arguments,
+        "Recuérdame MAÑANA llamar",
+        NOW,
+        &DayRules::default(),
+    );
     assert_eq!(checked[0].check, DateCheck::Agree("2026-11-27".to_owned()));
 }
 

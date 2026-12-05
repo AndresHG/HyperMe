@@ -13,7 +13,7 @@ use hyperme_core::config::Config;
 use hyperme_core::tasks::DayRules;
 use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
-use time::macros::{date, datetime};
+use time::macros::datetime;
 
 /// What a fake model was asked.
 #[derive(Debug, Clone)]
@@ -97,7 +97,7 @@ fn failed(kind: ErrorKind, message: &str) -> Result<ModelAnswer, Error> {
 fn context() -> Context {
     Context {
         now: datetime!(2026-11-26 09:00),
-        today: date!(2026 - 11 - 26),
+        rules: DayRules::default(),
         time_zone: "Europe/Madrid".to_owned(),
         app: Some("Notes".to_owned()),
         dictionary: "\n\nThe speaker's dictionary: HyperMe.".to_owned(),
@@ -413,19 +413,22 @@ async fn a_disagreeing_date_keeps_both() {
 
 /// AC-6 (R-11, spec 92 Day start): "tomorrow" said at 00:25 on Saturday 5 December, in
 /// Europe/Madrid with Day start 04:00, is still said on Friday's list, so it means Saturday 5; at
-/// 04:01 the day has turned and it means Sunday 6. The prompt names the same day.
+/// 04:01 the day has turned and it means Sunday 6. The prompt states the clock moment first, then
+/// the task list's day.
 #[tokio::test]
 async fn tomorrow_counts_from_the_day_start() {
     let rules = DayRules::default();
     for (now, today, tomorrow) in [
         (
             datetime!(2026-12-05 00:25),
-            "Friday 2026-12-04",
+            "Now is Saturday 2026-12-05 00:25, time zone Europe/Madrid. The task list's day is \
+still Friday 2026-12-04 (the day turns over at 04:00), so \"today\" means Friday and \"tomorrow\" \
+Saturday; times and \"in N hours\" count from now.",
             "2026-12-05",
         ),
         (
             datetime!(2026-12-05 04:01),
-            "Saturday 2026-12-05",
+            "Now is Saturday 2026-12-05 04:01, time zone Europe/Madrid. The frontmost app",
             "2026-12-06",
         ),
     ] {
@@ -437,7 +440,7 @@ async fn tomorrow_counts_from_the_day_start() {
         )]);
         let context = Context {
             now,
-            today: rules.day_of(now),
+            rules,
             time_zone: "Europe/Madrid".to_owned(),
             ..context()
         };
@@ -453,7 +456,7 @@ async fn tomorrow_counts_from_the_day_start() {
             "{now}"
         );
         let system = &fields.asked()[0].system;
-        assert!(system.contains(&format!("Today is {today}")), "{system}");
+        assert!(system.contains(today), "{system}");
     }
 }
 
