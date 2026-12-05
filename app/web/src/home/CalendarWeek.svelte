@@ -62,6 +62,7 @@
     {#snippet head()}
       <div class="row heads">
         <span class="gutter"></span>
+        <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
         {#each days as day, i (i)}
           <button class="head" data-day={day.day} title="Open {day.weekday} in Day view" onclick={() => openDay(day.day)}>
             <span class="weekday">{short(day.weekday)}</span>
@@ -72,6 +73,7 @@
       {#if anyStrip}
         <div class="row cells">
           <span class="gutter"></span>
+          <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
           {#each strip as s, i (i)}
             <div class="cell" data-day={s.day.day}>
               {#each s.events as e (e.key)}

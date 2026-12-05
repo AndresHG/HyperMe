@@ -103,6 +103,8 @@
     fetching = false;
     fetchToken += 1;
     shift = 0;
+    // A new range starts without the last one's error, so its own read shows "Loading…".
+    error = '';
     load();
   }
 
@@ -334,7 +336,8 @@
   function reveal(item: GridItem) {
     shift = startShowing(item, start, hours) - base;
   }
-  const loading = $derived(!!view && (!current || (current.outside && !current.fetched)));
+  // A failed read shows its error alone, never "Loading…" beside it (R-16).
+  const loading = $derived(!!view && !error && (!current || (current.outside && !current.fetched)));
   const status = $derived(loading ? 'Loading…' : (current?.freshness ?? ''));
 </script>
 

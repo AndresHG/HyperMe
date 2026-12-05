@@ -95,6 +95,7 @@
   {#if head}<div class="top">{@render head()}</div>{/if}
   <div class="edge earlier">
     <span class="gutter"><button class="shift" aria-label="Earlier hours" title="Earlier (⇧↑)" disabled={start <= 0} onclick={() => shift(-1)}>↑</button></span>
+    <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
     {#each edges as e, i (i)}
       <span class="note" data-day={e.day}>{#if e.before}{@const item = e.before}<button onclick={() => reveal(item)}>{e.earlier.length} earlier</button>{/if}</span>
     {/each}
@@ -107,6 +108,7 @@
         {/each}
       </div>
       <div class="columns" class:wide>
+        <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
         {#each days as day, i (i)}
           <div class="column" data-day={day.day} role="list" aria-label="{day.weekday} {day.date}">
             {#each inner as h (h)}<i class="line" style:top="{px(h * 60)}px" aria-hidden="true"></i>{/each}
@@ -176,6 +178,7 @@
   </div>
   <div class="edge later">
     <span class="gutter"><button class="shift" aria-label="Later hours" title="Later (⇧↓)" disabled={start + hours >= 24} onclick={() => shift(1)}>↓</button></span>
+    <!-- Keyed by position: a step reuses these, so any local state in a child carries to the next range (#499). -->
     {#each edges as e, i (i)}
       <span class="note" data-day={e.day}>{#if e.after}{@const item = e.after}<button onclick={() => reveal(item)}>{e.later.length} later</button>{/if}</span>
     {/each}

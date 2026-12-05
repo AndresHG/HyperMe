@@ -3117,6 +3117,56 @@ test('calendar-week-step-keeps-the-grid', async ({ page }) => {
   expect(await kept()).toEqual([true, true]);
 });
 
+// Review of PR 524: Day view stays mounted through a step now, so a strip opened with "+N more"
+// belongs to its day: the next day opens with its strip closed.
+test('calendar-day-more-closes-on-step', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        const answer = window.__fixtureCalendar(args);
+        const sample = window.__fixtureCalendar({ from: '2026-11-27', to: '2026-11-28', fetch: false }).days[0].tasks[0];
+        for (const d of answer.days) {
+          for (let n = 0; n < 7; n++) d.tasks.push({ ...sample, id: 9000 + n, title: `Extra ${d.day} ${n}` });
+        }
+        return answer;
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await page.locator('.strip .more').click();
+  await expect(page.locator('.strip.open')).toHaveCount(1);
+  await expect(page.locator('.strip .more')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Saturday 28 November 2026');
+  await expect(page.locator('.strip')).toHaveCount(1);
+  await expect(page.locator('.strip.open')).toHaveCount(0);
+  await expect(page.locator('.strip .more')).toBeVisible();
+});
+
+// Review of PR 524 (R-16): a read that fails after a step shows the failure alone; the blank
+// days it leaves are not "Loading…".
+test('calendar-week-failed-read-is-not-loading', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = {
+      ...overrides,
+      calendar_range: (args) => {
+        if (args.from === '2026-11-30') throw new Error('Could not read the calendar');
+        return window.__fixtureCalendar(args);
+      },
+    };
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.week .block').first()).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar .error')).toContainText('Could not read the calendar');
+  await expect(page.locator('.week .head .date')).toHaveText(['30', '1', '2', '3', '4', '5', '6']);
+  await expect(page.locator('.grid .loading')).toHaveCount(0);
+  await expect(page.locator('#calendar-status')).toHaveCount(0);
+  await expect(page.locator('.week .block')).toHaveCount(0);
+});
+
 // Spec 232 slice B2 (AC-17, AC-19; R-26, R-33, R-35a, R-36): with the 0.3 preview, a Google
 // account page offers "Default for events" and, for an account signed in before, "Sign in again
 // to let Hyper add events" with Sign in; the setup sheet and Privacy say what Hyper may do with
