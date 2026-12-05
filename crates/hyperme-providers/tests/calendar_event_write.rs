@@ -353,3 +353,64 @@ async fn ac18_words_that_say_skip_the_card_write_nothing_without_enter() {
     assert_eq!(card.shown.lock().unwrap().len(), 1, "the card was shown");
     assert!(mcp.tool_calls().is_empty());
 }
+
+/// R-31 (review of PR 517): offline at ↵, a server that refuses the connection opens no
+/// session, so nothing was sent: `Unreachable`, which the card shows as "No connection: the
+/// event was not added", never as "may have been added".
+#[tokio::test]
+async fn a_refused_connection_is_unreachable_and_sends_nothing() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    drop(listener); // Nothing listens there now: the connection is refused.
+    let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());
+    store.set("google:personal", "fake-token").unwrap();
+    let server = RemoteServer::new(
+        "calendar",
+        &url,
+        Arc::new(AccountAuth::stored(store, "google:personal", None)),
+        Arc::new(MemoryRequestLog::default()),
+        Arc::new(|| Date::from_calendar_date(2026, Month::December, 1).unwrap()),
+    );
+    let error = run(
+        &server,
+        &connectors(),
+        &lunch(),
+        &card(Decision::Enter),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            ActionError::Connector(ConnectorError::Unreachable(_))
+        ),
+        "{error:?}"
+    );
+}
+
+/// The same holds for a write that failed after its session opened: the fake answers the call
+/// itself with 503, so the write may have been made (`Transport`, "may have been added").
+#[tokio::test]
+async fn a_failure_after_the_session_opened_is_transport() {
+    let (mcp, server) = world().await;
+    // Opens the session first with a read, so the next request is the call itself.
+    let _ = server.list_tools().await;
+    mcp.fail_next(1);
+    let error = run(
+        &server,
+        &connectors(),
+        &lunch(),
+        &card(Decision::Enter),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        !matches!(
+            error,
+            ActionError::Connector(ConnectorError::Unreachable(_))
+        ),
+        "{error:?}"
+    );
+}

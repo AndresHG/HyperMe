@@ -151,6 +151,11 @@ fn open_is_the_events_google_calendar_page() {
         "http://calendar.google.com/calendar/event?eid=x",
         "https://calendar.google.com.example.test/event",
         "https://example.test/calendar/event",
+        "https://www.google.com/calendar/../url?q=https://example.test",
+        "https://www.google.com/url?q=https://example.test",
+        "https://calendar.google.com:8443/calendar/event?eid=x",
+        "https://user@calendar.google.com/calendar/event?eid=x",
+        "javascript:alert(1)",
     ] {
         assert_eq!(event::open_link(&json!({"htmlLink": bad})), None, "{bad}");
     }
@@ -296,4 +301,53 @@ async fn a_sync_after_the_write_leaves_one_copy() {
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0].id, "abc123");
     assert_eq!(CREATE_EVENT, "create_event");
+}
+
+/// AC-16 (review of PR 517): an all-day event from the write's answer is put at local midnight
+/// in the Mac's zone, all day, and the next sync leaves one copy.
+#[tokio::test]
+async fn an_all_day_event_is_put_at_local_midnight_and_synced_once() {
+    let cache = MemoryEvents::default();
+    let pull = google_pull();
+    let all_day = json!({
+        "id": "day1", "summary": "Offsite", "status": "confirmed",
+        "start": {"date": "2026-12-03"}, "end": {"date": "2026-12-04"},
+        "htmlLink": "https://calendar.google.com/calendar/event?eid=day1",
+    });
+    let put = sync::put_made(&cache, "google:personal", &pull, &all_day, now(), &Madrid);
+    assert_eq!(put, Ok(true));
+    let span = |c: &MemoryEvents| {
+        c.between(
+            None,
+            UtcDateTime::UNIX_EPOCH,
+            now() + time::Duration::days(30),
+        )
+        .unwrap()
+    };
+    let all = span(&cache);
+    assert_eq!(all.len(), 1);
+    assert!(all[0].all_day);
+    // Midnight of 3 December in Madrid is 23:00 UTC the day before.
+    assert_eq!(
+        all[0].start,
+        UtcDateTime::new(date(Month::December, 2), Time::from_hms(23, 0, 0).unwrap())
+    );
+    let google = Calendar {
+        answer: json!({"events": [all_day]}),
+        calls: Mutex::new(0),
+    };
+    sync::pull_events(
+        &google,
+        &cache,
+        &MemoryTaskStore::default(),
+        "google:personal",
+        &pull,
+        now(),
+        &Madrid,
+    )
+    .await
+    .unwrap();
+    let after = span(&cache);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert!(after[0].all_day);
 }

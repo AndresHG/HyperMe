@@ -42,6 +42,9 @@ pub const NO_CONNECTION: &str = "No connection: the event was not added";
 /// The done card's line on undo (R-29): Google's endpoint has no delete tool, so there is no ⌘Z.
 pub const UNDO_LINE: &str = "To undo it, open it and delete it in Google Calendar";
 
+/// The card's line when Google answered the write with an error: never its own words.
+pub const GOOGLE_REFUSED: &str = "Google refused the event; nothing was added";
+
 /// The card's line when the account's sign-in lacks the write scope (R-33), for writes only.
 pub fn sign_in_again(label: &str) -> String {
     format!("Sign in again to let Hyper add events to {label}")
@@ -180,12 +183,46 @@ fn on_error(
         ActionError::Connector(ConnectorError::ScopeMissing(_)) => {
             (not_added_view(&sign_in_again(label)), "scope missing")
         }
+        ActionError::Connector(ConnectorError::Unreachable(_)) => (offline_view(), "unreachable"),
         ActionError::Connector(ConnectorError::Transport(_)) => {
             // The request may have reached Google before the connection failed.
             (may_have_view(), "transport")
         }
+        // Never the server's words: they may quote the event (security review of PR 517).
+        ActionError::Connector(ConnectorError::Server(_)) => {
+            (not_added_view(GOOGLE_REFUSED), "server")
+        }
         ActionError::Refused(line) => (not_added_view(line), "refused"),
         ActionError::Connector(other) => (not_added_view(&other.to_string()), "connector"),
+    }
+}
+
+/// What a plan comes to before any write: its preview card, or, refused, a notice whose
+/// command the caller ends (once: `run`, `typed` or a retry), with Paste as text when no History
+/// entry keeps the words (review of PR 517).
+pub fn card_for(
+    result: Result<EventPlan, hyperme_core::commands::event::EventError>,
+    said: Said,
+) -> (crate::voice_commands::Step, CommandView) {
+    match result {
+        Ok(plan) => {
+            let view = card_view(&plan, crate::voice_commands::words_unkept(&said));
+            (
+                crate::voice_commands::Step::Event {
+                    step: Step::Card(Box::new(plan)),
+                    said: Some(said),
+                },
+                view,
+            )
+        }
+        Err(error) => {
+            let words = crate::voice_commands::unkept(Some(&said));
+            let view = CommandView {
+                second: words.as_ref().map(|_| "Paste as text".to_owned()),
+                ..refused_view(&error)
+            };
+            (crate::voice_commands::Step::Notice(words), view)
+        }
     }
 }
 
@@ -228,48 +265,42 @@ mod app {
     }
 
     /// A valid `create_event` call: its plan and preview card, or the card that says why not
-    /// (R-24 to R-27). `words` is the command with the name stripped. Nothing is written; the
-    /// plan carries the Mac's zone for the write.
-    pub fn planned(
+    /// (R-24 to R-27). `said.text` is the command with the name stripped. Nothing is written;
+    /// the plan carries the Mac's zone for the write. Planned off the async threads: it reads
+    /// the cache in SQLite (review of PR 517).
+    pub async fn planned(
         app: &AppHandle,
-        args: &serde_json::Value,
+        args: serde_json::Value,
         said: Said,
-        registry: &hyperme_core::registry::Registry,
-        connectors: &hyperme_core::config::Connectors,
+        registry: hyperme_core::registry::Registry,
+        connectors: hyperme_core::config::Connectors,
     ) -> (crate::voice_commands::Step, CommandView) {
-        let store = crate::tasks::task_store(app).ok();
-        let cache: &dyn EventStore = match &store {
-            Some(store) => &**store,
-            None => &NoCache,
-        };
-        let now = MacClock.now();
-        match event::plan(
-            args, &said.text, registry, connectors, now, &MacClock, cache,
-        ) {
-            Ok(plan) => {
-                let plan = plan.in_zone(&hyperme_platform::presence::zone_name());
-                let view = card_view(&plan, crate::voice_commands::words_unkept(&said));
-                (
-                    crate::voice_commands::Step::Event {
-                        step: Step::Card(Box::new(plan)),
-                        said: Some(said),
-                    },
-                    view,
-                )
-            }
-            Err(error) => refused(app, said, &error),
-        }
-    }
-
-    /// A plan refused: the command ends failed, and the card says why with no ↵.
-    fn refused(
-        app: &AppHandle,
-        mut said: Said,
-        error: &EventError,
-    ) -> (crate::voice_commands::Step, CommandView) {
-        // The kind only: the error may hold the user's words or the event (B3).
-        said.steps.push("Not planned".to_owned());
-        ended_failed(app, &said, refused_view(error))
+        let app = app.clone();
+        let words = said.text.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let store = crate::tasks::task_store(&app).ok();
+            let cache: &dyn EventStore = match &store {
+                Some(store) => &**store,
+                None => &NoCache,
+            };
+            event::plan(
+                &args,
+                &words,
+                &registry,
+                &connectors,
+                MacClock.now(),
+                &MacClock,
+                cache,
+            )
+            .map(|plan| plan.in_zone(&hyperme_platform::presence::zone_name()))
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(EventError::Refused(
+                "The event could not be planned".to_owned(),
+            ))
+        });
+        card_for(result, said)
     }
 
     /// Ends the command failed now; `view` only informs.
@@ -295,15 +326,15 @@ mod app {
 
     /// Settles a card's "Checking for clashes…" with one read of that day on the plan's own
     /// account (R-27): never holding the card back, cut off by `check_clashes` after 2 s, and
-    /// shown only while the card `serial` is still on screen.
-    pub fn spawn_clashes(app: &AppHandle, serial: u64, view: CommandView, plan: EventPlan) {
+    /// shown only while that card (`view.serial`) still holds its step.
+    pub fn spawn_clashes(app: &AppHandle, view: CommandView, plan: EventPlan) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let found = read_clashes(&app, &plan).await;
-            if crate::runtime::command_serial(&app) != Some(serial) {
-                return;
-            }
             let view = refill(view, &plan.clashes, &found);
+            // An update: `show_card` shows it only if the card `serial` still holds its step,
+            // checked under the runtime's lock, so after ↵ (which takes the step) or Esc a late
+            // answer never puts the old preview back (security review of PR 517).
             crate::runtime::show_card(&app, crate::pill::Card::Command(view), true);
         });
     }
@@ -447,6 +478,15 @@ mod app {
                     crate::voice_commands::Step::Notice(None),
                     not_added_view("Nothing was added"),
                 )
+            }
+            // R-31: no session could open, so nothing was sent: the offline card, with Copy.
+            Err(hyperme_providers::actions::ActionError::Connector(
+                hyperme_providers::mcp::ConnectorError::Unreachable(_),
+            )) => {
+                tracing::warn!("event write: unreachable");
+                said.steps
+                    .push("Offline: the event was not added".to_owned());
+                offline(said)
             }
             Err(error) => {
                 let (view, kind) = on_error(&error, &plan.label);
@@ -620,6 +660,17 @@ mod tests {
         );
         assert_eq!(view.main, None);
         assert_eq!(kind, "scope missing");
+        // Google's own error words never reach the card: they may quote the event.
+        let (view, kind) = on_error(
+            &ActionError::Connector(ConnectorError::Server("Lunch with Sam: bad".to_owned())),
+            "personal",
+        );
+        assert_eq!(
+            view.lines,
+            vec!["Google refused the event; nothing was added"]
+        );
+        assert_eq!(view.main, None);
+        assert_eq!(kind, "server");
     }
 
     /// R-29: the done card says where, how to undo, and offers Open only with the event's page;
@@ -643,6 +694,64 @@ mod tests {
         assert_eq!(view.main.as_deref(), Some("Copy"));
         assert_eq!(end_when_let_go(&Step::Offline), End::Failed);
         assert_eq!(end_when_let_go(&Step::Added(None)), End::Dropped);
+    }
+
+    fn said(dictation: Option<i64>) -> Said {
+        Said {
+            words: "Hyper, put lunch on my calendar".to_owned(),
+            pid: None,
+            dictation,
+            tool: "create_event".to_owned(),
+            text: "put lunch on my calendar".to_owned(),
+            label: "Event",
+            class: "outside",
+            fields: None,
+            field: None,
+            steps: Vec::new(),
+            link: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        }
+    }
+
+    /// Review of PR 517: a refused plan is a notice whose command is ended once, by its caller
+    /// (`run`, `typed` or a retry), not here too; with no History entry keeping the words it
+    /// offers Paste as text, and with one it does not. A plan is the preview card.
+    #[test]
+    fn a_refused_plan_is_a_notice_ended_once_by_its_caller() {
+        let (step, view) = card_for(Err(EventError::NoDefault), said(None));
+        let crate::voice_commands::Step::Notice(Some(words)) = step else {
+            panic!("a notice that keeps the words");
+        };
+        assert_eq!(words.words, "Hyper, put lunch on my calendar");
+        assert_eq!(view.second.as_deref(), Some("Paste as text"));
+        assert_eq!(view.main, None);
+        let (step, view) = card_for(Err(EventError::NoDefault), said(Some(7)));
+        assert!(matches!(step, crate::voice_commands::Step::Notice(None)));
+        assert_eq!(view.second, None);
+        let (step, view) = card_for(Ok(plan(Clashes::Found(vec![]))), said(Some(7)));
+        assert!(matches!(
+            step,
+            crate::voice_commands::Step::Event {
+                step: Step::Card(_),
+                said: Some(_)
+            }
+        ));
+        assert_eq!(view.main.as_deref(), Some("Add to calendar"));
+    }
+
+    /// R-31 (review of PR 517): offline at ↵, no session opened, so nothing was sent: the
+    /// offline card with Copy, never "may have been added".
+    #[test]
+    fn unreachable_at_enter_is_the_offline_card() {
+        let (view, kind) = on_error(
+            &ActionError::Connector(ConnectorError::Unreachable("refused".to_owned())),
+            "personal",
+        );
+        assert_eq!(view.lines, vec![NO_CONNECTION]);
+        assert_eq!(view.main.as_deref(), Some("Copy"));
+        assert_eq!(kind, "unreachable");
     }
 
     /// R-25: no time said shows what it has, "Say a time", and no ↵; other refusals say why.

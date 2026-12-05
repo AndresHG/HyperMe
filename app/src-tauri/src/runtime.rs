@@ -1644,7 +1644,7 @@ fn arm_command_card(
         crate::voice_commands::spawn_similar(app, serial, base, plan);
     }
     if let (Some(plan), Some(base)) = (event, base) {
-        crate::event_card::spawn_clashes(app, serial, base, plan);
+        crate::event_card::spawn_clashes(app, base, plan);
     }
     if done {
         // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has

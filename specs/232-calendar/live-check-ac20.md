@@ -16,6 +16,13 @@ title, no address, no account name, no event id, no time zone name.
 - Run a **test copy** built from this branch (data in `~/Library/Application Support/HyperMe Dev`),
   not the installed `~/Applications/HyperMe.app`, which stays as it is. Quit the test copy by its
   pid, never by name.
+- Only on a build that has the test copy's own Keychain service (`ai.hyperme.connector.dev`, the
+  separate PR from the security review of PR 517). Every connector entry of a service lives in
+  one shared item that each change rewrites whole, so a test copy on the installed app's service
+  (`ai.hyperme.connector`) could lose a token the installed app just refreshed. With that PR, the
+  test copy never touches the installed app's item.
+- Do not change the speech or cleanup keys in the test copy: those are shared with the installed
+  app.
 
 ## Steps
 
@@ -31,7 +38,10 @@ title, no address, no account name, no event id, no time zone name.
 
 2. Settings → Advanced: turn the 0.3 preview on, quit the test copy (`kill <pid>`) and start it
    again (step 1, second command).
-3. Settings → Connectors → Google: add an account labelled `livecheck` with the calendar on.
+3. Settings → Connectors → Google. The test copy has its own Keychain service, so it does not
+   see the installed app's OAuth client: enter the OAuth client once here (the same client ID and
+   secret as in the installed app, from where you keep them). Then add an account labelled
+   `livecheck` with the calendar on.
    **Check:** Google's consent page asks to read the calendar and to "view and edit events" on it
    (`calendar.events`), together, and never "see, edit, share and permanently delete all the
    calendars" (the full scope). After consent, the account row shows **Default for events** (or
@@ -51,16 +61,26 @@ title, no address, no account name, no event id, no time zone name.
    next sync; after **Refresh** (or the next sync) still one copy.
 8. Delete the test event by hand in Google Calendar. **Check:** it is gone.
 9. **Clean-up, local only.** Quit the test copy (`kill <pid>`). Delete the test copy's own
-   Keychain entry, and nothing else:
+   Keychain item, which holds only what step 3 entered (the OAuth client and the `livecheck`
+   token), and nothing of the installed app:
 
    ```bash
-   security delete-generic-password -s ai.hyperme.connector -a google:livecheck
+   security delete-generic-password -s ai.hyperme.connector.dev -a "HyperMe keys"
    ```
 
    Then remove the `livecheck` account block from
-   `~/Library/Application Support/HyperMe Dev/config.toml`. Never call Google's revoke endpoint.
+   `~/Library/Application Support/HyperMe Dev/config.toml`. Never call Google's revoke endpoint,
+   and never touch the `ai.hyperme.connector` item.
 
 ## Optional, if time allows
+
+- **Time zone** (the write sends the Mac's zone as `timeZone`). Only if it is easy for you: in
+  System Settings → General → Date & Time, turn off "Set time zone automatically" and pick a zone
+  a few hours from your Google account's zone. Restart the test copy, then repeat steps 5, 6 and 8.
+  **Check:** Google Calendar shows the event at the time the card showed, read in the Mac's zone
+  (Google Calendar shows it in the account's zone, so the clock time differs by the gap between
+  the two zones). Put the Mac's zone back afterwards. If this step is skipped, write in the
+  results that `timeZone` with the Mac's zone different from the account's is **unverified**.
 
 - Retry (R-30): with the network off, say an event command: the card says "No connection: the
   event was not added" with Copy. Back online, Retry that row on the Commands page: the preview

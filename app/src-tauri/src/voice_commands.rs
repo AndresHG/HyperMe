@@ -334,7 +334,7 @@ impl Step {
 
 /// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
 /// A button's command (Draft on a mail, spec 381) has no words to paste.
-fn unkept(said: Option<&Said>) -> Option<Said> {
+pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
     said.filter(|s| s.dictation.is_none() && !s.words.is_empty())
         .cloned()
 }
@@ -755,11 +755,12 @@ async fn work_out(
                 CREATE_EVENT => {
                     let (step, card) = crate::event_card::planned(
                         app,
-                        &call.arguments,
+                        call.arguments.clone(),
                         said,
-                        &connectors,
-                        &config.connectors,
-                    );
+                        connectors.clone(),
+                        config.connectors.clone(),
+                    )
+                    .await;
                     Ok(Some((step, Some(card))))
                 }
                 "add_tasks" | "update_task" | "finish_task" => {
@@ -2444,6 +2445,17 @@ mod tests {
         };
         assert_eq!(end, End::Failed);
         assert_eq!(why, "No connection: the event was not added");
+        // A refused plan (no default) ends once, here, with its line (review of PR 517).
+        let refused = crate::event_card::card_for(
+            Err(hyperme_core::commands::event::EventError::NoDefault),
+            said(None),
+        );
+        let Retried::Ended(end, why) = for_retry(Some((refused.0, Some(refused.1))), &[], true)
+        else {
+            panic!("a refused retry ends at once");
+        };
+        assert_eq!(end, End::Failed);
+        assert_eq!(why, "Choose a default for events in Settings → Connectors");
     }
 
     /// Spec 232 R-28: an event's card let go of (Esc) ends dropped, in one row, with no write;

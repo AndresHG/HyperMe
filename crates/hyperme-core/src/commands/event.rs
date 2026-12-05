@@ -170,18 +170,22 @@ pub fn created(answer: &Value) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-/// Google Calendar's own pages: the only places the done card's Open may go (R-29).
-const CALENDAR_PAGES: [&str; 2] = [
-    "https://calendar.google.com/",
-    "https://www.google.com/calendar/",
-];
-
-/// The event's Google Calendar page, for the done card's Open (R-29).
+/// The event's Google Calendar page, for the done card's Open (R-29): only an https link with no
+/// port to `calendar.google.com`, or to `www.google.com` under `/calendar/`, read with its dot
+/// segments resolved, so `…/calendar/../url?q=…` is not a Calendar page (security review of PR
+/// 517).
 pub fn open_link(event: &Value) -> Option<String> {
-    event["htmlLink"]
-        .as_str()
-        .filter(|link| CALENDAR_PAGES.iter().any(|page| link.starts_with(page)))
-        .map(str::to_owned)
+    let link = url::Url::parse(event["htmlLink"].as_str()?).ok()?;
+    let calendar = match link.host_str()? {
+        "calendar.google.com" => true,
+        "www.google.com" => link.path().starts_with("/calendar/"),
+        _ => false,
+    };
+    let plain = link.scheme() == "https"
+        && link.port().is_none()
+        && link.username().is_empty()
+        && link.password().is_none();
+    (calendar && plain).then(|| link.to_string())
 }
 
 /// The connector's event action, if it has one: the preset's `create_event`, plan only.
