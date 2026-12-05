@@ -94,6 +94,15 @@
   const date = dayFormat.format(new Date());
   const held = $derived(keys === 'held');
   const hint = $derived(keys === 'click' ? 'Click to choose' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
+  // The note line has something to say, so it takes room above the box (D-17, 3A).
+  const speaking = $derived(Boolean(offer || note || hint));
+  let noteLine = $state<HTMLElement | null>(null);
+  // When the line takes room the rows' area shrinks: the selected row stays in view.
+  $effect(() => {
+    if (speaking && selected >= 0) {
+      requestAnimationFrame(() => noteLine?.closest('#sheet')?.querySelector('.content .sel')?.scrollIntoView({ block: 'nearest' }));
+    }
+  });
   const lines = $derived(today.state === 'ready' ? today.value.page.lines : []);
   const items = $derived(dictations.state === 'ready' ? dictations.value : []);
   const counts = $derived<Record<SheetTab, number>>({
@@ -485,19 +494,18 @@
       {/if}
     </div>
     <div class="bottom">
-      <!-- The note line, above the box and only when it has something (D-17, 3A). -->
-      {#if offer || note || hint}
-        <footer>
-          {#if offer}
-            <!-- The offer's question is the app's own words around the issue's name: plain text. -->
-            <span class="note ask" aria-live="polite">{offer.question}</span>
-            <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held && offerKeys}<kbd>↵</kbd>{/if}</button>
-          {:else}
-            <span class="note" class:error={failed} aria-live="polite">{note}</span>
-          {/if}
-          {#if hint}<span class="hint">{hint}</span>{/if}
-        </footer>
-      {/if}
+      <!-- The note line, above the box; it takes room only when it has something (D-17, 3A), but
+           stays in the page so its live note is announced (review of PR 529). -->
+      <footer bind:this={noteLine} class:quiet={!speaking}>
+        {#if offer}
+          <!-- The offer's question is the app's own words around the issue's name: plain text. -->
+          <span class="note ask" aria-live="polite">{offer.question}</span>
+          <button class="yes" onclick={() => offer && closeAtSource(offer)}>Yes{#if held && offerKeys}<kbd>↵</kbd>{/if}</button>
+        {:else}
+          <span class="note" class:error={failed} aria-live="polite">{note}</span>
+        {/if}
+        {#if hint}<span class="hint">{hint}</span>{/if}
+      </footer>
       <!-- The ask box, on every tab (QS-1, R-23). It takes the keyboard only when pressed, or when
            the shortcut opened the sheet (R-24). A dictation's status shows after the words. -->
       <div class="ask-row">
@@ -515,7 +523,7 @@
             onblur={letGo}
             onkeydown={askKeys}
           />
-          {#if askStatus && draft.trim()}<span class="status">{askStatus}</span>{/if}
+          <span class="status" aria-live="polite">{askStatus && draft.trim() ? askStatus : ''}</span>
         </div>
       </div>
     </div>
@@ -558,7 +566,7 @@
   /* D-17, 2A: 8 pt here and a row's own 8 pt put every text 16 pt in, on the date's edge. */
   .content { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2); }
   .content.chat { padding: var(--space-2) var(--space-4); }
-  .content.chat .chat-links, .content.chat .empty, .content.chat .unread { margin-inline: 0; }
+  .content.chat .empty, .content.chat .unread { margin-inline: 0; }
   .list { display: flex; flex-direction: column; gap: var(--space-1); }
   .empty, .done-line { margin: var(--space-3) var(--space-2) 0; color: var(--color-label-secondary); }
   .unread { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) var(--space-2) 0; color: var(--color-label-secondary); }
@@ -570,15 +578,16 @@
   /* D-17, 3A and 4A: the note line sits above the box and shows only when it has something;
      an error is red on up to two lines, the hint readable. */
   .bottom { border-top: 1px solid var(--color-separator); }
-  footer { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-subheadline); color: var(--color-label-secondary); }
+  footer { display: flex; align-items: center; gap: var(--space-2); box-sizing: content-box; min-height: var(--control-height); padding: var(--space-1) var(--space-4); font-size: var(--text-subheadline); line-height: var(--leading-subheadline); color: var(--color-label-secondary); }
   .note { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note.error { color: var(--color-red-text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .hint { flex: none; }
   .ask { color: var(--color-label); }
-  .chat-links { display: flex; align-items: center; justify-content: space-between; margin: var(--space-3) var(--space-2) 0; }
+  .chat-links { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-3); }
   .new { flex: none; height: var(--control-height-small); padding: 0 var(--space-2); border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-control-bg); color: var(--color-label); font-size: var(--text-callout); }
   .ask-row { padding: var(--space-2) var(--space-4); }
-  footer + .ask-row { padding-top: 0; }
+  footer.quiet { height: 0; min-height: 0; padding-block: 0; overflow: hidden; }
+  footer:not(.quiet) + .ask-row { padding-top: 0; }
   /* A 28 pt field, as a macOS search field; the dictation's status sits after the words. */
   .field { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height-large); padding: 0 var(--space-3); box-sizing: border-box; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-fill); }
   .field:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
