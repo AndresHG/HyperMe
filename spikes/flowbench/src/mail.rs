@@ -787,7 +787,7 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), set.threads.len());
-        // Every address is on a reserved example domain.
+        // Every address is on the reserved example.test domain.
         let raw = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../crates/hyperme-quality/sets/mail/threads.json"),
@@ -797,9 +797,7 @@ mod tests {
             if let Some((_, domain)) = word.split_once('@') {
                 let domain = domain.trim_end_matches(['.', ':', ';', ']']);
                 assert!(
-                    ["example.com", "example.org", "example.net"]
-                        .iter()
-                        .any(|d| domain == *d || domain.ends_with(&format!(".{d}"))),
+                    domain == "example.test" || domain.ends_with(".example.test"),
                     "{word}"
                 );
             }
