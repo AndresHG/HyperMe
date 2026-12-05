@@ -711,9 +711,8 @@ mod tests {
         assert!(chat.second, "R-20b");
         assert_eq!(chat.words, "make it shorter");
         assert_eq!(chat.said, ["make it shorter"]);
-        assert_eq!(
-            format!("{chat:?}").contains("shorter"),
-            false,
+        assert!(
+            !format!("{chat:?}").contains("shorter"),
             "no words in Debug"
         );
         forget(|thread| thread != 9_001);

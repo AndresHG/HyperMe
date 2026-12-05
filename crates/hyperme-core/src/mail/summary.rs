@@ -75,7 +75,7 @@ pub fn find<'a>(words: &str, threads: &'a [MailMeta], now: UtcDateTime) -> Found
         .collect();
     let best = matched.iter().any(|(_, by_sender)| *by_sender);
     matched.retain(|(_, by_sender)| *by_sender == best);
-    matched.sort_by(|(a, _), (b, _)| b.received_at.cmp(&a.received_at));
+    matched.sort_by_key(|(t, _)| std::cmp::Reverse(t.received_at));
     let mut found: Vec<&MailMeta> = matched.into_iter().map(|(t, _)| t).collect();
     match found.len() {
         0 => Found::None,
