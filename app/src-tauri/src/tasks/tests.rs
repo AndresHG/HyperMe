@@ -784,6 +784,50 @@ fn a_server_pull_reports_its_check_line() {
     );
 }
 
+/// A server that answers every read with an insufficient-scope refusal.
+struct ScopeRefused;
+
+impl hyperme_core::sync::ToolCaller for ScopeRefused {
+    async fn call(
+        &self,
+        _server: &str,
+        _tool: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        Err(hyperme_core::sync::SyncError::ScopeMissing(
+            "insufficient scope".to_owned(),
+        ))
+    }
+}
+
+/// AC-25, R-21a (spec 232; review of PR 555), spec 97 R-16b: a pull the account's grant does not allow is a job
+/// failure, so the job-failed alert can fire and Calendar never says "Updated" while every
+/// pull fails; the account is not marked for a new sign-in (security review of PR 450).
+#[test]
+fn a_pull_without_its_scope_is_a_job_failure() {
+    use hyperme_core::health::{AccountStatusStore, PullEnd};
+    let (registry, _) = google_with(&["personal"]);
+    let google = registry.get("google").unwrap();
+    let calendar = google.server("calendar").unwrap();
+    let store = store("scope-pull");
+    let pulled = block_on(pull_server(
+        &ScopeRefused,
+        &store,
+        google,
+        calendar,
+        "google:personal",
+        local(27, 9, 0),
+    ));
+    assert_eq!(pulled.end, PullEnd::Failed);
+    assert_eq!(pulled.failures.len(), 1, "{:?}", pulled.failures);
+    assert!(
+        pulled.failures[0].contains("could not reach the server"),
+        "{:?}",
+        pulled.failures
+    );
+    assert_eq!(store.sign_in_needed("google:personal"), Ok(false));
+}
+
 /// specs/166 R-14: the scheduler leaves a server alone while the user checks it.
 #[test]
 fn a_server_being_checked_is_left_to_the_user() {

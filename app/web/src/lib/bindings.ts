@@ -2462,6 +2462,8 @@ export type RangeView_Deserialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
@@ -2487,6 +2489,8 @@ export type RangeView_Serialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
