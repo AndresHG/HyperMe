@@ -255,9 +255,10 @@
     else if (k === 'pop-out') popOut(tab, tab === 'chat' && chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null);
     else if (k === 'escape') {
       // Esc cancels a dictation into the box first, rather than the close ending it, which
-      // would keep its words on the clipboard (review of the microphone).
-      if (listening) commands.sheetAskDictate(true).catch(() => {});
-      onclose();
+      // would keep its words on the clipboard; the close waits, so the engine gets Esc before
+      // the close's key-up (review of the microphone).
+      if (listening) commands.sheetAskDictate(true).catch(() => {}).finally(onclose);
+      else onclose();
     }
     else if (k.startsWith('tab-')) {
       const t = TABS[Number(k.slice(4)) - 1];

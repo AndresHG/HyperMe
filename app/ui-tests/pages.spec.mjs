@@ -1898,12 +1898,17 @@ test('sheet-ask-microphone', async ({ page }) => {
 // R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
 // (the box let go meanwhile) cancels it before the sheet closes, rather than the close ending
 // it with its words kept on the clipboard.
+// The close waits for the cancel, so the engine gets Esc before the close's key-up (review).
 test('sheet-esc-cancels-the-microphone', async ({ page }) => {
-  await openSheet(page);
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
+  });
   await page.evaluate(() => window.__mockEmit('ask-listening', true));
   await sheetKey(page, 'escape');
-  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
-  expect(await invokes(page, 'sheet_close')).toHaveLength(1);
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
+  expect(await invokes(page, 'sheet_close')).toHaveLength(0);
+  await page.evaluate(() => window.__cancelDone(false));
+  await expect.poll(() => invokes(page, 'sheet_close')).toHaveLength(1);
 });
 
 // D-17 (the owner's picks of 5 December 2026, 1A, 3A and 4A): the line above the ask box shows
