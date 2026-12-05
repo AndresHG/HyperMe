@@ -203,7 +203,10 @@ question (2 December 2026).
   breathing three times (3.2 s each), then a still ring while anything unseen remains (U-13). No
   number on the bubble. "Something" is: a new item in Today (a task captured by voice, a task
   newly unblocked, an item from a sync; today's signal for Home's sidebar dot, spec 92 R-21), and
-  each new waiting item of R-17.
+  each new waiting item of R-17. Spec 92 R-21 was amended on 5 December 2026 (owner, 5 December
+  2026, picked "Since you last looked"): with no morning card today, a new item in Today is one
+  that arrived after the last look at Today, or after Day start with no look yet, so the mark
+  shows on weekends and before the card too.
   Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
   mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
   Hyper's head, with a short finite moment when something arrives during the run (the ring's
