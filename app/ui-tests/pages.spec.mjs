@@ -61,6 +61,45 @@ async function open(page, url, size = { width: 900, height: 600 }) {
   await page.waitForLoadState('networkidle');
 }
 
+// Text and controls in the open sheet on top that sit closer to its edges than the sheet's own
+// inset (--space-5, Sheet's `medium` and `alert`), or outside it, and content whose nearest text
+// is not at that inset (padding twice). The command details sheet once drew everything flush
+// against its edges because nothing gave it that inset (5 December 2026). Words are measured,
+// not whole text runs: a space that ends a wrapped `pre-wrap` line hangs past the line's end on
+// some fonts (Linux), and is not ink.
+async function edgeProblems(page) {
+  return page.locator('[role="dialog"][aria-modal="true"]').last().evaluate((sheet) => {
+    const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-5'));
+    const box = sheet.getBoundingClientRect();
+    const below = sheet.scrollHeight - sheet.clientHeight - sheet.scrollTop;
+    const problems = [];
+    const nearest = { left: Infinity, top: Infinity };
+    const range = document.createRange();
+    const words = (n) => [...n.textContent.matchAll(/\S+/g)].flatMap((m) => {
+      range.setStart(n, m.index);
+      range.setEnd(n, m.index + m[0].length);
+      return [...range.getClientRects()];
+    });
+    for (const el of sheet.querySelectorAll('*')) {
+      const control = el.matches('button, input, textarea, select, pre');
+      const text = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+      const rects = control ? [el.getBoundingClientRect()] : text.flatMap(words);
+      for (const r of rects) {
+        if (r.width === 0 || r.height === 0) continue;
+        const gap = Math.min(r.left - box.left, box.right - r.right, r.top - box.top + sheet.scrollTop, box.bottom - r.bottom + below);
+        nearest.left = Math.min(nearest.left, r.left - box.left);
+        nearest.top = Math.min(nearest.top, r.top - box.top + sheet.scrollTop);
+        if (gap < inset - 0.5) problems.push(`${Math.round(gap)}px from the sheet's edge: "${(el.textContent || el.tagName).trim().slice(0, 30)}"`);
+      }
+    }
+    // The nearest ink sits at the inset, give or take a line's leading: not twice as far in.
+    if (Math.abs(nearest.left - inset) > 1 || Math.abs(nearest.top - inset) > 4) {
+      problems.push(`content starts ${Math.round(nearest.left)}px, ${Math.round(nearest.top)}px in, not ${inset}px`);
+    }
+    return problems;
+  });
+}
+
 const home = [
   ['home', 'home.html#home'],
   ['history', 'home.html#history'],
@@ -618,6 +657,7 @@ test('history-details', async ({ page }) => {
   await expect(sheet.locator('.stages')).toBeVisible();
   await expect(page).toHaveScreenshot('history-details.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
 });
@@ -676,6 +716,100 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
     if (!query) expect(await layoutProblems(page)).toEqual([]);
   });
 }
+
+// A disabled primary button looks disabled, as a Mac's default button does: the disabled default
+// button's fill, border and text, never the accent; pressing it changes nothing.
+test('controls-disabled-primary', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderColor, color: s.color, filter: s.filter }; };
+  const primary = await page.getByRole('button', { name: 'Primary', exact: true }).evaluate(look);
+  const plain = await page.getByRole('button', { name: 'Disabled', exact: true }).evaluate(look);
+  const button = page.getByRole('button', { name: 'Primary disabled' });
+  await expect(button).toBeDisabled();
+  const disabled = await button.evaluate(look);
+  expect(disabled.bg).not.toBe(primary.bg);
+  expect(disabled).toEqual(plain);
+  const box = await button.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await button.evaluate(look)).toEqual(plain);
+  await page.mouse.up();
+});
+
+// Review of PR 519: a pressed primary button keeps an accent fill (--color-accent-strong, "the
+// accent, pressed"), never the default button's --color-pressed. Read straight after mouse.down.
+const fills = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color }; };
+const token = (page, name) => page.evaluate((n) => {
+  const probe = document.createElement('i');
+  probe.style.backgroundColor = `var(${n})`;
+  document.body.append(probe);
+  const value = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return value;
+}, name);
+async function pressedLook(page, locator) {
+  const box = await locator.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const look = await locator.evaluate(fills);
+  // Let go elsewhere, so the press is not a click.
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  return look;
+}
+
+test('controls-primary-pressed', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  const strong = await token(page, '--color-accent-strong');
+  for (const name of ['Primary', 'Large']) {
+    const look = await pressedLook(page, page.getByRole('button', { name, exact: true }));
+    expect(look.bg).toBe(strong);
+    expect(look.bg).not.toBe(await token(page, '--color-pressed'));
+  }
+});
+
+test('settings-main-pressed', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('diagnostics'));
+  const button = page.getByRole('button', { name: 'Report a problem…' });
+  await expect(button).toBeVisible();
+  expect((await pressedLook(page, button)).bg).toBe(await token(page, '--color-accent-strong'));
+  await expect(page.locator('#report')).toHaveCount(0);
+});
+
+// The Svelte Button, .ui-button.primary and .ui-native button.main look the same in every state.
+test('controls-primary-parity', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  await page.evaluate(() => {
+    const line = document.createElement('div');
+    line.className = 'ui-native';
+    line.innerHTML = '<button class="main">Main</button> <button class="main" disabled>Main off</button> '
+      + '<button class="ui-button primary">Ui primary</button> <button class="ui-button primary" disabled>Ui primary off</button>';
+    document.querySelector('main').prepend(line);
+  });
+  const kinds = {
+    svelte: ['Primary', 'Primary disabled'],
+    native: ['Main', 'Main off'],
+    css: ['Ui primary', 'Ui primary off'],
+  };
+  const states = {};
+  for (const [kind, [on, off]] of Object.entries(kinds)) {
+    const enabled = page.getByRole('button', { name: on, exact: true });
+    const disabled = page.getByRole('button', { name: off, exact: true });
+    await page.mouse.move(0, 0);
+    const rest = await enabled.evaluate(fills);
+    await enabled.hover();
+    const hover = await enabled.evaluate(fills);
+    const pressed = await pressedLook(page, enabled);
+    const off1 = await disabled.evaluate(fills);
+    const offPressed = await pressedLook(page, disabled);
+    states[kind] = { rest, hover, pressed, disabled: off1, disabledPressed: offPressed };
+  }
+  expect(states.native).toEqual(states.svelte);
+  expect(states.css).toEqual(states.svelte);
+  expect(states.svelte.disabledPressed).toEqual(states.svelte.disabled);
+  expect(states.svelte.pressed.bg).toBe(await token(page, '--color-accent-strong'));
+});
 
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
@@ -1026,6 +1160,20 @@ test('home-commands', async ({ page }) => {
   await expect(sheet.locator('.bar')).toHaveCount(2);
   await expect(sheet.locator('.bar').first()).toContainText('Keywords');
   await expect(sheet.locator('#command-retry-of')).toBeVisible();
+  // The sheet keeps its content off its edges, at Home's default size and at its smallest
+  // (home.rs, DEFAULT_SIZE and MIN_SIZE), in light and dark (owner's report, 5 December 2026).
+  await expect(page).toHaveScreenshot('home-commands-details.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  await page.setViewportSize({ width: 720, height: 480 });
+  await expect(page).toHaveScreenshot('home-commands-details-small.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  // Scrolled to its end, the buttons keep the same inset from the bottom.
+  await page.locator('[role="dialog"]').evaluate((d) => (d.scrollTop = d.scrollHeight));
+  await expect(page).toHaveScreenshot('home-commands-details-small-end.png');
+  expect(await edgeProblems(page)).toEqual([]);
+  await page.setViewportSize({ width: 900, height: 600 });
   // The command's own trace, by its row (review of PR 365), not the history id's.
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_trace').map((c) => c.args.id))).toEqual([4]);
 });

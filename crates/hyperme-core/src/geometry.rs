@@ -1377,4 +1377,83 @@ mod tests {
         assert_eq!(s.frame.size(), SHEET_MIN);
         assert!(LAPTOP.holds(&s.frame, MARGIN));
     }
+
+    // ---- Regression coverage around the bug of 5 December 2026 (the sheet "in very weird
+    // places"); these pass on master too, the bug was in the Swift bubble ----
+
+    /// The owner's built-in screen's usable area (1512 × 982 pt, menu bar 33 pt, Dock 65 pt), a
+    /// screen to its left and one above it, both with negative origins, as macOS arranges them.
+    const BUILT_IN: Rect = Rect {
+        x: 0.0,
+        y: 33.0,
+        width: 1512.0,
+        height: 884.0,
+    };
+    const LEFT_OF_IT: Rect = Rect {
+        x: -1920.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1050.0,
+    };
+    const ABOVE_IT: Rect = Rect {
+        x: -2456.0,
+        y: -1415.0,
+        width: 2560.0,
+        height: 1415.0,
+    };
+
+    /// R-9, R-10: the bubble let go in each of the 9 thirds of a screen (3 across, 3 down) snaps
+    /// to that screen, even among screens at negative coordinates, and the sheet opens on the
+    /// side the owner's rule gives, 8 pt from the bubble, never over it, 12 pt inside that
+    /// screen. Top row: down and right, straight down, down and left; middle row: up and right
+    /// from the left edge, straight up from the bottom centre, up and left from the right edge;
+    /// bottom row: up and right, straight up, up and left.
+    #[test]
+    fn each_third_of_each_screen_opens_the_sheet_beside_the_bubble_on_that_screen() {
+        use PanelSide::*;
+        let screens = [BUILT_IN, LEFT_OF_IT, ABOVE_IT];
+        let expected = [
+            [DownRight, Below, DownLeft],
+            [UpRight, Above, UpLeft],
+            [UpRight, Above, UpLeft],
+        ];
+        for (index, area) in screens.into_iter().enumerate() {
+            for (row, sides) in expected.iter().enumerate() {
+                for (column, &side) in sides.iter().enumerate() {
+                    let centre = pt(
+                        area.x + area.width * (2.0 * column as f64 + 1.0) / 6.0,
+                        area.y + area.height * (2.0 * row as f64 + 1.0) / 6.0,
+                    );
+                    let what = format!("third ({column}, {row}) of {area:?}");
+                    let (on, place) = snap(centre, &screens).expect("a screen");
+                    assert_eq!(on, index, "{what}");
+                    assert!(area.holds(&place.cell(), MARGIN), "{what}");
+                    let s = sheet(place, area, SHEET_DEFAULT);
+                    assert_eq!(s.side, side, "{what}");
+                    // The default size, or the room there is beside a bubble at mid-height on
+                    // a short screen (R-39), never under the minimum on these screens.
+                    assert_eq!(s.frame.width, SHEET_DEFAULT.width, "{what}");
+                    assert!(s.frame.height <= SHEET_DEFAULT.height, "{what}");
+                    assert!(s.frame.height >= SHEET_MIN.height, "{what}");
+                    assert!(area.holds(&s.frame, MARGIN), "{what}: {s:?}");
+                    let cell = place.cell();
+                    assert!(!s.frame.overlaps(&cell), "{what}");
+                    let gap = [
+                        cell.x - s.frame.right(),
+                        s.frame.x - cell.right(),
+                        cell.y - s.frame.bottom(),
+                        s.frame.y - cell.bottom(),
+                    ];
+                    assert!(
+                        gap.iter().any(|g| (g - GAP).abs() < 1e-9),
+                        "{what}: {gap:?}"
+                    );
+                    // Beside Hyper's head: the sheet's facing side spans part of the bubble's.
+                    let beside_x = s.frame.x < cell.right() && cell.x < s.frame.right();
+                    let beside_y = s.frame.y < cell.bottom() && cell.y < s.frame.bottom();
+                    assert!(beside_x || beside_y, "{what}");
+                }
+            }
+        }
+    }
 }
