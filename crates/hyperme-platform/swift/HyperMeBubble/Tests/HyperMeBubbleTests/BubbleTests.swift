@@ -44,12 +44,12 @@ final class BubbleTests: XCTestCase {
         XCTAssertTrue(panel.contentView!.acceptsFirstMouse(for: nil))
     }
 
-    /// The cell is 60 pt and the panel hidden until Rust shows it (R-45, design.md).
+    /// The cell is 96 pt (D-15) and the panel hidden until Rust shows it (R-45, design.md).
     func testThePanelStartsHiddenInItsCell() {
         let controller = makeController()
         XCTAssertFalse(controller.panel.isVisible)
         XCTAssertFalse(controller.state.shown)
-        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 60, height: 60))
+        XCTAssertEqual(controller.panel.frame.size, NSSize(width: 96, height: 96))
     }
 
     /// AC-20: a press that moves 4 pt or less is one click and nothing else (R-47).
@@ -77,8 +77,8 @@ final class BubbleTests: XCTestCase {
         let end = events[1]
         XCTAssertEqual(end.x, 600)
         XCTAssertEqual(end.y, 80)
-        XCTAssertEqual(end.width, 60)
-        XCTAssertEqual(end.height, 60)
+        XCTAssertEqual(end.width, 96)
+        XCTAssertEqual(end.height, 96)
         XCTAssertEqual(controller.state.origin, NSPoint(x: 600, y: 80))
     }
 
@@ -87,22 +87,141 @@ final class BubbleTests: XCTestCase {
     /// the window server let it go. Under the slop there is no drag to hand over.
     func testTheWindowServersDragIsOneDragEndingWhereItPutTheBubble() {
         let controller = makeController()
+        controller.serverFrame = { _ in nil }
         controller.apply(.place(x: 500, y: 40, glideMs: 0))
         controller.pressBegan(at: NSPoint(x: 530, y: 70))
         XCTAssertFalse(controller.passesSlop(NSPoint(x: 533, y: 72)))
         XCTAssertTrue(controller.passesSlop(NSPoint(x: 535, y: 70)))
         controller.beginDrag()
         controller.beginDrag()
-        // Where the window server put it.
-        controller.panel.setFrameOrigin(NSPoint(x: 820, y: 300))
+        // Where the window server put it: the pointer moved by (290, 260), and the panel with it.
+        controller.panel.setFrameOrigin(NSPoint(x: 790, y: 300))
         controller.apply(.place(x: 0, y: 0, glideMs: 0))
-        controller.windowServerDragEnded()
-        controller.windowServerDragEnded()
+        controller.windowServerDragEnded(at: NSPoint(x: 820, y: 330))
+        controller.windowServerDragEnded(at: NSPoint(x: 820, y: 330))
         XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
-        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].x, 790)
         XCTAssertEqual(events[1].y, 300)
         // The command that came during the drag is applied after it (R-47).
         XCTAssertEqual(controller.state.origin, NSPoint(x: 0, y: 0))
+    }
+
+    /// Bug of 5 December 2026 (the sheet opened "in very weird places", "from the old
+    /// position"): when the window server's drag ends, AppKit's `frame` can still hold an earlier
+    /// step of it, even the frame from before it. The drop is where the window server has the
+    /// panel; reporting the lagging frame made Rust snap back to the old place while the panel
+    /// stayed where it was dropped (seen on the owner's Mac: the panel at 1192, 628 top-left,
+    /// Rust's place 1164, 809, the place saved before the drag).
+    func testTheDropIsWhereTheWindowServerHasThePanel() {
+        let controller = makeController()
+        controller.serverFrame = { _ in NSRect(x: 820, y: 300, width: 96, height: 96) }
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 530, y: 70))
+        controller.beginDrag()
+        // AppKit's frame still says where the drag began; the pointer is a few points off.
+        controller.windowServerDragEnded(at: NSPoint(x: 848, y: 333))
+        XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
+        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].y, 300)
+        // AppKit, the window server and the drawn state agree on the drop.
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 820, y: 300))
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 820, y: 300))
+    }
+
+    /// When the window server cannot say, the drop is the press's origin moved as far as the
+    /// pointer, which held the bubble at a fixed offset; never AppKit's lagging frame.
+    func testWithoutTheWindowServerTheDropFollowsThePointer() {
+        let controller = makeController()
+        controller.serverFrame = { _ in nil }
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 530, y: 70))
+        controller.beginDrag()
+        controller.panel.setFrameOrigin(NSPoint(x: 792, y: 260))
+        controller.windowServerDragEnded(at: NSPoint(x: 850, y: 330))
+        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].y, 300)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 820, y: 300))
+    }
+
+    /// The window server's bounds come back in AppKit's bottom-left points: a panel ordered in
+    /// (far off every screen, so nothing shows) is read where AppKit put it.
+    func testTheWindowServersBoundsAreInAppKitPoints() throws {
+        let controller = makeShownController()
+        defer { controller.apply(.show(false)) }
+        // The window server lists a window once the run loop has committed it.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        let frame = try XCTUnwrap(windowServerFrame(controller.panel))
+        XCTAssertEqual(frame, controller.panel.frame)
+    }
+
+    /// Review of PR 513: a move that comes from elsewhere is left alone. When a screen goes,
+    /// macOS moves the panel onto one that is there; putting it back would hide Hyper off every
+    /// screen. Rust's screen change places it.
+    func testAStrayMoveIsLeftAlone() {
+        let controller = makeController()
+        controller.apply(.place(x: 1164, y: 77, glideMs: 0))
+        controller.panel.setFrameOrigin(NSPoint(x: 400, y: 300))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 400, y: 300))
+    }
+
+    /// Bug of 5 December 2026: a glide ends exactly at its place, even when something moved the
+    /// panel during it; a newer glide's place wins over an older one's end. A place on no
+    /// screen (one that went during the glide) is never forced (review of PR 513).
+    func testAGlideEndsAtItsPlaceOnAScreenThatIsThere() {
+        let controller = makeController()
+        let screen = [NSRect(x: 0, y: 0, width: 1512, height: 982)]
+        // The panel is never ordered in here, so the glides are started by hand.
+        controller.apply(.place(x: 300, y: 300, glideMs: 0))
+        let first = controller.startGlide()
+        controller.apply(.place(x: 400, y: 300, glideMs: 0))
+        let second = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 350, y: 250))
+        controller.glideEnded(first, screens: screen)
+        XCTAssertTrue(controller.gliding, "an older glide's end leaves the newer one running")
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 350, y: 250))
+        controller.glideEnded(second, screens: screen)
+        XCTAssertFalse(controller.gliding)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 400, y: 300))
+
+        // Its place's screen went: macOS moved the panel onto the one left, and it stays there.
+        controller.apply(.place(x: -2000, y: 1200, glideMs: 0))
+        let third = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 700, y: 400))
+        controller.glideEnded(third, screens: screen)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 700, y: 400))
+    }
+
+    /// Review of PR 513: a press during a glide stops it where the panel is; the glide's end
+    /// then leaves the drag alone, and the drag starts from what is on screen.
+    func testAPressDuringAGlideStopsIt() {
+        let controller = makeController()
+        controller.apply(.place(x: 400, y: 300, glideMs: 0))
+        let token = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 350, y: 300))
+        controller.pressBegan(at: NSPoint(x: 360, y: 310))
+        XCTAssertFalse(controller.gliding)
+        controller.glideEnded(token, screens: [NSRect(x: 0, y: 0, width: 1512, height: 982)])
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 350, y: 300))
+        controller.pressMoved(to: NSPoint(x: 460, y: 310))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 450, y: 300))
+        controller.pressEnded(at: NSPoint(x: 460, y: 310))
+    }
+
+    /// Review of PR 513, the wiring: a real glide (the panel ordered in, far off every screen)
+    /// ends through AppKit's own animation completion, which clears `gliding`, and it lands on
+    /// its place. With the animator's `setFrameOrigin` the completion ran but the window never
+    /// moved: the snap's glide left Hyper where it was dropped.
+    func testARealGlideEndsThroughItsCompletion() {
+        let controller = makeShownController()
+        defer { controller.apply(.show(false)) }
+        controller.apply(.place(x: offscreen + 200, y: offscreen, glideMs: 60))
+        XCTAssertTrue(controller.gliding)
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while controller.gliding, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        XCTAssertFalse(controller.gliding, "the completion ran")
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: offscreen + 200, y: offscreen))
     }
 
     /// A drag that comes back under the slop is still a drag: it started once and ends once.
@@ -162,6 +281,8 @@ final class BubbleTests: XCTestCase {
             $0.ringOn = true
             $0.breathe = true
         }
+        changed(.waitingKind(.connector)) { $0.waitingKind = .connector }
+        changed(.waitingKind(.none)) { $0.waitingKind = .none }
         changed(.sheetOpen(true)) { $0.sheetOpen = true }
         changed(.activity(.listening)) { $0.activity = .listening }
         changed(.activity(.working)) { $0.activity = .working }
@@ -213,8 +334,8 @@ final class BubbleTests: XCTestCase {
     /// fade, the dot easing home) have ended, the animations attached are exactly those the state
     /// allows: the waiting mode's loops while idle (alive's five, or none for still), the orbit
     /// while working, none while listening, done or in error, none at all while hidden. Run for
-    /// both waiting modes the owner may choose (`bubbleWaitingMode`). The ring's breaths are
-    /// tested on their own (`testTheRingPlaceholder`).
+    /// both waiting modes the owner may choose (`bubbleWaitingMode`). The mark's moment is tested
+    /// on its own (`testTheWaitingKindDrawsHypersMarkAndTheMomentFollowsTheRing`).
     func testExactlyTheStatesAnimationsRemain() {
         for waiting in [HyperMode.alive, .still] {
             let controller = makeController()
@@ -303,8 +424,7 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// R-46: with Reduce motion (the hook pinned) nothing repeats in any state, the ring does not
-    /// breathe, the hover wave does not play and no small-movement timer is armed.
+    /// R-46: with Reduce motion (the hook pinned) nothing repeats in any state, the hover wave does not play and no small-movement timer is armed.
     func testReduceMotionLeavesNothingRepeating() {
         let controller = makeController()
         controller.view.reduceMotion = { true }
@@ -319,7 +439,6 @@ final class BubbleTests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             XCTAssertTrue(
                 attached(controller).allSatisfy { $0.1.repeatCount != .infinity }, "\(command)")
-            XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "\(command)")
             XCTAssertNil(controller.view.hyper.handLayers[0].animation(forKey: HyperEffect.waveKey))
             XCTAssertFalse(controller.view.hyper.gestureScheduled, "\(command)")
         }
@@ -439,17 +558,17 @@ final class BubbleTests: XCTestCase {
         let size = NSSize(width: 200, height: 24)
         // Bottom centre: above, centred.
         let bottom = labelFrame(
-            bubble: NSRect(x: 726, y: 84, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(bottom, NSRect(x: 656, y: 152, width: 200, height: 24))
+            bubble: NSRect(x: 708, y: 84, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(bottom, NSRect(x: 656, y: 188, width: 200, height: 24))
         // Top right corner: below, slid left to stay 12 pt inside.
         let top = labelFrame(
-            bubble: NSRect(x: 1440, y: 885, width: 60, height: 60), size: size, visible: visible)
-        XCTAssertEqual(top, NSRect(x: 1300, y: 853, width: 200, height: 24))
+            bubble: NSRect(x: 1404, y: 849, width: 96, height: 96), size: size, visible: visible)
+        XCTAssertEqual(top, NSRect(x: 1300, y: 817, width: 200, height: 24))
         // Left edge, low: above, slid right.
         let left = labelFrame(
-            bubble: NSRect(x: 12, y: 200, width: 60, height: 60), size: size, visible: visible)
+            bubble: NSRect(x: 12, y: 200, width: 96, height: 96), size: size, visible: visible)
         XCTAssertEqual(left.minX, 12)
-        XCTAssertEqual(left.minY, 268)
+        XCTAssertEqual(left.minY, 304)
         for frame in [bottom, top, left] {
             XCTAssertTrue(visible.contains(frame))
         }
@@ -540,6 +659,21 @@ final class BubbleTests: XCTestCase {
         }
     }
 
+    /// Owner's rule of 4 December 2026: the sheet-open command carries where the sheet lies, kept
+    /// as the `HyperPanel` Hyper looks at; closing clears it. The C interface's byte maps 1 to 6 onto
+    /// upLeft, above, upRight, downLeft, below, downRight, and anything else onto none.
+    func testTheSheetCommandCarriesItsSide() {
+        let controller = makeController()
+        controller.apply(.sheetOpen(true, side: 1))
+        XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upLeft)
+        controller.apply(.sheetOpen(false, side: 1))
+        XCTAssertFalse(controller.state.sheetOpen)
+        XCTAssertNil(controller.state.sheetSide, "a closed sheet lies nowhere")
+        let sides: [HyperPanel?] = (0...7).map { HyperPanel(raw: UInt8($0)) }
+        XCTAssertEqual(sides, [nil, .upLeft, .above, .upRight, .downLeft, .below, .downRight, nil])
+    }
+
     // MARK: Hyper in the bubble
 
     /// A controller whose bubble shows (off every screen) with the Reduce motion hook pinned.
@@ -558,15 +692,14 @@ final class BubbleTests: XCTestCase {
         } ?? []
     }
 
-    /// R-46: the bubble draws Hyper, sized to the 60 pt cell, in every build; the placeholder dot
-    /// is gone and the ring's placeholder sits behind Hyper.
+    /// R-46: the bubble draws Hyper, sized to the 96 pt cell, in every build; the placeholder dot
+    /// is gone, and so is the ring's placeholder (D-16: Hyper's mark replaces it).
     func testTheBubbleDrawsHyperInTheCell() {
         let view = makeController().view
         XCTAssertTrue(view.hyper.superlayer === view.drawing)
         XCTAssertTrue(view.drawing.superlayer === view.layer)
-        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 60, height: 60))
-        XCTAssertEqual(view.drawing.sublayers?.first, view.ring, "the ring is behind Hyper")
-        XCTAssertEqual(view.drawing.sublayers?.count, 2, "Hyper and the ring, nothing else")
+        XCTAssertEqual(view.hyper.frame, CGRect(x: 0, y: 0, width: 96, height: 96))
+        XCTAssertEqual(view.drawing.sublayers?.count, 1, "Hyper, nothing else: no ring")
         XCTAssertEqual(view.drawing.sublayers?.last, view.hyper)
     }
 
@@ -611,9 +744,9 @@ final class BubbleTests: XCTestCase {
         }
         controller.apply(.show(true))
         XCTAssertEqual(hyper.mode, .working)
-        XCTAssertEqual(hyper.panel, sheetDirection())
+        XCTAssertEqual(hyper.panel, .above, "an open sheet with no side: straight above")
         XCTAssertNotNil(hyper.dotGroup.animation(forKey: HyperEffect.orbitKey))
-        XCTAssertNil(controller.view.ring.animation(forKey: BubbleView.ringBreathKey), "no breaths replayed")
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment replayed")
         controller.apply(.activity(.idle))
         controller.apply(.sheetOpen(false))
         XCTAssertTrue(hyper.gestureScheduled, "waiting again: the next small movement is armed")
@@ -672,18 +805,38 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// R-47: the sheet opening turns Hyper to it and closing turns it back; the placeholder's
-    /// dimming is gone. The direction is today's placeholder: straight above.
-    func testTheSheetTurnsHyperToItWithoutDimming() {
+    /// R-10, R-47: the sheet opening turns Hyper to the side Rust sent and closing turns it back;
+    /// the placeholder's dimming is gone. Each of the six sides reaches Hyper, a side that changes
+    /// while open turns it again, and an open sheet with side 0 falls back to straight above.
+    func testTheSheetTurnsHyperToItsSideWithoutDimming() {
         let controller = makeShownController()
         let view = controller.view
-        XCTAssertEqual(sheetDirection(), .above)
-        controller.apply(.sheetOpen(true))
-        XCTAssertEqual(view.hyper.panel, .above)
-        XCTAssertEqual(view.drawing.opacity, 1)
-        XCTAssertEqual(view.hyper.opacity, 1)
+        let sides: [(UInt8, HyperPanel)] = [
+            (1, .upLeft), (2, .above), (3, .upRight), (4, .downLeft), (5, .below), (6, .downRight),
+        ]
+        for (raw, panel) in sides {
+            controller.apply(.sheetOpen(true, side: raw))
+            XCTAssertEqual(view.hyper.panel, panel, "side \(raw)")
+            XCTAssertEqual(view.drawing.opacity, 1)
+            XCTAssertEqual(view.hyper.opacity, 1)
+        }
         controller.apply(.sheetOpen(false))
         XCTAssertNil(view.hyper.panel)
+        controller.apply(.sheetOpen(true, side: 0))
+        XCTAssertEqual(view.hyper.panel, .above, "open with no side: straight above")
+        controller.apply(.sheetOpen(false))
+        XCTAssertNil(view.hyper.panel)
+        controller.apply(.show(false))
+    }
+
+    /// R-10: hidden while the sheet moves, Hyper shows the latest side when shown again.
+    func testShownAgainHyperLooksAtTheLatestSide() {
+        let controller = makeShownController()
+        controller.apply(.sheetOpen(true, side: 1))
+        controller.apply(.show(false))
+        controller.apply(.sheetOpen(true, side: 6))
+        controller.apply(.show(true))
+        XCTAssertEqual(controller.view.hyper.panel, .downRight)
         controller.apply(.show(false))
     }
 
@@ -705,38 +858,76 @@ final class BubbleTests: XCTestCase {
         controller.apply(.show(false))
     }
 
-    /// The ring's placeholder (its real look is not decided): a still violet ring behind Hyper,
-    /// with three finite breaths when Rust asks for them, none with Reduce motion.
-    func testTheRingPlaceholder() throws {
+    /// D-16, R-12: the waiting kind reaches Hyper's mark, shown or hidden; what waits shows
+    /// still, and the moment plays only when the ring turns on with breathe while shown (Rust:
+    /// something arrived). A repeat plays nothing; asked for while hidden it is dropped. With
+    /// Reduce motion Hyper plays its own opacity fade. No ring is drawn on Hyper.
+    func testTheWaitingKindDrawsHypersMarkAndTheMomentFollowsTheRing() {
         let controller = makeShownController()
-        let ring = controller.view.ring
-        XCTAssertTrue(ring.isHidden)
+        let hyper = controller.view.hyper
+        controller.apply(.waitingKind(.meeting))
+        XCTAssertEqual(hyper.waitingMark, .meeting)
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "the kind alone plays nothing")
         controller.apply(.ring(on: true, breathe: false))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "there at start: still")
         controller.apply(.ring(on: true, breathe: true))
-        let breath = try XCTUnwrap(ring.animation(forKey: BubbleView.ringBreathKey))
-        XCTAssertEqual(breath.repeatCount, 3)
-        XCTAssertTrue(breath.autoreverses)
-        XCTAssertEqual(breath.duration * 2, 3.2, accuracy: 0.001, "R-12: 3.2 s each")
+        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey), "something arrived")
+        hyper.mark.removeAllAnimations()
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "a repeat plays nothing")
+        controller.apply(.waitingKind(.connector))
+        XCTAssertEqual(hyper.waitingMark, .connector, "a more urgent kind swaps the icon")
         controller.apply(.ring(on: false, breathe: false))
-        XCTAssertTrue(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        controller.apply(.waitingKind(.none))
+        XCTAssertEqual(hyper.waitingMark, .none)
+        controller.apply(.show(false))
+        controller.apply(.waitingKind(.task))
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertEqual(hyper.waitingMark, .task, "recorded while hidden")
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "no moment while hidden")
+        controller.apply(.show(true))
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "asked while hidden: dropped")
+        controller.apply(.ring(on: false, breathe: false))
         controller.view.reduceMotion = { true }
         controller.apply(.ring(on: true, breathe: true))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
+        let fade = hyper.mark.animation(forKey: HyperEffect.markKey)
+        XCTAssertNotNil(fade, "Reduce motion: the fade")
+        XCTAssertFalse(fade is CAAnimationGroup, "the opacity fade, not the full moment")
         controller.apply(.show(false))
     }
 
+    /// Hyper is built on the first show (lazily): a kind sent before that shows at once, still.
+    func testAKindSentBeforeHyperIsBuiltShowsOnFirstShow() {
+        let controller = makeController()
+        controller.apply(.place(x: offscreen, y: offscreen, glideMs: 0))
+        controller.apply(.waitingKind(.other))
+        controller.apply(.ring(on: true, breathe: true))
+        XCTAssertFalse(controller.view.hyperBuilt)
+        controller.apply(.show(true))
+        XCTAssertEqual(controller.view.hyper.waitingMark, .other)
+        XCTAssertEqual(controller.view.hyper.mark.opacity, 1, "shown, still")
+        XCTAssertNil(controller.view.hyper.mark.animation(forKey: HyperEffect.markKey))
+        controller.apply(.show(false))
+    }
+
+    /// The C interface's numbers, agreed with the behaviour side: anything else is ignored.
+    func testTheWaitingKindsNumbers() {
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 0), BubbleWaitingKind.none)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 1), .task)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 2), .meeting)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 3), .connector)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 4), .other)
+        XCTAssertNil(BubbleWaitingKind(rawValue: 5))
+    }
+
     /// A change of backing scale (a move to another screen) reaches every part of Hyper, its
-    /// masks and the ring; before AppKit's first call the view starts at the main screen's scale.
+    /// masks and its mark; before AppKit's first call the view starts at the main screen's scale.
     func testTheBackingScaleReachesHyper() throws {
         let view = makeController().view
         let start = NSScreen.main?.backingScaleFactor ?? 2
         _ = view.hyper
         let layers = layerTree(try XCTUnwrap(view.layer))
-        XCTAssertTrue(layers.contains { $0 === view.ring })
+        XCTAssertTrue(layers.contains { $0 === view.hyper.mark })
         let masks = layers.compactMap(\.mask)
         XCTAssertFalse(masks.isEmpty)
         XCTAssertTrue(masks.allSatisfy { mask in layers.contains { $0 === mask } }, "masks are walked")
@@ -752,27 +943,6 @@ final class BubbleTests: XCTestCase {
         let later = makeController().view
         later.applyBackingScale(3)
         XCTAssertTrue(later.hyper.allSublayers().allSatisfy { $0.contentsScale == 3 && $0.rasterizationScale == 3 })
-    }
-
-    /// PLACEHOLDER contract, pinned so a change is seen (the ring's look and Rust's contract are
-    /// not decided): breaths play only when the stored state turns to ring on with breathe while
-    /// shown. A second ring(true, true) does not breathe again, and one asked for while hidden is
-    /// dropped.
-    func testRingPlaceholderContractRepeatedOrHiddenBreathsDoNotPlay() {
-        let controller = makeShownController()
-        let ring = controller.view.ring
-        controller.apply(.ring(on: true, breathe: true))
-        XCTAssertNotNil(ring.animation(forKey: BubbleView.ringBreathKey))
-        ring.removeAllAnimations()
-        controller.apply(.ring(on: true, breathe: true))
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey), "placeholder: a repeat does not breathe")
-        controller.apply(.ring(on: false, breathe: false))
-        controller.apply(.show(false))
-        controller.apply(.ring(on: true, breathe: true))
-        controller.apply(.show(true))
-        XCTAssertFalse(ring.isHidden)
-        XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey), "placeholder: asked while hidden, dropped")
-        controller.apply(.show(false))
     }
 
     /// Shown while a dictation already listens with a level: the pill at once, the level drawn
@@ -830,18 +1000,19 @@ final class BubbleTests: XCTestCase {
                                            BubbleEventKind.dragEnded.rawValue])
         XCTAssertEqual(received[1].1, 250)
         XCTAssertEqual(received[1].2, 100)
-        XCTAssertEqual(received[1].3, 60)
-        XCTAssertEqual(received[1].4, 60)
+        XCTAssertEqual(received[1].3, 96)
+        XCTAssertEqual(received[1].4, 96)
         let text = Array("Hold Fn to talk".utf8)
         text.withUnsafeBufferPointer { hmBubbleSetLabel($0.baseAddress, $0.count) }
         XCTAssertEqual(controller.state.label, "Hold Fn to talk")
         hmBubbleSetLabel(nil, 0)
         XCTAssertNil(controller.state.label)
         hmBubbleSetRing(true, false)
-        hmBubbleSetSheetOpen(true)
+        hmBubbleSetSheetOpen(true, 3)
         hmBubbleSetActivity(2)
         XCTAssertTrue(controller.state.ringOn)
         XCTAssertTrue(controller.state.sheetOpen)
+        XCTAssertEqual(controller.state.sheetSide, .upRight)
         XCTAssertEqual(controller.state.activity, .working)
         hmBubbleSetActivity(9)
         XCTAssertEqual(controller.state.activity, .working, "an unknown activity is ignored")

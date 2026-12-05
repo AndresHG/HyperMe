@@ -1,6 +1,6 @@
 //! Home → Insights (specs/235-insights): one command returns every number on the page, read
 //! from the daily totals, the task store's day log and this week's history (R-15). Computed on
-//! the Mac; nothing leaves it. Behind the 0.2 preview switch: with it off, the command refuses.
+//! the Mac; nothing leaves it.
 
 use hyperme_core::usage::{CommandOutcome, GridDay, Insights};
 use serde::Serialize;
@@ -117,15 +117,6 @@ impl From<Insights> for InsightsView {
     }
 }
 
-/// Insights refuses with the 0.2 preview off, or with no config.
-fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(config) {
-        Ok(())
-    } else {
-        Err("Insights is part of the 0.2 preview".to_owned())
-    }
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -141,7 +132,6 @@ pub fn insights(app: AppHandle, page: u32) -> Result<InsightsView, String> {
     let span = tracing::info_span!("insights", page, elapsed_ms = tracing::field::Empty);
     let _entered = span.enter();
     let started = std::time::Instant::now();
-    gate(crate::runtime::config(&app).ok().as_deref())?;
     let now = now_ms();
     let today = {
         use hyperme_core::schedule::Zone;
@@ -163,7 +153,6 @@ pub fn insights(app: AppHandle, page: u32) -> Result<InsightsView, String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn insights_reset(app: AppHandle) -> Result<(), String> {
-    gate(crate::runtime::config(&app).ok().as_deref())?;
     crate::runtime::with_history_mut(&app, |h| h.reset_usage())
 }
 
@@ -215,17 +204,6 @@ mod tests {
         );
         assert_eq!(view.grid.last().unwrap().day, "2026-11-29");
         assert_eq!(view.grid.last().unwrap().commands, 21);
-    }
-
-    /// R-12: with the 0.2 preview off, or no config, the command refuses.
-    #[test]
-    fn insights_refuse_without_the_preview() {
-        let off = hyperme_core::config::Config::default();
-        assert!(gate(Some(&off)).is_err());
-        assert!(gate(None).is_err());
-        let mut on = off.clone();
-        on.preview.v0_2 = true;
-        assert!(gate(Some(&on)).is_ok());
     }
 }
 

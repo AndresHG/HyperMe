@@ -106,6 +106,11 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Hover is minimal** (Evil Martians): a faint `--color-hover` fill on rows and borderless buttons, nothing that
   moves. **Pressed** (`--color-pressed`) and **selected** (`--color-accent-selected`, or
   `--color-selected` when the window is not key) are always clear.
+- **Disabled:** a disabled control shows its label in `--color-label-tertiary`, has no accent fill
+  (a disabled primary button looks like a disabled default button) and shows no hover or pressed change.
+- **Primary buttons:** a page never sets the fill of a primary button itself; the shared button
+  (`Button`, `ui-button primary`, `button.main` under `ui-native`) owns it in every state, pressed
+  included (`--color-accent-strong`).
 - **Scrolling:** the page itself never bounces or scrolls (`overscroll-behavior: none`, `overflow:
   hidden` on the body); only content areas scroll.
 - **Focus:** keyboard focus shows a ring in the accent (`--focus-ring-width` of

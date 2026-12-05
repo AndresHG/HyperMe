@@ -14,15 +14,18 @@
 use std::time::Duration;
 
 use hyperme_core::dictation::Status;
-use hyperme_core::geometry::{self, Growth, Place, Point, Rect, Size};
+use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
+use hyperme_core::waiting_mark::Sends;
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
-/// recorder has already started) or hands-free; "done" from a pasted or copied dictation, "error"
+/// recorder has already started), "hands-free" from Locked (Hyper's pill with ✕ and ✓, owner,
+/// 5 December 2026); "done" from a pasted or copied dictation, "error"
 /// from a failed one; `None` leaves the bubble as it is.
 pub fn activity_for(status: &Status) -> Option<Activity> {
     match status {
-        Status::Recording | Status::Locked => Some(Activity::Listening),
+        Status::Recording => Some(Activity::Listening),
+        Status::Locked => Some(Activity::HandsFree),
         Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
         Status::Done { .. } | Status::Copied { .. } => Some(Activity::Done),
         Status::Failed { .. } => Some(Activity::Error),
@@ -42,6 +45,21 @@ pub const ERROR_HOLD: Duration = Duration::from_millis(1500);
 pub struct Send {
     pub activity: Activity,
     pub after: Duration,
+}
+
+/// Whether Hyper draws the dictation, so the pill shows no recording or plain working look
+/// (spec 391, R-48 as proposed on 5 December 2026): only while it is on screen. A bubble created
+/// but hidden ("Show while idle" off) stays hidden during a dictation, so the pill shows it.
+pub fn draws_dictation(active: bool, shown: bool) -> bool {
+    active && shown
+}
+
+/// A click on the hands-free pill's ✓ (`stop`) or ✕, with `last` the activity last sent to the
+/// bubble: the command to run, only while that is still hands-free. Esc cancels in any phase of a
+/// dictation, so a ✕ that lands after Locked ended (a late click, or one queued while the words
+/// went off to be transcribed) must not throw the dictation away (review of PR 515).
+pub fn hands_free_press(stop: bool, last: Option<Activity>) -> Option<bool> {
+    (last == Some(Activity::HandsFree)).then_some(stop)
 }
 
 /// Whether a send still applies when its turn on the main thread comes: an immediate one always
@@ -123,12 +141,6 @@ impl LevelGate {
 use crate::bubble_place::Places;
 use crate::sheet_panel::Close;
 
-/// R-45, R-37: the native bubble exists only on macOS with the 0.2 preview on. With the preview
-/// off it is never created and the pill's page draws the 0.1 bead.
-pub fn wanted(mac: bool, preview: bool) -> bool {
-    mac && preview
-}
-
 /// Where the bubble is, in top-left logical points, with the usable area of its screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
@@ -207,6 +219,16 @@ pub enum Action {
     Snapped(Spot),
     /// Put the bubble here, at once.
     Place(Spot),
+    /// The bubble stays where it is, said again in AppKit's points for the screens as they are
+    /// now: a change of the main screen's height (a resolution, "More space") shifts every AppKit
+    /// point while the top-left places stay the same (review of PR 513). At once, and an open
+    /// sheet stays open.
+    Reaffirm(Spot),
+    /// The hands-free pill's ✓ (`stop`) or ✕: the same command as the web pill's buttons
+    /// (`runtime::pill_hands_free`, #167 AC-4).
+    HandsFree {
+        stop: bool,
+    },
 }
 
 /// AC-21: the action for `event` with the bubble at `spot`; `busy` while a dictation records or
@@ -225,6 +247,8 @@ pub fn on_event(
         Event::RightClick { x, y } => Action::Menu((x, y)),
         Event::Click => Action::Clicked,
         Event::ClickedOutside => Action::CloseSheet(Close::Outside),
+        Event::Cancel => Action::HandsFree { stop: false },
+        Event::Finish => Action::HandsFree { stop: true },
         Event::DragStarted => Action::CloseSheet(Close::Drag),
         // R-7: the bubble is not dragged during a dictation (Swift starts none); if one ends
         // anyway it goes back, so the pill stays beside it, and nothing is saved.
@@ -244,7 +268,9 @@ pub fn on_event(
                     place,
                     area: screens.areas[index],
                 }),
-                None => Action::Nothing,
+                // No screen to snap on: back to Rust's place, which stays the one that decides
+                // where the bubble is (review of PR 513).
+                None => Action::Place(spot),
             }
         }
         Event::ScreensChanged => {
@@ -267,10 +293,19 @@ pub fn on_event(
             };
             match next {
                 Some(next) if next != spot => Action::Place(next),
-                _ => Action::Nothing,
+                _ => Action::Reaffirm(spot),
             }
         }
     }
+}
+
+/// What the bubble is told about the sheet (R-47, owner's rule of 4 December 2026): whether it is
+/// open and, while open, where it lies from the bubble at `spot`, so Hyper can look at it.
+pub fn sheet_command(showing: bool, spot: Option<Spot>) -> (bool, Option<PanelSide>) {
+    let side = spot
+        .filter(|_| showing)
+        .map(|s| geometry::panel_side(s.place, s.area));
+    (showing, side)
 }
 
 /// R-11: Reset position puts the bubble back at the main screen's bottom centre, gliding; not
@@ -292,12 +327,24 @@ pub fn moves(action: &Action) -> bool {
 /// the 180 ms glide for [`Action::Snapped`].
 pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
     let (spot, glide) = match action {
-        Action::Place(spot) => (spot, 0),
+        Action::Place(spot) | Action::Reaffirm(spot) => (spot, 0),
         Action::Snapped(spot) => (spot, GLIDE_MS),
         _ => return,
     };
     let (x, y) = to_appkit(spot.place.origin, geometry::CELL, main_height);
     bubble.place(x, y, glide);
+}
+
+/// Slice 5 (R-12, D-16): what the mark changed, sent to the bubble: the waiting kind first, so
+/// Hyper knows the icon when the ring's moment plays, then the ring. Nothing that did not
+/// change is sent ([`hyperme_core::waiting_mark::Mark`] decides).
+pub fn mark(sends: Sends, bubble: &dyn Bubble) {
+    if let Some(kind) = sends.waiting {
+        bubble.set_waiting(kind);
+    }
+    if let Some((on, breathe)) = sends.ring {
+        bubble.set_ring(on, breathe);
+    }
 }
 
 /// Where a pill or card of `size` goes beside the bubble, so it never covers it: 8 pt beyond
@@ -351,9 +398,27 @@ pub mod mac {
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static WRITTEN: Mutex<u64> = Mutex::new(0);
 
-    /// The native bubble exists (macOS, the preview on): the pill's page draws no bead.
+    /// The native bubble exists (macOS, once created): the pill's page draws no bead.
     pub fn active() -> bool {
         ACTIVE.load(Ordering::Relaxed)
+    }
+
+    /// Hyper is on screen and draws the dictation itself ([`super::draws_dictation`]).
+    pub fn draws_dictation() -> bool {
+        super::draws_dictation(
+            ACTIVE.load(Ordering::Relaxed),
+            SHOWN.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Shows or hides the bubble and records it: the one place that does, so whether Hyper or
+    /// the pill draws a dictation, hands-free's ✕ and ✓ included, never drifts from what is on
+    /// screen (`draws_dictation`; review of PR 515). Only the bubble's creation calls it today. A
+    /// later caller that hides Hyper mid-dictation must run the current status through
+    /// `pill::change_with` again, so the web pill's hands-free view (its ✕ and ✓) comes back.
+    fn set_shown(bubble: &NativeBubble, show: bool) {
+        bubble.show(show);
+        SHOWN.store(show, Ordering::Relaxed);
     }
 
     /// Where the bubble is while it shows; `None` with no native bubble or while it is hidden.
@@ -372,13 +437,11 @@ pub mod mac {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spot);
     }
 
-    /// Creates the bubble when the preview is on, at the place saved for this screen arrangement
-    /// or else the bottom centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on the main thread, before the runtime
-    /// first settles the pill. With the preview off it creates nothing (R-37).
-    pub fn install(app: &AppHandle, preview: bool, show: bool) {
-        if !super::wanted(true, preview) {
-            return;
-        }
+    /// Creates the bubble at the place saved for this screen arrangement or else the bottom
+    /// centre of the main screen (R-9), shown when "Show while idle" is on. Call from setup, on
+    /// the main thread, before the runtime first settles the pill. If it cannot be created, the
+    /// pill's page draws the bead instead, as on Linux and Windows (R-45).
+    pub fn install(app: &AppHandle, show: bool) {
         let Some(screens) = screens(app) else {
             return;
         };
@@ -398,10 +461,9 @@ pub mod mac {
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
-        bubble.show(show);
+        set_shown(&bubble, show);
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
-        SHOWN.store(show, Ordering::Relaxed);
         #[cfg(feature = "gate391")]
         crate::gate391::install(app, &bubble);
         let app = app.clone();
@@ -452,6 +514,16 @@ pub mod mac {
         super::command(&Action::Place(spot), bubble, screens.main_height);
     }
 
+    /// Sends what the mark changed (slice 5), on the main thread; nothing without a native
+    /// bubble (Linux and Windows keep today's dot). Only queues (on the main thread it runs at
+    /// once, touching nothing but the bubble), so the caller may hold the mark's lock.
+    pub fn send_mark(app: &AppHandle, sends: hyperme_core::waiting_mark::Sends) {
+        if !active() || sends == hyperme_core::waiting_mark::Sends::default() {
+            return;
+        }
+        let _ = app.run_on_main_thread(move || with_native(|bubble| super::mark(sends, bubble)));
+    }
+
     /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
     /// this, so updates queued in either order end the same way: while it is open the bubble
     /// watches for a click in another app. Nothing without the native bubble.
@@ -460,9 +532,10 @@ pub mod mac {
             return;
         }
         let _ = app.run_on_main_thread(|| {
+            let (open, side) = super::sheet_command(crate::runtime::sheet_showing(), spot());
             NATIVE.with(|cell| {
                 if let Some(bubble) = cell.get() {
-                    bubble.set_sheet_open(crate::runtime::sheet_showing());
+                    bubble.set_sheet_open(open, side);
                 }
             });
         });
@@ -474,6 +547,16 @@ pub mod mac {
         // Only a drag end and a screen change need the screens (review of PR 413).
         let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {
             let Some(screens) = screens(app) else {
+                // A drag ended with the screens unreadable: the bubble goes back to Rust's place,
+                // never left where Rust does not know it is (review of PR 513).
+                let spot = *SPOT
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if matches!(event, Event::DragEnded { .. })
+                    && let (Some(spot), Some(height)) = (spot, main_height(app))
+                {
+                    place(app, Action::Place(spot), spot, height);
+                }
                 return;
             };
             screens
@@ -518,7 +601,16 @@ pub mod mac {
                 save_place(app, &screens, Some(spot));
                 place(app, action, spot, screens.main_height);
             }
-            Action::Place(spot) => place(app, action, spot, screens.main_height),
+            Action::Place(spot) | Action::Reaffirm(spot) => {
+                place(app, action, spot, screens.main_height)
+            }
+            Action::HandsFree { stop } => {
+                if let Some(stop) =
+                    super::hands_free_press(stop, crate::runtime::bubble_activity_now())
+                {
+                    crate::runtime::pill_hands_free(app.clone(), stop);
+                }
+            }
         }
     }
 
@@ -677,8 +769,76 @@ mod tests {
     use std::cell::RefCell;
 
     use hyperme_core::geometry::Edge;
+    use hyperme_platform::native_bubble::WaitingKind;
 
     use super::*;
+
+    /// AC-12, D-16: a change of what waits sends exactly one waiting command, kind before ring;
+    /// the same state again sends nothing; a look at Waiting clears it with one command each.
+    #[test]
+    fn a_change_of_what_waits_sends_one_command_and_repeats_none() {
+        use hyperme_core::waiting_mark::{Group, Mark, Unseen};
+        let bubble = Fake::default();
+        let mut state = Mark::default();
+        mark(state.update(&[]), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "nothing waits: nothing sent");
+        let items = [
+            Unseen {
+                key: "dictionary:a".into(),
+                kind: WaitingKind::Other,
+                group: Group::Waiting,
+            },
+            Unseen {
+                key: "connector:g".into(),
+                kind: WaitingKind::Connector,
+                group: Group::Waiting,
+            },
+        ];
+        mark(state.update(&items), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 3", "ring true true"]);
+        bubble.0.borrow_mut().clear();
+        mark(state.update(&items), &bubble);
+        mark(state.update(&items), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "repeats send none");
+        mark(state.look(Group::Waiting), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 0", "ring false false"]);
+    }
+
+    /// R-48 (review of PR 506): Hyper draws the dictation only while it is on screen; created
+    /// but hidden, or never created (Linux, Windows, a failed create), the pill does.
+    #[test]
+    fn hyper_draws_the_dictation_only_while_it_shows() {
+        assert!(draws_dictation(true, true));
+        assert!(!draws_dictation(true, false));
+        assert!(!draws_dictation(false, false));
+        assert!(!draws_dictation(false, true));
+    }
+
+    /// R-48 (review of PR 506): never a dictation with nothing on screen. Whatever the pill no
+    /// longer draws while Hyper shows, Hyper draws as listening or working, over every status.
+    #[test]
+    fn what_the_pill_stops_drawing_hyper_draws() {
+        use crate::pill::{change_for, change_with, every_status};
+        for status in every_status() {
+            if change_with(&status, true) != change_for(&status) {
+                let activity = activity_for(&status);
+                assert!(
+                    activity.is_some_and(|a| a.listens() || a == Activity::Working),
+                    "{status:?}"
+                );
+            }
+        }
+        // Hands-free is Hyper's pill with its ✕ and ✓ (owner, 5 December 2026: "when I do the
+        // double FN. It only works on the old pill. The new pill doesn't work").
+        assert_ne!(
+            change_with(&hyperme_core::dictation::Status::Locked, true),
+            change_for(&hyperme_core::dictation::Status::Locked)
+        );
+        assert_eq!(
+            activity_for(&hyperme_core::dictation::Status::Locked),
+            Some(Activity::HandsFree)
+        );
+    }
 
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
     /// started), "working" while the words are processed, "done" for a pasted or copied
@@ -688,7 +848,8 @@ mod tests {
     fn dictation_statuses_map_to_the_bubble_activity() {
         use hyperme_core::dictation::Status;
         assert_eq!(activity_for(&Status::Recording), Some(Activity::Listening));
-        assert_eq!(activity_for(&Status::Locked), Some(Activity::Listening));
+        // Locked is hands-free: Hyper's pill with ✕ and ✓ (owner, 5 December 2026).
+        assert_eq!(activity_for(&Status::Locked), Some(Activity::HandsFree));
         assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
@@ -864,7 +1025,7 @@ mod tests {
             area: short,
         };
         let room = card_room(spot);
-        assert_eq!(room, 600.0 - 12.0 - 60.0 - 8.0 - 12.0);
+        assert_eq!(room, 600.0 - 12.0 - 96.0 - 8.0 - 12.0);
         // A card that tall placed beside the bubble stays on that screen.
         let (_, y) = beside(spot, (360.0, room));
         assert!(y >= short.y + 12.0, "{y}");
@@ -904,8 +1065,11 @@ mod tests {
         fn set_ring(&self, on: bool, breathe: bool) {
             self.0.borrow_mut().push(format!("ring {on} {breathe}"));
         }
-        fn set_sheet_open(&self, open: bool) {
-            self.0.borrow_mut().push(format!("sheet {open}"));
+        fn set_waiting(&self, kind: WaitingKind) {
+            self.0.borrow_mut().push(format!("waiting {}", kind.raw()));
+        }
+        fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
+            self.0.borrow_mut().push(format!("sheet {open} {side:?}"));
         }
         fn set_activity(&self, activity: Activity) {
             self.0.borrow_mut().push(format!("activity {activity:?}"));
@@ -939,26 +1103,17 @@ mod tests {
         screens().start().unwrap()
     }
 
-    /// AC-1 (native part), R-37, R-45: never created with the preview off, nor off the Mac.
-    #[test]
-    fn the_native_bubble_exists_only_on_the_mac_with_the_preview_on() {
-        assert!(wanted(true, true));
-        assert!(!wanted(true, false));
-        assert!(!wanted(false, true));
-        assert!(!wanted(false, false));
-    }
-
     /// The first place is the bottom centre of the main screen, 12 pt above the Dock (R-1),
     /// sent to Swift in AppKit's bottom-left points.
     #[test]
     fn the_bubble_starts_at_the_bottom_centre_in_appkit_points() {
         let spot = start();
         assert_eq!(spot.place.edge, Edge::Bottom);
-        assert_eq!(spot.place.origin, Point { x: 726.0, y: 866.0 });
+        assert_eq!(spot.place.origin, Point { x: 708.0, y: 830.0 });
         let fake = Fake::default();
         command(&Action::Place(spot), &fake, 982.0);
-        // 982 - 866 - 60 = 56: the Dock's 44 pt plus the 12 pt margin.
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        // 982 - 830 - 96 = 56: the Dock's 44 pt plus the 12 pt margin.
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     fn on(event: Event, spot: Spot) -> Action {
@@ -990,6 +1145,49 @@ mod tests {
             command(&action, &fake, 982.0);
         }
         assert!(fake.0.borrow().is_empty());
+    }
+
+    /// #167, spec 391 R-51 (owner, 5 December 2026: "when I do the double FN. It only works on
+    /// the old pill. The new pill doesn't work"): the ✕ on Hyper's hands-free pill cancels and
+    /// the ✓ finishes, as the web pill's buttons, and neither sends the bubble anything.
+    #[test]
+    fn the_hands_free_buttons_cancel_and_finish() {
+        assert_eq!(
+            on(Event::Cancel, start()),
+            Action::HandsFree { stop: false }
+        );
+        let action = on(Event::Finish, start());
+        assert_eq!(action, Action::HandsFree { stop: true });
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        assert!(fake.0.borrow().is_empty());
+    }
+
+    /// Review of PR 515: the ✕ and ✓ act only while the bubble still shows hands-free. A ✕ that
+    /// lands after Transcribing (the dictation already sent) or at any other time does nothing,
+    /// since Esc would cancel a dictation in any phase.
+    #[test]
+    fn a_late_hands_free_click_does_nothing() {
+        use hyperme_core::dictation::Status;
+        let hands_free = activity_for(&Status::Locked);
+        assert_eq!(hands_free_press(false, hands_free), Some(false));
+        assert_eq!(hands_free_press(true, hands_free), Some(true));
+        for status in [
+            Status::Recording,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+            Status::Idle,
+        ] {
+            for stop in [false, true] {
+                assert_eq!(
+                    hands_free_press(stop, activity_for(&status)),
+                    None,
+                    "{status:?}"
+                );
+            }
+        }
+        assert_eq!(hands_free_press(false, None), None);
     }
 
     /// AC-11, R-26, R-43: a click in another app and the start of a drag close the sheet (the
@@ -1033,8 +1231,8 @@ mod tests {
         assert_eq!(action, Action::Snapped(want));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        // 982 - 422 - 60 = 500.
-        assert_eq!(*fake.0.borrow(), vec!["place 12 500 180".to_owned()]);
+        // 982 - 422 - 96 = 464.
+        assert_eq!(*fake.0.borrow(), vec!["place 12 464 180".to_owned()]);
     }
 
     /// R-7, review of PR 456: a drag that ends during a dictation puts the bubble back where it
@@ -1050,7 +1248,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
     }
 
     /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
@@ -1058,8 +1256,8 @@ mod tests {
     /// and off every screen snaps where `geometry::snap` says (its corner and tie rules are
     /// proved by `hyperme_core::geometry`'s own tests, such as
     /// `corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top`), inside the usable area
-    /// and 12 pt in; the sheet then opens 8 pt beyond it, away from its edge, and a pill and a card beside
-    /// it, never over it and inside the area.
+    /// and 12 pt in; the sheet then opens 8 pt from it toward the screen's middle, and a pill
+    /// and a card beside it, never over it and inside the area.
     #[test]
     fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
         let small = screens().areas[0];
@@ -1117,12 +1315,12 @@ mod tests {
             let sheet = crate::sheet_panel::frame(place, area);
             assert!(!sheet.overlaps(&cell), "sheet at {x},{y}");
             assert!(area.holds(&sheet, 0.0), "sheet at {x},{y}");
-            let gap = match place.edge {
-                Edge::Bottom => cell.y - sheet.bottom(),
-                Edge::Top => sheet.y - cell.bottom(),
-                Edge::Left => sheet.x - cell.right(),
-                Edge::Right => cell.x - sheet.right(),
-            };
+            // 8 pt from the bubble on the side the owner's rule gives (diagonally toward the
+            // middle, or straight up or down from the middle of an edge).
+            let gap = (sheet.x - cell.right())
+                .max(cell.x - sheet.right())
+                .max(sheet.y - cell.bottom())
+                .max(cell.y - sheet.bottom());
             assert!(
                 (gap - geometry::GAP).abs() <= 0.5,
                 "sheet gap {gap} at {x},{y}"
@@ -1148,7 +1346,10 @@ mod tests {
     /// size) goes back to the main screen's bottom centre, each with one place command at once.
     #[test]
     fn a_screen_change_uses_the_saved_place_else_keeps_or_resets() {
-        assert_eq!(on(Event::ScreensChanged, start()), Action::Nothing);
+        assert_eq!(
+            on(Event::ScreensChanged, start()),
+            Action::Reaffirm(start())
+        );
         let gone = Spot {
             place: Place {
                 edge: Edge::Bottom,
@@ -1168,7 +1369,7 @@ mod tests {
         assert_eq!(action, Action::Place(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 0".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 0".to_owned()]);
 
         // The owner left it top right on this arrangement before: it goes back there.
         let area = screens().areas[0];
@@ -1186,8 +1387,251 @@ mod tests {
         let already = Spot { place: saved, area };
         assert_eq!(
             on_event(Event::ScreensChanged, already, &screens(), &places, false),
-            Action::Nothing
+            Action::Reaffirm(already)
         );
+    }
+
+    /// Review of PR 513: the main screen's height changed (a resolution, "More space") while a
+    /// screen above keeps its top-left area: the bubble on it stays, said again at once in the
+    /// new AppKit points, and an open sheet stays open.
+    #[test]
+    fn a_new_main_height_says_the_place_again_in_appkit_points() {
+        let above = Rect {
+            x: -200.0,
+            y: -1415.0,
+            width: 2560.0,
+            height: 1415.0,
+        };
+        let taller = |main_height: f64| Screens {
+            areas: vec![screens().areas[0], above],
+            frames: vec![
+                screens().frames[0],
+                Rect {
+                    y: -1440.0,
+                    height: 1440.0,
+                    ..above
+                },
+            ],
+            main: 0,
+            main_height,
+        };
+        let spot = Spot {
+            place: geometry::snap(
+                Point {
+                    x: 1000.0,
+                    y: -10.0,
+                },
+                &[above],
+            )
+            .unwrap()
+            .1,
+            area: above,
+        };
+        let action = on_event(
+            Event::ScreensChanged,
+            spot,
+            &taller(1117.0),
+            &Places::default(),
+            false,
+        );
+        assert_eq!(action, Action::Reaffirm(spot));
+        assert!(!moves(&action), "an open sheet stays open");
+        let (before, after) = (Fake::default(), Fake::default());
+        command(&action, &before, 982.0);
+        command(&action, &after, 1117.0);
+        let (x, y) = to_appkit(spot.place.origin, geometry::CELL, 1117.0);
+        assert_eq!(*after.0.borrow(), vec![format!("place {x} {y} 0")]);
+        assert_ne!(*before.0.borrow(), *after.0.borrow());
+    }
+
+    /// Review of PR 513: a drop Rust cannot snap (no screen known) sends the bubble back to
+    /// Rust's place, so Swift never keeps a place Rust does not know.
+    #[test]
+    fn a_drop_with_no_screen_goes_back_to_rusts_place() {
+        let spot = start();
+        let none = Screens {
+            main_height: 982.0,
+            ..Screens::default()
+        };
+        let action = on_event(
+            Event::DragEnded {
+                frame: (900.0, 500.0, geometry::CELL, geometry::CELL),
+                screen: 1,
+            },
+            spot,
+            &none,
+            &Places::default(),
+            false,
+        );
+        assert_eq!(action, Action::Place(spot));
+    }
+
+    /// Regression coverage for the owner's "the panel is being opened from the old position"
+    /// (5 December 2026; passes on master too, the bug was in Swift, which reported a lagging
+    /// frame): a drag to a new place, then a click. The drop's frame snaps to the new place,
+    /// which is the spot when the click comes (events are handled in order), so the sheet
+    /// anchors beside the new place, never the old.
+    #[test]
+    fn a_drag_then_a_click_opens_the_sheet_beside_the_new_place() {
+        let screens = screens();
+        let area = screens.areas[0];
+        let old = start();
+        // Dragged from the bottom centre up to the right edge, 300 pt from the top.
+        let dropped = Point {
+            x: area.right() - 60.0,
+            y: 300.0,
+        };
+        let (x, y) = to_appkit(dropped, geometry::CELL, screens.main_height);
+        let action = on_event(
+            Event::DragEnded {
+                frame: (x, y, geometry::CELL, geometry::CELL),
+                screen: 1,
+            },
+            old,
+            &screens,
+            &Places::default(),
+            false,
+        );
+        let Action::Snapped(new) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(new.place.edge, Edge::Right);
+        assert_ne!(new, old);
+        // The click that follows is handled with the new spot.
+        assert_eq!(
+            on_event(
+                Event::Click,
+                new,
+                &Screens::default(),
+                &Places::default(),
+                false
+            ),
+            Action::Clicked
+        );
+        let sheet = crate::sheet_panel::frame(new.place, new.area);
+        let cell = new.place.cell();
+        assert_eq!(sheet.right(), cell.x - geometry::GAP);
+        assert!(
+            sheet.y < cell.bottom() && cell.y < sheet.bottom(),
+            "{sheet:?}"
+        );
+        let old_sheet = crate::sheet_panel::frame(old.place, old.area);
+        assert_ne!(sheet, old_sheet);
+        assert!(!sheet.overlaps(&cell));
+    }
+
+    /// Regression coverage around the bug of 5 December 2026 (R-9, R-10; passes on master too,
+    /// the bug was in Swift): the owner's arrangement with two screens above and to
+    /// the left of the built-in one (negative coordinates). A drop on the upper screen, reported
+    /// in AppKit's bottom-left points, snaps on that screen, and the sheet opens beside the
+    /// bubble there, inside that screen. A place saved for a screen that is gone from the list
+    /// gives the main screen's bottom centre.
+    #[test]
+    fn a_drop_on_a_screen_above_opens_the_sheet_there_and_a_gone_screen_resets() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let screens = Screens {
+            areas: vec![
+                rect(0.0, 33.0, 1512.0, 884.0),
+                rect(-5016.0, -1415.0, 2560.0, 1415.0),
+                rect(-2456.0, -1415.0, 2560.0, 1415.0),
+            ],
+            frames: vec![
+                rect(0.0, 0.0, 1512.0, 982.0),
+                rect(-5016.0, -1440.0, 2560.0, 1440.0),
+                rect(-2456.0, -1440.0, 2560.0, 1440.0),
+            ],
+            main: 0,
+            main_height: 982.0,
+        };
+        // Let go near the bottom-right of the right-hand upper screen: its cell's top-left at
+        // (-50, -150) top-left, which is (-50, 982 + 150 - 96) in AppKit's points.
+        let (x, y) = to_appkit(
+            Point {
+                x: -50.0,
+                y: -150.0,
+            },
+            geometry::CELL,
+            982.0,
+        );
+        let action = on_event(
+            Event::DragEnded {
+                frame: (x, y, geometry::CELL, geometry::CELL),
+                screen: 3,
+            },
+            screens.start().unwrap(),
+            &screens,
+            &Places::default(),
+            false,
+        );
+        let Action::Snapped(spot) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(spot.area, screens.areas[2]);
+        assert_eq!(spot.place.edge, Edge::Bottom);
+        let frame = crate::sheet_panel::frame(spot.place, spot.area);
+        assert!(spot.area.holds(&frame, geometry::MARGIN), "{frame:?}");
+        assert!(!frame.overlaps(&spot.place.cell()));
+        assert_eq!(
+            sheet_command(true, Some(spot)),
+            (true, Some(PanelSide::UpLeft))
+        );
+
+        // Saved on the upper screen; with that screen gone (its area and frame both), the
+        // bubble goes to the main screen's bottom centre, never off every screen.
+        let mut places = Places::default();
+        places.put(&screens.frames, 2, spot.place);
+        assert_eq!(screens.restored(&places), Some(spot));
+        let gone = Screens {
+            areas: screens.areas[..2].to_vec(),
+            frames: screens.frames[..2].to_vec(),
+            ..screens.clone()
+        };
+        assert_eq!(gone.restored(&places), gone.start());
+        let only_built_in = Screens {
+            areas: screens.areas[..1].to_vec(),
+            frames: screens.frames[..1].to_vec(),
+            ..screens.clone()
+        };
+        assert_eq!(only_built_in.restored(&places), only_built_in.start());
+    }
+
+    /// Owner's rule of 4 December 2026: the bubble is told the sheet's side while it is open (up
+    /// and left from the bottom-right corner, straight up from the bottom centre), and none when
+    /// it is closed.
+    #[test]
+    fn the_bubble_is_told_where_the_open_sheet_lies() {
+        let area = screens().areas[0];
+        let corner = Spot {
+            place: geometry::snap(
+                Point {
+                    x: area.right() - 1.0,
+                    y: area.bottom() - 1.0,
+                },
+                &[area],
+            )
+            .unwrap()
+            .1,
+            area,
+        };
+        assert_eq!(
+            sheet_command(true, Some(corner)),
+            (true, Some(PanelSide::UpLeft))
+        );
+        assert_eq!(
+            sheet_command(true, Some(start())),
+            (true, Some(PanelSide::Above))
+        );
+        assert_eq!(sheet_command(false, Some(corner)), (false, None));
+        assert_eq!(sheet_command(true, None), (true, None));
+        let fake = Fake::default();
+        let (open, side) = sheet_command(true, Some(corner));
+        fake.set_sheet_open(open, side);
+        assert_eq!(*fake.0.borrow(), vec!["sheet true Some(UpLeft)".to_owned()]);
     }
 
     /// R-11, R-7, review of PR 456: Reset position glides the bubble to the main screen's bottom
@@ -1198,7 +1642,7 @@ mod tests {
         assert_eq!(action, Action::Snapped(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
-        assert_eq!(*fake.0.borrow(), vec!["place 726 56 180".to_owned()]);
+        assert_eq!(*fake.0.borrow(), vec!["place 708 56 180".to_owned()]);
         assert_eq!(reset(&screens(), true), Action::Nothing);
         assert_eq!(reset(&Screens::default(), false), Action::Nothing);
     }
@@ -1261,9 +1705,9 @@ mod tests {
     fn the_pill_and_cards_open_beside_the_bubble_never_over_it() {
         let spot = start();
         let pill = beside(spot, (120.0, 32.0));
-        assert_eq!(pill, (696.0, 866.0 - 8.0 - 32.0));
+        assert_eq!(pill, (696.0, 830.0 - 8.0 - 32.0));
         let card = beside(spot, (360.0, 200.0));
-        assert_eq!(card, (576.0, 866.0 - 8.0 - 200.0));
+        assert_eq!(card, (576.0, 830.0 - 8.0 - 200.0));
         let cell = spot.place.cell();
         for ((x, y), (w, h)) in [(pill, (120.0, 32.0)), (card, (360.0, 200.0))] {
             let frame = Rect {

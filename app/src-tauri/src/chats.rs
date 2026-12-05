@@ -1,6 +1,5 @@
 //! Chat's threads for the pages (spec 271, R-8, R-12, R-13, R-19a, R-21, R-22): read and
-//! written only through these commands, never kept in the web view's storage. Behind the 0.2
-//! preview switch: with it off, every command refuses.
+//! written only through these commands, never kept in the web view's storage.
 
 use hyperme_platform::history::{Thread, Turn, TurnState};
 use serde::Serialize;
@@ -79,7 +78,6 @@ pub async fn answer_day(
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
 ) -> Result<i64, String> {
-    preview_on(app)?;
     let card = crate::tasks::day_card(app).await?;
     // Spec 381 R-31a: the thread keeps the mail part as its count only (`text`), and the card
     // shows the rows that fit the screen (R-7).
@@ -213,7 +211,7 @@ fn setup(
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
     let model = hyperme_providers::any::answers_model(
         &config,
-        &hyperme_platform::keychain::KeychainStore::new(),
+        &crate::settings::provider_keychain(),
         &live.cleanup,
     )
     .map_err(|e| e.message)?;
@@ -226,6 +224,7 @@ fn setup(
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
+            rules: crate::tasks::command_rules(app, &config),
             time_zone: hyperme_platform::presence::zone_name(),
             app: None,
             dictionary: crate::dictionary::current(app)
@@ -253,7 +252,6 @@ pub async fn answer_with(
     on_thread: impl FnOnce(i64),
     on_text: impl FnMut(&str),
 ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
-    preview_on(app)?;
     let tools = AppTools(app.clone());
     run_question(
         app,
@@ -543,7 +541,6 @@ pub async fn ask_from_voice(
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
 ) -> Result<Spoken, String> {
-    preview_on(app)?;
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
     let open = crate::runtime::open_answer_thread(app);
@@ -670,7 +667,6 @@ pub struct InfoView {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
-    preview_on(&app)?;
     let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
     Ok(InfoView {
         keep_chats: config.history.keep_chats,
@@ -738,7 +734,6 @@ async fn ask_in_page(
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn chat_ask(app: AppHandle, thread: Option<i64>, text: String) -> Result<i64, String> {
-    preview_on(&app)?;
     let question = text.trim();
     if question.is_empty() {
         return Err("Type a question".to_owned());
@@ -761,7 +756,6 @@ pub async fn chat_regenerate(
     thread: i64,
     model: Option<String>,
 ) -> Result<i64, String> {
-    preview_on(&app)?;
     if let Some(model) = &model {
         valid_model(model)?;
     }
@@ -813,8 +807,7 @@ fn web_link(url: &str) -> Result<&str, String> {
 /// Opens a link from an answer in the browser.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn chat_open_link(app: AppHandle, url: String) -> Result<(), String> {
-    preview_on(&app)?;
+pub fn chat_open_link(url: String) -> Result<(), String> {
     let url = web_link(&url)?;
     std::process::Command::new("open")
         .arg(url)
@@ -827,8 +820,7 @@ pub fn chat_open_link(app: AppHandle, url: String) -> Result<(), String> {
 /// of PR 348).
 #[tauri::command(async)]
 #[specta::specta]
-pub fn chat_cancel(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
+pub fn chat_cancel() -> Result<(), String> {
     cancel_answer();
     Ok(())
 }
@@ -838,7 +830,6 @@ pub fn chat_cancel(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_close(app: AppHandle, thread: i64) -> Result<(), String> {
-    preview_on(&app)?;
     crate::runtime::with_history_mut(&app, |h| h.card_closed(thread))
 }
 
@@ -942,7 +933,6 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
     let view = answer_on_screen(&app)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
@@ -962,19 +952,6 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
 fn short_failure(message: &str) -> String {
     let first = message.split(". ").next().unwrap_or(message);
     first.chars().take(120).collect()
-}
-
-fn preview_on(app: &AppHandle) -> Result<(), String> {
-    gate(crate::runtime::config(app).ok().as_deref())
-}
-
-/// Every Chat command and answer path refuses with the 0.2 preview off, or with no config.
-fn gate(config: Option<&hyperme_core::config::Config>) -> Result<(), String> {
-    if hyperme_core::preview::v0_2_or_off(config) {
-        Ok(())
-    } else {
-        Err("Chat is part of the 0.2 preview".to_owned())
-    }
 }
 
 #[cfg(test)]
@@ -1094,6 +1071,7 @@ mod tests {
             rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
             context: hyperme_core::commands::stages::Context {
                 now: time::macros::datetime!(2026-11-27 12:00),
+                rules: hyperme_core::tasks::DayRules::default(),
                 time_zone: "Europe/Madrid".to_owned(),
                 app: None,
                 dictionary: String::new(),
@@ -1233,7 +1211,7 @@ mod tests {
             panic!()
         };
         assert!(thinking.thread > 0);
-        let sections = crate::home::sections(false, true, false);
+        let sections = crate::home::sections(false, false);
         assert_eq!(
             crate::home::thread_hash(thinking.thread, &sections),
             format!("chat/{thread}")
@@ -1360,20 +1338,6 @@ mod tests {
             "Start a new question to keep going"
         );
     }
-
-    /// The 0.2 preview gate (docs/plans/2026-11-29-v0-2.md): off by default, on when set; a
-    /// config that does not load counts as off.
-    #[test]
-    fn chat_refuses_without_the_preview() {
-        let mut config = Config::default();
-        assert_eq!(
-            super::gate(Some(&config)).unwrap_err(),
-            "Chat is part of the 0.2 preview"
-        );
-        assert!(super::gate(None).is_err());
-        config.preview.v0_2 = true;
-        assert!(super::gate(Some(&config)).is_ok());
-    }
 }
 
 /// Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8).
@@ -1384,7 +1348,6 @@ pub fn chat_threads(
     before: Option<(i64, i64)>,
     limit: usize,
 ) -> Result<Vec<ThreadView>, String> {
-    preview_on(&app)?;
     crate::runtime::with_history(&app, |h| h.threads(before, limit.min(MAX_LIMIT)))
         .map(|threads| threads.into_iter().map(ThreadView::from).collect())
 }
@@ -1398,7 +1361,6 @@ pub fn chat_search(
     before: Option<(i64, i64)>,
     limit: usize,
 ) -> Result<Vec<ThreadView>, String> {
-    preview_on(&app)?;
     crate::runtime::with_history(&app, |h| {
         h.search_threads(&query, before, limit.min(MAX_LIMIT))
     })
@@ -1409,7 +1371,6 @@ pub fn chat_search(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    preview_on(&app)?;
     crate::runtime::with_history(&app, |h| h.turns(thread))
         .map(|turns| turns.into_iter().map(TurnView::from).collect())
 }
@@ -1418,7 +1379,6 @@ pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
-    preview_on(&app)?;
     // An answer streaming into it stops first, so it never writes into a deleted thread.
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))
@@ -1428,7 +1388,6 @@ pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_clear(app: AppHandle) -> Result<(), String> {
-    preview_on(&app)?;
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.clear_chats())
 }

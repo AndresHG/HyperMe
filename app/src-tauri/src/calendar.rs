@@ -260,8 +260,6 @@ pub struct RangeView {
     /// "Thursday 3 December 2026", or "1 – 7 December 2026".
     pub title: String,
     pub days: Vec<DayView>,
-    /// The minute the grid opens at (R-3).
-    pub opening: u16,
     /// The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15).
     pub outside: bool,
     /// Its fetch has answered and is held (or nothing needs fetching).
@@ -285,7 +283,7 @@ fn local_hhmm(at: UtcDateTime, zone: &dyn Zone) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
-fn short_day(day: Date) -> String {
+pub(crate) fn short_day(day: Date) -> String {
     let weekday = day.weekday().to_string();
     let month = day.month().to_string();
     format!("{} {} {}", &weekday[..3], day.day(), &month[..3])
@@ -589,7 +587,6 @@ pub async fn read_range<S: Source>(
         from: from.to_string(),
         to: to.to_string(),
         title: title(from, to),
-        opening: calendar::opening_minute(&days),
         days: day_views(&days, today, &labels, zone),
         outside,
         fetched,
@@ -1377,19 +1374,14 @@ mod tests {
         assert!(!slot.lock().unwrap().holds_events());
     }
 
-    // R-36: every command refuses unless 0.2 and 0.3 are both on; a config that did not load
-    // counts as off.
+    // R-36: every command refuses unless 0.3 is on; a config that did not load counts as off.
     #[test]
     fn commands_need_the_0_3_switch() {
         let mut config = hyperme_core::config::Config::default();
         assert!(allowed(None).is_err());
         assert!(allowed(Some(&config)).is_err());
-        config.preview.v0_2 = true;
-        assert!(allowed(Some(&config)).is_err());
         config.preview.v0_3 = true;
         assert!(allowed(Some(&config)).is_ok());
-        config.preview.v0_2 = false;
-        assert!(allowed(Some(&config)).is_err());
     }
 
     // R-15, design.md: the slot keeps one range; every move outdates the fetch running.

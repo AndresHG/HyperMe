@@ -12,7 +12,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type EventRow, type GridItem, type RangeView, type TaskAction } from '../lib/ipc';
   import { Menu, Segmented, type MenuItem } from '../lib/ui';
-  import { addDays, iso, minuteNow, mondayOf, selOf } from './calendar';
+  import { addDays, baseStart, blankDays, iso, minuteNow, mondayOf, selOf, shiftedStart, startShowing, WINDOW_HOURS } from './calendar';
   import CalendarDay from './CalendarDay.svelte';
   import CalendarWeek from './CalendarWeek.svelte';
   import EventDetails from './EventDetails.svelte';
@@ -31,13 +31,19 @@
   let day = $state(iso(new Date()));
   /** Unknown until Rust answers, so the first read is already the right range (R-2, R-12). */
   let view = $state<View | null>(null);
-  let range = $state<RangeView | null>(null);
+  // Each answer replaces the range whole and nothing changes it in place, so it is held raw:
+  // Svelte does not wrap every day, event and task of every answer (#499). The details likewise.
+  let range = $state.raw<RangeView | null>(null);
   let fetching = $state(false);
   let error = $state('');
   let selected = $state<string | null>(null);
-  let details = $state<EventRow | null>(null);
+  let details = $state.raw<EventRow | null>(null);
   let nowMinute = $state(minuteNow());
   let menu = $state({ open: false, x: 0, y: 0 });
+  // The hour window (R-3a to R-3c): how many hours the grid has room for, and the user's shift
+  // in hours, kept while the range is shown.
+  let hours = $state(WINDOW_HOURS);
+  let shift = $state(0);
 
   const from = $derived(view === 'week' ? mondayOf(day) : day);
   const to = $derived(addDays(from, view === 'week' ? 7 : 1));
@@ -96,6 +102,9 @@
     menu.open = false;
     fetching = false;
     fetchToken += 1;
+    shift = 0;
+    // A new range starts without the last one's error, so its own read shows "Loading…".
+    error = '';
     load();
   }
 
@@ -156,14 +165,14 @@
   // The range's events and tasks in the order shown, day by day: the strip (all-day events, then
   // tasks without a due time), then the grid top to bottom, for ↑ and ↓ (R-22a). Each is selected
   // by its day and key, so each day's copy of an event over several days is its own stop.
-  const items = $derived<{ sel: string; item: GridItem }[]>(
+  const items = $derived<{ sel: string; item: GridItem; timed: boolean }[]>(
     current
       ? current.days.flatMap((d) =>
           [
             ...d.all_day.map((e) => ({ event: e, task: null, start: 0, end: 0, column: 0, columns: 1, past: false })),
             ...d.tasks.map((t) => ({ event: null, task: t, start: 0, end: 0, column: 0, columns: 1, past: false })),
             ...d.timed,
-          ].map((item) => ({ sel: selOf(d.day, item), item })),
+          ].map((item, i) => ({ sel: selOf(d.day, item), item, timed: i >= d.all_day.length + d.tasks.length })),
         )
       : [],
   );
@@ -230,6 +239,12 @@
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // ⇧↑ ⇧↓ move the hour window (R-3c).
+    if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      shiftBy(e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     // The view control's own arrows move between its choices, and a focused button (a day head,
     // Today) takes its own ↵ and Space.
@@ -251,7 +266,11 @@
       const at = items.findIndex((i) => i.sel === selected);
       const next = key === 'ArrowDown' ? Math.min(items.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
       const item = items[next];
-      if (item) selected = item.sel;
+      if (item) {
+        selected = item.sel;
+        // A timed item outside the window: the window moves to show it (R-3d).
+        if (item.timed) reveal(item.item);
+      }
     } else if (key === ' ' && selected) {
       if (selectedItem?.event) details = selectedItem.event;
     } else if (key === 'Enter' && selected) {
@@ -302,9 +321,23 @@
     commands.calendarLeave().catch(() => {});
   });
 
-  // The answer for the view shown: Week draws only a whole week's answer, Day one day's.
-  const days = $derived(current?.days ?? null);
-  const loading = $derived(!!view && (!current || (current.outside && !current.fetched)));
+  // The answer for the view shown: Week draws only a whole week's answer, Day one day's. After a
+  // step, until the new range's first answer, its days show empty and loading: the grid stays and
+  // only what changed is drawn again, never the range before (#499, R-16).
+  const days = $derived(current?.days ?? (range ? blankDays(from, to) : null));
+
+  // The hour window (R-3a to R-3d): today's from 3 hours before the current hour, moving with
+  // the minute tick; 08:00 on a range without today; then the user's shift, inside the day.
+  const base = $derived(baseStart(!!days?.some((d) => d.today), nowMinute, hours));
+  const start = $derived(shiftedStart(base, shift, hours));
+  function shiftBy(n: number) {
+    shift = shiftedStart(base, shift + n, hours) - base;
+  }
+  function reveal(item: GridItem) {
+    shift = startShowing(item, start, hours) - base;
+  }
+  // A failed read shows its error alone, never "Loading…" beside it (R-16).
+  const loading = $derived(!!view && !error && (!current || (current.outside && !current.fetched)));
   const status = $derived(loading ? 'Loading…' : (current?.freshness ?? ''));
 </script>
 
@@ -352,25 +385,31 @@
     {#if days && view === 'week'}
       <CalendarWeek
         {days}
-        opening={current?.opening ?? 420}
+        {start}
+        bind:hours
         {nowMinute}
         {selected}
         loading={loading || fetching}
         {pick}
         {open}
         act={(id, action, value) => act(id, action, value ?? null)}
+        shift={shiftBy}
+        {reveal}
         openDay={(d) => setView('day', d)}
       />
     {:else if days?.[0]}
       <CalendarDay
         day={days[0]}
-        opening={current?.opening ?? 420}
+        {start}
+        bind:hours
         {nowMinute}
         {selected}
         loading={loading || fetching}
         {pick}
         {open}
         act={(id, action, value) => act(id, action, value ?? null)}
+        shift={shiftBy}
+        {reveal}
       />
     {/if}
     {#if details}

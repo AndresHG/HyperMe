@@ -42,4 +42,5 @@ pub mod tone;
 pub mod trace;
 pub mod traits;
 pub mod usage;
+pub mod waiting_mark;
 pub mod warnings;

@@ -169,14 +169,12 @@ pub(crate) fn remote_server(
     account: &str,
     store: &Arc<SqliteTaskStore>,
 ) -> Result<Option<hyperme_providers::mcp::RemoteServer>, String> {
-    use hyperme_platform::keychain::KeychainStore;
     use hyperme_providers::mcp::RemoteServer;
     let hyperme_core::registry::Transport::Http(url) = &server.transport else {
         return Ok(None);
     };
-    let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> = Arc::new(
-        KeychainStore::with_service(crate::connectors::KEYCHAIN_SERVICE),
-    );
+    let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> =
+        Arc::new(crate::connectors::connector_keychain());
     // OAuth (Google) refreshes; a device-flow or pasted token (GitHub) is used as it is (#339).
     let auth = match &connector.auth {
         hyperme_core::registry::Auth::Discovered { .. } => {
@@ -263,6 +261,37 @@ pub fn search_server(
     };
     let client = SEARCH_CLIENTS.client(&key, || account_server(app, connector, server, account))?;
     Ok((key, client))
+}
+
+/// Opens the kept search client of the account a ticket said in `words` most likely goes to,
+/// ahead of its search (#476; owner, 4 December 2026): called when the router is sure of a
+/// ticket, so the session opens while the ticket is planned. No words are sent. The config,
+/// history and Keychain reads happen off the async threads. Nothing waits for it; a client that
+/// cannot open is dropped, as after a failed search, and one never searched is dropped after
+/// [`SEARCH_IDLE`].
+pub fn warm_search(app: &tauri::AppHandle, words: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tokio::task::spawn_blocking(move || {
+            let config = config(&app).ok()?;
+            let registry = registry(&app, &config).ok()?;
+            let target = crate::voice_commands::warm_target(&registry, &config, &words, || {
+                crate::runtime::with_history(&app, |h| {
+                    h.last_ticket_account(hyperme_core::commands::ticket::CREATE_TICKET)
+                })
+                .ok()
+                .flatten()
+            })?;
+            let (key, client) =
+                search_server(&app, &target.connector, &target.server, &target.account).ok()?;
+            let token = client.cached_token();
+            Some((key, client, token))
+        })
+        .await;
+        if let Ok(Some((key, client, token))) = built {
+            let _ = SEARCH_CLIENTS.warm(&key, &client, token).await;
+        }
+    });
 }
 
 /// The similar-issues search on a kept client (see [`SEARCH_CLIENTS`]): its answer as JSON, or
@@ -407,7 +436,7 @@ pub async fn review(
 ) -> Result<String, String> {
     use hyperme_core::health::after_review;
     use hyperme_providers::mcp::McpCaller;
-    // The pull into tasks is a 0.2 path: off with the preview off (AC-7).
+    // The pull into tasks runs only while daily tasks run (AC-7).
     let store = tasks_on(app)?.store.clone();
     let config = config(app)?;
     let registry = registry(app, &config)?;
@@ -430,6 +459,8 @@ pub async fn review(
     let pulled = pull_server(&caller, &store, connector, server, account, now).await;
     // A Review never raises the alert: the user is already looking.
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
+    // Its "Needs your OK" may have ended or begun: the mark follows (spec 391, slice 5).
+    crate::waiting_mark::refresh(app);
     Ok(check_line(connector, server, &pulled))
 }
 
@@ -562,7 +593,7 @@ impl Syncer for McpSyncer {
             let pulled = pull_server(&caller, &self.store, connector, server, &account, now).await;
             failures.extend(pulled.failures);
             match after_pull(&*self.store, &account, &server.id, pulled.end, today) {
-                Ok(true) => crate::runtime::show_card(
+                Ok(true) => crate::runtime::rise_on_its_own(
                     &self.app,
                     crate::pill::Card::Alert(needs_ok_alert(
                         connector,
@@ -570,7 +601,7 @@ impl Syncer for McpSyncer {
                         &entry.label,
                         &account,
                     )),
-                    false,
+                    crate::pill::OwnCard::alert(&format!("needs-ok:{account}:{}", server.id)),
                 ),
                 Ok(false) => {}
                 Err(e) => tracing::warn!("server state: {e}"),

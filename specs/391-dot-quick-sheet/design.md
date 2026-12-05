@@ -352,7 +352,8 @@ Commands in (Rust to Swift, always on the main thread):
 | `hm_bubble_show(bool)` | Shows or hides it (preview switch, "Show while idle") |
 | `hm_bubble_place(x, y, glide_ms)` | Moves the bubble's cell to a frame origin, with the 180 ms glide or at once |
 | `hm_bubble_set_label(ptr, len)` | Shows the hover label with that text; a null pointer hides it |
-| `hm_bubble_set_ring(on, breathe)` | The still ring, with or without its three breaths first |
+| `hm_bubble_set_ring(on, breathe)` | The mark on (on Hyper the amber mark, D-16), with or without its moment when something arrives |
+| `hm_bubble_set_waiting(u8)` | What waits, the single most urgent unseen kind: 0 none, 1 task, 2 meeting, 3 connector, 4 other (R-12, slice 5); sent only on a change, before the ring |
 | `hm_bubble_set_sheet_open(bool)` | The bubble's look while the sheet is open |
 | `hm_bubble_set_activity(u8)` | Idle, listening or working (R-51) |
 
@@ -414,6 +415,9 @@ a good look por positioning in the side". How it works
   Transcribing, `activity(working)`: the dot breathes slowly until the dictation ends. On Done,
   Idle, a cancel or an error, `activity(idle)`. These are three states, not a voice level sent
   many times a second; the pill shows the voice.
+  *Amended 4 December 2026 (spec D-12, D-14, R-51):* with Hyper, listening is the recording pill
+  with a red dot and bars following a voice level, and working is the violet dot circling Hyper's
+  head; done and error are drawn too.
 - **Key-down to recording stays under 50 ms (R-52).** The recorder starts on the hotkey; the engine
   then sends the Recording status, and `show_statuses` (`runtime.rs:708`) shows the pill and, with
   this change, tells the bubble. Neither is on the recorder's path, and the pill's frame is computed
@@ -554,7 +558,10 @@ These still hold and bind the native bubble and the sheet
   Not yet measured live (AC-3).
 - **Sheet keys.** `CardKey` (`card_keys/mod.rs:54`) gains ↑, ↓, ⌘1 to ⌘4 and ⌘↑; Space and letters
   stay out, so they always count as typing and release the keys (R-25).
-- **Ring.** One small state, `today_new` and `waiting_new`, sent to the native bubble as
+- **Ring.** Built in slice 5 as `hyperme_core::waiting_mark::Mark` (pure: what is unseen, the
+  most urgent kind, change-only sends) and `waiting_mark.rs` in the app (reads the sheet's own
+  sources, sends `set_waiting(kind)` then `ring(on, breathe)` on the main thread). As planned it
+  was one small state, `today_new` and `waiting_new`, sent to the native bubble as
   `ring(on, breathe)` and to Home's dot, set by today's Today signal
   (`tasks/mod.rs:329`) and by new emitters for each waiting source (connector state change to
   "Needs your OK", new dictionary suggestions, a task reaching the roll-over limit), and cleared as

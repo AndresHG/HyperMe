@@ -23,7 +23,6 @@ use hyperme_core::warnings::{Stderr, WarningsLayer};
 use hyperme_platform::card_keys::{CardKeys, CardSlot, macos::MacCardKeyTap};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
 use hyperme_platform::hotkey::macos::HotkeyListener;
-use hyperme_platform::keychain::KeychainStore;
 use hyperme_platform::log_file::{self, RotatingFile};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
@@ -57,9 +56,9 @@ struct Shared {
     show_while_idle: bool,
     /// Hotkey listening must live as long as the app.
     _hotkey: Option<HotkeyListener>,
-    /// The optional command key's listener (spec 27, R-26), with the 0.2 preview on.
+    /// The optional command key's listener (spec 27, R-26).
     _command_hotkey: Option<HotkeyListener>,
-    /// The quick-sheet shortcut's listener (spec 391, R-6), with the 0.2 preview on.
+    /// The quick-sheet shortcut's listener (spec 391, R-6).
     _sheet_hotkey: Option<HotkeyListener>,
     /// Replaces the providers the next dictation uses (specs/96-provider-settings, R-8).
     providers: Option<watch::Sender<Arc<Providers<any::Speech, any::Cleanup>>>>,
@@ -86,6 +85,11 @@ struct Shared {
     /// The card on screen is the question in progress's own (its answer or the day card): it
     /// may show while the engine is busy, and the engine's closing pill leaves it (spec 271).
     question_card: bool,
+    /// The card on screen rose on its own (spec 391, R-30): it leaves its mark if it goes
+    /// without an answer (R-31). Cleared by an answer or by another card.
+    own: Option<pill::OwnCard>,
+    /// Cards that would have risen on their own while the sheet was open, newest last (R-53).
+    held: Vec<(pill::Card, pill::OwnCard)>,
     /// "<provider> keeps failing", waiting for the dictation to end (specs/96, R-28).
     fallback_notice: Option<pill::Card>,
     /// An edit's text that could not be pasted, shown with Copy once the edit ends (spec 151,
@@ -269,6 +273,8 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         card: CardSlot::new(MacCardKeyTap),
         follow_up: None,
         question_card: false,
+        own: None,
+        held: Vec::new(),
         fallback_notice: None,
         command: pill::CommandSlot::default(),
         command_pending: None,
@@ -322,11 +328,8 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
             HistorySettings::from_config(&config.history),
         )
         .ok();
-        // Chat's own retention (spec 271, R-19), with the 0.2 preview only; a failure here only
-        // delays its cleanup.
-        if let Some(store) = inner.store.as_mut()
-            && hyperme_core::preview::v0_2(config)
-        {
+        // Chat's own retention (spec 271, R-19); a failure here only delays its cleanup.
+        if let Some(store) = inner.store.as_mut() {
             let _ = store.set_chat_settings(ChatSettings::from_config(&config.history));
         }
         // Insights' daily totals (spec 235, R-1, R-4, R-5): the Mac's days, Keep usage stats,
@@ -341,13 +344,13 @@ fn open_history(history: &Mutex<HistoryInner>, dir: &std::path::Path, config: &C
     }
 }
 
-/// Whether pasted dictations are counted (spec 235, R-4): read before any work, so with the
-/// preview or Keep usage stats off a dictation costs nothing more than in 0.1.
+/// Whether pasted dictations are counted (spec 235, R-4): read before any work, so with Keep
+/// usage stats off a dictation costs nothing more than in 0.1.
 static USAGE_ON: AtomicBool = AtomicBool::new(false);
 
-/// Keep usage stats, with the 0.2 preview only: with it off nothing is counted, as in 0.1.
+/// Keep usage stats.
 fn keep_usage(config: &Config) -> bool {
-    hyperme_core::preview::v0_2(config) && config.history.keep_usage
+    config.history.keep_usage
 }
 
 /// Applies Keep usage stats now (spec 235, R-4).
@@ -366,7 +369,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // An unreadable dictionary store leaves dictation working without it; Settings shows why.
     let dictionary = crate::dictionary::current(app);
     let providers = with_dictionary(
-        any::resolve(&config, &KeychainStore::new()).map_err(|e| e.message)?,
+        any::resolve(&config, &crate::settings::provider_keychain()).map_err(|e| e.message)?,
         &dictionary,
         &config,
     );
@@ -443,20 +446,24 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
         ..Settings::from_config(&config)
     };
     let mut engine = Engine::new(parts, settings, status_tx);
-    // Spec 151, R-33: voice edits only while the 0.2 preview switch is on.
-    engine.edits(Edits::from_config(
+    // Spec 151: voice edits.
+    engine.edits(Some(Edits::from_config(
         &config,
         Arc::new(hyperme_platform::selection::MacSelection),
+    )));
+    // Spec 27 slice 8, spec 271: questions go to Chat.
+    engine.questions(Some(
+        hyperme_core::commands::questions::Questions::from_config(
+            &config,
+            Arc::new(crate::chats::ChatQuestions(app.clone())),
+        ),
     ));
-    // Spec 27 slice 8, spec 271: questions go to Chat, only while the preview switch is on.
-    engine.questions(hyperme_core::commands::questions::Questions::from_config(
-        &config,
-        Arc::new(crate::chats::ChatQuestions(app.clone())),
-    ));
-    // Spec 27, slice 6: voice commands, behind the same switch.
-    engine.commands(hyperme_core::commands::handler::Commands::from_config(
-        &config,
-        Arc::new(crate::voice_commands::AppCommands(app.clone())),
+    // Spec 27, slice 6: voice commands.
+    engine.commands(Some(
+        hyperme_core::commands::handler::Commands::from_config(
+            &config,
+            Arc::new(crate::voice_commands::AppCommands(app.clone())),
+        ),
     ));
     let dictionary_updates = engine.dictionary_updates();
     let (pasted_tx, pasted_rx) = mpsc::unbounded_channel();
@@ -483,14 +490,10 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     Ok(())
 }
 
-/// The optional command key (spec 27, R-26): only with the 0.2 preview on and a key set. Its
-/// key-down starts a dictation routed as a command without the name; its key-up ends it like the
+/// The optional command key (spec 27, R-26): only with a key set. Its key-down starts a dictation routed as a command without the name; its key-up ends it like the
 /// dictation key's. A key that cannot be listened to leaves dictation working without it.
 fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option<HotkeyListener> {
     let key = config.dictation.command_hotkey.as_ref()?;
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
     let (tx, mut rx) = mpsc::channel(64);
     let listener = match HotkeyListener::start(key, tx) {
         Ok(listener) => listener,
@@ -514,14 +517,10 @@ fn command_key_listener(config: &Config, events: &mpsc::Sender<Event>) -> Option
     Some(listener)
 }
 
-/// The quick-sheet shortcut (spec 391, R-6, QS-4): only with the 0.2 preview on, not turned off,
-/// and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
+/// The quick-sheet shortcut (spec 391, R-6, QS-4): only when not turned off, and a chord that shares no key with the dictation or command key (AC-17; the default can clash with
 /// Right Option, and is then not listened to until another is chosen in Settings). Each press
 /// opens the sheet with the cursor in the ask box, or closes it.
 fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyListener> {
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
     if let Some(what) = config.dictation.sheet_shortcut_clash() {
         tracing::warn!("quick-sheet shortcut not listened to: it overlaps the {what}");
         return None;
@@ -550,12 +549,11 @@ fn sheet_shortcut_listener(app: &AppHandle, config: &Config) -> Option<HotkeyLis
 /// The quick-sheet shortcut was pressed (R-6, R-7, AC-17): decided from the view on screen now.
 fn sheet_shortcut(app: &AppHandle) {
     use crate::sheet_panel::{Close, Shortcut, on_shortcut};
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     let (kind, busy) = {
         let shared = lock(app);
         (shared.view.as_ref().map(|v| v.kind), shared.busy)
     };
-    match on_shortcut(kind, busy, preview) {
+    match on_shortcut(kind, busy) {
         Shortcut::OpenInBox => {
             let Some(generation) = open_sheet(app, true) else {
                 return;
@@ -620,7 +618,7 @@ pub fn reload_providers(app: &AppHandle) -> Result<(), String> {
     let config = config(app).map_err(|e| format!("Config: {e}"))?;
     let dictionary = crate::dictionary::current(app);
     let providers = with_dictionary(
-        any::resolve(&config, &KeychainStore::new()).map_err(|e| e.message)?,
+        any::resolve(&config, &crate::settings::provider_keychain()).map_err(|e| e.message)?,
         &dictionary,
         &config,
     );
@@ -663,9 +661,6 @@ pub fn live_providers(app: &AppHandle) -> Option<Arc<Providers<any::Speech, any:
 /// Applies Keep chats and Chat's days now (spec 271, R-19, R-20).
 pub fn refresh_chats(app: &AppHandle) {
     let config = config(app).unwrap_or_default();
-    if !hyperme_core::preview::v0_2(&config) {
-        return;
-    }
     let _ = with_history_mut(app, |h| {
         h.set_chat_settings(ChatSettings::from_config(&config.history))
     });
@@ -745,8 +740,8 @@ fn with_dictionary(
 /// Hands a dictionary saved in Settings to the running dictation (spec 93, R-10a). Before the
 /// dictation is running there is nothing to update: it reads the file when it starts.
 pub fn update_dictionary(app: &AppHandle, dictionary: Dictionary) {
-    // Spec 27, R-4: the name's entry only while the 0.2 preview switch is on.
-    let dictionary = crate::dictionary::live(app, &dictionary);
+    // Spec 27, R-4: the name's entry joins.
+    let dictionary = hyperme_core::dictionary::live(&dictionary);
     if let Some(updates) = lock(app).dictionary.clone() {
         updates.send(dictionary);
     }
@@ -826,7 +821,11 @@ async fn forward_audio(
         {
             last = Instant::now();
             let level = pill::level(frame);
-            let _ = events::Level(level).emit_to(&app, PILL);
+            // Spec 391, R-48, R-51: while Hyper draws the dictation, hands-free included, the
+            // page draws no bars, so it gets no level (review of PR 506).
+            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation()) {
+                let _ = events::Level(level).emit_to(&app, PILL);
+            }
             // Spec 391: the same number to the native bubble, only once it listens (after the
             // Recording status, so never on the key-down path), at most 30 a second.
             if native {
@@ -951,10 +950,19 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             continue;
         }
-        match pill::change_for(&status) {
+        // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
+        let hyper_shown = crate::native_bubble::mac::draws_dictation();
+        match pill::change_with(&status, hyper_shown) {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
             Change::Keep => {}
+            // Spec 391, R-48: Hyper draws the dictation; the panel empties as when the recording
+            // pill took its place, and is left alone when it already holds nothing.
+            Change::Clear => {
+                hide_as(&app, true, |shared| {
+                    shared.view.is_some() || shared.card.card().is_some()
+                });
+            }
         }
     }
     // The engine's task is gone: a bubble left listening or working goes back to idle.
@@ -968,6 +976,14 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
 static BUBBLE_SENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The bubble shows listening: only then does it get the voice level.
 static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
+/// The activity the bubble shows, as its byte (`u8::MAX` before any): hands-free's ✕ and ✓ act
+/// only while it is hands-free (review of PR 515).
+static BUBBLE_SHOWS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
+/// The activity last applied to the native bubble, `None` before any.
+pub fn bubble_activity_now() -> Option<hyperme_platform::native_bubble::Activity> {
+    hyperme_platform::native_bubble::Activity::from_raw(BUBBLE_SHOWS.load(Ordering::SeqCst))
+}
 
 /// Sends the dictation's activity to the native bubble, on the main thread, if it exists; after
 /// its delay when it has one (idle after done or error), unless a newer one was sent meanwhile.
@@ -978,9 +994,13 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     }
     let activity = send.activity;
     let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
-    // The level goes only while listening; anything else stops it at once.
-    if activity != Activity::Listening {
+    // The level goes only while listening, held or hands-free; anything else stops it at once.
+    if !activity.listens() {
         BUBBLE_LISTENING.store(false, Ordering::SeqCst);
+    }
+    // Leaving hands-free disarms its buttons at once, before the bubble is told.
+    if activity != Activity::HandsFree {
+        BUBBLE_SHOWS.store(u8::MAX, Ordering::SeqCst);
     }
     // A dictation takes the hover label away (R-7).
     if activity != Activity::Idle {
@@ -995,7 +1015,8 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
             if !crate::native_bubble::still_applies(send, count, now) {
                 return;
             }
-            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
+            BUBBLE_LISTENING.store(activity.listens(), Ordering::SeqCst);
+            BUBBLE_SHOWS.store(activity as u8, Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
                 hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
             });
@@ -1038,11 +1059,24 @@ fn show(app: &AppHandle, view: View) {
     show_when(app, view, |_| true);
 }
 
+/// The card on the panel leaves because something takes its place (spec 271, R-5): an answer's
+/// thread waits for the dictation, which a question continues. Returns whether an answer still
+/// streaming must stop.
+fn card_replaced(shared: &mut Shared) -> bool {
+    match pill::answer_leaves(shared.card.clear().as_ref(), true) {
+        Some(pill::AnswerLeaves::FollowUp { thread, cancel }) => {
+            shared.follow_up = Some(thread);
+            cancel
+        }
+        _ => false,
+    }
+}
+
 /// Shows `view` only when `may` holds for what is on the panel, checked under the same lock that
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
 fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> Option<u64> {
-    let (generation, was_pill, unfinished, dropped, sheet_ended, keyboard_back) = {
+    let (generation, was_pill, unfinished, dropped, sheet_ended, keyboard_back, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return None;
@@ -1057,12 +1091,14 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
-        let mut unfinished = false;
-        if let Some(pill::Card::Answer(answer)) = shared.card.clear() {
-            shared.follow_up = Some(answer.thread);
-            unfinished = pill::answer_unfinished(&answer);
-        }
+        let unfinished = card_replaced(&mut shared);
         let dropped = shared.command.take();
+        let own = shared.own.take();
+        // A pill state in the sheet's place (a dictation): what was held has left its mark and
+        // does not rise later (review of PR 535).
+        if sheet_ended {
+            shared.held.clear();
+        }
         (
             shared.generation,
             was_pill,
@@ -1070,8 +1106,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
             dropped,
             sheet_ended,
             keyboard_back,
+            own,
         )
     };
+    // A card that rose on its own, replaced before it was answered (spec 391, R-31).
+    own_left(app, own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
     }
@@ -1184,18 +1223,101 @@ fn place_current(app: &AppHandle) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, false);
+    show_card_as(app, card, update, false, None);
+}
+
+/// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
+/// bubble instead (R-53); otherwise shown, and if it cannot show now (a dictation records) or
+/// leaves without an answer, it stays as its mark (R-31).
+pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
+    let mark = own.clone();
+    // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
+    // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
+    if show_card_as(app, card, false, false, Some(own)) != CardFate::Shown {
+        own_left(app, Some(&mark));
+    }
+}
+
+/// What became of a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardFate {
+    Shown,
+    /// It rose on its own while the sheet was open: held until the sheet closes (R-53).
+    Held,
+    Refused,
+}
+
+/// A card that rose on its own left without an answer, or was held: its mark (R-31, R-53).
+fn own_left(app: &AppHandle, own: Option<&pill::OwnCard>) {
+    if let Some(own) = own {
+        match own.missed {
+            Some(kind) => crate::waiting_mark::missed(app, &own.key, kind),
+            // Its item already waits elsewhere (a connector's OK): the mark reads it.
+            None => crate::waiting_mark::refresh(app),
+        }
+    }
+}
+
+/// The owner answered the card on screen: if it rose on its own, it no longer waits.
+fn own_answered(app: &AppHandle) {
+    let own = lock(app).own.take();
+    if let Some(own) = own {
+        crate::waiting_mark::answered(app, &own.key);
+    }
+}
+
+/// The sheet closed with nothing in its place (R-53): the newest held card that still applies
+/// rises (`pill::held_rises`); the others stay as their marks. Call it last, after the panel's
+/// own work, so nothing hides the card it shows (review of PR 535).
+fn rise_held(app: &AppHandle) {
+    let held = std::mem::take(&mut lock(app).held);
+    if held.is_empty() {
+        return;
+    }
+    let now = time::UtcDateTime::now();
+    let now_ms = (now.unix_timestamp_nanos() / 1_000_000) as i64;
+    let rises = pill::held_rises(held, now_ms, crate::waiting_mark::is_missed, |server| {
+        crate::tasks::needs_ok_now(app)
+            .iter()
+            .any(|w| format!("{}:{}", w.account, w.server) == server)
+    });
+    if let Some((card, own)) = rises {
+        rise_on_its_own(app, card, own);
+    }
 }
 
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, true);
+    show_card_as(app, card, update, true, None);
 }
 
-fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool) {
+/// Shows a card. `own`: it rose on its own (spec 391, R-30), so while the sheet is open it is
+/// held instead (R-53), and once shown it is the card that leaves a mark if not answered.
+fn show_card_as(
+    app: &AppHandle,
+    card: pill::Card,
+    update: bool,
+    question: bool,
+    own: Option<pill::OwnCard>,
+) -> CardFate {
     let generation = {
         let mut shared = lock(app);
+        let sheet_open = crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind));
+        if let Some(own) = own.as_ref().filter(|_| sheet_open) {
+            shared.held.push((card, own.clone()));
+            return CardFate::Held;
+        }
+        // A sync filled in a morning card that is held: the held one rises with it (R-18).
+        if update
+            && let Some(held) = shared
+                .held
+                .iter_mut()
+                .find(|(c, _)| std::mem::discriminant(c) == std::mem::discriminant(&card))
+        {
+            held.0 = card;
+            return CardFate::Refused;
+        }
         // An update replaces only a card of the same kind still on screen: a morning card a
         // sync filled in (R-18), or an answer as it streams (spec 271, R-1).
         let same_on_screen = shared
@@ -1204,7 +1326,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             .is_some_and(|on| std::mem::discriminant(on) == std::mem::discriminant(&card));
         // A dictation in progress is never interrupted, except by its own question's card.
         if !pill::card_may_show(update, same_on_screen, shared.busy, question) {
-            return;
+            return CardFate::Refused;
         }
         // An update of a command card (the similar issues, spec 382 R-29) reaches only the card
         // that asked for it, while it still holds its step.
@@ -1213,8 +1335,14 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             && let pill::Card::Command(view) = &card
             && shared.command.current() != Some(view.serial)
         {
-            return;
+            return CardFate::Refused;
         }
+        // A new card in the place of one that rose on its own and was not answered (R-31).
+        let replaced_own = if update {
+            None
+        } else {
+            std::mem::replace(&mut shared.own, own)
+        };
         if !update {
             shared.question_card = question;
         }
@@ -1229,6 +1357,11 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
                 retry: false,
             }),
         );
+        // A card in the sheet's place (a command from the ask box): what was held while the
+        // sheet was open has left its mark already and does not rise later (review of PR 535).
+        if sheet_ended {
+            shared.held.clear();
+        }
         shared.card.show(card.clone(), update);
         // Another kind of card in a command card's place: the command's step goes with its card
         // (review of PR 355), so its timer can never hide the new one.
@@ -1238,9 +1371,16 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             shared.command.take()
         };
         let keyboard_back = had_key && !panel_may_become_key();
-        (shared.generation, dropped, sheet_ended, keyboard_back)
+        (
+            shared.generation,
+            dropped,
+            sheet_ended,
+            keyboard_back,
+            replaced_own,
+        )
     };
-    let (generation, dropped, sheet_ended, keyboard_back) = generation;
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own) = generation;
+    own_left(app, replaced_own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
     }
@@ -1259,7 +1399,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
         && let pill::Card::Command(view) = &card
         && lock(app).command.current() != Some(view.serial)
     {
-        return;
+        return CardFate::Refused;
     }
     let (width, height) = card.size();
     if let Some(window) = app.get_webview_window(PILL) {
@@ -1276,13 +1416,13 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
     // screen, so it stays until Copy or Close instead of shrinking back after a minute.
     if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
-        return;
+        return CardFate::Shown;
     }
     // Spec 381: nor does a draft's Edit form while the user types in it.
     #[cfg(target_os = "macos")]
     if matches!(&card, pill::Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing))
     {
-        return;
+        return CardFate::Shown;
     }
     let app = app.clone();
     let linger = card.linger_ms();
@@ -1292,6 +1432,7 @@ fn show_card_as(app: &AppHandle, card: pill::Card, update: bool, question: bool)
             settle(&app);
         }
     });
+    CardFate::Shown
 }
 
 /// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
@@ -1301,10 +1442,7 @@ fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
         self,
         macos::{input_is_ascii, secure_input_on},
     };
-    // A 0.2 surface: with the preview switch off no tap is ever made and the page is as in 0.1
-    // (review of PR 334).
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
-    let keys = pill::card_keys_for(card, preview);
+    let keys = card.keys();
     // The gate's copy holds no keys: they would be taken from the owner's own copy.
     #[cfg(feature = "gate391")]
     let keys = if crate::gate391::on() {
@@ -1483,6 +1621,7 @@ pub fn pill_card(app: AppHandle) -> Option<pill::Card> {
 #[tauri::command]
 #[specta::specta]
 pub fn card_open_today(app: AppHandle) {
+    own_answered(&app);
     settle(&app);
     crate::home::open(&app, "today");
 }
@@ -1496,6 +1635,7 @@ pub fn card_mail_reply(app: AppHandle, thread: String) -> Result<(), String> {
     pill::open_mail_reply(card.as_ref(), &thread, |link| {
         crate::tasks::tasks_open_meeting(link.to_owned())
     })?;
+    own_answered(&app);
     settle(&app);
     Ok(())
 }
@@ -1537,6 +1677,7 @@ pub fn card_action(app: AppHandle) {
         Some(pill::Card::Alert(alert)) => (alert.link.clone(), alert.copy.clone()),
         _ => (None, None),
     };
+    own_answered(&app);
     settle(&app);
     // Spec 151, R-18, R-19: the edited text the card holds goes to the clipboard.
     if let Some(text) = copy {
@@ -1562,6 +1703,8 @@ pub fn card_action(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {
+    // "Later" answers a card that rose on its own: it leaves no mark (spec 391, R-31).
+    own_answered(&app);
     // Esc on a command's card drops it: nothing more is written (R-19).
     let dropped = lock(&app).command.take();
     if let Some(step) = dropped {
@@ -1616,12 +1759,13 @@ fn build_command_models(
     config: &Config,
     providers: &Providers<any::Speech, any::Cleanup>,
 ) -> Option<Arc<any::CommandModels>> {
-    if !hyperme_core::preview::v0_2(config) {
-        return None;
-    }
-    any::command_models(config, &KeychainStore::new(), &providers.cleanup)
-        .ok()
-        .map(Arc::new)
+    any::command_models(
+        config,
+        &crate::settings::provider_keychain(),
+        &providers.cleanup,
+    )
+    .ok()
+    .map(Arc::new)
 }
 
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.
@@ -1959,7 +2103,7 @@ fn shadow(app: &AppHandle, on: bool) {
 }
 
 /// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
-/// (spec 391, the preview on) the pill's panel is ordered out at rest: the bubble draws itself.
+/// (spec 391) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
     let show_while_idle = lock(app).show_while_idle;
     match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
@@ -1975,23 +2119,40 @@ fn hide(app: &AppHandle) {
 /// Hides the panel only when `may` holds for what is on it, checked under the lock that changes
 /// it (issue 410). Returns whether it hid.
 fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
-    let (closed, dropped, keyboard_back, sheet_ended) = {
+    hide_as(app, false, may)
+}
+
+/// Empties the panel when `may` holds. `replaced`: a dictation Hyper draws takes the place of
+/// what is on it, so a card leaves as under a pill state ([`card_replaced`]); otherwise the card
+/// is closed (spec 271, R-20).
+fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -> bool {
+    let (closed, unfinished, dropped, keyboard_back, sheet_ended, own) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return false;
         }
+        let own = shared.own.take();
         shared.generation += 1;
         let had_key = panel_may_become_key();
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
+        let (closed, unfinished) = if replaced {
+            (None, card_replaced(&mut shared))
+        } else {
+            (shared.card.clear(), false)
+        };
         (
-            shared.card.clear(),
+            closed,
+            unfinished,
             dropped,
             had_key && !panel_may_become_key(),
             sheet_ended,
+            own,
         )
     };
+    // A card that rose on its own and left without an answer: its mark (spec 391, R-31).
+    own_left(app, own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
     }
@@ -2006,9 +2167,13 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
     }
     // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer
     // still streaming is cancelled (R-23).
-    if let Some(pill::Card::Answer(view)) = closed {
+    if let Some(pill::AnswerLeaves::Closed { thread }) = pill::answer_leaves(closed.as_ref(), false)
+    {
         crate::chats::cancel_answer();
-        let _ = with_history_mut(app, |h| h.card_closed(view.thread));
+        let _ = with_history_mut(app, |h| h.card_closed(thread));
+    }
+    if unfinished {
+        crate::chats::cancel_answer();
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
@@ -2018,6 +2183,10 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
         place(app, geometry::PILL_SIZE.0);
     }
     sync_panel(app);
+    // Last, so nothing above hides the card it shows (review of PR 535).
+    if sheet_ended {
+        rise_held(app);
+    }
     true
 }
 
@@ -2098,12 +2267,11 @@ fn set_ask_cursor(shared: &mut Shared, on: bool) {
 /// The ask box was clicked, or the sheet opened by the shortcut (R-6, R-24): the box takes the
 /// cursor, the sheet's keys let go so none is taken while it has it (AC-10), and the pill's panel
 /// becomes key without activating the app (the panel is non-activating). Refused unless the
-/// sheet is open with the 0.2 preview on.
+/// sheet is open.
 pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
     {
         let mut shared = lock(app);
-        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind), preview) {
+        if !crate::sheet_panel::box_may_take_cursor(shared.view.as_ref().map(|v| v.kind)) {
             return Err("The ask box is on the open quick sheet".to_owned());
         }
         set_ask_cursor(&mut shared, true);
@@ -2294,7 +2462,7 @@ pub fn pill_clicked(app: AppHandle) {
         let kind = shared.view.as_ref().map(|v| v.kind);
         (
             shared.view.as_ref().is_some_and(|v| v.retry),
-            // The bead, or its hover label (spec 391, R-3; only with the 0.2 preview).
+            // The bead, or its hover label (spec 391, R-3).
             crate::bubble::click_is_bead(kind),
             kind == Some("locked"),
             shared.events.clone(),
@@ -2408,8 +2576,7 @@ fn place_sheet(app: &AppHandle) {
 /// secure input on, click-only without the tap; the page shows which.
 fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     use hyperme_platform::card_keys::{macos::input_is_ascii, macos::secure_input_on};
-    let preview = hyperme_core::preview::v0_2_or_off(config(app).ok().as_deref());
-    let keys = crate::sheet_panel::keys(preview);
+    let keys = &crate::sheet_panel::KEYS;
     // Asked of the system before the lock is taken (review of PR 446).
     let typing = hyperme_platform::card_keys::typing_now() || !input_is_ascii();
     let secure = secure_input_on();

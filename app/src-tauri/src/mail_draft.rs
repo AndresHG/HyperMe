@@ -497,7 +497,7 @@ mod app {
         // Mail goes to the answers provider alone, never a fallback (R-28).
         let model = hyperme_providers::any::answers_model(
             &place.config,
-            &hyperme_platform::keychain::KeychainStore::new(),
+            &crate::settings::provider_keychain(),
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;

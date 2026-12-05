@@ -14,7 +14,7 @@ use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner};
 use hyperme_core::sync;
 use hyperme_core::tasks::{
-    DayRules, Finish, Group, NewTask, Source, TaskId, TaskStore, TaskUpdate,
+    DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
 };
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde::Serialize;
@@ -41,21 +41,21 @@ pub struct Tasks {
     commands: tokio::sync::mpsc::UnboundedSender<hyperme_core::scheduler::Command>,
     store: Arc<SqliteTaskStore>,
     rules: DayRules,
-    /// The 0.2 preview switch as it was at start-up (it applies after a restart).
+    /// Whether daily tasks run: the config loaded at start-up.
     on: bool,
     /// The 0.3 preview switch as it was at start-up: the morning card's mail part and Reply
     /// in Today (spec 381 R-1).
     v0_3: bool,
 }
 
-/// Whether the scheduler and the daily tasks run: only with the 0.2 preview on, and a config
-/// that does not load counts as off (AC-3).
+/// Whether the scheduler and the daily tasks run: a config that does not load counts as off
+/// (AC-3). The 0.2 switch they once waited for was removed on 4 December 2026.
 pub(crate) fn should_run_scheduler(config: Option<&hyperme_core::config::Config>) -> bool {
-    hyperme_core::preview::v0_2_or_off(config)
+    config.is_some()
 }
 
-/// The managed daily-task state, or why there is none: the store could not open, or the 0.2
-/// preview is off. Every daily-task path (Home's Today, the connector review) asks this.
+/// The managed daily-task state, or why there is none: the store could not open, or the config
+/// did not load at start-up. Every daily-task path (Home's Today, the connector review) asks this.
 fn tasks_on<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<tauri::State<'_, Tasks>, String> {
@@ -75,7 +75,7 @@ pub fn done_totals(app: &tauri::AppHandle, from: time::Date) -> Option<(u64, u64
     tasks_on(app).ok()?.store.done_totals(from).ok()
 }
 
-/// Whether daily tasks run in this app: the store opened and the 0.2 preview is on.
+/// Whether daily tasks run in this app: the store opened and the config loaded.
 pub fn daily_tasks_on<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     tasks_on(app).is_ok()
 }
@@ -106,7 +106,7 @@ pub fn connector_registry(
     registry(app, &*config(app)?)
 }
 
-/// The task store for a voice command: only while daily tasks run (the 0.2 preview is on).
+/// The task store for a voice command: only while daily tasks run.
 pub fn task_store(app: &tauri::AppHandle) -> Result<Arc<SqliteTaskStore>, String> {
     Ok(tasks_on(app)?.store.clone())
 }
@@ -125,8 +125,8 @@ async fn job_table(app: &tauri::AppHandle, store: &SqliteTaskStore) -> Result<Ve
 }
 
 /// Starts the scheduler (R-30). Called once from setup, on the main thread, where the presence
-/// observers must live. Without a store the app runs without daily tasks; with the 0.2 preview
-/// off it opens the store and starts nothing else.
+/// observers must live. Without a store the app runs without daily tasks; with no config it
+/// opens the store and starts nothing else.
 pub fn start(app: &tauri::AppHandle) {
     use hyperme_platform::presence::{MacClock, MacPresence};
     use tauri::Manager;
@@ -155,9 +155,8 @@ pub fn start(app: &tauri::AppHandle) {
         on,
         v0_3,
     });
-    // The 0.2 preview switch (crate docs of `hyperme_core::preview`): with it off, no scheduler,
-    // no roll-over, no morning card and no nudges, as in 0.1. Dropping the receiver makes every
-    // command to the scheduler a no-op.
+    // With no config: no scheduler, no roll-over, no morning card and no nudges. Dropping the
+    // receiver makes every command to the scheduler a no-op.
     if !on {
         drop(commands_rx);
         return;
@@ -167,18 +166,17 @@ pub fn start(app: &tauri::AppHandle) {
     // the app.
     std::mem::forget(observers);
     let (signals_tx, mut signals) = tokio::sync::mpsc::unbounded_channel();
-    // Home showed Today: what arrived until now is no longer "new" (R-21), and the dot goes.
+    // Home's Home page showed Today: what arrived until now is no longer "new" (R-21), the dot
+    // goes, and Today's part of the mark on Hyper clears (spec 391, R-13). Its waiting part
+    // stays: Home's Home page does not list waiting items yet (review of PR 535).
     {
         use tauri_specta::Event as _;
-        let (app, store) = (app.clone(), store.clone());
+        let app = app.clone();
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
             if event.payload.0 != "today" {
                 return;
             }
-            let now = UtcDateTime::now();
-            let (today, _) = today_of(&MacClock, &rules, now);
-            let _ = store.mark_seen(today, ms(now));
-            crate::home::set_attention(&app, false);
+            today_seen(&app);
         });
     }
     let app = app.clone();
@@ -199,7 +197,11 @@ pub fn start(app: &tauri::AppHandle) {
                         copy: None,
                     },
                 };
-                crate::runtime::show_card(&app, crate::pill::Card::Alert(alert), false);
+                crate::runtime::rise_on_its_own(
+                    &app,
+                    crate::pill::Card::Alert(alert),
+                    crate::pill::OwnCard::alert(&format!("job:{job}")),
+                );
             }
         });
     }
@@ -338,9 +340,33 @@ pub(crate) fn mail_on(app: &tauri::AppHandle) -> bool {
     tasks_on(app).is_ok_and(|t| t.v0_3)
 }
 
-fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
+pub(crate) fn state(app: &tauri::AppHandle) -> Result<(Arc<SqliteTaskStore>, DayRules), String> {
     let tasks = tasks_on(app)?;
     Ok((tasks.store.clone(), tasks.rules))
+}
+
+/// The day start and workdays a command or a question reads its date words by (spec 92, Day
+/// start): Today's own rules while daily tasks run, so the two never disagree; else `config`'s.
+pub(crate) fn command_rules(
+    app: &tauri::AppHandle,
+    config: &hyperme_core::config::Config,
+) -> DayRules {
+    state(app).map_or_else(|_| config.tasks.day_rules(), |(_, rules)| rules)
+}
+
+/// Today was shown, in Home's Home page or the quick sheet's Today tab (R-21; spec 391, R-13):
+/// what arrived until now is no longer "new", Home's dot goes, and Today's part of the mark on
+/// Hyper clears.
+pub(crate) fn today_seen(app: &tauri::AppHandle) {
+    use hyperme_platform::presence::MacClock;
+    if let Ok((store, rules)) = state(app) {
+        let now = UtcDateTime::now();
+        let (today, _) = today_of(&MacClock, &rules, now);
+        let _ = store.mark_seen(today, ms(now));
+        crate::home::set_attention(app, false);
+    }
+    // Missed cards clear even with daily tasks off (review of PR 535).
+    crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
 }
 
 /// The store as the scheduler's job table.
@@ -361,6 +387,8 @@ impl Ui for AppUi {
     fn refresh(&self) {
         crate::home::refresh(&self.0, "home");
         plan_nudges(&self.0);
+        // A rolled-over task or a connector's OK may have begun or ended (spec 391, slice 5).
+        crate::waiting_mark::refresh(&self.0);
         // Something new in Today lights the dot until Home shows it (R-21).
         let app = self.0.clone();
         tauri::async_runtime::spawn(async move {
@@ -372,17 +400,22 @@ impl Ui for AppUi {
         });
     }
     fn morning(&self, card: &MorningCard, update: bool) {
-        crate::runtime::show_card(
-            &self.0,
-            crate::pill::Card::Morning(crate::pill::morning_view_in(
-                card,
-                crate::runtime::card_room(&self.0),
-            )),
-            update,
-        );
+        let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
+            card,
+            crate::runtime::card_room(&self.0),
+        ));
+        if update {
+            crate::runtime::show_card(&self.0, view, true);
+        } else {
+            crate::runtime::rise_on_its_own(&self.0, view, crate::pill::OwnCard::morning());
+        }
     }
-    fn nudge(&self, card: &crate::pill::AlertView) {
-        crate::runtime::show_card(&self.0, crate::pill::Card::Alert(card.clone()), false);
+    fn nudge(&self, id: &str, card: &crate::pill::AlertView) {
+        crate::runtime::rise_on_its_own(
+            &self.0,
+            crate::pill::Card::Alert(card.clone()),
+            crate::pill::OwnCard::nudge(id),
+        );
     }
     fn sync_ended(&self, job: &str) {
         // ⌘R may start again, and an open Calendar reloads (spec 232, R-17, R-19).

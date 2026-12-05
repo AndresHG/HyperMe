@@ -38,6 +38,9 @@ pub enum Change {
     Hide,
     /// The previous view stays as it is (its own timer hides it).
     Keep,
+    /// Nothing shows because Hyper draws the dictation (spec 391, R-48): the panel empties as
+    /// when a pill state takes its place, so a card on it leaves as [`AnswerLeaves::FollowUp`].
+    Clear,
 }
 
 fn show(kind: &'static str, label: &str, hide_after_ms: Option<u64>) -> Change {
@@ -143,6 +146,140 @@ pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
     rest(show_while_idle && !native_bubble)
 }
 
+/// The pill for a status with Hyper on screen or not (spec 391, R-48 as proposed on
+/// 5 December 2026): Hyper draws the recording, hands-free with its ✕ and ✓ (owner, the same day),
+/// and the plain working state itself (R-51), so the pill shows none of them and the owner never
+/// sees two dictation pills; every state with words still shows beside it. Without it (Linux,
+/// Windows, or Hyper hidden), [`change_for`].
+pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
+    match change_for(status) {
+        Change::Show(view)
+            if hyper_shown
+                && view.label.is_empty()
+                && matches!(view.kind, "recording" | "locked" | "working") =>
+        {
+            Change::Clear
+        }
+        other => other,
+    }
+}
+
+/// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
+/// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
+pub fn page_wants_level(hyper_shown: bool) -> bool {
+    !hyper_shown
+}
+
+#[cfg(test)]
+/// Every status, one of each variant, for the R-48 tests here and in `native_bubble`: a new
+/// variant fails to compile here until it is added, so they cover the whole set (review of
+/// PR 506).
+pub(crate) fn every_status() -> Vec<Status> {
+    let all = vec![
+        Status::Idle,
+        Status::Recording,
+        Status::Locked,
+        Status::Transcribing,
+        Status::Cleaning,
+        Status::Pasting,
+        Status::Done {
+            raw: false,
+            via: None,
+        },
+        Status::Done {
+            raw: false,
+            via: Some("Groq".into()),
+        },
+        Status::Done {
+            raw: true,
+            via: None,
+        },
+        Status::Cancelled,
+        Status::NothingHeard,
+        Status::StillWorking,
+        Status::SecureInput,
+        Status::Failed {
+            message: "no network".into(),
+            retry: false,
+        },
+        Status::Failed {
+            message: "no network".into(),
+            retry: true,
+        },
+        Status::Copied { raw: false },
+        Status::Copied { raw: true },
+        Status::Editing,
+        Status::Replaced { via: None },
+        Status::Replaced {
+            via: Some("Groq".into()),
+        },
+        Status::Edited { text: "x".into() },
+        Status::SelectTextFirst,
+        Status::NotAnEdit,
+        Status::SelectionTooLong { limit: 5000 },
+        Status::Question,
+        Status::Answered,
+        Status::Action,
+        Status::Acted,
+    ];
+    for status in &all {
+        match status {
+            Status::Idle
+            | Status::Recording
+            | Status::Locked
+            | Status::Transcribing
+            | Status::Cleaning
+            | Status::Pasting
+            | Status::Done { .. }
+            | Status::Cancelled
+            | Status::NothingHeard
+            | Status::StillWorking
+            | Status::SecureInput
+            | Status::Failed { .. }
+            | Status::Copied { .. }
+            | Status::Editing
+            | Status::Replaced { .. }
+            | Status::Edited { .. }
+            | Status::SelectTextFirst
+            | Status::NotAnEdit
+            | Status::SelectionTooLong { .. }
+            | Status::Question
+            | Status::Answered
+            | Status::Action
+            | Status::Acted => {}
+        }
+    }
+    all
+}
+
+/// What becomes of an answer card's thread when the card leaves the panel (spec 271).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerLeaves {
+    /// Something takes the card's place (a pill state, another card, or a dictation Hyper draws):
+    /// the thread waits for the dictation, which a question continues (R-5); `cancel` stops an
+    /// answer still streaming.
+    FollowUp { thread: i64, cancel: bool },
+    /// The panel empties for good: the card is closed, its answer stops and, with Keep chats off,
+    /// its thread goes (R-20, R-23).
+    Closed { thread: i64 },
+}
+
+/// The fate of the card leaving the panel: `replaced` when something takes its place.
+pub fn answer_leaves(card: Option<&Card>, replaced: bool) -> Option<AnswerLeaves> {
+    let Some(Card::Answer(answer)) = card else {
+        return None;
+    };
+    let thread = answer.thread;
+    Some(if replaced {
+        AnswerLeaves::FollowUp {
+            thread,
+            cancel: answer_unfinished(answer),
+        }
+    } else {
+        AnswerLeaves::Closed { thread }
+    })
+}
+
 /// What the pill's panel does, from what is on it when the main thread gets to it (review of
 /// PR 413: a decision taken under the lock and queued could run after a later one and leave a
 /// card letting clicks through).
@@ -155,7 +292,7 @@ pub struct PanelSync {
 
 /// With the native bubble the empty panel stays on screen at rest, transparent and letting
 /// clicks through, because WebKit stops drawing an ordered-out panel and is slow to wake for the
-/// next pill (spec 391, R-52). With the preview off: 0.1 exactly, the mouse setting untouched.
+/// next pill (spec 391, R-52). Without it (Linux, Windows): the mouse setting untouched.
 pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
     PanelSync {
         ordered_in: showing || native_bubble,
@@ -1028,11 +1165,88 @@ pub enum Card {
     Command(CommandView),
 }
 
-/// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
-/// the card is as in 0.1 (review of PR 334). macOS only, like the platform crate it names.
-#[cfg(target_os = "macos")]
-pub fn card_keys_for(card: &Card, preview: bool) -> Vec<hyperme_platform::card_keys::CardKey> {
-    if preview { card.keys() } else { Vec::new() }
+/// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
+/// twice, a connector's "Needs your OK". Every other card (a command, an answer, an edit) was
+/// just asked for. While the sheet is open it is held and rings the bubble instead (R-53); left
+/// without an answer it shrinks back into the bubble as its mark (R-31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCard {
+    /// Stable for the same thing, so the mark counts it once.
+    pub key: String,
+    /// The mark it leaves when held or not answered; `None` when its item already waits
+    /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
+    /// job, which Settings shows).
+    pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
+    /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
+    pub until_ms: Option<i64>,
+}
+
+impl OwnCard {
+    /// The morning card: its items are in Today.
+    pub fn morning() -> Self {
+        OwnCard {
+            key: "card:morning".to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
+            until_ms: None,
+        }
+    }
+
+    /// A nudge by its job id (`tasks::nudges_for`): `meeting:<start ms>` until the meeting
+    /// begins, `task:<id>` a due task.
+    pub fn nudge(id: &str) -> Self {
+        use hyperme_core::waiting_mark::WaitingKind;
+        let start = id.strip_prefix("meeting:").map(|ms| ms.parse::<i64>().ok());
+        OwnCard {
+            key: format!("card:{id}"),
+            missed: Some(if start.is_some() {
+                WaitingKind::Meeting
+            } else {
+                WaitingKind::Task
+            }),
+            until_ms: start.flatten(),
+        }
+    }
+
+    /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
+    /// (spec 166, R-8): neither leaves a mark of its own.
+    pub fn alert(key: &str) -> Self {
+        OwnCard {
+            key: format!("card:{key}"),
+            missed: None,
+            until_ms: None,
+        }
+    }
+
+    /// Whether a held card's moment has not passed at `now_ms` (a meeting nudge before the
+    /// meeting begins).
+    pub fn applies(&self, now_ms: i64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms < until)
+    }
+
+    /// The connector's account and server a "Needs your OK" alert is about.
+    pub fn needs_ok(&self) -> Option<&str> {
+        self.key.strip_prefix("card:needs-ok:")
+    }
+}
+
+/// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
+/// applies. Its moment has not passed, its mark still waits (`missed`: a look at Today ends it,
+/// its item then shown), and a connector's alert only while `needs_ok` still lists its account
+/// and server. The others stay as their marks.
+pub fn held_rises<C>(
+    held: Vec<(C, OwnCard)>,
+    now_ms: i64,
+    missed: impl Fn(&str) -> bool,
+    needs_ok: impl Fn(&str) -> bool,
+) -> Option<(C, OwnCard)> {
+    held.into_iter().rev().find(|(_, own)| {
+        own.applies(now_ms)
+            && match (own.missed, own.needs_ok()) {
+                (Some(_), _) => missed(&own.key),
+                (None, Some(server)) => needs_ok(server),
+                (None, None) => true,
+            }
+    })
 }
 
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
@@ -1417,7 +1631,7 @@ mod tests {
     }
 
     /// Spec 391, R-45, AC-1: never two bubbles. With the native bubble the pill's page draws no
-    /// bead and its panel goes; without it (the preview off), the 0.1 bead exactly.
+    /// bead and its panel goes; without it (Linux, Windows), the bead as before.
     #[test]
     fn with_the_native_bubble_the_page_draws_no_bead_at_rest() {
         assert_eq!(rest_for(true, true), Change::Hide);
@@ -1426,11 +1640,109 @@ mod tests {
         assert_eq!(rest_for(false, false), rest(false));
     }
 
+    /// Spec 391, R-48 and AC-22 as proposed on 5 December 2026 (owner: "I see the old black pill
+    /// and the new Avatar transformed into a dictation pill"): while Hyper shows, it draws the
+    /// recording and the plain working state itself, so the pill's page shows neither; every
+    /// state with words (done, errors, retry, "Still working", "Editing…") is unchanged. Hands-free
+    /// too is Hyper's, with its ✕ and ✓ (owner, 5 December 2026: "when I do the double FN. It only
+    /// works on the old pill. The new pill doesn't work"). Without Hyper on screen (Linux,
+    /// Windows, Hyper hidden), the pill as in 0.1, hands-free bars and buttons included.
+    #[test]
+    fn while_hyper_shows_the_pill_draws_no_recording_look() {
+        let drawn_by_hyper = [
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+        ];
+        for status in every_status() {
+            assert_eq!(
+                change_with(&status, false),
+                change_for(&status),
+                "{status:?}"
+            );
+            let expected = if drawn_by_hyper.contains(&status) {
+                Change::Clear
+            } else {
+                change_for(&status)
+            };
+            assert_eq!(change_with(&status, true), expected, "{status:?}");
+        }
+    }
+
+    /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
+    /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
+    /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
+    #[test]
+    fn locked_with_hyper_shown_hides_the_web_hands_free_pill() {
+        assert_eq!(change_with(&Status::Locked, true), Change::Clear);
+        let Change::Show(view) = change_with(&Status::Locked, false) else {
+            panic!("without Hyper the hands-free pill shows");
+        };
+        assert_eq!(view.kind, "locked");
+    }
+
+    /// Spec 391, R-48, R-51: the page gets the level only when it draws bars, which with Hyper
+    /// on screen is never: Hyper draws them, hands-free's included.
+    #[test]
+    fn the_page_gets_the_level_only_when_it_draws_bars() {
+        assert!(page_wants_level(false));
+        assert!(!page_wants_level(true));
+    }
+
+    fn answer(thread: i64, done: bool) -> Card {
+        Card::Answer(AnswerView {
+            thread,
+            title: "Q".into(),
+            text: String::new(),
+            done,
+            failed: None,
+            note: None,
+        })
+    }
+
+    /// Review of PR 506 (spec 271, R-5, R-20): a dictation Hyper draws takes an answer card's
+    /// place as the recording pill did, so a question asked over it continues its thread and the
+    /// thread is never deleted; only an answer still streaming stops. A panel emptied for good
+    /// closes the card, as before.
+    #[test]
+    fn a_dictation_hyper_draws_keeps_the_answer_thread_for_a_follow_up() {
+        let replaced = |card: &Card| answer_leaves(Some(card), true);
+        assert_eq!(
+            replaced(&answer(7, true)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: false
+            })
+        );
+        assert_eq!(
+            replaced(&answer(7, false)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: true
+            })
+        );
+        assert_eq!(
+            answer_leaves(Some(&answer(7, true)), false),
+            Some(AnswerLeaves::Closed { thread: 7 })
+        );
+        assert_eq!(answer_leaves(None, true), None);
+        let alert = Card::Alert(AlertView {
+            title: "t".into(),
+            detail: "d".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert_eq!(answer_leaves(Some(&alert), true), None);
+    }
+
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
     /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
     /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
-    /// the empty panel stays on screen at rest, letting clicks through. With the preview off the
-    /// mouse setting is never touched (review of PR 413), and the panel goes as in 0.1.
+    /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
+    /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
     #[test]
     fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
         let rest = panel_sync(false, true);
@@ -1658,18 +1970,13 @@ mod level_tests {
         }
     }
 
-    /// Review of PR 334: with the 0.2 preview switch off no card takes keys, so no tap is made;
-    /// with it on, the morning card and alerts take ↵ and Esc.
+    /// Review of PR 334: the morning card and alerts take ↵ and Esc.
     #[cfg(target_os = "macos")]
     #[test]
-    fn no_card_takes_keys_with_the_preview_off() {
+    fn the_morning_card_takes_return_and_escape() {
         use hyperme_platform::card_keys::CardKey;
         let morning = super::Card::Morning(morning_view(&card()));
-        assert!(super::card_keys_for(&morning, false).is_empty());
-        assert_eq!(
-            super::card_keys_for(&morning, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(morning.keys(), [CardKey::Return, CardKey::Escape]);
     }
 
     /// Spec 151, R-19a (amended with card keys): the edited-text card takes ↵ for Copy and Esc
@@ -1680,10 +1987,7 @@ mod level_tests {
         use super::CardAnswer;
         use hyperme_platform::card_keys::CardKey;
         let edited = super::edited_card("Shorter text.");
-        assert_eq!(
-            super::card_keys_for(&edited, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(edited.keys(), [CardKey::Return, CardKey::Escape]);
         assert_eq!(edited.answer(CardKey::Return), Some(CardAnswer::Copy));
         assert_eq!(edited.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
         let morning = super::Card::Morning(morning_view(&card()));
@@ -1985,7 +2289,7 @@ mod level_tests {
     }
 
     /// Spec 391, AC-13 (R-29): ⌘O on a one-line answer opens Chat, through the keys the answer
-    /// card already held (no new key is taken); with the 0.2 preview off it holds none.
+    /// card already held (no new key is taken).
     #[cfg(target_os = "macos")]
     #[test]
     fn command_o_opens_chat_from_a_one_line_answer() {
@@ -1994,7 +2298,7 @@ mod level_tests {
         let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
         assert_eq!(one_line.answer(CardKey::CmdO), Some(CardAnswer::OpenChat));
         assert_eq!(
-            super::card_keys_for(&one_line, true),
+            one_line.keys(),
             [
                 CardKey::Return,
                 CardKey::CmdReturn,
@@ -2003,7 +2307,6 @@ mod level_tests {
                 CardKey::Escape
             ]
         );
-        assert!(super::card_keys_for(&one_line, false).is_empty());
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.
@@ -2666,5 +2969,63 @@ mod draft_card_tests {
         for holder in [KeyHolder::Nobody, KeyHolder::AskBox, KeyHolder::EditForm] {
             assert_eq!(KeyHolder::from_u8(holder as u8), holder);
         }
+    }
+}
+
+#[cfg(test)]
+mod own_card_tests {
+    use hyperme_core::waiting_mark::WaitingKind;
+
+    use super::OwnCard;
+
+    /// Spec 391, AC-14, R-31, R-53: a meeting nudge leaves a meeting mark and rises after the
+    /// sheet closes only before the meeting begins; a task nudge and the morning card leave a
+    /// task mark and always apply; an alert leaves none.
+    #[test]
+    fn cards_that_rise_on_their_own_and_what_they_leave() {
+        let meeting = OwnCard::nudge("meeting:1000");
+        assert_eq!(meeting.key, "card:meeting:1000");
+        assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
+        assert!(meeting.applies(999));
+        assert!(!meeting.applies(1000), "the meeting has begun");
+        let task = OwnCard::nudge("task:7");
+        assert_eq!(task.missed, Some(WaitingKind::Task));
+        assert!(task.applies(i64::MAX));
+        let morning = OwnCard::morning();
+        assert_eq!(morning.missed, Some(WaitingKind::Task));
+        assert!(morning.applies(i64::MAX));
+        let failed = OwnCard::alert("job:sync");
+        assert_eq!(failed.missed, None);
+        assert!(failed.applies(0));
+    }
+
+    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
+    /// meeting whose start has passed, a card whose mark a look at Today ended, and a
+    /// connector's alert once the connector no longer needs its OK do not.
+    #[test]
+    fn the_newest_held_card_that_still_applies_rises() {
+        use super::held_rises;
+        let held = |cards: &[OwnCard]| -> Vec<(usize, OwnCard)> {
+            cards.iter().cloned().enumerate().collect()
+        };
+        let morning = OwnCard::morning();
+        let meeting = OwnCard::nudge("meeting:1000");
+        let ok = OwnCard::alert("needs-ok:google:work:gmail");
+        let all = |_: &str| true;
+        let cards = [morning.clone(), meeting.clone(), ok.clone()];
+        let rises = held_rises(held(&cards), 0, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(2), "the newest");
+        let answered = |s: &str| s != "google:work:gmail";
+        let rises = held_rises(held(&cards), 0, all, answered).map(|(i, _)| i);
+        assert_eq!(rises, Some(1), "the OK was given in the sheet");
+        let rises = held_rises(held(&cards[..2]), 1000, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(0), "the meeting has begun");
+        let seen = |_: &str| false;
+        assert_eq!(
+            held_rises(held(&cards[..2]), 0, seen, all),
+            None,
+            "Today was seen"
+        );
+        assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
     }
 }

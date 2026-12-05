@@ -9,11 +9,11 @@ import XCTest
 
 @MainActor
 final class HyperSpikeTests: XCTestCase {
-    /// The owner's size test: `HYPERME_HYPER_SIZE` in points sets the side; without it a spike
-    /// run keeps the gate's 120 pt and a plain run the 60 pt cell. Nonsense is ignored.
+    /// The owner's size test: `HYPERME_HYPER_SIZE` in points sets the side; without it every run,
+    /// a spike run too, uses the 96 pt cell (D-15). Nonsense is ignored.
     func testTheSideComesFromTheEnvironment() {
-        XCTAssertEqual(HyperSpike.side(environment: [:]), 60)
-        XCTAssertEqual(HyperSpike.side(environment: ["HYPERME_HYPER_SPIKE": "/tmp/x"]), 120)
+        XCTAssertEqual(HyperSpike.side(environment: [:]), 96)
+        XCTAssertEqual(HyperSpike.side(environment: ["HYPERME_HYPER_SPIKE": "/tmp/x"]), 96)
         XCTAssertEqual(HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": "72"]), 72)
         XCTAssertEqual(
             HyperSpike.side(environment: ["HYPERME_HYPER_SIZE": "96", "HYPERME_HYPER_SPIKE": "/tmp/x"]), 96)
@@ -21,14 +21,14 @@ final class HyperSpikeTests: XCTestCase {
         XCTAssertNil(HyperSpike.size(environment: [:]).problem)
         for nonsense in ["", "big", "0", "-5", "10000", "72pt", "nan", "72.5", " 72", "39", "241", "+72", "-72", "７２"] {
             let choice = HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": nonsense])
-            XCTAssertEqual(choice.side, 60, nonsense)
+            XCTAssertEqual(choice.side, 96, nonsense)
             let problem = choice.problem ?? ""
             XCTAssertTrue(problem.contains("\"\(nonsense)\""), "names the bad value: \(problem)")
-            XCTAssertTrue(problem.contains("using 60 pt"), "names the size used: \(problem)")
+            XCTAssertTrue(problem.contains("using 96 pt"), "names the size used: \(problem)")
         }
         let spike = HyperSpike.size(environment: ["HYPERME_HYPER_SIZE": "72pt", "HYPERME_HYPER_SPIKE": "/tmp/x"])
-        XCTAssertEqual(spike.side, 120)
-        XCTAssertTrue(spike.problem?.contains("using 120 pt") ?? false)
+        XCTAssertEqual(spike.side, 96)
+        XCTAssertTrue(spike.problem?.contains("using 96 pt") ?? false)
     }
 
     /// The spike's log starts with the side in use as "size-<points> <seconds>" (the gate reads the

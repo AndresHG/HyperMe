@@ -83,6 +83,8 @@ mod updater;
 #[cfg(target_os = "macos")]
 mod voice_commands;
 #[cfg(target_os = "macos")]
+mod waiting_mark;
+#[cfg(target_os = "macos")]
 mod walkthrough;
 
 use tauri::AppHandle;
@@ -211,14 +213,13 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             tray(app.handle())?;
             pill(app.handle())?;
-            // Spec 391: the native bubble, with the 0.2 preview, before the runtime first settles
-            // the pill (so the page never draws the bead beside it).
+            // Spec 391: the native bubble, before the runtime first settles the pill (so the page
+            // never draws the bead beside it).
             #[cfg(target_os = "macos")]
             {
                 let config = runtime::config(app.handle()).ok();
                 native_bubble::mac::install(
                     app.handle(),
-                    hyperme_core::preview::v0_2_or_off(config.as_deref()),
                     config
                         .as_deref()
                         .is_none_or(|c| c.dictation.show_while_idle),
@@ -238,15 +239,15 @@ fn main() {
                 spike391::start(app.handle());
                 return Ok(());
             }
-            // Spec 391: the bubble's hover label and right-click menu, with the 0.2 preview.
+            // Spec 391: the bubble's hover label and right-click menu.
             #[cfg(target_os = "macos")]
-            bubble::mac::install(
-                app.handle(),
-                hyperme_core::preview::v0_2_or_off(runtime::config(app.handle()).ok().as_deref()),
-            );
+            bubble::mac::install(app.handle());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
+            #[cfg(target_os = "macos")]
+            waiting_mark::refresh(app.handle());
             // The Commands page's Undo ends at local midnight (spec 27, R-15a).
             #[cfg(target_os = "macos")]
             command_page::start_undo_expiry(app.handle());
@@ -405,7 +406,7 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
 }
 
 /// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
-/// bubble's right-click menu too. Only with the native bubble (R-37: the preview off has none).
+/// bubble's right-click menu too. Only with the native bubble.
 #[cfg(target_os = "macos")]
 fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
     let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
@@ -531,7 +532,7 @@ mod tests {
     }
 
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
-    /// activates the app, and with the 0.2 preview the bubble only clears its Resizable bit
+    /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
     /// AppKit window made on the main thread, so its flags are checked where they are set.
     #[test]
@@ -549,7 +550,8 @@ mod tests {
         // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
         // panel stays ordered in beside the native bubble, so hiding the view is not enough).
         let runtime = include_str!("runtime.rs");
-        for path in ["fn show_when(", "fn show_card_as(", "fn hide_when("] {
+        // `hide_when` and a dictation Hyper draws both empty the panel through `hide_as`.
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
             assert!(body.contains("had_key"), "{path} reads the key holder");
@@ -588,6 +590,31 @@ mod tests {
         assert!(guard < key && key < responder);
         assert!(!edit.contains("page.set_focus()"));
         assert!(!runtime.contains("resign_key_window"));
+        // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
+        // does, so nothing after it hides the card or leaves its keys held; every other path
+        // that ends the sheet drops what was held.
+        let hide = &runtime[runtime.find("fn hide_as(").expect("hide_as")..];
+        let hide = &hide[..hide.find("\n}\n").expect("end of fn")];
+        let rise = hide
+            .find("rise_held(app)")
+            .expect("hide_as rises held cards");
+        assert!(
+            !hide[rise..].contains("emit"),
+            "nothing is emitted after the card rises"
+        );
+        assert!(
+            !hide[rise..].contains("place("),
+            "nothing moves the panel after it"
+        );
+        for path in ["fn show_when(", "fn show_card_as("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(
+                body.contains("shared.held.clear()"),
+                "{path} drops held cards"
+            );
+            assert!(!body.contains("rise_held("), "{path} does not rise them");
+        }
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
         assert!(pill.contains(".no_activate(true)"));

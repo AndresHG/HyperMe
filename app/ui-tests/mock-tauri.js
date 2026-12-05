@@ -32,9 +32,6 @@
   ];
   const fixtures = {
     home_info: { history: true, dictionary: true, unknown_settings: 0 },
-    // The 0.2 preview switch, on as in the owner's copy; a check sets it off with
-    // `window.__mockOverrides` (an init script) to see the page as 0.1 shows it.
-    preview_v0_2: true,
     home_sections: [
       { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
       { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
@@ -143,7 +140,7 @@
         : first.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
       return {
         from, to, title,
-        days, opening: 420, outside, fetched: !outside || fetch, stale: false, no_account: false,
+        days, outside, fetched: !outside || fetch, stale: false, no_account: false,
         sign_in: [], failed: [], offline: false, freshness: 'Updated 09:12',
       };
     },
@@ -199,7 +196,7 @@
         { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0 },
         { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0 },
       ],
-      done_today: 2, waiting: [], tomorrow: '2026-11-28',
+      done_today: 2, waiting: [], tomorrow: '2026-11-28', later: [],
       meetings: [
         { title: 'Stand-up', start: '09:30', end: '09:45', past: true, now: false, starts_in_min: null, link: null },
         { title: 'Design review', start: '11:00', end: '12:00', past: false, now: false, starts_in_min: 90, link: 'https://example.com' },
@@ -248,7 +245,7 @@
       { label: 'Daily', minutes_per_day: 30, detail: '30 minutes a day, about', shown_as: 'About $1.20 a month', speech_usd: 0.9, cleanup_usd: 0.3 },
       { label: 'Heavy', minutes_per_day: 90, detail: '90 minutes a day, about', shown_as: 'About $3.60 a month', speech_usd: 2.7, cleanup_usd: 0.9 } ] },
     settings_view: {
-      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, speech_provider: 'groq', speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, preview_v0_2: true, sheet_hotkey: null, sheet_hotkey_clash: null },
+      config: { hotkey: 'fn', min_hold_ms: 150, max_length_s: 300, short_dictation_words: 4, sounds: true, show_while_idle: true, speech_provider: 'groq', speech_model: 'whisper-large-v3-turbo', speech_endpoint: '', cleanup_provider: 'groq', cleanup_model: 'llama-3.3-70b-versatile', cleanup_endpoint: '', reasoning_effort: 'none', deadline_ms: 800, history: true, retention_days: 30, size_limit_mb: 500, keep_traces: true, keep_chats: true, chats_retention_days: 30, keep_usage: true, timing_log: false, sheet_hotkey: null, sheet_hotkey_clash: null },
       config_error: null, config_warnings: [], config_path: '~/Library/Application Support/HyperMe/config.toml',
       keys: { speech: true, cleanup: true }, destinations: [],
       roles: [
@@ -274,6 +271,8 @@
   window.__fixtureCalendar = fixtures.calendar_range;
   // History's first page, for a check that changes it (#370).
   window.__fixtureHomePage = fixtures.home_page;
+  // Home's Today, for a check that adds Later's days (#531).
+  window.__fixtureHomeToday = fixtures.home_today;
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];

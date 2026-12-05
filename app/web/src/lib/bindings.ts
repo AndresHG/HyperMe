@@ -42,14 +42,8 @@ export const commands = {
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
 	/**
-	 *  The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-	 *  `hyperme_core::preview::v0_2`; a config that does not load counts as off.
-	 */
-	previewV02: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_2", undefined, options),
-	/**
 	 *  The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-	 *  `hyperme_core::preview::v0_3`, on only with 0.2 on too; a config that does not load
-	 *  counts as off.
+	 *  `hyperme_core::preview::v0_3`; a config that does not load counts as off.
 	 */
 	previewV03: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_3", undefined, options),
 	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
@@ -525,8 +519,8 @@ export const commands = {
 	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
 	/**
 	 *  The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
-	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Not refused with the preview
-	 *  off, so a page whose sheet could not open still goes away.
+	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Never refused, so a page whose
+	 *  sheet could not open still goes away.
 	 */
 	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
 	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
@@ -1113,12 +1107,7 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.2 preview switch (`hyperme_core::preview`). */
-	preview_v0_2: boolean,
-	/**
-	 *  The 0.3 preview switch as written in the file; it counts only with 0.2 on
-	 *  (`hyperme_core::preview::v0_3`).
-	 */
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
 	preview_v0_3: boolean,
 };
 
@@ -1158,12 +1147,7 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.2 preview switch (`hyperme_core::preview`). */
-	preview_v0_2: boolean,
-	/**
-	 *  The 0.3 preview switch as written in the file; it counts only with 0.2 on
-	 *  (`hyperme_core::preview::v0_3`).
-	 */
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
 	preview_v0_3: boolean,
 };
 
@@ -1951,6 +1935,19 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
+	label: string,
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
+	lines: LineRow[],
+};
+
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -2374,8 +2371,6 @@ export type RangeView_Deserialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Deserialize[],
-	/**  The minute the grid opens at (R-3). */
-	opening: number,
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -2401,8 +2396,6 @@ export type RangeView_Serialize = {
 	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
 	title: string,
 	days: DayView_Serialize[],
-	/**  The minute the grid opens at (R-3). */
-	opening: number,
 	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
 	outside: boolean,
 	/**  Its fetch has answered and is held (or nothing needs fetching). */
@@ -2857,10 +2850,10 @@ export type TaskRowView = {
 	rolled: number,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2871,9 +2864,14 @@ export type TodayPage_Deserialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2884,6 +2882,11 @@ export type TodayPage_Serialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
 /**  The colour of a state. */

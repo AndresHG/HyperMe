@@ -8,27 +8,35 @@
 
   let {
     day,
-    opening,
+    start,
+    hours = $bindable(10),
     nowMinute,
     selected,
     loading,
     pick,
     open,
     act,
+    shift,
+    reveal,
   }: {
     day: DayView;
-    opening: number;
+    start: number;
+    hours?: number;
     nowMinute: number;
     selected: string | null;
     loading: boolean;
     pick: (item: GridItem, day: string) => void;
     open: (item: GridItem, day: string) => void;
     act: (id: number, action: TaskAction, value?: string) => void;
+    shift: (n: number) => void;
+    reveal: (item: GridItem) => void;
   } = $props();
 
-  // Up to six rows, then "+N more" opens the strip in place (design.md, "Day view").
+  // Up to six rows, then "+N more" opens the strip in place (design.md, "Day view"). Day view
+  // stays mounted through a step (#499), so the open strip belongs to the day it was opened on.
   const ROWS = 6;
-  let expanded = $state(false);
+  let openedFor = $state<string | null>(null);
+  const expanded = $derived(openedFor === day.day);
   const rows = $derived(day.all_day.length + day.tasks.length);
   const shownEvents = $derived(expanded ? day.all_day : day.all_day.slice(0, ROWS));
   const firstTasks = $derived(expanded ? day.tasks : day.tasks.slice(0, Math.max(0, ROWS - shownEvents.length)));
@@ -57,10 +65,10 @@
           <TaskRow line={t} selected={selected === `${day.day}/task/${t.id}`} act={(action, value) => act(t.id, action, value)} />
         </div>
       {/each}
-      {#if hidden}<button class="more" onclick={() => (expanded = true)}>+{hidden} more</button>{/if}
+      {#if hidden}<button class="more" onclick={() => (openedFor = day.day)}>+{hidden} more</button>{/if}
     </div>
   {/if}
-  <CalendarGrid days={[day]} {opening} {nowMinute} {selected} {loading} wide {pick} {open} done={(id) => act(id, 'done')} />
+  <CalendarGrid days={[day]} {start} bind:hours {nowMinute} {selected} {loading} wide {pick} {open} {shift} {reveal} done={(id) => act(id, 'done')} />
 </div>
 
 <style>

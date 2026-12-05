@@ -52,11 +52,9 @@ pub enum Shortcut {
 
 /// The shortcut pressed with `view` on the pill's panel: it closes the sheet when it is open,
 /// opens it with the cursor in the box otherwise (whether or not the bubble shows at rest), and
-/// does nothing during a dictation or with the 0.2 preview off.
-pub fn on_shortcut(view: Option<&str>, busy: bool, preview: bool) -> Shortcut {
-    if !preview {
-        Shortcut::Nothing
-    } else if view == Some(KIND) {
+/// does nothing during a dictation.
+pub fn on_shortcut(view: Option<&str>, busy: bool) -> Shortcut {
+    if view == Some(KIND) {
         Shortcut::CloseSheet
     } else if busy {
         Shortcut::Nothing
@@ -65,11 +63,10 @@ pub fn on_shortcut(view: Option<&str>, busy: bool, preview: bool) -> Shortcut {
     }
 }
 
-/// R-24: only the ask box takes keyboard focus, and only on the open sheet with the 0.2
-/// preview on. The pill's panel may become key only while the box has the cursor, so the pill,
+/// R-24: only the ask box takes keyboard focus, and only on the open sheet. The pill's panel may become key only while the box has the cursor, so the pill,
 /// a card or the bead never take the keyboard (AC-2).
-pub fn box_may_take_cursor(view: Option<&str>, preview: bool) -> bool {
-    preview && view == Some(KIND)
+pub fn box_may_take_cursor(view: Option<&str>) -> bool {
+    view == Some(KIND)
 }
 
 /// R-23, R-26: a dictation while the box has the cursor puts its words in the box and leaves
@@ -196,11 +193,6 @@ pub const KEYS: [CardKey; 11] = [
     CardKey::CmdDigit(4),
     CardKey::Escape,
 ];
-
-/// The sheet's keys with the 0.2 preview on; none with it off, as for cards.
-pub fn keys(preview: bool) -> &'static [CardKey] {
-    if preview { &KEYS } else { &[] }
-}
 
 /// What a key the sheet took does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,12 +352,10 @@ mod tests {
         );
     }
 
-    /// AC-10, R-25: the sheet holds ↑, ↓, ↵, ⌘↵, ⌘Z, ⌘↑, ⌘1 to ⌘4 and Esc with the preview on,
-    /// nothing with it off; Esc closes in Rust, the others reach the page by name.
+    /// AC-10, R-25: the sheet holds ↑, ↓, ↵, ⌘↵, ⌘Z, ⌘↑, ⌘1 to ⌘4 and Esc; Esc closes in Rust,
+    /// the others reach the page by name.
     #[test]
     fn sheet_keys_map_to_the_page_or_close() {
-        assert!(keys(false).is_empty());
-        assert_eq!(keys(true), &KEYS);
         assert!(!KEYS.iter().any(|k| matches!(k, CardKey::Digit(_))));
         assert_eq!(key_does(CardKey::Escape), KeyDoes::Close);
         let names: Vec<_> = KEYS
@@ -476,40 +466,25 @@ mod tests {
 
     /// AC-17, R-6, R-7: the shortcut opens the sheet with the cursor in the ask box from rest,
     /// its label or a card (with "Show while idle" off too: the view is then `None`), closes it
-    /// when open, does nothing during a dictation, and nothing at all with the preview off.
+    /// when open, and does nothing during a dictation.
     #[test]
     fn the_shortcut_opens_the_sheet_in_the_box_or_closes_it() {
         for view in [None, Some("idle"), Some("hint"), Some("card")] {
-            assert_eq!(
-                on_shortcut(view, false, true),
-                Shortcut::OpenInBox,
-                "{view:?}"
-            );
+            assert_eq!(on_shortcut(view, false), Shortcut::OpenInBox, "{view:?}");
         }
-        assert_eq!(
-            on_shortcut(Some("sheet"), false, true),
-            Shortcut::CloseSheet
-        );
-        assert_eq!(on_shortcut(Some("sheet"), true, true), Shortcut::CloseSheet);
+        assert_eq!(on_shortcut(Some("sheet"), false), Shortcut::CloseSheet);
+        assert_eq!(on_shortcut(Some("sheet"), true), Shortcut::CloseSheet);
         for view in [Some("recording"), Some("working"), Some("locked"), None] {
-            assert_eq!(on_shortcut(view, true, true), Shortcut::Nothing, "{view:?}");
-        }
-        for view in [None, Some("idle"), Some("sheet")] {
-            assert_eq!(
-                on_shortcut(view, false, false),
-                Shortcut::Nothing,
-                "{view:?}"
-            );
+            assert_eq!(on_shortcut(view, true), Shortcut::Nothing, "{view:?}");
         }
     }
 
-    /// AC-2, R-24: the ask box takes the cursor only on the open sheet with the preview on; the
+    /// AC-2, R-24: the ask box takes the cursor only on the open sheet; the
     /// pill's panel may become key only while the box has it, so a card, the pill or the bead
     /// never take the keyboard.
     #[test]
     fn only_the_box_on_the_open_sheet_takes_the_cursor() {
-        assert!(box_may_take_cursor(Some("sheet"), true));
-        assert!(!box_may_take_cursor(Some("sheet"), false));
+        assert!(box_may_take_cursor(Some("sheet")));
         for view in [
             None,
             Some("idle"),
@@ -517,7 +492,7 @@ mod tests {
             Some("recording"),
             Some("hint"),
         ] {
-            assert!(!box_may_take_cursor(view, true), "{view:?}");
+            assert!(!box_may_take_cursor(view), "{view:?}");
         }
     }
 

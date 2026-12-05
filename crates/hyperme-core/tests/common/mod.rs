@@ -617,8 +617,6 @@ pub struct FakeEdits {
     pub selection: FakeSelection,
     /// What Cmd+C copies, for the copy fallback.
     pub copies: Option<String>,
-    /// The 0.2 preview switch (R-33).
-    pub preview: bool,
     /// Every paste fails.
     pub paste_fails: bool,
     /// A question handler (spec 27, spec 271), answering every question with this.
@@ -632,7 +630,6 @@ impl FakeEdits {
         FakeEdits {
             selection,
             copies: None,
-            preview: true,
             paste_fails: false,
             questions: None,
             commands: None,
@@ -945,22 +942,25 @@ impl Harness {
         };
         let mut engine = Engine::new(parts, settings, status_tx);
         if let Some(edits) = edits {
-            let mut config = hyperme_core::config::Config::default();
-            config.preview.v0_2 = edits.preview;
-            engine.edits(hyperme_core::dictation::Edits::from_config(
+            let config = hyperme_core::config::Config::default();
+            engine.edits(Some(hyperme_core::dictation::Edits::from_config(
                 &config,
                 Arc::new(edits.selection),
-            ));
+            )));
             if let Some(commands) = edits.commands {
-                engine.commands(hyperme_core::commands::handler::Commands::from_config(
-                    &config,
-                    Arc::new(commands),
+                engine.commands(Some(
+                    hyperme_core::commands::handler::Commands::from_config(
+                        &config,
+                        Arc::new(commands),
+                    ),
                 ));
             }
             if let Some(questions) = edits.questions {
-                engine.questions(hyperme_core::commands::questions::Questions::from_config(
-                    &config,
-                    Arc::new(questions),
+                engine.questions(Some(
+                    hyperme_core::commands::questions::Questions::from_config(
+                        &config,
+                        Arc::new(questions),
+                    ),
                 ));
             }
         }

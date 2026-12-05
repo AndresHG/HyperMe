@@ -31,6 +31,26 @@ enum HyperMode: Equatable, Sendable {
     case error
 }
 
+/// The hands-free pill's two buttons (#167, spec 391): ✕ cancels, ✓ finishes and pastes.
+enum HyperButton: Equatable, Sendable {
+    case cancel
+    case finish
+}
+
+/// What waits for the owner, as the mark by Hyper's head shows it (spec 391, D-16 and R-12): the
+/// single most urgent kind, which Rust picks (connector, then meeting, then task, then other). The
+/// raw values are those of `hm_bubble_set_waiting(kind)`, agreed with the behaviour side on
+/// 5 December 2026 (PR 535), so the bubble can pass its byte straight through.
+enum HyperWaiting: UInt8, CaseIterable, Sendable {
+    case none = 0
+    case task = 1
+    case meeting = 2
+    /// A connector needs a yes.
+    case connector = 3
+    /// Anything else: a dictionary suggestion now, mail drafts in 0.3.
+    case other = 4
+}
+
 /// The small movements Hyper makes now and then while waiting.
 enum HyperGesture: CaseIterable, Sendable {
     case shake
@@ -69,11 +89,34 @@ private enum Layout {
     static let barSpan: ClosedRange<CGFloat> = 45...99
     static let barCount = 11
     static let barWidth: CGFloat = 3.6
+    /// Hands-free (owner, 5 December 2026: "Just mimic, like just copying what we have"): the web
+    /// pill's ✕ at the left and ✓ at the right (app/web/src/pill/Pill.svelte, `.hf`), each its
+    /// 20 pt button: 24 units here (about 19 pt at 96 pt), with 7 units of glass around it. The web
+    /// pill is 140 pt wide and this one about 83 pt, so the ✕ takes the dot's place (the web pill
+    /// shows no dot while hands-free), the ✓ mirrors it, and the bars keep their middle seven
+    /// between them, 3 units from each button.
+    static let cancelCentre = CGPoint(x: 27, y: 60)
+    static let finishCentre = CGPoint(x: 93, y: 60)
+    static let buttonRadius: CGFloat = 12
+    /// The symbols' stroke, as the smile's.
+    static let glyphStroke: CGFloat = 2
+    /// A press this far outside a button still hits it.
+    static let buttonSlop: CGFloat = 2
+    static let handsFreeBars = 2...8
+    static let handsFreeBarSpan: ClosedRange<CGFloat> = 43.8...76.2
     /// How far the face turns and tips in depth for a full turn or pitch, and the perspective.
     static let faceTurn: CGFloat = 16 * .pi / 180
     static let facePitch: CGFloat = 10 * .pi / 180
     static let perspective: CGFloat = -1 / 240
     static let eyeGlow = CGColor(srgbRed: 0x8f / 255.0, green: 0x74 / 255.0, blue: 1, alpha: 1)
+    /// The mark when something waits (docs/ux/hyper-round-6.html, section 1, option B): by the
+    /// head, up and to the right, about 13 pt across at 96 pt. The page drew it at (89, 25); it
+    /// sits 3 higher so the right hand raised for a sheet straight above (97, 40) clears it by
+    /// 4.5 (style coordinator, review of PR 534: at least 3), while staying inside the cell through
+    /// a hop and clear of the dot at rest and the visor. The dot's orbit while working passes
+    /// behind it.
+    static let markCentre = CGPoint(x: 89, y: 22)
+    static let markRadius: CGFloat = 8.2
 }
 
 @MainActor
@@ -113,8 +156,20 @@ final class HyperLayer: CALayer {
     private(set) lazy var dotGlow = CAGradientLayer()
     private(set) lazy var dotCore = CAGradientLayer()
     private(set) lazy var spark = CALayer()
+    /// The mark when something waits: an amber disc with a white edge and a white icon.
+    private(set) lazy var mark = CALayer()
+    private(set) lazy var markDisc = CAGradientLayer()
+    private(set) lazy var markIcon = CAShapeLayer()
+    /// What the mark shows (none: no mark).
+    private(set) var waitingMark = HyperWaiting.none
     private(set) lazy var bars = CALayer()
     private(set) var barLayers: [CALayer] = []
+    private(set) lazy var cancelButton = CALayer()
+    private(set) lazy var finishButton = CALayer()
+    /// Whether the pill is hands-free (the Locked status): its ✕ and ✓ show while it lies.
+    private(set) var handsFree = false
+    /// The button under the pointer, drawn in its hover colours.
+    private(set) var hovered: HyperButton?
     private(set) var trailLayers: [CALayer] = []
     private(set) var handLayers: [CALayer] = []
     private var cheekLayers: [CALayer] = []
@@ -320,8 +375,215 @@ final class HyperLayer: CALayer {
         dotGroup.addSublayer(dotCore)
         pose.addSublayer(dotGroup)
 
+        // Above the dot, so the orbit while working passes behind the mark (1b A, a default).
+        buildMark()
+        pose.addSublayer(mark)
+
+        buildButtons()
+
         buildSpark()
         pose.addSublayer(spark)
+    }
+
+    /// The deep amber of D-16 (#d97706, a default the owner may change after daily use): one fixed
+    /// colour in both appearances, shaded as the page draws it (lighter at the top left, darker at
+    /// the edge). The white icon on #d97706 is 3.2:1.
+    static let amberMark = [rgb(0xf0a040), rgb(0xd97706), rgb(0xb86204)]
+
+    /// The mark: a disc centred on the mark's position, its icon drawn in the same frame. Hidden
+    /// until something waits. The soft shadow holds the edge on a light desktop; its path keeps
+    /// the render server from working the shape out from the pixels.
+    private func buildMark() {
+        let r = Layout.markRadius
+        let square = CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)
+        mark.bounds = square
+        mark.position = Layout.markCentre
+        mark.shadowColor = rgb(0x1a0f4d)
+        mark.shadowOpacity = 0.35
+        mark.shadowRadius = 1.5
+        mark.shadowOffset = CGSize(width: 0, height: 1)
+        mark.shadowPath = CGPath(ellipseIn: square, transform: nil)
+        mark.opacity = 0
+        radial(markDisc, Self.amberMark, [0, 0.6, 1], centre: CGPoint(x: 0.35, y: 0.3), radius: 0.8)
+        markDisc.frame = square
+        markDisc.cornerRadius = r
+        markDisc.masksToBounds = true
+        markDisc.borderColor = rgb(0xffffff)
+        markDisc.borderWidth = 1.2
+        mark.addSublayer(markDisc)
+        markIcon.bounds = square
+        markIcon.position = .zero
+        markIcon.strokeColor = rgb(0xffffff)
+        markIcon.lineCap = .round
+        markIcon.lineJoin = .round
+        mark.addSublayer(markIcon)
+    }
+
+    /// Each kind's icon in the mark, round its centre, as the page's (`ICON`): a tick for a task, a
+    /// calendar for a meeting, a plug for a connector, a plain dot for anything else (only
+    /// proposed). Strokes in white, except the dot, which is filled.
+    static func markIcon(_ kind: HyperWaiting) -> (path: CGPath, lineWidth: CGFloat, filled: Bool) {
+        let path = CGMutablePath()
+        switch kind {
+        case .none:
+            return (path, 0, false)
+        case .task:
+            path.addLines(between: [CGPoint(x: -3, y: 0.2), CGPoint(x: -1, y: 2.4), CGPoint(x: 3.2, y: -2.3)])
+            return (path, 1.7, false)
+        case .meeting:
+            path.addRoundedRect(
+                in: CGRect(x: -3.4, y: -2.8, width: 6.8, height: 6.2), cornerWidth: 1.2, cornerHeight: 1.2)
+            for (from, to) in [
+                (CGPoint(x: -3.4, y: -0.6), CGPoint(x: 3.4, y: -0.6)),
+                (CGPoint(x: -1.7, y: -4), CGPoint(x: -1.7, y: -1.9)), (CGPoint(x: 1.7, y: -4), CGPoint(x: 1.7, y: -1.9)),
+            ] {
+                path.move(to: from)
+                path.addLine(to: to)
+            }
+            return (path, 1.3, false)
+        case .connector:
+            for x in [CGFloat(-1.6), 1.6] {
+                path.move(to: CGPoint(x: x, y: -4))
+                path.addLine(to: CGPoint(x: x, y: -1.6))
+            }
+            // The plug's body: a bar, then a half circle below it (y down).
+            path.move(to: CGPoint(x: -3.1, y: -1.6))
+            path.addLine(to: CGPoint(x: 3.1, y: -1.6))
+            path.addLine(to: CGPoint(x: 3.1, y: 0.4))
+            path.addArc(center: CGPoint(x: 0, y: 0.4), radius: 3.1, startAngle: 0, endAngle: .pi, clockwise: false)
+            path.closeSubpath()
+            path.move(to: CGPoint(x: 0, y: 3.4))
+            path.addLine(to: CGPoint(x: 0, y: 4.6))
+            return (path, 1.3, false)
+        case .other:
+            path.addEllipse(in: CGRect(x: -2.3, y: -2.3, width: 4.6, height: 4.6))
+            return (path, 0, true)
+        }
+    }
+
+    /// What waits, or nothing (spec 391, D-16, R-12). Cheap and safe on every draw, hidden or
+    /// shown, inside a transaction with actions disabled: the same kind again does nothing. It
+    /// never plays the moment: from nothing to a kind the mark shows at once and still (what
+    /// already waits at start); from one kind to another the icon swaps; to nothing the mark fades
+    /// out (an explicit animation, opacity only), at once while Hyper is hidden or the pill. The
+    /// moment is `playWaitingMoment`'s, when Rust says something arrived.
+    func setWaitingMark(_ kind: HyperWaiting) {
+        guard kind != waitingMark else { return }
+        let arriving = waitingMark == .none
+        // Read before the change: the fade out starts from what is on screen (a moment or a
+        // stand-up fade under way included), so nothing jumps.
+        let onScreen = mark.opacity > 0 ? (mark.presentation()?.opacity ?? mark.opacity) : 0
+        waitingMark = kind
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if kind != .none {
+            let icon = Self.markIcon(kind)
+            markIcon.path = icon.path
+            markIcon.lineWidth = icon.lineWidth
+            markIcon.fillColor = icon.filled ? rgb(0xffffff) : nil
+        }
+        showMark(lie: mode == .listening)
+        CATransaction.commit()
+        if kind == .none {
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+            if onScreen > 0, !isHidden {
+                mark.add(HyperEffect.markFadeOut(from: onScreen), forKey: HyperEffect.markKey)
+            }
+        } else if arriving {
+            // Back from nothing: a fade out still under way would fade the new icon and snap back
+            // (review of PR 534). From one kind to another a moment under way plays on.
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+        }
+    }
+
+    /// Something arrived (Rust's ring with breathe): the mark's one moment, a pop and three slow
+    /// pulses, finite and removed when it ends; with Reduce motion a fade in only. An explicit
+    /// animation, so it plays inside a transaction with actions disabled. Nothing while Hyper is
+    /// hidden or the dictating pill, or with no mark (call `setWaitingMark` first). Again while it
+    /// plays, it starts over.
+    func playWaitingMoment() {
+        guard waitingMark != .none, !isHidden, mode != .listening else { return }
+        mark.add(reduceMotion() ? HyperEffect.markFade() : HyperEffect.markMoment(), forKey: HyperEffect.markKey)
+    }
+
+    /// The mark shows while something waits, except while Hyper is the dictating pill.
+    private func showMark(lie: Bool) {
+        mark.opacity = waitingMark != .none && !lie ? 1 : 0
+    }
+
+    /// The web pill's colours (app/web/src/lib/ui/tokens.css). The web ✓'s 20% green wash turns
+    /// pale mint on Hyper's light glass and reads weaker than the ✕, so the ✓ takes the ✕'s dark
+    /// circle with the web ✓'s green symbol (style coordinator, 5 December 2026).
+    static let buttonColours: [HyperButton: (back: CGColor, glyph: CGColor, hoverBack: CGColor, hoverGlyph: CGColor)] = [
+        .cancel: (
+            rgb(0x26262b),  // --color-pill-hover
+            rgb(0xa1a1aa),  // --color-pill-label-secondary
+            rgb(0x33333a),  // --color-pill-pressed (the web .hf:hover)
+            rgb(0xffffff)  // --color-pill-label
+        ),
+        .finish: (
+            rgb(0x26262b),  // --color-pill-hover
+            rgb(0x22c55e),  // --color-done
+            rgb(0x33333a),  // --color-pill-pressed
+            rgb(0x22c55e)  // --color-done
+        ),
+    ]
+
+    /// The hands-free buttons: a circle each with its symbol drawn as strokes, as the web pill's
+    /// semibold ✕ (11 pt) and ✓ (12 pt) in its 20 pt circles, round caps. Hidden until the pill is
+    /// hands-free.
+    private func buildButtons() {
+        let r = Layout.buttonRadius
+        for (button, layer, centre) in [
+            (HyperButton.cancel, cancelButton, Layout.cancelCentre), (.finish, finishButton, Layout.finishCentre),
+        ] {
+            layer.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+            layer.position = centre
+            layer.cornerRadius = r
+            let glyph = CAShapeLayer()
+            glyph.frame = layer.bounds
+            let path = CGMutablePath()
+            if button == .cancel {
+                let a: CGFloat = 3.9
+                path.move(to: CGPoint(x: r - a, y: r - a))
+                path.addLine(to: CGPoint(x: r + a, y: r + a))
+                path.move(to: CGPoint(x: r + a, y: r - a))
+                path.addLine(to: CGPoint(x: r - a, y: r + a))
+            } else {
+                path.move(to: CGPoint(x: r - 4.8, y: r + 0.2))
+                path.addLine(to: CGPoint(x: r - 1.5, y: r + 3.7))
+                path.addLine(to: CGPoint(x: r + 4.8, y: r - 3.9))
+            }
+            glyph.path = path
+            glyph.fillColor = nil
+            glyph.lineWidth = Layout.glyphStroke
+            glyph.lineCap = .round
+            glyph.lineJoin = .round
+            layer.addSublayer(glyph)
+            layer.opacity = 0
+            pose.addSublayer(layer)
+        }
+        colourButtons()
+    }
+
+    private func buttonLayer(_ button: HyperButton) -> CALayer {
+        button == .cancel ? cancelButton : finishButton
+    }
+
+    /// Each button in its colours, or its hover colours under the pointer.
+    private func colourButtons() {
+        for button in [HyperButton.cancel, .finish] {
+            guard let c = Self.buttonColours[button] else { continue }
+            let layer = buttonLayer(button)
+            let hover = hovered == button
+            layer.backgroundColor = hover ? c.hoverBack : c.back
+            (layer.sublayers?.first as? CAShapeLayer)?.strokeColor = hover ? c.hoverGlyph : c.glyph
+        }
+    }
+
+    /// The colour a button's symbol is drawn in now (tests).
+    func glyphColour(_ button: HyperButton) -> CGColor? {
+        (buttonLayer(button).sublayers?.first as? CAShapeLayer)?.strokeColor
     }
 
     /// The dark visor with a rim, two violet eyes with catchlights and a glow, happy eyes, brows,
@@ -436,11 +698,26 @@ final class HyperLayer: CALayer {
         face.addSublayer(mouth)
     }
 
+    /// Where done's spark plays: by the head on the right, or, while the waiting mark shows there,
+    /// mirrored on the left (style coordinator, review of PR 534), so it never lands on the mark.
+    static let sparkCentre = CGPoint(x: 97, y: 30)
+    static let sparkCentreMirrored = CGPoint(x: 120 - 97, y: 30)
+
+    /// Puts the spark on the side free of the mark, mirrored there, at once.
+    private func placeSpark() {
+        let mirrored = waitingMark != .none
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spark.position = mirrored ? Self.sparkCentreMirrored : Self.sparkCentre
+        spark.sublayerTransform = mirrored ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+        CATransaction.commit()
+    }
+
     /// Done's spark: a yellow four-pointed star and two white specks by the head, turning on the
     /// star's centre. Hidden until done.
     private func buildSpark() {
         spark.bounds = CGRect(x: -20, y: -20, width: 40, height: 40)
-        spark.position = CGPoint(x: 97, y: 30)
+        spark.position = Self.sparkCentre
         spark.opacity = 0
         let star = CAShapeLayer()
         let path = CGMutablePath()
@@ -577,6 +854,83 @@ final class HyperLayer: CALayer {
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
         bars.opacity = lie ? 1 : 0
+        showMark(lie: lie)
+        showButtons(lie: lie)
+    }
+
+    /// The ✕ and ✓ while the pill is hands-free, and the dot in the ✕'s place otherwise.
+    private func showButtons(lie: Bool) {
+        let on = lie && handsFree
+        cancelButton.opacity = on ? 1 : 0
+        finishButton.opacity = on ? 1 : 0
+        dotGroup.opacity = on ? 0 : 1
+    }
+
+    /// Hands-free on or off (the Locked status, #167): while dictating, the ✕ and ✓ fade in at
+    /// the pill's ends and the bars draw in from them, as the web pill (short, 0.18 s); with
+    /// Reduce motion, or not animated, at once. Not dictating, it is kept for the next pill.
+    func setHandsFree(_ on: Bool, animated: Bool = true) {
+        guard on != handsFree else { return }
+        handsFree = on
+        if !on { hovered = nil }
+        let lie = mode == .listening
+        CATransaction.begin()
+        if animated, lie, !reduceMotion() {
+            CATransaction.setAnimationDuration(0.18)
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        colourButtons()
+        showButtons(lie: lie)
+        CATransaction.commit()
+        // Into hands-free the bars move at once: the next level, 1/30 s later, would cut a slide
+        // short. Out of it they stay as they are while the pill morphs away (review of PR 515:
+        // no jump from seven to eleven); the next pill lays out all eleven with its first level.
+        if lie, on {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layoutBars()
+            CATransaction.commit()
+        }
+    }
+
+    /// The pointer over a button, or nil: its hover colours at once, as the web pill's `:hover`.
+    /// Only while the hands-free pill shows.
+    func setHovered(_ button: HyperButton?) {
+        let next = handsFree && mode == .listening ? button : nil
+        guard next != hovered else { return }
+        hovered = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        colourButtons()
+        CATransaction.commit()
+    }
+
+    /// Whether the hands-free pill shows its ✕ and ✓.
+    var buttonsShown: Bool { handsFree && mode == .listening }
+
+    /// A button's circle in this layer's bounds (y up, as the bubble's view), or nil when the
+    /// buttons do not show: for VoiceOver and the tooltips.
+    func buttonFrame(_ button: HyperButton) -> CGRect? {
+        guard buttonsShown, bounds.width > 0 else { return nil }
+        let k = bounds.width / 120
+        let centre = button == .cancel ? Layout.cancelCentre : Layout.finishCentre
+        let r = Layout.buttonRadius * k
+        return CGRect(x: centre.x * k - r, y: bounds.height - centre.y * k - r, width: 2 * r, height: 2 * r)
+    }
+
+    /// The hands-free button at a point of this layer's bounds (y up, as the bubble's view),
+    /// or nil: none unless the hands-free pill shows.
+    func button(at point: CGPoint) -> HyperButton? {
+        guard buttonsShown, bounds.width > 0, bounds.height > 0 else { return nil }
+        let k = 120 / bounds.width
+        let unit = CGPoint(x: point.x * k, y: (bounds.height - point.y) * 120 / bounds.height)
+        let reach = Layout.buttonRadius + Layout.buttonSlop
+        for (button, centre) in [(HyperButton.cancel, Layout.cancelCentre), (.finish, Layout.finishCentre)]
+        where hypot(unit.x - centre.x, unit.y - centre.y) <= reach {
+            return button
+        }
+        return nil
     }
 
     // MARK: Modes
@@ -625,7 +979,8 @@ final class HyperLayer: CALayer {
                 dotGlow.removeAnimation(forKey: Self.dotColourKey)
             }
         }
-        if moving, orbiting {
+        // No settle into the hands-free pill: the dot is hidden behind the ✕ there.
+        if moving, orbiting, !(lying && handsFree) {
             dotGroup.add(HyperEffect.settle(from: dotFrom, opacity: dotOpacity), forKey: HyperEffect.settleKey)
         }
         if lying { setLevel(level) }
@@ -635,6 +990,7 @@ final class HyperLayer: CALayer {
             case .done:
                 pose.add(HyperEffect.hop(), forKey: HyperEffect.hopKey)
                 contact.add(HyperEffect.hopShadow(), forKey: HyperEffect.hopKey)
+                placeSpark()
                 spark.add(HyperEffect.spark(), forKey: HyperEffect.sparkKey)
             case .error:
                 pose.add(HyperEffect.shake(), forKey: HyperEffect.shakeKey)
@@ -721,6 +1077,8 @@ final class HyperLayer: CALayer {
             $0.removeAnimation(forKey: HyperEffect.waveKey)
         }
         pose.removeAnimation(forKey: HyperEffect.gestureKey)
+        // The pill hides the mark: a moment under way would hold it on screen.
+        mark.removeAnimation(forKey: HyperEffect.markKey)
     }
 
     private static let aliveKeys = ["breath", "blink", "float", "sway", "hands"]
@@ -758,6 +1116,10 @@ final class HyperLayer: CALayer {
     }
 
     fileprivate func reduceMotionChanged() {
+        // R-46: Reduce motion turned on mid-moment ends the moment (the mark stays, still).
+        if reduceMotion(), mark.animation(forKey: HyperEffect.markKey) is CAAnimationGroup {
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+        }
         startLoops()
         scheduleGesture()
     }
@@ -927,19 +1289,29 @@ final class HyperLayer: CALayer {
         phase += 0.42
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let span = Layout.barSpan.upperBound - Layout.barSpan.lowerBound
+        layoutBars()
+        let pulse = Layout.dotScale.lie * (1 + level * 0.12)
+        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
+        CATransaction.commit()
+    }
+
+    /// The bars at the level and phase: all eleven across the pill, or the middle seven between
+    /// the hands-free buttons (the others hidden).
+    private func layoutBars() {
+        let shown = handsFree ? Layout.handsFreeBars : 0...(Layout.barCount - 1)
+        let from = handsFree ? Layout.handsFreeBarSpan : Layout.barSpan
+        let span = from.upperBound - from.lowerBound
         for (i, bar) in barLayers.enumerated() {
-            let u = CGFloat(i) / CGFloat(Layout.barCount - 1)
+            bar.opacity = shown.contains(i) ? 1 : 0
+            let u = CGFloat(min(max(i, shown.lowerBound), shown.upperBound) - shown.lowerBound)
+                / CGFloat(shown.count - 1)
             let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))
             let jig = 0.35 + 0.65 * abs(sin(phase * (1.5 + CGFloat(i) * 0.17) + CGFloat(i) * 1.9))
             let height = 5 + level * 22 * envelope * jig
             bar.frame = CGRect(
-                x: Layout.barSpan.lowerBound + span * u - Layout.barWidth / 2, y: 60 - height / 2,
+                x: from.lowerBound + span * u - Layout.barWidth / 2, y: 60 - height / 2,
                 width: Layout.barWidth, height: height)
         }
-        let pulse = Layout.dotScale.lie * (1 + level * 0.12)
-        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
-        CATransaction.commit()
     }
 
     /// Spike only: stands in for Rust's level calls at 30 a second with a made-up voice.
@@ -1007,18 +1379,22 @@ struct HyperActivity: Equatable, Sendable {
     var shown: HyperMode {
         switch current {
         case .idle: base
-        case .listening: .listening
+        case .listening, .handsFree: .listening
         case .working: .working
         case .done: .done
         case .error: .error
         }
     }
 
-    /// The activity Rust sent. The same one again (Locked after Recording) changes nothing.
+    /// The activity Rust sent. The same one again changes nothing, and so does a change between
+    /// held and hands-free (Locked after Recording): both are the pill, whose buttons
+    /// `setHandsFree` shows. Any other change returns its mode, even the waiting one (a measuring
+    /// build may wait in listening, and a real dictation must still stop its made-up voice).
     mutating func activity(_ next: BubbleActivity) -> HyperMode? {
         guard next != current else { return nil }
+        let samePill = next.listens && current.listens
         current = next
-        return shown
+        return samePill ? nil : shown
     }
 
     /// A new waiting mode. During a dictation it is kept for the next idle and nothing changes now.
@@ -1074,18 +1450,15 @@ final class HyperSpike {
     /// The side of the panel and of Hyper, read once at start-up. `HYPERME_HYPER_SIZE` set to a
     /// whole number of points from 40 to 240 is used (the owner's size test: 72, then 96);
     /// anything else it holds ("72pt", "nan", empty, out of range) is not used and is reported.
-    /// Unset or not used, the side is 120 pt in a spike run (`HYPERME_HYPER_SPIKE`, what the gate
-    /// has measured so far) and the 60 pt cell otherwise.
+    /// Unset or not used, the side is the cell (96 pt since D-15), in a spike run too.
     ///
     /// What a run at another side looks like: Rust's geometry (`hyperme_core::geometry::CELL`)
-    /// still assumes the 60 pt cell and places that cell's bottom-left corner, and the panel grows
-    /// up and to the right from it. At 96 pt, Hyper at the bottom centre sits 18 pt right of the
-    /// centre; on the right edge 24 pt of it is off screen; and the pill, a card, the sheet and
-    /// the hover label, placed for the 60 pt cell, can overlap it by up to 28 pt (about 4 pt at
-    /// 72). So the size is judged only in the centred run, `scripts/gate-391.sh --only hyper
-    /// --watch`.
+    /// still assumes the 96 pt cell and places that cell's bottom-left corner, and the panel grows
+    /// up and to the right from it, so the pill, a card, the sheet and the hover label, placed for
+    /// the cell, can overlap a larger Hyper. So another size is judged only in the centred run,
+    /// `scripts/gate-391.sh --only hyper --watch`.
     nonisolated static func size(environment: [String: String]) -> SizeChoice {
-        let fallback: CGFloat = environment["HYPERME_HYPER_SPIKE"].map { !$0.isEmpty } ?? false ? 120 : cell
+        let fallback = cell
         guard let text = environment["HYPERME_HYPER_SIZE"] else { return SizeChoice(side: fallback) }
         // Plain digits only: `Int` would also take a sign ("+72"), which the gate script's own
         // reading of the variable does not.
@@ -1181,6 +1554,6 @@ final class HyperSpike {
     }
 }
 #else
-/// The panel's side: the bubble's 60 pt cell.
+/// The panel's side: the bubble's 96 pt cell.
 let panelSide: CGFloat = cell
 #endif

@@ -23,6 +23,7 @@
       <Button variant="primary">Primary</Button>
       <Button variant="borderless">Borderless</Button>
       <Button disabled>Disabled</Button>
+      <Button variant="primary" disabled>Primary disabled</Button>
       <Button size="small">Small</Button>
       <Button size="large" variant="primary">Large</Button>
     </div>
