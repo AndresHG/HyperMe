@@ -81,6 +81,8 @@ mod updater;
 #[cfg(target_os = "macos")]
 mod voice_commands;
 #[cfg(target_os = "macos")]
+mod waiting_mark;
+#[cfg(target_os = "macos")]
 mod walkthrough;
 
 use tauri::AppHandle;
@@ -241,6 +243,9 @@ fn main() {
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
+            #[cfg(target_os = "macos")]
+            waiting_mark::refresh(app.handle());
             // The Commands page's Undo ends at local midnight (spec 27, R-15a).
             #[cfg(target_os = "macos")]
             command_page::start_undo_expiry(app.handle());

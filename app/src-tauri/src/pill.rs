@@ -954,6 +954,64 @@ pub enum Card {
     Command(CommandView),
 }
 
+/// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
+/// twice, a connector's "Needs your OK". Every other card (a command, an answer, an edit) was
+/// just asked for. While the sheet is open it is held and rings the bubble instead (R-53); left
+/// without an answer it shrinks back into the bubble as its mark (R-31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCard {
+    /// Stable for the same thing, so the mark counts it once.
+    pub key: String,
+    /// The mark it leaves when held or not answered; `None` when its item already waits
+    /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
+    /// job, which Settings shows).
+    pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
+    /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
+    pub until_ms: Option<i64>,
+}
+
+impl OwnCard {
+    /// The morning card: its items are in Today.
+    pub fn morning() -> Self {
+        OwnCard {
+            key: "card:morning".to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
+            until_ms: None,
+        }
+    }
+
+    /// A nudge by its job id (`tasks::nudges_for`): `meeting:<start ms>` until the meeting
+    /// begins, `task:<id>` a due task.
+    pub fn nudge(id: &str) -> Self {
+        use hyperme_core::waiting_mark::WaitingKind;
+        let start = id.strip_prefix("meeting:").map(|ms| ms.parse::<i64>().ok());
+        OwnCard {
+            key: format!("card:{id}"),
+            missed: Some(if start.is_some() {
+                WaitingKind::Meeting
+            } else {
+                WaitingKind::Task
+            }),
+            until_ms: start.flatten(),
+        }
+    }
+
+    /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
+    /// (spec 166, R-8): neither leaves a mark of its own.
+    pub fn alert(key: &str) -> Self {
+        OwnCard {
+            key: format!("card:{key}"),
+            missed: None,
+            until_ms: None,
+        }
+    }
+
+    /// Whether a held card still applies at `now_ms` and rises when the sheet closes (R-53).
+    pub fn applies(&self, now_ms: i64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms < until)
+    }
+}
+
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
 /// nothing over a dictation in progress except that dictation's own question card (spec 271,
 /// R-1, R-6).
@@ -2476,5 +2534,33 @@ mod mail_reply_tests {
             open_mail_reply(Some(&card("https://evil.example/x")), "18c2f0", &mut open).is_err()
         );
         assert!(opened.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod own_card_tests {
+    use hyperme_core::waiting_mark::WaitingKind;
+
+    use super::OwnCard;
+
+    /// Spec 391, AC-14, R-31, R-53: a meeting nudge leaves a meeting mark and rises after the
+    /// sheet closes only before the meeting begins; a task nudge and the morning card leave a
+    /// task mark and always apply; an alert leaves none.
+    #[test]
+    fn cards_that_rise_on_their_own_and_what_they_leave() {
+        let meeting = OwnCard::nudge("meeting:1000");
+        assert_eq!(meeting.key, "card:meeting:1000");
+        assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
+        assert!(meeting.applies(999));
+        assert!(!meeting.applies(1000), "the meeting has begun");
+        let task = OwnCard::nudge("task:7");
+        assert_eq!(task.missed, Some(WaitingKind::Task));
+        assert!(task.applies(i64::MAX));
+        let morning = OwnCard::morning();
+        assert_eq!(morning.missed, Some(WaitingKind::Task));
+        assert!(morning.applies(i64::MAX));
+        let failed = OwnCard::alert("job:sync");
+        assert_eq!(failed.missed, None);
+        assert!(failed.applies(0));
     }
 }

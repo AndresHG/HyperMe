@@ -4,6 +4,7 @@
 //! [`Event`]s and takes the commands of [`Bubble`].
 
 use hyperme_core::geometry::PanelSide;
+pub use hyperme_core::waiting_mark::WaitingKind;
 
 /// What the native bubble reports (R-47). Coordinates are AppKit screen points, bottom-left
 /// origin; the app converts them where `hyperme_core::geometry` needs top-left ones.
@@ -115,6 +116,9 @@ pub trait Bubble {
     /// The hover label's text; `None` hides it.
     fn set_label(&self, text: Option<&str>);
     fn set_ring(&self, on: bool, breathe: bool);
+    /// What waits and is unseen, the single most urgent kind (spec 391 R-12, D-16): Hyper draws
+    /// its amber mark with that kind's icon; none takes the mark away.
+    fn set_waiting(&self, kind: WaitingKind);
     /// The sheet open or closed, and where it lies from the bubble (R-10), so Hyper can look at
     /// it; `None` when closed.
     fn set_sheet_open(&self, open: bool, side: Option<PanelSide>);
@@ -137,6 +141,7 @@ impl Bubble for WebBead {
     fn place(&self, _x: f64, _y: f64, _glide_ms: u32) {}
     fn set_label(&self, _text: Option<&str>) {}
     fn set_ring(&self, _on: bool, _breathe: bool) {}
+    fn set_waiting(&self, _kind: WaitingKind) {}
     fn set_sheet_open(&self, _open: bool, _side: Option<PanelSide>) {}
     fn set_activity(&self, _activity: Activity) {}
     fn set_level(&self, _level: f32) {}
@@ -180,7 +185,7 @@ pub mod macos {
 
     use objc2::MainThreadMarker;
 
-    use super::{Activity, Bubble, Event, PanelSide};
+    use super::{Activity, Bubble, Event, PanelSide, WaitingKind};
 
     type Callback = extern "C" fn(u8, f64, f64, f64, f64, u32);
     /// Pointer x, y, the panel's new origin x, y, the event's timestamp and when the panel moved.
@@ -192,6 +197,7 @@ pub mod macos {
         fn hm_bubble_place(x: f64, y: f64, glide_ms: u32);
         fn hm_bubble_set_label(bytes: *const u8, length: isize);
         fn hm_bubble_set_ring(on: bool, breathe: bool);
+        fn hm_bubble_set_waiting(kind: u8);
         fn hm_bubble_set_sheet_open(open: bool, side: u8);
         fn hm_bubble_set_activity(activity: u8);
         fn hm_bubble_set_level(level: f32);
@@ -342,6 +348,10 @@ pub mod macos {
         fn set_ring(&self, on: bool, breathe: bool) {
             // SAFETY: main thread.
             unsafe { hm_bubble_set_ring(on, breathe) }
+        }
+        fn set_waiting(&self, kind: WaitingKind) {
+            // SAFETY: main thread.
+            unsafe { hm_bubble_set_waiting(kind.raw()) }
         }
         fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
             // SAFETY: main thread.

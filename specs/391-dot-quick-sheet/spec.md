@@ -19,7 +19,8 @@ bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look i
 redesigned, so QS-11's answer stands until that work replaces it.
 Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
 R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
-Amended on 5 December 2026 for the mark when something waits (D-16, R-12).
+Amended on 5 December 2026 for the mark when something waits (D-16, R-12), and again the same day
+when slice 5 agreed the waiting command (R-12, R-47).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -111,7 +112,8 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - **Hyper:** the companion the native bubble draws (D-12).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
-  slow breaths when something new arrives (U-13). On Hyper both become the amber mark (D-16).
+  slow breaths when something new arrives (U-13). On Hyper both become the amber mark with an icon
+  for what waits (D-16); the bead on Linux and Windows keeps the violet ring.
 - **Waiting item:** something that needs the owner's yes or answer before it goes on (R-17).
 - **Sheet keys:** the sheet answers ↑, ↓, ↵, Esc and its ⌘ keys without taking focus, as cards do
   ("keys until you type", [UX.md](../../docs/UX.md) principle 2).
@@ -201,14 +203,18 @@ question (2 December 2026).
   Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
   mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
   Hyper's head, with a short finite moment when something arrives and then still; still no number
-  on the bubble. The bead on Linux and Windows keeps the violet halo and ring. Showing the icon
-  needs Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour
-  side's to design and is not agreed yet; until it is, R-47 stands as written.
-  *Note:* the behaviour side proposed on 5 December 2026, final only once its slice 5 pull request
-  is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
-  connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the
-  single most urgent kind (connector, then meeting, then task, then other) and Swift only draws
-  it.
+  on the bubble. The bead on Linux and Windows keeps the violet halo and ring. Rust tells the
+  bubble what waits with one more command of R-47, `hm_bubble_set_waiting(kind)` (agreed by the
+  behaviour and style sides on 5 December 2026, slice 5): 0 nothing unseen waits, 1 task (a task
+  rolled over that asks keep, pick a day or drop; a new item in Today; a morning card or task nudge
+  left unanswered, R-31), 2 meeting (a meeting nudge left unanswered or held, R-31, R-53), 3 a
+  connector needs a yes (spec 166), 4 other (dictionary suggestions, proposals; 0.3 mail drafts).
+  When several are unseen, Rust sends the single most urgent kind: connector, then meeting, then
+  task, then other. It sends the kind only when it changes, before the ring, and the ring
+  (`ring(on, breathe)`) still carries the mark being on and the moment when something arrives:
+  breathe is true while anything that arrived since the mark was last clear is unseen; what was
+  already there when HyperMe started shows still. Swift stores the kind and draws it; it decides
+  nothing.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
@@ -354,7 +360,7 @@ its answers.
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
   at a frame with or without the 180 ms glide, the label's text or none, the ring on or off with or
-  without its breaths, the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
+  without its breaths, what waits (the kind of R-12, D-16), the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
@@ -750,4 +756,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
-| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust telling the bubble what waits is the behaviour side's interface change, not agreed yet (its proposal of 5 December 2026 is noted under R-12). Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |
+| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring of 2 December 2026 on the native bubble (R-12). Rust tells the bubble what waits with `hm_bubble_set_waiting(kind)`, agreed by the behaviour and style sides on 5 December 2026 (R-12, R-47; slice 5). The owner's pick reached this spec through the style coordinator, who asked him on the round six page; the behaviour side built on it without asking him again. Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |

@@ -1,0 +1,187 @@
+//! The mark on Hyper when something waits (spec 391, slice 5; R-12, R-13, R-31, D-16): reads
+//! what waits from the stores the sheet already reads, keeps what the owner has seen
+//! ([`Mark`]), and sends the native bubble the single most urgent kind and the ring, only when
+//! they change.
+//!
+//! Nothing polls: [`refresh`] runs when something that waits may have changed (Today's tasks,
+//! the attention dot, a connector's state, the dictionary's suggestions, a card that rose on its
+//! own and went unanswered), and [`look`] when the owner looks at Today or Waiting.
+
+use std::sync::Mutex;
+
+use hyperme_core::sheet::{ConnectorWait, StaleWait, SuggestionWait, WaitingSource};
+use hyperme_core::waiting_mark::{Group, Mark, Unseen, WaitingKind};
+use tauri::AppHandle;
+
+/// What the owner has seen, across reads.
+static MARK: Mutex<Mark> = Mutex::new(Mark::new());
+/// Cards that rose on their own (R-30) and were held while the sheet was open (R-53) or left
+/// without an answer (R-31): each waits as its kind until Today is looked at or it is answered.
+static MISSED: Mutex<Vec<Unseen>> = Mutex::new(Vec::new());
+/// One read at a time, so an older read never lands after a newer one.
+static READ: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Everything that may be unseen, with a stable key for each: the waiting items of R-17 (the
+/// Waiting tab clears them), and Today's new items and missed cards (the Today tab clears them).
+pub fn unseen_items(
+    connectors: &[ConnectorWait],
+    stale: &[StaleWait],
+    suggestions: &[SuggestionWait],
+    today_new: bool,
+    missed: &[Unseen],
+) -> Vec<Unseen> {
+    let waiting = |key: String, source| Unseen {
+        key,
+        kind: WaitingKind::of(source),
+        group: Group::Waiting,
+    };
+    connectors
+        .iter()
+        .map(|c| {
+            waiting(
+                format!("connector:{}:{}", c.account, c.server),
+                WaitingSource::Connector,
+            )
+        })
+        .chain(
+            stale
+                .iter()
+                .map(|s| waiting(format!("stale:{}", s.task), WaitingSource::StaleTask)),
+        )
+        .chain(suggestions.iter().map(|s| {
+            waiting(
+                format!("dictionary:{}\u{1f}{}", s.heard, s.written),
+                WaitingSource::Dictionary,
+            )
+        }))
+        .chain(today_new.then(|| Unseen {
+            key: "today:new".to_owned(),
+            kind: WaitingKind::Task,
+            group: Group::Today,
+        }))
+        .chain(missed.iter().cloned())
+        .collect()
+}
+
+/// Reads what waits now and sends the bubble what changed.
+pub fn refresh(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _one = READ.lock().await;
+        let stale = crate::tasks::sheet_tasks_now(&app, 0)
+            .await
+            .map(|t| t.stale)
+            .unwrap_or_default();
+        let items = unseen_items(
+            &crate::tasks::needs_ok_now(&app),
+            &stale,
+            &crate::dictionary::suggestion_waits(&app),
+            crate::home::attention(&app),
+            &lock(&MISSED),
+        );
+        let sends = lock(&MARK).update(&items);
+        crate::native_bubble::mac::send_mark(&app, sends);
+    });
+}
+
+/// The owner looked at `group` (R-13): the sheet's Today or Waiting tab, or Home's Home page
+/// (both). Looking at Today also ends the missed cards: their items are in Today.
+pub fn look(app: &AppHandle, group: Group) {
+    let sends = lock(&MARK).look(group);
+    crate::native_bubble::mac::send_mark(app, sends);
+    if group == Group::Today {
+        let had = !std::mem::take(&mut *lock(&MISSED)).is_empty();
+        if had {
+            refresh(app);
+        }
+    }
+}
+
+/// A card that rose on its own was held or left unanswered (R-31, R-53): it waits as `kind`.
+pub fn missed(app: &AppHandle, key: &str, kind: WaitingKind) {
+    {
+        let mut missed = lock(&MISSED);
+        if missed.iter().any(|m| m.key == key) {
+            return;
+        }
+        missed.push(Unseen {
+            key: key.to_owned(),
+            kind,
+            group: Group::Today,
+        });
+    }
+    refresh(app);
+}
+
+/// The owner answered a card that rose on its own: it no longer waits.
+pub fn answered(app: &AppHandle, key: &str) {
+    let removed = {
+        let mut missed = lock(&MISSED);
+        let before = missed.len();
+        missed.retain(|m| m.key != key);
+        missed.len() != before
+    };
+    if removed {
+        refresh(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-17, D-16: each source becomes one unseen item of its kind and group, keyed so the same
+    /// thing keeps its key across reads.
+    #[test]
+    fn each_source_becomes_one_unseen_item() {
+        let connectors = [ConnectorWait {
+            account: "google:personal".into(),
+            server: "gmail".into(),
+            summary: "Google mail wants your OK".into(),
+            at_ms: 1,
+        }];
+        let stale = [StaleWait {
+            task: 7,
+            title: "Call the bank".into(),
+            at_ms: 2,
+        }];
+        let suggestions = [SuggestionWait {
+            written: "HyperMe".into(),
+            heard: "hyper me".into(),
+            at_ms: 3,
+        }];
+        let missed = [Unseen {
+            key: "card:meeting:9".into(),
+            kind: WaitingKind::Meeting,
+            group: Group::Today,
+        }];
+        let items = unseen_items(&connectors, &stale, &suggestions, true, &missed);
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.key.as_str(), i.kind, i.group))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "connector:google:personal:gmail",
+                    WaitingKind::Connector,
+                    Group::Waiting
+                ),
+                ("stale:7", WaitingKind::Task, Group::Waiting),
+                (
+                    "dictionary:hyper me\u{1f}HyperMe",
+                    WaitingKind::Other,
+                    Group::Waiting
+                ),
+                ("today:new", WaitingKind::Task, Group::Today),
+                ("card:meeting:9", WaitingKind::Meeting, Group::Today),
+            ]
+        );
+        assert!(unseen_items(&[], &[], &[], false, &[]).is_empty());
+    }
+}

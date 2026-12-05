@@ -1,0 +1,171 @@
+//! The mark on the bubble when something waits (specs/391-dot-quick-sheet, slice 5; R-12, R-13,
+//! D-16). Rust decides what waits and what the owner has not seen yet; the bubble only draws the
+//! one kind it is sent. Pure: the app feeds it what its stores hold and sends what it returns.
+//!
+//! Change-only: [`Mark::update`] and [`Mark::look`] return a command only when what the bubble
+//! should show changes, so the bubble is never told the same thing twice and nothing polls.
+
+use std::collections::BTreeSet;
+
+use crate::sheet::WaitingSource;
+
+/// What waits, as the bubble's icon shows it (D-16). The numbers cross the C interface
+/// (`hm_bubble_set_waiting`), agreed with the style side on 5 December 2026.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum WaitingKind {
+    /// Nothing unseen waits: no mark.
+    #[default]
+    None = 0,
+    /// A task: one rolled over that asks keep, pick a day or drop (spec 92, R-14), a new item in
+    /// Today, or a morning card or task nudge left unanswered.
+    Task = 1,
+    /// A meeting: a meeting nudge left unanswered (R-31).
+    Meeting = 2,
+    /// A connector needs the owner's OK (spec 166).
+    Connector = 3,
+    /// Anything else: dictionary suggestions, proposals; mail drafts in 0.3.
+    Other = 4,
+}
+
+impl WaitingKind {
+    /// The number the C interface carries.
+    pub fn raw(self) -> u8 {
+        self as u8
+    }
+
+    /// The kind of a waiting item's source (R-17).
+    pub fn of(source: WaitingSource) -> Self {
+        match source {
+            WaitingSource::Connector => WaitingKind::Connector,
+            WaitingSource::StaleTask => WaitingKind::Task,
+            WaitingSource::Dictionary | WaitingSource::Proposals => WaitingKind::Other,
+        }
+    }
+
+    /// Higher is more urgent: connector, then meeting, then task, then other (D-16).
+    fn urgency(self) -> u8 {
+        match self {
+            WaitingKind::None => 0,
+            WaitingKind::Other => 1,
+            WaitingKind::Task => 2,
+            WaitingKind::Meeting => 3,
+            WaitingKind::Connector => 4,
+        }
+    }
+}
+
+/// The single most urgent kind among `kinds`; none when there are none.
+pub fn most_urgent(kinds: impl IntoIterator<Item = WaitingKind>) -> WaitingKind {
+    kinds
+        .into_iter()
+        .max_by_key(|k| k.urgency())
+        .unwrap_or_default()
+}
+
+/// Which look clears an item (R-13): Today's tab clears Today's part, the Waiting tab the
+/// waiting part, Home's Home page both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Today,
+    Waiting,
+}
+
+/// One thing that may be unseen: a stable key (the same thing keeps its key across reads), its
+/// kind and the look that clears it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unseen {
+    pub key: String,
+    pub kind: WaitingKind,
+    pub group: Group,
+}
+
+/// What to send the bubble now; each is `None` when it did not change. The waiting kind goes
+/// first, so the bubble knows the icon when the ring's moment plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sends {
+    pub waiting: Option<WaitingKind>,
+    /// `ring(on, breathe)` (R-47): on while anything unseen remains; breathe while something
+    /// that arrived since the owner last cleared the mark is among it (R-12).
+    pub ring: Option<(bool, bool)>,
+}
+
+/// The mark's state across reads.
+#[derive(Debug)]
+pub struct Mark {
+    /// Everything the last read held.
+    items: Vec<Unseen>,
+    /// Keys the owner has looked at; forgotten once the item goes, so it is new if it returns.
+    seen: BTreeSet<String>,
+    /// Whether one read has happened: what is there at the first read did not arrive now.
+    started: bool,
+    /// Something arrived since the mark was last clear.
+    arrived: bool,
+    sent_kind: WaitingKind,
+    sent_ring: (bool, bool),
+}
+
+impl Default for Mark {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Mark {
+    /// Nothing read yet, nothing sent.
+    pub const fn new() -> Self {
+        Mark {
+            items: Vec::new(),
+            seen: BTreeSet::new(),
+            started: false,
+            arrived: false,
+            sent_kind: WaitingKind::None,
+            sent_ring: (false, false),
+        }
+    }
+
+    /// A new read of everything that waits.
+    pub fn update(&mut self, items: &[Unseen]) -> Sends {
+        let before: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
+        let new = items
+            .iter()
+            .any(|i| !before.contains(i.key.as_str()) && !self.seen.contains(&i.key));
+        if self.started && new {
+            self.arrived = true;
+        }
+        self.started = true;
+        self.items = items.to_vec();
+        let now: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
+        self.seen.retain(|k| now.contains(k.as_str()));
+        self.sends()
+    }
+
+    /// The owner looked at `group` (R-13): everything in it now is seen.
+    pub fn look(&mut self, group: Group) -> Sends {
+        for item in self.items.iter().filter(|i| i.group == group) {
+            self.seen.insert(item.key.clone());
+        }
+        self.sends()
+    }
+
+    fn sends(&mut self) -> Sends {
+        let kind = most_urgent(
+            self.items
+                .iter()
+                .filter(|i| !self.seen.contains(&i.key))
+                .map(|i| i.kind),
+        );
+        let on = kind != WaitingKind::None;
+        if !on {
+            self.arrived = false;
+        }
+        let ring = (on, on && self.arrived);
+        let sends = Sends {
+            waiting: (kind != self.sent_kind).then_some(kind),
+            ring: (ring != self.sent_ring).then_some(ring),
+        };
+        self.sent_kind = kind;
+        self.sent_ring = ring;
+        sends
+    }
+}

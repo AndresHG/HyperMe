@@ -267,6 +267,16 @@ pub fn dictionary_export(app: AppHandle, format: String) -> Result<String, Strin
     Ok(path.display().to_string())
 }
 
+/// Refreshes the mark on Hyper when dropped, after a change to the suggestions (spec 391,
+/// slice 5), on every return path.
+struct RefreshMark<'a>(&'a AppHandle);
+
+impl Drop for RefreshMark<'_> {
+    fn drop(&mut self) {
+        crate::waiting_mark::refresh(self.0);
+    }
+}
+
 /// Adds or dismisses a suggestion from the page (R-18, R-19). An added one is marked learned,
 /// so deleting it later dismisses it for good.
 #[tauri::command(async)]
@@ -277,6 +287,8 @@ pub fn dictionary_suggestion(
     heard: String,
     add: bool,
 ) -> Result<View, String> {
+    // The suggestion no longer waits (spec 391, slice 5); refreshed after the change below.
+    let _refresh = RefreshMark(&app);
     saved(&app, |store| {
         if add {
             let fixed = match store.dictionary()?.corrected(&heard, &written, true)? {
@@ -362,6 +374,8 @@ fn dictations_with(app: &AppHandle, words: &str) -> u32 {
 /// fixes of misheard words become suggestions or learned words; a learned word applies from the
 /// next dictation. The field text goes no further than this call (R-21).
 pub fn learn(app: &AppHandle, pasted: &Pasted, edited: &str) {
+    // A fix may have become a suggestion that waits (spec 391, slice 5).
+    let _refresh = RefreshMark(app);
     let learned = with_store(app, |store, _| {
         store.learn(
             &pasted.text,

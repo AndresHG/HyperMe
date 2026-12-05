@@ -281,6 +281,8 @@ final class BubbleTests: XCTestCase {
             $0.ringOn = true
             $0.breathe = true
         }
+        changed(.waitingKind(.connector)) { $0.waitingKind = .connector }
+        changed(.waitingKind(.none)) { $0.waitingKind = .none }
         changed(.sheetOpen(true)) { $0.sheetOpen = true }
         changed(.activity(.listening)) { $0.activity = .listening }
         changed(.activity(.working)) { $0.activity = .working }
@@ -881,6 +883,33 @@ final class BubbleTests: XCTestCase {
         XCTAssertFalse(ring.isHidden)
         XCTAssertNil(ring.animation(forKey: BubbleView.ringBreathKey))
         controller.apply(.show(false))
+    }
+
+    /// D-16, R-12: the waiting kind reaches the drawing hook, shown or hidden, and only a change
+    /// redraws; the stand-in tints the ring's placeholder amber while something waits.
+    func testTheWaitingKindReachesTheDrawingHook() {
+        let controller = makeShownController()
+        let view = controller.view
+        XCTAssertEqual(view.shownWaitingKind, .none)
+        controller.apply(.waitingKind(.meeting))
+        XCTAssertEqual(view.shownWaitingKind, .meeting)
+        XCTAssertEqual(view.ring.strokeColor, BubbleView.ringAmber)
+        controller.apply(.show(false))
+        controller.apply(.waitingKind(.task))
+        XCTAssertEqual(view.shownWaitingKind, .task, "stored and drawn while hidden too")
+        controller.apply(.waitingKind(.none))
+        XCTAssertEqual(view.shownWaitingKind, .none)
+        XCTAssertEqual(view.ring.strokeColor, BubbleView.ringViolet)
+    }
+
+    /// The C interface's numbers, agreed with the behaviour side: anything else is ignored.
+    func testTheWaitingKindsNumbers() {
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 0), BubbleWaitingKind.none)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 1), .task)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 2), .meeting)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 3), .connector)
+        XCTAssertEqual(BubbleWaitingKind(rawValue: 4), .other)
+        XCTAssertNil(BubbleWaitingKind(rawValue: 5))
     }
 
     /// A change of backing scale (a move to another screen) reaches every part of Hyper, its

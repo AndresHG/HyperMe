@@ -49,12 +49,28 @@ public enum BubbleActivity: UInt8, Sendable {
     var listens: Bool { self == .listening || self == .handsFree }
 }
 
+/// What waits and the owner has not seen (spec 391, R-12, D-16): Rust sends the single most
+/// urgent one, and the bubble draws its amber mark with that kind's icon. The numbers are the C
+/// interface's (`hm_bubble_set_waiting`).
+public enum BubbleWaitingKind: UInt8, Sendable {
+    case none = 0
+    /// A rolled-over task asking keep, pick a day or drop; a new item in Today; a missed card.
+    case task = 1
+    /// A meeting nudge left unanswered.
+    case meeting = 2
+    /// A connector needs the owner's OK (spec 166).
+    case connector = 3
+    /// Anything else: dictionary suggestions; mail drafts in 0.3.
+    case other = 4
+}
+
 /// What Rust asks of the bubble (R-47).
 public enum BubbleCommand: Equatable, Sendable {
     case show(Bool)
     case place(x: Double, y: Double, glideMs: UInt32)
     case label(String?)
     case ring(on: Bool, breathe: Bool)
+    case waitingKind(BubbleWaitingKind)
     /// The sheet open or closed and, while open, where it lies from the bubble (R-10), so Hyper
     /// can look at it: the C interface's byte, read with `HyperPanel(raw:)` (0 is none).
     case sheetOpen(Bool, side: UInt8 = 0)
@@ -95,6 +111,7 @@ public struct DrawnState: Equatable, Sendable {
     public var label: String?
     public var ringOn = false
     public var breathe = false
+    public var waitingKind = BubbleWaitingKind.none
     public var sheetOpen = false
     /// Where the open sheet lies from the bubble; nil while it is closed.
     var sheetSide: HyperPanel?
@@ -287,6 +304,8 @@ public final class BubbleController {
         case .ring(let on, let breathe):
             state.ringOn = on
             state.breathe = breathe
+        case .waitingKind(let kind):
+            state.waitingKind = kind
         case .sheetOpen(let open, let side):
             state.sheetOpen = open
             state.sheetSide = open ? HyperPanel(raw: side) : nil
@@ -607,6 +626,10 @@ final class BubbleView: NSView {
     /// The ring and Hyper, in one layer so a test can render the bubble's drawing on its own.
     let drawing = CALayer()
     static let ringBreathKey = "ringBreath"
+    static let ringViolet = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
+    static let ringAmber = NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1).cgColor
+    /// The waiting kind drawn last (`showWaitingKind`).
+    private(set) var shownWaitingKind = BubbleWaitingKind.none
     /// What Hyper shows for the activity, and the waiting mode.
     private var modes = HyperActivity(base: bubbleWaitingMode)
     /// The state drawn last, nil before the first draw.
@@ -645,7 +668,7 @@ final class BubbleView: NSView {
         ring.frame = bounds
         ring.path = CGPath(ellipseIn: bounds.insetBy(dx: width / 2 + 0.5, dy: width / 2 + 0.5), transform: nil)
         ring.fillColor = nil
-        ring.strokeColor = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
+        ring.strokeColor = Self.ringViolet
         ring.lineWidth = width
         ring.isHidden = true
         drawing.addSublayer(ring)
@@ -687,6 +710,7 @@ final class BubbleView: NSView {
         CATransaction.setDisableActions(true)
         built?.isHidden = !live
         ring.isHidden = !state.ringOn
+        showWaitingKind(state.waitingKind)
         CATransaction.commit()
         let panel = sheetPanel(state)
         guard live else {
@@ -727,6 +751,24 @@ final class BubbleView: NSView {
         } else if !(before.ringOn && before.breathe) {
             breathe()
         }
+    }
+
+    /// HOOK for the style side (D-16, R-12): the amber mark with `kind`'s icon beside Hyper's head,
+    /// or no mark for `.none`. Rust has already chosen the single most urgent kind and sends it
+    /// only on a change; the ring command still carries on and the moment when something arrives
+    /// (`breathe`). Called on every draw, hidden or shown, inside a transaction with implicit
+    /// animations off, so it must stay idempotent: it changes the drawing only when `kind`
+    /// differs from the one drawn last.
+    ///
+    /// STAND-IN until the style side draws the mark: the ring's placeholder turns amber while
+    /// something waits, with no icon. When the style side's `HyperLayer.setWaitingMark` lands
+    /// (branch `feat/391-waiting-mark`), this becomes
+    /// `built?.setWaitingMark(HyperWaiting(rawValue: kind.rawValue) ?? .none)`, and `resume`
+    /// applies `state.waitingKind` without animation once Hyper is built (it is built lazily).
+    func showWaitingKind(_ kind: BubbleWaitingKind) {
+        guard kind != shownWaitingKind else { return }
+        shownWaitingKind = kind
+        ring.strokeColor = kind == .none ? Self.ringViolet : Self.ringAmber
     }
 
     private func onlyLevelChanged(_ state: DrawnState, _ before: DrawnState) -> Bool {
