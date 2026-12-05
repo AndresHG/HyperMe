@@ -87,22 +87,141 @@ final class BubbleTests: XCTestCase {
     /// the window server let it go. Under the slop there is no drag to hand over.
     func testTheWindowServersDragIsOneDragEndingWhereItPutTheBubble() {
         let controller = makeController()
+        controller.serverFrame = { _ in nil }
         controller.apply(.place(x: 500, y: 40, glideMs: 0))
         controller.pressBegan(at: NSPoint(x: 530, y: 70))
         XCTAssertFalse(controller.passesSlop(NSPoint(x: 533, y: 72)))
         XCTAssertTrue(controller.passesSlop(NSPoint(x: 535, y: 70)))
         controller.beginDrag()
         controller.beginDrag()
-        // Where the window server put it.
-        controller.panel.setFrameOrigin(NSPoint(x: 820, y: 300))
+        // Where the window server put it: the pointer moved by (290, 260), and the panel with it.
+        controller.panel.setFrameOrigin(NSPoint(x: 790, y: 300))
         controller.apply(.place(x: 0, y: 0, glideMs: 0))
-        controller.windowServerDragEnded()
-        controller.windowServerDragEnded()
+        controller.windowServerDragEnded(at: NSPoint(x: 820, y: 330))
+        controller.windowServerDragEnded(at: NSPoint(x: 820, y: 330))
         XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
-        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].x, 790)
         XCTAssertEqual(events[1].y, 300)
         // The command that came during the drag is applied after it (R-47).
         XCTAssertEqual(controller.state.origin, NSPoint(x: 0, y: 0))
+    }
+
+    /// Bug of 5 December 2026 (the sheet opened "in very weird places", "from the old
+    /// position"): when the window server's drag ends, AppKit's `frame` can still hold an earlier
+    /// step of it, even the frame from before it. The drop is where the window server has the
+    /// panel; reporting the lagging frame made Rust snap back to the old place while the panel
+    /// stayed where it was dropped (seen on the owner's Mac: the panel at 1192, 628 top-left,
+    /// Rust's place 1164, 809, the place saved before the drag).
+    func testTheDropIsWhereTheWindowServerHasThePanel() {
+        let controller = makeController()
+        controller.serverFrame = { _ in NSRect(x: 820, y: 300, width: 96, height: 96) }
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 530, y: 70))
+        controller.beginDrag()
+        // AppKit's frame still says where the drag began; the pointer is a few points off.
+        controller.windowServerDragEnded(at: NSPoint(x: 848, y: 333))
+        XCTAssertEqual(kinds, [.dragStarted, .dragEnded])
+        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].y, 300)
+        // AppKit, the window server and the drawn state agree on the drop.
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 820, y: 300))
+        XCTAssertEqual(controller.state.origin, NSPoint(x: 820, y: 300))
+    }
+
+    /// When the window server cannot say, the drop is the press's origin moved as far as the
+    /// pointer, which held the bubble at a fixed offset; never AppKit's lagging frame.
+    func testWithoutTheWindowServerTheDropFollowsThePointer() {
+        let controller = makeController()
+        controller.serverFrame = { _ in nil }
+        controller.apply(.place(x: 500, y: 40, glideMs: 0))
+        controller.pressBegan(at: NSPoint(x: 530, y: 70))
+        controller.beginDrag()
+        controller.panel.setFrameOrigin(NSPoint(x: 792, y: 260))
+        controller.windowServerDragEnded(at: NSPoint(x: 850, y: 330))
+        XCTAssertEqual(events[1].x, 820)
+        XCTAssertEqual(events[1].y, 300)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 820, y: 300))
+    }
+
+    /// The window server's bounds come back in AppKit's bottom-left points: a panel ordered in
+    /// (far off every screen, so nothing shows) is read where AppKit put it.
+    func testTheWindowServersBoundsAreInAppKitPoints() throws {
+        let controller = makeShownController()
+        defer { controller.apply(.show(false)) }
+        // The window server lists a window once the run loop has committed it.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        let frame = try XCTUnwrap(windowServerFrame(controller.panel))
+        XCTAssertEqual(frame, controller.panel.frame)
+    }
+
+    /// Review of PR 513: a move that comes from elsewhere is left alone. When a screen goes,
+    /// macOS moves the panel onto one that is there; putting it back would hide Hyper off every
+    /// screen. Rust's screen change places it.
+    func testAStrayMoveIsLeftAlone() {
+        let controller = makeController()
+        controller.apply(.place(x: 1164, y: 77, glideMs: 0))
+        controller.panel.setFrameOrigin(NSPoint(x: 400, y: 300))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 400, y: 300))
+    }
+
+    /// Bug of 5 December 2026: a glide ends exactly at its place, even when something moved the
+    /// panel during it; a newer glide's place wins over an older one's end. A place on no
+    /// screen (one that went during the glide) is never forced (review of PR 513).
+    func testAGlideEndsAtItsPlaceOnAScreenThatIsThere() {
+        let controller = makeController()
+        let screen = [NSRect(x: 0, y: 0, width: 1512, height: 982)]
+        // The panel is never ordered in here, so the glides are started by hand.
+        controller.apply(.place(x: 300, y: 300, glideMs: 0))
+        let first = controller.startGlide()
+        controller.apply(.place(x: 400, y: 300, glideMs: 0))
+        let second = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 350, y: 250))
+        controller.glideEnded(first, screens: screen)
+        XCTAssertTrue(controller.gliding, "an older glide's end leaves the newer one running")
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 350, y: 250))
+        controller.glideEnded(second, screens: screen)
+        XCTAssertFalse(controller.gliding)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 400, y: 300))
+
+        // Its place's screen went: macOS moved the panel onto the one left, and it stays there.
+        controller.apply(.place(x: -2000, y: 1200, glideMs: 0))
+        let third = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 700, y: 400))
+        controller.glideEnded(third, screens: screen)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 700, y: 400))
+    }
+
+    /// Review of PR 513: a press during a glide stops it where the panel is; the glide's end
+    /// then leaves the drag alone, and the drag starts from what is on screen.
+    func testAPressDuringAGlideStopsIt() {
+        let controller = makeController()
+        controller.apply(.place(x: 400, y: 300, glideMs: 0))
+        let token = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 350, y: 300))
+        controller.pressBegan(at: NSPoint(x: 360, y: 310))
+        XCTAssertFalse(controller.gliding)
+        controller.glideEnded(token, screens: [NSRect(x: 0, y: 0, width: 1512, height: 982)])
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 350, y: 300))
+        controller.pressMoved(to: NSPoint(x: 460, y: 310))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 450, y: 300))
+        controller.pressEnded(at: NSPoint(x: 460, y: 310))
+    }
+
+    /// Review of PR 513, the wiring: a real glide (the panel ordered in, far off every screen)
+    /// ends through AppKit's own animation completion, which clears `gliding`, and it lands on
+    /// its place. With the animator's `setFrameOrigin` the completion ran but the window never
+    /// moved: the snap's glide left Hyper where it was dropped.
+    func testARealGlideEndsThroughItsCompletion() {
+        let controller = makeShownController()
+        defer { controller.apply(.show(false)) }
+        controller.apply(.place(x: offscreen + 200, y: offscreen, glideMs: 60))
+        XCTAssertTrue(controller.gliding)
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while controller.gliding, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        XCTAssertFalse(controller.gliding, "the completion ran")
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: offscreen + 200, y: offscreen))
     }
 
     /// A drag that comes back under the slop is still a drag: it started once and ends once.
