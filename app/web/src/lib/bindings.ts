@@ -91,9 +91,9 @@ export const commands = {
 	/**  Show in Finder (R-12). */
 	samplesReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_reveal", undefined, options),
 	/**  Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8). */
-	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_threads", { before, limit }, options),
+	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_threads", { before, limit }, options),
 	/**  Threads whose questions or answers hold every word of `query` (R-13). */
-	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_search", { query, before, limit }, options),
+	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_search", { query, before, limit }, options),
 	/**  The turns of one thread, oldest first. */
 	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
 	/**  Deletes a thread with its turns and audio (R-12, R-21). */
@@ -823,13 +823,34 @@ export type ChatInfo = {
 export type ChatProgress = [number, string];
 
 /**  One row of Chat's list. */
-export type ChatThread = {
+export type ChatThread = ChatThread_Serialize | ChatThread_Deserialize;
+
+/**  One row of Chat's list. */
+export type ChatThread_Deserialize = {
 	id: number,
 	started_ms: number,
 	updated_ms: number,
 	/**  The thread's first question. */
 	question: string,
 	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title?: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
+};
+
+/**  One row of Chat's list. */
+export type ChatThread_Serialize = {
+	id: number,
+	started_ms: number,
+	updated_ms: number,
+	/**  The thread's first question. */
+	question: string,
+	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
