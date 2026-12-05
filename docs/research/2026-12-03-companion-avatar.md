@@ -289,6 +289,31 @@ Still open:
 - any measurement at 96 pt;
 - questions 4 and 6 above.
 
+## Said by the owner, 5 December 2026 (the installed Hyper)
+
+Said directly to the style coordinator, about the Hyper in his installed app (96 pt, more volume,
+no feet, waiting alive, the red dot while dictating):
+
+> "I think the current size of Hyper avatar is good and I think the animations are also good, like
+> we may want in the future to improve them a little bit, but for now it's more than fine."
+
+So Hyper itself stays as it is; small improvements to the animations may come later. The things
+around Hyper, still open above, are put to him in
+[hyper-round-6.html](../ux/hyper-round-6.html), each with lettered options and one recommendation.
+**Open, not decided:**
+
+1. How Hyper shows that something waits: A, a small violet ring round the dot (recommended,
+   keeps QS-6); B, a small red mark with an icon by the head (changes QS-6's violet); C, the dot
+   turning into the icon (adds an icon to QS-6). No number on Hyper in any of them.
+2. The hover label: A as today; B refined in the same place (recommended); C beside the head with
+   a hint of Hyper's glass.
+3. While dictating: A, two sets of bars as today; B, Hyper's pill only, with nothing beside it
+   unless there is something to say (recommended).
+4. The small bubble for words, if 3B: A, the pill's own capsule beside Hyper (recommended); B, a
+   speech bubble with a tail (an exception to U-8).
+5. When Hyper tells you something, a preview for later: A, as drawn (recommended); B, quieter;
+   C, the card only.
+
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 
 Rive's free plan cannot give a clean file: its pricing page says "Free exports play a Rive splash
