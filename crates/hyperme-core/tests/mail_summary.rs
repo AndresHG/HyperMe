@@ -518,6 +518,7 @@ impl CommandModel for Router {
 fn context() -> Context {
     Context {
         now: datetime!(2026-12-05 10:00),
+        rules: hyperme_core::tasks::DayRules::default(),
         time_zone: "Europe/Madrid".to_owned(),
         app: None,
         dictionary: String::new(),

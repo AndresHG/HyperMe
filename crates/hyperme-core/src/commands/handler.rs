@@ -87,12 +87,17 @@ impl Commands {
 
     /// Whether words that read as an edit, said with nothing selected, go to the router anyway
     /// (spec 381 R-21, R-23): those a 0.3 row names, "summarize the mail from Alex" (the
-    /// `mail` row), and a draft's words while a mail thread's answer card is open. The rows
-    /// exist only with the 0.3 switch on, so with it off nothing changes (spec 151).
-    pub fn wins_over_edit(&self, text: &str) -> bool {
+    /// `mail` row), and a draft's words while a mail thread's answer card is open. A draft's
+    /// words ("make it shorter") are also an edit's, so they win only when `proved_empty`: the
+    /// app said nothing is selected, not merely that a copy found nothing (security review of
+    /// PR 521). The rows exist only with the 0.3 switch on, so with it off nothing changes
+    /// (spec 151).
+    pub fn wins_over_edit(&self, text: &str, proved_empty: bool) -> bool {
         let rows = self.table.rows_said(text);
         rows.contains(&crate::mail::summary::SUMMARY_ROW)
-            || (rows.contains(&crate::mail::summary::DRAFT_REPLY) && self.handler.in_mail_thread())
+            || (proved_empty
+                && rows.contains(&crate::mail::summary::DRAFT_REPLY)
+                && self.handler.in_mail_thread())
     }
 
     /// Whether words said over a selection are a command rather than an edit (R-5): a keyword

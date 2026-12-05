@@ -791,7 +791,9 @@ where
                 // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
                 // router even when they open with an edit's verb ("summarize …").
                 (Route::Command { text }, Some(c))
-                    if !is_question(text) && (!reads_as_edit(text) || c.wins_over_edit(text)) =>
+                    if !is_question(text)
+                        && (!reads_as_edit(text)
+                            || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
                     Some((c, text.clone(), None))
                 }
@@ -929,9 +931,9 @@ where
                 // R-4: nothing selected. Words that read as an edit say "Select text first".
                 Some((command, None))
                     if edit::reads_as_edit(&command, &edits.config.verbs)
-                        && !commands
-                            .as_ref()
-                            .is_some_and(|c| c.wins_over_edit(&command)) =>
+                        && !commands.as_ref().is_some_and(|c| {
+                            c.wins_over_edit(&command, matches!(probe, Probe::Empty))
+                        }) =>
                 {
                     discard(history);
                     trace.end(Outcome::Cancelled);
