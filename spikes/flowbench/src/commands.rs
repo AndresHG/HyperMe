@@ -190,6 +190,17 @@ pub fn candidate(spec: &str) -> Result<Candidate> {
     let (base_url, key_env) = preset(provider)?;
     let key = key_from_env(key_env)?;
     let effort = effort.unwrap_or("off");
+    // An effort the model does not take would fail every case after the whole paced run.
+    let config = Config::default();
+    if let Some(entry) = config.provider(provider)
+        && let Some(listed) = entry.models.iter().find(|m| m.id == model)
+        && !listed.reasoning_effort.is_empty()
+    {
+        let efforts = entry.protocol.efforts(&listed.reasoning_effort);
+        if !efforts.iter().any(|e| e == effort) {
+            bail!("{spec}: {model} takes {}", efforts.join(", "));
+        }
+    }
     let label = format!("{provider} {model}, effort {effort}");
     let built =
         match provider {
@@ -415,13 +426,20 @@ impl World {
     }
 }
 
+/// Stage 2's answer for a case, or its failure, and the time it took, shared by every stage 3
+/// model (see the module comment).
+type Routing = Mutex<HashMap<String, (Result<String, Error>, u64)>>;
+
 /// A command model that times each request it passes on and keeps why the last one failed.
 struct Timed<'a, M> {
     model: &'a M,
     ms: Mutex<Vec<u64>>,
     failed: Mutex<Option<String>>,
-    /// Stage 2's answer for this case, shared by every stage 3 model (see the module comment).
-    routing: Option<&'a Mutex<HashMap<String, String>>>,
+    routing: Option<&'a Routing>,
+    /// Stage 2 was asked (set before the call, so a call cut off still counts).
+    asked: std::sync::atomic::AtomicBool,
+    /// Time of a shared stage 2 answer, which this model did not wait for but the app would.
+    borrowed_ms: Mutex<u64>,
 }
 
 impl<'a, M> Timed<'a, M> {
@@ -431,6 +449,8 @@ impl<'a, M> Timed<'a, M> {
             ms: Mutex::new(Vec::new()),
             failed: Mutex::new(None),
             routing: None,
+            asked: std::sync::atomic::AtomicBool::new(false),
+            borrowed_ms: Mutex::new(0),
         }
     }
 
@@ -455,20 +475,25 @@ impl<'a, M> Timed<'a, M> {
 
 impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
     async fn classify(&self, system: &str, user: &str) -> Result<String, Error> {
+        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
         let key = format!("{system}\n{user}");
-        if let Some(answer) = self
+        if let Some((answer, ms)) = self
             .routing
             .and_then(|routing| routing.lock().unwrap().get(&key).cloned())
         {
-            return Ok(answer);
+            // Every row pays stage 2's time and gets its answer or its failure, as if asked.
+            self.ms.lock().unwrap().push(ms);
+            *self.borrowed_ms.lock().unwrap() += ms;
+            self.note(&answer);
+            return answer;
         }
         let start = Instant::now();
         let answer = self.model.classify(system, user).await;
-        self.took(start);
+        let ms = start.elapsed().as_millis() as u64;
+        self.ms.lock().unwrap().push(ms);
         self.note(&answer);
-        // Only an answer is shared: after a failure the next model asks again.
-        if let (Some(routing), Ok(text)) = (self.routing, &answer) {
-            routing.lock().unwrap().insert(key, text.clone());
+        if let Some(routing) = self.routing {
+            routing.lock().unwrap().insert(key, (answer.clone(), ms));
         }
         answer
     }
@@ -685,7 +710,7 @@ async fn one(
     fields: &FieldsModel,
     context: &Context,
     fixture: &Fixture,
-    routing: &Mutex<HashMap<String, String>>,
+    routing: &Routing,
 ) -> Outcome {
     let mut classifier = Timed::new(classifier);
     classifier.routing = Some(routing);
@@ -706,7 +731,7 @@ async fn one(
     let understood = stages
         .understand(&command_words(&fixture.text), &context)
         .await;
-    let total_ms = start.elapsed().as_millis() as u64;
+    let total_ms = start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap();
     let after = fields.model.usage();
     let reason = match &understood {
         Understood::Failed(_) => {
@@ -732,9 +757,7 @@ async fn one(
         },
         fields_ms: fields.total(),
         classifier_ms: classifier.total(),
-        // Routed by stage 2 when it was asked, or when another model's answer for this case was
-        // used: stage 1 is the same for every model.
-        by_classifier: classifier.total().is_some() || !routing.lock().unwrap().is_empty(),
+        by_classifier: classifier.asked.load(std::sync::atomic::Ordering::Relaxed),
         total_ms,
         checks_day: fixture.day.is_some(),
     }
@@ -765,7 +788,7 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
         opts.fields.iter().map(|_| Vec::new()).collect();
     for run in 1..=opts.runs {
         for fixture in opts.fixtures {
-            let routing = Mutex::new(HashMap::new());
+            let routing: Routing = Mutex::new(HashMap::new());
             for (c, out) in opts.fields.iter().zip(outcomes.iter_mut()) {
                 let outcome = one(
                     opts.world, classifier, &c.model, &context, fixture, &routing,
@@ -853,18 +876,21 @@ card is {} ms.\n\n",
     out.push_str(
         "\nRight: the right tool, task count and day. Right day counts the cases that check a \
 day. Pasted as dictation: a real command the app would paste, the worst miss. Over deadline \
-adds the slowest speech time given with --stt-ms, if any. USD per 1,000 commands: stage 3's \
-tokens on these cases (a retry included, stage 2 not), at the prices below.\n",
+adds the slowest speech time given with --stt-ms, if any. Stage 2's time counts in every row, \
+asked or shared. USD per 1,000 commands: stage 3's tokens on the cases it answered (a retry \
+included, stage 2 not), at the list prices below; an upper bound, since cached input tokens \
+cost less and are priced in full here.\n",
     );
 
     out.push_str(
-        "\n| Stage 3 model | Tokens in / out per command | Failures by reason | Price per million in / out | Price source |\n\
-| --- | --- | --- | --- | --- |\n",
+        "\n| Stage 3 model | Answered | Tokens in / out per command | Failures by reason | Price per million in / out | Price source |\n\
+| --- | --- | --- | --- | --- | --- |\n",
     );
     for (c, cases) in opts.fields.iter().zip(outcomes) {
-        let n = cases.len().max(1) as u64;
-        let input: u64 = cases.iter().map(|(_, _, o)| o.tokens.input).sum();
-        let output: u64 = cases.iter().map(|(_, _, o)| o.tokens.output).sum();
+        let answered = answered(cases);
+        let n = answered.len().max(1) as u64;
+        let input: u64 = answered.iter().map(|o| o.tokens.input).sum();
+        let output: u64 = answered.iter().map(|o| o.tokens.output).sum();
         let price = price(&c.provider, c.model.model(), opts.prices);
         let (rates, source) = match &price {
             Some(p) => (format!("{} / {}", p.input, p.output), p.source.clone()),
@@ -878,8 +904,10 @@ tokens on these cases (a retry included, stage 2 not), at the prices below.\n",
             ),
         };
         out.push_str(&format!(
-            "| {} | {} / {} | {} | {rates} | {source} |\n",
+            "| {} | {}/{} | {} / {} | {} | {rates} | {source} |\n",
             c.label,
+            answered.len(),
+            cases.len(),
             input / n,
             output / n,
             reasons(cases),
@@ -957,12 +985,23 @@ tokens on these cases (a retry included, stage 2 not), at the prices below.\n",
     out
 }
 
-/// USD per 1,000 commands over `cases`, or a dash without a price.
+/// The cases stage 3 answered: a failure that reported no tokens would make a rate-limited row
+/// look cheaper.
+fn answered(cases: &[(String, u32, Outcome)]) -> Vec<&Outcome> {
+    cases
+        .iter()
+        .map(|(_, _, o)| o)
+        .filter(|o| o.tokens != TokenUsage::default())
+        .collect()
+}
+
+/// USD per 1,000 commands over the answered cases, or a dash without a price or an answer.
 fn per_thousand(cases: &[(String, u32, Outcome)], price: Option<&Price>) -> String {
+    let answered = answered(cases);
     match price {
-        Some(price) if !cases.is_empty() => {
-            let total: f64 = cases.iter().map(|(_, _, o)| price.of(o.tokens)).sum();
-            format!("{:.3}", total / cases.len() as f64 * 1000.0)
+        Some(price) if !answered.is_empty() => {
+            let total: f64 = answered.iter().map(|o| price.of(o.tokens)).sum();
+            format!("{:.3}", total / answered.len() as f64 * 1000.0)
         }
         _ => "-".to_owned(),
     }
@@ -1160,7 +1199,7 @@ mod tests {
         let fields = FieldsModel::Chat(
             ChatModel::new("openai", &base, "gpt-6-luna", "none", "test-key").unwrap(),
         );
-        let routing = Mutex::new(HashMap::new());
+        let routing: Routing = Mutex::new(HashMap::new());
         let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing).await;
         assert!(outcome.classifier_ms.is_none(), "stage 1 decides");
         assert!(!outcome.by_classifier);
@@ -1352,7 +1391,7 @@ mod tests {
             r#"{"error":{"message":"slow down"}}"#,
         )])
         .await;
-        let routing = Mutex::new(HashMap::new());
+        let routing: Routing = Mutex::new(HashMap::new());
         let outcome = one(
             &world(),
             &chat(&base),
@@ -1381,7 +1420,7 @@ mod tests {
             40,
         )])
         .await;
-        let routing = Mutex::new(HashMap::new());
+        let routing: Routing = Mutex::new(HashMap::new());
         let fields = FieldsModel::Chat(chat(&base));
         let outcome = one(
             &world(),
@@ -1433,7 +1472,7 @@ mod tests {
             usage_answer("add_tasks", call, 1, 1),
         ])
         .await;
-        let routing = Mutex::new(HashMap::new());
+        let routing: Routing = Mutex::new(HashMap::new());
         let classifier = chat(&base);
         let case = fixture("I need to renew my passport sometime next month");
         let first = one(
@@ -1456,9 +1495,69 @@ mod tests {
         .await;
         let requests = handle.await.unwrap();
         assert_eq!(requests.len(), 3);
-        assert!(first.by_classifier && first.classifier_ms.is_some());
-        assert!(second.by_classifier && second.classifier_ms.is_none());
+        assert!(first.by_classifier && second.by_classifier);
+        // The second row pays the first row's stage 2 time, so row order changes no latency.
+        assert_eq!(first.classifier_ms, second.classifier_ms);
+        assert!(second.total_ms >= second.classifier_ms.unwrap());
         assert_eq!(second.scored.tool, "add_tasks");
+    }
+
+    // A stage 2 failure is shared too: the case fails the same way on every row.
+    #[tokio::test]
+    async fn a_stage_2_failure_fails_every_row() {
+        let (base, handle) = testserver::serve(vec![testserver::response(
+            "429 Too Many Requests",
+            "application/json",
+            "{}",
+        )])
+        .await;
+        let routing: Routing = Mutex::new(HashMap::new());
+        let classifier = chat(&base);
+        let case = fixture("I need to renew my passport sometime next month");
+        for _ in 0..2 {
+            let outcome = one(
+                &world(),
+                &classifier,
+                &FieldsModel::Chat(chat(&base)),
+                &context(),
+                &case,
+                &routing,
+            )
+            .await;
+            assert_eq!(outcome.scored.verdict, Verdict::Failed);
+            assert_eq!(
+                outcome.reason.as_deref(),
+                Some("stage 2: rate limit (HTTP 429)")
+            );
+            assert!(outcome.by_classifier);
+        }
+        assert_eq!(handle.await.unwrap().len(), 1);
+    }
+
+    // A failed case without tokens does not make a row look cheaper.
+    #[test]
+    fn the_price_counts_only_answered_cases() {
+        let outcome = |input, output, verdict| Outcome {
+            lang: "en".to_owned(),
+            scored: Scored {
+                verdict,
+                tool: "-".to_owned(),
+                day_right: None,
+            },
+            reason: None,
+            tokens: TokenUsage { input, output },
+            fields_ms: None,
+            classifier_ms: None,
+            by_classifier: false,
+            total_ms: 0,
+            checks_day: false,
+        };
+        let cases = vec![
+            ("a".to_owned(), 1, outcome(800, 40, Verdict::Right)),
+            ("b".to_owned(), 1, outcome(0, 0, Verdict::Failed)),
+        ];
+        let luna = price("openai", "gpt-6-luna", &json!({})).unwrap();
+        assert_eq!(per_thousand(&cases, Some(&luna)), "0.100");
     }
 
     // A row whose key is not set is left out with a line, and the others still run.

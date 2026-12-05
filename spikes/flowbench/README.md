@@ -259,7 +259,8 @@ names come only from the command line. Repeat `--fields` to compare.
 
 Stage 2 is asked once per case and run, and every stage 3 model gets that answer: the rows
 compare stage 3 alone, and the classifier's host gets one request per case instead of one per
-model. On Groq's free plan (8,000 tokens a minute for gpt-oss) asking it once per model put
+model. Each row still counts stage 2's time, and a stage 2 failure fails the case on every row.
+An effort a catalogue model does not take is refused before the run starts. On Groq's free plan (8,000 tokens a minute for gpt-oss) asking it once per model put
 every model over the limit on the same cases.
 
 Each row has a price: stage 3's tokens per case (from the provider's `usage`, a retry
@@ -300,8 +301,8 @@ smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Cha
 path, as a baseline for the Responses rows.
 
 These are real paid calls: 55 cases and the eight models above are about 450 stage 3 requests
-of 1,500 to 2,500 tokens. At the catalogue's prices that is about USD 0.50 in all, about USD
-0.30 of it Sonnet 5.5 on the Anthropic key, and 10 to 20 minutes. On a free Groq tier stage 2
+of 1,500 to 2,500 tokens. At the catalogue's prices that is about USD 0.60 in all, about USD
+0.40 of it Sonnet 5.5 on the Anthropic key, and 10 to 20 minutes. On a free Groq tier stage 2
 uses the day's token allowance that dictation's cleanup shares, so keep runs few. The report is
 printed and written to `target/command-models.md`,
 never to `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
