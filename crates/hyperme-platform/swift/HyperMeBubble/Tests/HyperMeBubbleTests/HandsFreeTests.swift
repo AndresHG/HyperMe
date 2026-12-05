@@ -136,6 +136,21 @@ final class HandsFreeTests: XCTestCase {
         XCTAssertTrue(reduced.allSublayers().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
     }
 
+    /// R-46: without Reduce motion the buttons fade with finite animations only (0.18 s, never
+    /// repeating), so nothing stays attached once they end.
+    func testTheFadeIsFiniteAndShort() {
+        let hyper = makeHyper()
+        hyper.setMode(.listening, animated: false)
+        for on in [true, false] {
+            hyper.setHandsFree(on)
+            let attached = hyper.allSublayers().flatMap { layer in
+                (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
+            }
+            XCTAssertTrue(attached.allSatisfy { $0.repeatCount == 0 && $0.duration <= 0.2 }, "\(on)")
+            hyper.allSublayers().forEach { $0.removeAllAnimations() }
+        }
+    }
+
     /// Recording, then Locked: Hyper stays the pill (no new morph) and gets its buttons; working
     /// takes them away; the bubble is never dragged and gets the level while hands-free.
     func testTheLockedActivityIsThePillWithButtons() {
