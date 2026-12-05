@@ -19,8 +19,9 @@ bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look i
 redesigned, so QS-11's answer stands until that work replaces it.
 Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
 R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
-Amended on 5 December 2026 for the mark when something waits (D-16, R-12), and again the same day
-when slice 5 agreed the waiting command (R-12, R-47).
+Amended on 5 December 2026 for the mark when something waits (D-16, R-12), for the owner's
+three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up),
+and when slice 5 agreed the waiting command (R-12, R-47).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -185,11 +186,14 @@ question (2 December 2026).
   to change after trying it on the install:* on the bottom or top edge the outer thirds
   are the corners, where the sheet sits beside the bubble toward the middle with their bottoms (or
   tops) level; in the middle third it goes straight up (or down), lined up with the bubble's side
-  on the side with less room (the left on a tie, so at the bottom centre it opens up and to the
-  left, where the pill goes right on a tie, R-48) and sliding along the edge only once that side
-  meets the margin; on a side edge it sits beside the bubble toward the middle, rising from the
-  lower half (the middle included) and dropping from the upper half. The side is sent to the
-  native bubble with the sheet-open command, so Hyper can look at it (R-47).
+  on the side with less room (the left on a tie, as at the top centre) and sliding along the edge
+  only once that side meets the margin; on a side edge it sits beside the bubble toward the
+  middle, rising from the lower half (the middle included) and dropping from the upper half. The
+  side is sent to the native bubble with the sheet-open command, so Hyper can look at it (R-47).
+  *Decided by the owner, 5 December 2026 ("Straight up", chosen from options after his hands-on checks of build 8ce53d9, D-20):* at the exact
+  bottom centre (the default place, R-11) the sheet and the pill's cards open straight up,
+  centred above Hyper, 8 pt from it, instead of leaning to the left. Every other place on an edge
+  keeps the rule above, and the shape stays fully on screen.
 - R-11. "Reset position" in the right-click menu and in Settings → General shall put the bubble
   back at the bottom centre.
 
@@ -297,13 +301,15 @@ proposal yet). 0.3 adds mail drafts.
 ### Resizing the sheet *(QS-2)*
 
 - R-38. The sheet shall have a grip in the corner farthest from the bubble, opposite the corner
-  beside it that R-10 places (amended 4 December 2026 with the owner's rule; the corners are
+  beside it that R-10 places (at the bottom centre, see below) (amended 4 December 2026 with the owner's rule; the corners are
   unchanged: top-left for a bubble at the bottom centre and at the bottom-right corner, top-right
   at the bottom-left corner, and so on, as AC-18 lists). Dragging the grip, the far edge, or the
   side edge at the grip resizes the sheet. The corner beside the bubble never moves and the grip
   stays under the pointer; straight above or below the bubble, once the sheet's leaning side
   reaches its limit (12 pt inside the usable area), the sheet slides along the edge and the grip
-  stops there. The sheet so stays where R-10 puts it, and reopens exactly where it was left.
+  stops there. At the bottom centre, where the sheet is centred above the bubble (D-20), its
+  bottom never moves and it widens or narrows evenly on both sides, so it stays centred, the grip
+  under the pointer. The sheet so stays where R-10 puts it, and reopens exactly where it was left.
 - R-39. The sheet shall be at least 360 pt wide and 400 pt tall (the four tabs with their counts,
   three rows and the ask box fit), and at most the room R-10 gives it: the usable area of the
   bubble's screen, 12 pt in from every edge, on the sheet's side of the bubble and 8 pt from it
@@ -381,14 +387,17 @@ its answers.
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
   from its cell, never over it: on a side edge, away from the edge; on the bottom or top edge, to
   the side of the bubble with more room along that edge (to the right on a tie), so in a corner it
-  goes toward the screen. Across, it is centred on the bubble and slid only as far as needed to stay
+  goes toward the screen; at the exact bottom centre it goes straight up, centred above the
+  bubble (owner, 5 December 2026, "Straight up", D-20; until slice 6b every pill and card on the
+  bottom edge goes straight up, centred on the bubble and slid to stay inside, as geometry's
+  `Beside`). Across, it is centred on the bubble and slid only as far as needed to stay
   12 pt inside the usable area, so on the top edge the tops line up, and on the bottom edge the
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out
   from the bubble's side and back into it. The sheet keeps R-10. *(QS-12, owner, 2 December 2026.)*
-  *Proposed 5 December 2026, waiting for the owner's approval (the owner's report on the installed
-  build: "I see the old black pill and the new Avatar transformed into a dictation pill. So it's a
-  bit weird."):* while the native bubble shows,
+  *Proposed 5 December 2026 (the owner's report on the installed build: "I see the old black pill
+  and the new Avatar transformed into a dictation pill. So it's a bit weird."); approved by the
+  owner the same day ("Yes, one pill", chosen from options after his hands-on checks of build 8ce53d9, D-18):* while the native bubble shows,
   Hyper's own dictation look (R-51) is the only one: the pill's panel shows no recording pill (dot and bars)
   and no plain working pill (bars with no words); it opens beside Hyper only for a state with words
   (done, raw, copied, nothing heard, errors and retry, "Still
@@ -400,7 +409,7 @@ its answers.
   its two trails come out, its violet dot glows and a thin violet line runs round the capsule;
   while the dictation works, the dot breathes slowly; at the end it settles back to rest. These
   are states Rust sets (idle, listening, working), not a level sent many times a second; the voice
-  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as proposed in R-48). With Reduce motion the working dot is still. Amended 4 December 2026
+  itself shows in the pill (with Hyper on screen, in Hyper's own pill, as R-48 says). With Reduce motion the working dot is still. Amended 4 December 2026
   (D-11): with Hyper, dictating is the recording pill in Hyper's glass, with rounded bars beside
   the violet dot that follow the voice level and the dot pulsing with it. The level is one number
   from 0 to 1, set at most 30 times a second; each setting draws once and nothing runs between. *Approved by the owner, 4 December 2026 ("Yes, those timings"):* Rust also sets done
@@ -419,7 +428,8 @@ its answers.
   symbols, the dark circle `--color-pill-hover`, the ✕'s grey symbol and the ✓'s green
   `--color-done`, and the lighter `--color-pill-pressed` circle on hover). What gives way to fit
   them, since Hyper's pill is about 83 pt wide against the web pill's 140: the ✕ takes the red
-  dot's place (the web pill shows no dot while hands-free), the ✓ mirrors it, the buttons are
+  dot's place (the web pill shows no dot while hands-free; kept by the owner, 5 December 2026,
+  "Keep ✕", chosen from options after his hands-on checks of build 8ce53d9, D-19), the ✓ mirrors it, the buttons are
   about 19 pt rather than 20, the bars keep their middle seven between the buttons (same width,
   colours and level), and the ✓ has the ✕'s dark circle rather than the web's pale green wash,
   which reads too weak on Hyper's light glass (style coordinator, 5 December 2026; the look is
@@ -554,7 +564,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   snapped place and edge follow R-9 (the corner and tie rules included); the sheet opens toward
   the screen's middle as R-10 says, and the pill and every card size open beside the bubble as R-48 says
   (away from a side edge; on the bottom and top edges toward the side with more room, right on a
-  tie; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
+  tie; at the exact bottom centre the sheet and every card straight up, centred on the bubble; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
   inside the usable area; the sheet
   is 8 pt from the bubble and never over it (the 4 pt click rule is AC-20's); a saved place for a missing
   screen falls back to the bottom centre. (R-8 to R-11, R-48)
@@ -609,7 +619,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   corner, up and right from the bottom-left, down and left from the top-right, down and right
   from the top-left, straight up from the middle third of the bottom edge and down from that of
   the top edge, and on a side edge toward the middle, up from the lower half and down from the
-  upper half; at the bottom centre it opens straight up, its right side level with the bubble's,
+  upper half; at the bottom centre it opens straight up, centred above the bubble (D-20),
   and at the bottom-right corner beside the bubble with their bottoms level; on every place 8 pt
   from the bubble and fully inside. Grip corner:
   top-left for a bubble at the bottom centre and at the bottom-right corner; top-right at the
@@ -618,7 +628,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   edge above it; top-left for the right edge at or below the middle; bottom-left for the right edge
   above it. During a grip drag the corner beside the bubble does not move and the grip stays
   under the pointer; straight above the bubble a sheet that reaches the margin on its leaning side
-  slides along the edge. The size stops at 360 by 400 pt and at R-39's largest, and
+  slides along the edge; at the bottom centre the sheet's bottom and middle do not move, so it
+  stays centred. The size stops at 360 by 400 pt and at R-39's largest, and
   the sheet never overlaps the bubble or leaves the usable area. On a 420 pt-tall usable area with
   the bubble on the bottom edge, the sheet takes all the room above the bubble. The size let go is
   saved and the next open puts the sheet at the same frame; a double-click on the grip restores 420
@@ -665,8 +676,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
   with no dictation are placed beside the bubble (AC-4's frames) and send no command that hides the
   bubble; the recording, hands-free and plain working statuses show no pill while the native bubble shows and
-  the same pill as 0.1 without it (proposed 5 December 2026, waiting for the owner, R-48; hands-free
-  decided by the owner the same day); the bubble gets `listening` on the Recording status, `hands-free` on Locked, `working` on Transcribing and `idle`
+  the same pill as 0.1 without it (approved by the owner, 5 December 2026, "Yes, one pill", R-48,
+  D-18; hands-free decided by the owner the same day); the bubble gets `listening` on the Recording status, `hands-free` on Locked, `working` on Transcribing and `idle`
   when the dictation ends, cancelled or failed included; no bubble or pill command is sent between
   the hotkey's key-down and recording start, and the recorder is started before any pill or
   bubble work (fake recorder and fake bubble record the order). The Linux CI job builds without
@@ -676,7 +687,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the display's rate with the bubble's lag behind the pointer; 83 hovers, clicks, drags and menus
   with TextEdit frontmost and the focus checked at each and 300 ms later, as in the slice 1 spike;
   key-down to recording and key-down to the pill's first frame with Hyper hidden
-  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as proposed in R-48) over 20
+  (`scripts/measure-pill.sh`; with Hyper shown no recording pill is drawn, as R-48 says) over 20
   dictations against 0.1. Numbers to `docs/results/`. (R-2, R-33 to R-36, R-50)
 
 ## Non-goals (0.2)
@@ -765,3 +776,6 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
 | D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring of 2 December 2026 on the native bubble (R-12). Rust tells the bubble what waits with `hm_bubble_set_waiting(kind)`, agreed by the behaviour and style sides on 5 December 2026 (R-12, R-47; slice 5). The owner's pick reached this spec through the style coordinator, who asked him on the round six page; the behaviour side built on it without asking him again. Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |
 | D-17 | The quick sheet's look, from the polish page (`docs/ux/quick-sheet-polish.html`, PR 509): 1A the tabs as one segmented control, counts plain; 2A every text on the date's edge, in the sheet only (Home's pieces unchanged, AC-19); 3A a 28 pt ask box with a readable placeholder, "Writing…" in the box, and the note line above it only when it has something (an error in red on up to two lines, the GitHub offer in the same line; the rows' area then shrinks by 24 pt, 28 for a two-line error); 4A "New" a small button and "Click to choose" readable; 5A a quiet grip (`--color-label-secondary`), the sheet's colour and edge as today. The microphone in the box comes only once it works, and the grip is drawn with resizing (slice 3b) | Owner, 5 December 2026, said directly to the style coordinator: the owner picked 1A, 2A, 3A and 4A; on 5: "I'm happy to go towards your recommendation, the one you lean to." and, asked whether the five stand for the small panel, "whatever you recommend"; on the microphone the owner picked "Only once it works" |
+| D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
+| D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
+| D-20 | At the exact bottom centre the sheet and the pill's cards open straight up, centred above Hyper, instead of leaning left; every other edge place keeps leaning, always fully on screen (R-10, R-38, R-48, AC-4, AC-18) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Straight up" |
