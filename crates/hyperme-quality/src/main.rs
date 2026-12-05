@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hyperme_core::config::{CleanupLevel, Config};
 use hyperme_core::dictation::Settings;
 use hyperme_core::dictionary::Dictionary;
+use hyperme_core::traits::SpeechProvider;
 use hyperme_providers::cleanup::prompt_version;
 use hyperme_quality::replay::{Replayed, replay, replay_raw};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
@@ -31,7 +32,9 @@ usage:
                        [--out FILE]
 
 Keys come from SPEECHMATICS_API_KEY / GROQ_API_KEY (the provider name in capitals, then
-_API_KEY), or else from the keychain entries the app uses.
+_API_KEY; SONIOX_API_KEY, ASSEMBLYAI_API_KEY; Groq speech uses GROQ_API_KEY), or else from
+the keychain entries the app uses. With --dictionary, its written forms also go to the speech
+provider as custom terms where it takes them.
 
 `--set samples` is the app's own sample folder: the dictations you corrected in History.";
 
@@ -373,6 +376,14 @@ fn run(o: &Options) -> Result<(), String> {
             let speech =
                 hyperme_providers::any::speech_with_fallback(&config, &EnvOrKeychain(&config))
                     .map_err(|e| e.message)?;
+            // The dictionary's written forms as custom vocabulary, for the providers that take
+            // it (Soniox, AssemblyAI, Groq's Whisper); the others ignore it.
+            let terms: Vec<String> = dictionary
+                .terms()
+                .iter()
+                .map(|t| t.written.clone())
+                .collect();
+            speech.set_terms(&terms);
             eprintln!(
                 "Replaying {} samples ({:.0} s of audio, in real time) from {}",
                 set.samples.len(),

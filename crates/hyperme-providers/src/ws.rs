@@ -36,6 +36,20 @@ pub(crate) fn auth_error(provider: &str) -> Error {
     )
 }
 
+/// "Speechmatics is busy: …": the plan's sessions at once are all in use. It names the
+/// provider (R-21) in words the pill and History can show as they are.
+pub(crate) fn busy_error(provider: &str) -> Error {
+    let mut name = provider.chars();
+    let name: String = name
+        .next()
+        .map(|c| c.to_uppercase().chain(name).collect())
+        .unwrap_or_default();
+    Error {
+        kind: ErrorKind::Busy,
+        message: format!("{name} is busy: too many sessions at once. Try again."),
+    }
+}
+
 pub(crate) fn dropped(provider: &str, e: impl fmt::Display) -> Error {
     provider_error(
         provider,
@@ -51,6 +65,16 @@ pub(crate) async fn connect(
     endpoint: &str,
     key: &str,
 ) -> Result<(Sink, Stream), Error> {
+    connect_with(provider, endpoint, &format!("Bearer {key}")).await
+}
+
+/// Opens the socket with `authorization` as the whole `Authorization` header, for a provider
+/// that takes the bare key (AssemblyAI). Errors as [`connect`].
+pub(crate) async fn connect_with(
+    provider: &str,
+    endpoint: &str,
+    authorization: &str,
+) -> Result<(Sink, Stream), Error> {
     let mut request = endpoint.into_client_request().map_err(|e| {
         provider_error(
             provider,
@@ -58,7 +82,7 @@ pub(crate) async fn connect(
             format!("the endpoint is not valid: {e}"),
         )
     })?;
-    let mut auth = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+    let mut auth = HeaderValue::from_str(authorization).map_err(|_| {
         provider_error(
             provider,
             ErrorKind::Auth,

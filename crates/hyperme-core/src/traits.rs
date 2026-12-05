@@ -53,6 +53,10 @@ pub trait SpeechProvider {
 
     /// Opens and configures a streaming session, on key-down.
     fn open(&self) -> impl Future<Output = Result<Self::Session, Error>> + Send;
+
+    /// Replaces the names and terms the next sessions pass to the model as custom vocabulary
+    /// (the dictionary's written forms, spec 93). Providers that take none ignore them.
+    fn set_terms(&self, _terms: &[String]) {}
 }
 
 /// One dictation being streamed. Dropping it closes the session.

@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod answers;
 pub mod any;
+pub mod assemblyai;
 pub mod chat;
 pub mod cleanup;
 pub mod commands;
@@ -17,5 +18,7 @@ pub mod oauth;
 pub mod openai_rt;
 mod responses;
 pub mod setup;
+pub mod soniox;
 pub mod speechmatics;
+pub mod transcribe;
 mod ws;
