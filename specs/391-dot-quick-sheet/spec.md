@@ -404,7 +404,11 @@ its answers.
   the style coordinator's to confirm). A click on the ✕ cancels and one on the ✓ finishes and
   pastes, through the same command as the web pill's buttons (`runtime::pill_hands_free`); a
   press that slides off its button is a plain click, which Rust ignores while hands-free. Esc and
-  Fn work as before. The buttons and the dot change within the existing transaction (0.18 s
+  Fn work as before. Review of PR 515: a ✕ or ✓ acts only while the bubble still shows
+  hands-free, so a late click never cancels a dictation already sent for transcription; the second
+  click of a double-click on a button (within 0.4 s) is dropped, so it never opens the sheet; and
+  VoiceOver finds the two as buttons with the web pill's labels ("Cancel dictation", "Done,
+  paste") and tooltips ("Cancel (Esc)", "Done, paste") while they show. The buttons and the dot change within the existing transaction (0.18 s
   between held and hands-free); with Reduce motion at once; nothing runs while hidden.
 - R-52. Key-down to recording shall stay under 50 ms: the recorder never waits on the bubble or
   the pill. Both react to the Recording status the engine sends after recording has started

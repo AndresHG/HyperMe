@@ -709,8 +709,10 @@ final class HyperLayer: CALayer {
         colourButtons()
         showButtons(lie: lie)
         CATransaction.commit()
-        // The bars move at once: the next level, 1/30 s later, would cut a slide short.
-        if lie {
+        // Into hands-free the bars move at once: the next level, 1/30 s later, would cut a slide
+        // short. Out of it they stay as they are while the pill morphs away (review of PR 515:
+        // no jump from seven to eleven); the next pill lays out all eleven with its first level.
+        if lie, on {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layoutBars()
@@ -730,10 +732,23 @@ final class HyperLayer: CALayer {
         CATransaction.commit()
     }
 
+    /// Whether the hands-free pill shows its ✕ and ✓.
+    var buttonsShown: Bool { handsFree && mode == .listening }
+
+    /// A button's circle in this layer's bounds (y up, as the bubble's view), or nil when the
+    /// buttons do not show: for VoiceOver and the tooltips.
+    func buttonFrame(_ button: HyperButton) -> CGRect? {
+        guard buttonsShown, bounds.width > 0 else { return nil }
+        let k = bounds.width / 120
+        let centre = button == .cancel ? Layout.cancelCentre : Layout.finishCentre
+        let r = Layout.buttonRadius * k
+        return CGRect(x: centre.x * k - r, y: bounds.height - centre.y * k - r, width: 2 * r, height: 2 * r)
+    }
+
     /// The hands-free button at a point of this layer's bounds (y up, as the bubble's view),
     /// or nil: none unless the hands-free pill shows.
     func button(at point: CGPoint) -> HyperButton? {
-        guard handsFree, mode == .listening, bounds.width > 0, bounds.height > 0 else { return nil }
+        guard buttonsShown, bounds.width > 0, bounds.height > 0 else { return nil }
         let k = 120 / bounds.width
         let unit = CGPoint(x: point.x * k, y: (bounds.height - point.y) * 120 / bounds.height)
         let reach = Layout.buttonRadius + Layout.buttonSlop

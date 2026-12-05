@@ -85,6 +85,19 @@ pub enum Activity {
 }
 
 impl Activity {
+    /// The activity of its byte, `None` for one this build does not know.
+    pub fn from_raw(raw: u8) -> Option<Activity> {
+        Some(match raw {
+            0 => Activity::Idle,
+            1 => Activity::Listening,
+            2 => Activity::Working,
+            3 => Activity::Done,
+            4 => Activity::Error,
+            5 => Activity::HandsFree,
+            _ => return None,
+        })
+    }
+
     /// Whether a dictation records: held or hands-free. Only then does the voice level go.
     pub fn listens(self) -> bool {
         matches!(self, Activity::Listening | Activity::HandsFree)
@@ -414,6 +427,10 @@ mod tests {
         ];
         let bytes: Vec<u8> = all.iter().map(|a| *a as u8).collect();
         assert_eq!(bytes, [0, 1, 2, 3, 4, 5]);
+        for (activity, byte) in all.iter().zip(bytes) {
+            assert_eq!(Activity::from_raw(byte), Some(*activity));
+        }
+        assert_eq!(Activity::from_raw(6), None);
         let listening: Vec<Activity> = all.into_iter().filter(|a| a.listens()).collect();
         assert_eq!(listening, [Activity::Listening, Activity::HandsFree]);
     }

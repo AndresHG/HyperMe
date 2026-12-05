@@ -970,6 +970,14 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
 static BUBBLE_SENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The bubble shows listening: only then does it get the voice level.
 static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
+/// The activity the bubble shows, as its byte (`u8::MAX` before any): hands-free's ✕ and ✓ act
+/// only while it is hands-free (review of PR 515).
+static BUBBLE_SHOWS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
+/// The activity last applied to the native bubble, `None` before any.
+pub fn bubble_activity_now() -> Option<hyperme_platform::native_bubble::Activity> {
+    hyperme_platform::native_bubble::Activity::from_raw(BUBBLE_SHOWS.load(Ordering::SeqCst))
+}
 
 /// Sends the dictation's activity to the native bubble, on the main thread, if it exists; after
 /// its delay when it has one (idle after done or error), unless a newer one was sent meanwhile.
@@ -983,6 +991,10 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     // The level goes only while listening, held or hands-free; anything else stops it at once.
     if !activity.listens() {
         BUBBLE_LISTENING.store(false, Ordering::SeqCst);
+    }
+    // Leaving hands-free disarms its buttons at once, before the bubble is told.
+    if activity != Activity::HandsFree {
+        BUBBLE_SHOWS.store(u8::MAX, Ordering::SeqCst);
     }
     // A dictation takes the hover label away (R-7).
     if activity != Activity::Idle {
@@ -998,6 +1010,7 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
                 return;
             }
             BUBBLE_LISTENING.store(activity.listens(), Ordering::SeqCst);
+            BUBBLE_SHOWS.store(activity as u8, Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
                 hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
             });

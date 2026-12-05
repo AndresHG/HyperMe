@@ -215,6 +215,10 @@ public final class BubbleController {
     /// The global mouse-down monitor, only while the sheet is open (design.md, "Idle cost").
     private var outside: Any?
     var watchingOutside: Bool { outside != nil }
+    /// When ✕ or ✓ was last reported (seconds since boot).
+    var lastButtonPress: TimeInterval?
+    /// The time now, seconds since boot (a closure so tests can move it).
+    var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     #if HYPER_SPIKE
     /// The Hyper spike's driver: only in a gate391 build, with `HYPERME_HYPER_SPIKE`.
     private var spike: HyperSpike?
@@ -476,7 +480,11 @@ public final class BubbleController {
         let start = press?.start
         press = nil
         guard dragging else {
-            emit(BubbleEvent(kind: buttonPressed(from: start, to: point) ?? .click))
+            if let kind = buttonPressed(from: start, to: point) {
+                emitButton(kind)
+            } else if !justPressedButton {
+                emit(BubbleEvent(kind: .click))
+            }
             return
         }
         dragging = false
@@ -513,7 +521,31 @@ func windowServerFrame(_ window: NSWindow) -> NSRect? {
         height: bounds.height)
 }
 
+/// A click this soon after ✕ or ✓ is the rest of a double-click, dropped: the dictation is over by
+/// then, and a click on the idle bubble would open the sheet (review of PR 515).
+let afterButtonQuiet: TimeInterval = 0.4
+
 extension BubbleController {
+    /// Whether ✕ or ✓ was pressed within `afterButtonQuiet`.
+    var justPressedButton: Bool {
+        guard let last = lastButtonPress else { return false }
+        return clock() - last < afterButtonQuiet
+    }
+
+    /// Reports ✕ (`.cancel`) or ✓ (`.finish`) and starts the quiet after it.
+    func emitButton(_ kind: BubbleEventKind) {
+        lastButtonPress = clock()
+        emit(BubbleEvent(kind: kind))
+    }
+
+    /// VoiceOver pressed a button: as a click on it, while the buttons show.
+    @discardableResult
+    func pressButton(_ button: HyperButton) -> Bool {
+        guard state.activity == .handsFree, view.hyper.buttonsShown else { return false }
+        emitButton(button == .cancel ? .cancel : .finish)
+        return true
+    }
+
     /// The hands-free button pressed and let go on (#167): ✕ is cancel, ✓ is finish; nil for a
     /// press anywhere else, or one that slid off the button it began on, which stays a click
     /// (Rust ignores clicks while hands-free).
@@ -565,6 +597,8 @@ final class BubbleView: NSView {
         return hyper
     }
     private var built: HyperLayer?
+    /// VoiceOver's ✕ and ✓ while they show.
+    private(set) var handsFreeElements: [HandsFreeElement] = []
     /// Whether Hyper's layers exist yet (tests).
     var hyperBuilt: Bool { built != nil }
     /// PLACEHOLDER for the ring when something waits, whose look is not decided: a still violet
@@ -640,6 +674,7 @@ final class BubbleView: NSView {
     /// changed only in fields Hyper does not show, as the origin) attaches nothing and restarts
     /// nothing. The one exception is the level while listening, drawn once more (see below).
     func draw(_ state: DrawnState) {
+        defer { refreshHandsFreeAids() }
         let before = drawn
         drawn = state
         let next = modes.activity(state.activity)
@@ -789,6 +824,33 @@ final class BubbleView: NSView {
         built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
     }
 
+    /// VoiceOver's ✕ and ✓ while they show (the web pill's labels), after the view's own children.
+    override func accessibilityChildren() -> [Any]? {
+        (super.accessibilityChildren() ?? []) + handsFreeElements
+    }
+
+    /// The buttons' VoiceOver elements and tooltips follow whether they show: added when the
+    /// hands-free pill shows, removed when it goes or the bubble hides.
+    func refreshHandsFreeAids() {
+        let shows = live && built?.buttonsShown == true
+        guard shows == handsFreeElements.isEmpty else { return }
+        removeAllToolTips()
+        handsFreeElements = shows ? [HyperButton.cancel, .finish].map { HandsFreeElement($0, in: self) } : []
+        for element in handsFreeElements {
+            if let frame = built?.buttonFrame(element.button) {
+                addToolTip(frame, owner: element.toolTip as NSString, userData: nil)
+            }
+        }
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    /// A button's circle in screen points, or nil when it does not show.
+    func screenFrame(of button: HyperButton) -> NSRect? {
+        guard let frame = built?.buttonFrame(button) else { return nil }
+        let inWindow = convert(frame, to: nil)
+        return window?.convertToScreen(inWindow) ?? inWindow
+    }
+
     /// The hands-free button at a screen point, with the panel at `origin`; nil when none shows.
     func handsFreeButton(at point: NSPoint, origin: NSPoint) -> HyperButton? {
         guard let built else { return nil }
@@ -858,5 +920,39 @@ final class BubbleView: NSView {
             controller.sampleDrag(at: released)
         }
         controller.windowServerDragEnded(at: released)
+    }
+}
+
+/// One hands-free button for VoiceOver (review of PR 515): the web pill's `aria-label` and
+/// tooltip, its circle on screen, and a press that acts as a click on it.
+final class HandsFreeElement: NSAccessibilityElement {
+    let button: HyperButton
+    /// Read only on the main thread, where AppKit asks (the view is main-actor bound).
+    nonisolated(unsafe) private weak var view: BubbleView?
+
+    /// The web pill's tooltips (`title` in app/web/src/pill/Pill.svelte).
+    var toolTip: String { button == .cancel ? "Cancel (Esc)" : "Done, paste" }
+
+    @MainActor
+    init(_ button: HyperButton, in view: BubbleView) {
+        self.button = button
+        self.view = view
+        super.init()
+        setAccessibilityRole(.button)
+        // The web pill's `aria-label`s.
+        setAccessibilityLabel(button == .cancel ? "Cancel dictation" : "Done, paste")
+        setAccessibilityHelp(toolTip)
+        setAccessibilityParent(view)
+    }
+
+    // AppKit asks on the main thread; the overrides are nonisolated in its declaration.
+    override func accessibilityFrame() -> NSRect {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.screenFrame(of: button) ?? .zero }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let (view, button) = (self.view, self.button)
+        return MainActor.assumeIsolated { view?.controller?.pressButton(button) ?? false }
     }
 }

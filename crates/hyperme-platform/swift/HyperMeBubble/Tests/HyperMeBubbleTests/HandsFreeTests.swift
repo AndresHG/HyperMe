@@ -175,11 +175,82 @@ final class HandsFreeTests: XCTestCase {
     /// button, stays a click (Rust ignores clicks while hands-free).
     func testAClickOnEachButtonIsReported() {
         let controller = makeController(activity: .handsFree)
-        click(controller, at: cancelPoint)
-        click(controller, at: finishPoint)
-        click(controller, at: middle)
-        click(controller, at: cancelPoint, releasedAt: finishPoint)
+        // A second apart, past the quiet after a button.
+        var now: TimeInterval = 100
+        controller.clock = { now }
+        for (point, end) in [
+            (cancelPoint, cancelPoint), (finishPoint, finishPoint), (middle, middle), (cancelPoint, finishPoint),
+        ] {
+            click(controller, at: point, releasedAt: end)
+            now += 1
+        }
         XCTAssertEqual(events.map(\.kind), [.cancel, .finish, .click, .click])
+        controller.apply(.show(false))
+    }
+
+    /// Review of PR 515: the second click of a double-click on ✕ or ✓ is dropped (the bubble is
+    /// idle by then and a click would open the sheet); a click after the quiet counts again.
+    func testADoubleClickOnAButtonIsOnePress() {
+        let controller = makeController(activity: .handsFree)
+        var now: TimeInterval = 100
+        controller.clock = { now }
+        click(controller, at: cancelPoint)
+        controller.apply(.activity(.idle))
+        now += 0.2
+        click(controller, at: middle)
+        XCTAssertEqual(events.map(\.kind), [.cancel])
+        now += afterButtonQuiet
+        click(controller, at: middle)
+        XCTAssertEqual(events.map(\.kind), [.cancel, .click])
+        controller.apply(.show(false))
+    }
+
+    /// Review of PR 515 (the web buttons' `aria-label`s and tooltips): VoiceOver finds the ✕ and
+    /// ✓ as buttons with the web pill's labels only while hands-free shows, and pressing one
+    /// reports it as a click would.
+    func testVoiceOverFindsTheButtonsOnlyWhileHandsFree() throws {
+        let controller = makeController(activity: .listening)
+        let view = controller.view
+        XCTAssertTrue(view.handsFreeElements.isEmpty, "held")
+        controller.apply(.activity(.handsFree))
+        let elements = view.accessibilityChildren()?.compactMap { $0 as? HandsFreeElement } ?? []
+        XCTAssertEqual(elements.map(\.button), [.cancel, .finish])
+        XCTAssertEqual(elements.map { $0.accessibilityRole() }, [.button, .button])
+        XCTAssertEqual(elements.map { $0.accessibilityLabel() }, ["Cancel dictation", "Done, paste"])
+        let frame = try XCTUnwrap(view.screenFrame(of: .cancel))
+        XCTAssertEqual(frame.midX - controller.panel.frame.minX, cancelPoint.x, accuracy: 0.5)
+        // R-2: the tooltips and elements never make the panel key (`testTheSourcesNeverTakeFocus`
+        // checks no source calls makeKey, orderFront or activate).
+        XCTAssertFalse(controller.panel.canBecomeKey)
+        XCTAssertFalse(controller.panel.isKeyWindow)
+        XCTAssertTrue(elements[1].accessibilityPerformPress())
+        XCTAssertEqual(events.map(\.kind), [.finish])
+        controller.apply(.activity(.working))
+        XCTAssertTrue(view.handsFreeElements.isEmpty, "working")
+        XCTAssertFalse(elements[0].accessibilityPerformPress(), "a stale element does nothing")
+        controller.apply(.activity(.handsFree))
+        XCTAssertEqual(view.handsFreeElements.count, 2)
+        controller.apply(.show(false))
+        XCTAssertTrue(view.handsFreeElements.isEmpty, "hidden")
+    }
+
+    /// Style review of PR 515: a hands-free pill entered from a held one shows seven bars at once,
+    /// before any new level (no flash of eleven); after it ends (working, done, back to waiting)
+    /// the next held dictation shows all eleven from its first level.
+    func testTheBarsAfterAndBeforeHandsFree() {
+        let controller = makeController(activity: .listening)
+        let hyper = controller.view.hyper
+        controller.apply(.level(0.5))
+        XCTAssertEqual(hyper.barLayers.filter { $0.opacity > 0 }.count, 11, "held")
+        controller.apply(.activity(.handsFree))
+        XCTAssertEqual(hyper.barLayers.filter { $0.opacity > 0 }.count, 7, "hands-free, before a level")
+        controller.apply(.level(0.6))
+        XCTAssertEqual(hyper.barLayers.filter { $0.opacity > 0 }.count, 7)
+        for activity in [BubbleActivity.working, .done, .idle] { controller.apply(.activity(activity)) }
+        controller.apply(.activity(.listening))
+        XCTAssertEqual(hyper.barLayers.filter { $0.opacity > 0 }.count, 11, "next held, as it shows")
+        controller.apply(.level(0.4))
+        XCTAssertEqual(hyper.barLayers.filter { $0.opacity > 0 }.count, 11, "next held, first level")
         controller.apply(.show(false))
     }
 

@@ -53,6 +53,14 @@ pub fn draws_dictation(active: bool, shown: bool) -> bool {
     active && shown
 }
 
+/// A click on the hands-free pill's ✓ (`stop`) or ✕, with `last` the activity last sent to the
+/// bubble: the command to run, only while that is still hands-free. Esc cancels in any phase of a
+/// dictation, so a ✕ that lands after Locked ended (a late click, or one queued while the words
+/// went off to be transcribed) must not throw the dictation away (review of PR 515).
+pub fn hands_free_press(stop: bool, last: Option<Activity>) -> Option<bool> {
+    (last == Some(Activity::HandsFree)).then_some(stop)
+}
+
 /// Whether a send still applies when its turn on the main thread comes: an immediate one always
 /// does (they all come from the one status task, in order); a held-back one only while no newer
 /// send was made since (`sent` was the count when it was made, `now` the count now).
@@ -390,6 +398,16 @@ pub mod mac {
         )
     }
 
+    /// Shows or hides the bubble and records it: the one place that does, so whether Hyper or
+    /// the pill draws a dictation, hands-free's ✕ and ✓ included, never drifts from what is on
+    /// screen (`draws_dictation`; review of PR 515). Only the bubble's creation calls it today. A
+    /// later caller that hides Hyper mid-dictation must run the current status through
+    /// `pill::change_with` again, so the web pill's hands-free view (its ✕ and ✓) comes back.
+    fn set_shown(bubble: &NativeBubble, show: bool) {
+        bubble.show(show);
+        SHOWN.store(show, Ordering::Relaxed);
+    }
+
     /// Where the bubble is while it shows; `None` with no native bubble or while it is hidden.
     pub fn spot() -> Option<Spot> {
         if !SHOWN.load(Ordering::Relaxed) {
@@ -430,12 +448,9 @@ pub mod mac {
         };
         set_spot(start);
         super::command(&Action::Place(start), &bubble, screens.main_height);
-        bubble.show(show);
+        set_shown(&bubble, show);
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
-        // Set once here: nothing shows or hides the bubble later today. Anything that does must
-        // update it, or the pill and Hyper both draw a dictation, or neither (`draws_dictation`).
-        SHOWN.store(show, Ordering::Relaxed);
         #[cfg(feature = "gate391")]
         crate::gate391::install(app, &bubble);
         let app = app.clone();
@@ -566,7 +581,13 @@ pub mod mac {
             Action::Place(spot) | Action::Reaffirm(spot) => {
                 place(app, action, spot, screens.main_height)
             }
-            Action::HandsFree { stop } => crate::runtime::pill_hands_free(app.clone(), stop),
+            Action::HandsFree { stop } => {
+                if let Some(stop) =
+                    super::hands_free_press(stop, crate::runtime::bubble_activity_now())
+                {
+                    crate::runtime::pill_hands_free(app.clone(), stop);
+                }
+            }
         }
     }
 
@@ -1082,6 +1103,33 @@ mod tests {
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
+    }
+
+    /// Review of PR 515: the ✕ and ✓ act only while the bubble still shows hands-free. A ✕ that
+    /// lands after Transcribing (the dictation already sent) or at any other time does nothing,
+    /// since Esc would cancel a dictation in any phase.
+    #[test]
+    fn a_late_hands_free_click_does_nothing() {
+        use hyperme_core::dictation::Status;
+        let hands_free = activity_for(&Status::Locked);
+        assert_eq!(hands_free_press(false, hands_free), Some(false));
+        assert_eq!(hands_free_press(true, hands_free), Some(true));
+        for status in [
+            Status::Recording,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+            Status::Idle,
+        ] {
+            for stop in [false, true] {
+                assert_eq!(
+                    hands_free_press(stop, activity_for(&status)),
+                    None,
+                    "{status:?}"
+                );
+            }
+        }
+        assert_eq!(hands_free_press(false, None), None);
     }
 
     /// AC-11, R-26, R-43: a click in another app and the start of a drag close the sheet (the
