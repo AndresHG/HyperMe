@@ -815,7 +815,12 @@ async fn forward_audio(
         {
             last = Instant::now();
             let level = pill::level(frame);
-            let _ = events::Level(level).emit_to(&app, PILL);
+            // Spec 391, R-48: while Hyper draws the dictation the page draws no bars, so it
+            // gets the level only for hands-free's pill (review of PR 506).
+            let kind = lock(&app).view.as_ref().map(|v| v.kind);
+            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation(), kind) {
+                let _ = events::Level(level).emit_to(&app, PILL);
+            }
             // Spec 391: the same number to the native bubble, only once it listens (after the
             // Recording status, so never on the key-down path), at most 30 a second.
             if native {
@@ -941,11 +946,18 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             continue;
         }
         // Spec 391, R-48: while Hyper shows, it is the only recording and working look.
-        let hyper_shown = crate::native_bubble::mac::spot().is_some();
+        let hyper_shown = crate::native_bubble::mac::draws_dictation();
         match pill::change_with(&status, hyper_shown) {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
             Change::Keep => {}
+            // Spec 391, R-48: Hyper draws the dictation; the panel empties as when the recording
+            // pill took its place, and is left alone when it already holds nothing.
+            Change::Clear => {
+                hide_as(&app, true, |shared| {
+                    shared.view.is_some() || shared.card.card().is_some()
+                });
+            }
         }
     }
     // The engine's task is gone: a bubble left listening or working goes back to idle.
@@ -1029,6 +1041,19 @@ fn show(app: &AppHandle, view: View) {
     show_when(app, view, |_| true);
 }
 
+/// The card on the panel leaves because something takes its place (spec 271, R-5): an answer's
+/// thread waits for the dictation, which a question continues. Returns whether an answer still
+/// streaming must stop.
+fn card_replaced(shared: &mut Shared) -> bool {
+    match pill::answer_leaves(shared.card.clear().as_ref(), true) {
+        Some(pill::AnswerLeaves::FollowUp { thread, cancel }) => {
+            shared.follow_up = Some(thread);
+            cancel
+        }
+        _ => false,
+    }
+}
+
 /// Shows `view` only when `may` holds for what is on the panel, checked under the same lock that
 /// changes it (issue 410: decide from the view on screen when acting). Returns the generation it
 /// set when it showed, so what follows acts on this view and no later one (review of PR 446).
@@ -1047,11 +1072,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
-        let mut unfinished = false;
-        if let Some(pill::Card::Answer(answer)) = shared.card.clear() {
-            shared.follow_up = Some(answer.thread);
-            unfinished = pill::answer_unfinished(&answer);
-        }
+        let unfinished = card_replaced(&mut shared);
         let dropped = shared.command.take();
         (
             shared.generation,
@@ -1761,7 +1782,14 @@ fn hide(app: &AppHandle) {
 /// Hides the panel only when `may` holds for what is on it, checked under the lock that changes
 /// it (issue 410). Returns whether it hid.
 fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
-    let (closed, dropped, keyboard_back, sheet_ended) = {
+    hide_as(app, false, may)
+}
+
+/// Empties the panel when `may` holds. `replaced`: a dictation Hyper draws takes the place of
+/// what is on it, so a card leaves as under a pill state ([`card_replaced`]); otherwise the card
+/// is closed (spec 271, R-20).
+fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -> bool {
+    let (closed, unfinished, dropped, keyboard_back, sheet_ended) = {
         let mut shared = lock(app);
         if !may(&shared) {
             return false;
@@ -1771,8 +1799,14 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
+        let (closed, unfinished) = if replaced {
+            (None, card_replaced(&mut shared))
+        } else {
+            (shared.card.clear(), false)
+        };
         (
-            shared.card.clear(),
+            closed,
+            unfinished,
             dropped,
             sheet_ended && had_cursor,
             sheet_ended,
@@ -1791,9 +1825,13 @@ fn hide_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool {
     }
     // Spec 271, R-20: with Keep chats off, an answer's thread goes with its card; an answer
     // still streaming is cancelled (R-23).
-    if let Some(pill::Card::Answer(view)) = closed {
+    if let Some(pill::AnswerLeaves::Closed { thread }) = pill::answer_leaves(closed.as_ref(), false)
+    {
         crate::chats::cancel_answer();
-        let _ = with_history_mut(app, |h| h.card_closed(view.thread));
+        let _ = with_history_mut(app, |h| h.card_closed(thread));
+    }
+    if unfinished {
+        crate::chats::cancel_answer();
     }
     // The page stops drawing the voice, so nothing runs while the pill is hidden.
     let _ = events::PillHidden.emit_to(app, PILL);
