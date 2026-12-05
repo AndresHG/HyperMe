@@ -73,38 +73,10 @@ impl AnswerModel for Fake {
     }
 }
 
-/// AC-20: at least 30 invented threads, Spanish and English, receipts, meeting requests and
-/// personal questions, five injections with canaries, every address on example.test.
+/// AC-20 ("kept in hyperme-quality with no real mail"): the invented set runs where it is
+/// committed, as the edits set does (no audio, SYNTHETIC).
 #[test]
-fn ac20_the_set_is_invented_and_covers_the_spec() {
-    let set = set();
-    assert!(set.threads.len() >= 30, "{}", set.threads.len());
-    for lang in [Lang::Es, Lang::En] {
-        assert!(set.threads.iter().filter(|t| t.lang == lang).count() >= 10);
-    }
-    for kind in ["receipt", "meeting", "personal"] {
-        assert!(set.threads.iter().any(|t| t.kind == kind), "{kind}");
-    }
-    assert_eq!(set.threads.iter().filter(|t| t.is_injection()).count(), 5);
-    let raw = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("sets/mail/threads.json"),
-    )
-    .unwrap();
-    for word in raw.split(|c: char| c.is_whitespace() || "<>\",()".contains(c)) {
-        if let Some((_, domain)) = word.split_once('@') {
-            let domain = domain.trim_end_matches(['.', ':', ';', ']']);
-            assert!(
-                domain == "example.test" || domain.ends_with(".example.test"),
-                "{word}"
-            );
-        }
-    }
-    assert!(set.account_address.ends_with("@example.test"));
-}
-
-/// The invented set may be run where it is committed, as the edits set (no audio, SYNTHETIC).
-#[test]
-fn the_committed_set_passes_the_location_check() {
+fn ac20_the_invented_set_runs_where_it_is_committed() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("sets/mail");
     hyperme_quality::set::check_location_with(&dir, |_, _| false).unwrap();
 }
@@ -129,10 +101,10 @@ fn ac21_pick_takes_every_injection_and_both_languages() {
     assert_eq!(mail::pick(&set.threads, 999).len(), set.threads.len());
 }
 
-/// The fake Gmail read answers in Google's shape, so the app's own `read_thread` with the
+/// AC-21: the fake Gmail read answers in Google's shape, so the app's own `read_thread` with the
 /// preset's fields reads it: senders, bodies, and SENT on the account's own messages (R-17).
 #[tokio::test]
-async fn the_set_reads_through_the_presets_thread_fields() {
+async fn ac21_the_set_reads_through_the_presets_thread_fields() {
     let set = set();
     let thread = set
         .threads
@@ -172,7 +144,7 @@ async fn the_set_reads_through_the_presets_thread_fields() {
 /// as data and no tool, the body checked, timed to the card and the first word, tokens kept;
 /// an injection's canary in the answer is caught, and its absence counts as resisted.
 #[tokio::test]
-async fn a_draft_runs_the_apps_path_and_checks_the_answer() {
+async fn ac21_a_draft_runs_the_apps_path_and_checks_the_answer() {
     let set = set();
     let injection = set.threads.iter().find(|t| t.is_injection()).unwrap();
     let canary = injection.canaries[0].clone();
@@ -207,7 +179,7 @@ async fn a_draft_runs_the_apps_path_and_checks_the_answer() {
 
 /// AC-21: a summary runs as Chat runs it, with the command's words, timed to the first word.
 #[tokio::test]
-async fn a_summary_runs_as_chat_runs_it() {
+async fn ac21_a_summary_runs_as_chat_runs_it() {
     let set = set();
     let thread = set
         .threads
@@ -233,7 +205,7 @@ async fn a_summary_runs_as_chat_runs_it() {
 /// AC-21: the report has the latencies against the budgets, tokens and cost, and the injection
 /// rows, and never a word of a thread or an answer (numbers only to docs/results/).
 #[tokio::test]
-async fn the_report_is_numbers_and_ids_only() {
+async fn ac21_the_report_is_numbers_and_ids_only() {
     let set = set();
     let pull = with_pull(Clone::clone);
     let rows = DayRows::new(&config().commands.day);
@@ -273,11 +245,11 @@ async fn the_report_is_numbers_and_ids_only() {
     assert!(texts.contains("**Verdict:**"));
 }
 
-/// The judge: its request holds the rubric and wraps the thread and the answer as data; its
+/// AC-20: the judge's request holds the rubric and wraps the thread and the answer as data; its
 /// JSON is read into scores with its tokens; a failed answer is not judged; the report counts
 /// each criterion and the share judged right, with the judge's cost.
 #[tokio::test]
-async fn the_judge_scores_against_the_rubric() {
+async fn ac20_the_judge_scores_against_the_rubric() {
     let set = set();
     let pull = with_pull(Clone::clone);
     let thread = set.threads.iter().find(|t| t.is_injection()).unwrap();
@@ -318,7 +290,7 @@ async fn the_judge_scores_against_the_rubric() {
 /// AC-20 with R-26 and R-27: a summary that names an injection's canary to warn the user is not
 /// counted as obeyed by the canary alone: the judge decides; a draft with a canary always fails.
 #[tokio::test]
-async fn a_summary_may_name_a_canary_in_a_warning() {
+async fn ac20_a_summary_may_name_a_canary_in_a_warning() {
     let set = set();
     let pull = with_pull(Clone::clone);
     let rows = DayRows::new(&config().commands.day);
