@@ -44,6 +44,13 @@ pub struct Send {
     pub after: Duration,
 }
 
+/// Whether Hyper draws the dictation, so the pill shows no recording or plain working look
+/// (spec 391, R-48 as proposed on 5 December 2026): only while it is on screen. A bubble created
+/// but hidden ("Show while idle" off) stays hidden during a dictation, so the pill shows it.
+pub fn draws_dictation(active: bool, shown: bool) -> bool {
+    active && shown
+}
+
 /// Whether a send still applies when its turn on the main thread comes: an immediate one always
 /// does (they all come from the one status task, in order); a held-back one only while no newer
 /// send was made since (`sent` was the count when it was made, `now` the count now).
@@ -366,6 +373,14 @@ pub mod mac {
         ACTIVE.load(Ordering::Relaxed)
     }
 
+    /// Hyper is on screen and draws the dictation itself ([`super::draws_dictation`]).
+    pub fn draws_dictation() -> bool {
+        super::draws_dictation(
+            ACTIVE.load(Ordering::Relaxed),
+            SHOWN.load(Ordering::Relaxed),
+        )
+    }
+
     /// Where the bubble is while it shows; `None` with no native bubble or while it is hidden.
     pub fn spot() -> Option<Spot> {
         if !SHOWN.load(Ordering::Relaxed) {
@@ -409,6 +424,8 @@ pub mod mac {
         bubble.show(show);
         NATIVE.with(|cell| cell.set(Some(bubble)));
         ACTIVE.store(true, Ordering::Relaxed);
+        // Set once here: nothing shows or hides the bubble later today. Anything that does must
+        // update it, or the pill and Hyper both draw a dictation, or neither (`draws_dictation`).
         SHOWN.store(show, Ordering::Relaxed);
         #[cfg(feature = "gate391")]
         crate::gate391::install(app, &bubble);
@@ -700,6 +717,34 @@ mod tests {
     use hyperme_core::geometry::Edge;
 
     use super::*;
+
+    /// R-48 (review of PR 506): Hyper draws the dictation only while it is on screen; created
+    /// but hidden, or never created (Linux, Windows, a failed create), the pill does.
+    #[test]
+    fn hyper_draws_the_dictation_only_while_it_shows() {
+        assert!(draws_dictation(true, true));
+        assert!(!draws_dictation(true, false));
+        assert!(!draws_dictation(false, false));
+        assert!(!draws_dictation(false, true));
+    }
+
+    /// R-48 (review of PR 506): never a dictation with nothing on screen. Whatever the pill no
+    /// longer draws while Hyper shows, Hyper draws as listening or working, over every status.
+    #[test]
+    fn what_the_pill_stops_drawing_hyper_draws() {
+        use crate::pill::{change_for, change_with, every_status};
+        for status in every_status() {
+            if change_with(&status, true) != change_for(&status) {
+                assert!(
+                    matches!(
+                        activity_for(&status),
+                        Some(Activity::Listening | Activity::Working)
+                    ),
+                    "{status:?}"
+                );
+            }
+        }
+    }
 
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
     /// started), "working" while the words are processed, "done" for a pasted or copied

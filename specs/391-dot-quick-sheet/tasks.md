@@ -64,7 +64,11 @@ by Hyper:
   - the hover label's look (as #456 left it);
   - the ask box's look;
   - the two sets of bars while dictating (Hyper's pill and the web pill beside it), which the
-    owner has not decided;
+    owner found "a bit weird" on 5 December 2026: PR 506 proposes that while Hyper shows the web
+    pill draws neither the recording look nor the plain working look, only states with words or
+    buttons and cards (R-48 and AC-22 proposed, waiting for the owner; `pill::change_with`).
+    Hands-free still shows the web pill with its bars and its ✕ and ✓, since Hyper has no
+    buttons yet: open for the owner;
   - any measurement at 96 pt.
 
 Deferred from the reviews of #446, each to a later slice or an issue:
