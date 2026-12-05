@@ -380,11 +380,10 @@ async fn commands_run(args: &Args) -> Result<()> {
         &world,
     )?;
     let classifier = commands::chat_model(&args.classifier)?;
-    let fields = args
-        .fields
-        .iter()
-        .map(|spec| commands::candidate(spec))
-        .collect::<Result<Vec<_>>>()?;
+    let (fields, skipped) = commands::candidates(&args.fields)?;
+    for line in &skipped {
+        println!("Not run: {line}");
+    }
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
     let header = commands::header()?;
     let body = commands::run(commands::Options {
@@ -393,6 +392,7 @@ async fn commands_run(args: &Args) -> Result<()> {
         classifier: &classifier,
         fields: &fields,
         prices: &prices,
+        skipped: &skipped,
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),
         stt_ms: &args.stt_ms,

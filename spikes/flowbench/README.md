@@ -291,6 +291,10 @@ CARGO_INCREMENTAL=0 cargo run --release -- --commands --runs 1 \
   --fields anthropic-messages:claude-sonnet-5-5:between-tools
 ```
 
+A row whose key is not in the keychain item (its variable is then empty) is not run: the
+console and the report say "Not run: … is not set", and the other rows run as usual. So the
+command works whether or not an Anthropic key is stored.
+
 Claude Haiku 5.5 and Sonnet 5.5 take no thinking budget (`budget_tokens` is refused); the
 smallest thinking is the `low` effort. `openai:gpt-6-luna:none` is the app's Chat Completions
 path, as a baseline for the Responses rows.

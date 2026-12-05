@@ -164,6 +164,26 @@ pub struct Candidate {
     pub model: FieldsModel,
 }
 
+/// The stage 3 models of `specs`, and a line for each one left out because its provider's key
+/// variable is not set, so a run without, say, an Anthropic key still scores the others.
+pub fn candidates(specs: &[String]) -> Result<(Vec<Candidate>, Vec<String>)> {
+    let mut built = Vec::new();
+    let mut skipped = Vec::new();
+    for spec in specs {
+        let (provider, _, _) = parse_spec(spec)?;
+        let (_, key_env) = preset(provider)?;
+        if key_from_env(key_env).is_err() {
+            skipped.push(format!("{spec}: skipped, {key_env} is not set"));
+            continue;
+        }
+        built.push(candidate(spec)?);
+    }
+    if built.is_empty() {
+        bail!("no stage 3 model has its key: {}", skipped.join("; "));
+    }
+    Ok((built, skipped))
+}
+
 /// The app's stage 3 model for `provider:model[:effort]`, on the provider's protocol.
 pub fn candidate(spec: &str) -> Result<Candidate> {
     let (provider, model, effort) = parse_spec(spec)?;
@@ -643,6 +663,8 @@ pub struct Options<'a> {
     pub fixtures: &'a [Fixture],
     pub classifier: &'a (String, ChatModel),
     pub fields: &'a [Candidate],
+    /// Rows left out for want of a key, named in the report.
+    pub skipped: &'a [String],
     /// `prices.json`, for models the catalogue does not price.
     pub prices: &'a Value,
     pub runs: u32,
@@ -794,6 +816,9 @@ card is {} ms.\n\n",
         opts.classifier.0,
         opts.world.deadline_ms
     ));
+    for line in opts.skipped {
+        out.push_str(&format!("Not run: {line}.\n\n"));
+    }
     out.push_str(
         "| Stage 3 model | n | Right | Right tool | Right day | Wrong tool | Pasted as dictation \
 | Invalid | Failed | Stage 3 | Stages 1 to 3 | Over deadline | USD per 1,000 commands |\n\
@@ -1434,6 +1459,21 @@ mod tests {
         assert!(first.by_classifier && first.classifier_ms.is_some());
         assert!(second.by_classifier && second.classifier_ms.is_none());
         assert_eq!(second.scored.tool, "add_tasks");
+    }
+
+    // A row whose key is not set is left out with a line, and the others still run.
+    #[test]
+    fn a_row_without_its_key_is_skipped() {
+        // A variable no test sets, so the test does not race others over the environment.
+        let spec = "cerebras:some-model:off".to_owned();
+        if std::env::var("CEREBRAS_API_KEY").is_ok() {
+            return;
+        }
+        let error = candidates(std::slice::from_ref(&spec)).err().unwrap();
+        assert!(
+            error.to_string().contains("CEREBRAS_API_KEY is not set"),
+            "{error}"
+        );
     }
 
     #[test]
