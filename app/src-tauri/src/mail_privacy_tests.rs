@@ -464,6 +464,41 @@ fn open_history(dir: &Path) -> Mutex<SqliteHistory> {
     )
 }
 
+/// Registers every call site the scenario reaches once, before the test's own dispatcher
+/// exists (as `calendar.rs` does for its fetch logs, PR 517). A span's or event's call site
+/// registers the first time it runs at a level some live subscriber wants; with no subscriber
+/// the level check skips it, and while at most one dispatcher is registered, a call site
+/// registering on a thread with none (a chats test beside this one) is cached as "never". Here
+/// the whole scenario runs once, on its own thread, under a dispatcher that wants everything,
+/// against a store and a fake server of its own. From then on only a new dispatcher changes these
+/// call sites' interest, and it asks every live dispatcher: the test's own, made after this.
+fn register_call_sites() {
+    static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        std::thread::spawn(|| {
+            let dir = TempDir(std::env::temp_dir().join(format!(
+                "hyperme-app-mail-privacy-warm-up-{}",
+                std::process::id()
+            )));
+            let _ = std::fs::remove_dir_all(&dir.0);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let wants_all = hyperme_core::trace::subscriber(Vec::new());
+            runtime.block_on(
+                async {
+                    let gmail = gmail_server().await;
+                    scenario(&open_history(&dir.0), &gmail).await;
+                }
+                .with_subscriber(wants_all),
+            );
+        })
+        .join()
+        .unwrap();
+    });
+}
+
 /// AC-17 (R-14, R-24, R-30, R-32, R-33): after a Draft saved and refused, a summary with a
 /// follow-up, and their failures, no file under the data folder or the log folder, nor a report
 /// bundle built after, holds a body, draft or error marker; the logs hold the failures by kind;
@@ -481,13 +516,8 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     let logs = root.join("Logs").join("HyperMe");
     std::fs::create_dir_all(&logs).unwrap();
 
-    // Every call site this test reaches is registered first, by the whole scenario run once with
-    // no subscriber against a store of its own. The subscriber made next then sets the interest
-    // of each one (tracing-core rebuilds every registered call site when a dispatcher is made),
-    // and a call site registers only once, so no other test thread can turn these spans and
-    // events off for it later.
+    register_call_sites();
     let gmail = tauri::async_runtime::block_on(gmail_server());
-    tauri::async_runtime::block_on(scenario(&open_history(&root.join("warm-up")), &gmail));
 
     // The app's stores and logs, as `runtime::start` makes them, in the temporary folder.
     let history_dir = data.join("history");
@@ -527,11 +557,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     let dispatch = hyperme_core::trace::subscriber_with(sinks, warnings);
     tauri::async_runtime::block_on(scenario(&history, &gmail).with_subscriber(dispatch));
     traces.flush();
-    assert_eq!(
-        gmail.mcp.tool_calls().len(),
-        4,
-        "two saves in each pass, each sent once"
-    );
+    assert_eq!(gmail.mcp.tool_calls().len(), 2, "two saves, each sent once");
 
     // Every file the app keeps, in both folders.
     let all = [files(&data), files(&root.join("Logs"))].concat();
