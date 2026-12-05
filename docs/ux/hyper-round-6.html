@@ -225,7 +225,7 @@
 <div class="box" style="margin-top:12px">
   <h3>Hands-free: decided, being built (no question)</h3>
   <p>Your words, relayed by the 0.2 coordinator, 5 December 2026: <q>when I do the double FN. It only works on the old pill. The new pill doesn't work. We should. You can also ask the style coordinator to create the style for this or create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix this.</q></p>
-  <p>So Hyper's own dictation pill gets the hands-free ✕ (cancel) and ✓ (done, paste), in the old pill's look. The behaviour side has drawn it in draft pull request 515 (not merged): the ✕ sits where the red dot is, and the dot is gone while hands-free; the ✓ mirrors it on the right; both are dark circles about 19 pt across, the ✕ grey and the ✓ green; the seven middle bars sit between them; the pointer on a button lightens its circle. <b>What you see here when you pick Hands-free is my drawing from that draft, not the built thing.</b> In A it replaces the old pill; in B (your installed build today) the buttons are only on the old pill.</p>
+  <p>So Hyper's own dictation pill gets the hands-free ✕ (cancel) and ✓ (done, paste), in the old pill's look. The behaviour side has drawn it in pull request 515 (open, not merged): the ✕ sits where the red dot is, and the dot is gone while hands-free; the ✓ mirrors it on the right; both are dark circles about 19 pt across, the ✕ grey and the ✓ green; the seven middle bars sit between them; the pointer on a button lightens its circle. <b>What you see here when you pick Hands-free is my drawing from that pull request, not the built thing.</b> In A it replaces the old pill; in B (your installed build today) the buttons are only on the old pill.</p>
 </div>
 
 <h2 id="s4">4. Words and errors beside Hyper</h2>
@@ -330,7 +330,7 @@
     ] },
     { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix in pull request 506)?', opts: [
       { v: 'one', l: 'A', short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
-        text: 'What pull request 506 does (merged into master on 5 December 2026, not yet in your installed app; your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until draft pull request 515 moves them into Hyper\'s pill.',
+        text: 'What pull request 506 does (merged into master on 5 December 2026, not yet in your installed app; your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until pull request 515 moves them into Hyper\'s pill.',
         why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
         cost: 'Already built by the behaviour side (pull request 506, merged); it reaches your app with the next install. A no would mean undoing it. Key-down to recording does not change (the recorder never waits on drawing).',
         rest: 'No change at rest.' },
@@ -511,7 +511,7 @@
       r.badge = el('g', {}, r.pose);
       el('circle', { r: 8.2, fill: 'url(#markRed)', stroke: '#fff', 'stroke-width': 1.2 }, r.badge);
       r.badgeG = el('g', {}, r.badge);
-      // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from draft PR 515 (not merged): the ✕ where the red dot was,
+      // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from PR 515 (open, not merged): the ✕ where the red dot was,
       // the ✓ mirroring it, both dark circles (#26262b) about 19 pt across at 96 pt; the seven middle bars between them.
       r.hf = el('g', { opacity: 0 }, r.pose);
       el('circle', { cx: 27, cy: 60, r: 11.9, fill: '#26262b' }, r.hf);
@@ -797,7 +797,7 @@
       const free = opts.dmode === 'free';
       say('Waiting.');
       at(.4, () => { h.set('listening'); h.hf = free && v === 'one';
-        say(!free ? 'You hold the key and speak.' : v === 'one' ? 'Hands-free: ✕ and ✓ on Hyper\'s own pill (my drawing from draft PR 515, not merged).' : 'Hands-free: ✕ and ✓ only on the old pill, as installed today.');
+        say(!free ? 'You hold the key and speak.' : v === 'one' ? 'Hands-free: ✕ and ✓ on Hyper\'s own pill (my drawing from PR 515, open, not merged).' : 'Hands-free: ✕ and ✓ only on the old pill, as installed today.');
         if (v === 'two') { show(free ? 'locked' : 'recording', '', 'cap'); pill._speaking = true; popIn(pill); } });
       at(.7, () => { h.speaking = true; });
       at(3.7, () => { h.speaking = false; pill._speaking = false; if (free) { pill.querySelector('.hf.ok')?.classList.add('pressed'); h.hfPressed = true; }

@@ -326,7 +326,7 @@ around Hyper, still open above, are put to him in
 pill doesn't work. We should. You can also ask the style coordinator to create the style for this or
 create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix
 this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side has drawn
-it in draft pull request 515 (not merged). Round six shows a drawing from that draft, not the built
+it in pull request 515 (open, not merged). Round six shows a drawing from it, not the built
 thing.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
