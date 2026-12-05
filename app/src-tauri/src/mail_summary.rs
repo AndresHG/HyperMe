@@ -215,6 +215,16 @@ pub fn chat_target(in_mail: &InMail, words: &str, turns: Vec<String>) -> Target 
     }
 }
 
+/// Whether a turn may be regenerated (R-23a): a draft's line ("Draft saved in Gmail", "Draft
+/// dropped") may not, since a draft ends on its card; its follow-up redoes it.
+pub fn regenerable(answer: Option<&str>) -> Result<(), String> {
+    if matches!(answer, Some(SAVED | DROPPED)) {
+        Err("A draft is redone from a follow-up: say what to change".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
 /// The mail thread of `thread` only while the 0.3 preview is on: off, Chat behaves as 0.2.
 pub fn tied(v0_3: bool, thread: i64, mail: Option<MailRef>) -> Option<InMail> {
     v0_3.then_some(())?;
@@ -717,6 +727,15 @@ mod tests {
         );
         forget(|thread| thread != 9_001);
         assert!(last_draft(9_001).is_none());
+    }
+
+    /// R-23a: a draft's line is not regenerated; an answer is.
+    #[test]
+    fn r23a_a_drafts_line_is_not_regenerated() {
+        assert!(regenerable(Some(SAVED)).is_err());
+        assert!(regenerable(Some(DROPPED)).is_err());
+        assert!(regenerable(Some("Friday the 12th.")).is_ok());
+        assert!(regenerable(None).is_ok());
     }
 
     /// AC-1, R-1: with the 0.3 switch off a mail thread is no mail thread for Chat, which then

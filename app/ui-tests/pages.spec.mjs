@@ -775,6 +775,8 @@ test('home-chat-mail', async ({ page }) => {
   await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
   await expect(answer.locator('a, b')).toHaveCount(0);
   await expect(page.locator('#chat .answer').nth(1)).toHaveText('Draft saved in Gmail');
+  // R-23a: a draft's line offers no Regenerate or Switch model.
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-chat-mail.png');
   expect(await layoutProblems(page)).toEqual([]);
   // Another thread keeps its links (spec 271, R-18).

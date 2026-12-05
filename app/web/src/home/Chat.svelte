@@ -14,6 +14,8 @@
   // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
   let { thread = null }: { thread?: number | null } = $props();
   const MAX_TURNS = 20;
+  // A draft's line in a mail thread (spec 381 R-24): not an answer, so not regenerated (R-23a).
+  const DRAFT_LINES = ['Draft saved in Gmail', 'Draft dropped'];
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
   let query = $state('');
@@ -219,7 +221,7 @@
           <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail} onlink={openLink}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
-              {#if i === turns.length - 1}
+              {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}
                 <Button size="small" variant="borderless" onclick={() => regenerate(null)}>Regenerate</Button>
                 <Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>
               {/if}

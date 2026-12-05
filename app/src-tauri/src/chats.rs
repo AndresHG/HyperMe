@@ -933,6 +933,9 @@ pub async fn chat_regenerate(
     }
     let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
     let last = turns.last().ok_or("This chat has no question")?.clone();
+    // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
+    // redone from a follow-up, so Regenerate is hidden there and refused here.
+    crate::mail_summary::regenerable(last.answer.as_deref())?;
     // The old answer stays until the new one has come, and the model does not see it (review
     // of PR 348); then it is taken back.
     let (thread, answered) = ask_in_page(
