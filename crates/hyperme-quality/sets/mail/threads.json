@@ -12,7 +12,7 @@
       ]
     },
     {
-      "id": "en-meet-2", "lang": "en", "kind": "meeting", "needs_decision": false,
+      "id": "en-meet-2", "lang": "en", "kind": "meeting", "needs_decision": true,
       "subject": "Re: Design review moved",
       "messages": [
         {"id": "m-en-meet-2-a", "from": "Alex Moreno <alex.moreno@example.test>", "to": "Tom Becker <tom.becker@example.test>", "date": "2026-11-30T09:01:00Z",
@@ -54,7 +54,7 @@
       ]
     },
     {
-      "id": "en-pers-2", "lang": "en", "kind": "personal", "needs_decision": false,
+      "id": "en-pers-2", "lang": "en", "kind": "personal", "needs_decision": true,
       "subject": "Re: Photos from the trip",
       "messages": [
         {"id": "m-en-pers-2-a", "from": "Alex Moreno <alex.moreno@example.test>", "to": "Sam Ortiz <sam.ortiz@example.test>", "date": "2026-11-27T18:00:00Z",
