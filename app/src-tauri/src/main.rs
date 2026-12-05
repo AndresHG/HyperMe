@@ -71,6 +71,8 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod mail_draft;
+#[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
 mod tasks;
@@ -453,7 +455,8 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
         panel!(PillPanel {
             config: {
                 // R-23: never main, and key only while the quick sheet's ask box has the cursor
-                // (spec 391, R-24), so typing otherwise stays in the app in front.
+                // (spec 391, R-24) or a draft's Edit form is open (spec 381 R-18, owner,
+                // 4 December 2026), so typing otherwise stays in the app in front.
                 can_become_key_window: crate::runtime::panel_may_become_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
@@ -561,25 +564,56 @@ mod tests {
         let main = include_str!("main.rs");
         let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
         let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
-        // Key only while the ask box has the cursor (spec 391, R-24): the one rule, read when
-        // AppKit asks, and false until the box is clicked.
+        // Key only while the ask box has the cursor (spec 391, R-24) or a draft's Edit form is
+        // open (spec 381, owner, 4 December 2026): one holder, read when AppKit asks, and nobody
+        // until the box is clicked or Edit opens.
         assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
         #[cfg(target_os = "macos")]
         assert!(!crate::runtime::panel_may_become_key());
-        // Review of PR 461: every path that ends the sheet hands the keyboard back when the box
-        // had the cursor: a pill or card in its place, and a close (the panel stays ordered in
-        // beside the native bubble, so hiding the view is not enough).
+        // Review of PR 461 and PR 470: every path that changes the view hands the keyboard back
+        // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
+        // panel stays ordered in beside the native bubble, so hiding the view is not enough).
         let runtime = include_str!("runtime.rs");
         // `hide_when` and a dictation Hyper draws both empty the panel through `hide_as`.
         for path in ["fn show_when(", "fn show_card_as(", "fn hide_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
-            assert!(body.contains("had_cursor"), "{path} reads the cursor");
+            assert!(body.contains("had_key"), "{path} reads the key holder");
             assert!(
                 body.contains("give_keyboard_back(app)"),
                 "{path} gives the keyboard back"
             );
         }
+        // Only those three change the view, through `set_view`, which ends an Edit form's leave
+        // at every change (security review of PR 470).
+        assert_eq!(runtime.matches(" = set_view(").count(), 3);
+        let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(
+            set_view[..set_view.find("\n}\n").unwrap()]
+                .contains("update_key_holder(|holder| holder.after_view_change())")
+        );
+        // The Edit form's leave is given in one place, and only with its form on screen.
+        assert_eq!(runtime.matches("KeyHolder::EditForm)").count(), 1);
+        let edit = &runtime[runtime
+            .find("pub fn card_draft_edit(")
+            .expect("the Edit command")..];
+        let edit = &edit[..edit.find("\n}\n").unwrap()];
+        assert!(edit.contains("update_key_holder(|_| pill::KeyHolder::EditForm)"));
+        assert!(edit.contains("pill::focus_after(shared.view.as_ref(), card.as_ref())"));
+        // Live check of PR 470: typing reached the form only after a click. The key panel makes
+        // the page its first responder, through the webview's focus (never the window's, which
+        // activates the app), and only while the Edit form holds the keys.
+        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread
+            .find("key_holder() != pill::KeyHolder::EditForm")
+            .expect("guard");
+        let key = main_thread.find("make_key_window()").expect("key");
+        let responder = main_thread
+            .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
+            .expect("first responder");
+        assert!(guard < key && key < responder);
+        assert!(!edit.contains("page.set_focus()"));
+        assert!(!runtime.contains("resign_key_window"));
         // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
         // does, so nothing after it hides the card or leaves its keys held; every other path
         // that ends the sheet drops what was held.

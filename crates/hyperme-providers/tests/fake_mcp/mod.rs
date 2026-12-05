@@ -113,7 +113,7 @@ impl ServerHandler for Tools {
         seen.arguments.push(serde_json::Value::Object(
             request.arguments.clone().unwrap_or_default(),
         ));
-        if (name == READ_TOOL || name == THREAD_TOOL)
+        if (name == READ_TOOL || name == THREAD_TOOL || name == WRITE_TOOL)
             && let Some(scripted) = seen.script.pop_front()
         {
             let response = if scripted["resultType"] == "input_required" {
@@ -128,7 +128,11 @@ impl ServerHandler for Tools {
                 .answer
                 .clone()
                 .unwrap_or_else(|| "3 synthetic events".to_owned()),
-            WRITE_TOOL => "synthetic draft".to_owned(),
+            WRITE_TOOL => seen
+                .named
+                .get(WRITE_TOOL)
+                .cloned()
+                .unwrap_or_else(|| "synthetic draft".to_owned()),
             other => seen
                 .named
                 .get(other)
@@ -249,8 +253,8 @@ impl FakeMcp {
         self.seen.lock().unwrap().arguments.clone()
     }
 
-    /// Queues scripted answers to the read tool or the thread read (result objects, see
-    /// `Seen::script`).
+    /// Queues scripted answers to the read tool, the thread read or the draft write (result
+    /// objects, see `Seen::script`).
     pub fn script(&self, answers: Vec<serde_json::Value>) {
         self.seen.lock().unwrap().script.extend(answers);
     }

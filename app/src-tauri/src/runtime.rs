@@ -3,7 +3,7 @@
 //! the pill and the menu.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -1083,10 +1083,11 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         }
         shared.generation += 1;
         let was_pill = shared.view.as_ref().is_some_and(|v| v.kind != "idle");
-        let had_cursor = shared.ask_cursor;
+        let had_key = panel_may_become_key();
         let sheet_ended = set_view(&mut shared, Some(view.clone()));
-        // The panel stays on screen with the new view: the keyboard must be handed back.
-        let keyboard_back = sheet_ended && had_cursor;
+        // The panel stays on screen with the new view: a keyboard the ask box or an Edit form
+        // had must be handed back.
+        let keyboard_back = had_key && !panel_may_become_key();
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
@@ -1346,7 +1347,7 @@ fn show_card_as(
             shared.question_card = question;
         }
         shared.generation += 1;
-        let had_cursor = shared.ask_cursor;
+        let had_key = panel_may_become_key();
         let sheet_ended = set_view(
             &mut shared,
             Some(View {
@@ -1369,21 +1370,23 @@ fn show_card_as(
         } else {
             shared.command.take()
         };
+        let keyboard_back = had_key && !panel_may_become_key();
         (
             shared.generation,
             dropped,
             sheet_ended,
-            had_cursor,
+            keyboard_back,
             replaced_own,
         )
     };
-    let (generation, dropped, sheet_ended, had_cursor, replaced_own) = generation;
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own) = generation;
     own_left(app, replaced_own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
     }
-    // A command card from the ask box (R-53) took the sheet's place: the keyboard goes back.
-    if sheet_ended && had_cursor {
+    // A command card from the ask box (R-53) took the sheet's place, or a draft's card changed
+    // under its Edit form: the keyboard goes back.
+    if keyboard_back {
         give_keyboard_back(app);
     }
     if let Some(step) = dropped {
@@ -1413,6 +1416,12 @@ fn show_card_as(
     // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
     // screen, so it stays until Copy or Close instead of shrinking back after a minute.
     if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
+        return CardFate::Shown;
+    }
+    // Spec 381: nor does a draft's Edit form while the user types in it.
+    #[cfg(target_os = "macos")]
+    if matches!(&card, pill::Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing))
+    {
         return CardFate::Shown;
     }
     let app = app.clone();
@@ -1537,6 +1546,11 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                         card_command_pick(app.clone(), serial, n);
                     }
                 }
+                Some(pill::CardAnswer::CommandMore) => {
+                    if let Some(serial) = command {
+                        card_command_more(app.clone(), serial);
+                    }
+                }
                 None => {}
             }
             return;
@@ -1636,6 +1650,34 @@ pub fn card_mail_reply(app: AppHandle, thread: String) -> Result<(), String> {
     own_answered(&app);
     settle(&app);
     Ok(())
+}
+
+/// Draft on a mail of the morning card (spec 381 R-11): reads that thread, writes a reply and
+/// shows its preview card in place of the morning card. The row is found by its thread id
+/// among the rows on screen, never by position. Nothing is created before ↵.
+#[tauri::command]
+#[specta::specta]
+pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
+    let card = lock(&app).card.card().cloned();
+    let row = pill::mail_row(card.as_ref(), &thread).ok_or("That mail is no longer on the card")?;
+    crate::mail_draft::start(
+        &app,
+        crate::mail_draft::Target {
+            account: row.account.clone(),
+            thread: row.thread.clone(),
+        },
+    );
+    Ok(())
+}
+
+/// Takes the command card's step off the screen when `which` holds for it, ending it as
+/// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card).
+pub fn drop_command_if(app: &AppHandle, which: impl FnOnce(&crate::voice_commands::Step) -> bool) {
+    let dropped = lock(app).command.take_if(which);
+    if let Some(step) = dropped {
+        crate::voice_commands::dropped(app, step);
+        settle(app);
+    }
 }
 
 /// The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
@@ -1866,6 +1908,163 @@ pub fn card_command_pick(app: AppHandle, serial: u64, n: u8) {
     });
 }
 
+/// Changes the command card on screen (`serial`) in place, keeping its step: ⌘K and Show all
+/// on a draft's card (spec 381 R-18).
+fn change_command_card(app: &AppHandle, serial: u64, change: impl FnOnce(&mut pill::CommandView)) {
+    let view = {
+        let shared = lock(app);
+        if shared.command.current() != Some(serial) {
+            return;
+        }
+        match shared.card.card() {
+            Some(pill::Card::Command(view)) if view.serial == serial => view.clone(),
+            _ => return,
+        }
+    };
+    let mut view = view;
+    change(&mut view);
+    show_card(app, pill::Card::Command(view), true);
+}
+
+/// ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18).
+#[tauri::command]
+#[specta::specta]
+pub fn card_command_more(app: AppHandle, serial: u64) {
+    change_command_card(&app, serial, pill::draft_more);
+}
+
+/// Show all on a draft's card: the whole text (spec 381 R-18).
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_show_all(app: AppHandle, serial: u64) {
+    change_command_card(&app, serial, pill::draft_show_all);
+}
+
+/// Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card
+/// becomes a To, Subject and Text form, and only now may the pill take focus; the card keys let
+/// go, so the form types in the page. ⌘↵ applies (`card_draft_apply`), Esc leaves
+/// (`card_draft_edit_cancel`).
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_edit(app: AppHandle, serial: u64) {
+    if !matches!(
+        lock(&app).command.step(),
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(_),
+            ..
+        })
+    ) || lock(&app).command.current() != Some(serial)
+    {
+        return;
+    }
+    change_command_card(&app, serial, pill::draft_edit);
+    let form = {
+        let shared = lock(&app);
+        let card = shared.card.card().cloned();
+        // Only with the form on screen now: the update may not have shown.
+        let on = pill::focus_after(shared.view.as_ref(), card.as_ref());
+        if on {
+            update_key_holder(|_| pill::KeyHolder::EditForm);
+        }
+        card.filter(|_| on)
+    };
+    let Some(card) = form else {
+        return;
+    };
+    hold_card_keys(&app, &card);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if key_holder() != pill::KeyHolder::EditForm {
+            return;
+        }
+        if let Ok(panel) = handle.get_webview_panel(PILL) {
+            panel.make_key_window();
+        }
+        // The page as the key panel's first responder, so typing reaches the form with no click
+        // (live check of PR 470): the webview's own focus, which never activates the app.
+        if let Some(page) = handle.get_webview_window(PILL) {
+            let _ = AsRef::<tauri::Webview>::as_ref(&page).set_focus();
+        }
+    });
+}
+
+/// Leaves the Edit form: the card shows again (a view change, so the pill gives focus back),
+/// and holds its keys again.
+fn end_edit(app: &AppHandle, view: pill::CommandView) {
+    let card = pill::Card::Command(view);
+    show_card(app, card.clone(), true);
+    hold_card_keys(app, &card);
+}
+
+/// Esc on a draft's Edit form: the card as it was, nothing changed.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_edit_cancel(app: AppHandle, serial: u64) {
+    let view = match lock(&app).card.card() {
+        Some(pill::Card::Command(view)) if view.serial == serial => view.clone(),
+        _ => return,
+    };
+    let mut view = view;
+    pill::draft_edit_cancel(&mut view);
+    end_edit(&app, view);
+}
+
+/// ⌘↵ on a draft's Edit form: the draft takes the user's To, subject and text, and the card is
+/// built again from the arguments ↵ will send (R-18). A refused field keeps the form open and
+/// says why.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_apply(
+    app: AppHandle,
+    serial: u64,
+    to: String,
+    subject: String,
+    text: String,
+) -> Result<(), String> {
+    let gone = || "That draft is no longer on the card".to_owned();
+    let card = match lock(&app).command.step_for_mut(serial) {
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(card),
+            ..
+        }) => (**card).clone(),
+        _ => return Err(gone()),
+    };
+    // Built first, kept only when it worked (review of PR 470).
+    let (edited, mut view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
+        crate::mail_draft::rebuilt(&app, c)
+    })?;
+    match lock(&app).command.step_for_mut(serial) {
+        Some(crate::voice_commands::Step::Mail {
+            step: crate::mail_draft::Step::Card(card),
+            ..
+        }) => **card = edited,
+        _ => return Err(gone()),
+    }
+    view.serial = serial;
+    end_edit(&app, view);
+    Ok(())
+}
+
+/// Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays.
+#[tauri::command]
+#[specta::specta]
+pub fn card_draft_open_thread(app: AppHandle, serial: u64) -> Result<(), String> {
+    let card = {
+        let shared = lock(&app);
+        if shared.command.current() != Some(serial) {
+            return Err("That draft is no longer on the card".to_owned());
+        }
+        match shared.command.step() {
+            Some(crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                ..
+            }) => (**card).clone(),
+            _ => return Err("That draft is no longer on the card".to_owned()),
+        }
+    };
+    crate::mail_draft::open_thread(&app, &card)
+}
+
 /// Sizes the panel for `width` and puts it at the bottom centre.
 fn place(app: &AppHandle, width: f64) {
     if let Some(window) = app.get_webview_window(PILL) {
@@ -1946,7 +2145,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         }
         let own = shared.own.take();
         shared.generation += 1;
-        let had_cursor = shared.ask_cursor;
+        let had_key = panel_may_become_key();
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         let dropped = shared.command.take();
@@ -1959,7 +2158,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             closed,
             unfinished,
             dropped,
-            sheet_ended && had_cursor,
+            had_key && !panel_may_become_key(),
             sheet_ended,
             own,
         )
@@ -1969,8 +2168,9 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
     }
-    // The sheet closed while its box had the cursor (review of PR 461): with the native bubble
-    // the empty panel stays ordered in, so it must give up key status itself.
+    // The sheet closed while its box had the cursor (review of PR 461), or the card under an
+    // Edit form went: with the native bubble the empty panel stays ordered in, so it must give
+    // up key status itself.
     if keyboard_back {
         give_keyboard_back(app);
     }
@@ -2019,6 +2219,10 @@ pub(crate) fn sheet_showing() -> bool {
 /// Returns whether the quick sheet ended: it was on the panel and another view (or nothing)
 /// takes its place. Its keys go at once; the caller tells the bubble once the lock is released.
 fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
+    // Security review of PR 470: every view change ends a draft Edit form's leave to take the
+    // keyboard; only `card_draft_edit` gives it again, once its form is on screen. The ask box
+    // keeps the cursor until the sheet ends (below). The caller hands key status back.
+    update_key_holder(|holder| holder.after_view_change());
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
     // Spec 391, R-3: whatever opens beside the native bubble (a pill, a card, the sheet) takes
     // its hover label away (review of PR 456).
@@ -2041,18 +2245,35 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     ended
 }
 
-/// Whether the pill's panel may become key: only while the sheet's ask box has the cursor
-/// (spec 391, R-24, AC-2). Read by the panel's class on the main thread, without the lock.
-static ASK_CURSOR: AtomicBool = AtomicBool::new(false);
+/// Who may make the pill's panel key (`pill::KeyHolder`): only the sheet's ask box while it has
+/// the cursor (spec 391, R-24, AC-2), or a draft's Edit form while it is open (spec 381 R-18,
+/// owner, 4 December 2026). Changed under the lock, read by the panel's class on the main
+/// thread without it.
+static KEY_HOLDER: AtomicU8 = AtomicU8::new(pill::KeyHolder::Nobody as u8);
+
+fn key_holder() -> pill::KeyHolder {
+    pill::KeyHolder::from_u8(KEY_HOLDER.load(Ordering::SeqCst))
+}
+
+/// Changes the holder; called only with the lock held, so read and store do not race.
+fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
+    KEY_HOLDER.store(change(key_holder()) as u8, Ordering::SeqCst);
+}
 
 /// The pill panel's `canBecomeKeyWindow` (`main.rs`).
 pub(crate) fn panel_may_become_key() -> bool {
-    ASK_CURSOR.load(Ordering::SeqCst)
+    key_holder() != pill::KeyHolder::Nobody
 }
 
 fn set_ask_cursor(shared: &mut Shared, on: bool) {
     shared.ask_cursor = on;
-    ASK_CURSOR.store(on, Ordering::SeqCst);
+    update_key_holder(|holder| {
+        if on {
+            pill::KeyHolder::AskBox
+        } else {
+            holder.released(pill::KeyHolder::AskBox)
+        }
+    });
 }
 
 /// The ask box was clicked, or the sheet opened by the shortcut (R-6, R-24): the box takes the
@@ -2116,9 +2337,10 @@ fn give_keyboard_back(app: &AppHandle) {
     });
 }
 
-/// Whether the sheet's ask box has the cursor now.
+/// Whether the sheet's ask box has the cursor now (a draft's Edit form never counts: dictated
+/// words never go to the ask box for it).
 pub fn ask_has_cursor() -> bool {
-    panel_may_become_key()
+    key_holder() == pill::KeyHolder::AskBox
 }
 
 /// Where a dictation's words go (R-23): into the ask box (sent to the page) when the dictation

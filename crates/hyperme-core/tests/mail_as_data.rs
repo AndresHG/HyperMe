@@ -256,6 +256,8 @@ async fn ac12_the_thread_reader_is_preset_data_behind_the_switch() {
             date: Some("2026-12-04T09:00:00Z".to_owned()),
             subject: Some("Invoice 1042".to_owned()),
             body: "body 4".to_owned(),
+            reply_to: None,
+            labels: vec!["INBOX".to_owned()],
         }
     );
     assert_eq!(messages[0].body, "body 2");

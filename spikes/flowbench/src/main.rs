@@ -8,6 +8,9 @@ mod cleanup;
 mod commands;
 mod fake;
 mod http;
+// The Spanish-or-English check lives in the core, where mail drafts name the thread's language
+// (spec 381 R-16); the spike reads the same file, so there is one copy.
+#[path = "../../../crates/hyperme-core/src/lang.rs"]
 mod lang;
 mod mail;
 mod mic;

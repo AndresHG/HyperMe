@@ -157,8 +157,11 @@ switch is on (R-1).
   - To is the last message's sender; when the last message is from the account itself, To is
     that message's To instead;
   - Cc is empty (reply to all is not in 0.3);
-  - the account's own address is removed from To; the account's own addresses are its sign-in
-    address and the "send as" aliases the server reports, compared without regard to case;
+  - the account's own address is removed from To; the account's own addresses are the senders
+    of the messages Gmail marks SENT, from the mail cache and the thread read (its sign-in
+    address and the aliases it sent from), compared without regard to case. Gmail's server
+    reports no profile or alias list; no new scope is asked, and an alias not used to send in
+    the last 14 days stays unknown (owner, 4 December 2026, "From mail you sent");
   - every address is parsed from "Name <address>" or a bare address by one parser (the
     `people::Mailbox` of pull request 388 once merged, otherwise a parser in slice 4 that the
     resolver later reuses); a sender with no display name is shown by its address;
@@ -171,7 +174,9 @@ switch is on (R-1).
     address (slice 1 checks whether it does), and when it differs from the sender the card says
     "Reply-To differs from the sender", a warning like R-19's;
   - when To would be empty, the card shows To empty and refuses ↵ until ⌘K → Edit fills it.
-  Nothing the model writes shall add, remove or change a recipient.
+  Nothing the model writes shall add, remove or change a recipient. What the user types in To
+  on the Edit form is theirs: each entry a plain address or `Name <address>`, anything else
+  refused with its words, and nothing taken out (owner, 4 December 2026).
 
 ### The preview card
 
@@ -180,6 +185,12 @@ switch is on (R-1).
   offers Edit, Show all and Open the thread in Gmail. It is the card GitHub tickets use (the
   same `Preview`, `Confirmer` and card keys, spec 27 R-13 as amended 29 November 2026). The card
   shall be built from the exact arguments that ↵ sends, and built again after an Edit.
+  *Amended 4 December 2026 (owner, "Small form in HyperMe"):* ⌘K on the draft card shows Edit ·
+  Show all · Open in Gmail. Edit turns the card into a small form with To, Subject and Text;
+  the pill takes focus only while the form is open, and never otherwise; ⌘↵ applies and the
+  card is built again from the new arguments; Esc leaves the form with nothing changed. An
+  empty To still refuses ↵ until Edit fills it. A link, address or phone number the user typed
+  in the form counts as their own words (R-19).
 - R-19. The card shall mark every web link, email address and phone number in the draft that is
   not in the user's own words (every turn the user said or typed in the Chat thread counts): "from the mail" when it is in the thread, "not from you or the
   mail" otherwise. The marks warn; they do not block ↵.
