@@ -200,7 +200,7 @@
 
 <Sheet open={details !== null} label="Command" size="medium" onclose={() => (details = null)}>
   {#if details}
-    <div class="sheet" id="command-details">
+    <div class="details" id="command-details">
       <h2>You said</h2>
       <p>{details.said ?? 'Not kept: history is off.'}</p>
       <h2>Hyper understood</h2>
@@ -246,8 +246,8 @@
   .did { color: var(--color-label-secondary); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .act { display: flex; align-items: center; gap: var(--space-1); flex: none; }
   .ask { color: var(--color-label-secondary); font-size: var(--text-subheadline); }
-  .sheet h2:first-child { margin-top: 0; }
-  .sheet p { margin: 0 0 var(--space-1); }
+  .details h2:first-child { margin-top: 0; }
+  .details p { margin: 0 0 var(--space-1); }
   .field { color: var(--color-label-secondary); }
   ol { margin: 0; padding-left: var(--space-5); }
   .link { border: 0; background: none; color: var(--color-accent-text); font: inherit; padding: 0; margin-top: var(--space-2); cursor: pointer; }
