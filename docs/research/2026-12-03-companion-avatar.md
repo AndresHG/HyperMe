@@ -394,7 +394,9 @@ feedback after daily use:
   Hyper works; after a dictation the mark is back as soon as Hyper stands up from the pill.
 
 Built natively in Hyper's drawing (`Hyper.swift`, `HyperEffects.swift`) with these defaults; the
-bubble calls it once the behaviour side's `hm_bubble_set_waiting(kind)` lands.
+bubble calls it once the behaviour side's `hm_bubble_set_waiting(kind)` lands. Setting what
+waits never plays the moment, so what already waits at start shows still; the moment plays only
+when Rust says something arrived (the ring's breathe).
 
 Also decided the same day: hands-free keeps the ✕ in place of the red dot on Hyper's pill. After
 his hands-on checks the owner picked "Keep ✕ (Recommended)", relayed by the 0.2 coordinator.

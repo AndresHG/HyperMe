@@ -77,23 +77,76 @@ final class HyperWaitingTests: XCTestCase {
         }
     }
 
-    /// R-12, R-46, AC-20: something starting to wait plays one moment on the mark, finite and
-    /// about three breaths long; once it ends nothing is left, and the mark stays shown.
+    /// R-12: setting what waits never plays the moment. What already waits at start shows at
+    /// once and still, with nothing attached.
+    func testSettingAKindShowsTheMarkStill() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.setWaitingMark(.meeting)
+        XCTAssertEqual(keys(hyper), [])
+        XCTAssertEqual(hyper.mark.opacity, 1)
+        XCTAssertEqual(hyper.markIcon.path, HyperLayer.markIcon(.meeting).path)
+    }
+
+    /// R-12, R-46, AC-20: something arriving (Rust's breathe) plays one moment on the mark,
+    /// finite and three breaths long; once it ends nothing is left and the mark stays shown.
     func testArrivingPlaysOneFiniteMoment() throws {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
         hyper.setWaitingMark(.meeting)
+        hyper.playWaitingMoment()
         XCTAssertEqual(keys(hyper), [HyperEffect.markKey])
         let moment = try XCTUnwrap(hyper.mark.animation(forKey: HyperEffect.markKey))
         XCTAssertEqual(moment.repeatCount, 0)
         XCTAssertTrue(moment.isRemovedOnCompletion)
         XCTAssertEqual(moment.duration, 9.6, accuracy: 0.001)
-        XCTAssertEqual(hyper.mark.opacity, 1)
-        XCTAssertEqual(hyper.markIcon.path, HyperLayer.markIcon(.meeting).path)
         // Played fast, the moment ends and removes itself.
         hyper.speed = 100
         XCTAssertTrue(turnRunLoop { keys(hyper).isEmpty }, "left: \(keys(hyper))")
         XCTAssertEqual(hyper.mark.opacity, 1)
+    }
+
+    /// The bubble calls both inside a transaction with actions disabled, on every draw: the
+    /// moment and the fade out still play (explicit animations), and a repeat changes nothing.
+    func testBothWorkWithActionsDisabled() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hyper.setWaitingMark(.task)
+        hyper.playWaitingMoment()
+        CATransaction.commit()
+        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey) as? CAAnimationGroup, "the moment")
+        hyper.mark.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hyper.setWaitingMark(.task)
+        CATransaction.commit()
+        XCTAssertEqual(keys(hyper), [], "the same kind again attaches nothing")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hyper.setWaitingMark(.none)
+        CATransaction.commit()
+        let fade = hyper.mark.animation(forKey: HyperEffect.markKey) as? CABasicAnimation
+        XCTAssertEqual(fade?.keyPath, "opacity", "the fade out")
+        XCTAssertEqual(hyper.mark.opacity, 0)
+        XCTAssertTrue(turnRunLoop { keys(hyper).isEmpty })
+    }
+
+    /// The moment needs a mark to play on, and plays nothing while hidden or dictating.
+    func testNoMomentWithoutAMarkOrWhileHiddenOrDictating() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.playWaitingMoment()
+        XCTAssertEqual(keys(hyper), [], "no mark")
+        hyper.setWaitingMark(.task)
+        hyper.setMode(.listening, animated: false)
+        hyper.playWaitingMoment()
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "dictating")
+        hyper.setMode(.still, animated: false)
+        hyper.isHidden = true
+        hyper.playWaitingMoment()
+        XCTAssertEqual(keys(hyper), [], "hidden")
     }
 
     /// The moment pops and pulses: its scale goes above 1 and ends at 1; its opacity starts at 0.
@@ -114,9 +167,11 @@ final class HyperWaitingTests: XCTestCase {
     func testAChangeOfKindSwapsTheIconOnly() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
-        hyper.setWaitingMark(.task, animated: false)
+        hyper.setWaitingMark(.task)
+        hyper.playWaitingMoment()
+        hyper.mark.removeAllAnimations()
         hyper.setWaitingMark(.connector)
-        XCTAssertEqual(keys(hyper), [])
+        XCTAssertEqual(keys(hyper), [], "a change of kind plays no moment")
         XCTAssertEqual(hyper.markIcon.path, HyperLayer.markIcon(.connector).path)
         hyper.setWaitingMark(.connector)
         XCTAssertEqual(keys(hyper), [])
@@ -128,7 +183,7 @@ final class HyperWaitingTests: XCTestCase {
     func testNothingWaitingFadesTheMarkOut() {
         let hyper = makeHyper()
         hyper.setMode(.still, animated: false)
-        hyper.setWaitingMark(.task, animated: false)
+        hyper.setWaitingMark(.task)
         hyper.setWaitingMark(.none)
         XCTAssertEqual(hyper.waitingMark, .none)
         XCTAssertEqual(hyper.mark.opacity, 0)
@@ -141,6 +196,7 @@ final class HyperWaitingTests: XCTestCase {
         let hyper = makeHyper(reduceMotion: true)
         hyper.setMode(.still, animated: false)
         hyper.setWaitingMark(.meeting)
+        hyper.playWaitingMoment()
         let fade = try XCTUnwrap(hyper.mark.animation(forKey: HyperEffect.markKey) as? CABasicAnimation)
         XCTAssertEqual(fade.keyPath, "opacity")
         XCTAssertEqual(keys(hyper), [HyperEffect.markKey])
@@ -154,6 +210,7 @@ final class HyperWaitingTests: XCTestCase {
         let hyper = makeHyper()
         hyper.setMode(.alive, animated: false)
         hyper.setWaitingMark(.task)
+        hyper.playWaitingMoment()
         let repeating = animations(hyper).filter { $0.repeatCount == .infinity }
         XCTAssertEqual(repeating.count, 5, "alive's breath, blink, float, sway and hands only")
         XCTAssertEqual(hyper.mark.animation(forKey: HyperEffect.markKey)?.repeatCount, 0)
@@ -167,6 +224,7 @@ final class HyperWaitingTests: XCTestCase {
         let hyper = makeHyper()
         hyper.setMode(.alive, animated: false)
         hyper.setWaitingMark(.meeting)
+        hyper.playWaitingMoment()
         hyper.setMode(.listening, animated: true)
         XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey), "the pill clears the moment")
         XCTAssertEqual(hyper.mark.opacity, 0)
@@ -180,13 +238,13 @@ final class HyperWaitingTests: XCTestCase {
         hyper.setMode(.still, animated: false)
     }
 
-    /// Something starting to wait while Hyper is the pill, or hidden, plays no moment: the mark
-    /// shows when Hyper stands up (or is shown) again, with nothing attached for it.
-    func testNoMomentWhileDictatingOrHidden() {
+    /// What waits, set while Hyper is the pill or hidden, is kept: the mark shows when Hyper
+    /// stands up (or is shown) again, with nothing attached for it; going to nothing while hidden
+    /// attaches no fade.
+    func testAKindSetWhileDictatingOrHiddenIsKept() {
         let hyper = makeHyper()
         hyper.setMode(.listening, animated: false)
         hyper.setWaitingMark(.task)
-        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey))
         XCTAssertEqual(hyper.mark.opacity, 0)
         hyper.setMode(.still, animated: false)
         XCTAssertEqual(hyper.mark.opacity, 1)
@@ -195,7 +253,8 @@ final class HyperWaitingTests: XCTestCase {
         hidden.setMode(.still, animated: false)
         hidden.isHidden = true
         hidden.setWaitingMark(.connector)
-        XCTAssertEqual(keys(hidden), [])
         XCTAssertEqual(hidden.mark.opacity, 1)
+        hidden.setWaitingMark(.none)
+        XCTAssertEqual(keys(hidden), [])
     }
 }

@@ -458,18 +458,16 @@ final class HyperLayer: CALayer {
         }
     }
 
-    /// Something waits, or nothing (spec 391, D-16, R-12). From nothing to a kind, the mark shows
-    /// with one short moment (a pop and three slow pulses, about 10 s, finite and removed when it
-    /// ends; with Reduce motion only a fade). From one kind to another the icon changes at once,
-    /// with no moment. To nothing, the mark fades out. While Hyper is hidden or is the dictating
-    /// pill only the kind is kept: the mark shows when Hyper stands up again, with no moment. The
-    /// same kind again changes nothing.
-    func setWaitingMark(_ kind: HyperWaiting, animated: Bool = true) {
+    /// What waits, or nothing (spec 391, D-16, R-12). Cheap and safe on every draw, hidden or
+    /// shown, inside a transaction with actions disabled: the same kind again does nothing. It
+    /// never plays the moment: from nothing to a kind the mark shows at once and still (what
+    /// already waits at start); from one kind to another the icon swaps; to nothing the mark fades
+    /// out (an explicit animation, opacity only), at once while Hyper is hidden or the pill. The
+    /// moment is `playWaitingMoment`'s, when Rust says something arrived.
+    func setWaitingMark(_ kind: HyperWaiting) {
         guard kind != waitingMark else { return }
-        let arriving = waitingMark == .none
+        let wasShown = mark.opacity > 0
         waitingMark = kind
-        let visible = mode != .listening && !isHidden
-        let moving = animated && visible
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if kind != .none {
@@ -478,26 +476,22 @@ final class HyperLayer: CALayer {
             markIcon.lineWidth = icon.lineWidth
             markIcon.fillColor = icon.filled ? rgb(0xffffff) : nil
         }
-        CATransaction.commit()
-        guard kind != .none else {
-            mark.removeAnimation(forKey: HyperEffect.markKey)
-            CATransaction.begin()
-            if moving {
-                CATransaction.setAnimationDuration(0.25)
-            } else {
-                CATransaction.setDisableActions(true)
-            }
-            showMark(lie: mode == .listening)
-            CATransaction.commit()
-            return
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         showMark(lie: mode == .listening)
         CATransaction.commit()
-        if arriving, moving {
-            mark.add(reduceMotion() ? HyperEffect.markFade() : HyperEffect.markMoment(), forKey: HyperEffect.markKey)
+        if kind == .none {
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+            if wasShown, !isHidden { mark.add(HyperEffect.markFadeOut(), forKey: HyperEffect.markKey) }
         }
+    }
+
+    /// Something arrived (Rust's ring with breathe): the mark's one moment, a pop and three slow
+    /// pulses, finite and removed when it ends; with Reduce motion a fade in only. An explicit
+    /// animation, so it plays inside a transaction with actions disabled. Nothing while Hyper is
+    /// hidden or the dictating pill, or with no mark (call `setWaitingMark` first). Again while it
+    /// plays, it starts over.
+    func playWaitingMoment() {
+        guard waitingMark != .none, !isHidden, mode != .listening else { return }
+        mark.add(reduceMotion() ? HyperEffect.markFade() : HyperEffect.markMoment(), forKey: HyperEffect.markKey)
     }
 
     /// The mark shows while something waits, except while Hyper is the dictating pill.

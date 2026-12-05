@@ -200,10 +200,11 @@ question (2 December 2026).
   each new waiting item of R-17.
   Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
   mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
-  Hyper's head, with a short finite moment when something arrives and then still; still no number
-  on the bubble. The bead on Linux and Windows keeps the violet halo and ring. Showing the icon
-  needs Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour
-  side's to design and is not agreed yet; until it is, R-47 stands as written.
+  Hyper's head, with a short finite moment when something arrives during the run (the ring's
+  breaths) and then still; what already waits when the bubble starts shows still, with no moment;
+  still no number on the bubble. The bead on Linux and Windows keeps the violet halo and ring.
+  Showing the icon needs Rust to tell the bubble what waits, a change to the commands of R-47 that
+  is the behaviour side's to design and is not agreed yet; until it is, R-47 stands as written.
   *Note:* the behaviour side proposed on 5 December 2026, final only once its slice 5 pull request
   is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
   connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the

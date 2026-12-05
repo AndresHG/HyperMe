@@ -159,6 +159,16 @@ enum HyperEffect {
         return a
     }
 
+    /// The mark going away when nothing waits: a short fade out (opacity only, so the same with
+    /// Reduce motion).
+    static func markFadeOut() -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 1
+        a.toValue = 0
+        a.duration = 0.25
+        return a
+    }
+
     /// Reduce motion: a change of state fades in instead of moving.
     static func fade() -> CABasicAnimation {
         let a = CABasicAnimation(keyPath: "opacity")

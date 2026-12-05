@@ -83,23 +83,23 @@ final class HyperRenderTests: XCTestCase {
         // ellipse), so the render shows it passing behind the mark (1b A, a default).
         Case(name: "waiting-task", reduceMotion: false) {
             $0.setMode(.still, animated: false)
-            $0.setWaitingMark(.task, animated: false)
+            $0.setWaitingMark(.task)
         },
         Case(name: "waiting-meeting", reduceMotion: false) {
             $0.setMode(.still, animated: false)
-            $0.setWaitingMark(.meeting, animated: false)
+            $0.setWaitingMark(.meeting)
         },
         Case(name: "waiting-connector", reduceMotion: false) {
             $0.setMode(.still, animated: false)
-            $0.setWaitingMark(.connector, animated: false)
+            $0.setWaitingMark(.connector)
         },
         Case(name: "waiting-other", reduceMotion: false) {
             $0.setMode(.still, animated: false)
-            $0.setWaitingMark(.other, animated: false)
+            $0.setWaitingMark(.other)
         },
         Case(name: "waiting-working", reduceMotion: false) {
             $0.setMode(.working, animated: false)
-            $0.setWaitingMark(.meeting, animated: false)
+            $0.setWaitingMark(.meeting)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let c = HyperEffect.orbitCentre, r = HyperEffect.orbitRadius
@@ -110,7 +110,8 @@ final class HyperRenderTests: XCTestCase {
         // Reduce motion: the mark fades in and settles exactly as the still one.
         Case(name: "reduce-waiting", reduceMotion: true, sameAs: "waiting-meeting") {
             $0.setMode(.still, animated: true)
-            $0.setWaitingMark(.meeting, animated: true)
+            $0.setWaitingMark(.meeting)
+            $0.playWaitingMoment()
         },
         // Reduce motion: the same states arrive by a fade and hold still poses.
         Case(name: "reduce-working", reduceMotion: true, sameAs: "working") { $0.setMode(.working, animated: true) },
