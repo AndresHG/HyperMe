@@ -563,7 +563,7 @@ struct Nothing;
 
 impl CommandHandler for Nothing {
     fn run(&self, _command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
-        Box::pin(async { Ran::Paste })
+        Box::pin(async { Ran::Taken })
     }
 }
 

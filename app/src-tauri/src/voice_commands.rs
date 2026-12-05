@@ -6,7 +6,11 @@
 //!   choice card (1 to 3) when a name fits several tasks, or a best-guess card (↵) when the
 //!   keyword came late (R-13, R-15, R-23, R-24);
 //! - a ticket leaves its preview card; ↵ makes the one write through `run_ticket` (R-16);
-//! - a question goes back to the engine for the question handler; anything else is pasted.
+//! - a question goes back to the engine for the question handler;
+//! - anything else, words the model read as dictation or whose answer was refused, shows the
+//!   "didn't understand" card: ↵ tries again, Paste as text (⌘↵) pastes only on a click. Words
+//!   routed by the name or the command key are never pasted on their own (owner, 5 December
+//!   2026; R-23 as amended).
 //!
 //! The card is shown once the dictation is idle (the runtime's status loop), and its keys come
 //! from card keys; every card also works by click.
@@ -75,9 +79,17 @@ pub struct Said {
 impl Said {
     /// What was said in `command`, before anything is understood of it.
     fn of(command: &Command) -> Said {
+        Said::of_said(
+            command,
+            hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
+        )
+    }
+
+    /// As [`of`](Self::of), said into the process `pid`.
+    fn of_said(command: &Command, pid: Option<i32>) -> Said {
         Said {
             words: command.words.clone(),
-            pid: hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid),
+            pid,
             dictation: command.dictation,
             tool: String::new(),
             text: command.text.clone(),
@@ -267,7 +279,8 @@ fn let_go(ends: &impl Ends, step: Step) {
         | Step::Offline { said, .. }
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
-        | Step::Ticket { said, .. } => ends.end(End::Dropped, &said, None),
+        | Step::Ticket { said, .. }
+        | Step::Unclear { said, .. } => ends.end(End::Dropped, &said, None),
         Step::Mail {
             step,
             said: Some(said),
@@ -305,6 +318,9 @@ pub enum Step {
     },
     /// Undone: ↵ pastes the words as text (R-15).
     Undone { said: Said },
+    /// Not understood (R-23 as amended 5 December 2026): ↵ tries again with a fresh model call,
+    /// Paste as text (⌘↵) pastes the words only when asked, Esc or the card going drops it.
+    Unclear { command: Command, said: Said },
     /// A line to read; with no History entry to keep them, the words for Paste as text (R-20).
     Notice(Option<Said>),
     /// Draft on a mail (spec 381 slice 4): its own steps, on the same card. `said` is `None`
@@ -330,7 +346,8 @@ impl Step {
             | Step::Confirm { said, .. }
             | Step::Ticket { said, .. }
             | Step::Done { said, .. }
-            | Step::Undone { said } => Some(said),
+            | Step::Undone { said }
+            | Step::Unclear { said, .. } => Some(said),
             Step::Notice(said) | Step::Mail { said, .. } => said.as_ref(),
         }
     }
@@ -400,8 +417,8 @@ async fn run(app: AppHandle, command: Command) -> Ran {
     let result = work_out(&app, &command, &mut pending.said).await;
     pending.disarm();
     let said = &pending.said;
-    match result {
-        Ok(Some((step, card))) => {
+    match spoken(result, &command, said) {
+        Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
                 ended(&app, End::Failed, said, None);
@@ -409,7 +426,6 @@ async fn run(app: AppHandle, command: Command) -> Ran {
             crate::runtime::set_command(&app, step, card);
             Ran::Taken
         }
-        Ok(None) => Ran::Paste,
         Err(Handed::Question) => Ran::Question,
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
@@ -419,6 +435,24 @@ async fn run(app: AppHandle, command: Command) -> Ran {
             };
             ended(&app, end, said, None);
             Ran::Failed(message)
+        }
+    }
+}
+
+/// What a spoken command's answer comes to: its card, or the "didn't understand" card when the
+/// router found no command in it (R-23 as amended 5 December 2026: words routed by the name or
+/// the command key are never pasted on their own). Typed text and a Retry from the Commands page
+/// are not routed by the name or the key, and keep their own way (`typed_route`, `for_retry`).
+fn spoken(
+    found: Result<Option<(Step, Option<CommandView>)>, Handed>,
+    command: &Command,
+    said: &Said,
+) -> Result<(Step, Option<CommandView>), Handed> {
+    match found? {
+        Some(found) => Ok(found),
+        None => {
+            let (step, card) = unclear(command.clone(), said.clone());
+            Ok((step, Some(card)))
         }
     }
 }
@@ -663,7 +697,16 @@ async fn work_out(
         .understand_noting(&command.text, &context, &noted)
         .await
     {
-        Understood::Paste | Understood::Refused(_) => Ok(None),
+        Understood::Paste => {
+            said.steps
+                .push("Read as dictation, not a command".to_owned());
+            Ok(None)
+        }
+        Understood::Refused(_) => {
+            said.steps
+                .push("The Commands model's answer was refused".to_owned());
+            Ok(None)
+        }
         Understood::TooLong => Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
         Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
@@ -998,6 +1041,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             confirmed,
         } => Some(undo_done(app, undo, said, confirmed).await),
         Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+        Step::Unclear { command, said } => try_again(app, command, said).await,
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
             Err(other) => {
@@ -1012,6 +1056,83 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         | Step::Notice(_)) => {
             dropped(app, other);
             None
+        }
+    }
+}
+
+/// What Try again on the "didn't understand" card comes to: a card that waits for ↵ or a pick,
+/// or the command's end and why. It never writes (reviews of #539): a change that would save at
+/// once shows the best-guess card, as a Retry from the Commands page does (`for_retry`), and
+/// offline nothing is saved, so Esc or a new dictation while it works can never leave a write
+/// behind. Words still not understood come back to this card.
+enum Tried {
+    Card(Box<(Step, CommandView)>),
+    Ended(End, String),
+}
+
+/// [`Tried`] for the router's answer to the words said again; `open` are the open tasks, read
+/// only for a change.
+fn tried(
+    found: Result<Option<(Step, Option<CommandView>)>, Handed>,
+    command: &Command,
+    said: &Said,
+    open: &[Task],
+) -> Tried {
+    match spoken(found, command, said) {
+        Ok(found) => match for_retry(Some(found), open, false) {
+            Retried::Card(card) => Tried::Card(card),
+            Retried::Ended(end, why) => Tried::Ended(end, why),
+            Retried::Nothing(why) => Tried::Ended(End::Dropped, why),
+        },
+        Err(Handed::Question) => Tried::Ended(
+            End::Dropped,
+            "That reads as a question: ask it in Chat".to_owned(),
+        ),
+        Err(Handed::Failed(message)) if message == TOO_LONG => Tried::Ended(End::TooLong, message),
+        Err(Handed::Failed(message)) => Tried::Ended(End::Failed, message),
+    }
+}
+
+/// Try again on the "didn't understand" card: the same words worked out again with a fresh model
+/// call, within the engine's backstop, and the card that comes of them ([`tried`]). If the
+/// "Trying again…" card is gone by then (Esc, a new dictation, another card), the command ends
+/// dropped with no card. Nothing is ever pasted or written here.
+async fn try_again(app: &AppHandle, command: Command, said: Said) -> Option<(Step, CommandView)> {
+    let shown = crate::runtime::show_command_notice(app, notice("Trying again\u{2026}", ""));
+    // What the first attempt understood goes; the words, where they were said and the steps
+    // so far stay.
+    let mut said = Said {
+        steps: said.steps,
+        retry_of: said.retry_of,
+        ..Said::of_said(&command, said.pid)
+    };
+    said.steps.push("Tried again".to_owned());
+    let found = tokio::time::timeout(
+        hyperme_core::commands::questions::BACKSTOP,
+        work_out(app, &command, &mut said),
+    )
+    .await
+    .unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
+    let open = match &found {
+        Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
+            Ok(store) => store.open().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let tried = tried(found, &command, &said, &open);
+    if !crate::runtime::card_still_shown(app, shown) {
+        said.steps
+            .push("Trying again was dismissed: nothing was done".to_owned());
+        ended(app, End::Dropped, &said, None);
+        return None;
+    }
+    match tried {
+        Tried::Card(card) => Some(*card),
+        Tried::Ended(end, why) => {
+            said.steps.push(why.clone());
+            ended(app, end, &said, None);
+            Some(notice_for(Some(&said), "Not done", &why))
         }
     }
 }
@@ -1033,9 +1154,10 @@ pub async fn second(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> 
 /// command has already ended (`None`). A step with no Paste as text comes back.
 fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
     match step {
-        Step::Confirm { said, .. } | Step::Choose { said, .. } | Step::Ticket { said, .. } => {
-            Ok((said, Some(End::Dropped)))
-        }
+        Step::Confirm { said, .. }
+        | Step::Choose { said, .. }
+        | Step::Ticket { said, .. }
+        | Step::Unclear { said, .. } => Ok((said, Some(End::Dropped))),
         Step::Undone { said } => Ok((said, Some(End::Undone))),
         Step::Notice(Some(said)) => Ok((said, None)),
         other => Err(Box::new(other)),
@@ -1457,6 +1579,26 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
     (Step::Notice(words), view)
 }
 
+/// The "didn't understand" card (R-23 as amended 5 December 2026): the words as heard, as its
+/// quiet line (the note: secondary colour, cut at the card's width; style coordinator), Try
+/// again (↵) and Paste as text (⌘↵), which pastes only when asked.
+fn unclear(command: Command, said: Said) -> (Step, CommandView) {
+    let view = CommandView {
+        serial: 0,
+        step: CommandStep::Confirm,
+        title: "Didn\u{2019}t understand".to_owned(),
+        lines: vec![],
+        options: vec![],
+        main: Some("Try again".to_owned()),
+        second: Some("Paste as text".to_owned()),
+        attention: None,
+        similar: Vec::new(),
+        note: Some(said.words.clone()),
+        draft: None,
+    };
+    (Step::Unclear { command, said }, view)
+}
+
 fn done_card(title: &str, lines: Vec<String>) -> CommandView {
     CommandView {
         serial: 0,
@@ -1669,6 +1811,147 @@ mod tests {
         assert_eq!(command.words, "add a task call the bank");
         assert_eq!(command.dictation, None);
         assert_eq!(command.trace_key, None);
+    }
+
+    fn spoken_command() -> Command {
+        Command {
+            text: "add a task to check the mark today".to_owned(),
+            words: "Hyper, add a task to check the mark today".to_owned(),
+            dictation: Some(7),
+            app: Some("TextEdit".to_owned()),
+            selection: None,
+            trace_key: Some(1),
+        }
+    }
+
+    /// #539 AC-1, AC-5 (R-23 as amended 5 December 2026): words routed by the name or the
+    /// command key that the router finds no command in (the model said `just_dictation`, its
+    /// answer was refused, or the classifier read them as dictation: all `Ok(None)`) never go
+    /// back to be pasted: they get the "didn't understand" card, with the words, Try again (↵)
+    /// and Paste as text (⌘↵). Every other answer passes through as it was.
+    #[test]
+    fn a_spoken_command_not_understood_asks_and_never_pastes() {
+        let command = spoken_command();
+        let mut heard = said(Some(7));
+        heard.words = command.words.clone();
+        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard) else {
+            panic!("no card for words not understood");
+        };
+        let Step::Unclear {
+            command: kept,
+            said: kept_said,
+        } = &step
+        else {
+            panic!("not the didn't-understand step");
+        };
+        assert_eq!(kept, &command, "Try again works out the same words");
+        assert_eq!(kept_said.words, command.words);
+        assert_eq!(card.step, CommandStep::Confirm);
+        assert_eq!(card.title, "Didn\u{2019}t understand");
+        assert!(card.lines.is_empty());
+        assert_eq!(card.note.as_deref(), Some(command.words.as_str()));
+        assert_eq!(card.main.as_deref(), Some("Try again"));
+        assert_eq!(card.second.as_deref(), Some("Paste as text"));
+        // ↵ tries again, ⌘↵ pastes, Esc drops: nothing on its own.
+        use hyperme_platform::card_keys::CardKey;
+        assert_eq!(
+            crate::pill::Card::Command(card).keys(),
+            [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
+        );
+
+        // #539 AC-6: the done card's Undo answers ⌘Z only; ↵ does nothing there (style
+        // coordinator, 5 December 2026: a plain Undo that still fired on ↵ would repeat the slip).
+        assert_eq!(
+            crate::pill::Card::Command(done_card("Added", vec!["Check the mark".to_owned()]))
+                .keys(),
+            [CardKey::CmdZ, CardKey::Escape]
+        );
+
+        // A card, a question and a failure pass through unchanged.
+        let (notice_step, notice_view) = notice_for(Some(&heard), "No task", "");
+        assert!(matches!(
+            spoken(Ok(Some((notice_step, Some(notice_view)))), &command, &heard),
+            Ok((Step::Notice(_), Some(_)))
+        ));
+        assert!(matches!(
+            spoken(Err(Handed::Question), &command, &heard),
+            Err(Handed::Question)
+        ));
+        assert!(matches!(
+            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
+            Err(Handed::Failed(m)) if m == "Groq: offline"
+        ));
+    }
+
+    /// #539 AC-2 (reviews of #539): Try again never writes: a change that would save at once
+    /// shows the best-guess card that waits for ↵, offline saves nothing, words still not
+    /// understood come back to the same card, a ticket shows its preview; a question, a failure
+    /// and the deadline end the command with their own outcome.
+    #[test]
+    fn try_again_waits_for_enter_and_never_writes() {
+        let command = spoken_command();
+        let heard = said(Some(7));
+        let card = |t: Tried| match t {
+            Tried::Card(card) => card.0,
+            Tried::Ended(end, why) => panic!("ended {end:?}: {why}"),
+        };
+        let apply = Step::Apply {
+            plan: which_report(),
+            said: heard.clone(),
+            title: "Done",
+            lines: vec![],
+        };
+        assert!(matches!(
+            card(tried(Ok(Some((apply, None))), &command, &heard, &[])),
+            Step::Confirm { .. }
+        ));
+        assert!(matches!(
+            card(tried(Ok(None), &command, &heard, &[])),
+            Step::Unclear { .. }
+        ));
+        let ticket = Step::Ticket {
+            plan: ticket_plan(),
+            said: heard.clone(),
+        };
+        let view = ticket_card(&ticket_plan(), &heard);
+        assert!(matches!(
+            card(tried(Ok(Some((ticket, Some(view)))), &command, &heard, &[])),
+            Step::Ticket { .. }
+        ));
+        let offline = Step::Offline {
+            task: task_actions::offline("check the mark", 0, date!(2026 - 12 - 05)),
+            said: heard.clone(),
+        };
+        let ends = |found| match tried(found, &command, &heard, &[]) {
+            Tried::Ended(end, _) => end,
+            Tried::Card(_) => panic!("a card"),
+        };
+        assert_eq!(ends(Ok(Some((offline, None)))), End::Failed);
+        assert_eq!(ends(Err(Handed::Question)), End::Dropped);
+        assert_eq!(
+            ends(Err(Handed::Failed("Groq: offline".into()))),
+            End::Failed
+        );
+        assert_eq!(ends(Err(Handed::Failed(TOO_LONG.into()))), End::TooLong);
+    }
+
+    /// #539 AC-3, AC-4: on the "didn't understand" card, Paste as text ends the command
+    /// dropped (it pastes only when asked), and so do Esc and the card going by itself, in one
+    /// row that keeps the words' History entry.
+    #[test]
+    fn the_unclear_card_ends_dropped_whichever_way_it_goes() {
+        use hyperme_platform::history::CommandOutcome as O;
+        let unclear_step = || unclear(spoken_command(), said(Some(7))).0;
+        assert!(matches!(
+            pasting(unclear_step()),
+            Ok((_, Some(End::Dropped)))
+        ));
+        let app = Rows::default();
+        let_go(&app, unclear_step());
+        let rows = rows(&app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome, O::Dropped);
+        assert_eq!(*app.finished.lock().unwrap(), 0, "History keeps the words");
     }
 
     fn said(dictation: Option<i64>) -> Said {

@@ -1149,6 +1149,52 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
+// #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
+// card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
+// for named words the model read as dictation shows the words, Try again (↵, the main button) and
+// Paste as text (⌘↵), which pastes only on a click.
+test('pill-command-cards', async ({ page }) => {
+  // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size`).
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, options: [], second: null, attention: null, similar: [], note: null, ...over });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const undo = page.locator('#card .keys button', { hasText: 'Undo' });
+  await expect(undo).toHaveText('Undo⌘Z');
+  await expect(page.locator('#card .keys button.main')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('pill-command-done.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await undo.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3]);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card h1')).toHaveText('Didn\u2019t understand');
+  // The words in the quiet line (secondary colour), not a strong one.
+  await expect(page.locator('#card .line')).toHaveText('Hyper, add a task to check the mark today');
+  await expect(page.locator('#card .line.strong')).toHaveCount(0);
+  await expect(page.locator('#card .keys button.main')).toHaveText('Try again↵');
+  const paste = page.locator('#card .keys button', { hasText: 'Paste as text' });
+  await expect(paste).toHaveText('Paste as text⌘↵');
+  await expect(paste).not.toHaveClass(/main/);
+  await expect(page).toHaveScreenshot('pill-command-unclear.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Nothing is pasted until Paste as text is clicked.
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second'))).toEqual([]);
+  await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3, 4]);
+  // A fresh card (Rust answers each card once): Paste as text sends its second action.
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 5, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
+  await paste.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+});
+
 test('pill', async ({ page }) => {
   await open(page, 'pill.html', { width: 360, height: 300 });
   await page.evaluate(() => window.__mockEmit('card', {

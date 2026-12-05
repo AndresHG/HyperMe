@@ -1749,13 +1749,17 @@ pub fn answer_to_home(app: &AppHandle) -> i64 {
 }
 
 /// Keeps a voice command's first step and card for when the dictation is idle (spec 27, slice
-/// 6). Replaces any earlier one.
+/// 6). Replaces any earlier one, which ends as let go, so it still leaves its one log row
+/// (review of #539).
 pub fn set_command(
     app: &AppHandle,
     step: crate::voice_commands::Step,
     card: Option<pill::CommandView>,
 ) {
-    lock(app).command_pending = Some((step, card));
+    let earlier = lock(app).command_pending.replace((step, card));
+    if let Some((earlier, _)) = earlier {
+        crate::voice_commands::dropped(app, earlier);
+    }
 }
 
 /// The voice-command models for the providers in use, if they could be built.
@@ -1797,7 +1801,12 @@ fn arm_command_card(
             let said = step.said().cloned();
             crate::voice_commands::dropped(app, step);
             let parked = crate::voice_commands::passive(view, said.as_ref());
-            lock(app).command_pending = Some((parked.0, Some(parked.1)));
+            // The new dictation's own command, if it has one waiting, comes first: the parked
+            // card is only information and never takes its place (review of #539).
+            let mut shared = lock(app);
+            if shared.command_pending.is_none() {
+                shared.command_pending = Some((parked.0, Some(parked.1)));
+            }
             return;
         }
         let (serial, replaced) = shared.command.arm(step);
@@ -1863,8 +1872,16 @@ pub fn command_serial(app: &AppHandle) -> Option<u64> {
 }
 
 /// Shows a card that waits on nothing, while a step runs ("Creating…").
-pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) {
+/// Returns the view's generation, for [`card_still_shown`].
+pub fn show_command_notice(app: &AppHandle, view: pill::CommandView) -> u64 {
     show_card(app, pill::Card::Command(view), false);
+    lock(app).generation
+}
+
+/// Whether the view shown at `generation` is still the one on the panel: nothing has replaced it
+/// or put it away (Esc, a new dictation, another card).
+pub fn card_still_shown(app: &AppHandle, generation: u64) -> bool {
+    lock(app).generation == generation
 }
 
 /// A command card's main button, or its key: Save, Create, Undo (⌘Z), Paste as text (↵). Only
