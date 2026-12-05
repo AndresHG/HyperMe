@@ -56,6 +56,12 @@ pub enum Ran {
 /// Esc on the pill drops the future.
 pub trait CommandHandler: Send + Sync {
     fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>>;
+
+    /// Whether the answer card on screen is a mail thread's (spec 381 R-23): a draft's words
+    /// then go to the router rather than ending as an edit with nothing selected.
+    fn in_mail_thread(&self) -> bool {
+        false
+    }
 }
 
 /// Commands.
@@ -77,6 +83,16 @@ impl Commands {
             handler,
             table: KeywordTable::new(&super::keywords::rows(config)),
         }
+    }
+
+    /// Whether words that read as an edit, said with nothing selected, go to the router anyway
+    /// (spec 381 R-21, R-23): those a 0.3 row names, "summarize the mail from Alex" (the
+    /// `mail` row), and a draft's words while a mail thread's answer card is open. The rows
+    /// exist only with the 0.3 switch on, so with it off nothing changes (spec 151).
+    pub fn wins_over_edit(&self, text: &str) -> bool {
+        let rows = self.table.rows_said(text);
+        rows.contains(&crate::mail::summary::SUMMARY_ROW)
+            || (rows.contains(&crate::mail::summary::DRAFT_REPLY) && self.handler.in_mail_thread())
     }
 
     /// Whether words said over a selection are a command rather than an edit (R-5): a keyword

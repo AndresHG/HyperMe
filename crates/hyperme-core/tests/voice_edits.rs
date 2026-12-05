@@ -1409,3 +1409,76 @@ async fn the_command_key_routes_without_the_name() {
     .await;
     assert!(position(&log, "command: ").is_none());
 }
+
+/// Spec 381 slice 5 (R-21, R-23; second review of PR 521): with the 0.3 switch on and nothing
+/// selected, "summarize the mail from …" in English and Spanish reaches the command handler
+/// although it opens with an edit's verb; a draft's words do too while a mail thread's answer
+/// card is open. With text selected they stay edits, and with the switch off everything is as
+/// spec 151 says ("Select text first").
+#[tokio::test(start_paused = true)]
+async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
+    let mail = |log: &Log, v0_3: bool, in_mail: bool| FakeEdits {
+        v0_3,
+        in_mail,
+        ..with_commands(log, Some(Ran::Taken), Some(Asked::Answered))
+    };
+    for said in [
+        "Hyper, summarize the mail from Alex",
+        "Hyper, resume el correo de Álex",
+    ] {
+        let log = Log::new();
+        let mut h = engine(&log, said, mail(&log, true, false));
+        dictate(&h).await;
+        h.until(&Status::Acted).await;
+        assert!(
+            position(&log, "command: ").is_some(),
+            "{said}: {:?}",
+            log.entries()
+        );
+
+        let log = Log::new();
+        let mut h = engine(&log, said, mail(&log, false, false));
+        dictate(&h).await;
+        h.until(&Status::SelectTextFirst).await;
+        assert!(
+            position(&log, "command: ").is_none(),
+            "{said}: off as before"
+        );
+    }
+    // A draft's words: only while a mail thread's answer card is open.
+    for said in ["Hyper, make it shorter", "Hyper, hazlo más corto"] {
+        let log = Log::new();
+        let mut h = engine(&log, said, mail(&log, true, true));
+        dictate(&h).await;
+        h.until(&Status::Acted).await;
+        assert!(
+            position(&log, "command: ").is_some(),
+            "{said}: {:?}",
+            log.entries()
+        );
+
+        let log = Log::new();
+        let mut h = engine(&log, said, mail(&log, true, false));
+        dictate(&h).await;
+        h.until(&Status::SelectTextFirst).await;
+        assert!(
+            position(&log, "command: ").is_none(),
+            "{said}: no mail card"
+        );
+    }
+    // With text selected, an edit stays an edit.
+    let log = Log::new();
+    let edits = FakeEdits {
+        v0_3: true,
+        in_mail: true,
+        commands: Some(FakeCommands {
+            log: log.clone(),
+            ran: Some(Ran::Taken),
+        }),
+        ..FakeEdits::on(FakeSelection::text(&log, SELECTED))
+    };
+    let mut h = engine(&log, "Hyper, make it shorter", edits);
+    dictate(&h).await;
+    h.until(&replaced()).await;
+    assert!(position(&log, "command: ").is_none(), "{:?}", log.entries());
+}

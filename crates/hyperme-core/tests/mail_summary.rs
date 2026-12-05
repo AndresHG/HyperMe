@@ -95,6 +95,15 @@ fn ac14_the_finder_picks_one_thread_by_the_senders_name() {
     assert!(matches!(find("the mail from Sam", &cache, now()), Found::One(m) if m.id == "t-2"));
     // Name and subject words together.
     assert!(matches!(find("Alex invoice", &cache, now()), Found::One(m) if m.id == "t-1"));
+    // Second review of PR 521: a possessive's lone "s" names nothing.
+    assert!(matches!(find("Alex's invoice", &cache, now()), Found::One(m) if m.id == "t-1"));
+    // Stage 3 gave no words: the whole request, its keywords left out, still names the thread.
+    assert!(
+        matches!(find("summarize the mail from Sam", &cache, now()), Found::One(m) if m.id == "t-2")
+    );
+    assert!(
+        matches!(find("resúmeme el correo de Sam", &cache, now()), Found::One(m) if m.id == "t-2")
+    );
 }
 
 /// AC-14 (R-21): two threads from the same sender are both shown, newest first, and the finder
@@ -430,6 +439,59 @@ fn ac14_keyword_rows_route_summaries_in_both_languages() {
                 if tools.iter().any(|t| t == SUMMARIZE_MAIL)),
             "{said}"
         );
+    }
+}
+
+/// Second review of PR 521: the `mail` row counts only when its words open the command, so a
+/// sure task or ticket keeps its row, in both languages; a request that opens with them still
+/// routes to the summary.
+#[test]
+fn the_mail_row_leaves_tasks_and_tickets_alone() {
+    use hyperme_core::commands::keywords::Confidence;
+    let text = format!(
+        "{DEFAULT_CONFIG}\n\
+         [[connectors.custom]]\nid = \"gh\"\nname = \"GitHub\"\n\
+         url = \"https://example.test/mcp\"\nauth = \"bearer\"\n"
+    );
+    let mut config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+    config.preview.v0_3 = true;
+    let table = KeywordTable::new(&keywords::rows(&config));
+    let github = hyperme_core::connector_settings::registry(None, &config.connectors)
+        .unwrap()
+        .get("gh")
+        .unwrap()
+        .clone();
+    let issue = hyperme_core::commands::tools::ListedTool {
+        name: "create_issue".to_owned(),
+        description: "create_issue on GitHub".to_owned(),
+        input_schema: serde_json::json!({"type": "object", "properties": {"title": {"type": "string"}}}),
+    };
+    let registry = ToolRegistry::built_in()
+        .with_mail(true)
+        .with_connector(&github, &[issue]);
+    for (said, row) in [
+        (
+            "remind me to summarise the email from the bank tomorrow",
+            "tasks",
+        ),
+        ("recuérdame resumir el correo del banco mañana", "tasks"),
+        ("recuérdame que resume el correo de Álex", "tasks"),
+        ("create a ticket to summarize the email digest", "ticket"),
+    ] {
+        // A hit on its own row, as before 0.3, never a miss for the classifier.
+        match table.stage1(&registry, said) {
+            Stage1::Hit {
+                command,
+                confidence,
+                ..
+            } => {
+                assert_eq!(command, row, "{said}");
+                if row == "tasks" {
+                    assert_eq!(confidence, Confidence::High, "{said}");
+                }
+            }
+            other => panic!("{said}: {other:?}"),
+        }
     }
 }
 

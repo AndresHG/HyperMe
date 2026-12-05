@@ -223,7 +223,10 @@ impl Threads for AppHandle {
         mail: &hyperme_platform::history::MailRef,
         title: &str,
     ) -> Result<(), String> {
-        crate::runtime::with_history_mut(self, |h| h.tie_mail(thread, mail, title))
+        crate::runtime::with_history_mut(self, |h| h.tie_mail(thread, mail, title))?;
+        // Anything kept under a reused id belonged to another thread (review of PR 521).
+        crate::mail_summary::clear(thread);
+        Ok(())
     }
 }
 
@@ -939,7 +942,9 @@ pub async fn chat_regenerate(
     let last = turns.last().ok_or("This chat has no question")?.clone();
     // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
     // redone from a follow-up, so Regenerate is hidden there and refused here.
-    crate::mail_summary::regenerable(last.answer.as_deref())?;
+    if crate::runtime::with_history(&app, |h| h.mail_ref(thread))?.is_some() {
+        crate::mail_summary::regenerable(last.answer.as_deref())?;
+    }
     // The old answer stays until the new one has come, and the model does not see it (review
     // of PR 348); then it is taken back.
     let (thread, answered) = ask_in_page(

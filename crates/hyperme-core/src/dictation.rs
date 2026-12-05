@@ -788,8 +788,10 @@ where
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
             let early = match (&routed, commands.as_ref()) {
+                // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
+                // router even when they open with an edit's verb ("summarize …").
                 (Route::Command { text }, Some(c))
-                    if !is_question(text) && !reads_as_edit(text) =>
+                    if !is_question(text) && (!reads_as_edit(text) || c.wins_over_edit(text)) =>
                 {
                     Some((c, text.clone(), None))
                 }
@@ -925,7 +927,12 @@ where
                     .await;
                 }
                 // R-4: nothing selected. Words that read as an edit say "Select text first".
-                Some((command, None)) if edit::reads_as_edit(&command, &edits.config.verbs) => {
+                Some((command, None))
+                    if edit::reads_as_edit(&command, &edits.config.verbs)
+                        && !commands
+                            .as_ref()
+                            .is_some_and(|c| c.wins_over_edit(&command)) =>
+                {
                     discard(history);
                     trace.end(Outcome::Cancelled);
                     emit(Status::SelectTextFirst);

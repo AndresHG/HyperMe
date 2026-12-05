@@ -43,6 +43,8 @@ pub struct ChatDraft {
     pub said: Vec<String>,
     /// A draft of this thread is already saved: the card says a second one is made (R-20b).
     pub second: bool,
+    /// The thread's turns when the draft was asked, as data for the request (R-15).
+    pub earlier: Vec<hyperme_core::chat::Earlier>,
 }
 
 impl std::fmt::Debug for ChatDraft {
@@ -464,7 +466,11 @@ mod app {
             Ok((connector, ready)) => {
                 if let Some(chat) = &target.chat {
                     // The last draft shown, in memory only, for "make it shorter" (R-24).
-                    crate::mail_summary::shown(chat.thread, &ready.body);
+                    crate::mail_summary::shown(
+                        chat.thread,
+                        &crate::mail_summary::mail_of(&target),
+                        &ready.body,
+                    );
                 }
                 let card = DraftCard {
                     target,
@@ -577,20 +583,13 @@ mod app {
         };
         // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
         // turns and the last draft as data.
-        let earlier = match &target.chat {
-            Some(chat) => crate::runtime::with_history(app, |h| h.turns(chat.thread))
-                .map(|turns| crate::chats::earlier_of(turns, None))
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let last = target
-            .chat
-            .as_ref()
-            .and_then(|c| crate::mail_summary::last_draft(c.thread));
+        let last = target.chat.as_ref().and_then(|c| {
+            crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
+        });
         let inputs = match &target.chat {
             Some(chat) => Inputs {
                 words: Some(&chat.words),
-                earlier: &earlier,
+                earlier: &chat.earlier,
                 last_draft: last.as_ref().map(|l| l.text.as_str()),
                 ..inputs
             },
@@ -724,10 +723,8 @@ mod app {
         .await;
         match end {
             Ok(DraftEnd::Saved { link }) => {
-                if let Some(chat) = &card.target.chat {
-                    // The thread keeps the line, never the draft (R-24).
-                    crate::mail_summary::saved(app, chat);
-                }
+                // The thread keeps the line, never the draft (R-24).
+                crate::mail_summary::saved(app, &card.target);
                 said.steps.push("Saved after ↵".to_owned());
                 said.link.clone_from(&link);
                 crate::voice_commands::ended(app, End::Confirmed, &said, None);

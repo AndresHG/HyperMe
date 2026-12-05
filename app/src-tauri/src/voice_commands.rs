@@ -39,6 +39,11 @@ impl CommandHandler for AppCommands {
     fn run(&self, command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
         Box::pin(run(self.0.clone(), command))
     }
+
+    /// Spec 381 R-23: a mail thread's answer card is on screen.
+    fn in_mail_thread(&self) -> bool {
+        crate::mail_summary::open_in_mail(&self.0).is_some()
+    }
 }
 
 /// What was said, carried through a command's cards: the words for Paste as text, the process

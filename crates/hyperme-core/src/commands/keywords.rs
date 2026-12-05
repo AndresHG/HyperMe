@@ -25,6 +25,11 @@ pub struct KeywordRow {
     /// The tools offered when the row matches: names, or patterns with `*` for connector tools
     /// (`*__create_issue`).
     pub tools: Vec<String>,
+    /// The row matches only when one of its keywords opens the command, so the same words later
+    /// in another command ("remind me to summarise the email from the bank") leave it alone
+    /// (spec 381, review of PR 521). Off by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
 }
 
 /// How sure stage 1 is.
@@ -213,7 +218,11 @@ impl KeywordTable {
         let folded: Vec<String> = said.iter().map(|w| dictionary::key(w)).collect();
         self.rows
             .iter()
-            .filter(|(_, keywords)| keywords.iter().any(|k| find(k, &said, &folded).is_some()))
+            .filter(|(row, keywords)| {
+                keywords
+                    .iter()
+                    .any(|k| find(k, &said, &folded).is_some_and(|f| !row.opens || f.start == 0))
+            })
             .map(|(row, _)| row.command.as_str())
             .collect()
     }
@@ -230,6 +239,9 @@ impl KeywordTable {
             let Some(at) = found.iter().map(|f| f.start).min() else {
                 continue;
             };
+            if row.opens && at != 0 {
+                continue;
+            }
             let tools = row_tools(registry, row);
             if !tools.is_empty() {
                 matched.push((row, at, tools, found));

@@ -170,12 +170,15 @@ tools = ["create_event"]
 [[commands.keywords]]
 command = "mail"
 description = "summarize one email thread"
+# Only when the command opens with these words, so "remind me to summarise the email from the
+# bank" stays a task.
 words = [
-  "summarize the mail", "summarise the mail", "summarize the email", "summarise the email",
-  "summarize … mail", "summarise … mail", "summarize … email", "summarise … email",
-  "resume el correo", "resúmeme el correo", "resume … correo", "resúmeme … correo",
+  "summarize the mail from", "summarise the mail from", "summarize the email from",
+  "summarise the email from", "summarize the emails from", "summarise the emails from",
+  "resume el correo de", "resúmeme el correo de", "resume el email de", "resúmeme el email de",
 ]
 tools = ["summarize_mail"]
+opens = true
 
 # A draft asked in a mail thread in Chat (0.3 preview, spec 381 R-23): offered only there, so
 # these words mean nothing new anywhere else.

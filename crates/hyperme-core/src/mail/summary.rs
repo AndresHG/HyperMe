@@ -24,17 +24,51 @@ pub const SUMMARIZE_MAIL: &str = "summarize_mail";
 /// offered only there.
 pub const DRAFT_REPLY: &str = "draft_reply";
 
+/// The keyword row of "summarize the mail from …" in the commands config.
+pub const SUMMARY_ROW: &str = "mail";
+
 /// How far back the finder looks: the mail cache's two weeks (R-21).
 pub const LOOKBACK: Duration = Duration::days(14);
 
 /// The most threads a choice card shows (spec 27, R-24: 1, 2, 3).
 pub const MAX_CHOICES: usize = 3;
 
-/// Words of the request that name no thread: "the mail from", "el correo de".
-const FILLER: [&str; 28] = [
-    "the", "a", "an", "mail", "mails", "email", "emails", "e", "from", "about", "of", "on",
-    "thread", "message", "my", "de", "del", "el", "la", "los", "las", "un", "una", "correo",
-    "correos", "sobre", "hilo", "mi",
+/// Words of the request that name no thread: "summarize the mail from", "resume el correo
+/// de", so the whole request names its thread when stage 3 gave no words.
+const FILLER: [&str; 33] = [
+    "the",
+    "a",
+    "an",
+    "mail",
+    "mails",
+    "email",
+    "emails",
+    "e",
+    "from",
+    "about",
+    "of",
+    "on",
+    "thread",
+    "message",
+    "my",
+    "de",
+    "del",
+    "el",
+    "la",
+    "los",
+    "las",
+    "un",
+    "una",
+    "correo",
+    "correos",
+    "sobre",
+    "hilo",
+    "mi",
+    "summarize",
+    "summarise",
+    "resume",
+    "resumeme",
+    "please",
 ];
 
 /// What the finder found (R-21).
@@ -56,6 +90,8 @@ pub fn find<'a>(words: &str, threads: &'a [MailMeta], now: UtcDateTime) -> Found
     let said: Vec<String> = folded_words(words)
         .into_iter()
         .filter(|w| !FILLER.contains(&w.as_str()))
+        // "Alex's" splits into "alex" and "s": a lone letter names nothing; a digit may.
+        .filter(|w| w.chars().count() > 1 || w.chars().all(|c| c.is_ascii_digit()))
         .collect();
     if said.is_empty() {
         return Found::None;

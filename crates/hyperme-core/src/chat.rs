@@ -89,7 +89,8 @@ pub trait ToolRunner {
 }
 
 /// The runner of a request that offers no tool: nothing to run.
-struct NoTools;
+#[derive(Debug)]
+pub struct NoTools;
 
 impl ToolRunner for NoTools {
     async fn run(&self, tool: &str, _: &Value) -> Result<String, String> {

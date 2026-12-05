@@ -9,7 +9,7 @@
 //! needed it (R-14). The last draft shown in a Chat thread is kept here, in memory, and gone on
 //! restart (R-24).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hyperme_platform::history::MailRef;
@@ -92,53 +92,73 @@ impl std::fmt::Debug for LastDraft {
     }
 }
 
-/// What this run of the app remembers per Chat thread; never written to disk (R-24).
+/// What this run of the app remembers per Chat thread, each entry with the mail thread it is
+/// about: SQLite may give a deleted thread's id to a new one, so an entry is used only for the
+/// same mail thread, and a new tie clears the id (second review of PR 521). Never written to
+/// disk (R-24).
 #[derive(Default)]
 struct Memory {
-    drafts: BTreeMap<i64, LastDraft>,
+    drafts: BTreeMap<i64, (MailRef, LastDraft)>,
     /// Threads whose read the user said yes to on "Read this thread?" (R-14b).
-    approved: BTreeSet<i64>,
+    approved: BTreeMap<i64, MailRef>,
 }
 
 static MEMORY: Mutex<Memory> = Mutex::new(Memory {
     drafts: BTreeMap::new(),
-    approved: BTreeSet::new(),
+    approved: BTreeMap::new(),
 });
 
 fn memory() -> MutexGuard<'static, Memory> {
     MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The last draft shown in `thread`, if any.
-pub fn last_draft(thread: i64) -> Option<LastDraft> {
-    memory().drafts.get(&thread).cloned()
+/// The last draft shown in `thread` about `mail`, if any.
+pub fn last_draft(thread: i64, mail: &MailRef) -> Option<LastDraft> {
+    memory()
+        .drafts
+        .get(&thread)
+        .filter(|(about, _)| about == mail)
+        .map(|(_, draft)| draft.clone())
 }
 
-/// A draft of `thread` is on its card now (R-24). Whether one was saved before stays.
-pub fn shown(thread: i64, text: &str) {
-    let mut memory = memory();
-    let saved = memory.drafts.get(&thread).is_some_and(|d| d.saved);
-    memory.drafts.insert(
+/// A draft of `thread` about `mail` is on its card now (R-24). Whether one was saved before
+/// stays.
+pub fn shown(thread: i64, mail: &MailRef, text: &str) {
+    let saved = last_draft(thread, mail).is_some_and(|d| d.saved);
+    memory().drafts.insert(
         thread,
-        LastDraft {
-            text: text.to_owned(),
-            saved,
-        },
+        (
+            mail.clone(),
+            LastDraft {
+                text: text.to_owned(),
+                saved,
+            },
+        ),
     );
 }
 
-fn mark_saved(thread: i64) {
-    if let Some(draft) = memory().drafts.get_mut(&thread) {
+fn mark_saved(thread: i64, mail: &MailRef) {
+    if let Some((about, draft)) = memory().drafts.get_mut(&thread)
+        && about == mail
+    {
         draft.saved = true;
     }
 }
 
-fn approve(thread: i64) {
-    memory().approved.insert(thread);
+fn approve(thread: i64, mail: &MailRef) {
+    memory().approved.insert(thread, mail.clone());
 }
 
-fn approved(thread: i64) -> bool {
-    memory().approved.contains(&thread)
+fn approved(thread: i64, mail: &MailRef) -> bool {
+    memory().approved.get(&thread) == Some(mail)
+}
+
+/// Clears what memory holds for `thread`: it was just tied to a mail thread, so anything kept
+/// under its id belonged to another (second review of PR 521).
+pub fn clear(thread: i64) {
+    let mut memory = memory();
+    memory.drafts.remove(&thread);
+    memory.approved.remove(&thread);
 }
 
 /// Forgets every thread for which `alive` says no: a thread deleted, expired or closed with
@@ -146,7 +166,7 @@ fn approved(thread: i64) -> bool {
 pub fn forget(alive: impl Fn(i64) -> bool) {
     let mut memory = memory();
     memory.drafts.retain(|thread, _| alive(*thread));
-    memory.approved.retain(|thread| alive(*thread));
+    memory.approved.retain(|thread, _| alive(*thread));
 }
 
 // --- Cards -----------------------------------------------------------------------------------
@@ -199,9 +219,15 @@ pub fn choice(thread: &hyperme_core::sync::MailMeta) -> Choice {
 }
 
 /// A draft asked in the mail thread `in_mail` with the follow-up `words` (R-15, R-19, R-20b):
-/// `turns` are the thread's questions so far, all the user's own words.
-pub fn chat_target(in_mail: &InMail, words: &str, turns: Vec<String>) -> Target {
-    let mut said = turns;
+/// `earlier` are the thread's turns so far, read when the draft is routed, before the answer
+/// card can close and, with Keep chats off, take the thread (second review of PR 521). Their
+/// questions are all the user's own words.
+pub fn chat_target(
+    in_mail: &InMail,
+    words: &str,
+    earlier: Vec<hyperme_core::chat::Earlier>,
+) -> Target {
+    let mut said: Vec<String> = earlier.iter().map(|e| e.question.clone()).collect();
     said.push(words.to_owned());
     Target {
         account: in_mail.mail.account.clone(),
@@ -210,7 +236,8 @@ pub fn chat_target(in_mail: &InMail, words: &str, turns: Vec<String>) -> Target 
             thread: in_mail.thread,
             words: words.to_owned(),
             said,
-            second: last_draft(in_mail.thread).is_some_and(|d| d.saved),
+            second: last_draft(in_mail.thread, &in_mail.mail).is_some_and(|d| d.saved),
+            earlier,
         }),
     }
 }
@@ -222,6 +249,14 @@ pub fn regenerable(answer: Option<&str>) -> Result<(), String> {
         Err("A draft is redone from a follow-up: say what to change".to_owned())
     } else {
         Ok(())
+    }
+}
+
+/// The mail thread a draft's target answers.
+pub fn mail_of(target: &Target) -> MailRef {
+    MailRef {
+        account: target.account.clone(),
+        thread: target.thread.clone(),
     }
 }
 
@@ -499,10 +534,11 @@ mod app {
         in_mail: &InMail,
         said: &Said,
     ) -> (crate::voice_commands::Step, Option<CommandView>) {
-        let turns = crate::runtime::with_history(app, |h| h.turns(in_mail.thread))
-            .map(|turns| turns.into_iter().map(|t| t.question).collect())
+        // Read now, while the thread is sure to exist (Keep chats off, R-24a).
+        let earlier = crate::runtime::with_history(app, |h| h.turns(in_mail.thread))
+            .map(|turns| crate::chats::earlier_of(turns, None))
             .unwrap_or_default();
-        let target = chat_target(in_mail, &said.text, turns);
+        let target = chat_target(in_mail, &said.text, earlier);
         let mut said = said.clone();
         said.account = Some(target.account.clone());
         (mail(Step::Start(target), said), None)
@@ -521,8 +557,11 @@ mod app {
     }
 
     /// ↵ saved the draft (R-20b, R-24).
-    pub fn saved(app: &AppHandle, chat: &ChatDraft) {
-        mark_saved(chat.thread);
+    pub fn saved(app: &AppHandle, target: &Target) {
+        let Some(chat) = &target.chat else {
+            return;
+        };
+        mark_saved(chat.thread, &mail_of(target));
         note(app, chat, SAVED);
     }
 
@@ -535,15 +574,6 @@ mod app {
             && let Some(chat) = &card.target.chat
         {
             note(app, chat, DROPPED);
-        }
-    }
-
-    /// The runner of a mail turn: it offers no tools, so nothing is ever run.
-    struct NoTools;
-
-    impl hyperme_core::chat::ToolRunner for NoTools {
-        async fn run(&self, tool: &str, _: &serde_json::Value) -> Result<String, String> {
-            Err(format!("{tool} is not available"))
         }
     }
 
@@ -586,7 +616,8 @@ mod app {
             }
         };
         let place = crate::mail_draft::place(app, &mail.account)?;
-        let ok_to_read = approve_new || thread.is_some_and(approved);
+        let ok_to_read = approve_new || thread.is_some_and(|t| approved(t, &mail));
+        let approved_mail = mail.clone();
         let reader = app.clone();
         let read = Box::pin(async move { read(&reader, &place, &mail, ok_to_read).await });
         let turn = crate::chats::MailTurn {
@@ -602,11 +633,11 @@ mod app {
             except,
             question,
             from,
-            &NoTools,
+            &hyperme_core::chat::NoTools,
             Some(turn),
             |t| {
                 if approve_new {
-                    approve(t);
+                    approve(t, &approved_mail);
                 }
                 on_thread(t);
             },
@@ -698,35 +729,73 @@ mod tests {
         }
     }
 
-    /// AC-15 (R-24, R-20b): the last draft shown is kept per thread in memory; a save stays
+    fn sam() -> MailRef {
+        MailRef {
+            account: "google:work".to_owned(),
+            thread: "t-7".to_owned(),
+        }
+    }
+
+    /// AC-15 (R-24, R-20b): the last draft shown is kept in memory per thread; a save stays
     /// known for the next card's second-draft line; a thread gone is forgotten.
     #[test]
     fn ac15_the_last_draft_is_kept_in_memory_per_thread() {
-        shown(9_001, "Hi Alex, Friday works.");
-        assert_eq!(last_draft(9_001).unwrap().text, "Hi Alex, Friday works.");
-        assert!(!last_draft(9_001).unwrap().saved);
+        shown(9_001, &alex(), "Hi Alex, Friday works.");
+        let kept = last_draft(9_001, &alex()).unwrap();
+        assert_eq!(kept.text, "Hi Alex, Friday works.");
+        assert!(!kept.saved);
         let in_mail = InMail {
             thread: 9_001,
             mail: alex(),
         };
-        let first = chat_target(&in_mail, "draft a response", vec!["summarize".to_owned()]);
-        assert!(!first.chat.as_ref().unwrap().second);
-        mark_saved(9_001);
-        shown(9_001, "Hi Alex, Friday.");
-        let again = last_draft(9_001).unwrap();
+        let earlier = vec![hyperme_core::chat::Earlier {
+            question: "summarize the mail from Alex".to_owned(),
+            answer: "Alex asks for a date.".to_owned(),
+        }];
+        let first = chat_target(&in_mail, "draft a response", earlier.clone());
+        let chat = first.chat.as_ref().unwrap();
+        assert!(!chat.second);
+        // Second review of PR 521: the earlier turns travel with the draft from routing, so a
+        // thread closed meanwhile (Keep chats off) still gives them to the request.
+        assert_eq!(chat.earlier, earlier);
+        assert_eq!(
+            chat.said,
+            ["summarize the mail from Alex", "draft a response"]
+        );
+        mark_saved(9_001, &alex());
+        shown(9_001, &alex(), "Hi Alex, Friday.");
+        let again = last_draft(9_001, &alex()).unwrap();
         assert_eq!(again.text, "Hi Alex, Friday.");
         assert!(again.saved, "a save stays known");
         let second = chat_target(&in_mail, "make it shorter", vec![]);
         let chat = second.chat.unwrap();
         assert!(chat.second, "R-20b");
         assert_eq!(chat.words, "make it shorter");
-        assert_eq!(chat.said, ["make it shorter"]);
         assert!(
             !format!("{chat:?}").contains("shorter"),
             "no words in Debug"
         );
         forget(|thread| thread != 9_001);
-        assert!(last_draft(9_001).is_none());
+        assert!(last_draft(9_001, &alex()).is_none());
+    }
+
+    /// Second review of PR 521: SQLite may reuse a deleted thread's id; what memory kept under
+    /// it is never used for another mail thread, and a new tie clears it.
+    #[test]
+    fn a_reused_thread_id_never_sees_another_threads_memory() {
+        shown(9_002, &alex(), "Hi Alex.");
+        mark_saved(9_002, &alex());
+        approve(9_002, &alex());
+        assert!(last_draft(9_002, &sam()).is_none());
+        assert!(!approved(9_002, &sam()));
+        let in_sam = InMail {
+            thread: 9_002,
+            mail: sam(),
+        };
+        assert!(!chat_target(&in_sam, "draft", vec![]).chat.unwrap().second);
+        clear(9_002);
+        assert!(last_draft(9_002, &alex()).is_none());
+        assert!(!approved(9_002, &alex()));
     }
 
     /// R-23a: a draft's line is not regenerated; an answer is.
