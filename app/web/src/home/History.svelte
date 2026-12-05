@@ -275,7 +275,15 @@
       stopAudio();
       const item = await commands.homeItem(id);
       if (item) replace(item);
-      say(id, outcome.changed ? 'Saved as ground truth. Press ↵ to paste it again' : 'Saved as ground truth');
+      // An empty correction: only background voices were heard (owner, 30 November 2026).
+      say(
+        id,
+        outcome.text === ''
+          ? 'Saved as ground truth: nothing should have been typed'
+          : outcome.changed
+            ? 'Saved as ground truth. Press ↵ to paste it again'
+            : 'Saved as ground truth',
+      );
       await select(id);
       list?.row(id)?.focus();
     } catch (error) {
