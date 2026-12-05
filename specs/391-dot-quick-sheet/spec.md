@@ -291,7 +291,7 @@ proposal yet). 0.3 adds mail drafts.
 ### Resizing the sheet *(QS-2)*
 
 - R-38. The sheet shall have a grip in the corner farthest from the bubble, opposite the corner
-  beside it that R-10 places (amended 4 December 2026 with the owner's rule; the corners are
+  beside it that R-10 places (at the bottom centre, see below) (amended 4 December 2026 with the owner's rule; the corners are
   unchanged: top-left for a bubble at the bottom centre and at the bottom-right corner, top-right
   at the bottom-left corner, and so on, as AC-18 lists). Dragging the grip, the far edge, or the
   side edge at the grip resizes the sheet. The corner beside the bubble never moves and the grip
@@ -378,8 +378,9 @@ its answers.
   from its cell, never over it: on a side edge, away from the edge; on the bottom or top edge, to
   the side of the bubble with more room along that edge (to the right on a tie), so in a corner it
   goes toward the screen; at the exact bottom centre it goes straight up, centred above the
-  bubble (owner, 5 December 2026, "Straight up", D-20; until slice 6b every pill and card goes
-  straight up, centred, as geometry's `Beside`). Across, it is centred on the bubble and slid only as far as needed to stay
+  bubble (owner, 5 December 2026, "Straight up", D-20; until slice 6b every pill and card on the
+  bottom edge goes straight up, centred on the bubble and slid to stay inside, as geometry's
+  `Beside`). Across, it is centred on the bubble and slid only as far as needed to stay
   12 pt inside the usable area, so on the top edge the tops line up, and on the bottom edge the
   bottoms line up and a taller card grows
   upward. A shape larger than the room on that side shrinks to fit it. The pill's page slides out

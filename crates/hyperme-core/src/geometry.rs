@@ -1009,7 +1009,7 @@ mod tests {
         }
     }
 
-    /// AC-18 (owner, 5 December 2026, "Straight up"): from the default place the sheet goes
+    /// AC-4, AC-18 (owner, 5 December 2026, "Straight up"): from the default place the sheet goes
     /// straight up, centred above the bubble; from the bottom-right corner it sits up and left,
     /// beside the bubble, the bottoms lined up.
     #[test]
