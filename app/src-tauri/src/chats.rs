@@ -211,7 +211,7 @@ fn setup(
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
     let model = hyperme_providers::any::answers_model(
         &config,
-        &hyperme_platform::keychain::KeychainStore::new(),
+        &crate::settings::provider_keychain(),
         &live.cleanup,
     )
     .map_err(|e| e.message)?;
