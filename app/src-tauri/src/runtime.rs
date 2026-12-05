@@ -815,10 +815,9 @@ async fn forward_audio(
         {
             last = Instant::now();
             let level = pill::level(frame);
-            // Spec 391, R-48: while Hyper draws the dictation the page draws no bars, so it
-            // gets the level only for hands-free's pill (review of PR 506).
-            let kind = lock(&app).view.as_ref().map(|v| v.kind);
-            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation(), kind) {
+            // Spec 391, R-48, R-51: while Hyper draws the dictation, hands-free included, the
+            // page draws no bars, so it gets no level (review of PR 506).
+            if pill::page_wants_level(crate::native_bubble::mac::draws_dictation()) {
                 let _ = events::Level(level).emit_to(&app, PILL);
             }
             // Spec 391: the same number to the native bubble, only once it listens (after the
@@ -945,7 +944,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             continue;
         }
-        // Spec 391, R-48: while Hyper shows, it is the only recording and working look.
+        // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
         match pill::change_with(&status, hyper_shown) {
             Change::Show(view) => show(&app, view),
@@ -971,6 +970,14 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
 static BUBBLE_SENDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The bubble shows listening: only then does it get the voice level.
 static BUBBLE_LISTENING: AtomicBool = AtomicBool::new(false);
+/// The activity the bubble shows, as its byte (`u8::MAX` before any): hands-free's ✕ and ✓ act
+/// only while it is hands-free (review of PR 515).
+static BUBBLE_SHOWS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
+/// The activity last applied to the native bubble, `None` before any.
+pub fn bubble_activity_now() -> Option<hyperme_platform::native_bubble::Activity> {
+    hyperme_platform::native_bubble::Activity::from_raw(BUBBLE_SHOWS.load(Ordering::SeqCst))
+}
 
 /// Sends the dictation's activity to the native bubble, on the main thread, if it exists; after
 /// its delay when it has one (idle after done or error), unless a newer one was sent meanwhile.
@@ -981,9 +988,13 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
     }
     let activity = send.activity;
     let count = BUBBLE_SENDS.fetch_add(1, Ordering::SeqCst) + 1;
-    // The level goes only while listening; anything else stops it at once.
-    if activity != Activity::Listening {
+    // The level goes only while listening, held or hands-free; anything else stops it at once.
+    if !activity.listens() {
         BUBBLE_LISTENING.store(false, Ordering::SeqCst);
+    }
+    // Leaving hands-free disarms its buttons at once, before the bubble is told.
+    if activity != Activity::HandsFree {
+        BUBBLE_SHOWS.store(u8::MAX, Ordering::SeqCst);
     }
     // A dictation takes the hover label away (R-7).
     if activity != Activity::Idle {
@@ -998,7 +1009,8 @@ fn bubble_activity(app: &AppHandle, send: crate::native_bubble::Send) {
             if !crate::native_bubble::still_applies(send, count, now) {
                 return;
             }
-            BUBBLE_LISTENING.store(activity == Activity::Listening, Ordering::SeqCst);
+            BUBBLE_LISTENING.store(activity.listens(), Ordering::SeqCst);
+            BUBBLE_SHOWS.store(activity as u8, Ordering::SeqCst);
             crate::native_bubble::mac::with_native(|b| {
                 hyperme_platform::native_bubble::Bubble::set_activity(b, activity);
             });

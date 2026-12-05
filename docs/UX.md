@@ -95,7 +95,7 @@ It is hidden while idle.
 | State | Look | Copy | How long |
 | --- | --- | --- | --- |
 | Recording | Red dot, live level bars | none | While held |
-| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide | none | Until a key press, ✓, ✕ or Esc (#167) |
+| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide. On the Mac with Hyper shown, Hyper's own pill instead: the ✕ in the dot's place, the ✓ mirrored, seven bars between, about 83 pt wide (spec 391, R-51) | none | Until a key press, ✓, ✕ or Esc (#167) |
 | Working | The bars settle into a thin line and a violet light runs along it (U-15) | none | Until text or deadline |
 | Done | Green check | "Pasted" | 600 ms, then fades |
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |

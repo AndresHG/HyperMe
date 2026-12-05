@@ -68,7 +68,7 @@ public func hmBubbleSetLevel(_ level: Float) {
     MainActor.assumeIsolated { sharedController?.apply(.level(level)) }
 }
 
-/// 0 idle, 1 listening, 2 working, 3 done, 4 error; anything else is ignored.
+/// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored.
 @_cdecl("hm_bubble_set_activity")
 public func hmBubbleSetActivity(_ activity: UInt8) {
     guard let activity = BubbleActivity(rawValue: activity) else { return }

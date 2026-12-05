@@ -59,6 +59,25 @@ final class HyperRenderTests: XCTestCase {
             $0.setMode(.listening, animated: false)
             $0.setLevel(0.6)
         },
+        // Hands-free (the Locked status): the web pill's ✕ and ✓ at the ends, the bars between.
+        Case(name: "hands-free", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+        },
+        // Each button under the pointer: its circle lighter, the ✕'s symbol white.
+        Case(name: "hands-free-hover-cancel", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+            $0.setHovered(.cancel)
+        },
+        Case(name: "hands-free-hover-finish", reduceMotion: false) {
+            $0.setMode(.listening, animated: false)
+            $0.setHandsFree(true, animated: false)
+            $0.setLevel(0.6)
+            $0.setHovered(.finish)
+        },
         // Reduce motion: the same states arrive by a fade and hold still poses.
         Case(name: "reduce-working", reduceMotion: true, sameAs: "working") { $0.setMode(.working, animated: true) },
         Case(name: "reduce-done", reduceMotion: true, sameAs: "done") { $0.setMode(.done, animated: true) },

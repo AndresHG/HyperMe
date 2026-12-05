@@ -59,7 +59,7 @@ pub(super) fn ms(at: UtcDateTime) -> i64 {
 }
 
 /// Today's date by the day start, and when it began (Unix ms), at `at`.
-pub(super) fn today_of(zone: &dyn Zone, rules: &DayRules, at: UtcDateTime) -> (Date, i64) {
+pub(crate) fn today_of(zone: &dyn Zone, rules: &DayRules, at: UtcDateTime) -> (Date, i64) {
     let offset = zone.offset_at(at);
     let local = at.to_offset(offset);
     let today = rules.day_of(PlainDateTime::new(local.date(), local.time()));
