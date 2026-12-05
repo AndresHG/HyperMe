@@ -1906,7 +1906,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
   // Listening: the recording colour.
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await expect(mic).toHaveAttribute('aria-label', 'Dictate');
@@ -1919,25 +1919,26 @@ test('sheet-ask-microphone', async ({ page }) => {
   expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
   // The words land in the box and wait for Enter.
   await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   await expect(box).toHaveValue('when is the dentist?');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
   await box.press('Enter');
   expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
   // Esc while it listens cancels the box's dictation and gives the keyboard back.
   await mic.click();
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await box.press('Escape');
   expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
   await expect(box).not.toBeFocused();
   await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   // Not in the Tab order: Tab would take the cursor out of the box.
   await expect(mic).toHaveAttribute('tabindex', '-1');
   // A fast double click is one click while the first is on its way.
@@ -1953,7 +1954,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   // A dictation held with the key while the box had the cursor: the microphone shows it and a
   // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
   await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await mic.click();
   await expect(sheet.locator('footer .note')).toHaveText('');
@@ -1962,7 +1963,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   await page.evaluate(() => {
     window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   const released = (await invokes(page, 'sheet_ask_release')).length;
   await mic.click();
   await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
@@ -1993,7 +1994,13 @@ test('sheet-ask-microphone-enter', async ({ page }) => {
   await box.fill('call the');
   await mic.click();
   expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await expect(box).toBeFocused();
+  // Started, but Rust's first phase has not come yet: Enter sends nothing and stops nothing.
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  await expect(box).toHaveValue('call the');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   // Enter stops listening, as the second click would; the old words stay and nothing is sent.
@@ -2002,22 +2009,27 @@ test('sheet-ask-microphone-enter', async ({ page }) => {
   expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
   await expect(box).toBeFocused();
   await expect(box).toHaveValue('call the');
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
-  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
   // Enter while the words are being written neither sends a partial box nor stops anything.
+  // The guard is the phase Rust sends, not the box's line: no "Writing…" text is sent here.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await box.press('Enter');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
   expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
-  // The words land; a second Enter sends the box.
+  // Nor does a "Writing…" line by itself hold Enter back once the phase is idle (below).
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  // The words land and the phase goes idle; a second Enter sends the box, the line still saying
+  // "Writing…".
   await page.evaluate(() => window.__mockEmit('ask-text', 'bank'));
-  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   await expect(box).toHaveValue('call the bank');
   await box.press('Enter');
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
   expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'call the bank' }]);
   // A dictation held with the key while the box has the cursor: Enter ends it the same way.
   await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
   await box.fill('more');
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await box.press('Enter');
   await expect.poll(async () => (await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: false });
   expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
@@ -2025,7 +2037,7 @@ test('sheet-ask-microphone-enter', async ({ page }) => {
   const dictated = (await invokes(page, 'sheet_ask_dictate')).length;
   await box.press('Escape');
   expect((await invokes(page, 'sheet_ask_dictate')).slice(dictated)).toEqual([{ cancel: true }]);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('more');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
@@ -2040,7 +2052,7 @@ test('sheet-enter-stops-the-microphone', async ({ page }) => {
   // A row is selected, so without the dictation Enter would mark it done.
   await sheetKey(page, 'down');
   await expect(page.locator('#sheet .content .sel')).toHaveCount(1);
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await sheetKey(page, 'enter');
   await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
   expect(await invokes(page, 'tasks_act')).toHaveLength(0);
@@ -2054,7 +2066,7 @@ test('sheet-esc-cancels-the-microphone', async ({ page }) => {
   await openSheet(page, undefined, {}, () => {
     window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await sheetKey(page, 'escape');
   await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
   expect(await invokes(page, 'sheet_close')).toHaveLength(0);

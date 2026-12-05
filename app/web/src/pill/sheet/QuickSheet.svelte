@@ -13,6 +13,7 @@
     on,
     type ChatThread,
     type ChatTurn,
+    type BoxPhase,
     type CloseOfferView,
     type Item,
     type SheetTab,
@@ -82,10 +83,11 @@
   let askField = $state<HTMLInputElement | null>(null);
   let draft = $state('');
   let askStatus = $state('');
-  // The box's dictation listens: its microphone shows the recording colour (R-16).
-  let listening = $state(false);
-  // Its words are being written (`sheet_panel::ask_status`): they are not in the box yet.
-  const writing = $derived(askStatus === 'Writing…');
+  // Where the box's dictation is (`sheet_panel::BoxPhase`): listening, its microphone shows the
+  // recording colour (R-16); writing, its words are not in the box yet.
+  let phase = $state<BoxPhase>('idle');
+  const listening = $derived(phase === 'listening');
+  const writing = $derived(phase === 'writing');
   let boxed = $state(false);
   let fresh = $state(false);
   let sending = false;
@@ -331,14 +333,18 @@
   /** A click on the box's microphone (R-16, R-23): Rust starts the box's dictation, the box
    * taking the cursor, or ends the one it started, as releasing the key would. Its words arrive
    * as `ask-text` and are sent only on ↵. */
-  // A click on its way: a fast double click is one click, so Rust never sees two starts.
+  // A click on its way: a fast double click is one click, so Rust never sees two starts. A
+  // dictation it started stays on its way until Rust's first `ask-phase` (every start ends in
+  // one, idle at the latest), so a ↵ before it listens sends nothing.
   let micBusy = false;
   async function dictate() {
     touched();
     if (micBusy) return;
     micBusy = true;
+    let started = false;
     try {
-      if (await commands.sheetAskDictate(false)) {
+      started = await commands.sheetAskDictate(false);
+      if (started) {
         boxed = true;
         askField?.focus();
       }
@@ -346,7 +352,7 @@
       // Refused: Rust gave back only a cursor it took itself, so the box stays as it was.
       note = String(e);
     }
-    micBusy = false;
+    if (!started) micBusy = false;
   }
 
   function askKeys(e: KeyboardEvent) {
@@ -396,7 +402,10 @@
     // The status is the box's placeholder; with words already in the box, it shows after them
     // in the field (D-17, 3A).
     const offStatus = on('ask-status', (status) => (askStatus = status));
-    const offListening = on('ask-listening', (on) => (listening = on));
+    const offPhase = on('ask-phase', (next) => {
+      phase = next;
+      micBusy = false;
+    });
     // An answer streaming for the question asked from the box (R-23): only for its own thread
     // when it continues one, so an answer asked from Home never lands here.
     const offProgress = on('chat://progress', ([thread, text]) => {
@@ -428,7 +437,7 @@
       // Refused or unreadable: nothing to show.
       .catch(() => onclose());
     return () => {
-      for (const o of [off, offText, offStatus, offListening, offProgress]) o.then((u) => u());
+      for (const o of [off, offText, offStatus, offPhase, offProgress]) o.then((u) => u());
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('blur', away);

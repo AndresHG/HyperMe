@@ -590,7 +590,7 @@ export const commands = {
 
 /** Events */
 export const events = {
-	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
+	askPhase: makeEvent<AskPhase, AskPhase>("ask-phase"),
 	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
@@ -770,14 +770,14 @@ export type ApprovalLine_Serialize = {
 };
 
 /**
- *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
- *  colour; false once it stops listening.
+ *  Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
+ *  recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
  */
-export type AskListening = boolean;
+export type AskPhase = BoxPhase;
 
 /**
- *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
- *  message, or empty once it is over.
+ *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+ *  "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
  */
 export type AskStatus = string;
 
@@ -799,6 +799,15 @@ export type Block = {
 	id: string,
 	title: string,
 };
+
+/**
+ *  Where a dictation into the ask box is (R-16, R-23), sent to the page as `ask-phase`: the
+ *  microphone shows the recording colour while it listens, and ↵ ends it then; while its words
+ *  are written ↵ waits for them (owner, 5 December 2026, "Stop, words in box").
+ */
+export type BoxPhase = "listening" | "writing" | 
+/**  Nothing is recording or being written for the box. */
+"idle";
 
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card = Card_Serialize | Card_Deserialize;

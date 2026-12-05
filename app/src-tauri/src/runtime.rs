@@ -858,7 +858,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             std::mem::take(&mut shared.box_dictation)
         });
         if idle_box.is_some() {
-            let _ = events::AskListening(false).emit_to(&app, PILL);
+            let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
         }
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
@@ -962,8 +962,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             if let Some(line) = crate::sheet_panel::ask_status(&status) {
                 let _ = events::AskStatus(line).emit_to(&app, PILL);
             }
-            let listening = crate::sheet_panel::ask_listening(&status);
-            let _ = events::AskListening(listening).emit_to(&app, PILL);
+            let phase = crate::sheet_panel::box_phase(&status);
+            let _ = events::AskPhase(phase).emit_to(&app, PILL);
             continue;
         }
         // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
