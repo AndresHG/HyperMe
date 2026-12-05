@@ -1823,6 +1823,12 @@ test('sheet-ask-microphone', async ({ page }) => {
   expect(micBox.y).toBeGreaterThanOrEqual(fieldBox.y);
   expect(micBox.y + micBox.height).toBeLessThanOrEqual(fieldBox.y + fieldBox.height);
   expect(micBox.x).toBeGreaterThan((await box.boundingBox()).x);
+  // Its hover and pressed fills stay inside the field's rounded edge (style coordinator,
+  // 5 December 2026): 4 pt in from the right, top and bottom, with its own small radius.
+  expect(fieldBox.x + fieldBox.width - (micBox.x + micBox.width)).toBeGreaterThanOrEqual(4);
+  expect(micBox.y - fieldBox.y).toBeGreaterThanOrEqual(4);
+  expect(fieldBox.y + fieldBox.height - (micBox.y + micBox.height)).toBeGreaterThanOrEqual(4);
+  expect(await mic.evaluate((el) => getComputedStyle(el).borderTopRightRadius)).toBe('5px');
   await expect(box).not.toBeFocused();
   // A click starts the box's dictation; Rust takes the cursor, the box gets it.
   await mic.click();
