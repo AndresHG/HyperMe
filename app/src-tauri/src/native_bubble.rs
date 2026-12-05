@@ -709,6 +709,24 @@ mod tests {
         assert!(!draws_dictation(false, true));
     }
 
+    /// R-48 (review of PR 506): never a dictation with nothing on screen. Whatever the pill no
+    /// longer draws while Hyper shows, Hyper draws as listening or working, over every status.
+    #[test]
+    fn what_the_pill_stops_drawing_hyper_draws() {
+        use crate::pill::{change_for, change_with, every_status};
+        for status in every_status() {
+            if change_with(&status, true) != change_for(&status) {
+                assert!(
+                    matches!(
+                        activity_for(&status),
+                        Some(Activity::Listening | Activity::Working)
+                    ),
+                    "{status:?}"
+                );
+            }
+        }
+    }
+
     /// R-52: the bubble hears "listening" only from the Recording status (after the recorder has
     /// started), "working" while the words are processed, "done" for a pasted or copied
     /// dictation, "error" for a failed one and "idle" once it is over; other statuses change

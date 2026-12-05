@@ -169,6 +169,88 @@ pub fn page_wants_level(hyper_shown: bool, kind: Option<&str>) -> bool {
     !hyper_shown || kind == Some("locked")
 }
 
+#[cfg(test)]
+/// Every status, one of each variant, for the R-48 tests here and in `native_bubble`: a new
+/// variant fails to compile here until it is added, so they cover the whole set (review of
+/// PR 506).
+pub(crate) fn every_status() -> Vec<Status> {
+    let all = vec![
+        Status::Idle,
+        Status::Recording,
+        Status::Locked,
+        Status::Transcribing,
+        Status::Cleaning,
+        Status::Pasting,
+        Status::Done {
+            raw: false,
+            via: None,
+        },
+        Status::Done {
+            raw: false,
+            via: Some("Groq".into()),
+        },
+        Status::Done {
+            raw: true,
+            via: None,
+        },
+        Status::Cancelled,
+        Status::NothingHeard,
+        Status::StillWorking,
+        Status::SecureInput,
+        Status::Failed {
+            message: "no network".into(),
+            retry: false,
+        },
+        Status::Failed {
+            message: "no network".into(),
+            retry: true,
+        },
+        Status::Copied { raw: false },
+        Status::Copied { raw: true },
+        Status::Editing,
+        Status::Replaced { via: None },
+        Status::Replaced {
+            via: Some("Groq".into()),
+        },
+        Status::Edited { text: "x".into() },
+        Status::SelectTextFirst,
+        Status::NotAnEdit,
+        Status::SelectionTooLong { limit: 5000 },
+        Status::Question,
+        Status::Answered,
+        Status::Action,
+        Status::Acted,
+    ];
+    for status in &all {
+        match status {
+            Status::Idle
+            | Status::Recording
+            | Status::Locked
+            | Status::Transcribing
+            | Status::Cleaning
+            | Status::Pasting
+            | Status::Done { .. }
+            | Status::Cancelled
+            | Status::NothingHeard
+            | Status::StillWorking
+            | Status::SecureInput
+            | Status::Failed { .. }
+            | Status::Copied { .. }
+            | Status::Editing
+            | Status::Replaced { .. }
+            | Status::Edited { .. }
+            | Status::SelectTextFirst
+            | Status::NotAnEdit
+            | Status::SelectionTooLong { .. }
+            | Status::Question
+            | Status::Answered
+            | Status::Action
+            | Status::Acted => {}
+        }
+    }
+    all
+}
+
 /// What becomes of an answer card's thread when the card leaves the panel (spec 271).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerLeaves {
@@ -1241,86 +1323,6 @@ mod tests {
         assert_eq!(rest_for(false, false), rest(false));
     }
 
-    /// Every status, one of each variant: a new variant fails to compile here until it is
-    /// added, so the rule below covers the whole set (review of PR 506).
-    fn every_status() -> Vec<Status> {
-        let all = vec![
-            Status::Idle,
-            Status::Recording,
-            Status::Locked,
-            Status::Transcribing,
-            Status::Cleaning,
-            Status::Pasting,
-            Status::Done {
-                raw: false,
-                via: None,
-            },
-            Status::Done {
-                raw: false,
-                via: Some("Groq".into()),
-            },
-            Status::Done {
-                raw: true,
-                via: None,
-            },
-            Status::Cancelled,
-            Status::NothingHeard,
-            Status::StillWorking,
-            Status::SecureInput,
-            Status::Failed {
-                message: "no network".into(),
-                retry: false,
-            },
-            Status::Failed {
-                message: "no network".into(),
-                retry: true,
-            },
-            Status::Copied { raw: false },
-            Status::Copied { raw: true },
-            Status::Editing,
-            Status::Replaced { via: None },
-            Status::Replaced {
-                via: Some("Groq".into()),
-            },
-            Status::Edited { text: "x".into() },
-            Status::SelectTextFirst,
-            Status::NotAnEdit,
-            Status::SelectionTooLong { limit: 5000 },
-            Status::Question,
-            Status::Answered,
-            Status::Action,
-            Status::Acted,
-        ];
-        for status in &all {
-            match status {
-                Status::Idle
-                | Status::Recording
-                | Status::Locked
-                | Status::Transcribing
-                | Status::Cleaning
-                | Status::Pasting
-                | Status::Done { .. }
-                | Status::Cancelled
-                | Status::NothingHeard
-                | Status::StillWorking
-                | Status::SecureInput
-                | Status::Failed { .. }
-                | Status::Copied { .. }
-                | Status::Editing
-                | Status::Replaced { .. }
-                | Status::Edited { .. }
-                | Status::SelectTextFirst
-                | Status::NotAnEdit
-                | Status::SelectionTooLong { .. }
-                | Status::Question
-                | Status::Answered
-                | Status::Action
-                | Status::Acted => {}
-            }
-        }
-        all
-    }
-
     /// Spec 391, R-48 and AC-22 as proposed on 5 December 2026 (owner: "I see the old black pill
     /// and the new Avatar transformed into a dictation pill"): while Hyper shows, it draws the
     /// recording and the plain working state itself, so the pill's page shows neither; every
@@ -1347,17 +1349,6 @@ mod tests {
                 change_for(&status)
             };
             assert_eq!(change_with(&status, true), expected, "{status:?}");
-            // Never a dictation with nothing on screen: whatever the pill no longer draws, Hyper
-            // draws as listening or working (review of PR 506).
-            if change_with(&status, true) != change_for(&status) {
-                assert!(
-                    matches!(
-                        crate::native_bubble::activity_for(&status),
-                        Some(Activity::Listening | Activity::Working)
-                    ),
-                    "{status:?}"
-                );
-            }
         }
     }
 
@@ -1379,8 +1370,6 @@ mod tests {
             );
         }
     }
-
-    use hyperme_platform::native_bubble::Activity;
 
     fn answer(thread: i64, done: bool) -> Card {
         Card::Answer(AnswerView {
