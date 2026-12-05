@@ -1360,7 +1360,8 @@ test('sheet-keys', async ({ page }) => {
     { id: 2, action: 'undone', value: null },
     { id: 2, action: 'undone', value: null },
   ]);
-  await expect(sheet.locator('.note')).toHaveText('');
+  // Nothing to say: the note line goes (D-17).
+  await expect(sheet.locator('footer')).toHaveCount(0);
   // The GitHub offer left unanswered is never a silent No (review of PR 425).
   expect(await invokes(page, 'tasks_close_at_source')).toEqual([]);
   // Nothing more to undo.
@@ -1676,13 +1677,58 @@ test('sheet-ask-shortcut-and-dictation', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
   await expect(box).toHaveValue('when is the dentist?');
   await expect(box).toHaveAttribute('placeholder', 'Ask Hyper or give a command');
-  // With words in the box, the status shows in the note line and goes when the dictation ends.
+  // With words in the box, the status shows in the field after them (D-17, 3A) and goes when
+  // the dictation ends; the note line stays away.
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
-  await expect(page.locator('#sheet footer .note')).toHaveText('Writing…');
+  await expect(page.locator('#sheet .field .status')).toHaveText('Writing…');
+  await expect(page.locator('#sheet footer')).toHaveCount(0);
   await page.evaluate(() => window.__mockEmit('ask-text', 'tomorrow'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
-  await expect(page.locator('#sheet footer .note')).toHaveText('');
+  await expect(page.locator('#sheet .field .status')).toHaveCount(0);
   await expect(box).toHaveValue('when is the dentist? tomorrow');
+});
+
+// D-17 (the owner's picks of 5 December 2026, 3A and 4A): the line above the ask box shows only
+// when it has something, and the 28 pt field sits right under the rows otherwise; an error is in
+// the red text token on up to two lines; "Click to choose" in the secondary label colour.
+test('sheet-note-line', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask = () => {
+      throw new Error('Commands need the speech and cleanup keys; add them in Settings, then try again from the box or say it after the name');
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const line = sheet.locator('footer');
+  const field = sheet.locator('.field');
+  // The sheet's own (dark) value of a token.
+  const tokenIn = (name) => sheet.evaluate((el, n) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${n})`;
+    el.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, name);
+  await expect(line).toHaveCount(0);
+  expect((await field.boundingBox()).height).toBe(28);
+  // Keys not held: the line shows the hint alone, readable.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await expect(line.locator('.hint')).toHaveText('Click to choose');
+  expect(await line.locator('.hint').evaluate((el) => getComputedStyle(el).color)).toBe(await tokenIn('--color-label-secondary'));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(line).toHaveCount(0);
+  // A failed ask: the error above the field, red, never more than two lines.
+  await askBox(page).click();
+  await askBox(page).fill('fail');
+  await askBox(page).press('Enter');
+  const error = line.locator('.note.error');
+  await expect(error).toContainText('Commands need the speech');
+  expect(await error.evaluate((el) => getComputedStyle(el).color)).toBe(await tokenIn('--color-red-text'));
+  const [lineBox, fieldBox, errorBox] = [await line.boundingBox(), await field.boundingBox(), await error.boundingBox()];
+  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(fieldBox.y);
+  expect(errorBox.height).toBeGreaterThan(14);
+  expect(errorBox.height).toBeLessThanOrEqual(28);
+  expect(await layoutProblems(page)).toEqual([]);
 });
 
 // A sheet that cannot open (Rust refuses its read) draws nothing.
