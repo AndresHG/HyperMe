@@ -345,6 +345,18 @@ public final class BubbleController {
         }
     }
 
+    /// A press during a glide stops it where the panel is, so the drag starts from what is on
+    /// screen and the glide's end never pulls it away (review of PR 513).
+    func stopGlide() {
+        guard gliding else { return }
+        glides += 1
+        gliding = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().setFrameOrigin(panel.frame.origin)
+        }
+    }
+
     /// A glide starts; returns its token for `glideEnded`.
     func startGlide() -> Int {
         glides += 1
@@ -360,7 +372,9 @@ public final class BubbleController {
         guard token == glides else { return }
         gliding = false
         let cell = NSRect(origin: state.origin, size: panel.frame.size)
-        guard press == nil, !dragging, panel.frame.origin != state.origin,
+        let off = hypot(
+            panel.frame.origin.x - state.origin.x, panel.frame.origin.y - state.origin.y)
+        guard press == nil, !dragging, off >= 0.5,
             screens.contains(where: { $0.intersects(cell) })
         else { return }
         panel.setFrameOrigin(state.origin)
@@ -378,6 +392,7 @@ public final class BubbleController {
     }
 
     func pressBegan(at point: NSPoint) {
+        stopGlide()
         press = (point, panel.frame.origin)
         dragging = false
     }

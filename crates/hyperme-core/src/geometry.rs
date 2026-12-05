@@ -1378,7 +1378,8 @@ mod tests {
         assert!(LAPTOP.holds(&s.frame, MARGIN));
     }
 
-    // ---- Bug of 5 December 2026: the sheet "in very weird places" ----
+    // ---- Regression coverage around the bug of 5 December 2026 (the sheet "in very weird
+    // places"); these pass on master too, the bug was in the Swift bubble ----
 
     /// The owner's built-in screen's usable area (1512 × 982 pt, menu bar 33 pt, Dock 65 pt), a
     /// screen to its left and one above it, both with negative origins, as macOS arranges them.

@@ -201,6 +201,11 @@ pub enum Action {
     Snapped(Spot),
     /// Put the bubble here, at once.
     Place(Spot),
+    /// The bubble stays where it is, said again in AppKit's points for the screens as they are
+    /// now: a change of the main screen's height (a resolution, "More space") shifts every AppKit
+    /// point while the top-left places stay the same (review of PR 513). At once, and an open
+    /// sheet stays open.
+    Reaffirm(Spot),
 }
 
 /// AC-21: the action for `event` with the bubble at `spot`; `busy` while a dictation records or
@@ -263,7 +268,7 @@ pub fn on_event(
             };
             match next {
                 Some(next) if next != spot => Action::Place(next),
-                _ => Action::Nothing,
+                _ => Action::Reaffirm(spot),
             }
         }
     }
@@ -297,7 +302,7 @@ pub fn moves(action: &Action) -> bool {
 /// the 180 ms glide for [`Action::Snapped`].
 pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
     let (spot, glide) = match action {
-        Action::Place(spot) => (spot, 0),
+        Action::Place(spot) | Action::Reaffirm(spot) => (spot, 0),
         Action::Snapped(spot) => (spot, GLIDE_MS),
         _ => return,
     };
@@ -532,7 +537,9 @@ pub mod mac {
                 save_place(app, &screens, Some(spot));
                 place(app, action, spot, screens.main_height);
             }
-            Action::Place(spot) => place(app, action, spot, screens.main_height),
+            Action::Place(spot) | Action::Reaffirm(spot) => {
+                place(app, action, spot, screens.main_height)
+            }
         }
     }
 
@@ -1153,7 +1160,10 @@ mod tests {
     /// size) goes back to the main screen's bottom centre, each with one place command at once.
     #[test]
     fn a_screen_change_uses_the_saved_place_else_keeps_or_resets() {
-        assert_eq!(on(Event::ScreensChanged, start()), Action::Nothing);
+        assert_eq!(
+            on(Event::ScreensChanged, start()),
+            Action::Reaffirm(start())
+        );
         let gone = Spot {
             place: Place {
                 edge: Edge::Bottom,
@@ -1191,8 +1201,61 @@ mod tests {
         let already = Spot { place: saved, area };
         assert_eq!(
             on_event(Event::ScreensChanged, already, &screens(), &places, false),
-            Action::Nothing
+            Action::Reaffirm(already)
         );
+    }
+
+    /// Review of PR 513: the main screen's height changed (a resolution, "More space") while a
+    /// screen above keeps its top-left area: the bubble on it stays, said again at once in the
+    /// new AppKit points, and an open sheet stays open.
+    #[test]
+    fn a_new_main_height_says_the_place_again_in_appkit_points() {
+        let above = Rect {
+            x: -200.0,
+            y: -1415.0,
+            width: 2560.0,
+            height: 1415.0,
+        };
+        let taller = |main_height: f64| Screens {
+            areas: vec![screens().areas[0], above],
+            frames: vec![
+                screens().frames[0],
+                Rect {
+                    y: -1440.0,
+                    height: 1440.0,
+                    ..above
+                },
+            ],
+            main: 0,
+            main_height,
+        };
+        let spot = Spot {
+            place: geometry::snap(
+                Point {
+                    x: 1000.0,
+                    y: -10.0,
+                },
+                &[above],
+            )
+            .unwrap()
+            .1,
+            area: above,
+        };
+        let action = on_event(
+            Event::ScreensChanged,
+            spot,
+            &taller(1117.0),
+            &Places::default(),
+            false,
+        );
+        assert_eq!(action, Action::Reaffirm(spot));
+        assert!(!moves(&action), "an open sheet stays open");
+        let (before, after) = (Fake::default(), Fake::default());
+        command(&action, &before, 982.0);
+        command(&action, &after, 1117.0);
+        let (x, y) = to_appkit(spot.place.origin, geometry::CELL, 1117.0);
+        assert_eq!(*after.0.borrow(), vec![format!("place {x} {y} 0")]);
+        assert_ne!(*before.0.borrow(), *after.0.borrow());
     }
 
     /// Review of PR 513: a drop Rust cannot snap (no screen known) sends the bubble back to
@@ -1217,10 +1280,11 @@ mod tests {
         assert_eq!(action, Action::Place(spot));
     }
 
-    /// Bug of 5 December 2026, the owner: "the panel is being opened from the old position". A
-    /// drag to a new place, then a click: the drop's frame (Swift reports where the pointer let
-    /// go, not a lagging frame) snaps to the new place, which is the spot when the click comes
-    /// (events are handled in order), so the sheet anchors beside the new place, never the old.
+    /// Regression coverage for the owner's "the panel is being opened from the old position"
+    /// (5 December 2026; passes on master too, the bug was in Swift, which reported a lagging
+    /// frame): a drag to a new place, then a click. The drop's frame snaps to the new place,
+    /// which is the spot when the click comes (events are handled in order), so the sheet
+    /// anchors beside the new place, never the old.
     #[test]
     fn a_drag_then_a_click_opens_the_sheet_beside_the_new_place() {
         let screens = screens();
@@ -1270,7 +1334,8 @@ mod tests {
         assert!(!sheet.overlaps(&cell));
     }
 
-    /// Bug of 5 December 2026, R-9, R-10: the owner's arrangement with two screens above and to
+    /// Regression coverage around the bug of 5 December 2026 (R-9, R-10; passes on master too,
+    /// the bug was in Swift): the owner's arrangement with two screens above and to
     /// the left of the built-in one (negative coordinates). A drop on the upper screen, reported
     /// in AppKit's bottom-left points, snaps on that screen, and the sheet opens beside the
     /// bubble there, inside that screen. A place saved for a screen that is gone from the list
@@ -1330,13 +1395,14 @@ mod tests {
             (true, Some(PanelSide::UpLeft))
         );
 
-        // Saved on the upper screen; with the same arrangement but that screen missing from the
-        // list, the bubble goes to the main screen's bottom centre, never off every screen.
+        // Saved on the upper screen; with that screen gone (its area and frame both), the
+        // bubble goes to the main screen's bottom centre, never off every screen.
         let mut places = Places::default();
         places.put(&screens.frames, 2, spot.place);
         assert_eq!(screens.restored(&places), Some(spot));
         let gone = Screens {
             areas: screens.areas[..2].to_vec(),
+            frames: screens.frames[..2].to_vec(),
             ..screens.clone()
         };
         assert_eq!(gone.restored(&places), gone.start());

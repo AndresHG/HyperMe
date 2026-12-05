@@ -191,6 +191,22 @@ final class BubbleTests: XCTestCase {
         XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 700, y: 400))
     }
 
+    /// Review of PR 513: a press during a glide stops it where the panel is; the glide's end
+    /// then leaves the drag alone, and the drag starts from what is on screen.
+    func testAPressDuringAGlideStopsIt() {
+        let controller = makeController()
+        controller.apply(.place(x: 400, y: 300, glideMs: 0))
+        let token = controller.startGlide()
+        controller.panel.setFrameOrigin(NSPoint(x: 350, y: 300))
+        controller.pressBegan(at: NSPoint(x: 360, y: 310))
+        XCTAssertFalse(controller.gliding)
+        controller.glideEnded(token, screens: [NSRect(x: 0, y: 0, width: 1512, height: 982)])
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 350, y: 300))
+        controller.pressMoved(to: NSPoint(x: 460, y: 310))
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: 450, y: 300))
+        controller.pressEnded(at: NSPoint(x: 460, y: 310))
+    }
+
     /// A drag that comes back under the slop is still a drag: it started once and ends once.
     func testADragThatComesBackIsStillOneDrag() {
         let controller = makeController()
