@@ -307,8 +307,9 @@ around Hyper, still open above, are put to him in
    turning into the icon (adds an icon to QS-6). No number on Hyper in any of them.
 2. The hover label: A as today; B refined in the same place (recommended); C beside the head with
    a hint of Hyper's glass.
-3. While dictating, one set of bars: A, Hyper's pill only, as pull request 506 proposes (open, in
-   review, not merged; recommended, waiting for his yes); B, both, as in his installed build. His
+3. While dictating, one set of bars: A, Hyper's pill only, as pull request 506 does (merged into
+   master on 5 December 2026, not yet in his installed app; recommended, his yes confirms it); B,
+   both, as in his installed build. His
    words about the installed build, relayed by the 0.2 coordinator (5 December 2026): "now I'm
    dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So
    it's a bit weird."

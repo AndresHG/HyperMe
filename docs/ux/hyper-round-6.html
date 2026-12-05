@@ -214,7 +214,7 @@
 <h2 id="s3">3. While dictating: one set of bars or two</h2>
 <div class="box" style="margin-bottom:12px">
   <p style="margin:0 0 6px">What you saw in the installed build, 5 December 2026 (your words, relayed by the 0.2 coordinator): <q>now I'm dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So it's a bit weird.</q></p>
-  <p style="margin:0" class="muted">The behaviour side has proposed a fix in pull request 506 (open, in review, not merged): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look, so Hyper's pill is the only one. It waits for your yes, which is the question here. A whole dictation for each, at real size, Hyper at the bottom right: hold the key, speak, let go, "Pasted". Press Play.</p>
+  <p style="margin:0" class="muted">The behaviour side has fixed it in pull request 506, merged into master on 5 December 2026 but not in your installed app until the next install: while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look, so Hyper's pill is the only one. Your answer here confirms it, or a no puts the old pill back. A whole dictation for each, at real size, Hyper at the bottom right: hold the key, speak, let go, "Pasted". Press Play.</p>
 </div>
 <div class="bar local">
   <span><span class="lbl">Dictation</span><span class="seg" data-opt="dmode"><button data-v="held">Hold the key</button><button data-v="free">Hands-free</button></span></span>
@@ -328,11 +328,11 @@
         cost: 'About half a day (an estimate): B, plus the edge and sheen and a new place rule for the label with its tests.',
         rest: 'Nothing: it exists only while you point at Hyper.' },
     ] },
-    { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix proposed in pull request 506)?', opts: [
+    { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix in pull request 506)?', opts: [
       { v: 'one', l: 'A', short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
-        text: 'What pull request 506 proposes (open, in review, not merged; waiting for your yes): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until draft pull request 515 moves them into Hyper\'s pill.',
+        text: 'What pull request 506 does (merged into master on 5 December 2026, not yet in your installed app; your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until draft pull request 515 moves them into Hyper\'s pill.',
         why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
-        cost: 'Already proposed by the behaviour side in pull request 506; your yes is what it waits for. Key-down to recording does not change (the recorder never waits on drawing).',
+        cost: 'Already built by the behaviour side (pull request 506, merged); it reaches your app with the next install. A no would mean undoing it. Key-down to recording does not change (the recorder never waits on drawing).',
         rest: 'No change at rest.' },
       { v: 'two', l: 'B', short: 'Two, as installed', name: 'Both, as in your installed build today',
         text: 'Hyper becomes the recording pill with the red dot and its bars, and the old black pill opens beside it with its own red dot and bars, then shows "Pasted". Hands-free\'s ✕ and ✓ are only on the old pill.',
