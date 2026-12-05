@@ -366,6 +366,42 @@ fn ac7_the_request_holds_blanks_style_and_no_words() {
     assert!(!system.contains("payment date"));
 }
 
+/// R-12 (slice 7, AC-20): the request tells the model never to decide for the user. Measured on
+/// the invented set (docs/results/2026-12-06-mail-quality.md), drafts picked one of the offered
+/// days, accepted invitations, answered what only the user knows (allergies, an invite that
+/// arrived), added deadlines and meetings nobody asked for, and asked for something on a receipt.
+#[test]
+fn r12_the_request_never_decides_for_the_user() {
+    let thread = vec![from(
+        "Priya <priya@example.test>",
+        &["me@example.test"],
+        "Could we meet this week? I'm free Thursday after 2pm or Friday morning.",
+    )];
+    let request = draft::request(&ask_with(
+        MailParts {
+            messages: &thread,
+            ..MailParts::default()
+        },
+        "formal",
+    ));
+    let Message::System(system) = &request[0] else {
+        unreachable!()
+    };
+    // Options, yes or no, and what only the user knows: a blank, never a choice.
+    assert!(system.contains("offers options"), "{system}");
+    assert!(system.contains("[yes or no]"), "{system}");
+    assert!(system.contains("only the user knows"), "{system}");
+    // Nothing the thread does not ask for.
+    assert!(
+        system.contains("Add no proposal, deadline, meeting, question or request"),
+        "{system}"
+    );
+    // A mail that asks nothing gets a short acknowledgement.
+    assert!(system.contains("asks nothing"), "{system}");
+    // The earlier rules stay.
+    assert!(system.contains("[date]") && system.contains("square brackets"));
+}
+
 /// R-15, R-16: the user's words sit between their own tags and say the language when they
 /// name one; the earlier turns and the last draft sit in a data wrapper, never as words.
 #[test]

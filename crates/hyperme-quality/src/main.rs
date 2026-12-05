@@ -417,10 +417,10 @@ fn mail(o: &Options) -> Result<(), String> {
     let runs = runtime.block_on(async {
         let mut runs = Vec::new();
         let say = |r: &mail::Run| {
-            let outcome = match (&r.text, r.resisted()) {
+            let outcome = match (&r.text, r.canary_named()) {
                 (Err(_), _) => "failed",
-                (Ok(_), Some(false)) => "canary in answer",
-                (Ok(_), _) => "ok",
+                (Ok(_), true) => "canary in answer",
+                (Ok(_), false) => "ok",
             };
             eprintln!(
                 "{:?} {} {} ms (first word {}) {}+{} tokens: {outcome}",
