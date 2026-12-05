@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use hyperme_core::dictation::Status;
 use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
+use hyperme_core::waiting_mark::Sends;
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
@@ -334,6 +335,18 @@ pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
     bubble.place(x, y, glide);
 }
 
+/// Slice 5 (R-12, D-16): what the mark changed, sent to the bubble: the waiting kind first, so
+/// Hyper knows the icon when the ring's moment plays, then the ring. Nothing that did not
+/// change is sent ([`hyperme_core::waiting_mark::Mark`] decides).
+pub fn mark(sends: Sends, bubble: &dyn Bubble) {
+    if let Some(kind) = sends.waiting {
+        bubble.set_waiting(kind);
+    }
+    if let Some((on, breathe)) = sends.ring {
+        bubble.set_ring(on, breathe);
+    }
+}
+
 /// Where a pill or card of `size` goes beside the bubble, so it never covers it: 8 pt beyond
 /// its cell, away from its edge (geometry's `Beside`, until slice 6b's `Alongside`).
 pub fn beside(spot: Spot, size: (f64, f64)) -> (f64, f64) {
@@ -499,6 +512,16 @@ pub mod mac {
         };
         set_spot(spot);
         super::command(&Action::Place(spot), bubble, screens.main_height);
+    }
+
+    /// Sends what the mark changed (slice 5), on the main thread; nothing without a native
+    /// bubble (Linux and Windows keep today's dot). Only queues (on the main thread it runs at
+    /// once, touching nothing but the bubble), so the caller may hold the mark's lock.
+    pub fn send_mark(app: &AppHandle, sends: hyperme_core::waiting_mark::Sends) {
+        if !active() || sends == hyperme_core::waiting_mark::Sends::default() {
+            return;
+        }
+        let _ = app.run_on_main_thread(move || with_native(|bubble| super::mark(sends, bubble)));
     }
 
     /// Tells the bubble whether the sheet is open (R-47), as it is when the main thread runs
@@ -746,8 +769,40 @@ mod tests {
     use std::cell::RefCell;
 
     use hyperme_core::geometry::Edge;
+    use hyperme_platform::native_bubble::WaitingKind;
 
     use super::*;
+
+    /// AC-12, D-16: a change of what waits sends exactly one waiting command, kind before ring;
+    /// the same state again sends nothing; a look at Waiting clears it with one command each.
+    #[test]
+    fn a_change_of_what_waits_sends_one_command_and_repeats_none() {
+        use hyperme_core::waiting_mark::{Group, Mark, Unseen};
+        let bubble = Fake::default();
+        let mut state = Mark::default();
+        mark(state.update(&[]), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "nothing waits: nothing sent");
+        let items = [
+            Unseen {
+                key: "dictionary:a".into(),
+                kind: WaitingKind::Other,
+                group: Group::Waiting,
+            },
+            Unseen {
+                key: "connector:g".into(),
+                kind: WaitingKind::Connector,
+                group: Group::Waiting,
+            },
+        ];
+        mark(state.update(&items), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 3", "ring true true"]);
+        bubble.0.borrow_mut().clear();
+        mark(state.update(&items), &bubble);
+        mark(state.update(&items), &bubble);
+        assert!(bubble.0.borrow().is_empty(), "repeats send none");
+        mark(state.look(Group::Waiting), &bubble);
+        assert_eq!(*bubble.0.borrow(), ["waiting 0", "ring false false"]);
+    }
 
     /// R-48 (review of PR 506): Hyper draws the dictation only while it is on screen; created
     /// but hidden, or never created (Linux, Windows, a failed create), the pill does.
@@ -1009,6 +1064,9 @@ mod tests {
         }
         fn set_ring(&self, on: bool, breathe: bool) {
             self.0.borrow_mut().push(format!("ring {on} {breathe}"));
+        }
+        fn set_waiting(&self, kind: WaitingKind) {
+            self.0.borrow_mut().push(format!("waiting {}", kind.raw()));
         }
         fn set_sheet_open(&self, open: bool, side: Option<PanelSide>) {
             self.0.borrow_mut().push(format!("sheet {open} {side:?}"));

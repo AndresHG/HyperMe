@@ -108,8 +108,9 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
         crate::native_bubble::mac::gate_centre(app, bubble);
     }
     // The hyper plan (`scripts/gate-391.sh --only hyper`, which sets `HYPERME_HYPER_SPIKE`) never
-    // turns the ring on, so the owner sees Hyper alive without the placeholder ring from 160 s to
-    // 260 s; the default native run keeps its ringed window.
+    // turns the mark on, so the owner sees Hyper alive without it from 160 s to 260 s; the default
+    // native run keeps its marked window: a task waits (the kind, then the ring, as Rust sends
+    // them; D-16), and nothing after it.
     if std::env::var_os(HYPER).is_some_and(|v| !v.is_empty()) {
         return;
     }
@@ -119,7 +120,15 @@ pub fn install(app: &AppHandle, bubble: &NativeBubble) {
         for (at, on) in [(RING_ON, true), (RING_OFF, false)] {
             std::thread::sleep(at.saturating_sub(started.elapsed()));
             let _ = app.run_on_main_thread(move || {
-                crate::native_bubble::mac::with_native(|b| b.set_ring(on, false));
+                crate::native_bubble::mac::with_native(|b| {
+                    let kind = if on {
+                        hyperme_platform::native_bubble::WaitingKind::Task
+                    } else {
+                        hyperme_platform::native_bubble::WaitingKind::None
+                    };
+                    b.set_waiting(kind);
+                    b.set_ring(on, false);
+                });
                 write(&format!(r#"{{"t":{:.3},"ring":{on}}}"#, uptime()));
             });
         }

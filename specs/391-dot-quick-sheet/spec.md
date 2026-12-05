@@ -19,8 +19,9 @@ bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look i
 redesigned, so QS-11's answer stands until that work replaces it.
 Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
 R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
-Amended on 5 December 2026 for the mark when something waits (D-16, R-12), and for the owner's
-three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up).
+Amended on 5 December 2026 for the mark when something waits (D-16, R-12), for the owner's
+three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up),
+and when slice 5 agreed the waiting command (R-12, R-47).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -112,7 +113,8 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - **Hyper:** the companion the native bubble draws (D-12).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
-  slow breaths when something new arrives (U-13). On Hyper both become the amber mark (D-16).
+  slow breaths when something new arrives (U-13). On Hyper both become the amber mark with an icon
+  for what waits (D-16); the bead on Linux and Windows keeps the violet ring.
 - **Waiting item:** something that needs the owner's yes or answer before it goes on (R-17).
 - **Sheet keys:** the sheet answers ↑, ↓, ↵, Esc and its ⌘ keys without taking focus, as cards do
   ("keys until you type", [UX.md](../../docs/UX.md) principle 2).
@@ -207,17 +209,27 @@ question (2 December 2026).
   Hyper's head, with a short finite moment when something arrives during the run (the ring's
   breaths) and then still; what already waits when the bubble starts shows still, with no moment;
   still no number on the bubble. The bead on Linux and Windows keeps the violet halo and ring.
-  Showing the icon needs Rust to tell the bubble what waits, a change to the commands of R-47 that
-  is the behaviour side's to design and is not agreed yet; until it is, R-47 stands as written.
-  *Note:* the behaviour side proposed on 5 December 2026, final only once its slice 5 pull request
-  is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
-  connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the
-  single most urgent kind (connector, then meeting, then task, then other) and Swift only draws
-  it. When the moment plays is the behaviour side's and is written by PR 535.
+  Rust tells the bubble what waits with one more command of R-47, `hm_bubble_set_waiting(kind)`
+  (agreed by the behaviour and style sides on 5 December 2026, slice 5): 0 nothing unseen waits, 1
+  task (a task rolled over that asks keep, pick a day or drop; a new item in Today; a morning card
+  or task nudge left unanswered, R-31), 2 meeting (a meeting nudge left unanswered or held, R-31,
+  R-53), 3 a connector needs a yes (spec 166), 4 other (dictionary suggestions, proposals; 0.3
+  mail drafts). When several are unseen, Rust sends the single most urgent kind: connector, then
+  meeting, then task, then other. It sends the kind only when it changes, before the ring, and the
+  ring (`ring(on, breathe)`) still carries the mark being on and the moment: breathe is true while
+  anything that arrived during this run is unseen, item by item. The moment plays when breathe
+  turns on: when something arrives and nothing that arrived earlier is still unseen. A more urgent
+  arrival while it is already on only swaps the icon, with no moment; once what arrived has been
+  seen, the next arrival plays it again, even if older items still wait (review of PR 535). On
+  Hyper the mark's moment replaces the ring's breaths: the ring is not drawn (PR 535). Swift
+  stores the kind and draws it; it decides nothing.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
   sidebar dot follows the same state.
+  *Note (slice 5, review of PR 535):* until Home's Home page lists waiting items, showing it
+  clears only Today's part, so a connector's OK is never cleared unseen; Home's sidebar dot still
+  follows Today's new items only (issue 536).
 
 *Note:* while a meeting is recorded (0.4), the ring will be red and steady whatever else waits
 (UX.md safety rule). Nothing in 0.2 sets it.
@@ -361,7 +373,7 @@ its answers.
   (pointer entered, pointer left, click, right-click with its point, drag started, drag ended with
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
   at a frame with or without the 180 ms glide, the label's text or none, the ring on or off with or
-  without its breaths, the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
+  without its breaths, what waits (the kind of R-12, D-16), the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
   bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
@@ -474,6 +486,9 @@ its answers.
 - R-31. A card that rose on its own and was not answered shall shrink back into the bubble (beside
   the native bubble, slide back into its side) as its ring, and its item stays in the sheet (UX.md,
   "Alerts").
+  *Note (slice 5):* "answered" includes Later and ✕. A connector's "Needs your OK" leaves no
+  mark of its own (its item already waits in Waiting), and the alert that a job failed twice
+  leaves none (it has no item in the sheet; Settings shows it).
 - R-53. While the sheet is open, a card that would rise on its own (R-30) shall not show: it rings
   the bubble, its item is in the sheet, and it rises when the sheet closes only if it still applies
   (a nudge whose meeting has begun does not). A command card from the ask box (R-23) closes the
@@ -583,7 +598,9 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
 - AC-12 *(fake)*: A new Today item and each R-17 source set the ring; showing the Today tab clears
   Today's part and its "new" marks, the Waiting tab clears the waiting part, Home's Home page clears
   both, and Home's sidebar dot follows; the native bubble (a fake) receives `ring(on, breathe)` with
-  the breaths only for something not seen before. (R-12, R-13)
+  the breaths only for something not seen before, and on Hyper `set_waiting(kind)` once per change.
+  (R-12, R-13) *Slice 5 delivers all but Home's part: Home's Home page clears Today's part only and
+  the dot follows Today's new items only, until Home lists waiting items (issue 536).*
 - AC-13 *(fake)*: An answer card of one line shows "Open in Chat ⌘O", and ⌘O opens Home at that
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;
@@ -642,7 +659,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51) *Amended
   4 December 2026 (D-12 to D-14), to what the tests check, replacing the 1 s rule above:* the bubble's drawing is rendered
   offscreen at rest, listening, working, done, error, with the sheet open up and to the left, with
-  the sheet open below and with the ring, at the 96 pt cell, light and dark (16 references,
+  the sheet open below and with the waiting mark (a task, sent as the kind then the ring; the ring
+  placeholder is no longer drawn, PR 535), at the 96 pt cell, light and dark (16 references,
   `BubbleRenderTests.swift`), and Hyper alone in each state, each panel
   direction, the waiting mark (D-16) and four Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`; 36 references for the mark: its four kinds, while working with the dot behind it and beside it, done with the spark on the left, and the sheet open above and up and to the right; its Reduce motion case compared with the still one). After each
   command, once its finite effects have ended, exactly the state's allowed repeating animations
@@ -762,7 +780,7 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
-| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust telling the bubble what waits is the behaviour side's interface change, not agreed yet (its proposal of 5 December 2026 is noted under R-12). Which amber was left open ([round six](../../docs/ux/hyper-round-6.html), section 1). *Amended 5 December 2026:* the owner left the style for later ("On style used red or amber or whatever, I don't care now. Things should work and I will provide more feedback when I start using it.", relayed by the General Coordinator, not said to the style coordinator directly), so the style coordinator's defaults apply, open to his feedback after daily use: the deep amber #d97706, one fixed colour in both appearances, and 1b A, the dot's orbit while working passes behind the mark, which stays shown. The style coordinator's reading, for the 0.2 side to confirm in PR 535: on Hyper the mark's moment is the three breaths of R-12 and R-35; it replaces the ring's breaths and does not add to them. The style coordinator's defaults from the reviews of PR 534: while the mark shows, done's spark plays mirrored on the left of the head; the mark sits at (89, 22) in the 120-unit drawing, 3 higher than the page drew it, so the right hand raised for a sheet straight above clears it by at least 3 units (the flourish may pass behind it). Hand-over: PR 534 (the drawing) merges first; PR 535 (the behaviour side) then wires it, calls `playWaitingMoment()` in `draw` beside the ring's breaths and not inside `breathe()` (which returns early with Reduce motion, so the mark's fade would never play), stops drawing the ring placeholder on Hyper (removing its colours if unused, and updating the "with the ring" bubble references and AC-20's wording), and resolves the R-12 and D-16 conflicts keeping its agreed command and these amendments | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)". The defaults: his words relayed by the General Coordinator, not said to the style coordinator directly, in the research note's "[Defaults taken by the style coordinator, 5 December 2026](../../docs/research/2026-12-03-companion-avatar.md#defaults-taken-by-the-style-coordinator-5-december-2026)" |
+| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust tells the bubble what waits with `hm_bubble_set_waiting(kind)`, agreed by the behaviour and style sides on 5 December 2026 (R-12, R-47; slice 5, PR 535). The owner's pick reached this spec through the style coordinator, who asked him on the round six page; the behaviour side built on it without asking him again. Which amber was left open ([round six](../../docs/ux/hyper-round-6.html), section 1). *Amended 5 December 2026:* the owner left the style for later ("On style used red or amber or whatever, I don't care now. Things should work and I will provide more feedback when I start using it.", relayed by the General Coordinator, not said to the style coordinator directly), so the style coordinator's defaults apply, open to his feedback after daily use: the deep amber #d97706, one fixed colour in both appearances, and 1b A, the dot's orbit while working passes behind the mark, which stays shown. The style coordinator's reading, confirmed by PR 535: on Hyper the mark's moment is the three breaths of R-12 and R-35; it replaces the ring's breaths and does not add to them. The style coordinator's defaults from the reviews of PR 534: while the mark shows, done's spark plays mirrored on the left of the head; the mark sits at (89, 22) in the 120-unit drawing, 3 higher than the page drew it, so the right hand raised for a sheet straight above clears it by at least 3 units (the flourish may pass behind it). Hand-over, done: PR 534 (the drawing) merged first; PR 535 (the behaviour side) wires it, calls `playWaitingMoment()` in `draw` beside the ring's breaths and not inside `breathe()` (which returns early with Reduce motion, so the mark's fade would never play), stops drawing the ring placeholder on Hyper (removing its colours if unused, and updating the "with the ring" bubble references and AC-20's wording), and resolves the R-12 and D-16 conflicts keeping its agreed command and these amendments | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)". The defaults: his words relayed by the General Coordinator, not said to the style coordinator directly, in the research note's "[Defaults taken by the style coordinator, 5 December 2026](../../docs/research/2026-12-03-companion-avatar.md#defaults-taken-by-the-style-coordinator-5-december-2026)" |
 | D-17 | The quick sheet's look, from the polish page (`docs/ux/quick-sheet-polish.html`, PR 509): 1A the tabs as one segmented control, counts plain; 2A every text on the date's edge, in the sheet only (Home's pieces unchanged, AC-19); 3A a 28 pt ask box with a readable placeholder, "Writing…" in the box, and the note line above it only when it has something (an error in red on up to two lines, the GitHub offer in the same line; the rows' area then shrinks by 24 pt, 28 for a two-line error); 4A "New" a small button and "Click to choose" readable; 5A a quiet grip (`--color-label-secondary`), the sheet's colour and edge as today. The microphone in the box comes only once it works, and the grip is drawn with resizing (slice 3b) | Owner, 5 December 2026, said directly to the style coordinator: the owner picked 1A, 2A, 3A and 4A; on 5: "I'm happy to go towards your recommendation, the one you lean to." and, asked whether the five stand for the small panel, "whatever you recommend"; on the microphone the owner picked "Only once it works" |
 | D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
 | D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |

@@ -232,14 +232,27 @@ async fn tasks(app: &AppHandle, limit: usize) -> Option<crate::tasks::SheetTasks
 #[specta::specta]
 pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, String> {
     let tasks = tasks(&app, limit).await;
-    Ok(open_view(
+    let view = open_view(
         tasks,
         &crate::tasks::needs_ok_now(&app),
         &crate::dictionary::suggestion_waits(&app),
         crate::home::attention(&app),
         *last(),
         crate::tasks::today_now(&app).ok(),
-    ))
+    );
+    shown(&app, view.tab);
+    Ok(view)
+}
+
+/// A tab the sheet shows: Today and Waiting clear their part of the mark on Hyper (R-13).
+fn shown(app: &AppHandle, tab: SheetTab) {
+    match tab {
+        SheetTab::Today => crate::tasks::today_seen(app),
+        SheetTab::Waiting => {
+            crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Waiting)
+        }
+        SheetTab::Chat | SheetTab::Dictations => {}
+    }
 }
 
 /// The sheet closed on `tab`: it opens there again today (R-14).
@@ -259,6 +272,7 @@ pub fn sheet_closed(app: AppHandle, tab: SheetTab) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::SheetToday, String> {
+    shown(&app, SheetTab::Today);
     crate::tasks::sheet_tasks_now(&app, limit)
         .await
         .map(|t| t.today)
@@ -269,6 +283,7 @@ pub async fn sheet_today(app: AppHandle, limit: usize) -> Result<crate::tasks::S
 #[tauri::command]
 #[specta::specta]
 pub async fn home_waiting(app: AppHandle) -> Result<Vec<WaitingView>, String> {
+    shown(&app, SheetTab::Waiting);
     let stale = tasks(&app, 0).await.map(|t| t.stale).unwrap_or_default();
     Ok(waiting_views(
         &crate::tasks::needs_ok_now(&app),

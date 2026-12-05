@@ -41,7 +41,7 @@ impl Ui for Arc<FakeUi> {
     fn morning(&self, card: &MorningCard, update: bool) {
         self.cards.lock().unwrap().push((card.clone(), update));
     }
-    fn nudge(&self, card: &crate::pill::AlertView) {
+    fn nudge(&self, _id: &str, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
     }
     fn sync_ended(&self, job: &str) {

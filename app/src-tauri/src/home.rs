@@ -615,6 +615,8 @@ mod window {
     pub fn set_attention(app: &AppHandle, on: bool) {
         state(app).attention = on;
         let _ = events::HomeAttention(on).emit_to(app, HOME);
+        // Today's new items are part of the mark on Hyper (spec 391, R-12).
+        crate::waiting_mark::refresh(app);
     }
 
     /// Whether the violet dot is on: something arrived that the owner has not seen. The quick

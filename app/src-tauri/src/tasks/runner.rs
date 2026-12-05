@@ -23,8 +23,9 @@ pub trait Ui: Send + Sync {
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
-    /// A nudge before a meeting or a due time (R-22).
-    fn nudge(&self, card: &crate::pill::AlertView);
+    /// A nudge before a meeting or a due time (R-22), by its job id (`meeting:<start ms>` or
+    /// `task:<id>`), so the card knows what it is about (spec 391, R-31, R-53).
+    fn nudge(&self, id: &str, card: &crate::pill::AlertView);
     /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
     fn sync_ended(&self, _job: &str) {}
 }
@@ -296,7 +297,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                     .await
                     .map_err(|e| e.to_string())?;
                 if let Some(card) = nudge_card(&job.name, &meetings, &snapshot, now, &self.clock) {
-                    self.ui.nudge(&card);
+                    self.ui.nudge(&job.name, &card);
                 }
             }
             // The evening card and prompt jobs are later slices.

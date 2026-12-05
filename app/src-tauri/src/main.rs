@@ -81,6 +81,8 @@ mod updater;
 #[cfg(target_os = "macos")]
 mod voice_commands;
 #[cfg(target_os = "macos")]
+mod waiting_mark;
+#[cfg(target_os = "macos")]
 mod walkthrough;
 
 use tauri::AppHandle;
@@ -241,6 +243,9 @@ fn main() {
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
+            #[cfg(target_os = "macos")]
+            waiting_mark::refresh(app.handle());
             // The Commands page's Undo ends at local midnight (spec 27, R-15a).
             #[cfg(target_os = "macos")]
             command_page::start_undo_expiry(app.handle());
@@ -550,6 +555,31 @@ mod tests {
                 body.contains("give_keyboard_back(app)"),
                 "{path} gives the keyboard back"
             );
+        }
+        // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
+        // does, so nothing after it hides the card or leaves its keys held; every other path
+        // that ends the sheet drops what was held.
+        let hide = &runtime[runtime.find("fn hide_as(").expect("hide_as")..];
+        let hide = &hide[..hide.find("\n}\n").expect("end of fn")];
+        let rise = hide
+            .find("rise_held(app)")
+            .expect("hide_as rises held cards");
+        assert!(
+            !hide[rise..].contains("emit"),
+            "nothing is emitted after the card rises"
+        );
+        assert!(
+            !hide[rise..].contains("place("),
+            "nothing moves the panel after it"
+        );
+        for path in ["fn show_when(", "fn show_card_as("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(
+                body.contains("shared.held.clear()"),
+                "{path} drops held cards"
+            );
+            assert!(!body.contains("rise_held("), "{path} does not rise them");
         }
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
