@@ -31,6 +31,12 @@ enum HyperMode: Equatable, Sendable {
     case error
 }
 
+/// The hands-free pill's two buttons (#167, spec 391): ✕ cancels, ✓ finishes and pastes.
+enum HyperButton: Equatable, Sendable {
+    case cancel
+    case finish
+}
+
 /// The small movements Hyper makes now and then while waiting.
 enum HyperGesture: CaseIterable, Sendable {
     case shake
@@ -69,6 +75,18 @@ private enum Layout {
     static let barSpan: ClosedRange<CGFloat> = 45...99
     static let barCount = 11
     static let barWidth: CGFloat = 3.6
+    /// Hands-free (owner, 5 December 2026: "Just mimic, like just copying what we have"): the web
+    /// pill's ✕ at the left and ✓ at the right (app/web/src/pill/Pill.svelte, `.hf`), each its
+    /// 20 pt button at the pill's height, here 22 units (about 18 pt at 96 pt). The web pill is
+    /// 140 pt wide and this one about 83 pt, so the ✕ takes the dot's place (the web pill shows no
+    /// dot while hands-free), the ✓ mirrors it, and the bars keep their middle seven between them.
+    static let cancelCentre = CGPoint(x: 27, y: 60)
+    static let finishCentre = CGPoint(x: 93, y: 60)
+    static let buttonRadius: CGFloat = 11
+    /// A press this far outside a button still hits it.
+    static let buttonSlop: CGFloat = 2
+    static let handsFreeBars = 2...8
+    static let handsFreeBarSpan: ClosedRange<CGFloat> = 43.8...76.2
     /// How far the face turns and tips in depth for a full turn or pitch, and the perspective.
     static let faceTurn: CGFloat = 16 * .pi / 180
     static let facePitch: CGFloat = 10 * .pi / 180
@@ -115,6 +133,12 @@ final class HyperLayer: CALayer {
     private(set) lazy var spark = CALayer()
     private(set) lazy var bars = CALayer()
     private(set) var barLayers: [CALayer] = []
+    private(set) lazy var cancelButton = CALayer()
+    private(set) lazy var finishButton = CALayer()
+    /// Whether the pill is hands-free (the Locked status): its ✕ and ✓ show while it lies.
+    private(set) var handsFree = false
+    /// The button under the pointer, drawn in its hover colours.
+    private(set) var hovered: HyperButton?
     private(set) var trailLayers: [CALayer] = []
     private(set) var handLayers: [CALayer] = []
     private var cheekLayers: [CALayer] = []
@@ -320,8 +344,74 @@ final class HyperLayer: CALayer {
         dotGroup.addSublayer(dotCore)
         pose.addSublayer(dotGroup)
 
+        buildButtons()
+
         buildSpark()
         pose.addSublayer(spark)
+    }
+
+    /// The web pill's colours (app/web/src/lib/ui/tokens.css): ✕ `--color-pill-hover` with
+    /// `--color-pill-label-secondary`, on hover `--color-pill-pressed` with `--color-pill-label`;
+    /// ✓ `--color-done-soft` with `--color-done`, on hover `--color-done-soft-strong`.
+    static let buttonColours: [HyperButton: (back: CGColor, glyph: CGColor, hoverBack: CGColor, hoverGlyph: CGColor)] = [
+        .cancel: (rgb(0x26262b), rgb(0xa1a1aa), rgb(0x33333a), rgb(0xffffff)),
+        .finish: (rgb(0x22c55e, 0.2), rgb(0x22c55e), rgb(0x22c55e, 0.32), rgb(0x22c55e)),
+    ]
+
+    /// The hands-free buttons: a circle each with its symbol drawn as strokes, as the web pill's
+    /// semibold ✕ (11 pt) and ✓ (12 pt) in its 20 pt circles. Hidden until the pill is hands-free.
+    private func buildButtons() {
+        let r = Layout.buttonRadius
+        for (button, layer, centre) in [
+            (HyperButton.cancel, cancelButton, Layout.cancelCentre), (.finish, finishButton, Layout.finishCentre),
+        ] {
+            layer.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+            layer.position = centre
+            layer.cornerRadius = r
+            let glyph = CAShapeLayer()
+            glyph.frame = layer.bounds
+            let path = CGMutablePath()
+            if button == .cancel {
+                let a: CGFloat = 3.6
+                path.move(to: CGPoint(x: r - a, y: r - a))
+                path.addLine(to: CGPoint(x: r + a, y: r + a))
+                path.move(to: CGPoint(x: r + a, y: r - a))
+                path.addLine(to: CGPoint(x: r - a, y: r + a))
+            } else {
+                path.move(to: CGPoint(x: r - 4.4, y: r + 0.2))
+                path.addLine(to: CGPoint(x: r - 1.4, y: r + 3.4))
+                path.addLine(to: CGPoint(x: r + 4.4, y: r - 3.6))
+            }
+            glyph.path = path
+            glyph.fillColor = nil
+            glyph.lineWidth = 1.9
+            glyph.lineCap = .round
+            glyph.lineJoin = .round
+            layer.addSublayer(glyph)
+            layer.opacity = 0
+            pose.addSublayer(layer)
+        }
+        colourButtons()
+    }
+
+    private func buttonLayer(_ button: HyperButton) -> CALayer {
+        button == .cancel ? cancelButton : finishButton
+    }
+
+    /// Each button in its colours, or its hover colours under the pointer.
+    private func colourButtons() {
+        for button in [HyperButton.cancel, .finish] {
+            guard let c = Self.buttonColours[button] else { continue }
+            let layer = buttonLayer(button)
+            let hover = hovered == button
+            layer.backgroundColor = hover ? c.hoverBack : c.back
+            (layer.sublayers?.first as? CAShapeLayer)?.strokeColor = hover ? c.hoverGlyph : c.glyph
+        }
+    }
+
+    /// The colour a button's symbol is drawn in now (tests).
+    func glyphColour(_ button: HyperButton) -> CGColor? {
+        (buttonLayer(button).sublayers?.first as? CAShapeLayer)?.strokeColor
     }
 
     /// The dark visor with a rim, two violet eyes with catchlights and a glow, happy eyes, brows,
@@ -577,6 +667,61 @@ final class HyperLayer: CALayer {
         trails.opacity = lie ? 0 : 1
         hands.opacity = lie ? 0 : 1
         bars.opacity = lie ? 1 : 0
+        showButtons(lie: lie)
+    }
+
+    /// The ✕ and ✓ while the pill is hands-free, and the dot in the ✕'s place otherwise.
+    private func showButtons(lie: Bool) {
+        let on = lie && handsFree
+        cancelButton.opacity = on ? 1 : 0
+        finishButton.opacity = on ? 1 : 0
+        dotGroup.opacity = on ? 0 : 1
+    }
+
+    /// Hands-free on or off (the Locked status, #167): while dictating, the ✕ and ✓ fade in at
+    /// the pill's ends and the bars draw in from them, as the web pill (short, 0.18 s); with
+    /// Reduce motion, or not animated, at once. Not dictating, it is kept for the next pill.
+    func setHandsFree(_ on: Bool, animated: Bool = true) {
+        guard on != handsFree else { return }
+        handsFree = on
+        if !on { hovered = nil }
+        let lie = mode == .listening
+        CATransaction.begin()
+        if animated, lie, !reduceMotion() {
+            CATransaction.setAnimationDuration(0.18)
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        colourButtons()
+        showButtons(lie: lie)
+        if lie { layoutBars() }
+        CATransaction.commit()
+    }
+
+    /// The pointer over a button, or nil: its hover colours at once, as the web pill's `:hover`.
+    /// Only while the hands-free pill shows.
+    func setHovered(_ button: HyperButton?) {
+        let next = handsFree && mode == .listening ? button : nil
+        guard next != hovered else { return }
+        hovered = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        colourButtons()
+        CATransaction.commit()
+    }
+
+    /// The hands-free button at a point of this layer's bounds (y up, as the bubble's view),
+    /// or nil: none unless the hands-free pill shows.
+    func button(at point: CGPoint) -> HyperButton? {
+        guard handsFree, mode == .listening, bounds.width > 0, bounds.height > 0 else { return nil }
+        let k = 120 / bounds.width
+        let unit = CGPoint(x: point.x * k, y: (bounds.height - point.y) * 120 / bounds.height)
+        let reach = Layout.buttonRadius + Layout.buttonSlop
+        for (button, centre) in [(HyperButton.cancel, Layout.cancelCentre), (.finish, Layout.finishCentre)]
+        where hypot(unit.x - centre.x, unit.y - centre.y) <= reach {
+            return button
+        }
+        return nil
     }
 
     // MARK: Modes
@@ -927,19 +1072,29 @@ final class HyperLayer: CALayer {
         phase += 0.42
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let span = Layout.barSpan.upperBound - Layout.barSpan.lowerBound
+        layoutBars()
+        let pulse = Layout.dotScale.lie * (1 + level * 0.12)
+        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
+        CATransaction.commit()
+    }
+
+    /// The bars at the level and phase: all eleven across the pill, or the middle seven between
+    /// the hands-free buttons (the others hidden).
+    private func layoutBars() {
+        let shown = handsFree ? Layout.handsFreeBars : 0...(Layout.barCount - 1)
+        let from = handsFree ? Layout.handsFreeBarSpan : Layout.barSpan
+        let span = from.upperBound - from.lowerBound
         for (i, bar) in barLayers.enumerated() {
-            let u = CGFloat(i) / CGFloat(Layout.barCount - 1)
+            bar.opacity = shown.contains(i) ? 1 : 0
+            let u = CGFloat(min(max(i, shown.lowerBound), shown.upperBound) - shown.lowerBound)
+                / CGFloat(shown.count - 1)
             let envelope = 0.45 + 0.55 * sin(.pi * (0.08 + u * 0.84))
             let jig = 0.35 + 0.65 * abs(sin(phase * (1.5 + CGFloat(i) * 0.17) + CGFloat(i) * 1.9))
             let height = 5 + level * 22 * envelope * jig
             bar.frame = CGRect(
-                x: Layout.barSpan.lowerBound + span * u - Layout.barWidth / 2, y: 60 - height / 2,
+                x: from.lowerBound + span * u - Layout.barWidth / 2, y: 60 - height / 2,
                 width: Layout.barWidth, height: height)
         }
-        let pulse = Layout.dotScale.lie * (1 + level * 0.12)
-        dotGroup.transform = CATransform3DMakeScale(pulse, pulse, 1)
-        CATransaction.commit()
     }
 
     /// Spike only: stands in for Rust's level calls at 30 a second with a made-up voice.
@@ -1007,18 +1162,20 @@ struct HyperActivity: Equatable, Sendable {
     var shown: HyperMode {
         switch current {
         case .idle: base
-        case .listening: .listening
+        case .listening, .handsFree: .listening
         case .working: .working
         case .done: .done
         case .error: .error
         }
     }
 
-    /// The activity Rust sent. The same one again (Locked after Recording) changes nothing.
+    /// The activity Rust sent. One that shows the same mode (Locked after Recording, which is
+    /// hands-free and still the pill) changes no mode.
     mutating func activity(_ next: BubbleActivity) -> HyperMode? {
         guard next != current else { return nil }
+        let before = shown
         current = next
-        return shown
+        return shown == before ? nil : shown
     }
 
     /// A new waiting mode. During a dictation it is kept for the next idle and nothing changes now.

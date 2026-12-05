@@ -18,11 +18,13 @@ use hyperme_core::geometry::{self, Growth, PanelSide, Place, Point, Rect, Size};
 use hyperme_platform::native_bubble::{Activity, Bubble, Event};
 
 /// R-52: what a dictation status tells the bubble. "Listening" comes only from Recording (the
-/// recorder has already started) or hands-free; "done" from a pasted or copied dictation, "error"
+/// recorder has already started), "hands-free" from Locked (Hyper's pill with ✕ and ✓, owner,
+/// 5 December 2026); "done" from a pasted or copied dictation, "error"
 /// from a failed one; `None` leaves the bubble as it is.
 pub fn activity_for(status: &Status) -> Option<Activity> {
     match status {
-        Status::Recording | Status::Locked => Some(Activity::Listening),
+        Status::Recording => Some(Activity::Listening),
+        Status::Locked => Some(Activity::HandsFree),
         Status::Transcribing | Status::Cleaning | Status::Pasting => Some(Activity::Working),
         Status::Done { .. } | Status::Copied { .. } => Some(Activity::Done),
         Status::Failed { .. } => Some(Activity::Error),
@@ -213,6 +215,11 @@ pub enum Action {
     /// point while the top-left places stay the same (review of PR 513). At once, and an open
     /// sheet stays open.
     Reaffirm(Spot),
+    /// The hands-free pill's ✓ (`stop`) or ✕: the same command as the web pill's buttons
+    /// (`runtime::pill_hands_free`, #167 AC-4).
+    HandsFree {
+        stop: bool,
+    },
 }
 
 /// AC-21: the action for `event` with the bubble at `spot`; `busy` while a dictation records or
@@ -231,6 +238,8 @@ pub fn on_event(
         Event::RightClick { x, y } => Action::Menu((x, y)),
         Event::Click => Action::Clicked,
         Event::ClickedOutside => Action::CloseSheet(Close::Outside),
+        Event::Cancel => Action::HandsFree { stop: false },
+        Event::Finish => Action::HandsFree { stop: true },
         Event::DragStarted => Action::CloseSheet(Close::Drag),
         // R-7: the bubble is not dragged during a dictation (Swift starts none); if one ends
         // anyway it goes back, so the pill stays beside it, and nothing is saved.
@@ -557,6 +566,7 @@ pub mod mac {
             Action::Place(spot) | Action::Reaffirm(spot) => {
                 place(app, action, spot, screens.main_height)
             }
+            Action::HandsFree { stop } => crate::runtime::pill_hands_free(app.clone(), stop),
         }
     }
 
@@ -754,7 +764,8 @@ mod tests {
     fn dictation_statuses_map_to_the_bubble_activity() {
         use hyperme_core::dictation::Status;
         assert_eq!(activity_for(&Status::Recording), Some(Activity::Listening));
-        assert_eq!(activity_for(&Status::Locked), Some(Activity::Listening));
+        // Locked is hands-free: Hyper's pill with ✕ and ✓ (owner, 5 December 2026).
+        assert_eq!(activity_for(&Status::Locked), Some(Activity::HandsFree));
         assert_eq!(activity_for(&Status::Transcribing), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Cleaning), Some(Activity::Working));
         assert_eq!(activity_for(&Status::Pasting), Some(Activity::Working));
@@ -1046,6 +1057,22 @@ mod tests {
         for action in [Action::Hovered, Action::Unhovered, action] {
             command(&action, &fake, 982.0);
         }
+        assert!(fake.0.borrow().is_empty());
+    }
+
+    /// #167, spec 391 R-51 (owner, 5 December 2026: "when I do the double FN. It only works on
+    /// the old pill. The new pill doesn't work"): the ✕ on Hyper's hands-free pill cancels and
+    /// the ✓ finishes, as the web pill's buttons, and neither sends the bubble anything.
+    #[test]
+    fn the_hands_free_buttons_cancel_and_finish() {
+        assert_eq!(
+            on(Event::Cancel, start()),
+            Action::HandsFree { stop: false }
+        );
+        let action = on(Event::Finish, start());
+        assert_eq!(action, Action::HandsFree { stop: true });
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
         assert!(fake.0.borrow().is_empty());
     }
 

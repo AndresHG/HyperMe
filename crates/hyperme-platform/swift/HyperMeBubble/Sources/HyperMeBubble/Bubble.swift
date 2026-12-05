@@ -17,6 +17,10 @@ public enum BubbleEventKind: UInt8, Sendable {
     case screensChanged = 7
     /// A press in another app while the sheet is open (spec 391, R-43): Rust closes the sheet.
     case clickedOutside = 8
+    /// A click on the hands-free pill's ✕ (#167): Rust cancels the dictation, as the web pill's ✕.
+    case cancel = 9
+    /// A click on the hands-free pill's ✓: Rust finishes and pastes, as the web pill's ✓.
+    case finish = 10
 }
 
 public struct BubbleEvent: Equatable, Sendable {
@@ -38,6 +42,11 @@ public enum BubbleActivity: UInt8, Sendable {
     case done = 3
     /// Briefly after a failed dictation, then idle.
     case error = 4
+    /// Listening hands-free (the Locked status, a double press of Fn): the pill with ✕ and ✓.
+    case handsFree = 5
+
+    /// Whether a dictation records: held, or hands-free.
+    var listens: Bool { self == .listening || self == .handsFree }
 }
 
 /// What Rust asks of the bubble (R-47).
@@ -281,7 +290,7 @@ public final class BubbleController {
         case .level(let level):
             // Only while listening: a level queued before Listening or after it is dropped, and
             // one that is not a number (NaN passes min and max) is never drawn.
-            guard state.activity == .listening, level.isFinite else { return }
+            guard state.activity.listens, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
         case .activity(let activity):
             if activity != state.activity { state.level = 0 }
@@ -404,7 +413,7 @@ public final class BubbleController {
     /// R-7: the bubble is never dragged while a dictation listens or works (the pill is beside
     /// it); done and error come after it, so it may be. Rust agrees: its busy flag clears with the
     /// engine's Idle, which comes straight after Done or Failed.
-    var mayDrag: Bool { state.activity != .listening && state.activity != .working }
+    var mayDrag: Bool { !state.activity.listens && state.activity != .working }
 
     /// Whether the press has moved past the click slop (R-8).
     func passesSlop(_ point: NSPoint) -> Bool {
@@ -442,7 +451,7 @@ public final class BubbleController {
     func pressEnded(at point: NSPoint) {
         guard press != nil else { return }
         pressMoved(to: point)
-        endPress()
+        endPress(at: point)
     }
 
     /// The button is up after the window server's drag, the pointer last at `point`: the bubble
@@ -463,10 +472,11 @@ public final class BubbleController {
         endPress()
     }
 
-    private func endPress() {
+    private func endPress(at point: NSPoint? = nil) {
+        let start = press?.start
         press = nil
         guard dragging else {
-            emit(BubbleEvent(kind: .click))
+            emit(BubbleEvent(kind: buttonPressed(from: start, to: point) ?? .click))
             return
         }
         dragging = false
@@ -501,6 +511,19 @@ func windowServerFrame(_ window: NSWindow) -> NSRect? {
     return NSRect(
         x: bounds.minX, y: main.frame.maxY - bounds.maxY, width: bounds.width,
         height: bounds.height)
+}
+
+extension BubbleController {
+    /// The hands-free button pressed and let go on (#167): ✕ is cancel, ✓ is finish; nil for a
+    /// press anywhere else, or one that slid off the button it began on, which stays a click
+    /// (Rust ignores clicks while hands-free).
+    func buttonPressed(from start: NSPoint?, to end: NSPoint?) -> BubbleEventKind? {
+        guard state.activity == .handsFree, let start, let end,
+            let button = view.handsFreeButton(at: start, origin: panel.frame.origin),
+            view.handsFreeButton(at: end, origin: panel.frame.origin) == button
+        else { return nil }
+        return button == .cancel ? .cancel : .finish
+    }
 }
 
 /// Where Hyper looks: the open sheet's side as Rust sent it (R-10, the owner's rule of
@@ -593,10 +616,11 @@ final class BubbleView: NSView {
         ring.isHidden = true
         drawing.addSublayer(ring)
         layer?.addSublayer(drawing)
+        // Moves too, for the hands-free buttons' hover colours: only acted on while they show.
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero,
-                options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
                 owner: self))
         // The panel is deferred, so AppKit's first backing-properties call may come late or not
         // at all: start at the main screen's scale.
@@ -642,6 +666,8 @@ final class BubbleView: NSView {
             resume(state, panel: panel)
             return
         }
+        // Hands-free before the mode, so a pill that morphs in already has its ✕ and ✓.
+        hyper.setHandsFree(state.activity == .handsFree)
         if let next { show(next, animated: true) }
         // Opened, closed, or moved to another side while open (a drag re-places the sheet).
         if panel != sheetPanel(before) { hyper.setPanel(panel) }
@@ -651,7 +677,7 @@ final class BubbleView: NSView {
         // only the level changed or nothing did. The draw does not see the command itself (the
         // controller passes only the state), so a repeated identical command while listening, as
         // Locked after Recording, also draws the bars once, which is harmless.
-        if state.activity == .listening, onlyLevelChanged(state, before) { drawLevel(state.level) }
+        if state.activity.listens, onlyLevelChanged(state, before) { drawLevel(state.level) }
         // Hover: Rust sent a label (R-47), not the pointer's entry.
         if before.label == nil, state.label != nil { hyper.wave() }
         // PLACEHOLDER contract for the ring (its look and Rust's contract are not decided): the
@@ -685,8 +711,9 @@ final class BubbleView: NSView {
     /// once.
     private func resume(_ state: DrawnState, panel: HyperPanel?) {
         hyper.setPanel(panel, animated: false)
+        hyper.setHandsFree(state.activity == .handsFree, animated: false)
         show(modes.shown, animated: false)
-        if state.activity == .listening, state.level != 0 { drawLevel(state.level) }
+        if state.activity.listens, state.level != 0 { drawLevel(state.level) }
         hyper.idleGestures = true
         #if HYPER_SPIKE
         // Shown already listening: its first frame is marked here.
@@ -751,7 +778,22 @@ final class BubbleView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseEntered(with event: NSEvent) { controller?.pointerEntered() }
-    override func mouseExited(with event: NSEvent) { controller?.pointerLeft() }
+    override func mouseExited(with event: NSEvent) {
+        built?.setHovered(nil)
+        controller?.pointerLeft()
+    }
+
+    /// The hands-free button under the pointer takes its hover colours; nothing otherwise.
+    override func mouseMoved(with event: NSEvent) {
+        guard let built, built.handsFree else { return }
+        built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    /// The hands-free button at a screen point, with the panel at `origin`; nil when none shows.
+    func handsFreeButton(at point: NSPoint, origin: NSPoint) -> HyperButton? {
+        guard let built else { return nil }
+        return built.button(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         controller?.rightPress(at: NSEvent.mouseLocation)
@@ -769,6 +811,9 @@ final class BubbleView: NSView {
             return
         }
         controller.pressBegan(at: window.convertPoint(toScreen: event.locationInWindow))
+        if let built, built.handsFree {
+            built.setHovered(built.button(at: convert(event.locationInWindow, from: nil)))
+        }
         let tick = 1.0 / Double(max(window.screen?.maximumFramesPerSecond ?? 60, 60))
         while true {
             let next = window.nextEvent(

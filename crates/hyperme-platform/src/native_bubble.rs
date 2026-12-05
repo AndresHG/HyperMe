@@ -27,6 +27,10 @@ pub enum Event {
     ScreensChanged,
     /// A press in another app while the sheet is open (spec 391, R-43).
     ClickedOutside,
+    /// A click on the hands-free pill's ✕ (#167, spec 391 R-51): cancel, as the web pill's ✕.
+    Cancel,
+    /// A click on the hands-free pill's ✓: finish and paste, as the web pill's ✓.
+    Finish,
 }
 
 impl Event {
@@ -45,6 +49,8 @@ impl Event {
             },
             7 => Event::ScreensChanged,
             8 => Event::ClickedOutside,
+            9 => Event::Cancel,
+            10 => Event::Finish,
             _ => return None,
         })
     }
@@ -65,7 +71,8 @@ pub fn panel_raw(side: Option<PanelSide>) -> u8 {
 }
 
 /// Idle, listening or working (R-51); done briefly after a finished dictation, error after a
-/// failed one (both then idle).
+/// failed one (both then idle); hands-free while listening after a double press of Fn (the Locked
+/// status), when Hyper's pill shows ✕ and ✓.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Activity {
@@ -74,6 +81,14 @@ pub enum Activity {
     Working = 2,
     Done = 3,
     Error = 4,
+    HandsFree = 5,
+}
+
+impl Activity {
+    /// Whether a dictation records: held or hands-free. Only then does the voice level go.
+    pub fn listens(self) -> bool {
+        matches!(self, Activity::Listening | Activity::HandsFree)
+    }
 }
 
 /// The commands of R-47 and nothing else: none of them can activate the app or make a panel key
@@ -372,8 +387,35 @@ mod tests {
             Event::from_raw(8, 0.0, 0.0, 0.0, 0.0, 0),
             Some(Event::ClickedOutside)
         );
+        // #167, spec 391 R-51 (owner, 5 December 2026): the hands-free pill's ✕ and ✓.
+        assert_eq!(
+            Event::from_raw(9, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::Cancel)
+        );
+        assert_eq!(
+            Event::from_raw(10, 0.0, 0.0, 0.0, 0.0, 0),
+            Some(Event::Finish)
+        );
         assert_eq!(Event::from_raw(0, 0.0, 0.0, 0.0, 0.0, 0), None);
         assert_eq!(Event::from_raw(99, 0.0, 0.0, 0.0, 0.0, 0), None);
+    }
+
+    /// Spec 391, R-51: the activity bytes Swift reads (`BubbleActivity`), hands-free as 5; held
+    /// and hands-free both listen.
+    #[test]
+    fn activities_cross_as_their_bytes() {
+        let all = [
+            Activity::Idle,
+            Activity::Listening,
+            Activity::Working,
+            Activity::Done,
+            Activity::Error,
+            Activity::HandsFree,
+        ];
+        let bytes: Vec<u8> = all.iter().map(|a| *a as u8).collect();
+        assert_eq!(bytes, [0, 1, 2, 3, 4, 5]);
+        let listening: Vec<Activity> = all.into_iter().filter(|a| a.listens()).collect();
+        assert_eq!(listening, [Activity::Listening, Activity::HandsFree]);
     }
 
     /// Owner's rule of 4 December 2026: each side the sheet can lie on crosses the C interface as
