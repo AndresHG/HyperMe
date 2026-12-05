@@ -1539,7 +1539,7 @@ mod tests {
         .await
     }
 
-    // R-21 (owner's live check of AC-20, 5 December 2026): a fetch Google refuses for the
+    // AC-25, R-21a (owner's live check of AC-20, 5 December 2026): a fetch Google refuses for the
     // account's sign-in shows the sign-in line with Sign in, not "Could not reach".
     #[tokio::test]
     async fn a_refused_sign_in_shows_the_sign_in_line() {
@@ -1548,7 +1548,7 @@ mod tests {
         assert!(view.failed.is_empty() && view.scope_missing.is_empty() && !view.offline);
     }
 
-    // A fetch the account's grant does not allow (insufficient scope) has a line of its own,
+    // AC-25, R-21a: a fetch the account's grant does not allow (insufficient scope) has a line of its own,
     // not "Could not reach".
     #[tokio::test]
     async fn a_missing_scope_has_its_own_line() {
@@ -1557,12 +1557,12 @@ mod tests {
         assert!(view.failed.is_empty() && view.sign_in.is_empty() && !view.offline);
     }
 
-    // R-14: a failed fetch's warning names the kind of error, never its words, which may quote
+    // AC-25, R-21a, R-14: a failed fetch's warning names the kind of error, never its words, which may quote
     // what the server answered.
     #[tokio::test]
     async fn a_failed_fetch_logs_the_kind_of_error_only() {
         use tracing::instrument::WithSubscriber;
-        let cases: [(SyncError, &str); 7] = [
+        let cases: [(SyncError, &str); 9] = [
             (SyncError::SignInAgain, "sign-in"),
             (
                 SyncError::NeedsUser(hyperme_core::health::ServerState::NeedsOk),
@@ -1581,6 +1581,14 @@ mod tests {
             (
                 SyncError::Failed("could not reach the server: Dentist at noon".to_owned()),
                 "transport",
+            ),
+            (
+                SyncError::Failed("error sending request for url: Dentist".to_owned()),
+                "offline",
+            ),
+            (
+                SyncError::Failed("Dentist answered 503".to_owned()),
+                "other",
             ),
         ];
         register_fetch_logs();

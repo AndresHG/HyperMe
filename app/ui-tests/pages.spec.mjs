@@ -2810,8 +2810,8 @@ test('calendar-states', async ({ page }) => {
   await expect(page.locator('#calendar-connect')).toContainText('Connect Google to see your calendar here');
   await expect(page.locator('#calendar-sign-in')).toContainText('Google asked you to sign in again (work)');
   await expect(page.locator('#calendar-failed')).toContainText('Could not reach Google Calendar (personal)');
-  // A read the account's grant does not allow has its own line, opening that account's row.
-  await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this calendar (family)");
+  // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
+  await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();

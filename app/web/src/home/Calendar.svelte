@@ -375,7 +375,7 @@
     {/each}
     {#each current.scope_missing as label (label)}
       <p class="note warn" id="calendar-scope">
-        Google doesn't allow Hyper to read this calendar ({label})
+        Google doesn't allow Hyper to read this account's calendar ({label})
         <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in again</button>
       </p>
     {/each}
