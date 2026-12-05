@@ -7,9 +7,10 @@
 use std::path::Path;
 
 /// Whether `executable` is a test copy: a bare binary outside any `.app` bundle, anything inside
-/// a Cargo `target` folder, or anything under the temporary folder (scratch copies of the
-/// bundle). An app that Gatekeeper runs from a randomised path (App Translocation, under
-/// `/private/var/folders`) is still the installed app.
+/// a Cargo `target` folder, or anything under a temporary folder (scratch copies of the bundle):
+/// `/tmp` or the per-user one `mktemp -d` gives (`/var/folders/<x>/<y>/T`). An app that
+/// Gatekeeper runs from a randomised path (App Translocation, under that same per-user folder) is
+/// still the installed app.
 pub fn is_test_copy(executable: &Path) -> bool {
     let Some(text) = executable.to_str() else {
         return true;
@@ -18,6 +19,20 @@ pub fn is_test_copy(executable: &Path) -> bool {
         || text.contains("/target/")
         || text.starts_with("/tmp/")
         || text.starts_with("/private/tmp/")
+        || (in_per_user_temp_folder(text) && !text.contains("/AppTranslocation/"))
+}
+
+/// Whether `path` is under the per-user temporary folder, `/var/folders/<x>/<y>/T/`, in either
+/// spelling (`/var` is a link to `/private/var`).
+fn in_per_user_temp_folder(path: &str) -> bool {
+    let path = path.strip_prefix("/private").unwrap_or(path);
+    let Some(rest) = path.strip_prefix("/var/folders/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    parts.next();
+    parts.next();
+    parts.next() == Some("T")
 }
 
 /// The data folder's name under `~/Library/Application Support`.
@@ -59,6 +74,30 @@ mod tests {
             "/tmp/HyperMe.app/Contents/MacOS/hyperme",
         ] {
             assert!(is_test_copy(Path::new(path)), "{path}");
+        }
+    }
+
+    /// A bundle copied into the folder `mktemp -d` gives on macOS is a test copy, in either
+    /// spelling of that folder (#523).
+    #[test]
+    fn copies_in_the_per_user_temporary_folder_are_test_copies() {
+        for path in [
+            "/var/folders/x1/abc123/T/tmp.Xy12Ab/HyperMe.app/Contents/MacOS/hyperme",
+            "/private/var/folders/x1/abc123/T/tmp.Xy12Ab/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            assert!(is_test_copy(Path::new(path)), "{path}");
+        }
+    }
+
+    /// An installed app that macOS moved under the temporary folder (App Translocation) is still
+    /// the installed app (#523).
+    #[test]
+    fn a_translocated_app_in_the_temporary_folder_is_installed() {
+        for path in [
+            "/private/var/folders/x1/abc123/T/AppTranslocation/1234-ABCD/d/HyperMe.app/Contents/MacOS/hyperme",
+            "/var/folders/x1/abc123/T/AppTranslocation/1234-ABCD/d/HyperMe.app/Contents/MacOS/hyperme",
+        ] {
+            assert!(!is_test_copy(Path::new(path)), "{path}");
         }
     }
 
