@@ -126,11 +126,12 @@ into = "mail"
 
 # Spec 381 R-14: a draft or a summary reads the thread's last three messages with the same
 # get_thread, as plain text, and only these fields of each (get_thread's message has no
-# Reply-To; docs/results/2026-12-03-mail-draft-summary.md). Nothing is kept.
+# Reply-To; docs/results/2026-12-03-mail-draft-summary.md). labelIds marks the messages the
+# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept.
 [pull.thread]
 args = { messageFormat = "PLAIN_TEXT" }
 list = "messages"
-fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody" }
+fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds" }
 
 # R-23: what the preview card shows before a draft is saved; drafts need their switch (G-2).
 [[actions]]

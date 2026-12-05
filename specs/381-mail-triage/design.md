@@ -130,7 +130,7 @@ Set by the app from the `get_thread` answer (R-17):
 | --- | --- |
 | To | the last message's `sender`; if that is the account itself, the last message's `toRecipients` |
 | Cc | empty (no reply to all in 0.3) |
-| (To) | the account's sign-in address and its "send as" aliases removed, any case; addresses parsed from `Name <addr>` or bare by one parser (`people::Mailbox`, PR 388, once merged) |
+| (To) | the account's own addresses removed, any case: the senders of messages Gmail marks SENT, from the cache and the thread read (owner, 4 December 2026); addresses parsed from `Name <addr>` or bare by one parser (`people::Mailbox`) |
 | Subject | `Re: ` + the subject from `get_thread`, unless it already starts with `Re:`, any case (`RV:` is a forward and gets `Re: `) |
 | `replyToMessageId` | the last message's `id` |
 | `includeSignature` | `true` (MT-10) |

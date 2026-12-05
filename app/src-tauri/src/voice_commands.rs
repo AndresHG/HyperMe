@@ -268,7 +268,11 @@ fn let_go(ends: &impl Ends, step: Step) {
         | Step::Choose { said, .. }
         | Step::Confirm { said, .. }
         | Step::Ticket { said, .. } => ends.end(End::Dropped, &said, None),
-        Step::Notice(_) => {}
+        Step::Mail {
+            step,
+            said: Some(said),
+        } => ends.end(crate::mail_draft::end_when_let_go(&step), &said, None),
+        Step::Notice(_) | Step::Mail { said: None, .. } => {}
     }
 }
 
@@ -303,6 +307,12 @@ pub enum Step {
     Undone { said: Said },
     /// A line to read; with no History entry to keep them, the words for Paste as text (R-20).
     Notice(Option<Said>),
+    /// Draft on a mail (spec 381 slice 4): its own steps, on the same card. `said` is `None`
+    /// once the command has ended (the draft saved).
+    Mail {
+        step: crate::mail_draft::Step,
+        said: Option<Said>,
+    },
 }
 
 impl Step {
@@ -321,14 +331,16 @@ impl Step {
             | Step::Ticket { said, .. }
             | Step::Done { said, .. }
             | Step::Undone { said } => Some(said),
-            Step::Notice(said) => said.as_ref(),
+            Step::Notice(said) | Step::Mail { said, .. } => said.as_ref(),
         }
     }
 }
 
 /// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
+/// A button's command (Draft on a mail, spec 381) has no words to paste.
 fn unkept(said: Option<&Said>) -> Option<Said> {
-    said.filter(|s| s.dictation.is_none()).cloned()
+    said.filter(|s| s.dictation.is_none() && !s.words.is_empty())
+        .cloned()
 }
 
 /// How long the done card offers ⌘Z (spec 92, T-3).
@@ -922,6 +934,7 @@ async fn undo_done(
                     attention: None,
                     similar: Vec::new(),
                     note: None,
+                    draft: None,
                 },
             )
         }
@@ -984,6 +997,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             said,
             confirmed,
         } => Some(undo_done(app, undo, said, confirmed).await),
+        Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
             Err(other) => {
@@ -1141,14 +1155,7 @@ async fn make_ticket(
     plan: &TicketPlan,
     said: &Said,
 ) -> ((Step, CommandView), Made) {
-    use hyperme_providers::actions::{Confirmer, Decision, TicketEnd, run_ticket};
-    /// The card was the confirmation: ↵ was already pressed.
-    struct Pressed;
-    impl Confirmer for Pressed {
-        async fn confirm(&self, _: &hyperme_core::actions::Preview) -> Decision {
-            Decision::Enter
-        }
-    }
+    use hyperme_providers::actions::{Pressed, TicketEnd, run_ticket};
     let not_created = |line: &str| {
         (
             notice_for(Some(said), "Ticket not created", line),
@@ -1422,6 +1429,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         attention: None,
         similar: Vec::new(),
         note: None,
+        draft: None,
     }
 }
 
@@ -1461,6 +1469,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         attention: None,
         similar: Vec::new(),
         note: None,
+        draft: None,
     }
 }
 
@@ -1476,6 +1485,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         attention: None,
         similar: Vec::new(),
         note: None,
+        draft: None,
     }
 }
 
@@ -1508,6 +1518,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         attention,
         similar: Vec::new(),
         note: None,
+        draft: None,
     }
 }
 
@@ -1541,6 +1552,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         attention: None,
         similar: Vec::new(),
         note: None,
+        draft: None,
     }
 }
 
@@ -1697,6 +1709,131 @@ mod tests {
 
     fn rows(app: &Rows) -> Vec<hyperme_platform::history::NewCommand> {
         app.rows.lock().unwrap().clone()
+    }
+
+    /// Spec 381 AC-1, AC-6, R-2, R-32: a Draft's card let go of (Esc, or the 0.3 switch turned
+    /// off) ends dropped in one row that holds the button, the label and the account, and no
+    /// mail; a failed one ends failed; once saved (its row already written) it writes none.
+    #[test]
+    fn a_draft_card_let_go_of_ends_dropped_with_no_mail() {
+        use crate::mail_draft::{DraftCard, Step as Mail, Target};
+        let target = Target {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+        };
+        let card = DraftCard {
+            target: target.clone(),
+            connector: "google".to_owned(),
+            fields: hyperme_core::mail::draft::ReplyFields {
+                to: vec!["alex@example.test".to_owned()],
+                subject: "Re: Invoice 1042".to_owned(),
+                reply_to_message_id: Some("m-2".to_owned()),
+                reply_to_differs: false,
+            },
+            body: "Hi Alex, we pay on [date].".to_owned(),
+            original: "Hi Alex, we pay on [date].".to_owned(),
+            thread: Vec::new(),
+        };
+        let app = Rows::default();
+        let said = crate::mail_draft::said(&target);
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Card(Box::new(card)),
+                said: Some(said.clone()),
+            },
+        );
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Failed(target),
+                said: Some(said),
+            },
+        );
+        let_go(
+            &app,
+            Step::Mail {
+                step: Mail::Saved(None),
+                said: None,
+            },
+        );
+        let rows = rows(&app);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+            [
+                hyperme_platform::history::CommandOutcome::Dropped,
+                hyperme_platform::history::CommandOutcome::Failed
+            ]
+        );
+        let row = &rows[0];
+        assert_eq!(row.said.as_deref(), Some("Draft"));
+        assert_eq!(
+            (row.label.as_str(), row.tool.as_str()),
+            ("Draft reply", "create_draft")
+        );
+        assert_eq!(row.account.as_deref(), Some("google:personal"));
+        assert!(row.field.is_none() && row.fields.is_none() && row.link.is_none());
+        let all = format!("{rows:?}");
+        assert!(!all.contains("Invoice") && !all.contains("alex@"), "{all}");
+        assert_eq!(*app.finished.lock().unwrap(), 0);
+    }
+
+    /// Spec 381 AC-1 (R-2), review of PR 470: turning the 0.3 switch off takes a Draft's card
+    /// from the slot and ends it dropped, so ↵ can no longer reach `create_draft` (the write is
+    /// only ever made from the held step); a ticket's card is left alone.
+    #[test]
+    fn ac1_switch_off_drops_a_draft_card_and_leaves_a_ticket() {
+        use crate::mail_draft::{Step as Mail, Target, closes_on_switch_off, said};
+        let target = Target {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+        };
+        let mut slot = crate::pill::CommandSlot::<Step>::default();
+        let (serial, _) = slot.arm(Step::Mail {
+            step: Mail::ReadFirst(target.clone()),
+            said: Some(said(&target)),
+        });
+        let app = Rows::default();
+        let taken = slot
+            .take_if(closes_on_switch_off)
+            .expect("the draft's step");
+        let_go(&app, taken);
+        assert!(
+            slot.take_for(serial).is_none(),
+            "↵ on the old card finds nothing"
+        );
+        assert_eq!(
+            rows(&app).iter().map(|r| r.outcome).collect::<Vec<_>>(),
+            [hyperme_platform::history::CommandOutcome::Dropped]
+        );
+        let ticket = Step::Ticket {
+            plan: ticket_plan(),
+            said: said_ticket(),
+        };
+        slot.arm(ticket);
+        assert!(slot.take_if(closes_on_switch_off).is_none());
+        assert!(slot.step().is_some(), "the ticket's card stays");
+    }
+
+    /// The words of a ticket command, for tests that need any.
+    fn said_ticket() -> Said {
+        Said {
+            words: "create a ticket".to_owned(),
+            pid: None,
+            dictation: None,
+            tool: CREATE_TICKET.to_owned(),
+            text: "create a ticket".to_owned(),
+            label: "Ticket",
+            class: "outside",
+            fields: None,
+            field: None,
+            steps: Vec::new(),
+            link: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        }
     }
 
     fn ticket_plan() -> TicketPlan {

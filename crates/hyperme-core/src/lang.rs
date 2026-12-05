@@ -1,8 +1,9 @@
-//! A small Spanish-or-English check for `lang_ok`.
+//! A small Spanish-or-English check: flowbench's `lang_ok`, and the language a mail draft is
+//! written in (spec 381 R-16).
 //!
-//! The live speech model reports no detected language, so the tool checks the text itself.
-//! The test has only two languages, so counting common words is enough. This is not general
-//! language identification.
+//! The live speech model reports no detected language, so the text itself is checked. HyperMe
+//! has only two languages, so counting common words is enough. This is not general language
+//! identification. It needs no crate, so the flowbench spike reads this same file.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {

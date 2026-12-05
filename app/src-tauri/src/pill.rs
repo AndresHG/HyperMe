@@ -449,6 +449,8 @@ pub struct MailRowView {
     /// The thread's id: what Reply sends back, so a card shown again with other rows never
     /// opens another thread (review of PR 451).
     pub thread: String,
+    /// The account it came from (`google:personal`): what Draft writes from (spec 381 R-11).
+    pub account: String,
     pub sender: String,
     pub subject: String,
     pub preview: String,
@@ -500,6 +502,7 @@ pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     };
     let row = |m: &hyperme_core::brief::MailLine| MailRowView {
         thread: m.thread.clone(),
+        account: m.account.clone(),
         sender: m.sender.clone(),
         subject: m.subject.clone(),
         preview: m.preview.clone(),
@@ -632,20 +635,25 @@ pub const GMAIL_WEB: &str = "https://mail.google.com/";
 /// Reply on the morning card's row for `thread` (spec 381 R-5): hands that thread's Gmail link
 /// to `open` and does nothing else. No model, no MCP tool, nothing created. The row is found by
 /// its thread id among the rows on screen, never by position (review of PR 451).
+/// The mail row for `thread` on the morning card on screen, if it still shows (spec 381).
+pub fn mail_row<'a>(card: Option<&'a Card>, thread: &str) -> Option<&'a MailRowView> {
+    match card {
+        Some(Card::Morning(view)) => view
+            .mail_part
+            .as_ref()
+            .and_then(|p| p.rows.iter().find(|r| r.thread == thread)),
+        _ => None,
+    }
+}
+
 pub fn open_mail_reply(
     card: Option<&Card>,
     thread: &str,
     open: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let link = match card {
-        Some(Card::Morning(view)) => view
-            .mail_part
-            .as_ref()
-            .and_then(|p| p.rows.iter().find(|r| r.thread == thread))
-            .and_then(|r| r.link.clone()),
-        _ => None,
-    }
-    .ok_or("That mail is no longer on the card")?;
+    let link = mail_row(card, thread)
+        .and_then(|r| r.link.clone())
+        .ok_or("That mail is no longer on the card")?;
     if !link.starts_with(GMAIL_WEB) {
         return Err("Reply opens Gmail only".to_owned());
     }
@@ -711,10 +719,14 @@ pub struct AlertView {
 /// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
 /// fit the card's 320 points.
 pub fn text_lines(text: &str) -> usize {
+    wrapped_lines(text).clamp(1, EDIT_LINES)
+}
+
+/// The lines `text` takes on a card, wrapped at about 46 characters.
+fn wrapped_lines(text: &str) -> usize {
     text.lines()
         .map(|line| line.chars().count().div_ceil(46).max(1))
         .sum::<usize>()
-        .clamp(1, EDIT_LINES)
 }
 
 /// An edit's text shows up to this many lines; longer text scrolls (`Card.svelte` uses 120 px).
@@ -788,6 +800,180 @@ pub struct CommandView {
     pub similar: Vec<SimilarRow>,
     /// A quiet line: "Could not check for similar issues" (R-29).
     pub note: Option<String>,
+    /// A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`.
+    pub draft: Option<Box<DraftView>>,
+}
+
+/// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+/// sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+/// address or subject (R-30).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "DraftCard")]
+pub struct DraftView {
+    /// "Google · personal".
+    pub account: String,
+    /// The addresses ↵ sends to, joined; empty when the rules left nobody (R-17).
+    pub to: String,
+    pub subject: String,
+    /// The draft's text, whole: the card shows its first lines (`DRAFT_LINES`).
+    pub text: String,
+    /// How many lines of the text the card shows, so the page and the panel agree.
+    pub text_rows: u32,
+    /// Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵.
+    pub blanks: Vec<String>,
+    /// Links, addresses and phone numbers not in the user's words (R-19), each with its words.
+    pub marks: Vec<DraftMark>,
+    /// "Reply-To differs from the sender" and the like: warnings, not blocks.
+    pub warnings: Vec<String>,
+    /// ↵ saves: To has someone (R-17).
+    pub ready: bool,
+    /// ⌘K's actions are open: Show all, Open in Gmail (R-18).
+    pub more: bool,
+    /// The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all).
+    pub all: bool,
+    /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+    /// amended, owner, 4 December 2026). The pill takes focus only while it is.
+    pub editing: bool,
+}
+
+/// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
+/// the quick sheet's ask box while it has the cursor (spec 391, R-24), or a draft's Edit form
+/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026). One at a time: the form is
+/// on a card, never on the sheet. `runtime` keeps it in one atomic the panel's
+/// `canBecomeKeyWindow` reads.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyHolder {
+    Nobody = 0,
+    AskBox = 1,
+    EditForm = 2,
+}
+
+#[cfg(target_os = "macos")]
+impl KeyHolder {
+    pub fn from_u8(raw: u8) -> Self {
+        match raw {
+            1 => Self::AskBox,
+            2 => Self::EditForm,
+            _ => Self::Nobody,
+        }
+    }
+
+    /// `who` lets go: the holder after, which is `who`'s only if `who` held it.
+    pub fn released(self, who: Self) -> Self {
+        if self == who { Self::Nobody } else { self }
+    }
+
+    /// After any view change: an Edit form's leave ends (security review of PR 470; only
+    /// `card_draft_edit` gives it again, once its form is on screen), while the ask box keeps the
+    /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
+    pub fn after_view_change(self) -> Self {
+        self.released(Self::EditForm)
+    }
+}
+
+/// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
+/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
+/// dictation's pill, another card, the card closed or the form closed all say no.
+#[cfg(target_os = "macos")]
+pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
+    view.is_some_and(|v| v.kind == "card")
+        && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
+}
+
+/// The Edit form's height under the card's title: the account line, To and Subject rows, the
+/// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
+#[cfg(target_os = "macos")]
+pub const DRAFT_FORM: f64 = CARD_LINE + 2.0 * CARD_ROW + 6.0 * CARD_LINE + 8.0 + CARD_LINE;
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for DraftView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftView")
+            .field("account", &self.account)
+            .field("text", &self.text.chars().count())
+            .field("marks", &self.marks.len())
+            .field("ready", &self.ready)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One mark on a draft (R-19).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftMark {
+    pub text: String,
+    /// "from the mail" or "not from you or the mail".
+    pub words: String,
+}
+
+#[cfg(target_os = "macos")]
+/// The lines of a draft's text the card shows; the rest under Show all (R-18).
+pub const DRAFT_LINES: usize = 4;
+
+#[cfg(target_os = "macos")]
+/// With Show all, the text takes up to this many lines, then scrolls.
+pub const DRAFT_ALL_LINES: usize = 12;
+
+/// The rows a draft's card takes under its title: account, To and Subject, the text (at most
+/// [`DRAFT_LINES`]), a line per mark and per warning.
+#[cfg(target_os = "macos")]
+pub fn draft_rows(draft: &DraftView) -> usize {
+    3 + draft.text_rows as usize + draft.marks.len() + draft.warnings.len()
+}
+
+/// The height of a draft's rows, with ⌘K's actions when open (a row of buttons).
+#[cfg(target_os = "macos")]
+pub fn draft_height(draft: &DraftView) -> f64 {
+    if draft.editing {
+        return DRAFT_FORM;
+    }
+    draft_rows(draft) as f64 * CARD_LINE + if draft.more { CARD_ROW } else { 0.0 }
+}
+
+#[cfg(target_os = "macos")]
+/// The lines of `text` a draft's card shows: one to [`DRAFT_LINES`], or to
+/// [`DRAFT_ALL_LINES`] with Show all.
+pub fn draft_text_rows(text: &str, all: bool) -> u32 {
+    let most = if all { DRAFT_ALL_LINES } else { DRAFT_LINES };
+    wrapped_lines(text).clamp(1, most) as u32
+}
+
+/// ⌘K on a draft's card: its actions open or close (R-18).
+#[cfg(target_os = "macos")]
+pub fn draft_more(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.more = !draft.more;
+    }
+}
+
+/// Edit on a draft's card: the form opens (owner, 4 December 2026).
+#[cfg(target_os = "macos")]
+pub fn draft_edit(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = true;
+        draft.more = false;
+    }
+}
+
+/// Esc on the Edit form: the card as it was.
+#[cfg(target_os = "macos")]
+pub fn draft_edit_cancel(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = false;
+    }
+}
+
+/// Show all on a draft's card: the whole text, scrolling past [`DRAFT_ALL_LINES`].
+#[cfg(target_os = "macos")]
+pub fn draft_show_all(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.all = true;
+        draft.more = false;
+        draft.text_rows = draft_text_rows(&draft.text, true);
+    }
 }
 
 /// One similar open issue on a ticket's card (spec 382 R-28).
@@ -850,6 +1036,29 @@ impl<S> CommandSlot<S> {
     pub fn take(&mut self) -> Option<S> {
         self.held.take().map(|(_, step)| step)
     }
+
+    /// The step held, without taking it.
+    pub fn step(&self) -> Option<&S> {
+        self.held.as_ref().map(|(_, step)| step)
+    }
+
+    /// Takes the step held when `which` holds for it (spec 381 R-2: the 0.3 switch turned off
+    /// takes a Draft's step, and leaves any other).
+    pub fn take_if(&mut self, which: impl FnOnce(&S) -> bool) -> Option<S> {
+        if self.step().is_some_and(which) {
+            self.take()
+        } else {
+            None
+        }
+    }
+
+    /// The step held by the card `serial`, to change in place (a draft's Edit).
+    pub fn step_for_mut(&mut self, serial: u64) -> Option<&mut S> {
+        self.held
+            .as_mut()
+            .filter(|(held, _)| *held == serial)
+            .map(|(_, step)| step)
+    }
 }
 
 /// What a key on a card does.
@@ -878,6 +1087,8 @@ pub enum CardAnswer {
     CommandSecond,
     /// A pick on a command's choice card, 1 to 3.
     Pick(u8),
+    /// ⌘K on a draft's card: its actions (spec 381 R-18).
+    CommandMore,
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
@@ -1074,10 +1285,16 @@ impl Card {
                 CardKey::CmdR,
                 CardKey::Escape,
             ],
+            // The Edit form takes its keys in the page, with the panel key: the tap lets go.
+            Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => vec![],
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
                     CommandStep::Undone => vec![CardKey::Return],
+                    // Spec 381 R-17: a draft with nobody in To takes no ↵.
+                    CommandStep::Confirm if view.draft.as_ref().is_some_and(|d| !d.ready) => {
+                        vec![]
+                    }
                     CommandStep::Confirm if view.second.is_some() => {
                         vec![CardKey::Return, CardKey::CmdReturn]
                     }
@@ -1090,6 +1307,10 @@ impl Card {
                 // Paste as text on a card whose words no History entry keeps (R-20, R-21).
                 if view.second.is_some() && view.step != CommandStep::Confirm {
                     keys.push(CardKey::CmdReturn);
+                }
+                // Spec 381 R-18: ⌘K on a draft's card.
+                if view.draft.is_some() {
+                    keys.push(CardKey::CmdK);
                 }
                 keys.push(CardKey::Escape);
                 keys
@@ -1119,6 +1340,15 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
+            (Card::Command(view), CardKey::Return)
+                if view.draft.as_ref().is_some_and(|d| !d.ready) =>
+            {
+                None
+            }
+            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() => {
+                Some(CardAnswer::CommandMore)
+            }
             (Card::Command(view), key) if key != CardKey::Escape => match (view.step, key) {
                 (CommandStep::Done, CardKey::CmdZ)
                 | (CommandStep::Undone | CommandStep::Confirm, CardKey::Return) => {
@@ -1174,6 +1404,8 @@ impl Card {
                         (view.similar.len() + 1) as f64 * CARD_LINE
                     }
                     + if view.note.is_some() { CARD_LINE } else { 0.0 }
+                    // Spec 381 R-18: a draft's rows.
+                    + view.draft.as_deref().map_or(0.0, draft_height)
                     + CARD_KEYS,
             ),
         }
@@ -2186,6 +2418,7 @@ mod level_tests {
                 attention: None,
                 similar: Vec::new(),
                 note: None,
+                draft: None,
             })
         };
         let done = card(CommandStep::Done, &[], None);
@@ -2525,6 +2758,7 @@ mod mail_reply_tests {
                 title: "Mail waiting for you · 1".into(),
                 rows: vec![MailRowView {
                     thread: "18c2f0".into(),
+                    account: "google:personal".into(),
                     sender: "Sender".into(),
                     subject: "Invented".into(),
                     preview: "Invented preview".into(),
@@ -2560,6 +2794,181 @@ mod mail_reply_tests {
             open_mail_reply(Some(&card("https://evil.example/x")), "18c2f0", &mut open).is_err()
         );
         assert!(opened.is_empty());
+    }
+}
+
+/// Spec 381 slice 4: the draft's card as the pill holds it.
+#[cfg(all(test, target_os = "macos"))]
+mod draft_card_tests {
+    use super::*;
+    use hyperme_platform::card_keys::CardKey;
+
+    fn card(ready: bool, text: &str) -> Card {
+        Card::Command(CommandView {
+            serial: 4,
+            step: CommandStep::Confirm,
+            title: "New draft in Google · personal".into(),
+            lines: vec![],
+            options: vec![],
+            main: Some("Save draft".into()),
+            second: None,
+            attention: None,
+            similar: Vec::new(),
+            note: None,
+            draft: Some(Box::new(DraftView {
+                account: "Google · personal".into(),
+                to: if ready {
+                    "alex@example.test".into()
+                } else {
+                    String::new()
+                },
+                subject: "Re: Invoice 1042".into(),
+                text: text.into(),
+                text_rows: draft_text_rows(text, false),
+                blanks: vec![],
+                marks: vec![DraftMark {
+                    text: "https://x.test".into(),
+                    words: "not from you or the mail".into(),
+                }],
+                warnings: vec![],
+                ready,
+                more: false,
+                all: false,
+                editing: false,
+            })),
+        })
+    }
+
+    /// AC-6, AC-9, R-17, R-18: ↵ saves only with someone in To; ⌘K is held on a draft's card
+    /// and opens its actions; Esc always closes.
+    #[test]
+    fn keys_follow_to_and_k_opens_more() {
+        let ready = card(true, "Hi Alex,\nYes.");
+        assert_eq!(
+            ready.keys(),
+            [CardKey::Return, CardKey::CmdK, CardKey::Escape]
+        );
+        assert_eq!(ready.answer(CardKey::Return), Some(CardAnswer::CommandMain));
+        assert_eq!(ready.answer(CardKey::CmdK), Some(CardAnswer::CommandMore));
+        let empty = card(false, "Hi,");
+        assert_eq!(empty.keys(), [CardKey::CmdK, CardKey::Escape]);
+        assert_eq!(empty.answer(CardKey::Return), None);
+        assert_eq!(empty.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+    }
+
+    /// R-18: the panel fits the draft's rows: 3 fields, the text (at most four lines, twelve
+    /// with Show all), a line per mark, and ⌘K's row when open.
+    #[test]
+    fn the_panel_fits_the_draft() {
+        let base = 2.0 * CARD_PAD + CARD_TITLE + CARD_KEYS;
+        assert_eq!(
+            card(true, "a\nb").size().1,
+            base + (3.0 + 2.0 + 1.0) * CARD_LINE
+        );
+        let long = "line\n".repeat(20);
+        let Card::Command(mut view) = card(true, &long) else {
+            unreachable!()
+        };
+        assert_eq!(view.draft.as_ref().unwrap().text_rows, 4);
+        draft_more(&mut view);
+        assert_eq!(
+            Card::Command(view.clone()).size().1,
+            base + (3.0 + 4.0 + 1.0) * CARD_LINE + CARD_ROW
+        );
+        draft_show_all(&mut view);
+        let draft = view.draft.as_ref().unwrap();
+        assert!(draft.all && !draft.more);
+        assert_eq!(draft.text_rows as usize, DRAFT_ALL_LINES);
+        draft_edit(&mut view);
+        assert_eq!(Card::Command(view.clone()).size().1, base + DRAFT_FORM);
+        draft_edit_cancel(&mut view);
+        assert!(!view.draft.as_ref().unwrap().editing);
+    }
+
+    /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the
+    /// tap lets go and the form types in the page; the pill may take focus only while a form
+    /// is open, and never otherwise.
+    #[test]
+    fn the_edit_form_takes_no_card_keys_and_focus_is_off_by_default() {
+        let Card::Command(mut view) = card(true, "Hi") else {
+            unreachable!()
+        };
+        draft_edit(&mut view);
+        let editing = Card::Command(view);
+        assert!(editing.keys().is_empty());
+        assert_eq!(editing.answer(CardKey::Return), None);
+        assert_eq!(editing.answer(CardKey::Escape), None);
+    }
+
+    fn view(kind: &'static str) -> View {
+        View {
+            kind,
+            label: String::new(),
+            hide_after_ms: None,
+            retry: false,
+        }
+    }
+
+    /// Security review of PR 470: the pill may take focus only with an open Edit form on screen.
+    /// A dictation's pill (Recording), another kind of card, the card closed (Esc), and the form
+    /// closed by ⌘↵ or Esc (the card rebuilt, not editing) all say no; and every view change
+    /// ends the form's leave (`runtime::set_view`), so it is never left on.
+    #[test]
+    fn focus_only_with_an_open_edit_form() {
+        let Card::Command(mut form) = card(true, "Hi") else {
+            unreachable!()
+        };
+        let closed = Card::Command(form.clone());
+        draft_edit(&mut form);
+        let form = Card::Command(form);
+        let card_view = view("card");
+        assert!(focus_after(Some(&card_view), Some(&form)));
+        assert!(!focus_after(Some(&view("recording")), Some(&form)));
+        assert!(!focus_after(None, Some(&form)));
+        assert!(!focus_after(Some(&card_view), Some(&closed)));
+        let morning = Card::Alert(AlertView {
+            title: "x".into(),
+            detail: "y".into(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+        });
+        assert!(!focus_after(Some(&card_view), Some(&morning)));
+        assert!(!focus_after(Some(&card_view), None));
+        // A dictation starting is a view change: it shows the recording pill.
+        assert!(matches!(
+            change_for(&Status::Recording),
+            Change::Show(View {
+                kind: "recording",
+                ..
+            })
+        ));
+        // Each view change ends the Edit form's leave.
+        assert_eq!(KeyHolder::EditForm.after_view_change(), KeyHolder::Nobody);
+    }
+
+    /// PR 461 and PR 470 share the panel's one key flag (coordinator, 4 December 2026): a view
+    /// change that keeps the quick sheet up never takes the ask box's cursor, and each holder
+    /// lets go only of its own leave.
+    #[test]
+    fn the_ask_box_keeps_the_cursor_through_view_changes_and_holders_release_only_their_own() {
+        assert_eq!(KeyHolder::AskBox.after_view_change(), KeyHolder::AskBox);
+        assert_eq!(KeyHolder::Nobody.after_view_change(), KeyHolder::Nobody);
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::EditForm),
+            KeyHolder::AskBox
+        );
+        assert_eq!(
+            KeyHolder::EditForm.released(KeyHolder::AskBox),
+            KeyHolder::EditForm
+        );
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::AskBox),
+            KeyHolder::Nobody
+        );
+        for holder in [KeyHolder::Nobody, KeyHolder::AskBox, KeyHolder::EditForm] {
+            assert_eq!(KeyHolder::from_u8(holder as u8), holder);
+        }
     }
 }
 
