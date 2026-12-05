@@ -694,9 +694,9 @@ mod app {
     async fn save(
         app: &AppHandle,
         card: DraftCard,
-        mut said: Said,
+        said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
-        use hyperme_providers::actions::{ActionError, DRAFT_WRITE_LIMIT, DraftEnd, run_draft};
+        use hyperme_providers::actions::{ActionError, DRAFT_WRITE_LIMIT, DraftEnd};
         let not_saved = |app: &AppHandle, said: Said, line: &str| {
             let mut said = said;
             said.steps.push("Not saved".to_owned());
@@ -735,42 +735,22 @@ mod app {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
         });
-        // The save's own trace (R-33): the one write, its outcome and its kind.
-        let root = tracing::info_span!(
-            hyperme_core::trace::DRAFT_WRITE,
-            outcome = tracing::field::Empty,
-            error_kind = tracing::field::Empty,
-        );
-        let end = {
-            use tracing::Instrument;
-            run_draft(
-                &server,
-                connector,
-                &place.entry,
-                draft::arguments(&card.fields, &card.body),
-                &hyperme_providers::actions::Pressed,
-                approver,
-                DRAFT_WRITE_LIMIT,
-            )
-            .instrument(root.clone())
-            .await
-        };
-        match &end {
-            Ok(DraftEnd::Saved { .. }) => root.record("outcome", "saved"),
-            Ok(DraftEnd::Dropped) => root.record("outcome", "dropped"),
-            Err(why) => {
-                root.record("error_kind", write_kind(why));
-                root.record("outcome", "failed")
-            }
-        };
-        drop(root);
+        let end = write_draft(
+            &server,
+            connector,
+            &place.entry,
+            &card,
+            &hyperme_providers::actions::Pressed,
+            approver,
+            DRAFT_WRITE_LIMIT,
+        )
+        .await;
+        let (outcome, said) = said_after(said, &end);
         match end {
             Ok(DraftEnd::Saved { link }) => {
                 // The thread keeps the line, never the draft (R-24).
                 crate::mail_summary::saved(app, &card.target);
-                said.steps.push("Saved after ↵".to_owned());
-                said.link.clone_from(&link);
-                crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                crate::voice_commands::ended(app, outcome, &said, None);
                 let view = saved_view(&card.target.account, link.as_deref());
                 (
                     crate::voice_commands::Step::Mail {
@@ -787,20 +767,87 @@ mod app {
                 ended(
                     app,
                     said,
-                    End::Dropped,
+                    outcome,
                     notice("Nothing was saved", vec![], None),
                 )
             }
             Err(ActionError::TimedOut(line)) => {
-                tracing::warn!("draft write: timed_out");
-                said.steps.push("No answer in time".to_owned());
-                ended(app, said, End::Failed, failed_view("Draft", &line, false))
+                ended(app, said, outcome, failed_view("Draft", &line, false))
             }
-            Err(why) => {
-                tracing::warn!("draft write: {}", write_kind(&why));
-                not_saved(app, said, &why.to_string())
-            }
+            Err(why) => ended(
+                app,
+                said,
+                outcome,
+                failed_view("Draft not saved", &why.to_string(), false),
+            ),
         }
+    }
+
+    /// The one write after ↵ (R-20), under its own `draft_write` trace with its outcome and
+    /// kind (R-33); a failure is logged by its kind alone, never the server's words (R-30).
+    pub async fn write_draft<C: hyperme_providers::actions::Confirmer + Sync>(
+        server: &hyperme_providers::mcp::RemoteServer,
+        connector: &hyperme_core::registry::Connector,
+        account: &hyperme_core::connector_settings::AccountEntry,
+        card: &DraftCard,
+        confirmer: &C,
+        approver: Arc<dyn Approver>,
+        limit: Duration,
+    ) -> Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError> {
+        use hyperme_providers::actions::{DraftEnd, run_draft};
+        use tracing::Instrument;
+        let root = tracing::info_span!(
+            hyperme_core::trace::DRAFT_WRITE,
+            outcome = tracing::field::Empty,
+            error_kind = tracing::field::Empty,
+        );
+        let end = run_draft(
+            server,
+            connector,
+            account,
+            draft::arguments(&card.fields, &card.body),
+            confirmer,
+            approver,
+            limit,
+        )
+        .instrument(root.clone())
+        .await;
+        match &end {
+            Ok(DraftEnd::Saved { .. }) => root.record("outcome", "saved"),
+            Ok(DraftEnd::Dropped) => root.record("outcome", "dropped"),
+            Err(why) => {
+                tracing::warn!("draft write: {}", write_kind(why));
+                root.record("error_kind", write_kind(why));
+                root.record("outcome", "failed")
+            }
+        };
+        end
+    }
+
+    /// How a Draft's write ends in the command log (R-32): the outcome and the step it adds,
+    /// and the draft's link when saved; never the server's words or the draft.
+    pub fn said_after(
+        mut said: Said,
+        end: &Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError>,
+    ) -> (End, Said) {
+        use hyperme_providers::actions::{ActionError, DraftEnd};
+        let outcome = match end {
+            Ok(DraftEnd::Saved { link }) => {
+                said.steps.push("Saved after ↵".to_owned());
+                said.link.clone_from(link);
+                End::Confirmed
+            }
+            Ok(DraftEnd::Dropped) => End::Dropped,
+            Err(ActionError::TimedOut(_)) => {
+                said.steps.push("No answer in time".to_owned());
+                End::Failed
+            }
+            Err(_) => {
+                said.steps.push("Not saved".to_owned());
+                End::Failed
+            }
+        };
+        (outcome, said)
     }
 
     /// The kind of a write's failure, for the log.
@@ -885,6 +932,9 @@ mod app {
 pub(crate) use app::{Place, first, place, thread_caller};
 #[cfg(target_os = "macos")]
 pub use app::{main, open_thread, rebuilt, start, switch_changed};
+// The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use app::{said_after, write_draft};
 
 #[cfg(test)]
 mod tests {

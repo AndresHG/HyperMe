@@ -80,6 +80,13 @@ tauri = { version = "2.12.7", features = ["macos-private-api", "tray-icon", "tes
 # The approval card's wait and its 5-minute timeout under a paused clock (approvals.rs). Already
 # a dependency; these features add no crate.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# Spec 381 AC-17: the marker test saves a Draft against the providers' fake MCP server
+# (crates/hyperme-providers/tests/fake_mcp, included by path). The same crates and versions the
+# providers' own tests use, already in the tree through rmcp and reqwest: no new crate.
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+hyper = { version = "1.13.0", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
 
 [lints]
 workspace = true

@@ -1,9 +1,11 @@
 //! Spec 381 slice 6, "Privacy, history and traces" (`specs/381-mail-triage/spec.md`, AC-17;
 //! R-14, R-24, R-30, R-32, R-33): the marker-word test. Invented marker words sit only in a
 //! synthetic thread's body after its preview line, in its subject, in the fake draft and summary
-//! texts and in the error bodies of a failing `get_thread` and a failing model. A Draft, a failed
+//! texts and in the error bodies of a failing `get_thread`, a failing model and a `create_draft`
+//! Gmail refuses (the providers' fake MCP server). A Draft saved after ↵, a refused save, a failed
 //! Draft of each kind, a summary, a follow-up and a failed summary then run through the app's
-//! own code paths (`draft::prepare` under the Draft's root span, `chats::run_turn`, the command
+//! own code paths (`draft::prepare` under the Draft's root span, `mail_draft::write_draft` and
+//! `said_after`, `chats::run_turn`, the command
 //! log rows of `voice_commands::log_row`) with the real trace store, command log, warnings file
 //! and timing log in a temporary folder. Then every file is read back byte by byte, and a Report
 //! a problem bundle is built from them, and no marker may be there.
@@ -14,7 +16,8 @@
 //!
 //! The summary and its follow-up are kept in their Chat thread by design (R-31), so the summary
 //! marker is checked everywhere but there; the body, draft and error markers nowhere at all.
-//! Synthetic data only: no network, no key, nothing of the owner's folders.
+//! Synthetic data only: no network beyond the fake server on loopback, no key, nothing of the
+//! owner's folders.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -36,6 +39,9 @@ use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 
 use crate::chats::{MailTurn, Setup};
+
+#[path = "../../../crates/hyperme-providers/tests/fake_mcp/mod.rs"]
+mod fake_mcp;
 use crate::voice_commands::{End, Said};
 
 /// In the thread's body, after its preview line.
@@ -165,8 +171,6 @@ fn inputs() -> Inputs<'static> {
 
 /// A Draft as the app runs it: `draft::prepare` inside the Draft's root span.
 async fn draft(gmail: &Gmail, model: &Model) -> Result<draft::Prepared, draft::PrepareError> {
-    // Chats tests beside this one register the same call sites with no subscriber.
-    tracing::callsite::rebuild_interest_cache();
     let root = crate::mail_draft::draft_root();
     root.record("answers_provider", "fake");
     draft::prepare(gmail, &model, &mail_pull(), inputs())
@@ -262,25 +266,194 @@ fn assert_none(place: &str, text: &str, markers: &[&str]) {
     }
 }
 
-/// AC-17 (R-14, R-24, R-30, R-32, R-33): after a Draft, a summary with a follow-up, and their
-/// failures, no file under the data folder or the log folder, nor a report bundle built after,
-/// holds a body, draft or error marker; the logs hold the failures by kind; the command log rows
-/// hold the words or the button, the label, the account and the outcome, and no subject; the
-/// traces hold the Draft's and the summary's read, answer, tokens and outcome.
-#[test]
-fn spec381_ac17_no_mail_word_reaches_the_disk() {
-    let root =
-        std::env::temp_dir().join(format!("hyperme-app-mail-privacy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let data = root.join("data");
-    let logs = root.join("Logs").join("HyperMe");
-    std::fs::create_dir_all(&logs).unwrap();
+/// The temporary folder, removed when the test ends, also on a failed assertion.
+struct TempDir(PathBuf);
 
-    // The app's stores and logs, as `runtime::start` makes them, in the temporary folder.
-    let history_dir = data.join("history");
-    let history = Mutex::new(
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The Draft write's world: the providers' fake MCP server behind a `gmail` server with a test
+/// token, the Google connector and an account with drafts on.
+struct GmailWrite {
+    mcp: fake_mcp::FakeMcp,
+    server: hyperme_providers::mcp::RemoteServer,
+    registry: hyperme_core::registry::Registry,
+    account: hyperme_core::connector_settings::AccountEntry,
+}
+
+async fn gmail_server() -> GmailWrite {
+    use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+    let mcp = fake_mcp::FakeMcp::start_stateless(Arc::new(|_| true)).await;
+    let store: Arc<dyn SecretStore + Send + Sync> = Arc::new(MemorySecretStore::default());
+    store.set("google:personal", "test-token").unwrap();
+    let server = hyperme_providers::mcp::RemoteServer::new(
+        "gmail",
+        mcp.url(),
+        Arc::new(hyperme_providers::mcp::AccountAuth::stored(
+            store,
+            "google:personal",
+            None,
+        )),
+        Arc::new(hyperme_core::connectors::MemoryRequestLog::default()),
+        Arc::new(|| time::macros::date!(2026 - 12 - 05)),
+    );
+    GmailWrite {
+        mcp,
+        server,
+        registry: hyperme_core::connector_settings::registry(None, &Default::default()).unwrap(),
+        account: hyperme_core::connector_settings::AccountEntry {
+            connector: "google".to_owned(),
+            label: "personal".to_owned(),
+            enabled: true,
+            features: vec!["gmail".to_owned(), "gmail.drafts".to_owned()],
+            default_repo: None,
+            repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
+        },
+    }
+}
+
+/// ↵ on a Draft's card as the app runs it: `write_draft` against the fake server, and the
+/// command log row `said_after` makes of it.
+async fn save(
+    gmail: &GmailWrite,
+    target: &crate::mail_draft::Target,
+    ready: &draft::Prepared,
+) -> (End, Said) {
+    let card = crate::mail_draft::DraftCard {
+        target: target.clone(),
+        connector: "google".to_owned(),
+        fields: ready.fields.clone(),
+        body: ready.body.clone(),
+        original: ready.body.clone(),
+        thread: Vec::new(),
+    };
+    let end = crate::mail_draft::write_draft(
+        &gmail.server,
+        gmail.registry.get("google").unwrap(),
+        &gmail.account,
+        &card,
+        &hyperme_providers::actions::Pressed,
+        Arc::new(hyperme_core::approval::Unattended),
+        Duration::from_secs(5),
+    )
+    .await;
+    crate::mail_draft::said_after(crate::mail_draft::said(target), &end)
+}
+
+/// Everything AC-17 asks for, end to end: Drafts saved and failed, summaries, a follow-up and
+/// failed summaries, each command's log row written as the app writes it.
+async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
+    let log = |end: End, said: &Said| {
+        let row = crate::voice_commands::log_row(end, said, None);
+        history.lock().unwrap().log_command(row).unwrap();
+    };
+    let target = crate::mail_draft::Target {
+        account: "google:personal".to_owned(),
+        thread: "t-1042".to_owned(),
+        chat: None,
+    };
+
+    // A Draft that reaches its card, then ↵ saves it.
+    let ready = draft(
+        &Gmail::Reads,
+        &answers(&format!("Hi Alex,\n\n{DRAFT} works.")),
+    )
+    .await
+    .unwrap();
+    assert!(ready.body.contains(DRAFT), "the fake's draft is used");
+    let (end, said) = save(gmail, &target, &ready).await;
+    assert_eq!(end, End::Confirmed);
+    log(end, &said);
+
+    // The same, with Gmail refusing the write in words that quote the draft.
+    gmail.mcp.script(vec![json!({
+        "resultType": "complete", "isError": true,
+        "content": [{"type": "text", "text": format!("Invalid draft near {DRAFT}: {ERROR}-5")}],
+    })]);
+    let (end, said) = save(gmail, &target, &ready).await;
+    assert_eq!(end, End::Failed);
+    log(end, &said);
+
+    // A Draft whose read fails, and one whose model fails, each with mail in its error.
+    for (read, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
+        let error = draft(&read, &model).await.unwrap_err();
+        assert_none("the Draft's card line", &error.words("personal"), NOWHERE);
+        let mut said = crate::mail_draft::said(&target);
+        said.steps.push("Not saved".to_owned());
+        log(End::Failed, &said);
+    }
+
+    // A summary, then a follow-up in its thread.
+    let summary = answers(&format!("Alex asks to confirm the date; {SUMMARY} noted."));
+    let (thread, _) = crate::chats::run_turn(
+        history,
+        || setup(&summary),
+        None,
+        None,
+        "summarize the mail from Alex",
+        None,
+        &NoTools,
+        Some(mail_turn(Kind::Summary, true, &Gmail::Reads)),
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    log(End::Done, &summary_said(vec!["Summary shown".to_owned()]));
+    let follow = answers(&format!("Friday, as in {SUMMARY}."));
+    crate::chats::run_turn(
+        history,
+        || setup(&follow),
+        Some(thread),
+        None,
+        "what date did she ask for?",
+        None,
+        &NoTools,
+        Some(mail_turn(Kind::FollowUp, false, &Gmail::Reads)),
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+
+    // A summary whose read fails, and one whose model fails.
+    for (read, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
+        let (_, outcome) = crate::chats::run_turn(
+            history,
+            || setup(&model),
+            None,
+            None,
+            "summarize the mail from Alex",
+            None,
+            &NoTools,
+            Some(mail_turn(Kind::Summary, true, &read)),
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let hyperme_core::chat::AnswerOutcome::Failed(error) = outcome else {
+            panic!("a failure");
+        };
+        let why = crate::chats::short_failure(&error.message);
+        log(
+            End::Failed,
+            &summary_said(vec![format!("No summary: {why}")]),
+        );
+    }
+}
+
+fn open_history(dir: &Path) -> Mutex<SqliteHistory> {
+    Mutex::new(
         SqliteHistory::open(
-            &history_dir,
+            dir,
             HistorySettings {
                 enabled: true,
                 retention: Retention::Days(30),
@@ -288,7 +461,37 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
             },
         )
         .unwrap(),
+    )
+}
+
+/// AC-17 (R-14, R-24, R-30, R-32, R-33): after a Draft saved and refused, a summary with a
+/// follow-up, and their failures, no file under the data folder or the log folder, nor a report
+/// bundle built after, holds a body, draft or error marker; the logs hold the failures by kind;
+/// the command log rows hold the words or the button, the label, the account and the outcome,
+/// and no subject; the traces hold the Draft's, its save's and the summary's read, answer,
+/// tokens and outcome.
+#[test]
+fn spec381_ac17_no_mail_word_reaches_the_disk() {
+    let guard = TempDir(
+        std::env::temp_dir().join(format!("hyperme-app-mail-privacy-{}", std::process::id())),
     );
+    let root = guard.0.clone();
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    let logs = root.join("Logs").join("HyperMe");
+    std::fs::create_dir_all(&logs).unwrap();
+
+    // Every call site this test reaches is registered first, by the whole scenario run once with
+    // no subscriber against a store of its own. The subscriber made next then sets the interest
+    // of each one (tracing-core rebuilds every registered call site when a dispatcher is made),
+    // and a call site registers only once, so no other test thread can turn these spans and
+    // events off for it later.
+    let gmail = tauri::async_runtime::block_on(gmail_server());
+    tauri::async_runtime::block_on(scenario(&open_history(&root.join("warm-up")), &gmail));
+
+    // The app's stores and logs, as `runtime::start` makes them, in the temporary folder.
+    let history_dir = data.join("history");
+    let history = open_history(&history_dir);
     let traces = Arc::new(
         TraceStore::open(
             &history_dir.join("history.sqlite3"),
@@ -322,109 +525,13 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     );
     let sinks: Vec<Arc<dyn hyperme_core::trace::TraceSink>> = vec![traces.clone(), timing];
     let dispatch = hyperme_core::trace::subscriber_with(sinks, warnings);
-
-    let log = |end: End, said: &Said| {
-        let row = crate::voice_commands::log_row(end, said, None);
-        history.lock().unwrap().log_command(row).unwrap();
-    };
-    let target = crate::mail_draft::Target {
-        account: "google:personal".to_owned(),
-        thread: "t-1042".to_owned(),
-        chat: None,
-    };
-
-    let run = async {
-        // Another test thread may have cached "no subscriber wants this" for the call sites.
-        tracing::callsite::rebuild_interest_cache();
-
-        // A Draft that reaches its card, then ↵ saves it.
-        let ready = draft(
-            &Gmail::Reads,
-            &answers(&format!("Hi Alex,\n\n{DRAFT} works.")),
-        )
-        .await
-        .unwrap();
-        assert!(ready.body.contains(DRAFT), "the fake's draft is used");
-        let mut said = crate::mail_draft::said(&target);
-        said.steps.push("Saved after ↵".to_owned());
-        said.link = Some("https://mail.google.com/mail/#drafts?compose=r-1".to_owned());
-        log(End::Confirmed, &said);
-
-        // A Draft whose read fails, and one whose model fails, each with mail in its error.
-        for (gmail, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
-            let error = draft(&gmail, &model).await.unwrap_err();
-            assert_none("the Draft's card line", &error.words("personal"), NOWHERE);
-            let mut said = crate::mail_draft::said(&target);
-            said.steps.push("Not saved".to_owned());
-            log(End::Failed, &said);
-        }
-
-        // A summary, then a follow-up in its thread.
-        let summary = answers(&format!("Alex asks to confirm the date; {SUMMARY} noted."));
-        // Again before each Chat turn: the chats tests running beside this one register the same
-        // call sites with no subscriber, and the question spans were lost without it.
-        tracing::callsite::rebuild_interest_cache();
-        let (thread, _) = crate::chats::run_turn(
-            &history,
-            || setup(&summary),
-            None,
-            None,
-            "summarize the mail from Alex",
-            None,
-            &NoTools,
-            Some(mail_turn(Kind::Summary, true, &Gmail::Reads)),
-            |_| {},
-            |_| {},
-        )
-        .await
-        .unwrap();
-        log(End::Done, &summary_said(vec!["Summary shown".to_owned()]));
-        let follow = answers(&format!("Friday, as in {SUMMARY}."));
-        tracing::callsite::rebuild_interest_cache();
-        crate::chats::run_turn(
-            &history,
-            || setup(&follow),
-            Some(thread),
-            None,
-            "what date did she ask for?",
-            None,
-            &NoTools,
-            Some(mail_turn(Kind::FollowUp, false, &Gmail::Reads)),
-            |_| {},
-            |_| {},
-        )
-        .await
-        .unwrap();
-
-        // A summary whose read fails, and one whose model fails.
-        for (gmail, model) in [(Gmail::Fails, answers("unused")), (Gmail::Reads, failing())] {
-            tracing::callsite::rebuild_interest_cache();
-            let (_, outcome) = crate::chats::run_turn(
-                &history,
-                || setup(&model),
-                None,
-                None,
-                "summarize the mail from Alex",
-                None,
-                &NoTools,
-                Some(mail_turn(Kind::Summary, true, &gmail)),
-                |_| {},
-                |_| {},
-            )
-            .await
-            .unwrap();
-            let hyperme_core::chat::AnswerOutcome::Failed(error) = outcome else {
-                panic!("a failure");
-            };
-            let why = crate::chats::short_failure(&error.message);
-            log(
-                End::Failed,
-                &summary_said(vec![format!("No summary: {why}")]),
-            );
-        }
-    };
-    tauri::async_runtime::block_on(run.with_subscriber(dispatch));
+    tauri::async_runtime::block_on(scenario(&history, &gmail).with_subscriber(dispatch));
     traces.flush();
+    assert_eq!(
+        gmail.mcp.tool_calls().len(),
+        4,
+        "two saves in each pass, each sent once"
+    );
 
     // Every file the app keeps, in both folders.
     let all = [files(&data), files(&root.join("Logs"))].concat();
@@ -445,6 +552,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     assert!(warned.contains("draft: model_busy"), "{warned}");
     assert!(warned.contains("mail summary: read"), "{warned}");
     assert!(warned.contains("mail summary: model_busy"), "{warned}");
+    assert!(warned.contains("draft write: refused"), "{warned}");
 
     // The command log: the words or the button, the label, the account and the outcome (R-32).
     let rows = history
@@ -458,7 +566,7 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
             i64::MAX,
         )
         .unwrap();
-    assert_eq!(rows.len(), 6, "one row per command");
+    assert_eq!(rows.len(), 7, "one row per command");
     for row in &rows {
         let text = format!("{row:?}");
         assert_none(
@@ -487,6 +595,16 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
         .filter(|t| t.spans[0].name == "draft")
         .collect();
     assert_eq!(drafts.len(), 3, "{text}");
+    let writes: Vec<&str> = stored
+        .iter()
+        .filter(|t| t.spans[0].name == "draft_write")
+        .map(|t| t.outcome.as_str())
+        .collect();
+    assert_eq!(writes.len(), 2, "{text}");
+    assert!(
+        writes.contains(&"saved") && writes.contains(&"failed"),
+        "{text}"
+    );
     let card = drafts.iter().find(|t| t.outcome == "card").expect("a card");
     let names: Vec<&str> = card.spans.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["draft", "mail_read", "answer"], "{text}");
@@ -549,5 +667,5 @@ fn spec381_ac17_no_mail_word_reaches_the_disk() {
     );
 
     drop(history);
-    let _ = std::fs::remove_dir_all(&root);
+    drop(guard);
 }
