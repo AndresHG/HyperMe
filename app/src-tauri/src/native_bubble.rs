@@ -238,7 +238,9 @@ pub fn on_event(
                     place,
                     area: screens.areas[index],
                 }),
-                None => Action::Nothing,
+                // No screen to snap on: back to Rust's place, which stays the one that decides
+                // where the bubble is (review of PR 513).
+                None => Action::Place(spot),
             }
         }
         Event::ScreensChanged => {
@@ -476,6 +478,16 @@ pub mod mac {
         // Only a drag end and a screen change need the screens (review of PR 413).
         let screens = if matches!(event, Event::DragEnded { .. } | Event::ScreensChanged) {
             let Some(screens) = screens(app) else {
+                // A drag ended with the screens unreadable: the bubble goes back to Rust's place,
+                // never left where Rust does not know it is (review of PR 513).
+                let spot = *SPOT
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if matches!(event, Event::DragEnded { .. })
+                    && let (Some(spot), Some(height)) = (spot, main_height(app))
+                {
+                    place(app, Action::Place(spot), spot, height);
+                }
                 return;
             };
             screens
@@ -1181,6 +1193,28 @@ mod tests {
             on_event(Event::ScreensChanged, already, &screens(), &places, false),
             Action::Nothing
         );
+    }
+
+    /// Review of PR 513: a drop Rust cannot snap (no screen known) sends the bubble back to
+    /// Rust's place, so Swift never keeps a place Rust does not know.
+    #[test]
+    fn a_drop_with_no_screen_goes_back_to_rusts_place() {
+        let spot = start();
+        let none = Screens {
+            main_height: 982.0,
+            ..Screens::default()
+        };
+        let action = on_event(
+            Event::DragEnded {
+                frame: (900.0, 500.0, geometry::CELL, geometry::CELL),
+                screen: 1,
+            },
+            spot,
+            &none,
+            &Places::default(),
+            false,
+        );
+        assert_eq!(action, Action::Place(spot));
     }
 
     /// Bug of 5 December 2026, the owner: "the panel is being opened from the old position". A
