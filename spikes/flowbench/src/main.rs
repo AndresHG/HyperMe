@@ -195,7 +195,8 @@ struct Args {
     #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
     classifier: String,
 
-    /// Stage 3 model for --commands, as provider:model[:effort]; repeat to compare
+    /// Stage 3 model for --commands, as provider:model[:effort]; repeat to compare. Providers
+    /// openai-responses and anthropic-messages run it on the APIs that reason with tools
     #[arg(long, default_value = "openai:gpt-6-luna:none")]
     fields: Vec<String>,
 
@@ -382,14 +383,16 @@ async fn commands_run(args: &Args) -> Result<()> {
     let fields = args
         .fields
         .iter()
-        .map(|spec| commands::chat_model(spec))
+        .map(|spec| commands::candidate(spec))
         .collect::<Result<Vec<_>>>()?;
+    let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
     let header = commands::header()?;
     let body = commands::run(commands::Options {
         world: &world,
         fixtures: &fixtures,
         classifier: &classifier,
         fields: &fields,
+        prices: &prices,
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),
         stt_ms: &args.stt_ms,
