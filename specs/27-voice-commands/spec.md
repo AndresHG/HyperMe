@@ -142,6 +142,9 @@ EARS form. "The app" is HyperMe on macOS.
   not the highlighted main one, and still answers ⌘Z; the card still closes by itself after 5
   seconds. Why: the owner removed his own test task by clicking the highlighted Undo, taking it for
   "accept".
+  The look is the style coordinator's (same day), not the owner's words: nothing on the done card
+  uses the accent, Undo keeps its place first, and ↵ does nothing there. On the "didn't
+  understand" card Try again is the one accent button and the words are its quiet line.
 - R-15a. Each local action shall also have Undo on its row in the Home Commands page (#231) until
   the end of the day (C-5).
 - R-16. A write shall never run twice: no automatic retry of a local or outside action. Reads may
@@ -181,13 +184,16 @@ EARS form. "The app" is HyperMe on macOS.
   command key (R-1) are never pasted on their own. When the model returns `just_dictation`, the
   classifier names the dictation row, or the answer is refused, the app shall show a card saying
   it did not understand, with the words, **Try again** (↵: the same words worked out again with a
-  fresh model call, then the card that comes of them) and **Paste as text** (⌘↵), which pastes
+  fresh model call, then the card that comes of them, which always waits for a yes: a change that
+  would save at once shows the best-guess card, offline nothing is saved, as for a Retry from the
+  Commands page; if the user puts the "Trying again…" card away first, the command ends dropped
+  with nothing done) and **Paste as text** (⌘↵), which pastes
   only when clicked or pressed. Esc, or leaving the card until it goes, drops it, and the command
   log records it as Dropped; the words stay in History. The handler's answer to the engine has no
   "paste" value, so no other path can paste them. Paths not routed by the name or the key keep
   their behaviour: text typed in the quick sheet's ask box goes to Chat (spec 391, R-23), a Retry
-  from the Commands page says it does not read as a command, and with voice commands off there is
-  no command route, so named words paste as a dictation. Evidence: on 5 December 2026 two
+  from the Commands page says it does not read as a command. Paste as text pastes the words as
+  heard, name included and not cleaned, as on every other command card. Evidence: on 5 December 2026 two
   utterances of "Hyper, add a task to check the mark today" reached stage 1 with four tools offered
   and the Commands model answered `just_dictation` both times, so the words were pasted.
 - R-24. When a name matches more than one item (two contacts, two open tasks for "the report"), the

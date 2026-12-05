@@ -1168,12 +1168,14 @@ test('pill-command-cards', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3]);
 
   await page.evaluate((c) => window.__mockEmit('card', c), command({
-    serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: ['Hyper, add a task to check the mark today'],
+    serial: 4, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
     main: 'Try again', second: 'Paste as text',
   }));
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(page.locator('#card h1')).toHaveText('Didn\u2019t understand');
+  // The words in the quiet line (secondary colour), not a strong one.
   await expect(page.locator('#card .line')).toHaveText('Hyper, add a task to check the mark today');
+  await expect(page.locator('#card .line.strong')).toHaveCount(0);
   await expect(page.locator('#card .keys button.main')).toHaveText('Try again↵');
   const paste = page.locator('#card .keys button', { hasText: 'Paste as text' });
   await expect(paste).toHaveText('Paste as text⌘↵');
@@ -1183,10 +1185,14 @@ test('pill-command-cards', async ({ page }) => {
   // Nothing is pasted until Paste as text is clicked.
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second'))).toEqual([]);
   await page.locator('#card .keys button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial))).toEqual([3, 4]);
+  // A fresh card (Rust answers each card once): Paste as text sends its second action.
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 5, step: 'confirm', title: 'Didn\u2019t understand', lines: [], note: 'Hyper, add a task to check the mark today',
+    main: 'Try again', second: 'Paste as text',
+  }));
   await paste.click();
-  const invokes = await page.evaluate(() => window.__mockInvokes);
-  expect(invokes.filter((c) => c.cmd === 'card_command_main').map((c) => c.args.serial)).toEqual([3, 4]);
-  expect(invokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial)).toEqual([4]);
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
 });
 
 test('pill', async ({ page }) => {
