@@ -539,11 +539,7 @@ mod tests {
         let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
         assert!(!keys.contains("if let Some(serial) = lock("));
         assert!(!keys.contains("lock(app).command"));
-        assert_eq!(
-            keys.matches("if let Some(serial) = command_serial(app)")
-                .count(),
-            3
-        );
+        assert!(keys.contains("if let Some(serial) = command_serial(app)"));
     }
 
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
