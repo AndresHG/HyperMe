@@ -300,7 +300,7 @@ no feet, waiting alive, the red dot while dictating):
 So Hyper itself stays as it is; small improvements to the animations may come later. The things
 around Hyper, still open above, are put to him in
 [hyper-round-6.html](../ux/hyper-round-6.html), each with lettered options and one recommendation.
-**Open, not decided:**
+**Open, not decided** (answered later the same day; see the next section):
 
 1. How Hyper shows that something waits: A, a small violet ring round the dot (recommended,
    keeps QS-6); B, a small red mark with an icon by the head (changes QS-6's violet); C, the dot
@@ -328,6 +328,40 @@ create it yourself. Just mimic, like just copying what we have. But yes, we defi
 this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side has drawn
 it in pull request 515 (open, not merged). Round six shows a drawing from it, not the built
 thing.
+
+## Decided by the owner, 5 December 2026 (round six)
+
+The owner answered the style coordinator directly, one question at a time, by clicking an option
+on each. These are picks, not his own words; the labels in quotation marks are the options he
+clicked.
+
+1. Something waits: he picked "B: red mark with an icon". Asked which colour, since the dot is red
+   while dictating (D-14) and he had chosen violet on 2 December, he picked "Same mark, in amber"
+   (the other options were "Red, as drawn" and "Same mark, in violet"). So the mark is B's (its
+   place by the head, top right, its size and its three icons: a tick for a task, a calendar for a
+   meeting, a plug for a connector that needs a yes) in amber, with no number on Hyper. This
+   replaces the violet ring of 2 December (QS-6).
+2. The hover label: he picked "A: as built today".
+3. One set of bars while dictating: he picked "A: yes, only Hyper's pill", after using the build
+   with pull request 506 since the night of 4 to 5 December.
+4. The short words beside Hyper: he picked "A: today's dark pill". An error with Retry: he picked
+   "A: today's error pill".
+5. Working with Reduce motion: he picked "A: as built".
+6. When Hyper tells you something (later, a direction only): he picked "A: hop, glance, talk".
+
+What each means for building:
+
+- Only the mark is new work: B's mark in amber, with a short finite moment when something arrives
+  (a pop and three slow pulses), then still; with Reduce motion a fade and a still mark. The count
+  stays in the hover label and the sheet's Waiting tab. Rust must tell the bubble what waits (a
+  task, a meeting, a connector), a change to the bubble's commands that is the behaviour side's
+  and not agreed yet; spec 391 records the decision as D-16. Which amber is still open:
+  [hyper-round-6.html](../ux/hyper-round-6.html), section 1, draws three (the app's orange token,
+  a deep amber #d97706, the orange text token) and recommends the deep amber, the only one where
+  the white icon reaches 3:1.
+- 2, 4a, 4b and 5 stay as built: nothing to do.
+- 3 confirms pull request 506 (merged into master on 5 December 2026).
+- 6 is a direction for later, when cards rise on their own; nothing is built for it now.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)
 

@@ -162,6 +162,9 @@
     <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".38"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
     <radialGradient id="contact" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#05030f" stop-opacity=".62"/><stop offset=".6" stop-color="#05030f" stop-opacity=".28"/><stop offset="1" stop-color="#05030f" stop-opacity="0"/></radialGradient>
     <radialGradient id="markRed" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ff8a8c"/><stop offset=".6" stop-color="#ff4d4f"/><stop offset="1" stop-color="#d42a2d"/></radialGradient>
+    <radialGradient id="markAmber-bright" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffb46e"/><stop offset=".6" stop-color="#ff8d28"/><stop offset="1" stop-color="#e5741a"/></radialGradient>
+    <radialGradient id="markAmber-deep" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#f0a040"/><stop offset=".6" stop-color="#d97706"/><stop offset="1" stop-color="#b86204"/></radialGradient>
+    <radialGradient id="markAmber-burnt" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#d77a2c"/><stop offset=".6" stop-color="#b45309"/><stop offset="1" stop-color="#924306"/></radialGradient>
     <radialGradient id="markViolet" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#c9bbff"/><stop offset=".55" stop-color="#8f74ff"/><stop offset="1" stop-color="#5b3fe0"/></radialGradient>
     <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.5"/></filter>
     <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
@@ -171,11 +174,12 @@
 
 <h1>Hyper, round six: the things around Hyper</h1>
 <p class="lede">5 December 2026. Hyper itself stays as you have it: the look with more volume, 96 pt, no feet, the red dot while dictating, waiting alive with a breath, a blink and a small movement every 20 to 60 seconds. This page is about what sits around it, which is not designed yet: the mark when something waits, the label when you point at Hyper, whether two sets of bars show while you dictate, how words like "Pasted" and errors look beside Hyper, the working look with Reduce motion, and, as a preview of later, how Hyper tells you something. Each section has two or three options with one recommended and what each takes to build. It is a sketch in the browser; the real Hyper is drawn natively on the Mac. Pick a letter in each section and copy the line at the end, or just say the letters.</p>
+<p class="lede"><b>Answered on 5 December 2026.</b> You picked 1 B in amber, 2 A, 3 A, 4a A, 4b A, 5 A and 6 A. Only the mark is new work; the rest stays as built, and 6 is a direction for later. One thing is left to choose: which amber (section 1).</p>
 <div class="box">
   <h3>What you said</h3>
   <ul>
     <li>5 December 2026, about the installed Hyper: <q>I think the current size of Hyper avatar is good and I think the animations are also good, like we may want in the future to improve them a little bit, but for now it's more than fine.</q> So nothing on Hyper itself changes here.</li>
-    <li>2 December 2026, the mark when something waits: a violet ring, no number on Hyper; the count shows in the label when you point at Hyper and on the sheet's Waiting tab. Section 1 keeps that unless an option says it changes it.</li>
+    <li>2 December 2026, the mark when something waits: a violet ring, no number on Hyper; the count shows in the label when you point at Hyper and on the sheet's Waiting tab. On 5 December 2026 you changed it: the mark is B's, in amber, still with no number (section 1).</li>
     <li>3 December 2026: <q>instead of keeping the dot and the pill… the avatar transforms into… these waves</q>. Section 3.</li>
     <li>5 December 2026, relayed by the 0.2 coordinator: two sets of bars while dictating look <q>a bit weird</q> (section 3), and hands-free must work on Hyper's pill (decided, being built; section 3).</li>
   </ul>
@@ -187,16 +191,28 @@
   <span class="muted">Hyper at 96 pt is drawn at its real size when the browser zoom is 100%.</span>
 </div>
 
-<h2 id="s1">1. Something waits</h2>
+<h2 id="s1">1. Something waits <span class="badge">Picked 5 December 2026: B in amber; which amber?</span></h2>
 <p class="muted">Something you have not seen arrives (a task, a meeting soon, a connector that needs a yes). Hyper marks it with a short, finite moment, then a still mark for as long as anything waits. No number on Hyper in any option: the count is in the label when you point at Hyper ("2 waiting · Click to see") and on the sheet's Waiting tab. Press <b>Something arrives</b> to see the moment; it ends by itself.</p>
 <div class="bar local">
   <span class="seg acts"><button data-act="arrive">Something arrives</button></span>
   <span><span class="lbl">Waiting</span><span class="seg" data-opt="waits"><button data-v="on">Something waits</button><button data-v="off">Nothing waits</button></span></span>
+  <span><span class="lbl">Amber</span><span class="seg" data-opt="amber"><button data-v="bright">Bright</button><button data-v="deep">Deep</button><button data-v="burnt">Burnt</button></span></span>
   <span><span class="lbl">What waits (B and C show it)</span><span class="seg" data-opt="what"><button data-v="task">A task</button><button data-v="meeting">A meeting</button><button data-v="connector">A connector needs a yes</button></span></span>
 </div>
 <div class="opts" id="o-mark" style="--n:4"></div>
+<h3>The mark you picked: B in amber. Which amber?</h3>
+<p class="muted">Each amber at 96 pt, real size, on the dark and the light desktop, with the three icons: a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes. Press <b>Something arrives</b> above for the moment (a pop, then three slow pulses of 3.2 s); then it holds still for as long as anything waits. With the page's Reduce motion switch on, the mark fades in and holds still: no pop, no pulses. Contrast is for the flat colour: the white icon on the amber, and the amber against the middle of each desktop (#1c1b2b dark, #e4e8f2 light). Icons need 3:1 to be easy to make out.</p>
+<div class="opts" id="o-amber" style="--n:3"></div>
+<div class="box">
+  <h3>Where the mark sits, so nothing collides</h3>
+  <ul>
+    <li><b>The label when you point at Hyper</b> (A, as built): the label is 8 pt above Hyper's square; the mark sits inside the square: measured through its moment and every small movement (a lean, a hop, a shake), its top stays at least 7 pt below the square's top edge, so they are at least 15 pt apart. Near the top of the screen the label goes below Hyper, away from the mark.</li>
+    <li><b>The pill, while you dictate</b> (A, Hyper's pill only): Hyper becomes the pill, and the mark fades out with the face and the hands; it comes back when the dictation ends, if something still waits. Nothing to collide with.</li>
+    <li><b>Cards beside Hyper</b> ("Pasted", errors, answers, the sheet): they open 8 pt from Hyper's square on the side with more room; the mark's right edge stays at least 9 pt inside the square (measured the same way), so it is at least 17 pt from a card on the right and further from one on the left or above.</li>
+  </ul>
+</div>
 <h3>At real size, on both desktops</h3>
-<p class="muted">The four, left to right as above (today's stand-in, A, B, C), at 96 pt.</p>
+<p class="muted">The four of round six, left to right as above (today's stand-in, A, B, C), at 96 pt; B in the amber chosen above.</p>
 <div class="row">
   <div class="desk dark" id="m-dark" style="height:150px"><span class="tag">Dark desktop</span></div>
   <div class="desk light" id="m-light" style="height:150px"><span class="tag">Light desktop</span></div>
@@ -273,7 +289,7 @@
 </div>
 
 <h2 id="s8">8. Tell me what to change</h2>
-<p class="muted">Seven questions. Pick here or in the sections, then copy the line at the bottom, or just say the letters.</p>
+<p class="muted">Answered on 5 December 2026: the buttons below show your picks. One choice is left: which amber for the mark (section 1). Change anything here or in the sections, then copy the line at the bottom.</p>
 <div id="questions"></div>
 <p><textarea id="answers" rows="3" readonly aria-label="Your picks"></textarea></p>
 <p><button class="btn" data-act="copy">Copy my picks</button> <span class="muted" id="copied"></span></p>
@@ -301,10 +317,10 @@
         read: 'The ring is about 17 pt across round a 10 pt dot: clear on dark; on light the violet ring reads well, the glow less so.',
         cost: 'About half a day (an estimate): one ring layer and a brighter glow in the dot\'s group; the three breaths are the finite animation the stand-in already has. Rust\'s ring commands (on or off, with or without breaths) stay as they are.',
         rest: 'Nothing extra. Two still layers that ride the dot\'s existing float; the breaths are one 9.6 s animation, then removed.' },
-      { v: 'badge', l: 'B', short: 'Red mark with an icon', name: 'A small red mark by Hyper\'s head', changes: true,
-        text: 'A red mark with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it would show the newest (a rule to decide).',
-        read: 'The red reads at a glance on both desktops. The mark is about 13 pt across and the icon about 7 pt: you can tell it is there, but the icon is hard to make out.',
-        flag: 'This changes your answer of 2 December: red instead of the violet ring (still no number).',
+      { v: 'badge', l: 'B', short: 'Amber mark with an icon', name: 'A small mark by Hyper\'s head, in amber', changes: true, picked: true,
+        text: 'An amber mark (red when first drawn) with a tiny white icon for what waits (a tick for a task, a calendar for a meeting, a plug for a connector that needs a yes) pops in beside Hyper\'s head, top right, then pulses three times slowly and holds still. When several kinds wait, it would show the newest (a rule to decide).',
+        read: 'The mark is about 13 pt across and the icon about 7 pt: you can tell it is there, but the icon is hard to make out.',
+        flag: 'Picked by you on 5 December 2026, in amber rather than red, since the dot is red while dictating. It replaces the violet ring of 2 December (still no number).',
         cost: 'One to two days (an estimate): a mark layer with three small icon shapes, a pop and three pulses. Rust would send what waits with the ring command, a change to the bubble\'s commands (R-47), plus the rule for several kinds.',
         rest: 'Nothing per frame: one still layer, after a finite pop and pulses.' },
       { v: 'icon', l: 'C', short: 'The dot becomes the icon', name: 'The dot turns into the icon',
@@ -315,7 +331,7 @@
         rest: 'Nothing per frame: a still layer that rides the dot\'s float.' },
     ] },
     { key: 'label', q: 'How should the label look when you point at Hyper?', opts: [
-      { v: 'today', l: 'A', short: 'As today', name: 'As built today',
+      { v: 'today', l: 'A', picked: true, short: 'As today', name: 'As built today',
         text: 'A dark capsule with 12 pt medium white text, centred above Hyper (below it when Hyper is at the top), 8 pt away.',
         cost: 'Nothing.', rest: 'Nothing: the label exists only while you point at Hyper.' },
       { v: 'ref', l: 'B', short: 'Refined, same place', name: 'Refined, in the same place', rec: true,
@@ -329,7 +345,7 @@
         rest: 'Nothing: it exists only while you point at Hyper.' },
     ] },
     { key: 'dict', q: 'While you dictate, should Hyper\'s pill be the only one (the fix in pull request 506)?', opts: [
-      { v: 'one', l: 'A', short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
+      { v: 'one', l: 'A', picked: true, short: 'One: Hyper\'s pill only', name: 'One set of bars: Hyper\'s pill only', rec: true,
         text: 'What pull request 506 does (merged into master on 5 December 2026, not yet in your installed app; your yes confirms it): while Hyper is on screen, the old black pill no longer shows the recording dot and bars or the plain working look. Hyper\'s pill is the only thing that shows you are recording; after you let go Hyper works (the dot circles its head) and "Pasted" opens beside it. Words, errors with Retry, "Still working", "Editing…" and every card still open beside Hyper. With Hyper hidden it is the 0.1 pill, unchanged. With pull request 506 alone, hands-free still shows the old pill with ✕ and ✓ beside Hyper, until pull request 515 moves them into Hyper\'s pill.',
         why: 'It fixes what you saw ("a bit weird"), and it is what you asked for on 3 December: Hyper turning into the waves instead of a dot and a pill.',
         cost: 'Already built by the behaviour side (pull request 506, merged); it reaches your app with the next install. A no would mean undoing it. Key-down to recording does not change (the recorder never waits on drawing).',
@@ -339,7 +355,7 @@
         cost: 'Nothing: it is what you have now.', rest: 'As today.' },
     ] },
     { key: 'word', q: 'How should the short words ("Pasted", "Copied", "Nothing heard") look beside Hyper?', opts: [
-      { v: 'cap', l: 'A', short: 'The pill\'s capsule', name: 'The pill\'s own capsule, beside Hyper', rec: true,
+      { v: 'cap', l: 'A', picked: true, short: 'The pill\'s capsule', name: 'The pill\'s own capsule, beside Hyper', rec: true,
         text: 'Exactly the words you see in the pill today ("Pasted", "Copied", "Nothing heard" in grey, "Replaced · ⌘Z to undo"), in the same 32 pt dark capsule, now beside Hyper instead of round a second set of bars.',
         why: 'Nothing new to learn or to draw, and it follows the rule cards already follow beside Hyper: no tail, 8 pt away.',
         cost: 'Nothing new to draw: the pill\'s own states, placed where cards go beside Hyper (already built, and kept by pull request 506).',
@@ -351,7 +367,7 @@
         rest: 'Nothing: it shows only for the moment the word lasts.' },
     ] },
     { key: 'err', q: 'How should an error with Retry look beside Hyper?', opts: [
-      { v: 'cap', l: 'A', short: 'The red-edged capsule', name: 'The pill\'s error capsule, as today', rec: true,
+      { v: 'cap', l: 'A', picked: true, short: 'The red-edged capsule', name: 'The pill\'s error capsule, as today', rec: true,
         text: 'Today\'s error: the 32 pt dark capsule with a red edge, ↻ and the short message with "· Retry"; a click retries. It shows for 4 s, beside Hyper, while Hyper shows its error face.',
         why: 'It is the error you know, with the same click, and nothing new to build; Hyper\'s worried face already says something went wrong.',
         cost: 'Nothing new to draw (already built, and kept by pull request 506).',
@@ -362,7 +378,7 @@
         rest: 'Nothing: it shows only while the error lasts.' },
     ] },
     { key: 'rm', q: 'With Reduce motion on, does Hyper\'s still working pose read as working?', opts: [
-      { v: 'built', l: 'A', short: 'Yes, as built', name: 'As built: looking up, the dot at rest',
+      { v: 'built', l: 'A', picked: true, short: 'Yes, as built', name: 'As built: looking up, the dot at rest',
         text: 'Hyper looks up with its brows raised and a flat mouth; the dot stays where it always is, over the head. Nothing moves.',
         read: 'The change from waiting is in the eyes, brows and mouth only, a few points at 96 pt.',
         cost: 'Nothing.', rest: 'Nothing: a still pose.' },
@@ -374,7 +390,7 @@
         rest: 'Nothing: a still pose.' },
     ] },
     { key: 'tell', q: 'When Hyper tells you something: does this direction look right?', opts: [
-      { v: 'yes', l: 'A', short: 'Yes, as drawn', name: 'Yes, as drawn', rec: true,
+      { v: 'yes', l: 'A', picked: true, short: 'Yes, as drawn', name: 'Yes, as drawn', rec: true,
         text: 'Something new: a small hop, wide eyes and a glance at the card, with the mark of section 1. Telling you: Hyper leans towards the card and talks for about two seconds, then smiles and holds still.',
         why: 'It ties the card to Hyper without words and is finite: about two seconds of movement, then still.',
         cost: 'Later, with the cards that rise (not 0.2 work yet): two poses and a short talking mouth, about a day (an estimate).',
@@ -388,8 +404,8 @@
     ] },
   ];
   const byKey = Object.fromEntries(QS.map((q) => [q.key, q]));
-  const pick = {}; QS.forEach((q) => (pick[q.key] = q.opts.find((o) => o.rec).v));
-  const opts = { desk: 'dark', motion: 'full', waits: 'on', what: 'meeting', lplace: 'br', ltext: 'talk', dmode: 'held', speed: 'real',
+  const pick = {}; QS.forEach((q) => (pick[q.key] = (q.opts.find((o) => o.picked) || q.opts.find((o) => o.rec)).v));
+  const opts = { desk: 'dark', motion: 'full', waits: 'on', what: 'meeting', amber: 'deep', lplace: 'br', ltext: 'talk', dmode: 'held', speed: 'real',
     word: 'pasted', wplace: 'br', tell: 'telling', tcard: 'morning', play: 'pause' };
   const reduce = () => opts.motion === 'reduce';
 
@@ -507,9 +523,9 @@
       r.dicon = el('g', {}, r.dotg);
       r.diconDisc = el('circle', { r: 8.6, fill: 'url(#markViolet)', stroke: '#fff', 'stroke-opacity': .7, 'stroke-width': .9 }, r.dicon);
       r.diconG = el('g', {}, r.dicon);
-      // Option B: a red mark by the head, top right, clear of the body, the dot and the hands.
+      // Option B (picked 5 December 2026, in amber): a mark by the head, top right, clear of the body, the dot and the hands.
       r.badge = el('g', {}, r.pose);
-      el('circle', { r: 8.2, fill: 'url(#markRed)', stroke: '#fff', 'stroke-width': 1.2 }, r.badge);
+      r.badgeDisc = el('circle', { r: 8.2, fill: 'url(#markAmber-deep)', stroke: '#fff', 'stroke-width': 1.2, filter: 'url(#drop)' }, r.badge);
       r.badgeG = el('g', {}, r.badge);
       // Hands-free on Hyper's own pill (decided 5 December 2026), drawn from PR 515 (open, not merged): the ✕ where the red dot was,
       // the ✓ mirroring it, both dark circles (#26262b) about 19 pt across at 96 pt; the seven middle bars between them.
@@ -639,7 +655,7 @@
 
       // The mark when something waits (section 1). Its moment: three breaths of 3.2 s, then still.
       const kind = this.markKind, on = this.markOn ? 1 : 0;
-      this.markShown = still ? on : this.markShown + (on - this.markShown) * (1 - Math.exp(-dt * 8));
+      this.markShown += (on - this.markShown) * (1 - Math.exp(-dt * 8));   // with Reduce motion a fade, with no pop or pulses
       const sc = this.arriveScale || 1;
       this.arriveT += dt / sc;
       const a = this.arriveT, br = !still && on && a < 3 * BREATH ? (1 - Math.cos((2 * Math.PI * a) / BREATH)) / 2 : 0;
@@ -663,11 +679,13 @@
       // C: the dot becomes the icon.
       r.dicon.setAttribute('opacity', showIcon.toFixed(2));
       r.dicon.setAttribute('transform', `translate(${dpos.cx} ${dpos.cy}) scale(${(showIcon * (1 + br * .12 + pop)).toFixed(3)})`);
-      // B: the red mark, popping in and pulsing.
+      // B: the amber mark, popping in and pulsing.
       const bB = kind === 'badge' ? ms : 0;
       r.badge.setAttribute('opacity', bB.toFixed(2));
       r.badge.setAttribute('transform', `translate(89 25) scale(${(bB * (1 + br * .14 + pop)).toFixed(3)})`);
       const what = this.o.what || opts.what;
+      const amber = this.o.amber || opts.amber;
+      if (this._amber !== amber) { this._amber = amber; r.badgeDisc.setAttribute('fill', `url(#markAmber-${amber})`); }
       if (this._what !== what) { this._what = what; r.badgeG.innerHTML = ICON[what]; r.diconG.innerHTML = ICON[what]; }
       r.spark.setAttribute('opacity', (this.spark > 0 ? Math.sin(this.spark * Math.PI) : 0).toFixed(2));
       r.spark.setAttribute('transform', `translate(97 30) rotate(${((1 - this.spark) * 50).toFixed(1)}) scale(${(.6 + (1 - this.spark) * .6).toFixed(2)}) translate(-97 -30)`);
@@ -748,7 +766,7 @@
   function card(parent, o, height, extraTag, leftTag) {
     const c = document.createElement('div'); c.className = 'opt' + (o.rec ? ' rec' : '') + (o.ref ? ' ref' : '');
     const head = (o.l ? o.l + '. ' : '') + o.name;
-    c.innerHTML = `${height ? `<div class="desk sw" style="height:${height}px"><span class="tag">${leftTag || esc(head)}</span>${extraTag ? `<span class="tag r">${extraTag}</span>` : ''}</div>` : ''}<div class="txt"><h3>${esc(head)}${o.rec ? '<span class="badge">Recommended</span>' : ''}${o.ref ? '<span class="badge grey">For comparison</span>' : ''}</h3><p>${o.text}</p>${o.read ? `<p><b>At 96 pt:</b> ${o.read}</p>` : ''}${o.flag ? `<p class="flag">${o.flag}</p>` : ''}${o.why ? `<p class="why"><b>Why:</b> ${o.why}</p>` : ''}<p class="cost"><b>To build:</b> ${o.cost}</p><p class="rest"><b>At rest:</b> ${o.rest}</p></div>`;
+    c.innerHTML = `${height ? `<div class="desk sw" style="height:${height}px"><span class="tag">${leftTag || esc(head)}</span>${extraTag ? `<span class="tag r">${extraTag}</span>` : ''}</div>` : ''}<div class="txt"><h3>${esc(head)}${o.rec ? '<span class="badge">Recommended</span>' : ''}${o.picked ? '<span class="badge">Picked 5 December</span>' : ''}${o.ref ? '<span class="badge grey">For comparison</span>' : ''}</h3><p>${o.text}</p>${o.read ? `<p><b>At 96 pt:</b> ${o.read}</p>` : ''}${o.flag ? `<p class="flag">${o.flag}</p>` : ''}${o.why ? `<p class="why"><b>Why:</b> ${o.why}</p>` : ''}<p class="cost"><b>To build:</b> ${o.cost}</p><p class="rest"><b>At rest:</b> ${o.rest}</p></div>`;
     parent.appendChild(c); return c;
   }
   const segHTML = (q) => q.opts.map((o) => `<button data-v="${o.v}">${o.l}. ${esc(o.short)}</button>`).join('');
@@ -764,6 +782,25 @@
     const big = new Hyper(desk, 150, { markKind: o.v }), real = new Hyper(desk, 96, { markKind: o.v });
     const fit = () => { const W = desk.clientWidth, H = desk.clientHeight; big.place(Math.max(4, W * .36 - 75), H - 150 - 30); real.place(W - 96 - 10, H - 96 - 30); };
     fit(); placers.push(fit); markHs.push(big, real);
+  });
+  const AMBERS = [
+    { v: 'bright', name: 'Bright amber, #ff8d28', src: 'The app\'s own orange (tokens.css, --color-orange).', white: '2.3', dark: '7.3', light: '1.9',
+      text: 'The brightest and warmest: it glows on the dark desktop. But the white icon is 2.3:1 on it, so at 7 pt the icon is hard to make out, and on the light desktop the mark is faint.' },
+    { v: 'deep', name: 'Deep amber, #d97706', src: 'A named value, not in tokens.css (it sits between --color-orange and --color-orange-text).', white: '3.2', dark: '5.3', light: '2.6', rec: true,
+      text: 'Still clearly amber, clearly apart from the red dot of dictating, and the only one of the three where the white icon reaches 3:1. On the light desktop it is 2.6:1, so the mark keeps a soft shadow to hold its edge.',
+      why: 'The icon is readable and it still looks amber, not brown.' },
+    { v: 'burnt', name: 'Burnt amber, #b45309', src: 'The app\'s orange text colour (tokens.css, --color-orange-text).', white: '5.0', dark: '3.4', light: '4.1',
+      text: 'The icon is the clearest and the mark holds on the light desktop, but the colour reads brown more than amber, and it is the dullest on the dark desktop.' },
+  ];
+  AMBERS.forEach((a) => {
+    const c = document.createElement('div'); c.className = 'opt' + (a.rec ? ' rec' : '');
+    c.innerHTML = `<div class="desk dark" style="height:150px"><span class="tag">Dark desktop</span></div><div class="desk light" style="height:150px"><span class="tag">Light desktop</span></div><div class="txt"><h3>${esc(a.name)}${a.rec ? '<span class="badge">Recommended</span>' : ''}</h3><p>${a.text}</p><p>${a.src} White icon on it ${a.white}:1; against the dark desktop ${a.dark}:1, the light one ${a.light}:1.</p>${a.why ? `<p class="why"><b>Why:</b> ${a.why}</p>` : ''}<p class="cost"><b>To build:</b> the same for all three: one colour in B's mark layer.</p><p class="rest"><b>At rest:</b> nothing per frame: one still layer after the moment.</p></div>`;
+    $('o-amber').appendChild(c);
+    c.querySelectorAll('.desk').forEach((desk) => {
+      const list = ['task', 'meeting', 'connector'].map((w) => new Hyper(desk, 96, { markKind: 'badge', amber: a.v, what: w }));
+      const fit = () => { const W = desk.clientWidth, H = desk.clientHeight, gap = Math.max(0, (W - 3 * 96) / 4); list.forEach((h, i) => h.place(gap + i * (96 + gap), H - 96 - 12)); };
+      fit(); placers.push(fit); markHs.push(...list);
+    });
   });
   ['m-dark', 'm-light'].forEach((id) => {
     const desk = $(id), list = ['today', 'dot', 'badge', 'icon'].map((k) => new Hyper(desk, 96, { markKind: k }));
@@ -930,7 +967,7 @@
     document.querySelectorAll('.desk.sw').forEach((d) => { d.classList.toggle('dark', opts.desk === 'dark'); d.classList.toggle('light', opts.desk === 'light'); });
     document.body.classList.toggle('reduce', reduce());
     const name = (k) => { const o = byKey[k].opts.find((x) => x.v === pick[k]); return `${o.l} (${o.short})`; };
-    $('answers').value = `Hyper round six, my picks: 1 something waits ${name('mark')}; 2 label ${name('label')}; 3 dictating ${name('dict')}; 4a words ${name('word')}; 4b error ${name('err')}; 5 working with Reduce motion ${name('rm')}; 6 telling you ${name('tell')}.`;
+    $('answers').value = `Hyper round six, my picks: 1 something waits ${name('mark')}${pick.mark === 'badge' ? `, ${opts.amber} amber` : ''}; 2 label ${name('label')}; 3 dictating ${name('dict')}; 4a words ${name('word')}; 4b error ${name('err')}; 5 working with Reduce motion ${name('rm')}; 6 telling you ${name('tell')}.`;
   }
   const onOpt = {
     ltext: () => redrawLabels(false), lplace: () => redrawLabels(false),
