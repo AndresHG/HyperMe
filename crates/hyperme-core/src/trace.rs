@@ -109,6 +109,13 @@ pub const CLASSIFIER: &str = "classifier";
 /// Stage 3, the tool call (R-9): the tools offered, the attempts and whether the fallback
 /// answered.
 pub const FIELDS: &str = "fields";
+/// The root span of one Draft on a mail (spec 381, R-33): from the press to the card, with the
+/// outcome and the answers provider and model. Never a subject, an address or mail text.
+pub const DRAFT: &str = "draft";
+/// The root span of a Draft's save after ↵ (spec 381, R-33): the `create_draft` call alone.
+pub const DRAFT_WRITE: &str = "draft_write";
+/// One thread read for a Draft or a summary (spec 381, R-33), with the messages read.
+pub const MAIL_READ: &str = "mail_read";
 
 /// What a declared field may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,10 +201,25 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("fallback", Kind::Bool),
         ],
     ),
+    (
+        DRAFT,
+        &[
+            ("outcome", Kind::Name),
+            ("error_kind", Kind::Name),
+            ("answers_provider", Kind::Name),
+            ("answers_model", Kind::Name),
+        ],
+    ),
+    (
+        DRAFT_WRITE,
+        &[("outcome", Kind::Name), ("error_kind", Kind::Name)],
+    ),
+    (MAIL_READ, &[("messages", Kind::U64)]),
 ];
 
-/// The spans that start a trace: a dictation, or a question (spec 271, R-23).
-const ROOTS: &[&str] = &[DICTATION, QUESTION];
+/// The spans that start a trace: a dictation, a question (spec 271, R-23), or a Draft and its
+/// save (spec 381, R-33).
+const ROOTS: &[&str] = &[DICTATION, QUESTION, DRAFT, DRAFT_WRITE];
 
 /// Events the layer keeps, by name, on the span they belong to.
 const EVENTS: &[&str] = &[FIRST_TOKEN];

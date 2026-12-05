@@ -1345,7 +1345,7 @@ export type ConnectorsView_Deserialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Deserialize[],
 	sheets: SetupSheet_Deserialize[],
-	privacy: Privacy,
+	privacy: Privacy_Deserialize,
 	error?: string | null,
 };
 
@@ -1356,7 +1356,7 @@ export type ConnectorsView_Serialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Serialize[],
 	sheets: SetupSheet_Serialize[],
-	privacy: Privacy,
+	privacy: Privacy_Serialize,
 	error: string | null,
 };
 
@@ -2354,11 +2354,7 @@ export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: nu
 export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
 
 /**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy = {
-	accounts: PrivacyAccount[],
-	where_it_goes: string,
-	kept: string,
-};
+export type Privacy = Privacy_Serialize | Privacy_Deserialize;
 
 /**  One connected account in the Privacy block. */
 export type PrivacyAccount = {
@@ -2372,6 +2368,30 @@ export type PrivacyAccount = {
 	approvals: string,
 	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
 	notes: string[],
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Deserialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests?: string | null,
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Serialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests: string | null,
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */

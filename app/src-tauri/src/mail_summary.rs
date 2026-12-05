@@ -291,7 +291,7 @@ mod app {
     use hyperme_core::approval::OpenCards;
     use hyperme_core::mail::draft;
     use hyperme_core::mail::summary::{self, Found, Kind};
-    use hyperme_core::sync::{MailStore, SyncError, ThreadMessage};
+    use hyperme_core::sync::{MailStore, ThreadMessage};
     use tauri::AppHandle;
 
     use crate::voice_commands::{End, Said};
@@ -681,18 +681,7 @@ mod app {
         )
         .await
         .ok_or_else(|| "Took too long to read the thread".to_owned())?;
-        read.map_err(|error| {
-            let (kind, words) = match error {
-                SyncError::NeedsUser(state) => (
-                    "not approved",
-                    format!("Nothing was read: {}", state.words().to_lowercase()),
-                ),
-                SyncError::SignInAgain => ("sign in again", format!("Sign in again to {label}")),
-                SyncError::Failed(_) => ("read failed", "Couldn't read the thread".to_owned()),
-            };
-            tracing::warn!("mail summary: {kind}");
-            words
-        })
+        read.map_err(|error| read_failure(error, &label))
     }
 
     /// A follow-up typed in a mail thread in Chat (R-23, R-23b): the router gets its words
@@ -710,6 +699,23 @@ mod app {
             crate::voice_commands::Typed::Failed(why) => Err(why),
         }
     }
+}
+
+/// A failed thread read for a summary or follow-up: logged by its kind alone, and the card's
+/// words, with nothing of the server's error (spec 381 R-30).
+#[cfg(target_os = "macos")]
+pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String {
+    use hyperme_core::sync::SyncError;
+    let (kind, words) = match error {
+        SyncError::NeedsUser(state) => (
+            "not_approved",
+            format!("Nothing was read: {}", state.words().to_lowercase()),
+        ),
+        SyncError::SignInAgain => ("sign_in_again", format!("Sign in again to {label}")),
+        SyncError::Failed(_) => ("read", "Couldn't read the thread".to_owned()),
+    };
+    tracing::warn!("mail summary: {kind}");
+    words
 }
 
 #[cfg(target_os = "macos")]

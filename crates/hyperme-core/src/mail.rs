@@ -204,7 +204,15 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
                     ),
                 });
             }
-            AnswerEvent::Usage { .. } => {}
+            // On the answer span when there is one (spec 381 R-33): numbers only.
+            AnswerEvent::Usage {
+                tokens_in,
+                tokens_out,
+            } => {
+                let span = tracing::Span::current();
+                span.record("tokens_in", tokens_in);
+                span.record("tokens_out", tokens_out);
+            }
         }
     }
     if text.trim().is_empty() {
