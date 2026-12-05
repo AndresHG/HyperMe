@@ -46,6 +46,7 @@ own specs; it uses what they provide.
 | Blocked by | Task B is blocked by task A when B cannot start before A is done. Linear and GitHub use the same words |
 | Ready | Open, and every task it is blocked by is done or dropped |
 | Today | The open tasks whose day or due is today or earlier, ready or not, plus what came in today |
+| Later | The open tasks whose day or due is after today and that are not in Today (#531) |
 | Workday | The days of the week the owner works, Monday to Friday by default |
 | Day start | The hour the day turns over, 04:00 by default, so a task done at 01:00 counts for the day before |
 
@@ -85,6 +86,16 @@ EARS form. "The app" is HyperMe on macOS.
   blocker as a new task.
 - R-10. While a task is not ready, the app shall show it under "Waiting on" in Today, with the
   title of the first open blocker, and not among the tasks to do now.
+- R-10a (added 5 December 2026, #531). Home's Today shall show a group "Later" below today's
+  tasks with the open tasks not in Today whose day or due is after today, so a task saved for
+  another day can be seen. Each task is listed under the earlier of its day and due date; days
+  are labelled "Tomorrow", then the weekday name up to six days ahead, then a short date ("Mon
+  14 Dec"); within a day, tasks due at a time come first by that time, then by creation. Today is
+  counted from day start. A task still waiting on an open blocker shows marked "after" its
+  title. The group shows "Later · n", folds to three rows with "Show n more", and is not shown
+  when empty. Its rows are Today's rows (done, rename, drop). The owner chose this on 5 December
+  2026 after a task said "tomorrow" at 00:25 could not be found; the quick sheet's Today tab
+  may follow.
 - R-11. When the last open blocker of a task is done or dropped, the app shall mark the task
   ready, and if its day is today or earlier, add it to Today marked "unblocked". When a blocker
   was dropped rather than done, the mark shall say so.
@@ -252,6 +263,12 @@ Each is checked by a test with fakes, unless it says it is measured.
   low and at 20% it is not; plugged in at 5% it is not; Low Power Mode alone is low; a Mac with
   no battery is never low. The scheduler hears one `PowerChanged` per change of that answer, one
   at launch when it starts low, and none while the charge only moves. (R-33a)
+- AC-20 (added 5 December 2026, #531). With Day start 04:00, a task for Saturday saved at
+  00:25 that Saturday shows in Home under Later's "Tomorrow", and at 04:00 in Today instead.
+  Later's days read "Tomorrow", weekday names for the coming week, then short dates; done and
+  dropped tasks never show; past three rows the rest fold behind "Show n more"; Done on a Later
+  row goes through the same action as on today's rows. The criteria are listed in full in issue
+  531. (R-10a)
 
 ## Non-goals
 

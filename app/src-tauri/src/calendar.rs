@@ -283,7 +283,7 @@ fn local_hhmm(at: UtcDateTime, zone: &dyn Zone) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
-fn short_day(day: Date) -> String {
+pub(crate) fn short_day(day: Date) -> String {
     let weekday = day.weekday().to_string();
     let month = day.month().to_string();
     format!("{} {} {}", &weekday[..3], day.day(), &month[..3])

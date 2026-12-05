@@ -44,7 +44,18 @@ pub struct WaitingRow {
     pub new: bool,
 }
 
-/// The Today block: meetings, then the tasks in order, then "Waiting on".
+/// One day under "Later" (#531): its label and its tasks, as Home's rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct LaterDay {
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    /// "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec".
+    pub label: String,
+    /// Marks: `due 10:00` or `due` for a due date that day, `after <blocker>` while waiting.
+    pub lines: Vec<LineRow>,
+}
+
+/// The Today block: meetings, then the tasks in order, then "Waiting on", then "Later".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct TodayPage {
     /// `YYYY-MM-DD`, today and tomorrow, for the day picker.
@@ -56,6 +67,9 @@ pub struct TodayPage {
     pub done_today: usize,
     /// Something arrived that the user has not seen (R-21): the attention dot.
     pub has_new: bool,
+    /// The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+    /// quick sheet leaves it empty for now.
+    pub later: Vec<LaterDay>,
 }
 
 pub(super) fn hhmm(at: UtcDateTime, zone: &dyn Zone) -> String {
@@ -136,6 +150,52 @@ pub fn today_page(
         waiting,
         done_today: view.done_today,
         has_new,
+        later: Vec::new(),
+    }
+}
+
+/// Later's days from [`order_later`]'s lines, which are in day order (#531).
+pub fn later_days(lines: &[LaterLine<'_>], today: Date) -> Vec<LaterDay> {
+    let mut days: Vec<LaterDay> = Vec::new();
+    for line in lines {
+        let task = line.task;
+        let mut marks = Vec::new();
+        if let Some(due) = task.due.filter(|d| d.date == line.day) {
+            marks.push(match due.time {
+                Some(t) => format!("due {:02}:{:02}", t.hour(), t.minute()),
+                None => "due".to_owned(),
+            });
+        }
+        if let Some(on) = line.on {
+            marks.push(format!("after {}", on.title));
+        }
+        let row = LineRow {
+            id: task.id,
+            title: task.title.clone(),
+            marks,
+            stale: false,
+            rolled: task.rolled,
+            reply: false,
+        };
+        let key = line.day.to_string();
+        match days.last_mut() {
+            Some(last) if last.day == key => last.lines.push(row),
+            _ => days.push(LaterDay {
+                day: key,
+                label: later_label(line.day, today),
+                lines: vec![row],
+            }),
+        }
+    }
+    days
+}
+
+/// "Tomorrow", the weekday name up to six days ahead, then the short date.
+fn later_label(day: Date, today: Date) -> String {
+    match (day - today).whole_days() {
+        1 => "Tomorrow".to_owned(),
+        2..=6 => day.weekday().to_string(),
+        _ => crate::calendar::short_day(day),
     }
 }
 
