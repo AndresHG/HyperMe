@@ -138,6 +138,10 @@ EARS form. "The app" is HyperMe on macOS.
   `registry.rs`). A tool can never be promoted from outside to local by the model.
 - R-15. ⌘Z on a done card shall reverse the action and offer "Paste as text", which pastes the
   original words where the cursor was, so a misrouted dictation is one key from plain text.
+  *Amended 5 December 2026 (owner, "Make Undo quieter"):* on the done card Undo is a plain button,
+  not the highlighted main one, and still answers ⌘Z; the card still closes by itself after 5
+  seconds. Why: the owner removed his own test task by clicking the highlighted Undo, taking it for
+  "accept".
 - R-15a. Each local action shall also have Undo on its row in the Home Commands page (#231) until
   the end of the day (C-5).
 - R-16. A write shall never run twice: no automatic retry of a local or outside action. Reads may
@@ -172,6 +176,20 @@ EARS form. "The app" is HyperMe on macOS.
   shall paste the original words as a dictation for `just_dictation`. When the classifier or the
   Commands model is not sure, the app shall show its best guess as a card that waits for ↵, even for
   a local tool, with Esc to drop it and Paste as text (C-4). It shall never write without a yes.
+  *Amended 5 December 2026 (owner: "if any of my words starts with Hyper, it will always be a
+  command"; his pick "Ask, never paste"):* words routed to a command by the name (R-2) or the
+  command key (R-1) are never pasted on their own. When the model returns `just_dictation`, the
+  classifier names the dictation row, or the answer is refused, the app shall show a card saying
+  it did not understand, with the words, **Try again** (↵: the same words worked out again with a
+  fresh model call, then the card that comes of them) and **Paste as text** (⌘↵), which pastes
+  only when clicked or pressed. Esc, or leaving the card until it goes, drops it, and the command
+  log records it as Dropped; the words stay in History. The handler's answer to the engine has no
+  "paste" value, so no other path can paste them. Paths not routed by the name or the key keep
+  their behaviour: text typed in the quick sheet's ask box goes to Chat (spec 391, R-23), a Retry
+  from the Commands page says it does not read as a command, and with voice commands off there is
+  no command route, so named words paste as a dictation. Evidence: on 5 December 2026 two
+  utterances of "Hyper, add a task to check the mark today" reached stage 1 with four tools offered
+  and the Commands model answered `just_dictation` both times, so the words were pasted.
 - R-24. When a name matches more than one item (two contacts, two open tasks for "the report"), the
   card shall list them with 1, 2, 3 as keys instead of picking one (spec 92, R-9).
 
@@ -282,6 +300,11 @@ EARS form. "The app" is HyperMe on macOS.
   said at 15:00 on Thursday, "tomorrow at 1am" is Friday 01:00.
 - AC-7. A task command saves at once and shows the done card; ⌘Z within 5 s removes the task and
   offers Paste as text, which pastes the original words. (R-13, R-15)
+- AC-7a. (5 December 2026) The done card shows Undo as a plain button with ⌘Z; no button on it is
+  the highlighted one. (R-15)
+- AC-7b. (5 December 2026) A named or command-key command the model answers `just_dictation` for,
+  or whose answer is refused, pastes nothing: the "didn't understand" card shows the words, Try
+  again (↵) and Paste as text (⌘↵); Esc or the card going ends it Dropped. (R-23)
 - AC-8. A GitHub ticket command shows a preview; Esc creates nothing (test MCP server counts calls);
   ↵ creates exactly one, even after a timeout and Retry. (R-13, R-14, R-16, R-19)
 - AC-9. A slow test server gives "Took too long" with Retry and Paste as text at the deadline; a 401

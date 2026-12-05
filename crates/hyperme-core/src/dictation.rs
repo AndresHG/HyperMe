@@ -832,7 +832,6 @@ where
                 .await
                 {
                     Handed::Ended(flow) => return flow,
-                    Handed::Paste => {}
                     Handed::Question => handed_question = Some(text),
                 }
             }
@@ -933,7 +932,7 @@ where
                 }
                 // Spec 27, slice 6: anything else with nothing to edit (the app could not say
                 // what was selected, and the copy found nothing) is a command for the handler,
-                // unless the handler already had it; what it hands back is pasted below.
+                // unless the handler already had it. The handler never hands words back to paste (R-23).
                 Some((command, None)) => {
                     if let (Some(c), false) = (commands.as_ref(), handed) {
                         let job = Command {
@@ -959,7 +958,6 @@ where
                         .await
                         {
                             Handed::Ended(flow) => return flow,
-                            Handed::Paste => {}
                             Handed::Question => {
                                 if let Some(q) = questions.as_ref() {
                                     return ask_question(
@@ -1581,8 +1579,6 @@ fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<(Pr
 enum Handed {
     /// The dictation is over: the handler took it, it failed, or it was cancelled.
     Ended(Flow),
-    /// Not a command: paste the words as a dictation (R-23).
-    Paste,
     /// A question: ask the question handler.
     Question,
 }
@@ -1632,7 +1628,6 @@ async fn hand_over<I: Inserter, H: History>(
             emit(Status::Acted);
             return Handed::Ended(Flow::Ended);
         }
-        Waited::Done(Ok(Ran::Paste)) => return Handed::Paste,
         Waited::Done(Ok(Ran::Question)) => return Handed::Question,
         Waited::Done(Ok(Ran::Failed(message))) => Some(message),
         Waited::Done(Err(_)) => Some("Took too long".to_owned()),

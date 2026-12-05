@@ -126,7 +126,9 @@ pub enum Understood<'a> {
         /// The fallback answered (R-21), for the card's "via".
         by_fallback: bool,
     },
-    /// Not a command after all: paste the words (R-23).
+    /// The model read the words as dictation (`just_dictation`, or the classifier's dictation
+    /// row). Named words are never pasted for it: the app shows its "didn't understand" card
+    /// (R-23 as amended 5 December 2026). The name is the stage's answer, kept as it was.
     Paste,
     /// The answer was refused, after its one retry (R-10, R-23). Nothing was written.
     Refused(Refusal),
