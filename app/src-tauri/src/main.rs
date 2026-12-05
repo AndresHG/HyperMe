@@ -574,6 +574,19 @@ mod tests {
         let edit = &edit[..edit.find("\n}\n").unwrap()];
         assert!(edit.contains("update_key_holder(|_| pill::KeyHolder::EditForm)"));
         assert!(edit.contains("pill::focus_after(shared.view.as_ref(), card.as_ref())"));
+        // Live check of PR 470: typing reached the form only after a click. The key panel makes
+        // the page its first responder, through the webview's focus (never the window's, which
+        // activates the app), and only while the Edit form holds the keys.
+        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread
+            .find("key_holder() != pill::KeyHolder::EditForm")
+            .expect("guard");
+        let key = main_thread.find("make_key_window()").expect("key");
+        let responder = main_thread
+            .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
+            .expect("first responder");
+        assert!(guard < key && key < responder);
+        assert!(!edit.contains("page.set_focus()"));
         assert!(!runtime.contains("resign_key_window"));
         assert!(pill.contains("can_become_main_window: false"));
         assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));

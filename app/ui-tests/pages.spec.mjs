@@ -3212,6 +3212,15 @@ test('pill-draft-card', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 338 });
   await page.evaluate((c) => window.__mockEmit('card', c), card({ to: '', ready: false, editing: true }));
   await expect(page.getByLabel('To')).toBeFocused();
+  // Live check of PR 470: the form opened before the panel was key, so typing needed a click.
+  // The panel becoming key (the window's focus) puts the cursor back in the form, and keeps a
+  // field the user already chose.
+  await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event('focus')); });
+  await expect(page.getByLabel('To')).toBeFocused();
+  await page.getByLabel('Text').focus();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('Text')).toBeFocused();
+  await page.getByLabel('To').focus();
   await expect(page.getByLabel('Subject')).toHaveValue('Re: Invoice 1042');
   await expect(page.getByLabel('Text')).toHaveValue(/We will pay invoice 1042 on \[date\]/);
   expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);

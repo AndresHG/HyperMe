@@ -1816,9 +1816,18 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
         return;
     };
     hold_card_keys(&app, &card);
-    on_panel(&app, |panel| {
-        if key_holder() == pill::KeyHolder::EditForm {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if key_holder() != pill::KeyHolder::EditForm {
+            return;
+        }
+        if let Ok(panel) = handle.get_webview_panel(PILL) {
             panel.make_key_window();
+        }
+        // The page as the key panel's first responder, so typing reaches the form with no click
+        // (live check of PR 470): the webview's own focus, which never activates the app.
+        if let Some(page) = handle.get_webview_window(PILL) {
+            let _ = AsRef::<tauri::Webview>::as_ref(&page).set_focus();
         }
     });
 }
