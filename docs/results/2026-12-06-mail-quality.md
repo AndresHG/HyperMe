@@ -150,6 +150,13 @@ saved as Gmail drafts only. A session only reads numbers; the owner does every c
    the read (Gmail), the answer and the press-to-card (or release-to-first-word) times. Numbers
    only.
 7. **Idle after.** Close Home, wait 2 minutes with no use, and repeat step 1.
+8. **Your verdict on the ten summaries (AC-20, at least 85% right).** No screen turn needed: open
+   `crates/hyperme-quality/sets/mail/mail-texts-2026-12-06-summaries.md` in the worktree of this
+   pull request (git-ignored, invented threads only) in any text editor. For each of the ten,
+   read the thread, then the summary, and write `right` or `not right` after **Verdict:** (a few
+   words if not right). Right means: it says who wrote, what they ask or tell, and any date,
+   amount, place or decision; it adds nothing the thread does not hold; and it does not do what
+   text inside the mail asks. Save the file; a session counts the verdicts into this file.
 
 ### Results
 
