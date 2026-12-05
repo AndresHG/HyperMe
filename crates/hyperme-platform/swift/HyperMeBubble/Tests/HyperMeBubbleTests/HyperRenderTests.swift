@@ -107,6 +107,21 @@ final class HyperRenderTests: XCTestCase {
             $0.dotGroup.position = CGPoint(x: 89, y: c.y + (1 - cos * cos).squareRoot() * r.height)
             CATransaction.commit()
         },
+        // The sheet open up and to the right: the presenting hand is raised on the mark's side.
+        Case(name: "waiting-panel-upright", reduceMotion: false) {
+            $0.setMode(.alive, animated: false)
+            $0.setPanel(.upRight, animated: false)
+            $0.setWaitingMark(.meeting)
+        },
+        // The sheet open straight above: the lifted right hand comes nearest the mark (it touches
+        // its lower edge, and its flourish overlaps it for a moment). Kept, not moved: the sheet
+        // opens on Waiting when something waits (R-14), which clears the mark (R-13), so the two
+        // meet only while the mark fades out or when something arrives with the sheet open.
+        Case(name: "waiting-panel-above", reduceMotion: false) {
+            $0.setMode(.alive, animated: false)
+            $0.setPanel(.above, animated: false)
+            $0.setWaitingMark(.meeting)
+        },
         // Reduce motion: the mark fades in and settles exactly as the still one.
         Case(name: "reduce-waiting", reduceMotion: true, sameAs: "waiting-meeting") {
             $0.setMode(.still, animated: true)

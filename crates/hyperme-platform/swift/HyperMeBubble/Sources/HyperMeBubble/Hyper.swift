@@ -41,7 +41,7 @@ enum HyperButton: Equatable, Sendable {
 /// single most urgent kind, which Rust picks (connector, then meeting, then task, then other). The
 /// raw values are those of the proposed `hm_bubble_set_waiting(kind)` (the behaviour side's, not
 /// agreed yet), so the bubble can pass its byte straight through.
-enum HyperWaiting: UInt8, CaseIterable, Equatable, Sendable {
+enum HyperWaiting: UInt8, CaseIterable, Sendable {
     case none = 0
     case task = 1
     case meeting = 2
@@ -466,7 +466,10 @@ final class HyperLayer: CALayer {
     /// moment is `playWaitingMoment`'s, when Rust says something arrived.
     func setWaitingMark(_ kind: HyperWaiting) {
         guard kind != waitingMark else { return }
-        let wasShown = mark.opacity > 0
+        let arriving = waitingMark == .none
+        // Read before the change: the fade out starts from what is on screen (a moment or a
+        // stand-up fade under way included), so nothing jumps.
+        let onScreen = mark.opacity > 0 ? (mark.presentation()?.opacity ?? mark.opacity) : 0
         waitingMark = kind
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -480,7 +483,13 @@ final class HyperLayer: CALayer {
         CATransaction.commit()
         if kind == .none {
             mark.removeAnimation(forKey: HyperEffect.markKey)
-            if wasShown, !isHidden { mark.add(HyperEffect.markFadeOut(), forKey: HyperEffect.markKey) }
+            if onScreen > 0, !isHidden {
+                mark.add(HyperEffect.markFadeOut(from: onScreen), forKey: HyperEffect.markKey)
+            }
+        } else if arriving {
+            // Back from nothing: a fade out still under way would fade the new icon and snap back
+            // (review of PR 534). From one kind to another a moment under way plays on.
+            mark.removeAnimation(forKey: HyperEffect.markKey)
         }
     }
 
@@ -1088,6 +1097,10 @@ final class HyperLayer: CALayer {
     }
 
     fileprivate func reduceMotionChanged() {
+        // R-46: Reduce motion turned on mid-moment ends the moment (the mark stays, still).
+        if reduceMotion(), mark.animation(forKey: HyperEffect.markKey) is CAAnimationGroup {
+            mark.removeAnimation(forKey: HyperEffect.markKey)
+        }
         startLoops()
         scheduleGesture()
     }

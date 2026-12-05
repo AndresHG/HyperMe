@@ -159,7 +159,11 @@ final class HyperWaitingTests: XCTestCase {
         XCTAssertEqual(values.first ?? 1, 0, accuracy: 0.001)
         XCTAssertGreaterThan(values.max() ?? 0, 1.1)
         XCTAssertEqual(values.last ?? 0, 1, accuracy: 0.001)
-        XCTAssertEqual((opacity.values as? [CGFloat])?.last ?? 0, 1, accuracy: 0.001)
+        let shown = try XCTUnwrap(opacity.values as? [CGFloat])
+        XCTAssertEqual(shown.first ?? 1, 0, accuracy: 0.001, "it starts unseen")
+        XCTAssertEqual(shown.last, 1)
+        // Held at exactly 1 once it is all but there: no value just short of it.
+        XCTAssertFalse(shown.contains { $0 > 0.99 && $0 < 1 })
     }
 
     /// From one kind to another the icon changes at once, with no moment; the same kind again
@@ -256,5 +260,54 @@ final class HyperWaitingTests: XCTestCase {
         XCTAssertEqual(hidden.mark.opacity, 1)
         hidden.setWaitingMark(.none)
         XCTAssertEqual(keys(hidden), [])
+    }
+
+    /// Review of PR 534: a kind set again while the mark fades out does not flicker: the fade is
+    /// removed and the mark shows still.
+    func testAKindBackDuringTheFadeOutShowsStill() {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.setWaitingMark(.task)
+        hyper.setWaitingMark(.none)
+        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey), "the fade out")
+        hyper.setWaitingMark(.task)
+        XCTAssertEqual(keys(hyper), [])
+        XCTAssertEqual(hyper.mark.opacity, 1)
+    }
+
+    /// A moment under way, then nothing waiting: only the finite fade out is left (from what is on
+    /// screen), and then nothing.
+    func testNothingWaitingDuringAMomentLeavesOnlyTheFade() throws {
+        let hyper = makeHyper()
+        hyper.setMode(.still, animated: false)
+        hyper.setWaitingMark(.meeting)
+        hyper.playWaitingMoment()
+        hyper.setWaitingMark(.none)
+        XCTAssertEqual(keys(hyper), [HyperEffect.markKey])
+        let fade = try XCTUnwrap(hyper.mark.animation(forKey: HyperEffect.markKey) as? CABasicAnimation)
+        XCTAssertEqual(fade.keyPath, "opacity")
+        XCTAssertEqual(fade.toValue as? Float, 0)
+        XCTAssertLessThanOrEqual(fade.duration, 0.25)
+        XCTAssertTrue(turnRunLoop { keys(hyper).isEmpty })
+    }
+
+    /// R-46: Reduce motion turned on in the middle of the moment ends it; the mark stays, still.
+    func testReduceMotionTurnedOnEndsTheMoment() {
+        let hyper = makeHyper()
+        var reduce = false
+        hyper.reduceMotion = { reduce }
+        hyper.setMode(.alive, animated: false)
+        hyper.setWaitingMark(.task)
+        hyper.playWaitingMoment()
+        XCTAssertNotNil(hyper.mark.animation(forKey: HyperEffect.markKey))
+        reduce = true
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
+        let flushed = expectation(description: "main queue flushed")
+        DispatchQueue.main.async { flushed.fulfill() }
+        wait(for: [flushed], timeout: 5)
+        XCTAssertNil(hyper.mark.animation(forKey: HyperEffect.markKey))
+        XCTAssertEqual(hyper.mark.opacity, 1)
+        hyper.setMode(.still, animated: false)
     }
 }
