@@ -110,10 +110,46 @@ pub fn mic_click(view: Option<&str>, busy: bool, ours: bool) -> Mic {
     }
 }
 
-/// The box's dictation is listening: the microphone shows the recording colour.
-pub fn ask_listening(status: &hyperme_core::dictation::Status) -> bool {
+/// Where a dictation into the ask box is (R-16, R-23), sent to the page as `ask-phase`: the
+/// microphone shows the recording colour while it listens, and ↵ ends it then; while its words
+/// are written ↵ waits for them (owner, 5 December 2026, "Stop, words in box").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BoxPhase {
+    Listening,
+    Writing,
+    /// A "Hyper, …" question or command spoken into the box is still running (review of
+    /// PR 551): ↵ waits, so the old draft is never sent beside it.
+    Working,
+    /// Nothing is recording, being written or running for the box.
+    Idle,
+}
+
+impl BoxPhase {
+    /// The box's line for the phase; idle has none of its own (a failure's message may stay).
+    pub fn line(self) -> &'static str {
+        match self {
+            BoxPhase::Listening => "Listening…",
+            BoxPhase::Writing => "Writing…",
+            // The question's answer or the command's card says how it goes, not the box.
+            BoxPhase::Working | BoxPhase::Idle => "",
+        }
+    }
+}
+
+/// The phase of the box's dictation at this status.
+pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
     use hyperme_core::dictation::Status;
-    matches!(status, Status::Recording | Status::Locked)
+    match status {
+        Status::Recording | Status::Locked => BoxPhase::Listening,
+        Status::Transcribing
+        | Status::Cleaning
+        | Status::Pasting
+        | Status::StillWorking
+        | Status::Editing => BoxPhase::Writing,
+        Status::Question | Status::Action => BoxPhase::Working,
+        _ => BoxPhase::Idle,
+    }
 }
 
 /// Where a dictation's words go (R-23).
@@ -143,14 +179,11 @@ pub fn words_go(latched: bool, box_has_cursor: bool, sheet_shown: bool) -> Words
 /// what it says, so the `Idle` after a failure never wipes the failure (review of PR 461).
 pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
     use hyperme_core::dictation::Status;
+    let phase = box_phase(status);
     Some(match status {
-        Status::Recording | Status::Locked => "Listening…".to_owned(),
-        Status::Transcribing | Status::Cleaning | Status::Pasting | Status::StillWorking => {
-            "Writing…".to_owned()
-        }
+        _ if phase != BoxPhase::Idle => phase.line().to_owned(),
         Status::NothingHeard => "Nothing heard".to_owned(),
         Status::Failed { message, .. } => message.clone(),
-        Status::Editing => "Writing…".to_owned(),
         Status::Idle => return None,
         // Every other end (done, copied, cancelled, an edit or question that ended) clears it,
         // so the box never keeps saying "Writing…" (review of PR 461).
@@ -597,21 +630,56 @@ mod tests {
         assert_eq!(words_go(gone, false, false), Words::Clipboard);
     }
 
-    /// The microphone takes the recording colour only while the box's dictation listens.
+    /// The microphone takes the recording colour only while the box's dictation listens, and
+    /// ↵ waits only while its words are written (owner, 5 December 2026, "Stop, words in box").
     #[test]
-    fn the_microphone_shows_listening_only_while_recording() {
+    fn the_box_phase_follows_the_dictation() {
         use hyperme_core::dictation::Status;
-        assert!(ask_listening(&Status::Recording));
-        assert!(ask_listening(&Status::Locked));
+        for status in [Status::Recording, Status::Locked] {
+            assert_eq!(box_phase(&status), BoxPhase::Listening, "{status:?}");
+        }
         for status in [
-            Status::Idle,
             Status::Transcribing,
             Status::Cleaning,
+            Status::Pasting,
+            Status::StillWorking,
+            Status::Editing,
+        ] {
+            assert_eq!(box_phase(&status), BoxPhase::Writing, "{status:?}");
+        }
+        // A "Hyper, …" question or command spoken into the box is still running (review of
+        // PR 551): ↵ must not send the old draft meanwhile.
+        for status in [Status::Question, Status::Action] {
+            assert_eq!(box_phase(&status), BoxPhase::Working, "{status:?}");
+        }
+        assert_eq!(ask_status(&Status::Question).as_deref(), Some(""));
+        for status in [
+            Status::Idle,
             Status::Cancelled,
             Status::NothingHeard,
+            Status::Answered,
+            Status::Acted,
+            Status::Failed {
+                message: "offline".to_owned(),
+                retry: false,
+            },
+            Status::Done {
+                raw: false,
+                via: None,
+            },
         ] {
-            assert!(!ask_listening(&status), "{status:?}");
+            assert_eq!(box_phase(&status), BoxPhase::Idle, "{status:?}");
         }
+        // The page reads the phase by these names (`ask-phase`).
+        assert_eq!(
+            serde_json::to_string(&BoxPhase::Writing).unwrap(),
+            "\"writing\""
+        );
+        // The box's line comes from the phase.
+        assert_eq!(
+            ask_status(&Status::Recording).as_deref(),
+            Some(BoxPhase::Listening.line())
+        );
     }
 
     /// Review of PR 461, R-23: the box says listening through a hands-free hold and writing

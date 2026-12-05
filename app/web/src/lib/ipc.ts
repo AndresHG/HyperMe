@@ -43,7 +43,7 @@ const channels = {
   'sheet-key': events.sheetKey,
   'ask-text': events.askText,
   'ask-status': events.askStatus,
-  'ask-listening': events.askListening,
+  'ask-phase': events.askPhase,
   'chat://progress': events.chatProgress,
   level: events.level,
   'onboarding-level': events.onboardingLevel,

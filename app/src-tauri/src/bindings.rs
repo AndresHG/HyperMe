@@ -198,7 +198,7 @@ pub fn events<R: tauri::Runtime>() -> Builder<R> {
             crate::events::SheetKey,
             crate::events::AskText,
             crate::events::AskStatus,
-            crate::events::AskListening,
+            crate::events::AskPhase,
         ])
         // Ids, sizes and milliseconds stay far below 2^53, so they are plain numbers in
         // TypeScript rather than bigints.
