@@ -1195,9 +1195,14 @@ mod tests {
                 // Built here, so this test's own text never matches.
                 let call = ["KeychainStore::", "new()"].concat();
                 let named = ["with_service(\"", "HyperMe\")"].concat();
+                let default = ["KeychainStore::", "default()"].concat();
+                // The one writable provider store, inside `provider_keychain_for`.
+                let allowed = usize::from(path.ends_with("settings.rs"));
                 assert_eq!(
-                    text.matches(&call).count() + text.matches(&named).count(),
-                    0,
+                    text.matches(&call).count()
+                        + text.matches(&named).count()
+                        + text.matches(&default).count(),
+                    allowed,
                     "{} opens the provider keychain without provider_keychain",
                     path.display()
                 );
