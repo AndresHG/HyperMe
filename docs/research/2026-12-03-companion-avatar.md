@@ -308,8 +308,9 @@ around Hyper, still open above, are put to him in
 2. The hover label: A as today; B refined in the same place (recommended); C beside the head with
    a hint of Hyper's glass.
 3. While dictating, one set of bars: A, Hyper's pill only, as pull request 506 does (merged into
-   master on 5 December 2026, not yet in his installed app; recommended, his yes confirms it); B,
-   both, as in his installed build. His
+   master on 5 December 2026; recommended, his yes confirms it); B, both, as before pull
+   request 506. (The 0.2 coordinator installed master 8ce53d9, which has pull requests 506 and
+   515, on his Mac the night of 4 to 5 December; see the next section.) His
    words about the installed build, relayed by the 0.2 coordinator (5 December 2026): "now I'm
    dictating and I see the old black pill and the new Avatar transformed into a dictation pill. So
    it's a bit weird."
@@ -325,9 +326,9 @@ around Hyper, still open above, are put to him in
 0.2 coordinator (5 December 2026): "when I do the double FN. It only works on the old pill. The new
 pill doesn't work. We should. You can also ask the style coordinator to create the style for this or
 create it yourself. Just mimic, like just copying what we have. But yes, we definitely need to fix
-this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side has drawn
-it in pull request 515 (open, not merged). Round six shows a drawing from it, not the built
-thing.
+this." Hyper's dictation pill gets the ✕ and ✓ in the old pill's look; the behaviour side built
+it in pull request 515 (merged 5 December 2026, and in the build installed on his Mac the night of
+4 to 5 December). Round six shows a drawing from it, not the built thing.
 
 ## Decided by the owner, 5 December 2026 (round six)
 
@@ -343,7 +344,9 @@ clicked.
    replaces the violet ring of 2 December (QS-6).
 2. The hover label: he picked "A: as built today".
 3. One set of bars while dictating: he picked "A: yes, only Hyper's pill", after using the build
-   with pull request 506 since the night of 4 to 5 December.
+   with pull request 506 since the night of 4 to 5 December: the 0.2 coordinator installed master
+   8ce53d9 on his Mac that night and reported it to the style coordinator; 8ce53d9 has pull
+   requests 506 and 515.
 4. The short words beside Hyper: he picked "A: today's dark pill". An error with Retry: he picked
    "A: today's error pill".
 5. Working with Reduce motion: he picked "A: as built".
@@ -352,7 +355,8 @@ clicked.
 What each means for building:
 
 - Only the mark is new work: B's mark in amber, with a short finite moment when something arrives
-  (a pop and three slow pulses), then still; with Reduce motion a fade and a still mark. The count
+  (a pop and three slow pulses), then still; with Reduce motion only a fade, with no change of
+  size. The count
   stays in the hover label and the sheet's Waiting tab. Rust must tell the bubble what waits (a
   task, a meeting, a connector), a change to the bubble's commands that is the behaviour side's
   and not agreed yet; spec 391 records the decision as D-16. The behaviour side proposed it on
@@ -360,12 +364,16 @@ What each means for building:
   single most urgent kind (nothing, task, meeting, connector, or other), with connector before
   meeting before task before other; Swift only draws it. "Other" covers dictionary suggestions now
   and mail drafts in 0.3; the page proposes a plain dot for it, since it has no single meaning and
-  a bell would repeat what the mark already says. Which amber is still open:
-  [hyper-round-6.html](../ux/hyper-round-6.html), section 1, draws three (the app's orange token,
-  a deep amber #d97706, the orange text token) and recommends the deep amber, the only one where
-  the white icon reaches 3:1.
+  a bell would repeat what the mark already says (only proposed). Which amber is still open:
+  [hyper-round-6.html](../ux/hyper-round-6.html), section 1, draws three (the light-appearance
+  values of `--color-orange` and `--color-orange-text`, and a deep amber #d97706 between them)
+  and recommends the deep amber, the only one where the white icon reaches 3:1. The mark uses one
+  fixed colour in both appearances, not a token lookup. Still open too: while Hyper works right
+  after a dictation the dot's orbit crosses the mark; the page asks whether the dot passes behind
+  the mark (recommended: the mark stays and comes back as soon as Hyper stands up from the pill) or
+  the mark fades while working (it comes back when working ends).
 - 2, 4a, 4b and 5 stay as built: nothing to do.
-- 3 confirms pull request 506 (merged into master on 5 December 2026).
+- 3 confirms pull request 506 (merged into master on 5 December 2026, installed that night).
 - 6 is a direction for later, when cards rise on their own; nothing is built for it now.
 
 ## How Hyper is built, with no paid plan (checked 3 December 2026)

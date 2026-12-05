@@ -92,7 +92,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - The sheet starts medium (420 by 520 pt); the owner drags its grip to any size he likes, and it
   keeps that size (QS-2).
 - When something new needs the owner, the bubble's violet halo breathes three times and stays as
-  a still ring (U-13) until he looks. Cards rise on their own only for the few things that cannot
+  a still ring (U-13) until he looks (on Hyper, the amber mark, D-16). Cards rise on their own only for the few things that cannot
   wait (R-30).
 - The owner can drag the bubble anywhere; it snaps to the nearest edge, stays there, and the pill,
   cards and sheet grow from wherever it is (QS-3). It starts at the bottom centre.
@@ -199,15 +199,16 @@ question (2 December 2026).
   newly unblocked, an item from a sync; today's signal for Home's sidebar dot, spec 92 R-21), and
   each new waiting item of R-17.
   Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
-  mark with an icon for what waits (a task, a meeting, a connector, or something else), beside Hyper's head, with a
-  short finite moment when something arrives and then still; still no number on the bubble. The
-  bead on Linux and Windows keeps the violet halo and ring. Showing the icon needs
-  Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour side's
-  to design and is not agreed yet; until it is, R-47 stands as written. *Note:* the behaviour
-  side proposed on 5 December 2026, final only once its slice 5 pull request is reviewed, a
-  command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 connector OK,
-  4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the single most urgent kind
-  (connector, then meeting, then task, then other) and Swift only draws it.
+  mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
+  Hyper's head, with a short finite moment when something arrives and then still; still no number
+  on the bubble. The bead on Linux and Windows keeps the violet halo and ring. Showing the icon
+  needs Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour
+  side's to design and is not agreed yet; until it is, R-47 stands as written.
+  *Note:* the behaviour side proposed on 5 December 2026, final only once its slice 5 pull request
+  is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
+  connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the
+  single most urgent kind (connector, then meeting, then task, then other) and Swift only draws
+  it.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
