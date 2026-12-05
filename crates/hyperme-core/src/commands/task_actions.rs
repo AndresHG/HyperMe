@@ -11,8 +11,8 @@ use super::dates::{CheckedDate, DateCheck};
 use super::tools::ValidCall;
 use crate::dictionary;
 use crate::tasks::{
-    Due, Finish, NewTask, RevertStep, Source, Task, TaskError, TaskGuard, TaskId, TaskStore,
-    TaskUpdate,
+    DayRules, Due, Finish, NewTask, RevertStep, Source, Task, TaskError, TaskGuard, TaskId,
+    TaskStore, TaskUpdate,
 };
 
 /// The most candidates a card lists, keyed 1, 2, 3 (R-24).
@@ -257,7 +257,8 @@ impl Plan {
 }
 
 /// Writes `plan` (R-13: a local change runs at once). Refused while a question is open. A due
-/// date with no day said plans the task for the due date (spec 92, AC-1).
+/// date with no day said plans the task for the due date's day by `rules`' day start (spec 92,
+/// AC-1 and Day start): due at 02:00 on Saturday is on Friday's list.
 ///
 /// All or nothing: what can be checked is checked before the first write (a blocker that is the
 /// task itself or would close a loop, R-7), and a write that fails later puts back what this
@@ -267,6 +268,7 @@ pub async fn apply<S: TaskStore + Sync>(
     store: &S,
     now_ms: i64,
     today: Date,
+    rules: &DayRules,
 ) -> Result<Applied, TaskError> {
     if !plan.questions.is_empty() {
         return Err(TaskError::Store(crate::traits::Error {
@@ -309,7 +311,10 @@ pub async fn apply<S: TaskStore + Sync>(
                 }
                 let task = NewTask {
                     notes: task.notes,
-                    day: task.day.or(task.due.map(|d| d.date)),
+                    day: task.day.or(task.due.map(|d| match d.time {
+                        Some(time) => rules.day_of(d.date.with_time(time)),
+                        None => d.date,
+                    })),
                     due: task.due,
                     blocked_by,
                     ..new(task.title)
