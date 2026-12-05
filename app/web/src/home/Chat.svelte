@@ -381,7 +381,8 @@
           </div>
         {/if}
       </span>
-      <Button variant="primary" onclick={() => show(null)} aria-label="New question (⌘N)">
+      <!-- One violet action per page: the send button (style coordinator, PR 511). -->
+      <Button onclick={() => show(null)} disabled={landing} aria-label="New question (⌘N)">
         <Icon name="compose" size={14} stroke={1.4} /> New question
       </Button>
     </div>
@@ -435,7 +436,7 @@
   <p class="sr" aria-live="polite">{announce}</p>
   <div class="ask">
     {#if full}
-      <p class="note">Start a new question to keep going</p>
+      <p class="note" role="status">Start a new question to keep going</p>
     {:else}
       <div class="composer">
         <textarea
@@ -496,7 +497,7 @@
   .recent { display: flex; flex-direction: column; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); padding: var(--space-1); }
   .all { margin-top: var(--space-2); }
   .ask { flex: none; padding-top: var(--space-3); }
-  .ask .note { margin: 0; padding: var(--space-3) 0; text-align: center; }
+  .ask .note { margin: 0; padding: var(--space-3); text-align: center; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); background: var(--color-card-bg); }
   .composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-card); background: var(--color-card-bg); }
   .composer:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   textarea { flex: 1; resize: none; transition: height var(--duration) var(--easing); user-select: text; -webkit-user-select: text; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }

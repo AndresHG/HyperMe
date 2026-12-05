@@ -890,6 +890,8 @@ test('home-chat-list-keys', async ({ page }) => {
   await page.keyboard.press('Meta+n');
   await expect(list).toHaveCount(0);
   await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  // Already in a new question: its button rests; the send button is the page's one violet action.
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeDisabled();
   await page.locator('#chat .landing .all').click();
   await expect(list.locator('[role="option"]')).toHaveCount(7);
   await page.keyboard.press('Escape');
@@ -922,6 +924,18 @@ test('home-chat-list-keys', async ({ page }) => {
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
   await expect(page).toHaveScreenshot('home-chat-narrow.png');
+  // At every size the list's right edge lines up with the Chats button's, and it opens below the
+  // header's buttons, never over them (style coordinator, PR 511).
+  for (const size of [{ width: 720, height: 480 }, { width: 900, height: 600 }, { width: 1400, height: 800 }]) {
+    await page.setViewportSize(size);
+    const b = await button.boundingBox();
+    const pop = await page.locator('#chat .popover').boundingBox();
+    expect(Math.abs(pop.x + pop.width - (b.x + b.width))).toBeLessThan(1);
+    for (const control of await page.locator('#chat header .tools > *').all()) {
+      const c = await control.boundingBox();
+      if (c) expect(pop.y).toBeGreaterThanOrEqual(c.y + c.height);
+    }
+  }
 });
 
 // The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with
