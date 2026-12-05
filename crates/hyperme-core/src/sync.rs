@@ -78,6 +78,10 @@ pub enum SyncError {
     /// The server waits for the user: an approval nobody gave, a refusal, or an admin block
     /// (specs/166). Not a failure: it never counts toward the job-failed alert (R-16b).
     NeedsUser(crate::health::ServerState),
+    /// The account's grant does not allow the read (insufficient scope). A failure like any
+    /// other for the sync, with the transport's words, and the account is not marked (security
+    /// review of PR 450); Home → Calendar gives it its own line.
+    ScopeMissing(String),
     Failed(String),
 }
 
@@ -86,6 +90,7 @@ impl std::fmt::Display for SyncError {
         match self {
             SyncError::SignInAgain => write!(f, "the account needs a new sign-in"),
             SyncError::NeedsUser(state) => write!(f, "{}", state.words()),
+            SyncError::ScopeMissing(reason) => write!(f, "could not reach the server: {reason}"),
             SyncError::Failed(reason) => write!(f, "{reason}"),
         }
     }

@@ -373,6 +373,12 @@
         <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in</button>
       </p>
     {/each}
+    {#each current.scope_missing as label (label)}
+      <p class="note warn" id="calendar-scope">
+        Google doesn't allow Hyper to read this calendar ({label})
+        <button class="link" onclick={() => openSettings(`connectors/google:${label}`)}>Sign in again</button>
+      </p>
+    {/each}
     {#each current.failed as label (label)}
       <p class="note warn" id="calendar-failed">Could not reach Google Calendar ({label}) <button class="link" onclick={() => load(true)}>Try again</button></p>
     {/each}
