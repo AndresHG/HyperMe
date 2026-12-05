@@ -22,6 +22,7 @@ use hyperme_core::connector_settings::{self as cs, AccountEntry};
 use hyperme_core::registry::{Registry, ToolAccess};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, EventStore, MemoryEvents, SyncError, ToolCaller};
+use hyperme_core::tasks::DayRules;
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time, UtcDateTime, UtcOffset};
 
@@ -136,6 +137,7 @@ fn plan_for(
         now(),
         &Madrid,
         cache,
+        &DayRules::default(),
     )
 }
 
@@ -467,6 +469,7 @@ fn with_0_3_off_the_plan_refuses() {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &DayRules::default(),
     )
     .unwrap_err();
     assert!(matches!(error, EventError::Refused(_)), "{error:?}");
@@ -698,6 +701,40 @@ fn in_five_weeks() -> (Value, &'static str) {
     )
 }
 
+/// AC-13 (spec 27 R-11 as amended 5 December 2026, spec 92 Day start): "tomorrow at one" said at
+/// 00:25 on Saturday 5 December in Madrid, with the day start at 04:00, is Saturday 13:00, as the
+/// prompt tells the model; the reader and the model agree, so the card has no Check line.
+#[test]
+fn an_event_said_after_midnight_counts_from_the_day_start() {
+    let accounts = two();
+    // 00:25 in Madrid (UTC+1) is 23:25 UTC the day before.
+    let night = UtcDateTime::new(
+        date(2026, Month::December, 4),
+        Time::from_hms(23, 25, 0).unwrap(),
+    );
+    let plan = event::plan(
+        &json!({"title": "Lunch with Sam", "when": "tomorrow at one",
+                "when_iso": "2026-12-05T13:00"}),
+        "put lunch with Sam on my calendar tomorrow at one",
+        &registry(&accounts, true),
+        &accounts,
+        night,
+        &Madrid,
+        &MemoryEvents::default(),
+        &DayRules::default(),
+    )
+    .unwrap();
+    let day = date(2026, Month::December, 5);
+    assert_eq!(
+        plan.when,
+        EventTime::Timed {
+            start: at(day, 13, 0),
+            end: at(day, 13, 30),
+        }
+    );
+    assert_eq!(line(&plan.preview, "Check"), None, "{:?}", plan.preview);
+}
+
 /// AC-14, R-27: for a day in 5 weeks the plan (the card) is ready before any call, saying
 /// "Checking for clashes…"; then one read of that day answers the line.
 #[tokio::test]
@@ -713,6 +750,7 @@ async fn clashes_outside_the_cache_take_one_read_after_the_card() {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &DayRules::default(),
     )
     .unwrap();
     let day = date(2027, Month::January, 5);
@@ -763,6 +801,7 @@ async fn a_failed_or_slow_clash_read_says_not_checked() {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &DayRules::default(),
     )
     .unwrap();
     let failing = FakeCalendar::default();
@@ -818,6 +857,7 @@ async fn words_that_say_skip_the_card_still_give_a_card() {
         now(),
         &Madrid,
         &MemoryEvents::default(),
+        &DayRules::default(),
     )
     .unwrap();
     assert_eq!(plan.preview.enter, "Add to calendar");
