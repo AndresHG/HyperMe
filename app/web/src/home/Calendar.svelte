@@ -128,8 +128,14 @@
   async function refresh() {
     const key = shownKey();
     await commands.calendarRefresh().catch((e) => (error = String(e)));
-    // Refetch a shown range outside the cache (R-17), once: never beside a running fetch or the
-    // 300 ms wait, and never on an answer for the range before (R-15).
+    await reload(key);
+  }
+
+  // Reads the shown range again, refetching it when it reaches outside the cache (R-17, R-19),
+  // once: never beside a running fetch or the 300 ms wait, and never on an answer for the range
+  // before (R-15). A held answer would otherwise hide what the cache picked up since: an event
+  // added by voice, or one changed in Google (review of PR 553).
+  async function reload(key: string) {
     const outside = range?.outside === true && `${range.from}/${range.to}` === key;
     if (outside && !fetching) clearTimeout(wait);
     await load(outside && !fetching);
@@ -303,7 +309,7 @@
 
   // A sync ended while Calendar is open: reload what changed (R-19).
   const stop = on('home://refresh', (target) => {
-    if (target === 'calendar') load();
+    if (target === 'calendar') reload(shownKey());
   });
   onMount(async () => {
     const saved = await commands.calendarViewGet().catch(() => 'week');
