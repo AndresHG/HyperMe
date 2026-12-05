@@ -1558,6 +1558,60 @@ mod tests {
         assert_eq!(shown(&view), vec!["Standup".to_owned()]);
     }
 
+    // Per account (review of PR 553): `work` answers without its deleted event, `personal` fails
+    // and keeps its cached event, with its line.
+    #[tokio::test]
+    async fn each_account_that_answers_replaces_only_its_own_cached_events() {
+        struct OneFails(Fake);
+        impl Source for OneFails {
+            fn cached(&self, from: UtcDateTime, to: UtcDateTime) -> Result<Vec<Event>, String> {
+                self.0.cached(from, to)
+            }
+            fn tasks(&self, from: Date, to: Date) -> Result<Vec<Task>, String> {
+                self.0.tasks(from, to)
+            }
+            async fn fetch(
+                &self,
+                account: &str,
+                from: Date,
+                to: Date,
+            ) -> Result<Vec<Event>, SyncError> {
+                if account == "google:personal" {
+                    return Err(SyncError::Failed("Google answered 503".to_owned()));
+                }
+                self.0.fetch(account, from, to).await
+            }
+        }
+        let mut lunch = standup(None);
+        lunch.account = "google:personal".to_owned();
+        lunch.id = "lunch".to_owned();
+        lunch.title = "Lunch".to_owned();
+        let source = OneFails(Fake {
+            cache: vec![standup(None), lunch],
+            ..Fake::default()
+        });
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["personal", "work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read_range(
+            &slot,
+            &source,
+            Ask {
+                from,
+                to,
+                fetch: true,
+                now: NOW,
+                zone: &Plus1,
+                accounts: &a,
+                freshness: String::new(),
+            },
+        )
+        .await
+        .expect("range");
+        assert_eq!(view.failed, vec!["personal".to_owned()]);
+        assert_eq!(shown(&view), vec!["Lunch".to_owned()]);
+    }
+
     // AC-8: no account shows the connect state and the tasks; an account that needs a new
     // sign-in keeps its cached events, is named, and is never fetched.
     #[tokio::test]

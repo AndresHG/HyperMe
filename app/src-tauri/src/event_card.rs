@@ -259,7 +259,7 @@ mod app {
         ) -> Result<Vec<Event>, String> {
             Err("no cache".to_owned())
         }
-        fn retain(&self, _: UtcDateTime) -> Result<usize, String> {
+        fn retain(&self, _: UtcDateTime, _: UtcDateTime) -> Result<usize, String> {
             Err("no cache".to_owned())
         }
     }

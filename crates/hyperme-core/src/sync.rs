@@ -24,11 +24,6 @@ use crate::tasks::{NewTask, Source, TaskStore};
 /// How often a sync job runs while the user is present (R-16).
 pub const SYNC_EVERY_MINUTES: u32 = 30;
 
-/// The cache keeps events this long after they end (R-19)...
-pub const KEEP_BEHIND: Duration = Duration::days(1);
-/// ...and this far ahead of now (today and the next 7 days).
-pub const KEEP_AHEAD: Duration = Duration::days(8);
-
 /// The sync jobs (R-16): one per connector server with a pull, named
 /// `sync:<connector>-<server>`, every 30 minutes while present, for connectors with at least
 /// one account. Each may call only its pulls' tools, which the registry checked are read tools.
@@ -158,14 +153,14 @@ pub trait EventStore: Send + Sync {
         from: UtcDateTime,
         to: UtcDateTime,
     ) -> Result<Vec<Event>, String>;
-    /// Deletes events that ended more than a day ago or start more than 8 days from `now`;
-    /// returns how many (R-19).
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String>;
+    /// Deletes events that end before `from` or start at or after `to`, the bounds of
+    /// [`cache_window`]; returns how many (R-19).
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String>;
 }
 
-/// Whether an event is outside the window the cache keeps around `now`.
-pub fn outside_retention(event: &Event, now: UtcDateTime) -> bool {
-    event.end < now - KEEP_BEHIND || event.start >= now + KEEP_AHEAD
+/// Whether an event is outside the cache's window `[from, to)` ([`cache_window`]).
+pub fn outside_retention(event: &Event, from: UtcDateTime, to: UtcDateTime) -> bool {
+    event.end < from || event.start >= to
 }
 
 /// An in-memory [`EventStore`] for tests.
@@ -210,10 +205,10 @@ impl EventStore for MemoryEvents {
         Ok(found)
     }
 
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
         let mut all = self.events();
         let before = all.len();
-        all.retain(|e| !outside_retention(e, now));
+        all.retain(|e| !outside_retention(e, from, to));
         Ok(before - all.len())
     }
 }
@@ -255,6 +250,14 @@ fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime)
     let first = today.checked_sub(Duration::days(1)).unwrap_or(today);
     let end_day = today.checked_add(Duration::days(8)).unwrap_or(today);
     (local_midnight(first, zone), local_midnight(end_day, zone))
+}
+
+/// The days the events cache keeps (spec 97 R-16, R-19), in UTC: from yesterday's local
+/// midnight to the end of the 7th day after today. The sync asks for and replaces these days,
+/// and retention keeps them, so all of yesterday stays as Home → Calendar reads it.
+pub fn cache_window(now: UtcDateTime, zone: &dyn Zone) -> (UtcDateTime, UtcDateTime) {
+    let (from, to) = window(now, zone);
+    (from.to_utc(), to.to_utc())
 }
 
 /// The pull's arguments with `{yesterday_start}`, `{today_start}`, `{today_plus_7}` and
@@ -438,11 +441,10 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     let mut report = PullReport::default();
     let (events, skipped) = map_events(&answer, pull, account, zone)?;
     report.skipped = skipped;
-    let (from, to) = window(now, zone);
-    let (from, to) = (from.to_utc(), to.to_utc());
+    let (from, to) = cache_window(now, zone);
     let before = store.between(Some(account), from, to)?;
     store.replace(account, from, to, &events)?;
-    store.retain(now)?;
+    store.retain(from, to)?;
     report.events = events.len();
 
     if pull.mirror {
@@ -538,7 +540,8 @@ pub fn put_made(
     let Some(made) = map_event(event, pull, account, zone) else {
         return Ok(false);
     };
-    if outside_retention(&made, now) {
+    let (from, to) = cache_window(now, zone);
+    if outside_retention(&made, from, to) {
         return Ok(false);
     }
     let same_start = store.between(Some(account), made.start, made.start + Duration::SECOND)?;
