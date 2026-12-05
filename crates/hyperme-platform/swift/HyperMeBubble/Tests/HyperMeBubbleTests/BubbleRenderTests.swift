@@ -1,4 +1,4 @@
-// Spec 391, AC-20, R-46, R-51: the bubble's drawing (Hyper and the ring's placeholder) rendered
+// Spec 391, AC-20, R-46, R-51: the bubble's drawing (Hyper, with its mark for what waits) rendered
 // offscreen in each state at the 96 pt cell (D-15), on a light and a dark desktop, against reference
 // images (OffscreenRender.swift). The state is reached through the bubble's own commands, so these
 // render what the bubble draws, not Hyper on its own. To write the references again after a
@@ -22,7 +22,8 @@ final class BubbleRenderTests: XCTestCase {
         // pose (the hand raised, the hand lowered) are covered.
         ("sheet-open", [.sheetOpen(true, side: 1)]),
         ("sheet-below", [.sheetOpen(true, side: 5)]),
-        ("ringed", [.ring(on: true, breathe: true)]),
+        // D-16: the mark for what waits (a task), as Rust sends it: the kind, then the ring.
+        ("waiting", [.waitingKind(.task), .ring(on: true, breathe: true)]),
     ]
 
     /// The bubble shown off every screen, the commands applied, then every animation removed so
@@ -38,7 +39,6 @@ final class BubbleRenderTests: XCTestCase {
         controller.view.applyBackingScale(OffscreenRender.scale)
         controller.view.hyper.allSublayers().forEach { $0.removeAllAnimations() }
         drawing.removeAllAnimations()
-        controller.view.ring.removeAllAnimations()
         let image = try OffscreenRender.render(drawing, size: cell, on: backdrop)
         controller.apply(.show(false))
         return image

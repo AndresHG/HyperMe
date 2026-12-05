@@ -659,7 +659,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the halo's three breaths and, while working, the dot's breath. (R-45 to R-47, R-51) *Amended
   4 December 2026 (D-12 to D-14), to what the tests check, replacing the 1 s rule above:* the bubble's drawing is rendered
   offscreen at rest, listening, working, done, error, with the sheet open up and to the left, with
-  the sheet open below and with the ring, at the 96 pt cell, light and dark (16 references,
+  the sheet open below and with the waiting mark (a task, sent as the kind then the ring; the ring
+  placeholder is no longer drawn, PR 535), at the 96 pt cell, light and dark (16 references,
   `BubbleRenderTests.swift`), and Hyper alone in each state, each panel
   direction, the waiting mark (D-16) and four Reduce motion cases at 72 and 96 pt (`HyperRenderTests.swift`; 36 references for the mark: its four kinds, while working with the dot behind it and beside it, done with the spark on the left, and the sheet open above and up and to the right; its Reduce motion case compared with the still one). After each
   command, once its finite effects have ended, exactly the state's allowed repeating animations

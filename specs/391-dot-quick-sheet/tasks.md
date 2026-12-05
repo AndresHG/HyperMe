@@ -59,9 +59,9 @@ by Hyper:
   opens (R-54); PR 504 made the cell 96 pt (D-15) and recorded the bubble's references at 96 pt,
   with the sheet open up and to the left and below; the gate at 96 pt is in `docs/results/2026-12-05-hyper-gate-96.md`.
 - Still open for the look:
-  - the mark's look (D-16, the amber mark with an icon): Rust sends the kind since slice 5's pull
-    request (`hm_bubble_set_waiting`); `BubbleView.showWaitingKind` is the hook the style side
-    fills in, and until then the old violet ring's placeholder turns amber, with no icon;
+  - the mark's look (D-16, the amber mark with an icon): drawn by PR 534 and wired by PR 535
+    (`setWaitingMark` on every draw, `playWaitingMoment` when the ring turns on with breathe); the
+    ring placeholder is no longer drawn on Hyper;
   - the hover label's look (as #456 left it);
   - the ask box's look;
   - the two sets of bars while dictating (Hyper's pill and the web pill beside it), which the

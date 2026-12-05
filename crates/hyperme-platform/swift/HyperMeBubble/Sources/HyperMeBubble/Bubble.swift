@@ -1,7 +1,7 @@
 // The native bubble (spec 391, D-8, R-45 to R-47): a non-activating panel, its layers, its drag,
 // and the events it reports. It decides nothing about what HyperMe does: Rust says what a click
 // means, where the bubble goes and what it shows. It draws Hyper (Hyper.swift) in the 96 pt cell,
-// following the drawn state; the ring and the sheet's direction are placeholders for now.
+// following the drawn state, the mark for what waits included (D-16).
 import AppKit
 import QuartzCore
 
@@ -590,7 +590,7 @@ func sheetPanel(_ state: DrawnState) -> HyperPanel? {
 /// The owner is choosing between the two (spec 391, R-35 and R-46 read "still at rest" today).
 let bubbleWaitingMode = HyperMode.alive
 
-/// The bubble's view: Hyper and the ring's placeholder, the tracking area and the press loop.
+/// The bubble's view: Hyper (with its mark for what waits), the tracking area and the press loop.
 final class BubbleView: NSView {
     weak var controller: BubbleController?
     /// Hyper, sized to the panel: the 96 pt cell (a measuring build may set another side). Built
@@ -620,16 +620,9 @@ final class BubbleView: NSView {
     private(set) var handsFreeElements: [HandsFreeElement] = []
     /// Whether Hyper's layers exist yet (tests).
     var hyperBuilt: Bool { built != nil }
-    /// PLACEHOLDER for the ring when something waits, whose look is not decided: a still violet
-    /// ring around the cell, behind Hyper, with three finite breaths when Rust asks for them.
-    let ring = CAShapeLayer()
-    /// The ring and Hyper, in one layer so a test can render the bubble's drawing on its own.
+    /// Hyper, in one layer so a test can render the bubble's drawing on its own. The old ring
+    /// placeholder is gone: on Hyper the mark replaces it (D-16).
     let drawing = CALayer()
-    static let ringBreathKey = "ringBreath"
-    static let ringViolet = NSColor(srgbRed: 0.56, green: 0.45, blue: 1, alpha: 1).cgColor
-    static let ringAmber = NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1).cgColor
-    /// The waiting kind drawn last (`showWaitingKind`).
-    private(set) var shownWaitingKind = BubbleWaitingKind.none
     /// What Hyper shows for the activity, and the waiting mode.
     private var modes = HyperActivity(base: bubbleWaitingMode)
     /// The state drawn last, nil before the first draw.
@@ -642,7 +635,7 @@ final class BubbleView: NSView {
     /// How many level commands drew the bars (tests: once each, only while listening).
     private(set) var levelsDrawn = 0
     #endif
-    /// Reduce motion, for Hyper and the ring alike (a closure so tests can pin it).
+    /// Reduce motion, for Hyper and its mark (a closure so tests can pin it).
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } {
         didSet { built?.reduceMotion = reduceMotion }
     }
@@ -664,14 +657,6 @@ final class BubbleView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         drawing.frame = bounds
-        let width: CGFloat = 2
-        ring.frame = bounds
-        ring.path = CGPath(ellipseIn: bounds.insetBy(dx: width / 2 + 0.5, dy: width / 2 + 0.5), transform: nil)
-        ring.fillColor = nil
-        ring.strokeColor = Self.ringViolet
-        ring.lineWidth = width
-        ring.isHidden = true
-        drawing.addSublayer(ring)
         layer?.addSublayer(drawing)
         // Moves too, for the hands-free buttons' hover colours: only acted on while they show.
         addTrackingArea(
@@ -709,8 +694,9 @@ final class BubbleView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         built?.isHidden = !live
-        ring.isHidden = !state.ringOn
-        showWaitingKind(state.waitingKind)
+        // D-16: the mark for what waits, on every draw (a kind already drawn changes nothing;
+        // hidden or dictating, Hyper only records it). Never the moment: that is below.
+        built?.setWaitingMark(Self.hyperWaiting(state.waitingKind))
         CATransaction.commit()
         let panel = sheetPanel(state)
         guard live else {
@@ -718,7 +704,6 @@ final class BubbleView: NSView {
                 if wasLive || before == nil { rest(built) }
                 built.setPanel(panel, animated: false)
             }
-            ring.removeAllAnimations()
             return
         }
         guard wasLive, let before else {
@@ -739,37 +724,20 @@ final class BubbleView: NSView {
         if state.activity.listens, onlyLevelChanged(state, before) { drawLevel(state.level) }
         // Hover: Rust sent a label (R-47), not the pointer's entry.
         if before.label == nil, state.label != nil { hyper.wave() }
-        // PLACEHOLDER contract for the ring (its look and Rust's contract are not decided): the
-        // breaths play only when the stored state turns to ring on with breathe while the bubble
-        // shows. A second ring(true, true) while the ring is already on and breathing does not
-        // breathe again, and a breath asked for while the bubble is hidden is dropped (shown
-        // again, the ring is still). The controller stores the state; which contract Rust follows
-        // is the behaviour side's to say.
-        let breathing = state.ringOn && state.breathe
-        if !breathing {
-            ring.removeAnimation(forKey: Self.ringBreathKey)
-        } else if !(before.ringOn && before.breathe) {
-            breathe()
+        // R-12, D-16: the mark's moment plays when the ring turns to on with breathe while the
+        // bubble shows (Rust: something arrived during the run). A second ring(true, true) while
+        // it already breathes plays nothing, and one asked for while hidden is dropped (shown
+        // again, the mark is still). Called here and not inside a helper that returns early with
+        // Reduce motion: Hyper plays its opacity-only fade then. `setWaitingMark` ran above, so
+        // the mark is there for the moment.
+        if state.ringOn, state.breathe, !(before.ringOn && before.breathe) {
+            hyper.playWaitingMoment()
         }
     }
 
-    /// HOOK for the style side (D-16, R-12): the amber mark with `kind`'s icon beside Hyper's head,
-    /// or no mark for `.none`. Rust has already chosen the single most urgent kind and sends it
-    /// only on a change; the ring command still carries on and the moment when something arrives
-    /// (`breathe`). Called on every draw, hidden or shown, inside a transaction with implicit
-    /// animations off, so it must stay idempotent: it changes the drawing only when `kind`
-    /// differs from the one drawn last.
-    ///
-    /// STAND-IN until the style side draws the mark: the ring's placeholder turns amber while
-    /// something waits, with no icon. When the style side's `HyperLayer.setWaitingMark` lands
-    /// (branch `feat/391-waiting-mark`), this becomes
-    /// `built?.setWaitingMark(HyperWaiting(rawValue: kind.rawValue) ?? .none)` (never plays the
-    /// moment), `resume` applies `state.waitingKind` once Hyper is built (it is built lazily), and
-    /// where the ring's breaths start below, `hyper.playWaitingMoment()` follows it (PR 534).
-    func showWaitingKind(_ kind: BubbleWaitingKind) {
-        guard kind != shownWaitingKind else { return }
-        shownWaitingKind = kind
-        ring.strokeColor = kind == .none ? Self.ringViolet : Self.ringAmber
+    /// The C interface's kind as Hyper's: the same numbers (agreed with the style side).
+    static func hyperWaiting(_ kind: BubbleWaitingKind) -> HyperWaiting {
+        HyperWaiting(rawValue: kind.rawValue) ?? .none
     }
 
     private func onlyLevelChanged(_ state: DrawnState, _ before: DrawnState) -> Bool {
@@ -789,6 +757,8 @@ final class BubbleView: NSView {
     /// once.
     private func resume(_ state: DrawnState, panel: HyperPanel?) {
         hyper.setPanel(panel, animated: false)
+        // What already waits shows still (Hyper may have been built just now, lazily).
+        hyper.setWaitingMark(Self.hyperWaiting(state.waitingKind))
         hyper.setHandsFree(state.activity == .handsFree, animated: false)
         show(modes.shown, animated: false)
         if state.activity.listens, state.level != 0 { drawLevel(state.level) }
@@ -812,20 +782,6 @@ final class BubbleView: NSView {
         #if DEBUG
         levelsDrawn += 1
         #endif
-    }
-
-    /// The ring's placeholder breathes three times and stops; with Reduce motion it stays still.
-    private func breathe() {
-        guard !reduceMotion() else { return }
-        let breath = CABasicAnimation(keyPath: "opacity")
-        breath.fromValue = 1
-        breath.toValue = 0.35
-        // R-12: three breaths of 3.2 s each, 1.6 s each way.
-        breath.duration = 1.6
-        breath.autoreverses = true
-        breath.repeatCount = 3
-        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ring.add(breath, forKey: Self.ringBreathKey)
     }
 
     /// A new waiting mode: `bubbleWaitingMode` from the start, a spike phase's mode in a measuring
