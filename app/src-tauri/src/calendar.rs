@@ -81,11 +81,14 @@ fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
 
 // --- The fetched-range slot (design.md, "Data"; R-14, R-15) ---------------------------------
 
-/// What one fetch of a range brought: the events of the accounts that answered, and the
-/// labels of those that did not.
+/// What one fetch of a range brought: the events of the accounts that answered, the ids of
+/// those accounts, and the labels of those that did not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fetched {
     pub events: Vec<Event>,
+    /// The accounts that answered (their ids): their answer replaces the cache's events for the
+    /// range, so an event deleted or cancelled in Google is gone at once.
+    pub answered: Vec<String>,
     pub failed: Vec<String>,
     pub offline: bool,
 }
@@ -546,6 +549,7 @@ pub async fn read_range<S: Source>(
                         "range fetched"
                     );
                     fetched.events.extend(list);
+                    fetched.answered.push(account.id.clone());
                 }
                 Err(error) => {
                     offline &= looks_offline(&error);
@@ -573,6 +577,11 @@ pub async fn read_range<S: Source>(
     let fetched = !outside || fetchable.is_empty() || held.is_some();
     let (failed, offline) = match held {
         Some(h) => {
+            // Google's answer replaces the cache's copy for each account that answered: the
+            // cache is refreshed only by the sync, and the layout keeps the first copy of an
+            // event, so a cached copy would bring back one deleted or cancelled since (owner's
+            // live check of AC-20). An account that failed keeps the cache's events.
+            events.retain(|e| !h.answered.contains(&e.account));
             events.extend(h.events);
             (h.failed, h.offline)
         }
@@ -1547,20 +1556,6 @@ mod tests {
         let view = read(&slot, &fake, &a, from, to, true).await;
         assert_eq!(view.failed, vec!["work".to_owned()]);
         assert_eq!(shown(&view), vec!["Standup".to_owned()]);
-    }
-
-    // Yesterday is never refreshed by the sync (its window starts today), so a day before
-    // today is outside the cache and is fetched, never shown from the cache alone.
-    #[test]
-    fn yesterday_is_outside_the_cache() {
-        let today = date!(2026 - 12 - 01);
-        assert!(!in_cache(today - Duration::days(1), today, today));
-        assert!(in_cache(today, today + Duration::days(1), today));
-        assert!(in_cache(
-            today + Duration::days(7),
-            today + Duration::days(8),
-            today
-        ));
     }
 
     // AC-8: no account shows the connect state and the tasks; an account that needs a new

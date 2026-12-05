@@ -247,25 +247,31 @@ pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
-/// The window a calendar pull asks for: from this morning's local midnight to the end of the
-/// 7th day after.
+/// The window a calendar pull asks for and replaces in the cache: from yesterday's local
+/// midnight to the end of the 7th day after today. The cache keeps yesterday (spec 97 R-16,
+/// R-19), so the sync refreshes it too, and an event deleted from yesterday leaves.
 fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime) {
     let today = local_day(now, zone);
+    let first = today.checked_sub(Duration::days(1)).unwrap_or(today);
     let end_day = today.checked_add(Duration::days(8)).unwrap_or(today);
-    (local_midnight(today, zone), local_midnight(end_day, zone))
+    (local_midnight(first, zone), local_midnight(end_day, zone))
 }
 
-/// The pull's arguments with `{today_start}`, `{today_plus_7}` and `{now}` filled in.
+/// The pull's arguments with `{yesterday_start}`, `{today_start}`, `{today_plus_7}` and
+/// `{now}` filled in.
 pub fn expand_args(args: &BTreeMap<String, Value>, now: UtcDateTime, zone: &dyn Zone) -> Value {
-    let (start, end) = window(now, zone);
-    fill_args(args, start, end, now, zone)
+    let (first, end) = window(now, zone);
+    let today = local_midnight(local_day(now, zone), zone);
+    fill_args(args, first, today, end, now, zone)
 }
 
-/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`
-/// in every string, nested ones too; numbers, booleans and the rest pass as they are.
+/// The pull's arguments with `{yesterday_start}` replaced by `first`, `{today_start}` by
+/// `today` and `{today_plus_7}` by `end` in every string, nested ones too; numbers, booleans
+/// and the rest pass as they are.
 fn fill_args(
     args: &BTreeMap<String, Value>,
-    start: OffsetDateTime,
+    first: OffsetDateTime,
+    today: OffsetDateTime,
     end: OffsetDateTime,
     now: UtcDateTime,
     zone: &dyn Zone,
@@ -274,7 +280,8 @@ fn fill_args(
     let now_text = text(now.to_offset(zone.offset_at(now)));
     let fill = |value: &str| {
         value
-            .replace("{today_start}", &text(start))
+            .replace("{yesterday_start}", &text(first))
+            .replace("{today_start}", &text(today))
             .replace("{today_plus_7}", &text(end))
             .replace("{now}", &now_text)
     };
@@ -544,8 +551,8 @@ pub fn put_made(
 }
 
 /// Fetches one account's events for the local days `[from, to)` (specs/232-calendar, R-13):
-/// the calendar pull's tool and mapping, with the range's local midnights in place of
-/// `{today_start}` and `{today_plus_7}`. The events are only returned: nothing is written to
+/// the calendar pull's tool and mapping, with the range's first local midnight in place of
+/// `{yesterday_start}` and `{today_start}`, and its last in place of `{today_plus_7}`. The events are only returned: nothing is written to
 /// the cache, the task store, a file, a log or a trace (R-14).
 pub async fn fetch_range<C: ToolCaller>(
     caller: &C,
@@ -562,9 +569,11 @@ pub async fn fetch_range<C: ToolCaller>(
             pull.tool
         )));
     }
+    let first = local_midnight(from, zone);
     let args = fill_args(
         &pull.args,
-        local_midnight(from, zone),
+        first,
+        first,
         local_midnight(to, zone),
         now,
         zone,
