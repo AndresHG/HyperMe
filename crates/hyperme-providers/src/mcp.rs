@@ -1109,10 +1109,9 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .map_err(|e| match e {
                 ConnectorError::SignInAgain => SyncError::SignInAgain,
                 // Pulls keep the earlier mapping in 0.2 and 0.3 alike: a failure with the
-                // transport's words (security review of PR 450).
-                ConnectorError::ScopeMissing(reason) => {
-                    ConnectorError::Transport(reason).to_string().into()
-                }
+                // transport's words (security review of PR 450), of its own kind so that Home →
+                // Calendar can give it its own line.
+                ConnectorError::ScopeMissing(reason) => SyncError::ScopeMissing(reason),
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),
                 ConnectorError::AdminBlocked(_) => SyncError::NeedsUser(ServerState::Blocked),
