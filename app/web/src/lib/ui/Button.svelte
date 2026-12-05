@@ -29,12 +29,14 @@
     background: var(--color-control-bg); color: var(--color-label);
     font: inherit; font-size: var(--text-body); white-space: nowrap; cursor: default;
   }
-  .button:active { background: var(--color-pressed); }
+  .button:active:not(:disabled) { background: var(--color-pressed); }
   .button:disabled { color: var(--color-label-tertiary); }
   .primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
-  .primary:active { filter: brightness(0.92); }
+  .primary:active:not(:disabled) { filter: brightness(0.92); }
+  /* Disabled, a primary button looks as a disabled default button does, like a Mac's default button. */
+  .primary:disabled { background: var(--color-control-bg); border-color: var(--color-control-border); color: var(--color-label-tertiary); }
   .borderless { border-color: transparent; background: transparent; }
-  .borderless:hover { background: var(--color-hover); }
+  .borderless:hover:not(:disabled) { background: var(--color-hover); }
   .small { height: var(--control-height-small); font-size: var(--text-callout); }
   .large { height: var(--control-height-large); padding: 0 var(--control-padding-x-large); }
 </style>

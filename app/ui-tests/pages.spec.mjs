@@ -717,6 +717,25 @@ for (const [name, query] of [['controls', ''], ['controls-menu', '?menu'], ['con
   });
 }
 
+// A disabled primary button looks disabled, as a Mac's default button does: the disabled default
+// button's fill, border and text, never the accent; pressing it changes nothing.
+test('controls-disabled-primary', async ({ page }) => {
+  await open(page, 'gallery.html', { width: 760, height: 720 });
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderColor, color: s.color, filter: s.filter }; };
+  const primary = await page.getByRole('button', { name: 'Primary', exact: true }).evaluate(look);
+  const plain = await page.getByRole('button', { name: 'Disabled', exact: true }).evaluate(look);
+  const button = page.getByRole('button', { name: 'Primary disabled' });
+  await expect(button).toBeDisabled();
+  const disabled = await button.evaluate(look);
+  expect(disabled.bg).not.toBe(primary.bg);
+  expect(disabled).toEqual(plain);
+  const box = await button.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await button.evaluate(look)).toEqual(plain);
+  await page.mouse.up();
+});
+
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
