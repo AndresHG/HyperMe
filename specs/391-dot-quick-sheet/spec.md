@@ -486,7 +486,7 @@ its answers.
   60 pt (`docs/results/2026-12-04-hyper-gate-60.md`): the app's CPU was 0.090% still over 100 s
   and 0.087% alive over 80 s, both above the 0.062% of D-10. They were shown to the owner on
   4 December 2026 before he chose "Breathe and blink", and he made no remark on them. Not measured:
-  the render server's cost of the loops, and anything at 96 pt.
+  the render server's cost of the loops. At 96 pt (`docs/results/2026-12-05-hyper-gate-96.md`): 0.040% still, 0.062% alive.
 - R-36. The bubble shall add no process at rest: the native bubble is a static library linked into
   HyperMe's own binary and runs on its main thread, with no helper app (D-8, design.md).
 

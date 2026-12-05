@@ -57,7 +57,7 @@ by Hyper:
   Hyper presenting it straight up, since Rust sent no side yet.
 - PR 487 sends the sheet's side with the sheet-open command, so Hyper presents the sheet where it
   opens (R-54); PR 504 made the cell 96 pt (D-15) and recorded the bubble's references at 96 pt,
-  with the sheet open up and to the left and below.
+  with the sheet open up and to the left and below; the gate at 96 pt is in `docs/results/2026-12-05-hyper-gate-96.md`.
 - Still open for the look:
   - the ring's look (a placeholder: a still violet ring with three breaths, which cuts through the
     dot over Hyper's head and its hands at 96 pt);
@@ -74,7 +74,7 @@ by Hyper:
     and ✓ (R-7, R-51 amended), and while Hyper shows the web pill shows no hands-free view and
     gets no level (PR 515). Left: the style coordinator's review of the look, and the owner's live
     check (double Fn, ✕ cancels, ✓ pastes, hover);
-  - any measurement at 96 pt.
+  - measured at 96 pt on 5 December 2026 (`docs/results/2026-12-05-hyper-gate-96.md`); the owner's review of it.
 
 Deferred from the reviews of #446, each to a later slice or an issue:
 

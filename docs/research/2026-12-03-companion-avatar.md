@@ -286,7 +286,7 @@ Still open:
 - the hover label's look;
 - the ask box's look;
 - the two sets of bars while dictating (Hyper's pill and the web pill beside it);
-- any measurement at 96 pt;
+- the owner's review of the 96 pt numbers (`docs/results/2026-12-05-hyper-gate-96.md`, 5 December 2026);
 - questions 4 and 6 above.
 
 ## Said by the owner, 5 December 2026 (the installed Hyper)
