@@ -2985,12 +2985,14 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   const line = page.locator('.column[data-day="2026-11-27"] .now');
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Polled: right after a shift or a change of view the grid can be drawn before the line's
+  // offset follows its new height, so one read may land in between (12.13 h after D, under load).
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
   await page.keyboard.press('Shift+ArrowUp');
   await page.keyboard.press('Shift+ArrowUp');
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
   for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
   expect((await hourWindow(page)).start).toBe(12);
@@ -3001,10 +3003,10 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   await page.keyboard.press('d');
   await expect(page.locator('.column')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   await page.getByRole('button', { name: 'Earlier hours' }).click();
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
 });
 
 // AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
