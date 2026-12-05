@@ -8,7 +8,11 @@ mod cleanup;
 mod commands;
 mod fake;
 mod http;
+// The Spanish-or-English check lives in the core, where mail drafts name the thread's language
+// (spec 381 R-16); the spike reads the same file, so there is one copy.
+#[path = "../../../crates/hyperme-core/src/lang.rs"]
 mod lang;
+mod mail;
 mod mic;
 mod net;
 mod pipeline;
@@ -177,12 +181,13 @@ struct Args {
     #[arg(long, value_name = "NAME")]
     record: Option<String>,
 
-    /// Time voice-command stages 2 and 3 on the texts in commands.json (spec 27, slice 1).
-    /// Real paid calls: a few cents per run
+    /// Run the cases in commands.json through the app's command stages and score each stage 3
+    /// model: right tool, right day, misses and times (spec 27). Real paid calls: a few cents
+    /// per run
     #[arg(long)]
     commands: bool,
 
-    /// Command texts for --commands
+    /// Command cases for --commands
     #[arg(long, value_name = "PATH")]
     commands_file: Option<PathBuf>,
 
@@ -198,6 +203,19 @@ struct Args {
     #[arg(long, default_value_t = 1500)]
     pace_ms: u64,
 
+    /// --mail: least time between two Groq requests; Groq's quota also feeds the app's cleanup
+    #[arg(long, default_value_t = 20_000)]
+    groq_gap_ms: u64,
+
+    /// --mail: tokens the run may spend on each Groq model before it stops (Groq sends no
+    /// daily-token header)
+    #[arg(long, default_value_t = 60_000)]
+    groq_token_cap: u64,
+
+    /// --mail: stop a Groq model when fewer requests than this are left today
+    #[arg(long, default_value_t = 300)]
+    groq_min_requests_left: u64,
+
     /// The 0.1 speech times (key release to final transcript) to add for release to card,
     /// comma-separated ms
     #[arg(long, value_delimiter = ',', default_value = "200")]
@@ -206,6 +224,19 @@ struct Args {
     /// The frontmost app named in the stage 3 request
     #[arg(long, default_value = "Slack")]
     app: String,
+
+    /// Time the mail draft and summary requests on the invented threads (spec 381, slice 1).
+    /// Real paid calls
+    #[arg(long)]
+    mail: bool,
+
+    /// Thread set for --mail
+    #[arg(long, value_name = "PATH")]
+    mail_file: Option<PathBuf>,
+
+    /// Answers model for --mail, as provider:model[:effort]; repeat to compare
+    #[arg(long, default_value = "groq:openai/gpt-oss-20b:low")]
+    mail_model: Vec<String>,
 
     /// Sample names to run, for example es-01 en-01; default: every WAV in samples/
     samples: Vec<String>,
@@ -241,6 +272,9 @@ async fn main() -> Result<()> {
     }
     if args.commands {
         return commands_run(&args).await;
+    }
+    if args.mail {
+        return mail_run(&args).await;
     }
     if args.replay {
         let saved = replay::load_transcripts(
@@ -333,44 +367,94 @@ async fn main() -> Result<()> {
     }
 }
 
-/// `--commands`: stages 2 and 3 on the command texts; the report goes to target/.
+/// `--commands`: the cases through the app's command stages, per stage 3 model; the report goes
+/// to target/.
 async fn commands_run(args: &Args) -> Result<()> {
+    let world = commands::World::new()?;
     let fixtures = commands::load(
         &args
             .commands_file
             .clone()
             .unwrap_or_else(|| crate_dir().join("commands.json")),
+        &world,
     )?;
-    let http = http_client()?;
-    let classifier = commands::Endpoint::parse(&args.classifier, http.clone())?;
+    let classifier = commands::chat_model(&args.classifier)?;
     let fields = args
         .fields
         .iter()
-        .map(|spec| commands::Endpoint::parse(spec, http.clone()))
+        .map(|spec| commands::chat_model(spec))
         .collect::<Result<Vec<_>>>()?;
-    let (date, _) = report::today()?;
-    let ctx = commands::CommandContext {
-        date,
-        weekday: report_command("date", &["+%A"]),
-        time_zone: time_zone(),
-        app: args.app.clone(),
-        dictionary: "HyperMe, GitHub, Hyper".to_owned(),
-    };
     let header = commands::header()?;
     let body = commands::run(commands::Options {
+        world: &world,
         fixtures: &fixtures,
         classifier: &classifier,
         fields: &fields,
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),
         stt_ms: &args.stt_ms,
-        ctx,
+        now: commands::parse_now(&report_command("date", &["+%Y-%m-%d %H:%M"]))?,
+        time_zone: time_zone(),
+        app: args.app.clone(),
+        // The app's line for an empty personal dictionary.
+        dictionary: String::new(),
     })
     .await?;
     let content = header + &body;
     println!("\n{content}");
-    let path = report::write_new(&crate_dir().join("target"), "command-stages", &content)?;
+    let path = report::write_new(&crate_dir().join("target"), "command-models", &content)?;
     println!("Written to {}", path.display());
+    Ok(())
+}
+
+/// `--mail`: drafts and summaries on the invented threads; the reports go to target/.
+async fn mail_run(args: &Args) -> Result<()> {
+    let set = mail::load(&args.mail_file.clone().unwrap_or_else(|| {
+        crate_dir().join("../../crates/hyperme-quality/sets/mail/threads.json")
+    }))?;
+    let http = http_client()?;
+    let endpoints = args
+        .mail_model
+        .iter()
+        .map(|spec| commands::Endpoint::parse(spec, http.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    let guards: Vec<Option<mail::Guard>> = endpoints
+        .iter()
+        .map(|e| {
+            (net::host_of(&e.base_url) == Some("api.groq.com")).then(|| mail::Guard {
+                gap: Duration::from_millis(args.groq_gap_ms),
+                token_cap: args.groq_token_cap,
+                min_requests_left: args.groq_min_requests_left,
+            })
+        })
+        .collect();
+    let (records, spend) = mail::run(&mail::Options {
+        set: &set,
+        endpoints: &endpoints,
+        guards: &guards,
+        runs: args.runs,
+        pace: Duration::from_millis(args.pace_ms),
+    })
+    .await?;
+    let (date, clock) = report::today()?;
+    let content = format!(
+        "# Mail drafts and summaries, {date}\n\n| Item | Value |\n| --- | --- |\n| Date | {date}, {clock} |\n\
+| Machine | {} |\n| Network | {} |\n| Commit | {} |\n| Runs | {} |\n\n{}",
+        report::machine(),
+        report::network_interface(),
+        report::commit(),
+        args.runs,
+        mail::markdown(&set, &endpoints, &records) + &mail::spend_table(&endpoints, &spend)
+    );
+    println!("\n{content}");
+    let target = crate_dir().join("target");
+    let path = report::write_new(&target, "mail-bench", &content)?;
+    let texts = report::write_new(
+        &target,
+        "mail-answers",
+        &mail::texts(&set, &endpoints, &records),
+    )?;
+    println!("Written to {} and {}", path.display(), texts.display());
     Ok(())
 }
 

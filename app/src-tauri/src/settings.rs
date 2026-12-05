@@ -157,6 +157,12 @@ struct ConfigView {
     hotkey: String,
     /// The optional command key, as the config writes it; `None` when unset (spec 27, R-26).
     command_hotkey: Option<String>,
+    /// The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+    /// (spec 391, R-6).
+    sheet_hotkey: Option<String>,
+    /// What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+    /// not listened to (AC-17); `None` when it is free.
+    sheet_hotkey_clash: Option<String>,
     min_hold_ms: u64,
     max_length_s: u64,
     short_dictation_words: u32,
@@ -179,8 +185,8 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
-    /// The 0.2 preview switch (`hyperme_core::preview`).
-    preview_v0_2: bool,
+    /// The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`).
+    preview_v0_3: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -216,6 +222,13 @@ fn config_view(config: &Config) -> ConfigView {
     ConfigView {
         hotkey: hotkey_text(&config.dictation.hotkey),
         command_hotkey: config.dictation.command_hotkey.as_ref().map(hotkey_text),
+        sheet_hotkey: config.dictation.sheet_hotkey.as_ref().map(|set| match set {
+            hyperme_core::config::SheetHotkey::Off => {
+                hyperme_core::config::SHEET_HOTKEY_OFF.to_owned()
+            }
+            hyperme_core::config::SheetHotkey::Key(key) => hotkey_text(key),
+        }),
+        sheet_hotkey_clash: config.dictation.sheet_shortcut_clash().map(str::to_owned),
         min_hold_ms: config.dictation.min_hold_ms,
         max_length_s: config.dictation.max_length_s,
         short_dictation_words: config.dictation.short_dictation_words,
@@ -244,20 +257,18 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
-        preview_v0_2: hyperme_core::preview::v0_2(config),
+        preview_v0_3: hyperme_core::preview::v0_3(config),
     }
 }
 
 fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
-    // Spec 27, R-25: the Commands row, a 0.2 surface, only with the preview on.
-    let commands =
-        hyperme_core::preview::v0_2(config).then_some((Role::Commands, "Voice commands"));
+    // Spec 27, R-25: the Commands row.
     [
         (Role::Speech, "Dictation speech"),
         (Role::Cleanup, "Dictation cleanup"),
+        (Role::Commands, "Voice commands"),
     ]
     .into_iter()
-    .chain(commands)
     .map(|(role, label)| {
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
@@ -311,7 +322,8 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                         .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
-                            reasoning_effort: m.reasoning_effort.clone(),
+                            // The whole menu, `off` included where the protocol takes it (#547).
+                            reasoning_effort: entry.protocol.efforts(&m.reasoning_effort),
                         })
                         .collect(),
                 })
@@ -330,7 +342,7 @@ fn load(app: &AppHandle) -> Result<Arc<Config>, String> {
 pub fn settings_view(app: AppHandle) -> View {
     let path = config_path(&app);
     let loaded = load(&app);
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let config = loaded.as_deref().ok();
     // A provider that shares another's key (D-2) reads that one.
     let has_key = |provider: Option<&str>| {
@@ -398,9 +410,21 @@ pub fn settings_set(
     key: String,
     value: Value,
 ) -> Result<(), String> {
-    // The command key is optional: an empty value turns it off (spec 27, R-26).
-    if section == "dictation" && key == "command_hotkey" && value.as_str() == Some("") {
+    // The command key is optional: an empty value turns it off (spec 27, R-26). An empty
+    // quick-sheet shortcut goes back to ⌥Space (spec 391, R-6).
+    if section == "dictation"
+        && (key == "command_hotkey" || key == "sheet_hotkey")
+        && value.as_str() == Some("")
+    {
         return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
+    }
+    // The 0.3 row: a retired `v0_2 = false` would keep 0.3 off whatever the row says, so it goes
+    // with the choice (security review of PR 505).
+    if section == "preview" && key == "v0_3" {
+        let on = value
+            .as_bool()
+            .ok_or("preview.v0_3 must be true or false")?;
+        return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
     }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
@@ -411,6 +435,10 @@ pub fn settings_set(
     if section == "dictation" && key == "mute_while_dictating" {
         // Reaches the next dictation without a restart (#221).
         crate::runtime::set_mute(&app, value == "true");
+    }
+    if section == "preview" {
+        // Spec 381 R-2: with the 0.3 switch off, an open Draft card closes, creating nothing.
+        crate::mail_draft::switch_changed(&app);
     }
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).
@@ -534,7 +562,7 @@ pub fn provider_choose(
 ) -> Result<&'static str, String> {
     let role = role_named(&role)?;
     let config = load(&app)?;
-    if !any::key_ready(&config, &provider, &KeychainStore::new()) {
+    if !any::key_ready(&config, &provider, &provider_keychain()) {
         return Ok("needs_key");
     }
     rewrite_config(&app, |text| {
@@ -565,7 +593,7 @@ pub async fn fallback_set(
     let candidate =
         config::set_fallback(&text, role, Some((&provider, &model))).map_err(|e| e.to_string())?;
     let config = Config::parse(&candidate, &path).map_err(|e| e.to_string())?;
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let start = Instant::now();
     match role {
         Role::Cleanup => any::cleanup_fallback(&config, &keys)
@@ -703,7 +731,7 @@ pub async fn models_list(app: AppHandle, provider: String) -> Result<ModelMenuVi
     }
     let config = load(&app)?;
     let menu =
-        hyperme_providers::models::model_menu(&config, &provider, &KeychainStore::new()).await;
+        hyperme_providers::models::model_menu(&config, &provider, &provider_keychain()).await;
     let view = ModelMenuView {
         models: menu.models,
         notice: menu.notice,
@@ -846,7 +874,7 @@ pub fn key_set(
     // One key per provider (D-2): OpenAI speech saves the OpenAI key.
     save_key(
         &app,
-        &KeychainStore::new(),
+        &provider_keychain(),
         config.key_account(&provider),
         &key,
     )?;
@@ -860,6 +888,20 @@ pub fn key_set(
         tracing::warn!("providers unchanged: {why}");
     }
     Ok(())
+}
+
+/// The provider keychain (service "HyperMe") for a copy that is, or is not, a test copy. A test
+/// copy shares the installed app's keys so it can dictate, but only reads them: the Keychain
+/// keeps every key in one item, rewritten whole on each change, so a test copy that saved or
+/// moved a key could replace the owner's (issue 522).
+pub fn provider_keychain_for(test_copy: bool) -> KeychainStore {
+    let store = KeychainStore::default();
+    if test_copy { store.read_only() } else { store }
+}
+
+/// This process's provider keychain: read-only in a test copy.
+pub fn provider_keychain() -> KeychainStore {
+    provider_keychain_for(crate::install::running_test_copy())
 }
 
 /// Stores the key, then tells a waiting walkthrough to test it (U-12).
@@ -896,7 +938,7 @@ pub async fn key_test(
             .map_err(|e| e.to_string())?;
         config = Config::parse(&candidate, &config_path(&app)).map_err(|e| e.to_string())?;
     }
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let start = Instant::now();
     if role == "speech" {
         let session = any::speech(&config, &keys)
@@ -949,7 +991,7 @@ pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
         .iter()
         .filter(|account| account.enabled)
         .filter_map(|account| connectors.get(&account.connector))
-        .find(|connector| connector.actions.iter().any(|a| a.ticket))
+        .find(|connector| hyperme_core::commands::ticket::tracker_action(connector).is_some())
         .map(|connector| connector.name.clone());
     Ok(registry
         .tools()
@@ -1109,6 +1151,68 @@ mod tests {
         super::save_key(app.handle(), &store, "groq", "test-key").unwrap();
         assert_eq!(store.get("groq").unwrap().as_deref(), Some("test-key"));
         assert_eq!(heard.load(Ordering::SeqCst), 1);
+    }
+
+    /// Issue 522 (a): a test copy reads the installed app's provider keys but its Settings
+    /// refuse to save one, in plain words, and nothing tells the walkthrough a key changed.
+    /// Checked on a read-only store, which refuses before it touches the Keychain.
+    #[test]
+    fn a_test_copy_refuses_to_save_a_provider_key() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+
+        let store = super::provider_keychain_for(true);
+        assert!(store.is_read_only());
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        let heard = Arc::new(AtomicUsize::new(0));
+        let counter = heard.clone();
+        app.listen_any("providers-changed", move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let error = super::save_key(app.handle(), &store, "groq", "fake-key-test").unwrap_err();
+        assert!(error.contains("test copy"), "{error}");
+        assert!(error.contains("installed HyperMe"), "{error}");
+        assert!(!error.contains("fake-key"), "{error}");
+        assert_eq!(heard.load(Ordering::SeqCst), 0);
+    }
+
+    /// Issue 522 (a), the other direction: the installed app's provider keychain saves keys.
+    /// Every provider keychain in the app goes through `provider_keychain`, so no reader or
+    /// writer can skip the test-copy rule.
+    #[test]
+    fn only_the_installed_app_writes_provider_keys() {
+        assert!(!super::provider_keychain_for(false).is_read_only());
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Built here, so this test's own text never matches.
+                let call = ["KeychainStore::", "new()"].concat();
+                let named = ["with_service(\"", "HyperMe\")"].concat();
+                let default = ["KeychainStore::", "default()"].concat();
+                // The one writable provider store, inside `provider_keychain_for`.
+                let allowed = usize::from(path.ends_with("settings.rs"));
+                assert_eq!(
+                    text.matches(&call).count()
+                        + text.matches(&named).count()
+                        + text.matches(&default).count(),
+                    allowed,
+                    "{} opens the provider keychain without provider_keychain",
+                    path.display()
+                );
+            }
+        }
     }
 
     use super::*;

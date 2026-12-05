@@ -11,8 +11,6 @@ id = "github"
 name = "GitHub"
 kind = "device-mcp"
 tools_verified = true
-# Behind the 0.2 preview switch (docs/plans/2026-11-29-v0-2.md).
-preview = true
 # `repo` includes `public_repo`: when both are switched on, only `repo` is asked for.
 scope_covers = { repo = ["public_repo"] }
 
@@ -39,29 +37,45 @@ off_by_default = ["private"]
 
 # "Hyper, create a ticket for this in GitHub" (spec 27 slice 7): the built-in create_ticket
 # command calls issue_write with method "create", the repository from Settings (or said aloud)
-# as owner and repo, and nobody assigned (D-4). The card shows these before ↵.
+# as owner and repo, and nobody assigned (D-4). The card shows these before ↵. `plan_only`:
+# the router never gets issue_write itself, with fields the app sets (#390).
 [[actions]]
 tool = "issue_write"
 server = "issues"
 ticket = true
+plan_only = true
 title = "New issue"
 enter = "Create issue"
 fixed = { method = "create" }
 fields = [["title", "Title"], ["body", "Text"], ["labels", "Labels"]]
 
+# Spec 382 L-4 (owner, 2 December 2026: "Yes, both"): open issues like the new one, listed on
+# the card. Used only with the 0.3 switch on: with it off, GitHub makes no search, as in 0.2.
+# The title's words only, without qualifiers or operators, so a dictated title cannot reach
+# another repository (R-30).
+[actions.similar]
+tool = "search_issues"
+args = { query = "{title_words} repo:{destination} is:issue is:open", perPage = 10 }
+list = "items"
+fields = { identifier = "number", title = "title", url = "html_url", state = "state" }
+open = ["open"]
+hosts = ["github.com"]
+
 # Spec 92 slice 11: the open issues assigned to the account, mirrored as tasks (D-6); an issue
 # no longer in a complete answer closed at GitHub, and its task is done (R-12). search_issues
-# answers {total_count, incomplete_results, items: [{number, title, state, html_url}]} (checked
-# 29 November 2026). Ticking a mirrored issue done offers to close it with close_tool, behind ↵
-# (D-5).
+# answers {total_count, incomplete_results, items: [{number, title, state, html_url, ...}]}; since
+# 4 December 2026 its items carry no `id` and no `node_id` (#475, PR 473's live check). Ticking a
+# mirrored issue done offers to close it with close_tool, behind ↵ (D-5).
 [[pull]]
 server = "issues"
 tool = "search_issues"
 args = { query = "is:open is:issue assignee:@me archived:false" }
-keep = ["id", "number", "title", "html_url", "updated_at", "assignees[].login"]
+keep = ["number", "title", "html_url", "updated_at", "assignees[].login"]
 list = "items"
-# Keyed by GitHub's numeric issue id, which survives a repository rename or transfer.
-fields = { id = "id", title = "title", url = "html_url", updated = "updated_at", assignees = "assignees" }
+# Keyed by the issue's link (its repository and number in one field, #475): the numeric id the
+# key used to be is no longer sent. A link is stable within a repository, not across a rename or
+# a transfer, which brings a second task; the old one is never closed for it (it is read first).
+fields = { id = "html_url", title = "title", url = "html_url", updated = "updated_at", assignees = "assignees" }
 mirror = true
 page_arg = "page"
 page_size = { perPage = 100 }
@@ -71,6 +85,10 @@ check_tool = "issue_read"
 check_args = { method = "get" }
 close_tool = "issue_write"
 close_args = { method = "update", state = "closed", state_reason = "completed" }
+# Issue titles are written by anyone who can open an issue: each mirror is marked, so its title
+# reaches a model only as data wherever the mark is read (#389). Chat's day_context wraps every
+# mirror title anyway.
+untrusted = true
 into = "issues"
 
 # Defaults; the user changes them per tool in Settings. A tool no list names is "ask".

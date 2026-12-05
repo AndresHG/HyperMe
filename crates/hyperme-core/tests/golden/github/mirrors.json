@@ -1,0 +1,216 @@
+{
+  "calls": [
+    {
+      "args": {
+        "page": 1,
+        "perPage": 100,
+        "query": "is:open is:issue assignee:@me archived:false"
+      },
+      "server": "issues",
+      "tool": "search_issues"
+    },
+    {
+      "args": {
+        "page": 2,
+        "perPage": 100,
+        "query": "is:open is:issue assignee:@me archived:false"
+      },
+      "server": "issues",
+      "tool": "search_issues"
+    },
+    {
+      "args": {
+        "page": 3,
+        "perPage": 100,
+        "query": "is:open is:issue assignee:@me archived:false"
+      },
+      "server": "issues",
+      "tool": "search_issues"
+    },
+    {
+      "args": {
+        "page": 1,
+        "perPage": 100,
+        "query": "is:open is:issue assignee:@me archived:false"
+      },
+      "server": "issues",
+      "tool": "search_issues"
+    },
+    {
+      "args": {
+        "issue_number": 11,
+        "method": "get",
+        "owner": "octo-org",
+        "repo": "rocket"
+      },
+      "server": "issues",
+      "tool": "issue_read"
+    },
+    {
+      "args": {
+        "issue_number": 12,
+        "method": "get",
+        "owner": "octo-org",
+        "repo": "rocket"
+      },
+      "server": "issues",
+      "tool": "issue_read"
+    },
+    {
+      "args": {
+        "issue_number": 13,
+        "method": "get",
+        "owner": "acme",
+        "repo": "mobile-app"
+      },
+      "server": "issues",
+      "tool": "issue_read"
+    },
+    {
+      "args": {
+        "issue_number": 14,
+        "method": "get",
+        "owner": "acme",
+        "repo": "mobile-app"
+      },
+      "server": "issues",
+      "tool": "issue_read"
+    }
+  ],
+  "reports": [
+    "IssueReport { issues: 5, closed: 0, dropped: 0, reopened: 0, unchecked: 0, skipped: 0 }",
+    "IssueReport { issues: 1, closed: 1, dropped: 1, reopened: 0, unchecked: 2, skipped: 0 }"
+  ],
+  "tasks": [
+    {
+      "close_offer": {
+        "account": "github:work",
+        "arguments": {
+          "issue_number": 11,
+          "method": "update",
+          "owner": "octo-org",
+          "repo": "rocket",
+          "state": "closed",
+          "state_reason": "completed"
+        },
+        "question": "Close octo-org/rocket#11 in GitHub too?",
+        "server": "issues",
+        "tool": "issue_write"
+      },
+      "notes": "octo-org/rocket#11",
+      "source": {
+        "account": "github:work",
+        "name": "issues",
+        "reference": "https://github.com/octo-org/rocket/issues/11",
+        "untrusted": true,
+        "url": "https://github.com/octo-org/rocket/issues/11"
+      },
+      "status": "Done",
+      "title": "Closed later"
+    },
+    {
+      "close_offer": {
+        "account": "github:work",
+        "arguments": {
+          "issue_number": 12,
+          "method": "update",
+          "owner": "octo-org",
+          "repo": "rocket",
+          "state": "closed",
+          "state_reason": "completed"
+        },
+        "question": "Close octo-org/rocket#12 in GitHub too?",
+        "server": "issues",
+        "tool": "issue_write"
+      },
+      "notes": "octo-org/rocket#12",
+      "source": {
+        "account": "github:work",
+        "name": "issues",
+        "reference": "https://github.com/octo-org/rocket/issues/12",
+        "untrusted": true,
+        "url": "https://github.com/octo-org/rocket/issues/12"
+      },
+      "status": "Dropped",
+      "title": "Reassigned later"
+    },
+    {
+      "close_offer": {
+        "account": "github:work",
+        "arguments": {
+          "issue_number": 13,
+          "method": "update",
+          "owner": "acme",
+          "repo": "mobile-app",
+          "state": "closed",
+          "state_reason": "completed"
+        },
+        "question": "Close acme/mobile-app#13 in GitHub too?",
+        "server": "issues",
+        "tool": "issue_write"
+      },
+      "notes": "acme/mobile-app#13",
+      "source": {
+        "account": "github:work",
+        "name": "issues",
+        "reference": "https://github.com/acme/mobile-app/issues/13",
+        "untrusted": true,
+        "url": "https://github.com/acme/mobile-app/issues/13"
+      },
+      "status": "Open",
+      "title": "Lagging later"
+    },
+    {
+      "close_offer": {
+        "account": "github:work",
+        "arguments": {
+          "issue_number": 14,
+          "method": "update",
+          "owner": "acme",
+          "repo": "mobile-app",
+          "state": "closed",
+          "state_reason": "completed"
+        },
+        "question": "Close acme/mobile-app#14 in GitHub too?",
+        "server": "issues",
+        "tool": "issue_write"
+      },
+      "notes": "acme/mobile-app#14",
+      "source": {
+        "account": "github:work",
+        "name": "issues",
+        "reference": "https://github.com/acme/mobile-app/issues/14",
+        "untrusted": true,
+        "url": "https://github.com/acme/mobile-app/issues/14"
+      },
+      "status": "Open",
+      "title": "Lookup fails later"
+    },
+    {
+      "close_offer": {
+        "account": "github:work",
+        "arguments": {
+          "issue_number": 15,
+          "method": "update",
+          "owner": "acme",
+          "repo": "mobile-app",
+          "state": "closed",
+          "state_reason": "completed"
+        },
+        "question": "Close acme/mobile-app#15 in GitHub too?",
+        "server": "issues",
+        "tool": "issue_write"
+      },
+      "notes": "acme/mobile-app#15",
+      "source": {
+        "account": "github:work",
+        "name": "issues",
+        "reference": "https://github.com/acme/mobile-app/issues/15",
+        "untrusted": true,
+        "url": "https://github.com/acme/mobile-app/issues/15"
+      },
+      "status": "Open",
+      "title": "Stays"
+    }
+  ]
+}

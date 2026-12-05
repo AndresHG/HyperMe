@@ -18,7 +18,7 @@ use hyperme_core::traits::{
 
 use crate::assemblyai::{AssemblyAi, AssemblyAiSession};
 use crate::cleanup::ChatCleanup;
-use crate::commands::ChatModel;
+use crate::commands::{ChatModel, FieldsModel, MessagesModel, ResponsesModel};
 use crate::openai_rt::{OpenAiRealtime, OpenAiSession};
 use crate::soniox::{Soniox, SonioxSession};
 use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
@@ -290,15 +290,15 @@ fn cleanup_for(
 }
 
 /// The models of a voice command (specs/27-voice-commands): stage 2 on the cleanup provider
-/// itself, sharing its warm host (C-8); stage 3 on the Commands role's provider, sharing that
-/// host too when it is the same provider and endpoint; and the cleanup fallback for stage 3
-/// (R-21), skipped when it cannot be built so it never blocks a command. `cleanup` is the live
-/// cleanup provider, the one warmed on key-down.
+/// itself, sharing its warm host (C-8); stage 3 on the Commands role's provider, on whichever
+/// protocol it speaks (issue #547), sharing cleanup's host too when it is the same provider and
+/// endpoint; and the cleanup fallback for stage 3 (R-21), skipped when it cannot be built so it
+/// never blocks a command. `cleanup` is the live cleanup provider, the one warmed on key-down.
 #[derive(Debug)]
 pub struct CommandModels {
     pub classifier: ChatModel,
-    pub fields: ChatModel,
-    pub fallback: Option<ChatModel>,
+    pub fields: FieldsModel,
+    pub fallback: Option<FieldsModel>,
 }
 
 pub fn command_models(
@@ -311,9 +311,9 @@ pub fn command_models(
     let host = cleanup.host();
     let fields =
         if m.provider == host.provider() && m.endpoint.trim_end_matches('/') == host.endpoint() {
-            ChatModel::on(host.clone(), &m.model, &m.reasoning_effort)
+            FieldsModel::Chat(ChatModel::on(host.clone(), &m.model, &m.reasoning_effort))
         } else {
-            chat_model(
+            fields_model(
                 config,
                 &m.provider,
                 &m.endpoint,
@@ -332,6 +332,7 @@ pub fn command_models(
             keys,
         )
         .ok()
+        .map(FieldsModel::Chat)
     });
     Ok(CommandModels {
         classifier: ChatModel::classifier_for(cleanup),
@@ -376,7 +377,7 @@ pub fn check_commands(
     use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
     use hyperme_core::commands::tools::ToolRegistry;
     let m = config.commands.clone();
-    let model = chat_model(
+    let model = fields_model(
         config,
         &m.provider,
         &m.endpoint,
@@ -401,6 +402,31 @@ pub fn check_commands(
             }),
         }
     })
+}
+
+/// Stage 3's model on the protocol `provider` speaks (issue #547).
+fn fields_model(
+    config: &Config,
+    provider: &str,
+    endpoint: &str,
+    model: &str,
+    reasoning_effort: &str,
+    keys: &dyn SecretStore,
+) -> Result<FieldsModel, Error> {
+    let key = key_for(config, provider, keys)?;
+    let effort = reasoning_effort;
+    match protocol(config, provider)? {
+        Protocol::OpenaiChat => {
+            ChatModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Chat)
+        }
+        Protocol::OpenaiResponses => {
+            ResponsesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Responses)
+        }
+        Protocol::AnthropicMessages => {
+            MessagesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Messages)
+        }
+        other => Err(wrong_role(provider, other, "commands")),
+    }
 }
 
 fn chat_model(

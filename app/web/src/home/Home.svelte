@@ -3,7 +3,6 @@
   // by the address's hash (`#history`, `#home/brief`). Settings opens as a sheet over it.
   import { onMount } from 'svelte';
   import { commands, on, type HomeInfo, type Section } from '../lib/ipc';
-  import { v0_2 } from '../lib/preview';
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
@@ -15,8 +14,6 @@
   let sections = $state<Section[]>([]);
   let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0 });
   let attention = $state(false);
-  // The 0.2 preview switch: Today and the "Hyper, …" hints show only with it on.
-  let preview = $state(false);
   let ready = $state(false);
   let hash = $state(location.hash);
   // A new value redraws the section from scratch (`home://refresh`).
@@ -30,10 +27,27 @@
     return { id, block: block ?? null };
   });
 
+  // Spec 391, R-29: `#chat/42` opens Chat at thread 42, the answer card's own thread.
+  function chatThread(block: string | null): number | null {
+    const id = Number(block);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
   // Rust reaches the sheet through these.
-  const w = window as Window & { openSettings?: (s: string) => void; closeSettings?: () => void };
+  const w = window as Window & {
+    openSettings?: (s: string) => void;
+    closeSettings?: () => void;
+    openAt?: (target: string) => void;
+  };
   w.openSettings = openSettings;
   w.closeSettings = closeSettings;
+  // ⌘O on an answer card (spec 391, R-29; review of PR 398): the section opens afresh at its
+  // target even when the address already names it, as after the user went to another thread.
+  w.openAt = (target: string) => {
+    location.hash = target;
+    hash = location.hash;
+    generation++;
+  };
 
   function onkeydown(e: KeyboardEvent) {
     // The sheet keeps the keyboard while it is open, as its frame once did.
@@ -56,9 +70,10 @@
   on('home://attention', (on) => (attention = on));
   // Only the section it names redraws: a command ending refreshes Commands, not the page you
   // are reading (#284).
-  // Commands reloads its own rows in place, keeping its filter, search and open sheet.
+  // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
+  // likewise keeps the day shown (spec 232, R-19).
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands') generation++;
+    if (target === route.id && target !== 'commands' && target !== 'calendar') generation++;
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -77,7 +92,7 @@
   });
 
   onMount(async () => {
-    [info, sections, preview] = await Promise.all([commands.homeInfo(), commands.homeSections(), v0_2()]);
+    [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
     attention = await commands.homeAttention(null);
     ready = true;
     const pending = await commands.settingsPending();
@@ -88,7 +103,7 @@
 <svelte:window {onkeydown} onhashchange={() => (hash = location.hash)} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} {preview} />
+<Sidebar {sections} current={route.id} {attention} />
 <main id="main" bind:this={scroller}>
   {#if info?.unknown_settings}
     <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
@@ -110,12 +125,18 @@
       {:else if route.id === 'chat'}
         <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
         {#await import('./Chat.svelte') then { default: Chat }}
-          <Chat />
+          <Chat thread={chatThread(route.block)} />
         {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->
         {#await import('./Insights.svelte') then { default: Insights }}
           <Insights />
+        {/await}
+      {:else if route.id === 'calendar'}
+        <!-- Spec 232: its own chunk, fetched the first time Calendar opens, behind the 0.3 switch
+             (the section is listed only with it on). -->
+        {#await import('./Calendar.svelte') then { default: Calendar }}
+          <Calendar />
         {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->
@@ -130,7 +151,7 @@
           <Dictionary say={(m) => (dictError = m)} />
         </section>
       {:else}
-        <TodayPage block={route.block} {preview} />
+        <TodayPage block={route.block} />
       {/if}
     {/key}
   {/if}

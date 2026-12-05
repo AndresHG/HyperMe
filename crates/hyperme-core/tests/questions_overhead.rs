@@ -7,7 +7,7 @@
 //!   cargo test --release -p hyperme-core --test questions_overhead -- --ignored --nocapture
 //!
 //! Every provider is a fake that answers at once, so the numbers are the engine's own work.
-//! "Before" is "Hyper, what's on today?" with no question handler (the 0.2 preview off): it is
+//! "Before" is "Hyper, what's on today?" with no question handler (as 0.1 was): it is
 //! cleaned and pasted, release to text. "After" is the same words with the handler set: release
 //! to `Question`, the moment the engine calls the handler, which shows the answer card at once
 //! (the card's own drawing is the pill's, measured by `scripts/measure-pill.sh`). The answer's

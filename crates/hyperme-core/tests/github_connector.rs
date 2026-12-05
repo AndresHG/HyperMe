@@ -1,4 +1,4 @@
-//! The GitHub connector (#339): the preset as data, the 0.2 preview gate and the scopes the
+//! The GitHub connector (#339): the preset as data, where it is offered, and the scopes the
 //! device-flow sign-in asks for. Tests cite the issue's AC-n.
 
 use hyperme_core::config::Connectors;
@@ -19,7 +19,8 @@ fn github() -> hyperme_core::registry::Connector {
 #[test]
 fn the_github_preset_is_built_in_data() {
     let github = github();
-    assert!(github.builtin && github.tools_verified && github.preview);
+    assert!(github.builtin && github.tools_verified);
+    assert_eq!(github.preview, hyperme_core::registry::Preview::None);
     let Auth::Device(device) = &github.auth else {
         panic!("github signs in with the device flow: {:?}", github.auth);
     };
@@ -54,20 +55,14 @@ fn the_github_preset_is_built_in_data() {
     }
 }
 
-/// AC-2: GitHub is offered in Settings only with the 0.2 preview on; Google either way.
+/// AC-2: GitHub is offered in Settings, with Google (the 0.2 switch it waited for was removed
+/// on 4 December 2026).
 #[test]
-fn github_is_offered_only_with_the_preview_on() {
+fn github_is_offered_in_settings() {
     let registry = Registry::load(None, &[]).unwrap();
-    let ids = |v0_2| {
-        cs::add_choices(&registry, &Connectors::default(), v0_2)
-            .into_iter()
-            .map(|c| c.id)
-            .collect::<Vec<_>>()
-    };
-    assert!(!ids(false).contains(&"github".to_owned()));
-    assert!(ids(false).contains(&"google".to_owned()));
-    let on = cs::add_choices(&registry, &Connectors::default(), true);
-    let choice = on.iter().find(|c| c.id == "github").unwrap();
+    let choices = cs::add_choices(&registry, &Connectors::default());
+    assert!(choices.iter().any(|c| c.id == "google"));
+    let choice = choices.iter().find(|c| c.id == "github").unwrap();
     assert!(choice.ready);
 }
 

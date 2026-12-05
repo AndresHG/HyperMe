@@ -10,6 +10,10 @@ pub struct Feeds {
     pub events: Vec<String>,
     /// Jobs that pull mail.
     pub mail: Vec<String>,
+    /// The mirror names of the mail pulls' Reply tasks (spec 381 R-7).
+    pub mail_mirrors: Vec<String>,
+    /// The mail pull's link to a thread, with `{id}` (spec 381 R-5).
+    pub mail_link: Option<String>,
 }
 
 /// What the runner shows.
@@ -19,8 +23,11 @@ pub trait Ui: Send + Sync {
     /// The morning card, built now. `update` is true when a sync filled in a card already
     /// shown today (R-18); the view replaces it only if it is still on screen.
     fn morning(&self, card: &MorningCard, update: bool);
-    /// A nudge before a meeting or a due time (R-22).
-    fn nudge(&self, card: &crate::pill::AlertView);
+    /// A nudge before a meeting or a due time (R-22), by its job id (`meeting:<start ms>` or
+    /// `task:<id>`), so the card knows what it is about (spec 391, R-31, R-53).
+    fn nudge(&self, id: &str, card: &crate::pill::AlertView);
+    /// Sync job `job` ended, done or failed: Calendar's ⌘R may start again (spec 232, R-17).
+    fn sync_ended(&self, _job: &str) {}
 }
 
 /// Runs one connector's pulls for every account that has it.
@@ -43,6 +50,9 @@ pub struct DailyRunner<C, Y, U> {
     pub rules: DayRules,
     pub syncer: Y,
     pub ui: U,
+    /// The 0.3 preview switch as it was at start-up: the mail part of the morning card (spec
+    /// 381 R-1, R-7).
+    pub v0_3: bool,
 }
 
 pub(super) fn ms(at: UtcDateTime) -> i64 {
@@ -50,7 +60,7 @@ pub(super) fn ms(at: UtcDateTime) -> i64 {
 }
 
 /// Today's date by the day start, and when it began (Unix ms), at `at`.
-pub(super) fn today_of(zone: &dyn Zone, rules: &DayRules, at: UtcDateTime) -> (Date, i64) {
+pub(crate) fn today_of(zone: &dyn Zone, rules: &DayRules, at: UtcDateTime) -> (Date, i64) {
     let offset = zone.offset_at(at);
     let local = at.to_offset(offset);
     let today = rules.day_of(PlainDateTime::new(local.date(), local.time()));
@@ -65,6 +75,30 @@ pub(super) async fn load_today(
     rules: &DayRules,
     now: UtcDateTime,
 ) -> Result<TodayView, String> {
+    let (snapshot, at) = load_snapshot(store, zone, rules, now).await?;
+    Ok(brief::today(&snapshot, &at))
+}
+
+/// Later as Home shows it (#531): the open tasks dated after today, by day, today counted from
+/// Day start.
+pub(super) async fn load_later(
+    store: &SqliteTaskStore,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+    now: UtcDateTime,
+) -> Result<Vec<LaterDay>, String> {
+    let (today, _) = today_of(zone, rules, now);
+    let open = store.open().await.map_err(|e| e.to_string())?;
+    Ok(later_days(&order_later(&open, today), today))
+}
+
+/// The snapshot Today is built from, and the moment it is built for.
+pub(super) async fn load_snapshot(
+    store: &SqliteTaskStore,
+    zone: &(dyn Zone + Sync),
+    rules: &DayRules,
+    now: UtcDateTime,
+) -> Result<(Vec<hyperme_core::tasks::Task>, Now), String> {
     let (today, day_began_ms) = today_of(zone, rules, now);
     let snapshot = store
         .snapshot(today, day_began_ms)
@@ -77,7 +111,7 @@ pub(super) async fn load_today(
         morning_shown_ms: store.morning_at(today).map_err(|e| e.to_string())?,
         today_seen_ms: store.seen_at(today).map_err(|e| e.to_string())?,
     };
-    Ok(brief::today(&snapshot, &at))
+    Ok((snapshot, at))
 }
 
 impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
@@ -128,10 +162,55 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         } else {
             Part::Pending
         };
-        let mail_to_answer = if ready(&feeds.mail) {
+        // No mail feed (no mail account, or mail before the 0.3 preview): no count, even from
+        // threads kept earlier.
+        let mail_to_answer = if feeds.mail.is_empty() {
+            Part::Ready(0)
+        } else if ready(&feeds.mail) {
             Part::Ready(sync::threads_to_answer(&*self.store, now)? as u32)
         } else {
             Part::Pending
+        };
+        // Spec 381 R-1, R-7, R-8: the mail part, only with the 0.3 preview on and a mail feed;
+        // newest first from the cache, "Updating…" until the pull returns. No model call.
+        let mail = if self.v0_3 && !feeds.mail.is_empty() {
+            let waiting = if ready(&feeds.mail) {
+                let zone = &self.clock;
+                Part::Ready(
+                    sync::waiting(&*self.store, now)?
+                        .into_iter()
+                        .map(|m| {
+                            let local = m.received_at.to_offset(zone.offset_at(m.received_at));
+                            brief::MailLine {
+                                link: feeds.mail_link.as_deref().and_then(|template| {
+                                    // The account's address is not known yet: the owner's
+                                    // check decides how the account is chosen (slice 3).
+                                    hyperme_core::mail::thread_link(template, &m.id, None)
+                                }),
+                                sender: m
+                                    .sender
+                                    .name
+                                    .clone()
+                                    .or_else(|| m.sender.address.clone())
+                                    .unwrap_or_default(),
+                                account: m.account,
+                                thread: m.id,
+                                subject: m.subject,
+                                preview: m.snippet,
+                                at: time::PrimitiveDateTime::new(local.date(), local.time()),
+                            }
+                        })
+                        .collect(),
+                )
+            } else {
+                Part::Pending
+            };
+            Some(brief::MailSource {
+                waiting,
+                mirrors: feeds.mail_mirrors.clone(),
+            })
+        } else {
+            None
         };
         let yesterday = today
             .checked_sub(Duration::days(1))
@@ -157,6 +236,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
             mail_to_answer,
             proposals: 0,
             yesterday,
+            mail,
         };
         Ok(brief::morning(&snapshot, &now_view, &sources))
     }
@@ -198,7 +278,9 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                 self.ui.refresh();
             }
             JobKind::Sync(id) => {
-                self.syncer.sync(id, &job.allowlist, now).await?;
+                let synced = self.syncer.sync(id, &job.allowlist, now).await;
+                self.ui.sync_ended(&job.name);
+                synced?;
                 let (today, _) = self.today(now);
                 if let Some(shown) = self.store.morning_at(today).map_err(|e| e.to_string())? {
                     let card = self.morning_card(now, shown, Some(&job.name)).await?;
@@ -215,7 +297,7 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> Runner for DailyRunner<C, Y, U> {
                     .await
                     .map_err(|e| e.to_string())?;
                 if let Some(card) = nudge_card(&job.name, &meetings, &snapshot, now, &self.clock) {
-                    self.ui.nudge(&card);
+                    self.ui.nudge(&job.name, &card);
                 }
             }
             // The evening card and prompt jobs are later slices.

@@ -72,20 +72,12 @@ fn with_store<T>(
     }
 }
 
-/// The dictionary for dictation: empty if the store could not be read. The name's entry joins
-/// it only while the 0.2 preview switch is on (spec 27, R-4): with the switch off, dictation is
-/// byte-identical to 0.1.
+/// The dictionary for dictation: empty if the store could not be read, with the name's entry
+/// joined (spec 27, R-4).
 pub fn current(app: &AppHandle) -> Dictionary {
-    live(
-        app,
+    hyperme_core::dictionary::live(
         &with_store(app, |store, _| store.dictionary()).unwrap_or_default(),
     )
-}
-
-/// `stored` as dictation uses it, by the preview switch (spec 27, R-4).
-pub fn live(app: &AppHandle, stored: &Dictionary) -> Dictionary {
-    let preview = hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref());
-    hyperme_core::dictionary::live(stored, preview)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -138,6 +130,7 @@ fn view_of(store: &DictionaryStore, path: &Path, dictionary: &Dictionary) -> Vie
                  heard,
                  seen,
                  last_app,
+                 ..
              }| Suggested {
                 written,
                 heard,
@@ -274,6 +267,16 @@ pub fn dictionary_export(app: AppHandle, format: String) -> Result<String, Strin
     Ok(path.display().to_string())
 }
 
+/// Refreshes the mark on Hyper when dropped, after a change to the suggestions (spec 391,
+/// slice 5), on every return path.
+struct RefreshMark<'a>(&'a AppHandle);
+
+impl Drop for RefreshMark<'_> {
+    fn drop(&mut self) {
+        crate::waiting_mark::refresh(self.0);
+    }
+}
+
 /// Adds or dismisses a suggestion from the page (R-18, R-19). An added one is marked learned,
 /// so deleting it later dismisses it for good.
 #[tauri::command(async)]
@@ -284,6 +287,8 @@ pub fn dictionary_suggestion(
     heard: String,
     add: bool,
 ) -> Result<View, String> {
+    // The suggestion no longer waits (spec 391, slice 5); refreshed after the change below.
+    let _refresh = RefreshMark(&app);
     saved(&app, |store| {
         if add {
             let fixed = match store.dictionary()?.corrected(&heard, &written, true)? {
@@ -309,6 +314,20 @@ pub fn dictionary_learning(app: AppHandle, on: Option<bool>) -> Result<bool, Str
         }
         store.learning()
     })
+}
+
+/// The suggestions waiting for a yes, for the quick sheet's Waiting tab (spec 391, R-17);
+/// none when the store could not be read.
+pub fn suggestion_waits(app: &AppHandle) -> Vec<hyperme_core::sheet::SuggestionWait> {
+    with_store(app, |store, _| store.suggestions())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| hyperme_core::sheet::SuggestionWait {
+            written: s.written,
+            heard: s.heard,
+            at_ms: s.first_seen_ms,
+        })
+        .collect()
 }
 
 /// How many suggestions wait, for the Home page's line (R-22).
@@ -355,6 +374,8 @@ fn dictations_with(app: &AppHandle, words: &str) -> u32 {
 /// fixes of misheard words become suggestions or learned words; a learned word applies from the
 /// next dictation. The field text goes no further than this call (R-21).
 pub fn learn(app: &AppHandle, pasted: &Pasted, edited: &str) {
+    // A fix may have become a suggestion that waits (spec 391, slice 5).
+    let _refresh = RefreshMark(app);
     let learned = with_store(app, |store, _| {
         store.learn(
             &pasted.text,

@@ -32,7 +32,7 @@ export type ProviderHint = HintView;
 /** A provider's models (settings.rs, `ModelMenuView`). */
 export type ModelMenu = ModelMenuView;
 /** What a task row can do (tasks.rs, `tasks_act`'s `action`). */
-export type TaskAction = 'done' | 'tomorrow' | 'drop' | 'keep' | 'rename' | 'move';
+export type TaskAction = 'done' | 'undone' | 'tomorrow' | 'drop' | 'keep' | 'rename' | 'move';
 
 /** The app's events by the names Rust sends them under, each the generated event. */
 const channels = {
@@ -40,6 +40,10 @@ const channels = {
   'pill-hidden': events.pillHidden,
   card: events.card,
   'card-keys': events.cardKeys,
+  'sheet-key': events.sheetKey,
+  'ask-text': events.askText,
+  'ask-status': events.askStatus,
+  'ask-listening': events.askListening,
   'chat://progress': events.chatProgress,
   level: events.level,
   'onboarding-level': events.onboardingLevel,

@@ -35,7 +35,9 @@ use rmcp::service::{
     ClientInitializeError, ClientLifecycleMode, ClientServiceExt, RequestContext, RunningService,
 };
 use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::streamable_http_client::{
+    InsufficientScopeError, StreamableHttpClientTransportConfig,
+};
 use rmcp::{ClientHandler, ErrorData, Peer, RoleClient, ServiceError};
 use time::Date;
 use tokio::sync::Mutex;
@@ -53,14 +55,23 @@ pub enum ConnectorError {
     NotAllowed(String),
     /// The account's refresh token was refused: mark it "Sign in again" (R-10).
     SignInAgain,
-    /// The server refused a freshly refreshed token too, for example for a missing scope.
+    /// The server refused a freshly refreshed token too.
     Unauthorized,
+    /// The token lacks a scope the tool needs: an HTTP 403 for an insufficient scope, before any
+    /// tool answer, as Google's Calendar server answers `create_event` without the write scope
+    /// (spec 232, B1). Only a new sign-in that grants the scope helps; never retried. Carries
+    /// the transport's reason, so a pull can fail with the same words as before.
+    ScopeMissing(String),
     /// Signing in or refreshing failed for another reason.
     Auth(OAuthError),
     /// The server answered the request with an MCP error.
     Server(String),
-    /// The server could not be reached, or the session failed.
+    /// The server could not be reached, or the session failed, after a request may have been
+    /// sent: a write that ends here may have been made.
     Transport(String),
+    /// No session could be opened (no connection, a refused connection, a timeout or an error
+    /// before any tool call): nothing was sent (spec 232 R-31; review of PR 517).
+    Unreachable(String),
     /// The request counter could not be written.
     Count(String),
     /// The server asked for an approval and nobody answered: unattended, Esc or a timeout
@@ -86,9 +97,15 @@ impl fmt::Display for ConnectorError {
             ConnectorError::Unauthorized => {
                 write!(f, "the server refused the account's access")
             }
+            ConnectorError::ScopeMissing(_) => {
+                write!(
+                    f,
+                    "the account's sign-in does not allow this: sign in again"
+                )
+            }
             ConnectorError::Auth(error) => write!(f, "{error}"),
             ConnectorError::Server(reason) => write!(f, "the server answered: {reason}"),
-            ConnectorError::Transport(reason) => {
+            ConnectorError::Transport(reason) | ConnectorError::Unreachable(reason) => {
                 write!(f, "could not reach the server: {reason}")
             }
             ConnectorError::Count(reason) => write!(f, "request count: {reason}"),
@@ -214,6 +231,25 @@ impl AccountAuth {
         };
         *current = Some(token.clone());
         Ok(token)
+    }
+
+    /// The access token held in memory while it is still fresh, else `None` (spec 382 R-32):
+    /// never a refresh, never the token endpoint, and never a wait on a refresh in progress.
+    /// A stored token (GitHub's) is the keychain item itself, read as it is, which renews
+    /// nothing.
+    pub fn cached(&self) -> Option<AccessToken> {
+        let current = self.token.try_lock().ok()?;
+        let held = current.as_ref().filter(|t| t.is_fresh()).cloned();
+        match &self.source {
+            Source::Refresh(_) => held,
+            Source::Stored(_) => held.or_else(|| {
+                self.store
+                    .get(&self.account)
+                    .ok()
+                    .flatten()
+                    .map(AccessToken::lasting)
+            }),
+        }
     }
 
     /// A new token after the server refused `rejected`. When another call has already
@@ -478,6 +514,65 @@ impl RemoteServer {
         Err(ConnectorError::TooManyRounds(name.to_owned()))
     }
 
+    /// Calls `name` with the account's cached access token only (spec 382 R-32): `Ok(None)`,
+    /// skipped, when there is no fresh token or the server refuses it (`401`). It never
+    /// refreshes or renews a token, so a search cut off at any point can never cut a refresh
+    /// that rotates a refresh token. For reads beside a card (similar issues); `allowlist` as
+    /// [`call_tool`](Self::call_tool).
+    pub async fn call_tool_cached(
+        &self,
+        name: &str,
+        arguments: Option<JsonObject>,
+        allowlist: &[String],
+    ) -> Result<Option<CallToolResult>, ConnectorError> {
+        if !allowlist.iter().any(|allowed| allowed == name) {
+            return Err(ConnectorError::NotAllowed(name.to_owned()));
+        }
+        let Some(token) = self.auth.cached() else {
+            return Ok(None);
+        };
+        let peer = match self.session_with(&token).await {
+            Ok(peer) => peer,
+            Err(Failure::Unauthorized(_)) => return Ok(None),
+            Err(Failure::Other(error)) => return Err(error),
+        };
+        let units = self.units.get(name).copied().unwrap_or(1);
+        self.log
+            .record(&self.auth.account, (self.today)(), &self.id, units)
+            .map_err(ConnectorError::Count)?;
+        let mut params = CallToolRequestParams::new(name.to_owned());
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        match peer.call_tool_once(params).await {
+            Ok(CallToolResponse::Complete(result)) => Ok(Some(result)),
+            Ok(_) => Err(ConnectorError::Server("unexpected answer".to_owned())),
+            Err(error) if error.is_authorization_required() => Ok(None),
+            Err(error) => Err(service_error(error)),
+        }
+    }
+
+    /// The account's cached access token (R-32), as
+    /// [`call_tool_cached`](Self::call_tool_cached) reads it. A stored token (GitHub's) is a
+    /// Keychain read: call this off the async threads.
+    pub fn cached_token(&self) -> Option<AccessToken> {
+        self.auth.cached()
+    }
+
+    /// Opens the session with `token`, read by [`cached_token`](Self::cached_token), and calls
+    /// no tool: `Ok(false)`, skipped, with no token or when the server refuses it (R-32). The
+    /// open session is kept for the next call (#476). Nothing is counted and no words are sent.
+    pub async fn open_with(&self, token: Option<AccessToken>) -> Result<bool, ConnectorError> {
+        let Some(token) = token else {
+            return Ok(false);
+        };
+        match self.session_with(&token).await {
+            Ok(_) => Ok(true),
+            Err(Failure::Unauthorized(_)) => Ok(false),
+            Err(Failure::Other(error)) => Err(error),
+        }
+    }
+
     /// Sends `request`; on an authorization failure, renews the token and tries once more.
     async fn send(&self, request: Request<'_>) -> Result<Reply, ConnectorError> {
         match self.attempt(&request, None).await {
@@ -533,25 +628,168 @@ impl RemoteServer {
             None => self.auth.token().await,
         }
         .map_err(ConnectorError::from)?;
+        let peer = self.session_with(&token).await?;
+        Ok((peer, token))
+    }
 
+    /// The open session if it was opened with `token`, else a new one with it.
+    async fn session_with(&self, token: &AccessToken) -> Result<Peer<RoleClient>, Failure> {
         let mut session = self.session.lock().await;
         if let Some(open) = session.as_ref()
             && open.token.secret() == token.secret()
             && !open.service.is_closed()
         {
-            return Ok((open.service.peer().clone(), token));
+            return Ok(open.service.peer().clone());
         }
         if let Some(old) = session.take() {
             // Ends the old session; its DELETE may fail with the old token, which is fine.
             let _ = old.service.cancel().await;
         }
-        let service = self.open(&token).await?;
+        let service = self.open(token).await?;
         let peer = service.peer().clone();
         *session = Some(Session {
             service,
             token: token.clone(),
         });
-        Ok((peer, token))
+        Ok(peer)
+    }
+}
+
+/// Which kept client: one account's server of one connector, at one address.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeptKey {
+    pub account: String,
+    pub connector: String,
+    pub server: String,
+    pub url: String,
+}
+
+/// Clients kept between the reads beside a card (spec 382 R-27's similar-issues search), so a
+/// read after the first reuses the open session: one request instead of opening a session first
+/// (#476). A read that fails or is skipped drops its client, so the next starts clean; a client
+/// unused for `idle` is dropped, which ends its session, so nothing stays open or reconnecting
+/// while nobody reads (review of PR 492). Dropping the last handle cancels the session.
+#[derive(Debug)]
+pub struct KeptServers {
+    idle: Duration,
+    kept: std::sync::Mutex<std::collections::HashMap<KeptKey, Kept>>,
+}
+
+#[derive(Debug)]
+struct Kept {
+    client: Arc<RemoteServer>,
+    used: std::time::Instant,
+}
+
+impl KeptServers {
+    pub fn new(idle: Duration) -> Self {
+        KeptServers {
+            idle,
+            kept: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<KeptKey, Kept>> {
+        self.kept.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// How many clients are kept now.
+    pub fn len(&self) -> usize {
+        self.kept().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept().is_empty()
+    }
+
+    /// The kept client for `key`, or a new one from `build`, then kept. `build` runs outside the
+    /// lock and may block (a Keychain read): call this off the async threads.
+    pub fn client<E>(
+        &self,
+        key: &KeptKey,
+        build: impl FnOnce() -> Result<RemoteServer, E>,
+    ) -> Result<Arc<RemoteServer>, E> {
+        if let Some(kept) = self.kept().get_mut(key) {
+            kept.used = std::time::Instant::now();
+            return Ok(kept.client.clone());
+        }
+        let client = Arc::new(build()?);
+        let mut all = self.kept();
+        let kept = all.entry(key.clone()).or_insert(Kept {
+            client,
+            used: std::time::Instant::now(),
+        });
+        Ok(kept.client.clone())
+    }
+
+    /// [`RemoteServer::call_tool_cached`] on `client`, the kept client of `key`, with `name` as
+    /// the only tool allowed. Anything but an answer drops the client; an answer keeps it
+    /// another `idle`, after which it is dropped unless used again.
+    pub async fn call_tool_cached(
+        self: &Arc<Self>,
+        key: &KeptKey,
+        client: &Arc<RemoteServer>,
+        name: &str,
+        arguments: Option<JsonObject>,
+    ) -> Result<Option<CallToolResult>, ConnectorError> {
+        let result = client
+            .call_tool_cached(name, arguments, &[name.to_owned()])
+            .await;
+        self.settle(key, client, matches!(result, Ok(Some(_))));
+        result
+    }
+
+    /// Opens `client`'s session ahead of its first read (#476): when the router recognizes a
+    /// ticket, so the session is open by the time the ticket is planned and its similar search
+    /// runs. `token` is [`RemoteServer::cached_token`], read off the async threads. `Ok(true)`
+    /// when it opened; like a read, anything else drops the client, and an open session is kept
+    /// another `idle`.
+    pub async fn warm(
+        self: &Arc<Self>,
+        key: &KeptKey,
+        client: &Arc<RemoteServer>,
+        token: Option<AccessToken>,
+    ) -> Result<bool, ConnectorError> {
+        let result = client.open_with(token).await;
+        self.settle(key, client, matches!(result, Ok(true)));
+        result
+    }
+
+    /// After a read or a warm-up on `client`: kept another `idle` when it `worked`, else
+    /// dropped. A client already replaced under `key` is left alone.
+    fn settle(self: &Arc<Self>, key: &KeptKey, client: &Arc<RemoteServer>, worked: bool) {
+        let mut all = self.kept();
+        let ours = all
+            .get(key)
+            .is_some_and(|kept| Arc::ptr_eq(&kept.client, client));
+        if !ours {
+            return;
+        }
+        if worked {
+            if let Some(kept) = all.get_mut(key) {
+                kept.used = std::time::Instant::now();
+            }
+            drop(all);
+            self.drop_when_idle();
+        } else {
+            all.remove(key);
+        }
+    }
+
+    /// After `idle`, drops every client unused for that long.
+    fn drop_when_idle(self: &Arc<Self>) {
+        let (cache, idle) = (Arc::downgrade(self), self.idle);
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            if let Some(cache) = cache.upgrade() {
+                cache.kept().retain(|_, kept| kept.used.elapsed() < idle);
+            }
+        });
+    }
+
+    /// Drops every kept client of `account`: after a new sign-in or a disconnect.
+    pub fn forget_account(&self, account: &str) {
+        self.kept().retain(|key, _| key.account != account);
     }
 }
 
@@ -584,7 +822,7 @@ impl RemoteServer {
             )
             .await
             .map_err(|_| {
-                Failure::Other(ConnectorError::Transport(
+                Failure::Other(ConnectorError::Unreachable(
                     "server/discover timed out".to_owned(),
                 ))
             })?;
@@ -777,14 +1015,41 @@ fn finish(
 }
 
 fn service_error(error: ServiceError) -> ConnectorError {
+    if scope_missing(&error) {
+        return ConnectorError::ScopeMissing(error.to_string());
+    }
     match error {
         ServiceError::McpError(data) => ConnectorError::Server(data.message.to_string()),
         other => ConnectorError::Transport(other.to_string()),
     }
 }
 
+/// Whether a failed request was refused for a missing scope: a 403 with a challenge, or, with
+/// no challenge, a transport error that names it, as Google's does ("insufficient
+/// authentication scopes"; spec 232, B1). Never an MCP answer. Only the caller's error says
+/// so: nothing here marks the account "Sign in again", so its reads keep syncing.
+fn scope_missing(error: &ServiceError) -> bool {
+    let ServiceError::TransportSend(sent) = error else {
+        return false;
+    };
+    // rmcp reads any 403 with a challenge as an insufficient scope, whatever the challenge
+    // names (review of PR 450: a bare `Bearer realm="x"`).
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(sent.error.as_ref());
+    while let Some(current) = source {
+        if current.is::<InsufficientScopeError>() {
+            return true;
+        }
+        source = current.source();
+    }
+    let text = error.to_string().to_lowercase();
+    text.contains("insufficient_scope")
+        || text.contains("insufficient scope")
+        || text.contains("insufficient authentication scopes")
+}
+
+/// A session that could not open: no tool call was sent on it.
 fn initialize_error(error: ClientInitializeError) -> ConnectorError {
-    ConnectorError::Transport(error.to_string())
+    ConnectorError::Unreachable(error.to_string())
 }
 
 /// The pulls' tool caller (G-5): one account's servers by id, each call checked against the
@@ -843,6 +1108,11 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .await
             .map_err(|e| match e {
                 ConnectorError::SignInAgain => SyncError::SignInAgain,
+                // Pulls keep the earlier mapping in 0.2 and 0.3 alike: a failure with the
+                // transport's words (security review of PR 450).
+                ConnectorError::ScopeMissing(reason) => {
+                    ConnectorError::Transport(reason).to_string().into()
+                }
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),
                 ConnectorError::AdminBlocked(_) => SyncError::NeedsUser(ServerState::Blocked),

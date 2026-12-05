@@ -74,10 +74,8 @@ pub const NAME: &str = "Hyper";
 /// removing it removes both. "Piper", also heard in the research, is left out: it is a real
 /// name, and the entry would rewrite it in every dictation.
 ///
-/// When this is wired (spec 27, slice 6), the entry joins the live dictionary only while the
-/// 0.2 preview switch is on. With the switch off it must not be there: it would rewrite
-/// "Hiper" and "Haiper" to "Hyper" in every 0.1 dictation, Spanish "hiper" included. The wiring
-/// adds a test that dictation output with the switch off is byte-identical to today's.
+/// It joins the live dictionary ([`live`], spec 27, slice 6) unless the user has an entry of
+/// their own for the name.
 pub fn name_term() -> Term {
     Term {
         written: NAME.to_owned(),
@@ -85,13 +83,11 @@ pub fn name_term() -> Term {
     }
 }
 
-/// The dictionary dictation uses (spec 27, R-4, slice 6): with the 0.2 preview switch on, the
-/// stored one with the name's default entry added when it has none; with the switch off, the
-/// stored one unchanged, so 0.1 dictation is byte-identical to before for everyone ("hiper"
-/// stays "hiper"; an entry the user wrote themselves is theirs).
-pub fn live(stored: &Dictionary, preview: bool) -> Dictionary {
+/// The dictionary dictation uses (spec 27, R-4, slice 6): the stored one with the name's default
+/// entry added when it has none (an entry the user wrote themselves is theirs).
+pub fn live(stored: &Dictionary) -> Dictionary {
     let has_name = stored.terms().iter().any(|t| t.written == NAME);
-    if !preview || has_name {
+    if has_name {
         return stored.clone();
     }
     let mut terms = stored.terms().to_vec();

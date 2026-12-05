@@ -31,6 +31,7 @@ struct FakeUi {
     refreshes: Mutex<usize>,
     cards: Mutex<Vec<(MorningCard, bool)>>,
     nudges: Mutex<Vec<crate::pill::AlertView>>,
+    ended: Mutex<Vec<String>>,
 }
 
 impl Ui for Arc<FakeUi> {
@@ -40,8 +41,11 @@ impl Ui for Arc<FakeUi> {
     fn morning(&self, card: &MorningCard, update: bool) {
         self.cards.lock().unwrap().push((card.clone(), update));
     }
-    fn nudge(&self, card: &crate::pill::AlertView) {
+    fn nudge(&self, _id: &str, card: &crate::pill::AlertView) {
         self.nudges.lock().unwrap().push(card.clone());
+    }
+    fn sync_ended(&self, job: &str) {
+        self.ended.lock().unwrap().push(job.to_owned());
     }
 }
 
@@ -75,6 +79,8 @@ impl Syncer for FakeSyncer {
             all_day: false,
             url: Some("https://meet.example/abc".into()),
             status: None,
+            organizer: None,
+            attendees: Vec::new(),
         };
         self.store.replace(
             "google:personal",
@@ -111,6 +117,7 @@ fn calendar_feeds() -> Feeds {
     Feeds {
         events: vec!["sync:google-calendar".into()],
         mail: vec!["sync:google-gmail".into()],
+        ..Feeds::default()
     }
 }
 
@@ -135,6 +142,7 @@ fn setup(store: Arc<SqliteTaskStore>, at: UtcDateTime, feeds: Feeds, fail: bool)
                 calls: Arc::clone(&calls),
             },
             ui: ui.clone(),
+            v0_3: false,
         },
         ui,
         calls,
@@ -190,6 +198,8 @@ fn roll_over_moves_yesterdays_tasks_and_refreshes_home() {
     assert_eq!(rolled.rolled, 1);
     assert_eq!(rolled.day, Some(day(THU)), "original day kept");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 1);
+    // Spec 232, R-17: a job that is not a sync tells Calendar nothing.
+    assert!(s.ui.ended.lock().unwrap().is_empty());
 }
 
 /// AC-9 (app half), R-17, R-18: the morning card comes from the store before any sync:
@@ -229,6 +239,41 @@ fn without_connectors_the_card_has_no_updating_parts() {
     assert_eq!(cards[0].0.yesterday, None);
 }
 
+/// 0.3 AC-4, AC-5: with 0.2 on and 0.3 off no mail is pulled, so the card has no mail feed: it
+/// shows no mail count, even with threads still stored from before, and the calendar part
+/// works as before.
+#[test]
+fn without_a_mail_feed_the_card_counts_no_mail() {
+    use hyperme_core::sync::{MailMeta, MailStore};
+    let store = store("morning_no_mail_feed");
+    let at = local(FRI, 7, 40);
+    store
+        .upsert(&[MailMeta {
+            account: "google:personal".into(),
+            id: "t1".into(),
+            subject: "Synthetic".into(),
+            sender: hyperme_core::people::Mailbox::parse("a@example.test"),
+            snippet: "s".into(),
+            received_at: at - SignedDuration::hours(2),
+            labels: vec!["INBOX".into()],
+            to_answer: true,
+        }])
+        .unwrap();
+    let feeds = Feeds {
+        events: vec!["sync:google-calendar".into()],
+        mail: Vec::new(),
+        ..Feeds::default()
+    };
+    let mut s = setup(store, at, feeds, false);
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    assert_eq!(cards[0].0.meetings, Part::Pending);
+    assert_eq!(cards[0].0.mail_to_answer, Part::Ready(0));
+    assert!(matches!(cards[1].0.meetings, Part::Ready(_)));
+    assert_eq!(cards[1].0.mail_to_answer, Part::Ready(0));
+}
+
 /// AC-9, R-18: when the calendar sync returns after the card showed, the card is built
 /// again with today's meetings in local time, as an update; the sync ran with its own
 /// allowlist only.
@@ -254,6 +299,9 @@ fn a_sync_after_the_card_fills_in_the_meetings() {
     assert_eq!(meetings[0].start, Time::from_hms(10, 0, 0).unwrap());
     assert_eq!(card.mail_to_answer, Part::Pending, "mail has not synced");
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 2);
+    // Spec 232, R-17, R-19: Calendar hears the end of a sync that succeeded; the morning job
+    // before it ended nothing.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 /// R-18: a sync the scheduler saved as OK, on an earlier day or before a restart, makes
@@ -290,6 +338,8 @@ fn a_failed_sync_is_returned_and_redraws_nothing() {
     let result = block_on(s.runner.run(&sync_job()));
     assert_eq!(result, Err("no network".to_owned()));
     assert_eq!(*s.ui.refreshes.lock().unwrap(), 0);
+    // Spec 232, R-17: Calendar hears the end even of a failed sync, so ⌘R is not blocked.
+    assert_eq!(*s.ui.ended.lock().unwrap(), vec![sync_job().name]);
 }
 
 // --- Home's Today ---
@@ -427,6 +477,83 @@ fn row_actions_change_the_task_and_count_in_the_day_log() {
     assert_eq!(title(a).as_deref(), Some("Call the dentist"));
     assert_eq!(title(d).as_deref(), Some("Old thing, renamed"));
     assert!(title(c).is_none(), "moved to tomorrow, out of today");
+}
+
+/// Spec 391, AC-8 and R-18: a task marked done from the quick sheet goes through Home's own
+/// action, and ⌘Z there (`undone`) puts it back in today as it was, with the day log's done count
+/// taken back; undoing a task that is not done is refused.
+#[test]
+fn undone_puts_a_done_task_back() {
+    let store = store("undone");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+    let open = |store: &SqliteTaskStore| {
+        block_on(store.open())
+            .unwrap()
+            .into_iter()
+            .any(|t| t.id == a)
+    };
+    assert!(!open(&store));
+
+    block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).unwrap();
+    assert!(open(&store), "back in the open tasks");
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 0);
+    let tasks = block_on(store.snapshot(day(FRI), 0)).unwrap();
+    let back = tasks.iter().find(|t| t.id == a).expect("still today's");
+    assert_eq!(back.title, "Call the dentist");
+    assert_eq!(back.day, Some(day(FRI)));
+
+    assert!(
+        block_on(undo_done(&store, a, day(FRI), |_| day(FRI))).is_err(),
+        "an open task has nothing to undo"
+    );
+}
+
+/// Spec 391, AC-8 (review of PR 425): ⌘Z after the day turned takes the done count back from
+/// the day the task was marked done, not from the new day.
+#[test]
+fn undone_after_the_day_turned_takes_back_the_day_it_was_done() {
+    let store = store("undone_midnight");
+    // 03:50 on Friday is still Thursday's day (it starts at 04:00).
+    let done_at = local(FRI, 3, 50);
+    let a = block_on(add_today(&store, "Send the invoice", day(THU), ms(done_at))).unwrap();
+    block_on(act(&store, a, Act::Done, day(THU), ms(done_at))).unwrap();
+    // And one done later on Friday, which must stay counted.
+    let later = ms(local(FRI, 10, 0));
+    let b = block_on(add_today(&store, "Call the bank", day(FRI), later)).unwrap();
+    block_on(act(&store, b, Act::Done, day(FRI), later)).unwrap();
+    assert_eq!(store.day_log(day(THU)).unwrap().done, 1);
+    let day_of = |at_ms: i64| {
+        let at = UtcDateTime::UNIX_EPOCH + SignedDuration::milliseconds(at_ms);
+        today_of(&FixedClock(at), &DayRules::default(), at).0
+    };
+    // Undone later, in Friday's day.
+    block_on(undo_done(&store, a, day(FRI), day_of)).unwrap();
+    assert_eq!(store.day_log(day(THU)).unwrap().done, 0);
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+}
+
+/// Review of PR 446: a done task with no finished time counts back on today.
+#[test]
+fn a_done_task_without_a_time_counts_back_on_today() {
+    assert_eq!(done_day(None, day(FRI), |_| day(THU)), day(FRI));
+    assert_eq!(done_day(Some(1), day(FRI), |_| day(THU)), day(THU));
+}
+
+/// Review of PR 425: a second Done on the same task (a fast double ↵ in the quick sheet) is
+/// refused and counts nothing, and Drop after Done neither; the day log counts one Done.
+#[test]
+fn done_counts_only_an_open_task() {
+    let store = store("done_once");
+    let now_ms = ms(local(FRI, 11, 0));
+    let a = block_on(add_today(&store, "Call the dentist", day(FRI), now_ms)).unwrap();
+    block_on(act(&store, a, Act::Done, day(FRI), now_ms)).unwrap();
+    assert!(block_on(act(&store, a, Act::Done, day(FRI), now_ms)).is_err());
+    assert!(block_on(act(&store, a, Act::Drop, day(FRI), now_ms)).is_err());
+    let log = store.day_log(day(FRI)).unwrap();
+    assert_eq!((log.done, log.dropped), (1, 0));
 }
 
 /// AC-7 (UI), R-14: keep on a stale task keeps it in today and stops asking.
@@ -831,26 +958,25 @@ fn the_connectors_share_the_schedulers_store() {
         store: store.clone(),
         rules: DayRules::default(),
         on: true,
+        v0_3: false,
     });
     let shared = shared_store(app.handle()).expect("the managed store");
     assert!(Arc::ptr_eq(&shared, &store));
 }
 
-/// AC-3: the scheduler runs only with the 0.2 preview on; a config that fails to load counts
-/// as off.
+/// AC-3: the scheduler runs with a config; a config that fails to load counts as off.
 #[test]
-fn the_scheduler_runs_only_with_the_preview_on() {
-    let mut config = hyperme_core::config::Config::default();
-    assert!(!should_run_scheduler(Some(&config)));
+fn the_scheduler_runs_with_a_config() {
+    assert!(should_run_scheduler(Some(
+        &hyperme_core::config::Config::default()
+    )));
     assert!(!should_run_scheduler(None));
-    config.preview.v0_2 = true;
-    assert!(should_run_scheduler(Some(&config)));
 }
 
-/// AC-7: with the preview off, the store stays shared with the connectors but every daily-task
-/// path (Home's Today, add and act, the connector review and its pull into tasks) refuses.
+/// AC-7: with daily tasks off (no config at start-up), the store stays shared with the
+/// connectors but every daily-task path (Home's Today, add and act, the connector review and its pull into tasks) refuses.
 #[test]
-fn daily_tasks_refuse_with_the_preview_off() {
+fn daily_tasks_refuse_while_off() {
     use tauri::Manager;
     for on in [false, true] {
         let app = tauri::test::mock_app();
@@ -861,6 +987,7 @@ fn daily_tasks_refuse_with_the_preview_off() {
             store: store.clone(),
             rules: DayRules::default(),
             on,
+            v0_3: false,
         });
         assert!(shared_store(app.handle()).is_some());
         assert_eq!(daily_tasks_on(app.handle()), on);
@@ -872,4 +999,791 @@ fn daily_tasks_refuse_with_the_preview_off() {
             }
         }
     }
+}
+
+/// The registry this version reads for a Google account, with the 0.3 preview as given.
+fn google_registry(v0_3: bool) -> hyperme_core::registry::Registry {
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"work\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_3 = v0_3;
+    let registry = hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+    hyperme_core::preview::gate_pulls(registry, &config)
+}
+
+/// 0.3 AC-3: a Gmail sync job stored before the 0.3 preview reads nothing (the syncer ends
+/// before reaching any account); Calendar's job still reads. With 0.3 on, Gmail's job reads.
+#[test]
+fn a_stored_mail_job_reads_nothing_before_0_3() {
+    let off = google_registry(false);
+    assert!(server::sync_target(&off, "google-gmail").is_none());
+    let (_, calendar) = server::sync_target(&off, "google-calendar").expect("calendar reads");
+    assert_eq!(calendar.id, "calendar");
+    let on = google_registry(true);
+    let (_, gmail) = server::sync_target(&on, "google-gmail").expect("mail reads with 0.3");
+    assert_eq!(gmail.id, "gmail");
+}
+
+/// 0.3 AC-3: Review on Mail refuses before the 0.3 preview, as there is no pull to run;
+/// Calendar's Review still runs, and Mail's does with 0.3 on.
+#[test]
+fn review_refuses_mail_before_0_3() {
+    let off = google_registry(false);
+    assert_eq!(
+        server::review_target(&off, "google", "gmail").map(|_| ()),
+        Err("gmail is not read in this version".to_owned())
+    );
+    assert!(server::review_target(&off, "google", "calendar").is_ok());
+    assert!(server::review_target(&google_registry(true), "google", "gmail").is_ok());
+}
+
+/// Answers Linear's pull as its server would with nothing assigned: empty pages, and the
+/// account's user; records each tool called.
+#[derive(Default)]
+struct EmptyLinear(std::sync::Mutex<Vec<String>>);
+
+impl hyperme_core::sync::ToolCaller for EmptyLinear {
+    async fn call(
+        &self,
+        _server: &str,
+        tool: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        self.0.lock().unwrap().push(tool.to_owned());
+        match tool {
+            "list_issues" => {
+                Ok(serde_json::json!({"issues": [], "cursor": null, "hasNextPage": false}))
+            }
+            "get_user" => Ok(serde_json::json!({"id": "user-me"})),
+            other => Err(format!("{other} not expected").into()),
+        }
+    }
+}
+
+fn linear_config(v0_3: bool) -> hyperme_core::config::Config {
+    let mut config = hyperme_core::config::Config::parse(
+        &format!(
+            "{}\n[[connectors.accounts]]\nconnector = \"linear\"\nlabel = \"test\"\n",
+            hyperme_core::config::DEFAULT_CONFIG
+        ),
+        std::path::Path::new("c.toml"),
+    )
+    .unwrap();
+    config.preview.v0_3 = v0_3;
+    config
+}
+
+/// Spec 382 slice 6, AC-12, AC-14, R-21: with the 0.3 switch on, Linear's server is a sync
+/// target, Review may check it with the pull's three read tools, and a server pull reads every
+/// state type through them. With the switch off it is none of these.
+#[test]
+fn a_linear_pull_runs_with_the_switch_on() {
+    use hyperme_core::health::PullEnd;
+    let config = linear_config(true);
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+        &config,
+    );
+    let linear = registry.get("linear").expect("shown with 0.3 on");
+    let server_of = linear.server("linear").unwrap();
+    assert!(server::sync_target(&registry, "linear-linear").is_some());
+    assert!(server::review_target(&registry, "linear", "linear").is_ok());
+    assert_eq!(
+        server::review_allowlist(linear, server_of),
+        ["list_issues", "get_issue", "get_user"]
+    );
+    let caller = EmptyLinear::default();
+    let store = store("linear-runs");
+    let pulled = block_on(pull_server(
+        &caller,
+        &store,
+        linear,
+        server_of,
+        "linear:test",
+        local(27, 9, 0),
+    ));
+    assert_eq!(*caller.0.lock().unwrap(), ["list_issues", "list_issues"]);
+    assert_eq!(pulled.items, 0);
+    assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
+    assert!(pulled.failures.is_empty());
+
+    let off = linear_config(false);
+    let registry = hyperme_core::preview::gate_pulls(
+        hyperme_core::connector_settings::registry(None, &off.connectors).unwrap(),
+        &off,
+    );
+    assert!(server::sync_target(&registry, "linear-linear").is_none());
+    assert!(server::review_target(&registry, "linear", "linear").is_err());
+}
+
+// --- The quick sheet (specs/391-dot-quick-sheet, slice 2) ---
+
+/// Spec 391 AC-5, R-18, R-28: the sheet's Today is Home's Today block, built the same way from
+/// one snapshot, cut to the next event that has not ended and the first `limit` lines in Home's
+/// order; the count is every open, ready task, and "Waiting on" stays in Home.
+#[test]
+fn the_sheets_today_is_homes_today_with_a_limit() {
+    let store = store("sheet_today");
+    for title in [
+        "Pay the invoice",
+        "Call the bank",
+        "Write the report",
+        "Plan the week",
+    ] {
+        block_on(store.add(task(title, day(FRI), day(FRI)))).unwrap();
+    }
+    let blocker = block_on(store.add(task("Get the quote", day(FRI), day(FRI)))).unwrap();
+    let mut blocked = task("Sign the contract", day(FRI), day(FRI));
+    blocked.blocked_by = vec![blocker];
+    block_on(store.add(blocked)).unwrap();
+    let now = local(FRI, 9, 48);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let meetings = [
+        meeting("Standup", local(FRI, 9, 0), 15),
+        meeting("Review", local(FRI, 9, 40), 30),
+        meeting("Planning", local(FRI, 10, 0), 60),
+    ];
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    let home = today_page(&view, &meetings, now, &clock);
+
+    let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
+    let sheet = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 3).today;
+    assert_eq!(sheet.count, 5, "every ready task, before the limit");
+    assert_eq!(
+        sheet.page.lines,
+        home.lines[..3],
+        "Home's rows, in Home's order"
+    );
+    assert_eq!(
+        sheet
+            .page
+            .meetings
+            .iter()
+            .map(|m| (m.title.as_str(), m.now))
+            .collect::<Vec<_>>(),
+        [("Review", true)],
+        "the next event that has not ended"
+    );
+    assert!(sheet.page.waiting.is_empty());
+    assert_eq!(sheet.page.done_today, home.done_today);
+
+    let evening = local(FRI, 18, 0);
+    let late = sheet_tasks(&snapshot, &at, &meetings, evening, &FixedClock(evening), 3);
+    assert!(late.today.page.meetings.is_empty(), "all ended");
+    assert_eq!(limit_today(home, 10).page.lines.len(), 5);
+}
+
+/// Spec 391 AC-6, R-17: stale tasks wait for the owner, from the same snapshot as the sheet's
+/// Today, with their creation time for the newest-first order.
+#[test]
+fn stale_tasks_wait_from_the_same_snapshot() {
+    let store = store("sheet_stale");
+    let mut stale = task("Renew the passport", day(THU), day(THU));
+    stale.created_at = 1_234;
+    let stale = block_on(store.add(stale)).unwrap();
+    block_on(store.add(task("Fresh one", day(FRI), day(FRI)))).unwrap();
+    for d in [FRI, FRI + 1, FRI + 2] {
+        block_on(store.roll_over(day(d))).unwrap();
+    }
+    let now = local(FRI + 2, 10, 0);
+    let clock = FixedClock(now);
+    let (snapshot, at) =
+        block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
+    let sheet = sheet_tasks(&snapshot, &at, &[], now, &clock, 10);
+    assert_eq!(
+        sheet.stale,
+        [hyperme_core::sheet::StaleWait {
+            task: stale,
+            title: "Renew the passport".to_owned(),
+            at_ms: 1_234,
+        }]
+    );
+    assert_eq!(sheet.today.count, 2, "a stale task is still in Today");
+}
+
+/// A connector registry and config whose one account reads a calendar from `url`, saved as
+/// "Needs your OK": the Google preset under another id, its servers moved to `url`.
+fn needs_ok_registry(
+    store: &SqliteTaskStore,
+    url: &str,
+    name: &str,
+) -> (
+    hyperme_core::registry::Registry,
+    hyperme_core::config::Connectors,
+) {
+    use hyperme_core::health::{ServerState, ServerStatus, ServerStatusStore};
+    let dir = std::env::temp_dir().join(format!("hyperme-sheet-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let preset = include_str!("../../../../crates/hyperme-core/presets/google.toml")
+        .replacen("id = \"google\"", "id = \"testcal\"", 1)
+        .replace("https://calendarmcp.googleapis.com/mcp/v1self", url)
+        .replace("https://gmailmcp.googleapis.com/mcp/v1", url);
+    std::fs::write(dir.join("testcal.toml"), preset).unwrap();
+    let connectors = hyperme_core::config::Connectors {
+        accounts: vec![hyperme_core::connector_settings::AccountEntry {
+            connector: "testcal".to_owned(),
+            label: "personal".to_owned(),
+            enabled: true,
+            features: vec!["calendar".to_owned()],
+            default_repo: None,
+            repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
+        }],
+        ..hyperme_core::config::Connectors::default()
+    };
+    let registry = hyperme_core::connector_settings::registry(Some(&dir), &connectors).unwrap();
+    let needs_ok = ServerStatus {
+        state: Some(ServerState::NeedsOk),
+        ..ServerStatus::default()
+    };
+    store
+        .save("testcal:personal", "calendar", &needs_ok)
+        .unwrap();
+    (registry, connectors)
+}
+
+/// Spec 391 AC-7, R-28: opening the sheet reads only the local stores. The connector waiting
+/// on the owner has its server at a local test server, and the test fails if anything connects
+/// to it while the sheet's data are read.
+#[test]
+fn the_sheet_reads_make_no_network_request() {
+    use std::net::TcpListener;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/mcp", server.local_addr().unwrap());
+    let store = store("sheet_network");
+    block_on(store.add(task("Pay the invoice", day(FRI), day(FRI)))).unwrap();
+    let (registry, connectors) = needs_ok_registry(&store, &url, "network");
+
+    let now = local(FRI, 9, 48);
+    let clock = FixedClock(now);
+    let (snapshot, at) =
+        block_on(load_snapshot(&store, &clock, &DayRules::default(), now)).unwrap();
+    let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
+    let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+    let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
+    let open = crate::sheet::open_view(Some(tasks), &waits, &[], true, None, Some(at.today));
+
+    assert_eq!(open.waiting.len(), 1, "the connector waits");
+    assert_eq!(open.tab, crate::sheet::SheetTab::Waiting);
+    match server.accept() {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the sheet's read connected to the server: {other:?}"),
+    }
+}
+
+/// Spec 391 AC-7, R-28, R-32: with 10 000 tasks (200 of them in today), 1 000 dictations,
+/// 200 threads and 50 dictionary suggestions on disk, opening the sheet (one snapshot, today's
+/// meetings, connector states, suggestions, the opening tab) and each tab's own read through
+/// the functions the commands use take under 20 ms at the median in a release build. Debug
+/// builds (CI) run it too, with ten times the bound. Numbers: docs/results/.
+#[test]
+fn opening_the_sheet_and_each_tab_read_in_under_20_ms() {
+    use hyperme_core::traits::History;
+    use hyperme_platform::dictionary_store::DictionaryStore;
+    use hyperme_platform::history::{HistorySettings, SqliteHistory};
+    let bound = if cfg!(debug_assertions) { 200.0 } else { 20.0 };
+
+    let store = store("sheet_10k");
+    for i in 0..10_000u32 {
+        let planned = if i % 50 == 0 {
+            day(FRI)
+        } else {
+            Date::from_calendar_date(2026, Month::December, 1 + (i % 28) as u8).unwrap()
+        };
+        block_on(store.add(task(&format!("Task {i}"), planned, day(THU)))).unwrap();
+    }
+    let (registry, connectors) = needs_ok_registry(&store, "https://127.0.0.1:9/mcp", "10k");
+    let dir = std::env::temp_dir().join(format!("hyperme-app-sheet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = HistorySettings {
+        enabled: true,
+        retention: hyperme_core::config::Retention::Unlimited,
+        size_limit_bytes: 1 << 30,
+    };
+    let mut history = SqliteHistory::open(&dir.join("history"), settings).unwrap();
+    let tone: Vec<i16> = (0..240).map(|i| (i * 13 % 800) as i16).collect();
+    for i in 0..1_000 {
+        let id = history.begin(Some("TextEdit")).unwrap();
+        history.append(id, &tone).unwrap();
+        history
+            .done(
+                id,
+                &format!("Dictation {i}: {}", "word ".repeat(40)),
+                "heard",
+                Some("en"),
+            )
+            .unwrap();
+    }
+    for t in 0..200 {
+        let mut thread = None;
+        for q in 0..5 {
+            let answer = "An answer of a few sentences. ".repeat(10);
+            let (id, _) = history
+                .ask_answered(thread, &format!("Question {t}.{q}"), None, &answer)
+                .unwrap();
+            thread = Some(id);
+        }
+    }
+    let mut dictionary = DictionaryStore::open(&dir.join("dictionary.sqlite3")).unwrap();
+    for i in 0..50 {
+        dictionary
+            .note_suggestion(&format!("Word{i}"), &format!("word {i}"), None)
+            .unwrap();
+    }
+
+    let now = local(FRI, 12, 0);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let suggestions = || -> Vec<hyperme_core::sheet::SuggestionWait> {
+        dictionary
+            .suggestions()
+            .unwrap()
+            .into_iter()
+            .map(|s| hyperme_core::sheet::SuggestionWait {
+                written: s.written,
+                heard: s.heard,
+                at_ms: s.first_seen_ms,
+            })
+            .collect()
+    };
+    let open = || {
+        let (snapshot, at) = block_on(load_snapshot(&store, &clock, &rules, now)).unwrap();
+        let meetings = sync::meetings_on(&*store, at.today, &clock).unwrap();
+        let tasks = sheet_tasks(&snapshot, &at, &meetings, now, &clock, 20);
+        let waits = hyperme_core::sheet::needs_ok_waits(&registry, &connectors, &*store);
+        let view = crate::sheet::open_view(
+            Some(tasks),
+            &waits,
+            &suggestions(),
+            false,
+            None,
+            Some(at.today),
+        );
+        view.today.map_or(0, |t| t.count) + view.waiting.len()
+    };
+    let chat = || {
+        let newest = history.threads(None, 1).unwrap();
+        history.turns(newest[0].id).unwrap().len()
+    };
+    let dictations = || history.page(None, 10).unwrap().len();
+
+    let reads: [(&str, &dyn Fn() -> usize); 3] = [
+        ("open (Today, Waiting)", &open),
+        ("Chat", &chat),
+        ("Dictations", &dictations),
+    ];
+    for (name, read) in reads {
+        let mut runs = Vec::new();
+        for _ in 0..21 {
+            let started = std::time::Instant::now();
+            let rows = read();
+            runs.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert!(rows > 0, "{name}");
+        }
+        runs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (median, max) = (runs[runs.len() / 2], runs[runs.len() - 1]);
+        println!("Sheet {name}, 21 runs: median {median:.2} ms, max {max:.2} ms");
+        assert!(median < bound, "{name}: {median:.2} ms");
+    }
+}
+
+// ---- Spec 381 slice 3: the mail part of the morning card ----
+
+fn mail_feeds() -> Feeds {
+    Feeds {
+        events: vec!["sync:google-calendar".into()],
+        mail: vec!["sync:google-gmail".into()],
+        mail_mirrors: vec!["gmail".into()],
+        mail_link: Some("https://mail.google.com/mail/#all/{id}".into()),
+    }
+}
+
+fn mail_sync_job() -> Job {
+    let mut job = job("sync:google-gmail", JobKind::Sync("google-gmail".into()));
+    job.allowlist = vec!["search_threads".into()];
+    job
+}
+
+/// Eight invented threads waiting, at mixed times, and a Reply task for two of them.
+fn mail_store(name: &str, at: UtcDateTime) -> Arc<SqliteTaskStore> {
+    use hyperme_core::sync::{MailMeta, MailStore};
+    let store = store(name);
+    let hours = [5, 1, 30, 2, 50, 7, 3, 9];
+    let threads: Vec<MailMeta> = hours
+        .iter()
+        .enumerate()
+        .map(|(i, h)| MailMeta {
+            account: "google:personal".into(),
+            id: format!("t{i}"),
+            subject: format!("Invented subject {i}"),
+            sender: hyperme_core::people::Mailbox::parse(&format!(
+                "Sender {i} <s{i}@example.test>"
+            )),
+            snippet: format!("Invented preview {i}"),
+            received_at: at - SignedDuration::hours(*h),
+            labels: vec!["INBOX".into()],
+            to_answer: true,
+        })
+        .collect();
+    store.upsert(&threads).unwrap();
+    for i in 1..=9 {
+        block_on(store.add(task(&format!("To-do {i}"), day(FRI), day(THU)))).unwrap();
+    }
+    for thread in ["t1", "t3"] {
+        // As a pull makes them: no day, arrived today.
+        let mut reply = task(&format!("Reply: {thread}"), day(FRI), day(FRI));
+        reply.day = None;
+        block_on(store.upsert_mirror(
+            NewTask {
+                source: Source::Mirror {
+                    name: "gmail".into(),
+                    account: Some("google:personal".into()),
+                    reference: thread.into(),
+                    url: Some(format!("https://mail.google.com/mail/#all/{thread}")),
+                    untrusted: true,
+                },
+                ..reply
+            },
+            None,
+        ))
+        .unwrap();
+    }
+    store
+}
+
+/// Spec 381 AC-4, AC-2, R-7, R-8: with the 0.3 preview on, the card's mail part says
+/// "Updating…" until the mail pull returns, then holds every thread waiting newest first with
+/// Reply's link, and Reply tasks are not among the to-dos.
+#[test]
+fn with_0_3_the_card_has_a_mail_part_newest_first() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_mail_part", at);
+    let mut s = setup(store, at, mail_feeds(), false);
+    s.runner.v0_3 = true;
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    assert_eq!(cards[0].0.mail, Some(Part::Pending));
+    let Some(Part::Ready(items)) = &cards[1].0.mail else {
+        panic!("the mail part should be ready after the pull");
+    };
+    let ids: Vec<&str> = items.iter().map(|m| m.thread.as_str()).collect();
+    assert_eq!(ids, vec!["t1", "t3", "t6", "t0", "t5", "t7", "t2", "t4"]);
+    assert_eq!(items[0].sender, "Sender 1");
+    assert_eq!(
+        items[0].link.as_deref(),
+        Some("https://mail.google.com/mail/#all/t1")
+    );
+    let card = &cards[1].0;
+    assert_eq!(card.top.len(), hyperme_core::brief::MORNING_TODOS);
+    assert!(card.top.iter().all(|l| !l.title.starts_with("Reply:")));
+    assert_eq!(card.more, 3);
+}
+
+/// Spec 381 AC-1, R-1: with the 0.3 preview off the card is 0.2's, even with a mail feed and
+/// threads in the cache: no mail part, five to-dos.
+#[test]
+fn without_0_3_the_card_has_no_mail_part() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_no_mail_part", at);
+    let mut s = setup(store, at, mail_feeds(), false);
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    for (card, _) in cards.iter() {
+        assert_eq!(card.mail, None);
+        assert_eq!(card.top.len(), hyperme_core::brief::MORNING_TOP);
+    }
+}
+
+/// Spec 381 AC-5, R-9: with the 0.3 preview on, Reply tasks in Today carry Reply, and Today
+/// keeps its order; other lines do not. With it off (no mail mirrors), no line does.
+#[test]
+fn reply_tasks_in_today_carry_reply_with_0_3_only() {
+    let at = local(FRI, 7, 40);
+    let store = mail_store("today_reply", at);
+    let clock = FixedClock(at);
+    let view = block_on(load_today(&store, &clock, &DayRules::default(), at)).unwrap();
+    let before: Vec<String> = today_page(&view, &[], at, &clock)
+        .lines
+        .iter()
+        .map(|l| l.title.clone())
+        .collect();
+
+    let mut page = today_page(&view, &[], at, &clock);
+    mark_replies(&mut page, &view, &["gmail".to_owned()]);
+    let replies: Vec<&str> = page
+        .lines
+        .iter()
+        .filter(|l| l.reply)
+        .map(|l| l.title.as_str())
+        .collect();
+    assert_eq!(replies, vec!["Reply: t1", "Reply: t3"]);
+    let after: Vec<String> = page.lines.iter().map(|l| l.title.clone()).collect();
+    assert_eq!(after, before, "Today keeps its order");
+
+    let mut off = today_page(&view, &[], at, &clock);
+    mark_replies(&mut off, &view, &[]);
+    assert!(off.lines.iter().all(|l| !l.reply));
+}
+
+/// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link;
+/// a task that mirrors something else has none.
+#[test]
+fn a_reply_tasks_link_is_its_thread() {
+    let pulls = vec![(
+        "gmail".to_owned(),
+        Some("https://mail.google.com/mail/#all/{id}".to_owned()),
+    )];
+    let mirror = |name: &str| hyperme_core::brief::MirrorRef {
+        name: name.into(),
+        account: Some("google:personal".into()),
+        reference: "18c2f0".into(),
+        url: None,
+    };
+    assert_eq!(
+        reply_link(&mirror("gmail"), &pulls).as_deref(),
+        Some("https://mail.google.com/mail/#all/18c2f0")
+    );
+    assert_eq!(reply_link(&mirror("github"), &pulls), None);
+}
+
+// --- Later (#531) ----------------------------------------------------------------------------
+
+fn dec(d: u8) -> Date {
+    Date::from_calendar_date(2026, Month::December, d).unwrap()
+}
+
+/// #531 AC-3: Later's days from Friday 27 November: "Tomorrow", then weekday names for the rest
+/// of the coming week, then short dates; each day's rows are Home's task rows, a due time marked.
+#[test]
+fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
+    let store = store("later_labels");
+    for (title, planned) in [
+        ("A week on", dec(4)),
+        ("Six days on", dec(3)),
+        ("Sunday's", day(29)),
+        ("Saturday's", day(28)),
+        ("Today's", day(FRI)),
+    ] {
+        block_on(store.add(task(title, planned, day(FRI)))).unwrap();
+    }
+    let mut timed = task("Dentist", day(28), day(FRI));
+    timed.due = Some(hyperme_core::tasks::Due {
+        date: day(28),
+        time: Some(Time::from_hms(10, 0, 0).unwrap()),
+    });
+    block_on(store.add(timed)).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    let days: Vec<(&str, &str)> = later
+        .iter()
+        .map(|d| (d.label.as_str(), d.day.as_str()))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            ("Tomorrow", "2026-11-28"),
+            ("Sunday", "2026-11-29"),
+            ("Thursday", "2026-12-03"),
+            ("Fri 4 Dec", "2026-12-04"),
+        ]
+    );
+    let tomorrow: Vec<(&str, &[String])> = later[0]
+        .lines
+        .iter()
+        .map(|l| (l.title.as_str(), l.marks.as_slice()))
+        .collect();
+    assert_eq!(
+        tomorrow,
+        [
+            ("Dentist", &["by 10:00".to_owned()][..]),
+            ("Saturday's", &[][..])
+        ]
+    );
+}
+
+/// #531 AC-3, review of PR 531: a deadline after the listed day is shown, a deadline without a
+/// time reads "deadline", and a date in another year carries the year.
+#[test]
+fn later_marks_deadlines_and_years() {
+    let store = store("later_deadlines");
+    let due = |date: Date| Some(hyperme_core::tasks::Due { date, time: None });
+    let mut plan = task("Draft the report", day(28), day(FRI));
+    plan.due = due(dec(4));
+    block_on(store.add(plan)).unwrap();
+    let mut file = task("File the taxes", day(30), day(FRI));
+    file.due = due(day(30));
+    block_on(store.add(file)).unwrap();
+    let next_year = Date::from_calendar_date(2027, Month::January, 8).unwrap();
+    block_on(store.add(task("Renew the domain", next_year, day(FRI)))).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
+    assert_eq!(later[1].lines[0].marks, ["deadline"]);
+    assert_eq!(later[2].label, "Fri 8 Jan 2027");
+}
+
+/// #531 AC-2, the owner's case: at 00:25 on Saturday 28 the logical day is still Friday (Day
+/// start 04:00), so a task for Saturday is Later's "Tomorrow", not Today's. At 04:00 it moves to
+/// Today and leaves Later.
+#[test]
+fn later_counts_today_from_day_start() {
+    let store = store("later_day_start");
+    block_on(store.add(task("Call the bank", day(28), day(FRI)))).unwrap();
+    let rules = DayRules::default();
+
+    let night = local(28, 0, 25);
+    let later = block_on(load_later(&store, &FixedClock(night), &rules, night)).unwrap();
+    assert_eq!(later.len(), 1);
+    assert_eq!(later[0].label, "Tomorrow");
+    assert_eq!(later[0].lines[0].title, "Call the bank");
+    let view = block_on(load_today(&store, &FixedClock(night), &rules, night)).unwrap();
+    assert!(view.lines.is_empty());
+
+    let morning = local(28, 4, 0);
+    let later = block_on(load_later(&store, &FixedClock(morning), &rules, morning)).unwrap();
+    assert!(later.is_empty());
+    let view = block_on(load_today(&store, &FixedClock(morning), &rules, morning)).unwrap();
+    assert_eq!(view.lines[0].title, "Call the bank");
+}
+
+/// #531 AC-4: a later task waiting on an open blocker shows, marked "after" the blocker.
+#[test]
+fn a_waiting_later_task_is_marked_after_its_blocker() {
+    let store = store("later_waiting");
+    let ins = block_on(store.add(task("Call the insurance", day(FRI), day(FRI)))).unwrap();
+    let mut send = task("Send Ana the numbers", day(28), day(FRI));
+    send.blocked_by = vec![ins];
+    block_on(store.add(send)).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(later[0].lines[0].marks, ["after Call the insurance"]);
+}
+
+/// #531 AC-6: a Later row's actions are Today's: done counts in today's log and leaves Later,
+/// rename renames, drop drops.
+#[test]
+fn later_rows_act_like_todays() {
+    let store = store("later_act");
+    let done = block_on(store.add(task("Renew the passport", day(30), day(FRI)))).unwrap();
+    let renamed = block_on(store.add(task("Book a room", day(30), day(FRI)))).unwrap();
+    let dropped = block_on(store.add(task("Old idea", dec(10), day(FRI)))).unwrap();
+    let now = local(FRI, 9, 30);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+
+    block_on(act(&store, done, Act::Done, day(FRI), ms(now))).unwrap();
+    block_on(act(
+        &store,
+        renamed,
+        Act::Rename("Book the offsite room".into()),
+        day(FRI),
+        ms(now),
+    ))
+    .unwrap();
+    block_on(act(&store, dropped, Act::Drop, day(FRI), ms(now))).unwrap();
+
+    let later = block_on(load_later(&store, &clock, &rules, now)).unwrap();
+    let titles: Vec<&str> = later
+        .iter()
+        .flat_map(|d| d.lines.iter().map(|l| l.title.as_str()))
+        .collect();
+    assert_eq!(titles, ["Book the offsite room"]);
+    let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+    assert_eq!(view.done_today, 1);
+    assert_eq!(store.day_log(day(FRI)).unwrap().done, 1);
+}
+
+/// Spec 92, R-21, amended (owner, 5 December 2026, picked "Since you last looked"); spec 391,
+/// R-12: with no morning card today, a task added by voice is new, so Home's dot and the mark on
+/// Hyper turn on; its undo takes the "new" away, so the dot goes off again.
+#[test]
+fn a_task_added_with_no_morning_card_is_new_until_undone() {
+    use hyperme_core::commands::task_actions::{self, AddTask, Change, Plan};
+    let store = store("no_card_new");
+    let now = local(FRI, 15, 30);
+    let clock = FixedClock(now);
+    let rules = DayRules::default();
+    let has_new = || {
+        let view = block_on(load_today(&store, &clock, &rules, now)).unwrap();
+        today_page(&view, &[], now, &clock).has_new
+    };
+    assert!(!has_new());
+    let plan = Plan {
+        change: Change::Add(vec![AddTask {
+            title: "Check the mark".into(),
+            notes: None,
+            day: Some(day(FRI)),
+            due: None,
+            after: None,
+        }]),
+        questions: Vec::new(),
+    };
+    let added_at = ms(local(FRI, 15, 0));
+    let applied = block_on(task_actions::apply(
+        plan,
+        &*store,
+        added_at,
+        day(FRI),
+        &rules,
+    ))
+    .unwrap();
+    assert_eq!(
+        store.morning_at(day(FRI)).unwrap(),
+        None,
+        "no morning card today"
+    );
+    assert!(has_new(), "added today with no card: new");
+    assert_eq!(dot_after(Ok(has_new()), 3, 3), Some(true));
+
+    block_on(task_actions::undo(applied.undo, &*store)).unwrap();
+    assert!(!has_new(), "undone: nothing new");
+    assert_eq!(
+        dot_after(Ok(has_new()), 3, 3),
+        Some(false),
+        "the dot goes off"
+    );
+}
+
+/// Review of PR 538: a read of Today sets Home's dot as it found it; a failed read leaves the
+/// dot as it was, and a read that a look at Today overtook never lights it again.
+#[test]
+fn a_look_during_a_read_of_today_keeps_the_dot_off() {
+    assert_eq!(dot_after(Ok(true), 4, 4), Some(true));
+    assert_eq!(dot_after(Ok(false), 4, 4), Some(false));
+    assert_eq!(dot_after(Err("store busy".into()), 4, 4), None);
+    assert_eq!(dot_after(Ok(true), 4, 5), None, "looked at meanwhile");
 }

@@ -27,7 +27,14 @@ rmcp = { version = "3.12.0", default-features = false, features = ["client", "re
 # The request counter's day (connectors::RequestLog).
 time.workspace = true
 
+[features]
+# Lets a discovered sign-in (oauth/discovery.rs) use plain http:// to a loopback IP, for the fake
+# OAuth server in this crate's tests only. Never on in a build that ships (spec 382 R-4).
+loopback-oauth-for-tests = []
+
 [dev-dependencies]
+# This crate's own tests sign in against a fake server on http://127.0.0.1.
+hyperme-providers = { path = ".", features = ["loopback-oauth-for-tests"] }
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
 # The fake MCP server in tests/fake_mcp: rmcp's own streamable HTTP server behind a small hyper
@@ -40,3 +47,12 @@ http-body-util = "0.1.5"
 
 [lints]
 workspace = true
+
+# The live check's own guards (no network) run with `cargo test`; examples' tests do not by default.
+[[example]]
+name = "google_live_check"
+test = true
+
+[[example]]
+name = "linear_live_check"
+test = true

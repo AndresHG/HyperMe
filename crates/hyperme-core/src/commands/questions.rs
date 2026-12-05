@@ -2,8 +2,6 @@
 //! routes a command that is a question to a [`QuestionHandler`] and does not answer it itself.
 //! The handler lives in the app (the Chat thread, the day question, the answer card); the engine
 //! only hands over the words and ends the dictation with a state the pill knows.
-//!
-//! Given to the engine only while the 0.2 preview switch is on, like voice edits.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -94,7 +92,7 @@ pub trait QuestionHandler: Send + Sync {
     fn ask(&self, question: Question) -> Pin<Box<dyn Future<Output = Asked> + Send + '_>>;
 }
 
-/// Questions, while the 0.2 preview is on: the handler, and what tells a question apart.
+/// Questions: the handler, and what tells a question apart.
 pub struct Questions {
     pub handler: Arc<dyn QuestionHandler>,
     table: KeywordTable,
@@ -108,13 +106,13 @@ impl std::fmt::Debug for Questions {
 }
 
 impl Questions {
-    /// Questions for `config`, or `None` while the 0.2 preview switch is off.
-    pub fn from_config(config: &Config, handler: Arc<dyn QuestionHandler>) -> Option<Questions> {
-        crate::preview::v0_2(config).then(|| Questions {
+    /// Questions for `config`.
+    pub fn from_config(config: &Config, handler: Arc<dyn QuestionHandler>) -> Questions {
+        Questions {
             handler,
             table: KeywordTable::new(&config.commands.keywords),
             registry: ToolRegistry::built_in(),
-        })
+        }
     }
 
     /// Whether `command` (the name stripped) is a question: stage 1 picks a keyword row whose

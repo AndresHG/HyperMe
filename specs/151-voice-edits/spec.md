@@ -150,6 +150,8 @@ EARS form. "The app" is HyperMe on macOS.
 
 ### The 0.2 preview switch
 
+*Retired: the 0.2 preview switch was removed on 4 December 2026 (owner: "the default code should be 0.2"). Voice edits always run; R-33 and AC-19 no longer apply.*
+
 - R-33. Voice edits shall run only while the 0.2 preview switch is on (`hyperme_core::preview`).
   With it off the app shall not read the selection on key-down, shall not route the transcript,
   and shall paste every dictation exactly as 0.1 does. (Added 29 November 2026.)

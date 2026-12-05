@@ -1730,8 +1730,9 @@ dependencies = [
 
 [[package]]
 name = "hyperme-app"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
+ "dispatch2",
  "hyperme-core",
  "hyperme-devtrace",
  "hyperme-platform",
@@ -1753,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -1766,11 +1767,13 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "unicode-general-category",
+ "url",
 ]
 
 [[package]]
 name = "hyperme-devtrace"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "hyperme-core",
  "opentelemetry",
@@ -1784,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-platform"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "block2",
  "core-foundation",
@@ -1800,6 +1803,7 @@ dependencies = [
  "rusqlite",
  "security-framework",
  "serde_json",
+ "swift-rs",
  "time",
  "tokio",
  "tracing",
@@ -1807,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-providers"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1816,6 +1820,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-providers",
  "reqwest",
  "rmcp",
  "serde_json",
@@ -1827,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-quality"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "hyperme-core",
  "hyperme-platform",

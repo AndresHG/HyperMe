@@ -6,8 +6,20 @@
 
 #[cfg(target_os = "macos")]
 mod approvals;
+// Spec 391, slice 4: the quick sheet's ask box.
+#[cfg(target_os = "macos")]
+mod ask_box;
 #[cfg(target_os = "macos")]
 mod bindings;
+// Spec 391: the bubble's hover label and right-click menu.
+#[cfg(any(target_os = "macos", test))]
+mod bubble;
+// Spec 391, slice 6: the native bubble's saved place and the Dock's band; pure.
+#[cfg(any(target_os = "macos", test))]
+mod bubble_place;
+// Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod calendar;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -46,6 +58,27 @@ mod samples;
 #[cfg(target_os = "macos")]
 mod settings;
 #[cfg(target_os = "macos")]
+mod sheet;
+// Spec 391, slice 3: the quick sheet on screen beside the native bubble.
+#[cfg(target_os = "macos")]
+mod sheet_panel;
+// Developer builds only: release builds do not contain the spike harness.
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod spike391;
+// Spec 391, slice 1a: the owner's gate for the native bubble (a measuring build only).
+#[cfg(all(target_os = "macos", feature = "gate391"))]
+mod gate391;
+// Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
+// crate, which the app links on macOS only.
+#[cfg(target_os = "macos")]
+mod event_card;
+#[cfg(target_os = "macos")]
+mod mail_draft;
+#[cfg(target_os = "macos")]
+mod mail_summary;
+#[cfg(target_os = "macos")]
+mod native_bubble;
+#[cfg(target_os = "macos")]
 mod tasks;
 #[cfg(any(target_os = "macos", test))]
 mod update;
@@ -53,6 +86,8 @@ mod update;
 mod updater;
 #[cfg(target_os = "macos")]
 mod voice_commands;
+#[cfg(target_os = "macos")]
+mod waiting_mark;
 #[cfg(target_os = "macos")]
 mod walkthrough;
 
@@ -155,11 +190,17 @@ fn main() {
                     runtime::data_dir(app.handle()).join("config.toml"),
                 ),
             );
+            // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
+            // on; card keys then read the remembered answer from any thread.
+            #[cfg(target_os = "macos")]
+            hyperme_platform::card_keys::macos::watch_input_source();
             // R-22: a menu-bar app, no Dock icon until a window such as Home opens.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             #[cfg(target_os = "macos")]
             home::init(app.handle());
+            #[cfg(target_os = "macos")]
+            calendar::init(app.handle());
             #[cfg(target_os = "macos")]
             samples::init(app.handle());
             // The dictionary store, with the old text file imported once (spec 93, D2).
@@ -176,11 +217,41 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             tray(app.handle())?;
             pill(app.handle())?;
+            // Spec 391: the native bubble, before the runtime first settles the pill (so the page
+            // never draws the bead beside it).
+            #[cfg(target_os = "macos")]
+            {
+                let config = runtime::config(app.handle()).ok();
+                native_bubble::mac::install(
+                    app.handle(),
+                    config
+                        .as_deref()
+                        .is_none_or(|c| c.dictation.show_while_idle),
+                );
+            }
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::active() {
+                add_reset_position(app.handle(), &menu.menu)?;
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
+            // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if spike391::on() {
+                spike391::start(app.handle());
+                return Ok(());
+            }
+            // Spec 391: the bubble's hover label and right-click menu.
+            #[cfg(target_os = "macos")]
+            bubble::mac::install(app.handle());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(app.handle());
+            // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
+            #[cfg(target_os = "macos")]
+            waiting_mark::refresh(app.handle());
             // The Commands page's Undo ends at local midnight (spec 27, R-15a).
             #[cfg(target_os = "macos")]
             command_page::start_undo_expiry(app.handle());
@@ -247,9 +318,11 @@ fn main() {
     });
 }
 
-/// The menu items whose text or state changes while the app runs.
+/// The menu items whose text or state changes while the app runs, and the whole menu, which the
+/// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
 pub(crate) struct TrayMenu {
+    pub(crate) menu: Menu<tauri::Wry>,
     pub(crate) status: MenuItem<tauri::Wry>,
     pub(crate) retry: MenuItem<tauri::Wry>,
 }
@@ -333,35 +406,62 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             _ => {}
         })
         .build(app)?;
-    Ok(tray_menu(status, retry))
+    Ok(tray_menu(menu, status, retry))
+}
+
+/// Spec 391, R-11: "Reset position" after "Settings…", in the menu-bar menu and so in the
+/// bubble's right-click menu too. Only with the native bubble.
+#[cfg(target_os = "macos")]
+fn add_reset_position(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    let item = MenuItem::with_id(app, "reset-position", "Reset position", true, None::<&str>)?;
+    let after = menu
+        .items()?
+        .iter()
+        .position(|i| i.id() == "settings")
+        .map_or(0, |i| i + 1);
+    menu.insert(&item, after)
 }
 
 #[cfg(target_os = "macos")]
 type Tray = TrayMenu;
 #[cfg(target_os = "macos")]
-fn tray_menu(status: MenuItem<tauri::Wry>, retry: MenuItem<tauri::Wry>) -> Tray {
-    TrayMenu { status, retry }
+fn tray_menu(
+    menu: Menu<tauri::Wry>,
+    status: MenuItem<tauri::Wry>,
+    retry: MenuItem<tauri::Wry>,
+) -> Tray {
+    TrayMenu {
+        menu,
+        status,
+        retry,
+    }
 }
 
 // Elsewhere nothing updates the menu yet.
 #[cfg(not(target_os = "macos"))]
 struct Tray;
 #[cfg(not(target_os = "macos"))]
-fn tray_menu(_status: MenuItem<tauri::Wry>, _retry: MenuItem<tauri::Wry>) -> Tray {
+fn tray_menu(
+    _menu: Menu<tauri::Wry>,
+    _status: MenuItem<tauri::Wry>,
+    _retry: MenuItem<tauri::Wry>,
+) -> Tray {
     Tray
 }
 
 /// The pill: hidden while idle in Phase 1 (docs/UX.md, U-1).
 #[cfg(target_os = "macos")]
 fn pill(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{LogicalPosition, LogicalSize, Position, Size, WebviewUrl};
+    use tauri::{LogicalPosition, LogicalSize, Manager, Position, Size, WebviewUrl};
     use tauri_nspanel::{CollectionBehavior, PanelBuilder, PanelLevel, StyleMask, tauri_panel};
 
     tauri_panel! {
         panel!(PillPanel {
             config: {
-                // R-23: never key, never main, so typing stays in the app in front.
-                can_become_key_window: false,
+                // R-23: never main, and key only while the quick sheet's ask box has the cursor
+                // (spec 391, R-24) or a draft's Edit form is open (spec 381 R-18, owner,
+                // 4 December 2026), so typing otherwise stays in the app in front.
+                can_become_key_window: crate::runtime::panel_may_become_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -400,6 +500,17 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
         .opaque(false)
         .has_shadow(false)
         .build()?;
+    // Nothing closes the pill (review of PR 461): ⌘W or any other close while the ask box has
+    // the cursor lets go of the box, as Esc does.
+    if let Some(window) = app.get_webview_window(PILL) {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                runtime::ask_release(&handle, true);
+            }
+        });
+    }
     panel.hide();
     if std::env::var_os("HYPERME_SHOW_PILL").is_some() {
         // For checking the shape by eye during development.
@@ -422,5 +533,162 @@ mod tests {
     #[test]
     fn launch_does_not_take_focus() {
         assert!(!super::activate_at_launch());
+    }
+
+    /// A card key froze the app (live check of PR 470): a lock taken in an `if let`, `while let`
+    /// or `match` condition is held through its block, so ↵, ⌘↵ or a digit on a command card
+    /// locked the shared state twice. A card key reads what it needs under one lock, in one
+    /// block that ends before any call, and checks there that its card is still on screen.
+    #[test]
+    fn card_keys_never_call_on_while_holding_the_lock() {
+        let runtime = include_str!("runtime.rs");
+        let keys = &runtime[runtime.find("fn card_key_event(").expect("card_key_event")..];
+        let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
+        assert_eq!(keys.matches("lock(").count(), 1, "one read under one lock");
+        let read = &keys[keys.find("lock(").unwrap()..];
+        let read = &read[..read.find("\n    };\n").expect("the read's block")];
+        assert!(read.contains("is_current(serial)"));
+        assert!(read.contains("card.answer("));
+        assert!(read.contains("command.current()"));
+        for head in ["if let ", "while let ", "match "] {
+            for (at, _) in keys.match_indices(head) {
+                let condition = &keys[at..];
+                let condition = &condition[..condition.find('{').unwrap_or(condition.len())];
+                assert!(!condition.contains("lock("), "a lock in `{condition}`");
+            }
+        }
+    }
+
+    /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
+    /// activates the app, and the bubble only clears its Resizable bit
+    /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
+    /// AppKit window made on the main thread, so its flags are checked where they are set.
+    #[test]
+    fn the_pill_panel_is_never_key_and_never_activates() {
+        let main = include_str!("main.rs");
+        let pill = &main[main.find("panel!(PillPanel").expect("the pill's panel")..];
+        let pill = &pill[..pill.find("fn pill(").unwrap_or(pill.len())];
+        // Key only while the ask box has the cursor (spec 391, R-24) or a draft's Edit form is
+        // open (spec 381, owner, 4 December 2026): one holder, read when AppKit asks, and nobody
+        // until the box is clicked or Edit opens.
+        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
+        #[cfg(target_os = "macos")]
+        assert!(!crate::runtime::panel_may_become_key());
+        // Review of PR 461 and PR 470: every path that changes the view hands the keyboard back
+        // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
+        // panel stays ordered in beside the native bubble, so hiding the view is not enough).
+        let runtime = include_str!("runtime.rs");
+        // `hide_when` and a dictation Hyper draws both empty the panel through `hide_as`.
+        for path in ["fn show_when(", "fn show_card_as(", "fn hide_as("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(body.contains("had_key"), "{path} reads the key holder");
+            assert!(
+                body.contains("give_keyboard_back(app)"),
+                "{path} gives the keyboard back"
+            );
+        }
+        // Only those three change the view, through `set_view`, which ends an Edit form's leave
+        // at every change (security review of PR 470).
+        assert_eq!(runtime.matches(" = set_view(").count(), 3);
+        let set_view = &runtime[runtime.find("fn set_view(").expect("set_view")..];
+        assert!(
+            set_view[..set_view.find("\n}\n").unwrap()]
+                .contains("update_key_holder(|holder| holder.after_view_change())")
+        );
+        // The Edit form's leave is given in one place, and only with its form on screen.
+        assert_eq!(runtime.matches("KeyHolder::EditForm)").count(), 1);
+        let edit = &runtime[runtime
+            .find("pub fn card_draft_edit(")
+            .expect("the Edit command")..];
+        let edit = &edit[..edit.find("\n}\n").unwrap()];
+        assert!(edit.contains("update_key_holder(|_| pill::KeyHolder::EditForm)"));
+        assert!(edit.contains("pill::focus_after(shared.view.as_ref(), card.as_ref())"));
+        // Live check of PR 470: typing reached the form only after a click. The key panel makes
+        // the page its first responder, through the webview's focus (never the window's, which
+        // activates the app), and only while the Edit form holds the keys.
+        let main_thread = &edit[edit.find("run_on_main_thread").expect("main thread")..];
+        let guard = main_thread
+            .find("key_holder() != pill::KeyHolder::EditForm")
+            .expect("guard");
+        let key = main_thread.find("make_key_window()").expect("key");
+        let responder = main_thread
+            .find("AsRef::<tauri::Webview>::as_ref(&page).set_focus()")
+            .expect("first responder");
+        assert!(guard < key && key < responder);
+        assert!(!edit.contains("page.set_focus()"));
+        assert!(!runtime.contains("resign_key_window"));
+        // Spec 391, R-53 (review of PR 535): a held card rises only as the last thing `hide_as`
+        // does, so nothing after it hides the card or leaves its keys held; every other path
+        // that ends the sheet drops what was held.
+        let hide = &runtime[runtime.find("fn hide_as(").expect("hide_as")..];
+        let hide = &hide[..hide.find("\n}\n").expect("end of fn")];
+        let rise = hide
+            .find("rise_held(app)")
+            .expect("hide_as rises held cards");
+        assert!(
+            !hide[rise..].contains("emit"),
+            "nothing is emitted after the card rises"
+        );
+        assert!(
+            !hide[rise..].contains("place("),
+            "nothing moves the panel after it"
+        );
+        for path in ["fn show_when(", "fn show_card_as("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            assert!(
+                body.contains("shared.held.clear()"),
+                "{path} drops held cards"
+            );
+            assert!(!body.contains("rise_held("), "{path} does not rise them");
+        }
+        assert!(pill.contains("can_become_main_window: false"));
+        assert!(pill.contains(".add_style_mask(StyleMask::empty().nonactivating_panel())"));
+        assert!(pill.contains(".no_activate(true)"));
+        // Review of PR 461: no close request ever closes the pill.
+        assert!(pill.contains("api.prevent_close()"));
+        let bubble = include_str!("bubble.rs");
+        let install = &bubble[bubble.find("pub fn install(").expect("install")..];
+        let install = &install[..install.find("\n    }\n").expect("end of install")];
+        assert!(install.contains(".make_non_resizable()"));
+        for call in [
+            "set_resizable",
+            "setStyleMask",
+            "style_mask",
+            "make_key",
+            "activate",
+        ] {
+            assert!(!install.contains(call), "install calls {call}");
+        }
+    }
+
+    /// R-2, issue 410 (item 5): the code behind the native bubble's hover, menu and moves never
+    /// makes a window key, orders one to the front or activates the app. Comments are left out,
+    /// since they say what is never done.
+    #[test]
+    fn the_bubbles_code_never_takes_focus() {
+        for (name, source) in [
+            ("bubble.rs", include_str!("bubble.rs")),
+            ("native_bubble.rs", include_str!("native_bubble.rs")),
+            ("bubble_place.rs", include_str!("bubble_place.rs")),
+        ] {
+            let code: String = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for call in [
+                "makeKey",
+                "make_key",
+                "orderFront",
+                "order_front",
+                "activate",
+                "set_focus",
+                "makeMain",
+            ] {
+                assert!(!code.contains(call), "{name} calls {call}");
+            }
+        }
     }
 }

@@ -12,6 +12,9 @@ hotkey = "fn"
 # Optional: hold this key to make a dictation a command without saying "Hyper" first. The same
 # values as hotkey, and not the same key. Unset by default.
 # command_hotkey = "right_option"
+# Press this chord to open the quick sheet with the cursor in its ask box,
+# or to close it. "option+space" when unset, "off" for none; not a key the two above use.
+# sheet_hotkey = "option+space"
 # A shorter hold is a tap: nothing is pasted. 50 to 2000.
 min_hold_ms = 250
 # Hands-free: tap, then press again within this many ms to keep recording without holding the
@@ -83,12 +86,12 @@ size_limit_mb = 1024
 # Keep each dictation's timing trace (stage times and provider names, never text), even with
 # history off: 30 days then, or as long as its history item otherwise.
 keep_traces = true
-# Keep Chat's questions and answers after the answer card closes (0.2 preview).
+# Keep Chat's questions and answers after the answer card closes.
 keep_chats = true
 # Days to keep a chat, or "unlimited". 1 to 3650. Chats count toward the size limit above.
 chats_retention_days = 30
 # Keep daily usage totals for Insights (counts and app names, never text), even with history
-# off, until Reset stats or Clear history (0.2 preview).
+# off, until Reset stats or Clear history.
 keep_usage = true
 
 [timing]
@@ -108,9 +111,10 @@ morning_from = "06:00"
 morning_latest = "09:30"
 
 [preview]
-# Early features of the next version, before it ships: voice commands and the to-do list (0.2).
-# Off by default; Settings → Advanced → 0.2 preview turns it on. Takes effect after a restart.
-v0_2 = false
+# Early features of the next version, before it ships.
+# Email (0.3): the mail pull, the mail count in the morning card and Reply tasks.
+# Off by default; Settings → Advanced → 0.3 preview turns it on. Takes effect after a restart.
+v0_3 = false
 
 # Voice commands ("Hyper, …"). Stage 1 matches the words after the name against these rows; when
 # exactly one row matches, its tools go straight to the model that fills the fields. Case and
@@ -145,7 +149,47 @@ tools = ["add_tasks", "update_task", "finish_task"]
 command = "ticket"
 description = "create a ticket or issue in a tracker"
 words = ["ticket", "issue", "bug", "incidencia"]
-tools = ["create_ticket", "*__create_issue", "*__issue_write"]
+tools = ["create_ticket", "*__create_issue"]
+
+# Calendar events (0.3 preview, spec 232 R-24): "…" stands for a few words, and such a phrase
+# wins over another row's word inside it ("add … to my calendar" over "add"). No single words
+# such as "schedule" or "agenda": they pulled tickets and questions away (review of PR 468).
+[[commands.keywords]]
+command = "event"
+description = "put an event or meeting on the calendar"
+words = [
+  "put … on my calendar", "put … in my calendar", "add … to my calendar",
+  "pon … en mi calendario", "pon … en el calendario", "añade … al calendario",
+  "añade … a mi calendario",
+]
+tools = ["create_event"]
+
+# Mail summaries (0.3 preview, spec 381 R-21): "Hyper, summarize the mail from Alex" opens a
+# Chat thread with the summary. The thread is found on this Mac from the words; the model never
+# picks it.
+[[commands.keywords]]
+command = "mail"
+description = "summarize one email thread"
+# Only when the command opens with these words, so "remind me to summarise the email from the
+# bank" stays a task.
+words = [
+  "summarize the mail from", "summarise the mail from", "summarize the email from",
+  "summarise the email from", "summarize the emails from", "summarise the emails from",
+  "resume el correo de", "resúmeme el correo de", "resume el email de", "resúmeme el email de",
+]
+tools = ["summarize_mail"]
+opens = true
+
+# A draft asked in a mail thread in Chat (0.3 preview, spec 381 R-23): offered only there, so
+# these words mean nothing new anywhere else.
+[[commands.keywords]]
+command = "draft_reply"
+description = "write a reply draft to the email this chat is about, or rework the last draft"
+words = [
+  "draft", "borrador", "make it shorter", "make it longer", "hazlo más corto",
+  "hazlo más largo",
+]
+tools = ["draft_reply"]
 
 [[commands.keywords]]
 command = "question"
@@ -173,7 +217,7 @@ words = [
 ]
 
 [edit]
-# Voice edits of selected text ("Hyper, make this shorter"), while the 0.2 preview is on.
+# Voice edits of selected text ("Hyper, make this shorter").
 # The prompt version that rewrites the selection, on the cleanup provider and model.
 prompt = "edit-v1"
 # A longer selection is not sent. 1 to 20000.
@@ -192,7 +236,7 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
   "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
   "mejora", "mejoralo"]
 
-# Questions to Hyper (0.2 preview): the answers model, a provider from the catalogue with an
+# Questions to Hyper: the answers model, a provider from the catalogue with an
 # OpenAI-compatible chat endpoint, and one of its models. A cheap, fast hosted model by default
 # (PRD Q-11); change it in Settings or here.
 [answers]

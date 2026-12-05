@@ -42,10 +42,10 @@ export const commands = {
 	homeSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_search", { query, before, limit }, options),
 	homeInfo: (options?: InvokeOptions) => __TAURI_INVOKE<HomeInfo>("home_info", undefined, options),
 	/**
-	 *  The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-	 *  `hyperme_core::preview::v0_2`; a config that does not load counts as off.
+	 *  The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
+	 *  `hyperme_core::preview::v0_3`; a config that does not load counts as off.
 	 */
-	previewV02: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_2", undefined, options),
+	previewV03: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("preview_v0_3", undefined, options),
 	/**  History while history is off: the failed dictations still waiting for a retry (R-19). */
 	homeFailed: (options?: InvokeOptions) => __TAURI_INVOKE<ItemView_Serialize[]>("home_failed", undefined, options),
 	/**  One item again, after an action changed it. */
@@ -91,9 +91,9 @@ export const commands = {
 	/**  Show in Finder (R-12). */
 	samplesReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("samples_reveal", undefined, options),
 	/**  Threads newest first, older than `before` (`[updated_ms, id]` of the last row shown) (R-8). */
-	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_threads", { before, limit }, options),
+	chatThreads: (before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_threads", { before, limit }, options),
 	/**  Threads whose questions or answers hold every word of `query` (R-13). */
-	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread[]>("chat_search", { query, before, limit }, options),
+	chatSearch: (query: string, before: [number, number] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatThread_Serialize[]>("chat_search", { query, before, limit }, options),
 	/**  The turns of one thread, oldest first. */
 	chatTurns: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<ChatTurn_Serialize[]>("chat_turns", { thread }, options),
 	/**  Deletes a thread with its turns and audio (R-12, R-21). */
@@ -132,7 +132,7 @@ export const commands = {
 	 */
 	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
 	/**  Opens a link from an answer in the browser. */
-	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
 	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 	 *  of PR 348).
@@ -158,7 +158,11 @@ export const commands = {
 	 *  is Paste as text: the question's own words (R-24).
 	 */
 	answerPaste: (options?: InvokeOptions) => __TAURI_INVOKE<null>("answer_paste", undefined, options),
-	/**  ⌘O, or "More in Chat": Home at Chat, and the card goes back into the dot (R-3). */
+	/**
+	 *  ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
+	 *  back into the dot; an answer still streaming keeps going into the thread (R-3; spec 391,
+	 *  R-29, AC-13).
+	 */
 	answerOpen: (options?: InvokeOptions) => __TAURI_INVOKE<void>("answer_open", undefined, options),
 	/**
 	 *  Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -210,6 +214,38 @@ export const commands = {
 	/**  "Later" on the card. */
 	cardDismiss: (options?: InvokeOptions) => __TAURI_INVOKE<void>("card_dismiss", undefined, options),
 	/**
+	 *  Reply on a mail of the morning card (spec 381 R-5): that thread in Gmail in the browser.
+	 *  The card goes back into the dot; nothing reaches a model and nothing is created.
+	 */
+	cardMailReply: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_reply", { thread }, options),
+	/**
+	 *  Draft on a mail of the morning card (spec 381 R-11): reads that thread, writes a reply and
+	 *  shows its preview card in place of the morning card. The row is found by its thread id
+	 *  among the rows on screen, never by position. Nothing is created before ↵.
+	 */
+	cardMailDraft: (thread: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_mail_draft", { thread }, options),
+	/**  ⌘K on a draft's card, or its More button: Show all and Open in Gmail (spec 381 R-18). */
+	cardCommandMore: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_more", { serial }, options),
+	/**  Show all on a draft's card: the whole text (spec 381 R-18). */
+	cardDraftShowAll: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_show_all", { serial }, options),
+	/**  Open the thread in Gmail from a draft's card (spec 381 R-18); the card stays. */
+	cardDraftOpenThread: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_open_thread", { serial }, options),
+	/**
+	 *  Edit on a draft's card (spec 381 R-17, R-18 as amended, owner, 4 December 2026): the card
+	 *  becomes a To, Subject and Text form, and only now may the pill take focus; the card keys let
+	 *  go, so the form types in the page. ⌘↵ applies (`card_draft_apply`), Esc leaves
+	 *  (`card_draft_edit_cancel`).
+	 */
+	cardDraftEdit: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit", { serial }, options),
+	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
+	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
+	/**
+	 *  ⌘↵ on a draft's Edit form: the draft takes the user's To, subject and text, and the card is
+	 *  built again from the arguments ↵ will send (R-18). A refused field keeps the form open and
+	 *  says why.
+	 */
+	cardDraftApply: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_draft_apply", { serial, to, subject, text }, options),
+	/**
 	 *  The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
 	 *  web link, Open Today Home at Today (R-22). The card goes back into the dot.
 	 */
@@ -219,6 +255,11 @@ export const commands = {
 	 *  for the card on screen (`serial`), once.
 	 */
 	cardCommandMain: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_main", { serial }, options),
+	/**
+	 *  A click on a similar issue (R-28): opens its link in the browser, only for the card on
+	 *  screen and only an `https://` link the search found.
+	 */
+	cardSimilarOpen: (serial: number, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("card_similar_open", { serial, index }, options),
 	/**  A command card's second button, or ⌘↵: Paste as text on a best guess (R-23). */
 	cardCommandSecond: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_command_second", { serial }, options),
 	/**  A pick on a command's choice card, 1 to 3, by click or key (R-24). */
@@ -331,10 +372,26 @@ export const commands = {
 	connectorsSetTool: (connector: string, tool: string, access: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_tool", { connector, tool, access }, options),
 	connectorsSetEnabled: (account: string, enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_enabled", { account, enabled }, options),
 	/**
+	 *  "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
+	 *  connector that offers no such default, such as Google with the 0.3 switch off.
+	 */
+	connectorsSetDefaultEvents: (account: string, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_default_events", { account, on }, options),
+	/**
 	 *  Where a tracker account's tickets go (spec 27 slice 7, D-3): the default repository and
 	 *  the others the user may name.
 	 */
 	connectorsSetRepos: (account: string, defaultRepo: string, repos: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_repos", { account, defaultRepo, repos }, options),
+	/**
+	 *  The teams a Linear account can see (spec 382 R-15), from its own `list_teams` as the preset
+	 *  names it, for the account page's team list. Refused for an account whose connector this
+	 *  version does not show (the 0.3 switch off).
+	 */
+	connectorsDestinations: (account: string, options?: InvokeOptions) => __TAURI_INVOKE<DestinationChoices>("connectors_destinations", { account }, options),
+	/**
+	 *  Saves where a Linear account's tickets may go (spec 382 R-15): the teams picked, the names
+	 *  the user says, and the default.
+	 */
+	connectorsSetDestinations: (account: string, defaultDestination: string, destinations: DestinationEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_set_destinations", { account, defaultDestination, destinations }, options),
 	/**
 	 *  ↵ on "Close … in GitHub too?" (D-5): sends the one close, never retried (spec 27 R-16).
 	 *  Not now forgets the offer. Returns what the row says after.
@@ -387,18 +444,111 @@ export const commands = {
 	connectorsAnswer: (id: number, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("connectors_answer", { id, value }, options),
 	/**  Opens a page the setup sheet links to (the client setup or the production setting). */
 	connectorsOpenUrl: (connector: string, which: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("connectors_open_url", { connector, which }, options),
+	/**
+	 *  The shown range: from the cache and the task store, and with `fetch` (sent after the
+	 *  page has shown the range for 300 ms) the days outside the cache from Google (R-12 to
+	 *  R-16). `from` and `to` are `YYYY-MM-DD`, `[from, to)`.
+	 */
+	calendarRange: (from: string, to: string, fetch: boolean, options?: InvokeOptions) => __TAURI_INVOKE<RangeView_Serialize>("calendar_range", { from, to, fetch }, options),
+	/**  The view the section opens on (R-2), kept beside the window's size and place. */
+	calendarViewGet: (options?: InvokeOptions) => __TAURI_INVOKE<string>("calendar_view_get", undefined, options),
+	/**  Remembers the view between openings (R-2; spec 98 R-24: nothing in web storage). */
+	calendarViewSet: (view: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_view_set", { view }, options),
+	/**
+	 *  ⌘R: runs the calendar sync now for every account, once at a time (R-17). Returns
+	 *  whether a sync started.
+	 */
+	calendarRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("calendar_refresh", undefined, options),
+	/**  ↵ or **Join** on an event: opens only the `https` link stored or fetched for it (R-9). */
+	calendarOpen: (key: string, from: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_open", { key, from, to }, options),
+	/**
+	 *  The page left Calendar (another section, or Home closing): the fetched range is dropped
+	 *  at once, not kept until Home's window goes (R-14, R-22).
+	 */
+	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
 	/**  The Today block for Home. */
 	homeToday: (options?: InvokeOptions) => __TAURI_INVOKE<TodayPage_Serialize>("home_today", undefined, options),
 	/**  "Add a task": a title, for today. */
 	tasksAdd: (title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_add", { title }, options),
 	/**
-	 *  A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-	 *  or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+	 *  A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
+	 *  `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 	 *  close it there too.
 	 */
 	tasksAct: (id: number, action: string, value: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CloseOfferView | null>("tasks_act", { id, action, value }, options),
+	/**
+	 *  Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
+	 *  Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+	 */
+	tasksReply: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_reply", { id }, options),
+	/**
+	 *  Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+	 *  shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+	 *  ↵, and a saved draft leaves the task open (spec 97, R-27).
+	 */
+	tasksDraft: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_draft", { id }, options),
 	/**  Opens a meeting's link in the browser; only web links. */
 	tasksOpenMeeting: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("tasks_open_meeting", { url }, options),
+	/**
+	 *  The sheet as it opens, from one snapshot of the task store: the tab (R-14), Today with
+	 *  its count, what waits, and the empty lines (R-16, R-22).
+	 */
+	sheetOpen: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SheetOpen_Serialize>("sheet_open", { limit }, options),
+	/**  The sheet closed on `tab`: it opens there again today (R-14). */
+	sheetClosed: (tab: SheetTab, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_closed", { tab }, options),
+	/**
+	 *  The Today tab when it is shown again: Home's Today block with the next event and the
+	 *  first `limit` lines (R-18, R-28).
+	 */
+	sheetToday: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SheetToday_Serialize>("sheet_today", { limit }, options),
+	/**
+	 *  What waits for the owner, newest first: the sheet's Waiting tab when shown again, and Home's
+	 *  Home page (R-17, R-19).
+	 */
+	homeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<WaitingView_Serialize[]>("home_waiting", undefined, options),
+	/**
+	 *  **Open in HyperMe ⌘↑** (R-27): the Home window at the tab's place, Chat on the thread shown.
+	 *  The page closes the sheet.
+	 */
+	sheetPopOut: (tab: SheetTab, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_pop_out", { tab, thread }, options),
+	/**
+	 *  **Review** on a waiting item (R-19): opens the place where its question or preview lives; it
+	 *  never approves, sends or creates anything. (The sheet closes a GitHub issue only on the
+	 *  owner's explicit yes to "Close … in GitHub too?", R-18.)
+	 */
+	sheetReview: (place: PlaceView_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_review", { place }, options),
+	/**
+	 *  The page closes the sheet (Esc it heard, a pop-out, a sheet that could not open): Rust hides
+	 *  the panel, the bubble settles, and it closes once (R-26, AC-11). Never refused, so a page whose
+	 *  sheet could not open still goes away.
+	 */
+	sheetClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_close", undefined, options),
+	/**  The pointer moved or pressed on the sheet: its two quiet minutes start again (R-26). */
+	sheetTouched: (options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_touched", undefined, options),
+	/**
+	 *  Text typed in the box and sent with ↵ (R-23): through the command router as if said after
+	 *  the name. A command shows its card, which closes the sheet and gives the keyboard back; a
+	 *  question or plain words go to Chat, continuing `thread` when the page shows one (R-20), and
+	 *  its answer streams as `chat://progress`.
+	 */
+	sheetAsk: (thread: number | null, text: string, options?: InvokeOptions) => __TAURI_INVOKE<SheetAsked>("sheet_ask", { thread, text }, options),
+	/**
+	 *  The box was clicked (R-24): it takes the cursor, the sheet's keys let go (AC-10), and the
+	 *  pill's panel becomes key without activating the app. Refused unless the sheet is open.
+	 */
+	sheetAskFocus: (options?: InvokeOptions) => __TAURI_INVOKE<null>("sheet_ask_focus", undefined, options),
+	/**
+	 *  Esc in the box (`escape`), or the box let go (R-24): the keyboard goes back to the app that
+	 *  had it, and the sheet takes its keys again.
+	 */
+	sheetAskRelease: (escape: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("sheet_ask_release", { escape }, options),
+	/**
+	 *  A click on the box's microphone (R-16, R-23): starts a dictation into the box, the box taking
+	 *  the cursor, or ends the one it started; `cancel` (Esc in the box) cancels a dictation into
+	 *  the box. Returns whether a dictation started, so the page puts the cursor in the box only
+	 *  then. Its words arrive as `ask-text` and are sent only on ↵.
+	 */
+	sheetAskDictate: (cancel: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("sheet_ask_dictate", { cancel }, options),
 	/**  The permission checks, polled by the Permissions screen so it turns green by itself. */
 	onboardingChecks: (options?: InvokeOptions) => __TAURI_INVOKE<Permissions_Serialize>("onboarding_checks", undefined, options),
 	/**
@@ -440,6 +590,9 @@ export const commands = {
 
 /** Events */
 export const events = {
+	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
+	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
+	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
 	cardKeys: makeEvent<CardKeys, CardKeys>("card-keys"),
 	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
@@ -456,6 +609,7 @@ export const events = {
 	pill: makeEvent<Pill_Serialize, Pill_Deserialize>("pill"),
 	pillHidden: makeEvent<PillHidden, PillHidden>("pill-hidden"),
 	providersChanged: makeEvent<ProvidersChanged, ProvidersChanged>("providers-changed"),
+	sheetKey: makeEvent<SheetKey, SheetKey>("sheet-key"),
 };
 
 /* Types */
@@ -510,22 +664,22 @@ export type AlertCard_Serialize = {
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard = AnswerCard_Serialize | AnswerCard_Deserialize;
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard_Deserialize = {
-	/**  The thread the answer is kept in, for "Open in Chat". */
+	/**  The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29). */
 	thread: number,
 	title: string,
 	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
 	text: string,
-	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
-	more: boolean,
 	/**  The whole answer has arrived: copy and paste are on. */
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */
@@ -536,16 +690,15 @@ export type AnswerCard_Deserialize = {
 
 /**
  *  The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
- *  four lines of the answer as it streams, and "More in Chat" when it runs longer.
+ *  four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+ *  R-29).
  */
 export type AnswerCard_Serialize = {
-	/**  The thread the answer is kept in, for "Open in Chat". */
+	/**  The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29). */
 	thread: number,
 	title: string,
 	/**  The answer so far, "Thinking…" before its first word, or empty on a failure. */
 	text: string,
-	/**  The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2). */
-	more: boolean,
 	/**  The whole answer has arrived: copy and paste are on. */
 	done: boolean,
 	/**  What failed (R-24): the card offers Retry and Paste as text. */
@@ -616,6 +769,24 @@ export type ApprovalLine_Serialize = {
 	action: string | null,
 };
 
+/**
+ *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
+ *  colour; false once it stops listening.
+ */
+export type AskListening = boolean;
+
+/**
+ *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
+ *  message, or empty once it is over.
+ */
+export type AskStatus = string;
+
+/**
+ *  A dictation's words for the quick sheet's ask box, said while it had the cursor (spec 391,
+ *  R-23): the page puts them in the box.
+ */
+export type AskText = string;
+
 /**  One stage bar of a History item (R-10), in milliseconds from key-down. */
 export type BarView = {
 	stage: string,
@@ -666,13 +837,34 @@ export type ChatInfo = {
 export type ChatProgress = [number, string];
 
 /**  One row of Chat's list. */
-export type ChatThread = {
+export type ChatThread = ChatThread_Serialize | ChatThread_Deserialize;
+
+/**  One row of Chat's list. */
+export type ChatThread_Deserialize = {
 	id: number,
 	started_ms: number,
 	updated_ms: number,
 	/**  The thread's first question. */
 	question: string,
 	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title?: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
+};
+
+/**  One row of Chat's list. */
+export type ChatThread_Serialize = {
+	id: number,
+	started_ms: number,
+	updated_ms: number,
+	/**  The thread's first question. */
+	question: string,
+	turns: number,
+	/**  A mail thread's sender and subject (spec 381 R-22): the list shows it for the question. */
+	title: string | null,
+	/**  Tied to a mail thread: its turns show as plain text, links not live (spec 381 R-27). */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -691,6 +883,11 @@ export type ChatTurn_Deserialize = {
 	model?: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -706,6 +903,11 @@ export type ChatTurn_Serialize = {
 	model: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**
@@ -759,6 +961,20 @@ export type CommandCard_Deserialize = {
 	main?: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second?: string | null,
+	/**
+	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+	 */
+	attention?: number | null,
+	/**
+	 *  Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+	 *  issue's link, which only the app holds.
+	 */
+	similar: SimilarRow[],
+	/**  A quiet line: "Could not check for similar issues" (R-29). */
+	note?: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft?: DraftCard | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -778,6 +994,20 @@ export type CommandCard_Serialize = {
 	main: string | null,
 	/**  The second button's word: Paste as text on a best guess. */
 	second: string | null,
+	/**
+	 *  The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+	 *  rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+	 */
+	attention: number | null,
+	/**
+	 *  Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+	 *  issue's link, which only the app holds.
+	 */
+	similar: SimilarRow[],
+	/**  A quiet line: "Could not check for similar issues" (R-29). */
+	note: string | null,
+	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
+	draft: DraftCard | null,
 };
 
 /**  One row of the page. */
@@ -890,6 +1120,16 @@ export type ConfigView_Deserialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey?: string | null,
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
+	sheet_hotkey?: string | null,
+	/**
+	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+	 *  not listened to (AC-17); `None` when it is free.
+	 */
+	sheet_hotkey_clash?: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -912,14 +1152,24 @@ export type ConfigView_Deserialize = {
 	chats_retention_days?: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.2 preview switch (`hyperme_core::preview`). */
-	preview_v0_2: boolean,
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
+	preview_v0_3: boolean,
 };
 
 export type ConfigView_Serialize = {
 	hotkey: string,
 	/**  The optional command key, as the config writes it; `None` when unset (spec 27, R-26). */
 	command_hotkey: string | null,
+	/**
+	 *  The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+	 *  (spec 391, R-6).
+	 */
+	sheet_hotkey: string | null,
+	/**
+	 *  What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+	 *  not listened to (AC-17); `None` when it is free.
+	 */
+	sheet_hotkey_clash: string | null,
 	min_hold_ms: number,
 	max_length_s: number,
 	short_dictation_words: number,
@@ -942,8 +1192,8 @@ export type ConfigView_Serialize = {
 	chats_retention_days: number | null,
 	keep_usage: boolean,
 	timing_log: boolean,
-	/**  The 0.2 preview switch (`hyperme_core::preview`). */
-	preview_v0_2: boolean,
+	/**  The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`). */
+	preview_v0_3: boolean,
 };
 
 /**  A connector server asks something (specs/166). */
@@ -999,10 +1249,27 @@ export type ConnectorPage_Deserialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note?: string | null,
-	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	/**
+	 *  The connector takes tickets to repositories typed as owner/name, so the page asks
+	 *  where they go (spec 27 slice 7).
+	 */
 	tickets: boolean,
 	default_repo: string,
 	repos: string[],
+	/**
+	 *  The connector lists where its tickets may go ("Team" for Linear, spec 382 R-15): the
+	 *  page offers the account's own list, with a default and the names the user says.
+	 */
+	destination_label?: string | null,
+	default_destination: string,
+	destinations: DestinationEntry_Deserialize[],
+	/**
+	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 */
+	default_events?: DefaultSwitch | null,
+	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	sign_in_lines: string[],
 };
 
 /**  One account's or custom server's page. */
@@ -1034,10 +1301,27 @@ export type ConnectorPage_Serialize = {
 	 *  the provider by the user (#339, AC-9).
 	 */
 	disconnect_note: string | null,
-	/**  The connector takes tickets, so the page asks where they go (spec 27 slice 7). */
+	/**
+	 *  The connector takes tickets to repositories typed as owner/name, so the page asks
+	 *  where they go (spec 27 slice 7).
+	 */
 	tickets: boolean,
 	default_repo: string,
 	repos: string[],
+	/**
+	 *  The connector lists where its tickets may go ("Team" for Linear, spec 382 R-15): the
+	 *  page offers the account's own list, with a default and the names the user says.
+	 */
+	destination_label: string | null,
+	default_destination: string,
+	destinations: DestinationEntry_Serialize[],
+	/**
+	 *  The account switch "Default for events" and whether it is on (spec 232 R-26); none when
+	 *  the connector offers no such default (Google with the 0.3 switch off).
+	 */
+	default_events: DefaultSwitch | null,
+	/**  "Sign in again to let Hyper add events" when the account may not yet (spec 232 R-33). */
+	sign_in_lines: string[],
 };
 
 /**  One row of the list page or of Setup check. */
@@ -1103,8 +1387,96 @@ export type CustomForm = {
 	auth: string,
 };
 
+/**  One day of the shown range. */
+export type DayView = DayView_Serialize | DayView_Deserialize;
+
+/**  One day of the shown range. */
+export type DayView_Deserialize = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Thursday". */
+	weekday: string,
+	/**  "3". */
+	date: string,
+	today: boolean,
+	all_day: EventRow_Deserialize[],
+	tasks: TaskRowView[],
+	timed: GridItem_Deserialize[],
+	/**  The current-time line, in minutes, on today only (R-5). */
+	now?: number | null,
+};
+
+/**  One day of the shown range. */
+export type DayView_Serialize = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Thursday". */
+	weekday: string,
+	/**  "3". */
+	date: string,
+	today: boolean,
+	all_day: EventRow_Serialize[],
+	tasks: TaskRowView[],
+	timed: GridItem_Serialize[],
+	/**  The current-time line, in minutes, on today only (R-5). */
+	now: number | null,
+};
+
+/**  An account switch with its words, such as "Default for events". */
+export type DefaultSwitch = {
+	label: string,
+	on: boolean,
+};
+
 /**  One provider dictation may send to (R-29), for the Privacy section. */
 export type Destination = Destination_Serialize | Destination_Deserialize;
+
+/**  A destination the account can see, as the tracker lists it (Settings' team list). */
+export type DestinationChoice = {
+	id: string,
+	name: string,
+};
+
+/**
+ *  The destinations an account can see, and whether the list was cut short (more pages than
+ *  the bound, or more with no cursor to ask for them).
+ */
+export type DestinationChoices = {
+	teams: DestinationChoice[],
+	more: boolean,
+};
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry = DestinationEntry_Serialize | DestinationEntry_Deserialize;
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry_Deserialize = {
+	/**  What the tool takes, such as the team key `MOB`. */
+	id: string,
+	/**  The tracker's name for it, such as `Mobile` (from `list_teams` at setup). */
+	name: string,
+	/**  The user's spoken name, when it differs ("website"). */
+	said?: string | null,
+};
+
+/**
+ *  A place a ticket may go that is not a repository (spec 382, design.md "Accounts and
+ *  destinations"): Linear's team, by the key Linear accepts as `team`.
+ */
+export type DestinationEntry_Serialize = {
+	/**  What the tool takes, such as the team key `MOB`. */
+	id: string,
+	/**  The tracker's name for it, such as `Mobile` (from `list_teams` at setup). */
+	name: string,
+	/**  The user's spoken name, when it differs ("website"). */
+	said?: string,
+};
 
 /**  One provider dictation may send to (R-29), for the Privacy section. */
 export type Destination_Deserialize = {
@@ -1236,6 +1608,97 @@ export type DictionaryView_Serialize = {
 	learning: boolean,
 };
 
+/**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard = {
+	/**  "Google · personal". */
+	account: string,
+	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
+	to: string,
+	subject: string,
+	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	text: string,
+	/**  How many lines of the text the card shows, so the page and the panel agree. */
+	text_rows: number,
+	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
+	blanks: string[],
+	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
+	marks: DraftMark[],
+	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
+	warnings: string[],
+	/**  ↵ saves: To has someone (R-17). */
+	ready: boolean,
+	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	more: boolean,
+	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
+	all: boolean,
+	/**
+	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
+	 */
+	editing: boolean,
+};
+
+/**  One mark on a draft (R-19). */
+export type DraftMark = {
+	text: string,
+	/**  "from the mail" or "not from you or the mail". */
+	words: string,
+};
+
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow = EventRow_Serialize | EventRow_Deserialize;
+
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow_Deserialize = {
+	/**  Account and id, for `calendar_open`. */
+	key: string,
+	title: string,
+	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
+	account?: string | null,
+	/**  "09:00–09:30", or "All day". */
+	time: string,
+	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	when: string,
+	/**  A web link that is a meeting: **Join**. */
+	join: boolean,
+	/**  A web link to the event's Google Calendar page: **Open in Google Calendar**. */
+	google: boolean,
+	/**  A link that is not `https`: shown as text, never opened. */
+	link_text?: string | null,
+};
+
+/**
+ *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
+ *  link, which shows as text and never opens (R-9, AC-5, AC-10).
+ */
+export type EventRow_Serialize = {
+	/**  Account and id, for `calendar_open`. */
+	key: string,
+	title: string,
+	/**  The account's label ("work"), shown only when more than one account is connected (R-6). */
+	account: string | null,
+	/**  "09:00–09:30", or "All day". */
+	time: string,
+	/**  The day and time for the details popover: "Thu 3 Dec, 09:00–09:30". */
+	when: string,
+	/**  A web link that is a meeting: **Join**. */
+	join: boolean,
+	/**  A web link to the event's Google Calendar page: **Open in Google Calendar**. */
+	google: boolean,
+	/**  A link that is not `https`: shown as text, never opened. */
+	link_text: string | null,
+};
+
 export type FallbackView = {
 	provider: string,
 	name: string,
@@ -1257,6 +1720,33 @@ export type FixOutcome =
 { outcome: "fixed"; text: string } | 
 /**  The dictionary warns that the word is common; ask, then send again confirmed. */
 { outcome: "needs_confirm"; heard: string };
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem = GridItem_Serialize | GridItem_Deserialize;
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem_Deserialize = {
+	event?: EventRow_Deserialize | null,
+	task?: TaskRowView | null,
+	/**  Minutes from local midnight. */
+	start: number,
+	end: number,
+	column: number,
+	columns: number,
+	past: boolean,
+};
+
+/**  A timed item on the hour grid: an event block or a task chip. */
+export type GridItem_Serialize = {
+	event: EventRow_Serialize | null,
+	task: TaskRowView | null,
+	/**  Minutes from local midnight. */
+	start: number,
+	end: number,
+	column: number,
+	columns: number,
+	past: boolean,
+};
 
 /**  The hint line under a role (R-18 to R-20). */
 export type HintView = HintView_Serialize | HintView_Deserialize;
@@ -1490,6 +1980,19 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+/**  One day under "Later" (#531): its label and its tasks, as Home's rows. */
+export type LaterDay = {
+	/**  `YYYY-MM-DD`. */
+	day: string,
+	/**  "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec". */
+	label: string,
+	/**
+	 *  Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+	 *  `after <blocker>` while waiting.
+	 */
+	lines: LineRow[],
+};
+
 /**
  *  A learned row, for its mark and Undo: `heard` is empty for a learned word with no
  *  misspelling.
@@ -1514,6 +2017,11 @@ export type LineRow = {
 	/**  Rolled over too often: ask keep, pick a day or drop (R-14). */
 	stale: boolean,
 	rolled: number,
+	/**
+	 *  A Reply task for a mail waiting for you: the row shows Reply (spec 381 R-9, only with
+	 *  the 0.3 preview on).
+	 */
+	reply: boolean,
 };
 
 /**  A server found on this Mac, for the page (R-22). */
@@ -1521,6 +2029,73 @@ export type LocalServerView = {
 	port: number,
 	endpoint: string,
 	models: string[],
+};
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart = MailPart_Serialize | MailPart_Deserialize;
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart_Deserialize = {
+	/**  "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8). */
+	title: string,
+	rows: MailRow_Deserialize[],
+	more?: string | null,
+};
+
+/**
+ *  The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+ *  first, then "n more" (opens Today).
+ */
+export type MailPart_Serialize = {
+	/**  "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8). */
+	title: string,
+	rows: MailRow_Serialize[],
+	more: string | null,
+};
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow = MailRow_Serialize | MailRow_Deserialize;
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow_Deserialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
+	sender: string,
+	subject: string,
+	preview: string,
+	/**  `09:12` today, `1 Dec` on an earlier day. */
+	time: string,
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
+	link?: string | null,
+};
+
+/**  One thread waiting for you on the card, as plain text, with Reply (R-4, R-5). */
+export type MailRow_Serialize = {
+	/**
+	 *  The thread's id: what Reply sends back, so a card shown again with other rows never
+	 *  opens another thread (review of PR 451).
+	 */
+	thread: string,
+	/**  The account it came from (`google:personal`): what Draft writes from (spec 381 R-11). */
+	account: string,
+	sender: string,
+	subject: string,
+	preview: string,
+	/**  `09:12` today, `1 Dec` on an earlier day. */
+	time: string,
+	/**  What Reply opens: that thread in Gmail. The page sends back the thread's id only. */
+	link: string | null,
 };
 
 /**  One of today's meetings as Home lists it. */
@@ -1615,6 +2190,10 @@ export type MorningCard_Deserialize = {
 	mail?: string | null,
 	/**  The stale question, once (R-14). */
 	stale?: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	todos_more?: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	mail_part?: MailPart_Deserialize | null,
 };
 
 /**
@@ -1631,6 +2210,10 @@ export type MorningCard_Serialize = {
 	mail: string | null,
 	/**  The stale question, once (R-14). */
 	stale: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today. */
+	todos_more: string | null,
+	/**  Spec 381 R-7, with the 0.3 preview on: mail waiting for you. */
+	mail_part: MailPart_Serialize | null,
 };
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */
@@ -1726,8 +2309,9 @@ export type PillView = PillView_Serialize | PillView_Deserialize;
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Deserialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`;
-	 *  the page picks the icon and colour from it.
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+	 *  and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -1741,8 +2325,9 @@ export type PillView_Deserialize = {
 /**  The look of one state, sent to the pill's page (`app/web/src/pill`) as an event. */
 export type PillView_Serialize = {
 	/**
-	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`;
-	 *  the page picks the icon and colour from it.
+	 *  `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+	 *  `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+	 *  and colour from it.
 	 */
 	kind: string,
 	/**  The few words shown, or empty. */
@@ -1758,6 +2343,15 @@ export type Pill_Deserialize = PillView_Deserialize;
 
 /**  A state of the pill. */
 export type Pill_Serialize = PillView_Serialize;
+
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView = PlaceView_Serialize | PlaceView_Deserialize;
+
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread?: number | null } | { kind: "history" };
+
+/**  A place a waiting item's Review opens (R-19). */
+export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
 
 /**  Privacy → Connected accounts (R-24), in plain words. */
 export type Privacy = {
@@ -1776,6 +2370,8 @@ export type PrivacyAccount = {
 	 *  (specs/166-gmail-approvals, R-21).
 	 */
 	approvals: string,
+	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
+	notes: string[],
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */
@@ -1809,6 +2405,59 @@ export type ProviderView_Serialize = {
 
 /**  A key or provider changed, for the walkthrough. */
 export type ProvidersChanged = null;
+
+/**  The shown range as the page draws it. */
+export type RangeView = RangeView_Serialize | RangeView_Deserialize;
+
+/**  The shown range as the page draws it. */
+export type RangeView_Deserialize = {
+	from: string,
+	to: string,
+	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
+	title: string,
+	days: DayView_Deserialize[],
+	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
+	outside: boolean,
+	/**  Its fetch has answered and is held (or nothing needs fetching). */
+	fetched: boolean,
+	/**  The answer of a fetch for a range no longer shown: the page ignores it (R-15). */
+	stale: boolean,
+	/**  No Google account with the calendar on (R-20). */
+	no_account: boolean,
+	/**  Accounts that need a new sign-in, by label (R-21). */
+	sign_in: string[],
+	/**  Accounts whose fetch failed, by label (R-16). */
+	failed: string[],
+	/**  Offline outside the cache (R-18). */
+	offline: boolean,
+	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
+	freshness: string,
+};
+
+/**  The shown range as the page draws it. */
+export type RangeView_Serialize = {
+	from: string,
+	to: string,
+	/**  "Thursday 3 December 2026", or "1 – 7 December 2026". */
+	title: string,
+	days: DayView_Serialize[],
+	/**  The range reaches outside the cache: the page asks for the fetch after 300 ms (R-15). */
+	outside: boolean,
+	/**  Its fetch has answered and is held (or nothing needs fetching). */
+	fetched: boolean,
+	/**  The answer of a fetch for a range no longer shown: the page ignores it (R-15). */
+	stale: boolean,
+	/**  No Google account with the calendar on (R-20). */
+	no_account: boolean,
+	/**  Accounts that need a new sign-in, by label (R-21). */
+	sign_in: string[],
+	/**  Accounts whose fetch failed, by label (R-16). */
+	failed: string[],
+	/**  Offline outside the cache (R-18). */
+	offline: boolean,
+	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
+	freshness: string,
+};
 
 export type ReportView = {
 	/**  The whole bundle, shown before anything else happens (R-13). */
@@ -1962,12 +2611,22 @@ export type SetupSheet_Deserialize = {
 	commands: string[],
 	features: Feature[],
 	/**
+	 *  What else signing in lets HyperMe do, one line each, said before the user signs in
+	 *  (spec 232 R-35a).
+	 */
+	notes: string[],
+	/**
 	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
 	 *  (#339): no client step.
 	 */
 	device: boolean,
 	/**  Where the user makes a token to paste instead (device sheets). */
 	token_page?: string | null,
+	/**
+	 *  Signs in with the server's own published sign-in ("Sign in with Linear", spec 382
+	 *  R-3): no client step and no token to paste.
+	 */
+	discovered: boolean,
 };
 
 /**  The setup sheet for one OAuth preset. */
@@ -1982,12 +2641,22 @@ export type SetupSheet_Serialize = {
 	commands: string[],
 	features: Feature[],
 	/**
+	 *  What else signing in lets HyperMe do, one line each, said before the user signs in
+	 *  (spec 232 R-35a).
+	 */
+	notes: string[],
+	/**
 	 *  Signs in with the device flow, or a pasted token, instead of the user's own client
 	 *  (#339): no client step.
 	 */
 	device: boolean,
 	/**  Where the user makes a token to paste instead (device sheets). */
 	token_page: string | null,
+	/**
+	 *  Signs in with the server's own published sign-in ("Sign in with Linear", spec 382
+	 *  R-3): no client step and no token to paste.
+	 */
+	discovered: boolean,
 };
 
 export type SetupView = SetupView_Serialize | SetupView_Deserialize;
@@ -2004,6 +2673,81 @@ export type SetupView_Serialize = {
 	input_monitoring: boolean,
 	/**  The terminal that holds the permissions while HyperMe runs as a bare binary. */
 	host_app: string | null,
+};
+
+/**  What a typed ask came to, for the page. */
+export type SheetAsked = 
+/**  A question, answered in this thread (the Chat tab shows it). */
+{ kind: "thread"; thread: number } | 
+/**  A command: its card took the sheet's place (R-53). */
+{ kind: "card" };
+
+/**
+ *  A sheet key the card-keys tap took while the quick sheet holds its keys (spec 391, R-25):
+ *  `up`, `down`, `enter`, `cmd-enter`, `tab-1` to `tab-4`, `pop-out` (⌘↑), `undo` (⌘Z) or
+ *  `escape`. The page acts on it; Space and letters are never sent.
+ */
+export type SheetKey = string;
+
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen = SheetOpen_Serialize | SheetOpen_Deserialize;
+
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen_Deserialize = {
+	tab: SheetTab,
+	/**  `None` when the task store could not be read. */
+	today?: SheetToday_Deserialize | null,
+	waiting: WaitingView_Deserialize[],
+	/**  The line each tab says with nothing to show, in the strip's order (R-22). */
+	empty: string[],
+};
+
+/**
+ *  What the sheet needs as it opens, from one read: the tab, Today (its `count` is the number
+ *  on the tab), what waits (its length is the other number) and each tab's empty line.
+ */
+export type SheetOpen_Serialize = {
+	tab: SheetTab,
+	/**  `None` when the task store could not be read. */
+	today: SheetToday_Serialize | null,
+	waiting: WaitingView_Serialize[],
+	/**  The line each tab says with nothing to show, in the strip's order (R-22). */
+	empty: string[],
+};
+
+/**  A tab of the sheet (R-16). */
+export type SheetTab = "today" | "waiting" | "chat" | "dictations";
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday = SheetToday_Serialize | SheetToday_Deserialize;
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday_Deserialize = {
+	page: TodayPage_Deserialize,
+	/**  Today's open, ready tasks before the limit: the number on the tab (R-16). */
+	count: number,
+};
+
+/**
+ *  The quick sheet's Today tab (R-18): Home's Today block with the next event that has not
+ *  ended, the first `limit` task lines, and the done count.
+ */
+export type SheetToday_Serialize = {
+	page: TodayPage_Serialize,
+	/**  Today's open, ready tasks before the limit: the number on the tab (R-16). */
+	count: number,
 };
 
 /**  Why a sign-in stopped, for the sheet: `testing` shows the fix step. */
@@ -2028,6 +2772,14 @@ export type SignInResult = {
 	account: string,
 	/**  One line per server: "Calendar: read your events · 12 tools" or the error. */
 	checks: string[],
+};
+
+/**  One similar open issue on a ticket's card (spec 382 R-28). */
+export type SimilarRow = {
+	identifier: string,
+	title: string,
+	/**  It has a link a click opens. */
+	link: boolean,
 };
 
 /**
@@ -2131,10 +2883,22 @@ export type Suggested_Serialize = {
 	app: string | null,
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**
+ *  One task as the strip and chips draw it: the fields of Today's `LineRow`, so the page reuses
+ *  its task row and actions (R-10).
+ */
+export type TaskRowView = {
+	id: number,
+	title: string,
+	marks: string[],
+	stale: boolean,
+	rolled: number,
+};
+
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage = TodayPage_Serialize | TodayPage_Deserialize;
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Deserialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2145,9 +2909,14 @@ export type TodayPage_Deserialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
-/**  The Today block: meetings, then the tasks in order, then "Waiting on". */
+/**  The Today block: meetings, then the tasks in order, then "Waiting on", then "Later". */
 export type TodayPage_Serialize = {
 	/**  `YYYY-MM-DD`, today and tomorrow, for the day picker. */
 	today: string,
@@ -2158,6 +2927,11 @@ export type TodayPage_Serialize = {
 	done_today: number,
 	/**  Something arrived that the user has not seen (R-21): the attention dot. */
 	has_new: boolean,
+	/**
+	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
+	 *  quick sheet leaves it empty for now.
+	 */
+	later: LaterDay[],
 };
 
 /**  The colour of a state. */
@@ -2221,12 +2995,41 @@ export type UndoOutcome = "undone" |
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
+/**  Where a waiting item comes from (R-17). */
+export type WaitingFrom = "connector" | "stale_task" | "dictionary" | "proposals";
+
 /**  A task under "Waiting on", with the blocker's title (R-10). */
 export type WaitingRow = {
 	id: number,
 	title: string,
 	on: string,
 	new: boolean,
+};
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView = WaitingView_Serialize | WaitingView_Deserialize;
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView_Deserialize = {
+	from: WaitingFrom,
+	summary: string,
+	review: PlaceView_Deserialize,
+};
+
+/**
+ *  One waiting item as the sheet and Home's Home page draw it: its source, one line and the
+ *  place Review opens. Nothing else: no command on it approves, sends or creates (R-19).
+ */
+export type WaitingView_Serialize = {
+	from: WaitingFrom,
+	summary: string,
+	review: PlaceView_Serialize,
 };
 
 /**  The percentiles of one window, or why there are none. */

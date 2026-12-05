@@ -138,6 +138,8 @@ EARS form. "The app" is HyperMe running on macOS.
 - R-21. Calendar and mail content shall leave the Mac only to the user's own language model
   provider, and only when a briefing, a summary, a pull job or a question needs it; see decision
   G-3.
+  *Amended 2 December 2026 (owner, spec 381 R-29): a reply draft the user asks for joins the list;
+  only the last three messages of that thread, to the answers model's provider.*
 - R-22. Text read from mail and events shall be passed to the model as data, never as
   instructions, and a pull job shall be able to call only read tools (SPEC section 4).
 - R-23. Creating a draft shall go through the preview card and wait for Enter. Email stays

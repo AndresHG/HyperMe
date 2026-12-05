@@ -40,6 +40,12 @@ pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
 }
 
+/// The last key-down went to HyperMe's own panel (the quick sheet's ask box, spec 391), not to
+/// the app in front: it is no reason for keys to start released (review of PR 461).
+pub fn forget_typing() {
+    LAST_KEY_DOWN_MS.store(0, Ordering::Relaxed);
+}
+
 /// The user pressed a key within [`TYPING_GRACE`]: a card that appears now starts released.
 pub fn typing_now() -> bool {
     typing_at(LAST_KEY_DOWN_MS.load(Ordering::Relaxed), now_ms())
@@ -68,6 +74,20 @@ pub enum CardKey {
     CmdZ,
     /// 1 to 9: pick a choice.
     Digit(u8),
+    /// ↑ and ↓: the quick sheet's rows (spec 391, R-25).
+    Up,
+    Down,
+    /// ⌘↑: open the quick sheet's place in HyperMe.
+    CmdUp,
+    /// ⌘1 to ⌘9: the quick sheet's tabs (it declares ⌘1 to ⌘4).
+    CmdDigit(u8),
+}
+
+impl CardKey {
+    /// ↑ and ↓ move on with each auto-repeat while held; every other key acts once per press.
+    fn repeats(self) -> bool {
+        matches!(self, CardKey::Up | CardKey::Down)
+    }
 }
 
 /// macOS virtual key codes (HIToolbox `Events.h`), the codes the taps report on every layout
@@ -80,6 +100,8 @@ mod code {
     pub const O: u16 = 31;
     pub const R: u16 = 15;
     pub const Z: u16 = 6;
+    pub const UP: u16 = 126;
+    pub const DOWN: u16 = 125;
     /// 1 to 9 on the main row, in order.
     pub const DIGITS: [u16; 9] = [18, 19, 20, 21, 23, 22, 26, 28, 25];
 }
@@ -133,11 +155,17 @@ fn card_key(code: u16, modifiers: Modifiers) -> Option<CardKey> {
         (code::O, true) => CardKey::CmdO,
         (code::R, true) => CardKey::CmdR,
         (code::Z, true) => CardKey::CmdZ,
-        (code, false) => {
-            let n = code::DIGITS.iter().position(|&d| d == code)?;
-            CardKey::Digit(n as u8 + 1)
+        (code::UP, false) => CardKey::Up,
+        (code::DOWN, false) => CardKey::Down,
+        (code::UP, true) => CardKey::CmdUp,
+        (code, command) => {
+            let n = code::DIGITS.iter().position(|&d| d == code)? as u8 + 1;
+            if command {
+                CardKey::CmdDigit(n)
+            } else {
+                CardKey::Digit(n)
+            }
         }
-        _ => return None,
     };
     Some(key)
 }
@@ -207,6 +235,10 @@ impl KeyGate {
             } => {
                 let declared = card_key(code, modifiers).filter(|k| self.keys.contains(k));
                 match (declared, repeat) {
+                    // The repeat of an arrow the sheet took moves on (spec 391, R-25).
+                    (Some(key), true) if self.down.contains(&code) && key.repeats() => {
+                        Verdict::Take(key)
+                    }
                     // The repeat of a key the card took.
                     (Some(_), true) if self.down.contains(&code) => Verdict::Swallow,
                     // A declared key held since before the card: not the user's answer.
@@ -419,6 +451,16 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
 
 #[cfg(test)]
 mod tests {
+    /// Spec 391, AC-10 (review of PR 461): a key typed into HyperMe's own ask box, then
+    /// forgotten, leaves the next card's keys held.
+    #[test]
+    fn a_forgotten_key_is_not_typing() {
+        super::note_key_down();
+        assert!(super::typing_now());
+        super::forget_typing();
+        assert!(!super::typing_now());
+    }
+
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -616,6 +658,60 @@ mod tests {
         let mut gate = KeyGate::new(&[CardKey::Digit(1), CardKey::Digit(2)], false);
         assert_eq!(gate.on(down(19, NONE)), Verdict::Take(CardKey::Digit(2)));
         assert_eq!(gate.on(down(20, NONE)), Verdict::Release);
+    }
+
+    /// Spec 391, AC-10 (R-25): the sheet's keys are ↑, ↓, ⌘↑ and ⌘1 to ⌘4 with ↵, ⌘↵, ⌘Z and
+    /// Esc. Space and letters are never taken: they release the keys. Holding ↑ or ↓ moves on
+    /// with each repeat; a held ↵ still acts once.
+    #[test]
+    fn sheet_keys_are_arrows_and_command_digits() {
+        let sheet = [
+            CardKey::Up,
+            CardKey::Down,
+            CardKey::CmdUp,
+            CardKey::CmdDigit(1),
+            CardKey::CmdDigit(2),
+            CardKey::CmdDigit(3),
+            CardKey::CmdDigit(4),
+            CardKey::Return,
+            CardKey::CmdZ,
+            CardKey::Escape,
+        ];
+        let mut gate = KeyGate::new(&sheet, false);
+        assert_eq!(
+            gate.on(down(code::DOWN, NONE)),
+            Verdict::Take(CardKey::Down)
+        );
+        assert_eq!(gate.on(repeat(code::DOWN)), Verdict::Take(CardKey::Down));
+        assert_eq!(gate.on(KeyIn::Up { code: code::DOWN }), Verdict::Swallow);
+        assert_eq!(gate.on(down(code::UP, NONE)), Verdict::Take(CardKey::Up));
+        assert_eq!(gate.on(down(code::UP, CMD)), Verdict::Take(CardKey::CmdUp));
+        assert_eq!(gate.on(down(18, CMD)), Verdict::Take(CardKey::CmdDigit(1)));
+        assert_eq!(gate.on(down(21, CMD)), Verdict::Take(CardKey::CmdDigit(4)));
+        // ⌘5 is not a tab: typing.
+        let mut five = KeyGate::new(&sheet, false);
+        assert_eq!(five.on(down(23, CMD)), Verdict::Release);
+        // A held ↵ acts once, its repeats are swallowed.
+        assert_eq!(
+            gate.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
+        assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Swallow);
+        // A plain digit is not a sheet key; Space and a letter release the keys.
+        let mut digit = KeyGate::new(&sheet, false);
+        assert_eq!(digit.on(down(18, NONE)), Verdict::Release);
+        let mut space = KeyGate::new(&sheet, false);
+        assert_eq!(space.on(down(49, NONE)), Verdict::Release);
+        assert_eq!(space.on(down(code::DOWN, NONE)), Verdict::Pass);
+        let mut letter = KeyGate::new(&sheet, false);
+        assert_eq!(letter.on(down(0, NONE)), Verdict::Release);
+        // ↑ with Shift selects text in the app in front: typing.
+        let shift = Modifiers {
+            command: false,
+            other: true,
+        };
+        let mut shifted = KeyGate::new(&sheet, false);
+        assert_eq!(shifted.on(down(code::UP, shift)), Verdict::Release);
     }
 
     /// A fake tap: counts the taps in place, fails when told to.

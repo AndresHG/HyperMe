@@ -96,27 +96,95 @@ impl Drop for Checking {
     }
 }
 
+/// The sign-ins of discovered accounts (Linear), shared by every client of the account, so
+/// the access token a pull or a ticket got stays in memory for the next call (spec 382 R-32:
+/// the similar-issues search uses only that token, never a refresh). Each is kept with the
+/// registered client it was built from: a new registration (a new sign-in) builds a new one.
+static SHARED_AUTH: std::sync::LazyLock<std::sync::Mutex<SharedAuths>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Each account's shared sign-in, with the registered client (the keychain item) it was built
+/// from.
+type SharedAuths =
+    std::collections::HashMap<String, (Option<String>, Arc<hyperme_providers::mcp::AccountAuth>)>;
+
+/// The account's shared sign-in (see [`SHARED_AUTH`]).
+fn shared_auth(
+    connector: &hyperme_core::registry::Connector,
+    keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync>,
+    account: &str,
+) -> Result<Arc<hyperme_providers::mcp::AccountAuth>, String> {
+    let client = keychain
+        .get(&format!("{account}#client"))
+        .map_err(|e| e.to_string())?;
+    if let Some((kept, auth)) = SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(account)
+        && *kept == client
+    {
+        return Ok(auth.clone());
+    }
+    // Built outside the lock, so a Keychain read never holds every other account's calls.
+    let auth = Arc::new(
+        hyperme_providers::setup::account_auth(connector, keychain, account)
+            .map_err(|e| e.to_string())?,
+    );
+    SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(account.to_owned(), (client, auth.clone()));
+    Ok(auth)
+}
+
+/// Forgets an account's shared sign-in, so the next call builds it from the Keychain anew:
+/// after a sign-in (which may keep the same registered client but brings a new token, or
+/// another workspace) and after a disconnect (review of PR 437). Its kept search clients go
+/// with it (#476).
+pub fn forget_auth(account: &str) {
+    SHARED_AUTH
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(account);
+    SEARCH_CLIENTS.forget_account(account);
+}
+
+/// The clients of the similar-issues search beside a ticket's card (spec 382 R-27), GitHub's
+/// and Linear's, kept per account, connector, server and address, so each search after the
+/// first reuses its open MCP session (#476: GitHub's search with a new session each time missed
+/// R-29's 1.5 s cut-off in every run of PR 473's live check). A failed or skipped search drops
+/// its client; one unused for [`SEARCH_IDLE`] is dropped, ending its session.
+static SEARCH_CLIENTS: std::sync::LazyLock<Arc<hyperme_providers::mcp::KeptServers>> =
+    std::sync::LazyLock::new(|| Arc::new(hyperme_providers::mcp::KeptServers::new(SEARCH_IDLE)));
+
+/// How long a search client stays kept without a search (review of PR 492): no session or
+/// event stream stays open for the app's lifetime.
+const SEARCH_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// One account's client for one remote server, with its keychain sign-in and request counter;
 /// `None` for a server that is not remote.
-pub(super) fn remote_server(
+pub(crate) fn remote_server(
     connector: &hyperme_core::registry::Connector,
     server: &hyperme_core::registry::Server,
     account: &str,
     store: &Arc<SqliteTaskStore>,
 ) -> Result<Option<hyperme_providers::mcp::RemoteServer>, String> {
-    use hyperme_platform::keychain::KeychainStore;
     use hyperme_providers::mcp::RemoteServer;
     let hyperme_core::registry::Transport::Http(url) = &server.transport else {
         return Ok(None);
     };
-    let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> = Arc::new(
-        KeychainStore::with_service(crate::connectors::KEYCHAIN_SERVICE),
-    );
+    let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> =
+        Arc::new(crate::connectors::connector_keychain());
     // OAuth (Google) refreshes; a device-flow or pasted token (GitHub) is used as it is (#339).
-    let auth = Arc::new(
-        hyperme_providers::setup::account_auth(connector, keychain, account)
-            .map_err(|e| e.to_string())?,
-    );
+    let auth = match &connector.auth {
+        hyperme_core::registry::Auth::Discovered { .. } => {
+            shared_auth(connector, keychain, account)?
+        }
+        _ => Arc::new(
+            hyperme_providers::setup::account_auth(connector, keychain, account)
+                .map_err(|e| e.to_string())?,
+        ),
+    };
     Ok(Some(
         RemoteServer::new(
             &server.id,
@@ -135,18 +203,112 @@ pub fn ticket_server(
     app: &tauri::AppHandle,
     plan: &hyperme_core::commands::ticket::TicketPlan,
 ) -> Result<hyperme_providers::mcp::RemoteServer, String> {
+    account_server(app, &plan.connector, &plan.server, &plan.account)
+}
+
+/// The client of `account` on `connector`'s `server`: a ticket's write, or the similar-issues
+/// search beside its card (spec 382 R-27).
+pub fn account_server(
+    app: &tauri::AppHandle,
+    connector: &str,
+    server: &str,
+    account: &str,
+) -> Result<hyperme_providers::mcp::RemoteServer, String> {
     let store = shared_store(app)
         .ok_or("the task store could not open, so the request cannot be counted")?;
     let config = config(app)?;
     let registry = registry(app, &config)?;
-    let connector = registry
-        .get(&plan.connector)
-        .ok_or_else(|| format!("no connector {}", plan.connector))?;
-    let server = connector
-        .server(&plan.server)
-        .ok_or_else(|| format!("no server {}", plan.server))?;
-    remote_server(connector, server, &plan.account, &store)?
-        .ok_or_else(|| format!("{} is not a remote server", plan.server))
+    let found = registry
+        .get(connector)
+        .ok_or_else(|| format!("no connector {connector}"))?;
+    let remote = found
+        .server(server)
+        .ok_or_else(|| format!("no server {server}"))?;
+    remote_server(found, remote, account, &store)?
+        .ok_or_else(|| format!("{server} is not a remote server"))
+}
+
+/// The kept client of `account` on `connector`'s `server` for the similar-issues search
+/// (#476, see [`SEARCH_CLIENTS`]), with its key; built as [`account_server`] builds one the first
+/// time. It may read the Keychain: call it off the async threads.
+pub fn search_server(
+    app: &tauri::AppHandle,
+    connector: &str,
+    server: &str,
+    account: &str,
+) -> Result<
+    (
+        hyperme_providers::mcp::KeptKey,
+        Arc<hyperme_providers::mcp::RemoteServer>,
+    ),
+    String,
+> {
+    let config = config(app)?;
+    let registry = registry(app, &config)?;
+    let url = match registry
+        .get(connector)
+        .and_then(|c| c.server(server))
+        .map(|s| &s.transport)
+    {
+        Some(hyperme_core::registry::Transport::Http(url)) => url.clone(),
+        _ => return Err(format!("{server} is not a remote server")),
+    };
+    let key = hyperme_providers::mcp::KeptKey {
+        account: account.to_owned(),
+        connector: connector.to_owned(),
+        server: server.to_owned(),
+        url,
+    };
+    let client = SEARCH_CLIENTS.client(&key, || account_server(app, connector, server, account))?;
+    Ok((key, client))
+}
+
+/// Opens the kept search client of the account a ticket said in `words` most likely goes to,
+/// ahead of its search (#476; owner, 4 December 2026): called when the router is sure of a
+/// ticket, so the session opens while the ticket is planned. No words are sent. The config,
+/// history and Keychain reads happen off the async threads. Nothing waits for it; a client that
+/// cannot open is dropped, as after a failed search, and one never searched is dropped after
+/// [`SEARCH_IDLE`].
+pub fn warm_search(app: &tauri::AppHandle, words: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tokio::task::spawn_blocking(move || {
+            let config = config(&app).ok()?;
+            let registry = registry(&app, &config).ok()?;
+            let target = crate::voice_commands::warm_target(&registry, &config, &words, || {
+                crate::runtime::with_history(&app, |h| {
+                    h.last_ticket_account(hyperme_core::commands::ticket::CREATE_TICKET)
+                })
+                .ok()
+                .flatten()
+            })?;
+            let (key, client) =
+                search_server(&app, &target.connector, &target.server, &target.account).ok()?;
+            let token = client.cached_token();
+            Some((key, client, token))
+        })
+        .await;
+        if let Ok(Some((key, client, token))) = built {
+            let _ = SEARCH_CLIENTS.warm(&key, &client, token).await;
+        }
+    });
+}
+
+/// The similar-issues search on a kept client (see [`SEARCH_CLIENTS`]): its answer as JSON, or
+/// `None` when it was skipped.
+pub async fn search_with(
+    key: &hyperme_providers::mcp::KeptKey,
+    client: &Arc<hyperme_providers::mcp::RemoteServer>,
+    tool: &str,
+    arguments: serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Value>, String> {
+    let answer = SEARCH_CLIENTS
+        .call_tool_cached(key, client, tool, Some(arguments))
+        .await
+        .map_err(|e| e.to_string())?;
+    answer
+        .map(|result| serde_json::to_value(&result).map_err(|e| e.to_string()))
+        .transpose()
 }
 
 /// What one server's pulls did for one account.
@@ -190,7 +352,8 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
                     let held = u32::try_from(report.held_back).unwrap_or(u32::MAX);
                     (report.threads, held)
                 }),
-            // GitHub's open issues assigned to the account (spec 92 slice 11).
+            // GitHub's open issues assigned to the account (spec 92 slice 11), and Linear's
+            // in a "to do" or "in progress" state (spec 382 slice 6).
             "issues" => sync::pull_issues(caller, &**store, account, pull, now, &MacClock)
                 .await
                 .map(|report| (report.issues, 0)),
@@ -218,6 +381,50 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
     pulled
 }
 
+/// The connector and server Review checks, from the registry this version reads. Mail before
+/// the 0.3 preview has no pull, so there is nothing to check.
+pub(super) fn review_target<'a>(
+    registry: &'a hyperme_core::registry::Registry,
+    connector: &str,
+    server_id: &str,
+) -> Result<
+    (
+        &'a hyperme_core::registry::Connector,
+        &'a hyperme_core::registry::Server,
+    ),
+    String,
+> {
+    let connector = registry
+        .get(connector)
+        .ok_or_else(|| format!("no connector {connector}"))?;
+    let server = connector
+        .server(server_id)
+        .ok_or_else(|| format!("no server {server_id}"))?;
+    if !connector.pulls.iter().any(|p| p.server == server.id) {
+        return Err(format!("{server_id} is not read in this version"));
+    }
+    Ok((connector, server))
+}
+
+/// The connector and server sync job `id` (`<connector>-<server>`) reads, from the registry
+/// this version reads; none when the connector went away, or when the job was stored while its
+/// pull was on (mail before the 0.3 preview).
+pub(super) fn sync_target<'a>(
+    registry: &'a hyperme_core::registry::Registry,
+    id: &str,
+) -> Option<(
+    &'a hyperme_core::registry::Connector,
+    &'a hyperme_core::registry::Server,
+)> {
+    registry.connectors().iter().find_map(|c| {
+        c.servers
+            .iter()
+            .find(|s| format!("{}-{}", c.id, s.id) == id)
+            .filter(|s| c.pulls.iter().any(|p| p.server == s.id))
+            .map(|s| (c, s))
+    })
+}
+
 /// Runs one account's server pulls now with `approver` answering what the server asks: the
 /// setup sheet's check, and Review or Ask again on the account page (specs/166, R-8, R-14,
 /// A-3). It runs whatever the server's state, and records how it ended; returns the check line.
@@ -229,7 +436,7 @@ pub async fn review(
 ) -> Result<String, String> {
     use hyperme_core::health::after_review;
     use hyperme_providers::mcp::McpCaller;
-    // The pull into tasks is a 0.2 path: off with the preview off (AC-7).
+    // The pull into tasks runs only while daily tasks run (AC-7).
     let store = tasks_on(app)?.store.clone();
     let config = config(app)?;
     let registry = registry(app, &config)?;
@@ -239,22 +446,12 @@ pub async fn review(
         .iter()
         .find(|a| a.id() == account)
         .ok_or_else(|| format!("no account {account}"))?;
-    let connector = registry
-        .get(&entry.connector)
-        .ok_or_else(|| format!("no connector {}", entry.connector))?;
-    let server = connector
-        .server(server_id)
-        .ok_or_else(|| format!("no server {server_id}"))?;
+    let (connector, server) = review_target(&registry, &entry.connector, server_id)?;
     let Some(remote) = remote_server(connector, server, account, &store)? else {
         return Err(format!("{server_id} is not a remote server"));
     };
-    let allowlist: Vec<String> = connector
-        .pulls
-        .iter()
-        .filter(|p| p.server == server.id)
-        .flat_map(|p| std::iter::once(p.tool.clone()).chain(p.check_tool.clone()))
-        .collect();
-    let caller = McpCaller::new(vec![remote], allowlist).with_approver(approver);
+    let caller =
+        McpCaller::new(vec![remote], review_allowlist(connector, server)).with_approver(approver);
     let now = UtcDateTime::now();
     // While the user answers, the scheduler leaves this server alone, so it cannot raise
     // "Needs your OK" over the card or overwrite the outcome (specs/166, R-14).
@@ -262,7 +459,26 @@ pub async fn review(
     let pulled = pull_server(&caller, &store, connector, server, account, now).await;
     // A Review never raises the alert: the user is already looking.
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
+    // Its "Needs your OK" may have ended or begun: the mark follows (spec 391, slice 5).
+    crate::waiting_mark::refresh(app);
     Ok(check_line(connector, server, &pulled))
+}
+
+/// The tools Review may call on one server: its pulls' read tools, as the sync job's
+/// allowlist holds them (spec 382 R-21).
+pub(super) fn review_allowlist(
+    connector: &hyperme_core::registry::Connector,
+    server: &hyperme_core::registry::Server,
+) -> Vec<String> {
+    let mut tools: Vec<String> = Vec::new();
+    for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
+        for tool in pull.tools() {
+            if !tools.contains(&tool) {
+                tools.push(tool);
+            }
+        }
+    }
+    tools
 }
 
 /// The line a check or Review shows for one server (specs/166, AC-13).
@@ -347,13 +563,8 @@ impl Syncer for McpSyncer {
 
         let config = config(&self.app)?;
         let registry = registry(&self.app, &config)?;
-        let Some((connector, server)) = registry.connectors().iter().find_map(|c| {
-            c.servers
-                .iter()
-                .find(|s| format!("{}-{}", c.id, s.id) == id)
-                .map(|s| (c, s))
-        }) else {
-            return Ok(()); // The connector went away; the next rebuild drops the job.
+        let Some((connector, server)) = sync_target(&registry, id) else {
+            return Ok(()); // Nothing to read now; the next rebuild drops the job.
         };
         let today = local_day(now);
         let mut failures = Vec::new();
@@ -382,7 +593,7 @@ impl Syncer for McpSyncer {
             let pulled = pull_server(&caller, &self.store, connector, server, &account, now).await;
             failures.extend(pulled.failures);
             match after_pull(&*self.store, &account, &server.id, pulled.end, today) {
-                Ok(true) => crate::runtime::show_card(
+                Ok(true) => crate::runtime::rise_on_its_own(
                     &self.app,
                     crate::pill::Card::Alert(needs_ok_alert(
                         connector,
@@ -390,7 +601,7 @@ impl Syncer for McpSyncer {
                         &entry.label,
                         &account,
                     )),
-                    false,
+                    crate::pill::OwnCard::alert(&format!("needs-ok:{account}:{}", server.id)),
                 ),
                 Ok(false) => {}
                 Err(e) => tracing::warn!("server state: {e}"),
@@ -422,7 +633,15 @@ impl Syncer for McpSyncer {
                     }
                     let list = match pull.into.as_str() {
                         "events" => &mut feeds.events,
-                        "mail" => &mut feeds.mail,
+                        "mail" => {
+                            if pull.mirror && !feeds.mail_mirrors.contains(&pull.server) {
+                                feeds.mail_mirrors.push(pull.server.clone());
+                            }
+                            if feeds.mail_link.is_none() {
+                                feeds.mail_link = pull.link.clone();
+                            }
+                            &mut feeds.mail
+                        }
                         _ => continue,
                     };
                     if !list.contains(&job.name) {
@@ -432,5 +651,40 @@ impl Syncer for McpSyncer {
             }
         }
         feeds
+    }
+}
+
+#[cfg(test)]
+mod shared_auth_tests {
+    use super::*;
+    use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+
+    /// Review of PR 437: an account's shared sign-in is reused until it is forgotten (a sign-in
+    /// or a disconnect) or its registered client changes; then a new one is built, which holds
+    /// no token of the old one.
+    #[test]
+    fn a_shared_sign_in_is_rebuilt_after_a_new_sign_in() {
+        let registry = hyperme_core::registry::Registry::load(None, &[]).unwrap();
+        let github = registry.get("github").unwrap();
+        let store = Arc::new(MemorySecretStore::default());
+        let keychain: Arc<dyn hyperme_core::secrets::SecretStore + Send + Sync> = store.clone();
+        let account = "github:shared-auth-test";
+        store.set(&format!("{account}#client"), "client-1").unwrap();
+        let first = shared_auth(github, keychain.clone(), account).unwrap();
+        let again = shared_auth(github, keychain.clone(), account).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+
+        forget_auth(account);
+        let signed_in = shared_auth(github, keychain.clone(), account).unwrap();
+        assert!(!Arc::ptr_eq(&first, &signed_in));
+        assert!(
+            signed_in.cached().is_none(),
+            "nothing of the old token is kept"
+        );
+
+        store.set(&format!("{account}#client"), "client-2").unwrap();
+        let registered = shared_auth(github, keychain, account).unwrap();
+        assert!(!Arc::ptr_eq(&signed_in, &registered));
+        forget_auth(account);
     }
 }

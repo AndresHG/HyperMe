@@ -8,7 +8,89 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let now = UtcDateTime::now();
     let view = load_today(&store, &MacClock, &rules, now).await?;
     let meetings = sync::meetings_on(&*store, view.date, &MacClock)?;
-    Ok(today_page(&view, &meetings, now, &MacClock))
+    let mut page = today_page(&view, &meetings, now, &MacClock);
+    let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
+    mark_replies(&mut page, &view, &mirrors);
+    page.later = load_later(&store, &MacClock, &rules, now).await?;
+    Ok(page)
+}
+
+/// Each mail pull that mirrors Reply tasks, by server, with its link: only with the 0.3
+/// preview on (spec 381 R-1), and empty otherwise.
+fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>)> {
+    if !mail_on(app) {
+        return Vec::new();
+    }
+    let Ok(registry) = connector_registry(app) else {
+        return Vec::new();
+    };
+    registry
+        .connectors()
+        .iter()
+        .flat_map(|c| c.pulls.iter())
+        .filter(|p| p.into == "mail" && p.mirror)
+        .map(|p| (p.server.clone(), p.link.clone()))
+        .collect()
+}
+
+/// Reply on a Reply task in Today (spec 381 R-5, R-9): that thread in Gmail in the browser.
+/// Only with the 0.3 preview on; nothing reaches a model and nothing is created.
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, rules) = state(&app)?;
+    let pulls = mail_pulls(&app);
+    if pulls.is_empty() {
+        return Err("Reply needs the 0.3 preview and a mail account".to_owned());
+    }
+    let now = UtcDateTime::now();
+    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let link = view
+        .lines
+        .iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.mirror.as_ref())
+        .and_then(|m| reply_link(m, &pulls))
+        .ok_or("This task has no mail to reply to")?;
+    if !link.starts_with(crate::pill::GMAIL_WEB) {
+        return Err("Reply opens Gmail only".to_owned());
+    }
+    tasks_open_meeting(link)
+}
+
+/// Draft on a Reply task in Today (spec 381 R-9, R-11): reads its thread, writes a reply and
+/// shows the preview card on the pill. Only with the 0.3 preview on; nothing is created before
+/// ↵, and a saved draft leaves the task open (spec 97, R-27).
+#[tauri::command]
+#[specta::specta]
+pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String> {
+    let (store, rules) = state(&app)?;
+    let pulls = mail_pulls(&app);
+    if pulls.is_empty() {
+        return Err("Draft needs the 0.3 preview and a mail account".to_owned());
+    }
+    let now = UtcDateTime::now();
+    let view = load_today(&store, &hyperme_platform::presence::MacClock, &rules, now).await?;
+    let mirror = view
+        .lines
+        .iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.mirror.as_ref())
+        .filter(|m| pulls.iter().any(|(server, _)| *server == m.name))
+        .ok_or("This task has no mail to reply to")?;
+    let account = mirror
+        .account
+        .clone()
+        .ok_or("This task has no mail account")?;
+    crate::mail_draft::start(
+        &app,
+        crate::mail_draft::Target {
+            account,
+            thread: mirror.reference.clone(),
+            chat: None,
+        },
+    );
+    Ok(())
 }
 
 /// The Today block for Home.
@@ -43,8 +125,16 @@ pub struct CloseOfferView {
 static CLOSE_OFFERS: std::sync::Mutex<Vec<(TaskId, sync::CloseOffer)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// A row action: `done`, `drop`, `tomorrow`, `keep`, `move` with `value` a `YYYY-MM-DD` day,
-/// or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
+/// Drops the close offer of `task`, if any: a yes can no longer close it at the source.
+fn forget_close_offer(task: TaskId) {
+    CLOSE_OFFERS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(id, _)| *id != task);
+}
+
+/// A row action: `done`, `undone` (the quick sheet's ⌘Z, spec 391), `drop`, `tomorrow`, `keep`,
+/// `move` with `value` a `YYYY-MM-DD` day, or `rename` with `value` the new title. Done on a mirrored GitHub issue returns the offer to
 /// close it there too.
 #[tauri::command]
 #[specta::specta]
@@ -68,6 +158,20 @@ pub async fn tasks_act(
     };
     let now = UtcDateTime::now();
     let (today, _) = today_of(&hyperme_platform::presence::MacClock, &rules, now);
+    if action == "undone" {
+        let clock = hyperme_platform::presence::MacClock;
+        let (today, _) = today_of(&clock, &rules, UtcDateTime::now());
+        undo_done(&store, id, today, |at_ms| {
+            let at = UtcDateTime::UNIX_EPOCH + time::SignedDuration::milliseconds(at_ms);
+            today_of(&clock, &rules, at).0
+        })
+        .await?;
+        // The task is open again: its "Close … too?" offer no longer applies (review of PR 446).
+        forget_close_offer(id);
+        plan_nudges(&app);
+        crate::waiting_mark::refresh(&app);
+        return Ok(None);
+    }
     let action = match (action.as_str(), value) {
         ("done", _) => Act::Done,
         ("drop", _) => Act::Drop,
@@ -79,6 +183,8 @@ pub async fn tasks_act(
     };
     act(&store, id, action, today, ms(now)).await?;
     plan_nudges(&app);
+    // A rolled-over task kept, moved or dropped no longer waits (spec 391, slice 5).
+    crate::waiting_mark::refresh(&app);
     let Some(task) = before else {
         return Ok(None);
     };
@@ -161,4 +267,32 @@ pub fn tasks_open_meeting(url: String) -> Result<(), String> {
         .status()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    /// Review of PR 446: ⌘Z on a done task drops its "Close … in GitHub too?" offer, so a late
+    /// yes from the sheet or Home cannot close the issue of a task that is open again; other
+    /// tasks' offers stay.
+    #[test]
+    fn undoing_done_forgets_the_close_offer() {
+        let offer = |question: &str| sync::CloseOffer {
+            question: question.to_owned(),
+            account: "github".to_owned(),
+            server: "github".to_owned(),
+            tool: "update_issue".to_owned(),
+            arguments: serde_json::json!({}),
+        };
+        {
+            let mut offers = CLOSE_OFFERS.lock().unwrap();
+            offers.push((9001, offer("Close #1 in GitHub too?")));
+            offers.push((9002, offer("Close #2 in GitHub too?")));
+        }
+        forget_close_offer(9001);
+        let offers = CLOSE_OFFERS.lock().unwrap();
+        assert!(!offers.iter().any(|(id, _)| *id == 9001));
+        assert!(offers.iter().any(|(id, _)| *id == 9002));
+    }
 }

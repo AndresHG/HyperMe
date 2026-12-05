@@ -1,0 +1,1081 @@
+//! Draft on a mail (specs/381-mail-triage, slice 4): the button on the morning card's mail part
+//! and on Reply tasks in Today reads that thread, asks the answers model for a reply and shows
+//! the preview card; ↵ saves one Gmail draft, Esc drops it. HyperMe never sends.
+//!
+//! The steps ride in the voice commands' card slot (`voice_commands::Step::Mail`), so the
+//! card, its keys, its serial and its one command log row are the ones tickets use (D-3). The
+//! thread read lives only in the step, in memory, and goes with the card (R-14).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, OpenCards};
+use hyperme_core::mail::draft::{self, CREATE_DRAFT, Prepared, ReplyFields};
+use hyperme_core::sync::ThreadMessage;
+use tauri::AppHandle;
+
+use crate::pill::{CommandStep, CommandView, DraftMark, DraftView};
+use crate::voice_commands::{End, Said};
+
+/// From pressing Draft to the card, not counting an approval card (R-36).
+pub const DEADLINE: Duration = Duration::from_secs(8);
+
+/// The thread a Draft was pressed on.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Target {
+    /// `google:personal`.
+    pub account: String,
+    pub thread: String,
+    /// A draft asked in a mail thread in Chat (spec 381 slice 5, R-23); `None` for the button.
+    pub chat: Option<ChatDraft>,
+}
+
+/// What a draft asked in Chat brings (spec 381 R-15, R-19, R-20b, R-24). Its `Debug` holds no
+/// words (R-30).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChatDraft {
+    /// The Chat thread, which keeps "Draft saved in Gmail" or "Draft dropped" (R-24).
+    pub thread: i64,
+    /// Only what the user said or typed in this follow-up: the instruction (R-15).
+    pub words: String,
+    /// Every turn the user said or typed in the thread, this one included: a link in them is
+    /// theirs, not marked (R-19).
+    pub said: Vec<String>,
+    /// A draft of this thread is already saved: the card says a second one is made (R-20b).
+    pub second: bool,
+    /// The thread's turns when the draft was asked, as data for the request (R-15).
+    pub earlier: Vec<hyperme_core::chat::Earlier>,
+}
+
+impl std::fmt::Debug for ChatDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatDraft")
+            .field("thread", &self.thread)
+            .field("second", &self.second)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The card's line when a draft of the thread is already in Gmail (R-20b).
+pub const SECOND_DRAFT: &str = "Saves a second draft; the first stays in Gmail";
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A draft on its card: what ↵ sends and the thread it answers, in memory only (R-14).
+#[derive(Clone)]
+pub struct DraftCard {
+    pub target: Target,
+    pub connector: String,
+    pub fields: ReplyFields,
+    pub body: String,
+    /// The text the model wrote: after an Edit, a link the user typed is theirs, not marked.
+    pub original: String,
+    pub thread: Vec<ThreadMessage>,
+}
+
+impl DraftCard {
+    /// The user's Edit (R-17, R-18 as amended, owner, 4 December 2026): their To, subject and
+    /// text, checked as the model's text is. The thread and its last message stay. Nothing is
+    /// changed when a field is refused; the words say which.
+    pub fn edit(&mut self, to: &str, subject: &str, text: &str) -> Result<(), String> {
+        let to = draft::parse_to(to)?;
+        let body = draft::checked(text).map_err(|_| {
+            format!(
+                "The text must not be empty, and at most {} characters",
+                draft::MAX_DRAFT_CHARS
+            )
+        })?;
+        self.fields = draft::edited(&self.fields, to, subject);
+        self.body = body;
+        Ok(())
+    }
+}
+
+/// ⌘↵ on the Edit form (review of PR 470): the edit is made on a copy and the card built from
+/// it first; only when both work does the caller keep the copy in the slot. A refused field or
+/// a failed rebuild leaves the draft as it was and the form open.
+pub fn apply_edit(
+    card: &DraftCard,
+    to: &str,
+    subject: &str,
+    text: &str,
+    rebuild: impl FnOnce(&DraftCard) -> Result<CommandView, String>,
+) -> Result<(DraftCard, CommandView), String> {
+    let mut edited = card.clone();
+    edited.edit(to, subject, text)?;
+    let view = rebuild(&edited)?;
+    Ok((edited, view))
+}
+
+/// Where a Draft's card is.
+pub enum Step {
+    /// The user set the thread read to Ask (R-14b): "Read this thread?" first.
+    ReadFirst(Target),
+    /// The preview: ↵ saves, Esc drops (R-18, R-20).
+    Card(Box<DraftCard>),
+    /// The read or the model failed, or took too long: ↵ is Retry (R-15, R-36).
+    Failed(Target),
+    /// The drafts switch is off: ↵ opens the account's page (R-13).
+    DraftsOff,
+    /// Saved: ↵ opens it in Gmail when Gmail gave its link (R-20).
+    Saved(Option<String>),
+    /// A draft asked in Chat (spec 381 R-23), started once the dictation has ended: the checks,
+    /// then the read and the reply, as the button's.
+    Start(Target),
+    /// "Summarize the mail from …" fits several threads: 1 to 3 picks (R-21, spec 27 R-24).
+    Pick(Vec<crate::mail_summary::Choice>),
+    /// A summary of one thread (R-22): run once the dictation has ended, or after ↵ on "Read
+    /// this thread?" when the user set the read to Ask (R-14b).
+    Summary(Box<crate::mail_summary::Plan>),
+}
+
+impl Step {
+    /// Whether the runtime runs this step before any card shows: a Chat draft, and a summary
+    /// that need not ask first.
+    pub fn runs_first(&self) -> bool {
+        match self {
+            Step::Start(_) => true,
+            Step::Summary(plan) => !plan.asks,
+            _ => false,
+        }
+    }
+}
+
+/// How a Draft's command ends when its card is let go of (Esc, the card went).
+pub fn end_when_let_go(step: &Step) -> End {
+    match step {
+        Step::ReadFirst(_)
+        | Step::Card(_)
+        | Step::Saved(_)
+        | Step::Start(_)
+        | Step::Pick(_)
+        | Step::Summary(_) => End::Dropped,
+        Step::Failed(_) | Step::DraftsOff => End::Failed,
+    }
+}
+
+/// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, or
+/// an event's (spec 232 R-36), in any of their steps; any other command's card stays.
+pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
+    matches!(
+        step,
+        crate::voice_commands::Step::Mail { .. } | crate::voice_commands::Step::Event { .. }
+    )
+}
+
+/// What the command log keeps of a Draft (R-32): the button, the tool's label, the account and
+/// the outcome; never the subject, the recipients, the text or any mail text.
+pub fn said(target: &Target) -> Said {
+    Said {
+        words: String::new(),
+        pid: None,
+        dictation: None,
+        tool: CREATE_DRAFT.to_owned(),
+        text: "Draft".to_owned(),
+        label: "Draft reply",
+        class: "outside",
+        fields: None,
+        field: None,
+        steps: Vec::new(),
+        link: None,
+        trace_key: None,
+        retry_of: None,
+        account: Some(target.account.clone()),
+    }
+}
+
+/// The account's label from its id: `personal` from `google:personal`.
+fn label_of(account: &str) -> &str {
+    account.split_once(':').map_or(account, |(_, label)| label)
+}
+
+/// A card that only says something.
+fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
+    CommandView {
+        serial: 0,
+        step: if main.is_some() {
+            CommandStep::Confirm
+        } else {
+            CommandStep::Notice
+        },
+        title: title.to_owned(),
+        lines,
+        options: vec![],
+        main: main.map(str::to_owned),
+        second: None,
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
+    }
+}
+
+/// The card while the thread is read and the reply written.
+pub fn writing() -> CommandView {
+    notice("Writing a draft…", vec![], None)
+}
+
+/// The preview card, built from the exact arguments ↵ sends (R-18), with the blanks (R-12),
+/// the marks (R-19) and the warnings; ↵ only with someone in To (R-17).
+pub fn card_view(
+    card: &DraftCard,
+    connector: &hyperme_core::registry::Connector,
+    account: &hyperme_core::connector_settings::AccountEntry,
+) -> CommandView {
+    let args = draft::arguments(&card.fields, &card.body);
+    let preview = hyperme_core::actions::preview(connector, account, CREATE_DRAFT, &args);
+    let to: Vec<&str> = args["to"]
+        .as_array()
+        .map(|l| l.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    let text = args["body"].as_str().unwrap_or_default().to_owned();
+    let mut warnings = Vec::new();
+    if card.target.chat.as_ref().is_some_and(|c| c.second) {
+        warnings.push(SECOND_DRAFT.to_owned());
+    }
+    if card.fields.reply_to_differs {
+        warnings.push("Reply-To differs from the sender".to_owned());
+    }
+    if to.is_empty() {
+        warnings.push("To is empty: nobody to save it for".to_owned());
+    }
+    let view = DraftView {
+        account: format!("{} · {}", connector.name, account.label),
+        to: to.join(", "),
+        subject: args["subject"].as_str().unwrap_or_default().to_owned(),
+        blanks: draft::blanks(&text),
+        marks: draft::marks(&text, &user_words(card), &card.thread)
+            .into_iter()
+            // What the user typed in an Edit is theirs (R-19): only what the model wrote is marked.
+            .filter(|m| {
+                card.original
+                    .to_lowercase()
+                    .contains(&m.text.to_lowercase())
+            })
+            .map(|m| DraftMark {
+                text: m.text,
+                words: m.origin.words().to_owned(),
+            })
+            .collect(),
+        warnings,
+        ready: !to.is_empty(),
+        text_rows: crate::pill::draft_text_rows(&text, false),
+        more: false,
+        all: false,
+        editing: false,
+        text,
+    };
+    CommandView {
+        draft: Some(Box::new(view)),
+        lines: vec![],
+        ..notice(&preview.title, vec![], Some(&preview.enter))
+    }
+}
+
+/// What the user said or typed in the Chat thread the draft was asked in (R-19).
+fn user_words(card: &DraftCard) -> Vec<&str> {
+    card.target
+        .chat
+        .iter()
+        .flat_map(|c| c.said.iter().map(String::as_str))
+        .collect()
+}
+
+/// The card after ↵ saved the draft (R-20).
+pub fn saved_view(account: &str, link: Option<&str>) -> CommandView {
+    notice(
+        &format!("Draft saved in Gmail · {}", label_of(account)),
+        vec!["To delete it, delete it in Gmail".to_owned()],
+        link.map(|_| "Open in Gmail"),
+    )
+}
+
+/// The card when Draft cannot go on; Retry when it may work next time.
+pub fn failed_view(title: &str, line: &str, retry: bool) -> CommandView {
+    notice(title, vec![line.to_owned()], retry.then_some("Retry"))
+}
+
+/// The card when drafts are off for the account (R-13).
+pub fn drafts_off_view(account: &str) -> CommandView {
+    notice(
+        &draft::Refusal::DraftsOff.words(label_of(account)),
+        vec!["Drafts need their switch on the account's page".to_owned()],
+        Some("Open"),
+    )
+}
+
+/// The card when the user set the thread read to Ask (R-14b).
+pub fn read_first_view(account: &str) -> CommandView {
+    notice(
+        "Read this thread?",
+        vec![
+            format!("Mail · {}", label_of(account)),
+            "Its last three messages go to your answers model".to_owned(),
+        ],
+        Some("Read"),
+    )
+}
+
+// --- The app side ---------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+mod app {
+    use super::*;
+    use hyperme_core::actions::Gate;
+    use hyperme_core::mail::draft::{AboutUser, Inputs, PrepareError, Refusal};
+    use hyperme_core::sync::MailStore;
+
+    /// What one Draft (or summary, spec 381 slice 5) needs from the app, looked up at the press
+    /// and again at ↵.
+    pub(crate) struct Place {
+        pub(crate) config: Arc<hyperme_core::config::Config>,
+        pub(crate) registry: hyperme_core::registry::Registry,
+        pub(crate) entry: hyperme_core::connector_settings::AccountEntry,
+    }
+
+    impl Place {
+        pub(crate) fn connector(&self) -> Result<&hyperme_core::registry::Connector, String> {
+            self.registry
+                .get(&self.entry.connector)
+                .ok_or_else(|| format!("no connector {}", self.entry.connector))
+        }
+    }
+
+    /// The config, registry and account, only with the 0.3 preview on (R-1, R-2).
+    pub(crate) fn place(app: &AppHandle, account: &str) -> Result<Place, String> {
+        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+        if !hyperme_core::preview::v0_3(&config) {
+            return Err("Drafts need the 0.3 preview".to_owned());
+        }
+        let entry = config
+            .connectors
+            .accounts
+            .iter()
+            .find(|a| a.id() == account && a.enabled)
+            .cloned()
+            .ok_or_else(|| format!("{} is no longer connected", label_of(account)))?;
+        let registry = crate::tasks::connector_registry(app)?;
+        Ok(Place {
+            config,
+            registry,
+            entry,
+        })
+    }
+
+    /// Draft pressed on `target` (R-11): the checks, then the read and the reply, or the card
+    /// that says why not. Shows "Writing a draft…" meanwhile.
+    pub fn start(app: &AppHandle, target: Target) {
+        let said = said(&target);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let next = first(&app, target, said).await;
+            crate::runtime::show_command_card(&app, next.0, next.1);
+        });
+    }
+
+    pub(crate) async fn first(
+        app: &AppHandle,
+        target: Target,
+        said: Said,
+    ) -> (crate::voice_commands::Step, CommandView) {
+        let place = match place(app, &target.account) {
+            Ok(place) => place,
+            Err(why) => return ended(app, said, End::Failed, failed_view("No draft", &why, false)),
+        };
+        let checks = place.connector().and_then(|connector| {
+            let pull = hyperme_core::mail::thread_reader(
+                &place.registry,
+                &place.config,
+                &place.entry.connector,
+            )
+            .ok_or("This account cannot read a thread")?;
+            let tool = pull.body_tool.clone().unwrap_or_default();
+            Ok(draft::checks(connector, &place.entry, &tool))
+        });
+        match checks {
+            Err(why) => ended(app, said, End::Failed, failed_view("No draft", &why, false)),
+            Ok(Err(Refusal::DraftsOff)) => (
+                mail(Step::DraftsOff, said),
+                drafts_off_view(&target.account),
+            ),
+            Ok(Err(refusal)) => {
+                let line = refusal.words(label_of(&target.account));
+                ended(
+                    app,
+                    said,
+                    End::Failed,
+                    failed_view("No draft", &line, false),
+                )
+            }
+            Ok(Ok(Gate::Confirm)) => (
+                mail(Step::ReadFirst(target.clone()), said),
+                read_first_view(&target.account),
+            ),
+            Ok(Ok(Gate::Run)) => write(app, target, said).await,
+        }
+    }
+
+    fn mail(step: Step, said: Said) -> crate::voice_commands::Step {
+        crate::voice_commands::Step::Mail {
+            step,
+            said: Some(said),
+        }
+    }
+
+    /// Ends the command now and shows `view` as a card that only informs.
+    fn ended(
+        app: &AppHandle,
+        said: Said,
+        end: End,
+        view: CommandView,
+    ) -> (crate::voice_commands::Step, CommandView) {
+        crate::voice_commands::ended(app, end, &said, None);
+        (crate::voice_commands::Step::Notice(None), view)
+    }
+
+    /// Reads the thread and writes the reply within the deadline, which pauses while Gmail's
+    /// approval card is open (R-14a, R-36), then the preview card.
+    async fn write(
+        app: &AppHandle,
+        target: Target,
+        said: Said,
+    ) -> (crate::voice_commands::Step, CommandView) {
+        crate::runtime::show_command_notice(app, writing());
+        let cards = OpenCards::default();
+        let prepared =
+            hyperme_core::approval::within(DEADLINE, &cards, prepare(app, &target, &cards))
+                .await
+                .unwrap_or(Err(Prepare::TooLong));
+        // The switch went off meanwhile: the answer is not used (R-2).
+        let place = match place(app, &target.account) {
+            Ok(place) => place,
+            Err(why) => {
+                return ended(
+                    app,
+                    said,
+                    End::Dropped,
+                    failed_view("No draft", &why, false),
+                );
+            }
+        };
+        let label = label_of(&target.account).to_owned();
+        match prepared {
+            Ok((connector, ready)) => {
+                if let Some(chat) = &target.chat {
+                    // The last draft shown, in memory only, for "make it shorter" (R-24).
+                    crate::mail_summary::shown(
+                        chat.thread,
+                        &crate::mail_summary::mail_of(&target),
+                        &ready.body,
+                    );
+                }
+                let card = DraftCard {
+                    target,
+                    connector,
+                    fields: ready.fields,
+                    original: ready.body.clone(),
+                    body: ready.body,
+                    thread: ready.thread,
+                };
+                let Ok(found) = place.connector() else {
+                    return ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("No draft", "The connector went away", false),
+                    );
+                };
+                let view = card_view(&card, found, &place.entry);
+                (mail(Step::Card(Box::new(card)), said), view)
+            }
+            Err(Prepare::TooLong) => (
+                mail(Step::Failed(target), said),
+                failed_view("Took too long", "The draft was not written in time", true),
+            ),
+            Err(Prepare::Not(why)) => (
+                mail(Step::Failed(target), said),
+                failed_view("No draft", &why, true),
+            ),
+            Err(Prepare::Error(error)) => {
+                // Logged by its kind only, never a body (R-30).
+                tracing::warn!("draft: {}", kind_of(&error));
+                let line = error.words(&label);
+                if error.retry() {
+                    (
+                        mail(Step::Failed(target), said),
+                        failed_view("No draft", &line, true),
+                    )
+                } else {
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("No draft", &line, false),
+                    )
+                }
+            }
+        }
+    }
+
+    /// The kind of a failure, for the log: no words of the server or the model.
+    fn kind_of(error: &PrepareError) -> &'static str {
+        match error {
+            PrepareError::NotApproved(_) => "not approved",
+            PrepareError::SignInAgain => "sign in again",
+            PrepareError::Read => "read failed",
+            PrepareError::Model(_) => "model failed",
+        }
+    }
+
+    enum Prepare {
+        TooLong,
+        /// The app could not start: no key, no server. Its words hold no mail text.
+        Not(String),
+        Error(PrepareError),
+    }
+
+    /// The read and the reply, with Gmail's approval card counted open while it shows.
+    async fn prepare(
+        app: &AppHandle,
+        target: &Target,
+        cards: &OpenCards,
+    ) -> Result<(String, Prepared), Prepare> {
+        use hyperme_core::schedule::Zone;
+        use hyperme_core::scheduler::Clock;
+        use hyperme_platform::presence::MacClock;
+        let place = place(app, &target.account).map_err(Prepare::Not)?;
+        let (caller, pull) =
+            thread_caller(app, &place, &target.account, cards).map_err(Prepare::Not)?;
+        let live = crate::runtime::live_providers(app).ok_or_else(|| {
+            Prepare::Not("Drafts need the speech and cleanup keys; add them in Settings".to_owned())
+        })?;
+        // Mail goes to the answers provider alone, never a fallback (R-28).
+        let model = hyperme_providers::any::answers_model(
+            &place.config,
+            &crate::settings::provider_keychain(),
+            &live.cleanup,
+        )
+        .map_err(|e| Prepare::Not(e.message))?;
+        let cached = crate::tasks::shared_store(app)
+            .and_then(|store| store.all(Some(&target.account)).ok())
+            .unwrap_or_default();
+        let fallback = cached
+            .iter()
+            .find(|t| t.id == target.thread)
+            .map(|t| t.subject.clone())
+            .unwrap_or_default();
+        let now = MacClock.now();
+        let today = now.to_offset(MacClock.offset_at(now)).date();
+        let inputs = Inputs {
+            thread: &target.thread,
+            fallback_subject: &fallback,
+            cached: &cached,
+            today,
+            about: AboutUser {
+                email_style: draft::EMAIL_STYLE,
+            },
+            words: None,
+            earlier: &[],
+            last_draft: None,
+        };
+        // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
+        // turns and the last draft as data.
+        let last = target.chat.as_ref().and_then(|c| {
+            crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
+        });
+        let inputs = match &target.chat {
+            Some(chat) => Inputs {
+                words: Some(&chat.words),
+                earlier: &chat.earlier,
+                last_draft: last.as_ref().map(|l| l.text.as_str()),
+                ..inputs
+            },
+            None => inputs,
+        };
+        let ready = draft::prepare(&caller, &model, pull, inputs)
+            .await
+            .map_err(Prepare::Error)?;
+        Ok((place.entry.connector.clone(), ready))
+    }
+
+    /// The thread read of `account` through `place`, whose server approvals show Gmail's card
+    /// and count as open in `cards` (R-14, R-14a): the Draft's and the summary's (spec 381 slice
+    /// 5) one way to read a thread.
+    pub(crate) fn thread_caller<'p>(
+        app: &AppHandle,
+        place: &'p Place,
+        account: &str,
+        cards: &OpenCards,
+    ) -> Result<
+        (
+            hyperme_providers::mcp::McpCaller,
+            &'p hyperme_core::registry::Pull,
+        ),
+        String,
+    > {
+        let connector = place.connector()?;
+        let pull = hyperme_core::mail::thread_reader(
+            &place.registry,
+            &place.config,
+            &place.entry.connector,
+        )
+        .ok_or("This account cannot read a thread")?;
+        let remote =
+            crate::tasks::account_server(app, &place.entry.connector, &pull.server, account)?;
+        let tool = pull.body_tool.clone().unwrap_or_default();
+        let approver = cards.approver(Arc::new(DraftApprover {
+            app: app.clone(),
+            who: format!("{} · {}", connector.name, place.entry.label),
+        }));
+        let caller = hyperme_providers::mcp::McpCaller::new(vec![remote], vec![tool])
+            .with_approver(approver);
+        Ok((caller, pull))
+    }
+
+    /// The main key or button of a Draft's card.
+    pub async fn main(
+        app: &AppHandle,
+        step: Step,
+        said: Option<Said>,
+    ) -> Option<(crate::voice_commands::Step, CommandView)> {
+        let said = said?;
+        match step {
+            Step::ReadFirst(target) | Step::Failed(target) => Some(write(app, target, said).await),
+            Step::DraftsOff => {
+                crate::voice_commands::ended(app, End::Failed, &said, None);
+                crate::settings::open(app, "connectors");
+                None
+            }
+            Step::Saved(link) => {
+                if let Some(link) = link {
+                    let _ = crate::tasks::tasks_open_meeting(link);
+                }
+                None
+            }
+            Step::Card(card) => Some(save(app, *card, said).await),
+            Step::Start(target) => Some(first(app, target, said).await),
+            Step::Pick(choices) => {
+                // ↵ on a choice card picks nothing: the same card again.
+                let view = crate::mail_summary::choose_view(&choices);
+                Some((mail(Step::Pick(choices), said), view))
+            }
+            Step::Summary(plan) => crate::mail_summary::summarize(app, *plan, said).await,
+        }
+    }
+
+    /// ↵ on the preview: the one write, never repeated (R-20).
+    async fn save(
+        app: &AppHandle,
+        card: DraftCard,
+        mut said: Said,
+    ) -> (crate::voice_commands::Step, CommandView) {
+        use hyperme_providers::actions::{ActionError, DRAFT_WRITE_LIMIT, DraftEnd, run_draft};
+        let not_saved = |app: &AppHandle, said: Said, line: &str| {
+            let mut said = said;
+            said.steps.push("Not saved".to_owned());
+            ended(
+                app,
+                said,
+                End::Failed,
+                failed_view("Draft not saved", line, false),
+            )
+        };
+        // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+        let place = match place(app, &card.target.account) {
+            Ok(place) => place,
+            Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+        };
+        let connector = match place.connector() {
+            Ok(c) => c,
+            Err(why) => return not_saved(app, said, &why),
+        };
+        let server = match crate::tasks::account_server(
+            app,
+            &card.connector,
+            connector
+                .actions
+                .iter()
+                .find(|a| a.tool == CREATE_DRAFT)
+                .and_then(|a| a.server.as_deref())
+                .unwrap_or("gmail"),
+            &card.target.account,
+        ) {
+            Ok(server) => server,
+            Err(why) => return not_saved(app, said, &why),
+        };
+        crate::runtime::show_command_notice(app, notice("Saving…", vec![], None));
+        let approver = Arc::new(DraftApprover {
+            app: app.clone(),
+            who: format!("{} · {}", connector.name, place.entry.label),
+        });
+        let end = run_draft(
+            &server,
+            connector,
+            &place.entry,
+            draft::arguments(&card.fields, &card.body),
+            &hyperme_providers::actions::Pressed,
+            approver,
+            DRAFT_WRITE_LIMIT,
+        )
+        .await;
+        match end {
+            Ok(DraftEnd::Saved { link }) => {
+                // The thread keeps the line, never the draft (R-24).
+                crate::mail_summary::saved(app, &card.target);
+                said.steps.push("Saved after ↵".to_owned());
+                said.link.clone_from(&link);
+                crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                let view = saved_view(&card.target.account, link.as_deref());
+                (
+                    crate::voice_commands::Step::Mail {
+                        step: Step::Saved(link),
+                        said: None,
+                    },
+                    view,
+                )
+            }
+            Ok(DraftEnd::Dropped) => {
+                if let Some(chat) = &card.target.chat {
+                    crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                }
+                ended(
+                    app,
+                    said,
+                    End::Dropped,
+                    notice("Nothing was saved", vec![], None),
+                )
+            }
+            Err(ActionError::TimedOut(line)) => {
+                said.steps.push("No answer in time".to_owned());
+                ended(app, said, End::Failed, failed_view("Draft", &line, false))
+            }
+            Err(why) => {
+                tracing::warn!("draft write: {}", write_kind(&why));
+                not_saved(app, said, &why.to_string())
+            }
+        }
+    }
+
+    /// The kind of a write's failure, for the log.
+    fn write_kind(error: &hyperme_providers::actions::ActionError) -> &'static str {
+        use hyperme_providers::actions::ActionError;
+        match error {
+            ActionError::Refused(_) => "refused",
+            ActionError::Connector(_) => "connector",
+            ActionError::TimedOut(_) => "timed out",
+        }
+    }
+
+    /// Gmail's approval card for a Draft (spec 166): the card lives in Settings, so Settings
+    /// opens first when it is closed, then the interactive approver asks.
+    struct DraftApprover {
+        app: AppHandle,
+        who: String,
+    }
+
+    impl Approver for DraftApprover {
+        fn answer(&self, ask: ApprovalAsk) -> ApprovalFuture<'_> {
+            Box::pin(async move {
+                if !crate::settings::is_open() {
+                    crate::settings::open(&self.app, "connectors");
+                    for _ in 0..50 {
+                        if crate::settings::is_open() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                if !crate::settings::is_open() {
+                    return Approval::NoAnswer;
+                }
+                crate::approvals::UiApprover {
+                    app: self.app.clone(),
+                    who: self.who.clone(),
+                    what: "Mail".to_owned(),
+                    read: false,
+                }
+                .answer(ask)
+                .await
+            })
+        }
+    }
+
+    /// The card again after an Edit, from the arguments ↵ will now send (R-18).
+    pub fn rebuilt(app: &AppHandle, card: &DraftCard) -> Result<CommandView, String> {
+        let place = place(app, &card.target.account)?;
+        Ok(card_view(card, place.connector()?, &place.entry))
+    }
+
+    /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
+    pub fn open_thread(app: &AppHandle, card: &DraftCard) -> Result<(), String> {
+        let place = place(app, &card.target.account)?;
+        let link = place
+            .registry
+            .get(&card.connector)
+            .into_iter()
+            .flat_map(|c| c.pulls.iter())
+            .find(|p| p.into == "mail")
+            .and_then(|p| p.link.as_deref())
+            .and_then(|template| {
+                hyperme_core::mail::thread_link(template, &card.target.thread, None)
+            })
+            .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
+            .ok_or("This thread has no Gmail link")?;
+        crate::tasks::tasks_open_meeting(link)
+    }
+
+    /// The 0.3 preview switch changed: with it off, an open Draft card closes and creates
+    /// nothing (R-2).
+    pub fn switch_changed(app: &AppHandle) {
+        let on = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
+        if !on {
+            crate::runtime::drop_command_if(app, closes_on_switch_off);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use app::{Place, first, place, thread_caller};
+#[cfg(target_os = "macos")]
+pub use app::{main, open_thread, rebuilt, start, switch_changed};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyperme_core::config::Connectors;
+    use hyperme_core::connector_settings::{self as cs, AccountEntry};
+
+    fn account() -> AccountEntry {
+        AccountEntry {
+            connector: "google".to_owned(),
+            label: "personal".to_owned(),
+            enabled: true,
+            features: vec!["gmail".to_owned(), "gmail.drafts".to_owned()],
+            default_repo: None,
+            repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
+        }
+    }
+
+    fn card(to: &[&str], differs: bool, body: &str) -> DraftCard {
+        DraftCard {
+            target: Target {
+                account: "google:personal".to_owned(),
+                thread: "t9".to_owned(),
+                chat: None,
+            },
+            connector: "google".to_owned(),
+            fields: ReplyFields {
+                to: to.iter().map(|s| (*s).to_owned()).collect(),
+                subject: "Re: Invoice 1042".to_owned(),
+                reply_to_message_id: Some("m-2".to_owned()),
+                reply_to_differs: differs,
+            },
+            body: body.to_owned(),
+            original: body.to_owned(),
+            thread: vec![ThreadMessage {
+                sender: "Alex <alex@example.test>".to_owned(),
+                body: "Pay at https://pay.example.test/1042".to_owned(),
+                ..ThreadMessage::default()
+            }],
+        }
+    }
+
+    fn view_of(card: &DraftCard) -> DraftView {
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let view = card_view(card, registry.get("google").unwrap(), &account());
+        assert_eq!(view.title, "New draft in Google · personal");
+        assert_eq!(view.main.as_deref(), Some("Save draft"));
+        assert_eq!(view.step, CommandStep::Confirm);
+        assert!(view.second.is_none(), "no Paste as text on a draft");
+        *view.draft.unwrap()
+    }
+
+    /// AC-6, AC-7, AC-11 (R-12, R-18, R-19): the card shows the account, To, subject and text
+    /// from the arguments ↵ sends; the blank is listed for highlighting and ↵ is still offered;
+    /// a link from the thread and one from nowhere are marked.
+    #[test]
+    fn ac6_the_card_shows_what_enter_sends() {
+        let view = view_of(&card(
+            &["alex@example.test"],
+            false,
+            "Hi Alex,\n\nPaid via https://pay.example.test/1042 on [date]. See https://x.test/a",
+        ));
+        assert_eq!(view.account, "Google · personal");
+        assert_eq!(view.to, "alex@example.test");
+        assert_eq!(view.subject, "Re: Invoice 1042");
+        assert!(view.text.starts_with("Hi Alex,"));
+        assert_eq!(view.blanks, ["[date]"]);
+        assert!(view.ready);
+        let marks: Vec<(&str, &str)> = view
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.words.as_str()))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("https://pay.example.test/1042", "from the mail"),
+                ("https://x.test/a", "not from you or the mail"),
+            ]
+        );
+        assert!(view.warnings.is_empty());
+        let debug = format!("{view:?}");
+        assert!(
+            !debug.contains("Alex") && !debug.contains("Invoice"),
+            "{debug}"
+        );
+    }
+
+    /// AC-9, AC-10 (R-17): an empty To is shown and refuses ↵; a Reply-To that differs warns.
+    #[test]
+    fn ac9_empty_to_and_reply_to_warnings() {
+        let view = view_of(&card(&[], true, "x"));
+        assert!(!view.ready);
+        assert_eq!(view.to, "");
+        assert_eq!(
+            view.warnings,
+            [
+                "Reply-To differs from the sender",
+                "To is empty: nobody to save it for"
+            ]
+        );
+    }
+
+    /// AC-13, R-20, R-32: the done card names Gmail for deleting; the log row holds the button,
+    /// the label and the account, never mail.
+    #[test]
+    fn ac13_done_card_and_log_row() {
+        let view = saved_view("google:personal", Some("https://mail.google.com/x"));
+        assert_eq!(view.title, "Draft saved in Gmail · personal");
+        assert!(view.lines[0].contains("delete it in Gmail"));
+        assert_eq!(view.main.as_deref(), Some("Open in Gmail"));
+        assert_eq!(saved_view("google:personal", None).main, None);
+        let said = said(&Target {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+            chat: None,
+        });
+        assert_eq!(
+            (
+                said.text.as_str(),
+                said.label,
+                said.tool.as_str(),
+                said.class
+            ),
+            ("Draft", "Draft reply", "create_draft", "outside")
+        );
+        assert_eq!(said.account.as_deref(), Some("google:personal"));
+        assert!(said.fields.is_none() && said.field.is_none());
+    }
+
+    /// AC-9, AC-11 (R-17, R-18, R-19 as amended, owner, 4 December 2026): Edit fills an empty
+    /// To, and the card rebuilt from it takes ↵; a link the user typed is not marked, the
+    /// model's still is; a refused field changes nothing.
+    #[test]
+    fn ac9_edit_fills_to_and_rebuilds_the_card() {
+        let mut empty = card(&[], false, "See https://x.test/a");
+        assert!(!view_of(&empty).ready);
+        let refused = empty.edit("Sam", "Re: Invoice 1042", "x");
+        assert!(refused.unwrap_err().contains("not an email address"));
+        assert!(empty.fields.to.is_empty() && empty.body == "See https://x.test/a");
+        assert!(
+            empty
+                .edit("sam@example.test", "Re: Invoice 1042", "  ")
+                .is_err()
+        );
+        empty
+            .edit(
+                "Sam <sam@example.test>",
+                "Re: Invoice 1042, paid",
+                "See https://x.test/a and https://mine.example.test",
+            )
+            .unwrap();
+        let view = view_of(&empty);
+        assert!(view.ready && view.warnings.is_empty());
+        assert_eq!(view.to, "sam@example.test");
+        assert_eq!(view.subject, "Re: Invoice 1042, paid");
+        let marked: Vec<&str> = view.marks.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(marked, ["https://x.test/a"]);
+        assert_eq!(empty.fields.reply_to_message_id.as_deref(), Some("m-2"));
+    }
+
+    /// AC-13 (R-20; spec 97 R-27): a saved draft leaves its Reply task open. The Draft path
+    /// reads the mail cache and nothing else of the task store: no task is changed, finished
+    /// or dropped anywhere in it, and nothing deletes a draft.
+    #[test]
+    fn ac13_the_draft_path_never_changes_a_task() {
+        let source = include_str!("mail_draft.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        for call in [
+            "task_store(",
+            "tasks_act",
+            "TaskStore",
+            ".finish(",
+            ".set_status(",
+            "delete_draft",
+        ] {
+            assert!(!code.contains(call), "the Draft path calls {call}");
+        }
+        let draft = include_str!("tasks/commands.rs");
+        let draft = &draft[draft.find("pub async fn tasks_draft(").unwrap()..];
+        let draft = &draft[..draft.find("\n}\n").unwrap()];
+        assert!(!draft.contains(".act(") && !draft.contains("finish"));
+    }
+
+    /// Review of PR 470: ⌘↵ keeps the edit only when the card could be built from it; a failed
+    /// rebuild or a refused field leaves the draft untouched and gives the words to show.
+    #[test]
+    fn apply_edit_commits_only_after_the_card_is_built() {
+        let before = card(&[], false, "Original text");
+        let failed = apply_edit(&before, "sam@example.test", "Re: x", "New text", |_| {
+            Err("The connector went away".to_owned())
+        });
+        let Err(why) = failed else {
+            panic!("a failed rebuild is an error")
+        };
+        assert_eq!(why, "The connector went away");
+        assert!(before.fields.to.is_empty() && before.body == "Original text");
+        let refused = apply_edit(&before, "Sam", "Re: x", "New text", |_| unreachable!());
+        let Err(why) = refused else {
+            panic!("a refused field is an error")
+        };
+        assert!(why.contains("not an email address"));
+        let registry = cs::registry(None, &Connectors::default()).unwrap();
+        let (edited, view) = apply_edit(&before, "sam@example.test", "Re: x", "New text", |c| {
+            Ok(card_view(c, registry.get("google").unwrap(), &account()))
+        })
+        .unwrap();
+        assert_eq!(edited.fields.to, ["sam@example.test"]);
+        assert_eq!(view.draft.unwrap().text, "New text");
+    }
+
+    /// R-13, R-14b: the drafts-off and Ask cards.
+    #[test]
+    fn r13_drafts_off_and_read_first() {
+        let off = drafts_off_view("google:personal");
+        assert_eq!(off.title, "Turn on drafts for personal");
+        assert_eq!(off.main.as_deref(), Some("Open"));
+        let ask = read_first_view("google:personal");
+        assert_eq!(ask.title, "Read this thread?");
+        assert_eq!(ask.main.as_deref(), Some("Read"));
+        assert_eq!(
+            end_when_let_go(&Step::ReadFirst(Target {
+                account: "a".into(),
+                thread: "t".into(),
+                chat: None,
+            })),
+            End::Dropped
+        );
+        assert_eq!(end_when_let_go(&Step::DraftsOff), End::Failed);
+    }
+}

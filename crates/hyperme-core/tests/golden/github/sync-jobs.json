@@ -1,0 +1,11 @@
+[
+  {
+    "allowlist": [
+      "search_issues",
+      "issue_read"
+    ],
+    "kind": "Sync(\"github-issues\")",
+    "name": "sync:github-issues",
+    "schedule": "EveryWhilePresent { minutes: 30 }"
+  }
+]

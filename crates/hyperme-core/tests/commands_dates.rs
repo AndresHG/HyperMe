@@ -3,6 +3,7 @@
 //! understood the whole phrase. Tests cite AC-6 on spec 27 and AC-6c on issue #281.
 
 use hyperme_core::commands::dates::{self, DateCheck, check_dates};
+use hyperme_core::tasks::DayRules;
 use serde_json::json;
 use time::PrimitiveDateTime;
 use time::macros::datetime;
@@ -127,6 +128,128 @@ fn midnight_daylight_saving_and_zone() {
     assert_eq!(read("tomorrow", tokyo).as_deref(), Some("2026-11-28"));
 }
 
+/// AC-6 (R-11, spec 92 Day start): the day words count from the day the task list is on, which
+/// before the day start (04:00 by default) is the date before the clock's. At 00:25 on Saturday
+/// 5 December "tomorrow" is Saturday 5 and "today" Friday 4; at 04:01 they are Sunday 6 and
+/// Saturday 5. A time alone is still the next time the clock shows it.
+#[test]
+fn day_words_count_from_the_day_start() {
+    let rules = DayRules::default();
+    let read_on = |words: &str, now: PrimitiveDateTime| {
+        dates::resolve_on(words, now, &rules, dates::Reading::Task).map(|s| s.to_string())
+    };
+    let night = datetime!(2026-12-05 00:25);
+    assert_eq!(read_on("tomorrow", night).as_deref(), Some("2026-12-05"));
+    assert_eq!(read_on("mañana", night).as_deref(), Some("2026-12-05"));
+    assert_eq!(read_on("today", night).as_deref(), Some("2026-12-04"));
+    assert_eq!(
+        read_on("pasado mañana", night).as_deref(),
+        Some("2026-12-06")
+    );
+    assert_eq!(read_on("el sábado", night).as_deref(), Some("2026-12-05"));
+    assert_eq!(read_on("this Friday", night).as_deref(), Some("2026-12-04"));
+    assert_eq!(read_on("in 3 days", night).as_deref(), Some("2026-12-07"));
+    assert_eq!(
+        read_on("tomorrow at 10", night).as_deref(),
+        Some("2026-12-05T10:00")
+    );
+    assert_eq!(read_on("at 10", night).as_deref(), Some("2026-12-05T10:00"));
+    let morning = datetime!(2026-12-05 04:01);
+    assert_eq!(read_on("tomorrow", morning).as_deref(), Some("2026-12-06"));
+    assert_eq!(read_on("today", morning).as_deref(), Some("2026-12-05"));
+    // check_dates reads the same way.
+    let arguments = json!({"tasks": [{"title": "This", "day": "tomorrow"}]});
+    let checked = check_dates(&arguments, "remind me about this tomorrow", night, &rules);
+    assert_eq!(
+        checked[0].check,
+        DateCheck::WordsOnly("2026-12-05".to_owned())
+    );
+}
+
+/// AC-6 (R-11 as amended 5 December 2026, spec 92 Day start): a time before the day start is the
+/// night at the end of the day named. At 01:00 on Saturday 5 December the list is still on Friday:
+/// "today at 2" and "hoy a las 2" are the coming 02:00 on Saturday, not 23 hours ago, and
+/// "tomorrow at 1am" is the night after Saturday, not this minute; "today at 10" is the coming
+/// 10:00, not a time already past.
+#[test]
+fn a_time_before_the_day_start_is_the_night_after_the_day() {
+    let rules = DayRules::default();
+    let read_on = |words: &str| {
+        dates::resolve_on(
+            words,
+            datetime!(2026-12-05 01:00),
+            &rules,
+            dates::Reading::Task,
+        )
+        .map(|s| s.to_string())
+    };
+    assert_eq!(read_on("today at 2").as_deref(), Some("2026-12-05T02:00"));
+    assert_eq!(read_on("hoy a las 2").as_deref(), Some("2026-12-05T02:00"));
+    assert_eq!(
+        read_on("tomorrow at 1am").as_deref(),
+        Some("2026-12-06T01:00")
+    );
+    assert_eq!(read_on("today at 10").as_deref(), Some("2026-12-05T10:00"));
+    assert_eq!(read_on("at 2").as_deref(), Some("2026-12-05T02:00"));
+}
+
+/// AC-6 (R-11 as amended 5 December 2026): the least surprising reading around the day start,
+/// as a table of phrase, moment said and value. Outside the after-midnight window (midnight to
+/// 04:00) a day word with a time keeps its calendar meaning.
+#[test]
+fn day_start_table() {
+    let rules = DayRules::default();
+    let cases = [
+        (
+            "tomorrow at 1am",
+            datetime!(2026-12-03 15:00),
+            "2026-12-04T01:00",
+        ),
+        (
+            "tomorrow at 3am",
+            datetime!(2026-12-04 21:00),
+            "2026-12-05T03:00",
+        ),
+        (
+            "tomorrow at 1am",
+            datetime!(2026-12-05 01:00),
+            "2026-12-06T01:00",
+        ),
+        (
+            "today at 2",
+            datetime!(2026-12-05 01:00),
+            "2026-12-05T02:00",
+        ),
+        (
+            "today at 10",
+            datetime!(2026-12-05 01:00),
+            "2026-12-05T10:00",
+        ),
+        ("tomorrow", datetime!(2026-12-05 00:25), "2026-12-05"),
+        (
+            "tomorrow at 9am",
+            datetime!(2026-12-05 00:25),
+            "2026-12-05T09:00",
+        ),
+        ("today", datetime!(2026-12-05 00:25), "2026-12-04"),
+        (
+            "tomorrow at 9am",
+            datetime!(2026-12-05 04:01),
+            "2026-12-06T09:00",
+        ),
+        (
+            "today at 2",
+            datetime!(2026-12-04 15:00),
+            "2026-12-04T02:00",
+        ),
+    ];
+    for (words, now, expected) in cases {
+        let read =
+            dates::resolve_on(words, now, &rules, dates::Reading::Task).map(|s| s.to_string());
+        assert_eq!(read.as_deref(), Some(expected), "{words} at {now}");
+    }
+}
+
 /// AC-6c (R-11, R-30): a date is kept only when its words were said. No words with a model date,
 /// or words that are not in the transcript, keep no date at all.
 #[test]
@@ -140,6 +263,7 @@ fn an_unsaid_date_is_dropped() {
         &arguments,
         "add call the dentist, send the form and buy milk tomorrow at 10",
         NOW,
+        &DayRules::default(),
     );
     let fields: Vec<(&str, &DateCheck)> = checked
         .iter()
@@ -159,7 +283,12 @@ fn an_unsaid_date_is_dropped() {
 #[test]
 fn a_partly_read_phrase_keeps_the_model_value() {
     let arguments = json!({"day": "viernes 4", "day_iso": "2026-12-04"});
-    let checked = check_dates(&arguments, "Mueve el informe al Viernes 4", NOW);
+    let checked = check_dates(
+        &arguments,
+        "Mueve el informe al Viernes 4",
+        NOW,
+        &DayRules::default(),
+    );
     assert_eq!(checked.len(), 1);
     assert_eq!(
         checked[0].check,
@@ -167,6 +296,53 @@ fn a_partly_read_phrase_keeps_the_model_value() {
     );
 
     let arguments = json!({"day": "mañana", "day_iso": "2026-11-27"});
-    let checked = check_dates(&arguments, "Recuérdame MAÑANA llamar", NOW);
+    let checked = check_dates(
+        &arguments,
+        "Recuérdame MAÑANA llamar",
+        NOW,
+        &DayRules::default(),
+    );
     assert_eq!(checked[0].check, DateCheck::Agree("2026-11-27".to_owned()));
+}
+
+fn read_event(words: &str) -> Option<String> {
+    dates::resolve_as(words, NOW, dates::Reading::Event).map(|s| s.to_string())
+}
+
+/// Spec 232 R-25, AC-13: an event's bare hour from 1 to 6 is in the afternoon, and an hour may
+/// be a word after "at" or "a las"; "am", "pm" and a part of the day still decide.
+#[test]
+fn an_event_reads_lunch_at_one_as_13_00() {
+    let cases = [
+        ("on Thursday at one", "2026-12-03T13:00"),
+        ("el jueves a la una", "2026-12-03T13:00"),
+        ("tomorrow at 1", "2026-11-27T13:00"),
+        ("tomorrow at 6:30", "2026-11-27T18:30"),
+        ("tomorrow at seven", "2026-11-27T07:00"),
+        ("tomorrow at 1 am", "2026-11-27T01:00"),
+        ("mañana a las tres de la mañana", "2026-11-27T03:00"),
+        ("mañana a las doce", "2026-11-27T12:00"),
+        ("Friday at 10", "2026-11-27T10:00"),
+    ];
+    for (words, expected) in cases {
+        assert_eq!(read_event(words).as_deref(), Some(expected), "{words}");
+    }
+    // A number word with no "at" before it is not an hour.
+    assert_eq!(read_event("Thursday one"), None);
+    // Spanish "once" is eleven after "a las", never in English "at once" (review of PR 468).
+    assert_eq!(
+        read_event("mañana a las once").as_deref(),
+        Some("2026-11-27T11:00")
+    );
+    assert_eq!(read_event("tomorrow at once"), None);
+}
+
+/// Spec 232 R-36: tasks read hours as before the event reading existed.
+#[test]
+fn tasks_read_hours_as_before() {
+    assert_eq!(
+        read("tomorrow at 1", NOW).as_deref(),
+        Some("2026-11-27T01:00")
+    );
+    assert_eq!(read("on Thursday at one", NOW), None);
 }

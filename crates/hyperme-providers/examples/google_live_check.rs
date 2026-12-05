@@ -5,11 +5,24 @@
 //! cargo run -p hyperme-providers --example google_live_check
 //! ```
 //!
-//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, account
-//! `google-client`), signs in through the system browser with the read scopes only, lists each
+//! It reads the user's OAuth client from the Keychain (service `ai.hyperme.connector`, key
+//! `google-client`, in its own item or in the app's shared item `HyperMe keys`), signs in through the system browser with the read scopes only, lists each
 //! Google MCP server's tools on `/mcp/v1` and `/mcp/v1self`, runs the preset's two pulls, and
-//! disconnects. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
+//! removes its sign-in. It prints names, argument names, shapes (keys), counts, yes/no and timings only:
 //! never a token, an event, a mail, an address or any other content.
+//!
+//! Removing the sign-in deletes only the check's own Keychain entry (`google:livecheck`) and
+//! does not revoke it at Google: Google's revoke ends the whole grant for the user and OAuth
+//! client, not one token, so with the owner's own client and account it would also sign out his
+//! installed HyperMe. `REVOKE=1` revokes as well.
+//!
+//! `SCHEMAS=1` also prints the input and output schemas of `list_events`, `search_threads`,
+//! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and removes its sign-in,
+//! reading no mail and no event (specs/381-mail-triage, slice 1).
+//!
+//! `VIEW_URL=1` (specs/381-mail-triage, slice 3) lists the mail pull once, reads its first thread
+//! with `get_thread`, and prints only the outline of each `viewUrl` (addresses and ids masked)
+//! and the names of any profile or send-as tools: nothing of the mail itself.
 //!
 //! Approvals (specs/166-gmail-approvals, slice 1, AC-15), with `KEEP=1` between runs:
 //!
@@ -18,6 +31,22 @@
 //!   the number typed (`SERVER=calendar` for the calendar pull on the preset's endpoint);
 //! - `APPROVE=unattended` runs the same call answering nothing, then the calendar pull on the
 //!   preset's endpoint, as the scheduler would.
+//!
+//! Calendar writes (specs/232-calendar, slice B1, R-32), with `KEEP=1` between runs:
+//!
+//! - `CALENDAR_WRITE=owned` (or `events`) signs in with the calendar read scopes and
+//!   `calendar.events.owned` (or `calendar.events`), never the full `calendar` scope, without
+//!   the sign-in's "Testing" revoke; prints the scopes Google granted (from `tokeninfo`) and the
+//!   schemas of `create_event`, `get_event` and `delete_event` on `/mcp/v1self` and `/mcp/v1`;
+//! - `EVENT_ARGS='{...}'` with it also calls `create_event` on `/mcp/v1self` with those
+//!   arguments, prints the answer's shape, whether it has an id and a link (the link's host and
+//!   path only), the start and end as sent back, and reads the event again with `get_event`;
+//!   `EVENT_ARGS` may name no guests (`attendees`, `attendeeEmails`) and its
+//!   `notificationLevel` is always `NONE`: a check never sends an invitation;
+//! - `DESCRIBE=1` with it also prints Google's description and full input schema of
+//!   `create_event` (Google's text, no user data);
+//! - `DELETE_EVENT=<id>` with it calls `delete_event` on `/mcp/v1`, answering Google's approval
+//!   in the terminal.
 
 use std::process::Command;
 use std::sync::Arc;
@@ -31,12 +60,20 @@ use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
 use hyperme_core::sync::{self, MemoryEvents, MemoryMail, ToolCaller};
 use hyperme_providers::mcp::{AccountAuth, McpCaller, RemoteServer};
-use hyperme_providers::oauth::{DEFAULT_LISTEN_TIMEOUT, SystemBrowser};
+use hyperme_providers::oauth::{DEFAULT_LISTEN_TIMEOUT, OAuthClient, SystemBrowser};
 use hyperme_providers::setup;
 use serde_json::Value;
 use time::{UtcDateTime, UtcOffset};
 
 const SERVICE: &str = "ai.hyperme.connector";
+/// The calendar write scopes slice B1 may ask, narrowest first; the full `calendar` scope never.
+const WRITE_SCOPES: [(&str, &str); 2] = [
+    (
+        "owned",
+        "https://www.googleapis.com/auth/calendar.events.owned",
+    ),
+    ("events", "https://www.googleapis.com/auth/calendar.events"),
+];
 const ACCOUNT: &str = "google:livecheck";
 
 /// The macOS Keychain through the `security` tool; values never reach the output.
@@ -49,12 +86,30 @@ impl SecretStore for Keychain {
             .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
             .output()
             .map_err(|e| SecretError(e.to_string()))?;
+        if out.status.success() {
+            return Ok(Some(
+                String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
+            ));
+        }
+        // The app keeps all of a service's keys in one item (hyperme-platform's keychain.rs);
+        // macOS may ask once before this tool may read it.
+        let out = Command::new("security")
+            .args([
+                "find-generic-password",
+                "-s",
+                SERVICE,
+                "-a",
+                "HyperMe keys",
+                "-w",
+            ])
+            .output()
+            .map_err(|e| SecretError(e.to_string()))?;
         if !out.status.success() {
             return Ok(None);
         }
-        Ok(Some(
-            String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
-        ))
+        let keys: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| SecretError("the shared keychain item is not readable".into()))?;
+        Ok(keys[account].as_str().map(str::to_owned))
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
@@ -308,6 +363,477 @@ async fn approvals(
     }
 }
 
+/// Ends a run that kept no sign-in. Google's revoke ends the whole grant for the user and OAuth
+/// client, not one token, so with the owner's own client and account it would also sign out his
+/// installed HyperMe. By default only the local test entry (`google:livecheck`) is deleted;
+/// `REVOKE=1` revokes as well.
+/// A link with what could name a person or a mail masked: a value with `@` becomes `<address>`,
+/// `id` itself `<thread id>`, any other run of 12 or more letters and digits `<id>`. Host, path
+/// words, `/u/<n>/` and query names stay, which is what the check needs (spec 381 slice 3).
+fn link_outline(link: &str, id: &str) -> String {
+    let link = if id.is_empty() {
+        link.to_owned()
+    } else {
+        link.replace(id, "<thread id>")
+    };
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        let decoded = word.replace("%40", "@");
+        if decoded.contains('@') {
+            out.push_str("<address>");
+        } else if word.len() >= 12 && word.chars().all(|c| c.is_ascii_alphanumeric()) {
+            out.push_str("<id>");
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in link.chars() {
+        if "/?#&=".contains(c) {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// `VIEW_URL=1` (spec 381 slice 3): lists one thread id of the mail pull, reads that thread
+/// with `get_thread` and prints only the outline of its `viewUrl` ([`link_outline`]), and the
+/// names of the Gmail tools that may report the account's address. Nothing of the mail is
+/// printed: no subject, sender, body or address.
+async fn view_url(
+    google: &hyperme_core::registry::Connector,
+    auth: Arc<AccountAuth>,
+    log: Arc<MemoryRequestLog>,
+) {
+    let gmail = google.server("gmail").expect("gmail in the preset");
+    let hyperme_core::registry::Transport::Http(preset_url) = &gmail.transport else {
+        return;
+    };
+    let url = preset_url.trim_end_matches("self").to_owned();
+    let pull = google
+        .pulls
+        .iter()
+        .find(|p| p.server == "gmail")
+        .expect("mail pull");
+    let remote = RemoteServer::new(
+        "gmail",
+        &url,
+        auth,
+        log,
+        Arc::new(|| UtcDateTime::now().date()),
+    );
+    match remote.list_tools().await {
+        Ok(tools) => {
+            let names: Vec<String> = tools
+                .iter()
+                .map(|t| t.name.to_string())
+                .filter(|n| n.contains("profile") || n.contains("send_as") || n.contains("alias"))
+                .collect();
+            println!("profile or send-as tools: {names:?}");
+        }
+        Err(e) => println!("tools/list failed: {e}"),
+    }
+    let terminal = TerminalApprover::default();
+    let args = sync::expand_args(&pull.args, UtcDateTime::now(), &Local);
+    let listed = remote
+        .call_tool_with(
+            &pull.tool,
+            args.as_object().cloned(),
+            std::slice::from_ref(&pull.tool),
+            &terminal,
+        )
+        .await;
+    let answer = match listed {
+        Ok(result) => answer_json(&result),
+        Err(e) => {
+            println!("{}: {e}", pull.tool);
+            return;
+        }
+    };
+    let Some(id) = answer
+        .get("threads")
+        .and_then(Value::as_array)
+        .and_then(|t| t.first())
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        println!("{}: no thread listed; nothing read", pull.tool);
+        return;
+    };
+    if let Some(link) = answer["threads"][0].get("viewUrl").and_then(Value::as_str) {
+        println!("search_threads viewUrl: {}", link_outline(link, &id));
+    } else {
+        println!("search_threads viewUrl: none");
+    }
+    let tool = pull.body_tool.as_deref().unwrap_or("get_thread");
+    let mut args = serde_json::Map::new();
+    args.insert(
+        pull.body_arg
+            .clone()
+            .unwrap_or_else(|| "threadId".to_owned()),
+        Value::String(id.clone()),
+    );
+    let read = remote
+        .call_tool_with(tool, Some(args), &[tool.to_owned()], &terminal)
+        .await;
+    match read {
+        Ok(result) => {
+            let answer = answer_json(&result);
+            match answer.get("viewUrl").and_then(Value::as_str) {
+                Some(link) => println!("{tool} viewUrl: {}", link_outline(link, &id)),
+                None => println!("{tool} viewUrl: none; answer keys {}", shape(&answer)),
+            }
+        }
+        Err(e) => println!("{tool}: {e}"),
+    }
+    // The click check: Gmail's own address bar shows another kind of id, so the API's id is
+    // printed for the person running the check to paste. An id, never content; do not record it.
+    println!("\nthread id for the click check (do not record): {id}");
+    println!("  A: https://mail.google.com/mail/?authuser=<this account's address>#all/{id}");
+    println!("  B: https://mail.google.com/mail/u/<n>/#all/{id}");
+}
+
+async fn finish(oauth: &OAuthClient, store: &Keychain, mail: &MemoryMail) {
+    if std::env::var("REVOKE").is_ok_and(|v| v == "1") {
+        match setup::disconnect(oauth, store, mail, ACCOUNT).await {
+            Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
+            Err(e) => println!("\ndisconnect: {e}"),
+        }
+    } else {
+        match store.delete(ACCOUNT) {
+            Ok(()) => println!("\ntest sign-in removed from the keychain (not revoked)"),
+            Err(e) => println!("\nremoving the test sign-in: {e}"),
+        }
+    }
+}
+
+/// The scopes Google granted the access token, from its `tokeninfo` endpoint (a POST, so the
+/// token is not in a URL). Scope names only.
+async fn granted_scopes(token: &str) -> String {
+    let answer = reqwest::Client::new()
+        .post("https://oauth2.googleapis.com/tokeninfo")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!("access_token={token}"))
+        .send()
+        .await;
+    match answer {
+        Ok(response) => match response.json::<Value>().await {
+            Ok(info) => info
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("(no scope in the answer)")
+                .to_owned(),
+            Err(e) => format!("(unreadable: {e})"),
+        },
+        Err(e) => format!("(tokeninfo failed: {e})"),
+    }
+}
+
+/// An event's start or end as sent back: the keys, the `timeZone` and the `dateTime`, which for
+/// the test event is a time chosen by the check, not content.
+fn when(event: &Value, key: &str) -> String {
+    let Some(at) = event.get(key) else {
+        return format!("{key}: none");
+    };
+    format!(
+        "{key}: shape {}, dateTime {:?}, date {:?}, timeZone {:?}",
+        shape(at),
+        at.get("dateTime").and_then(Value::as_str),
+        at.get("date").and_then(Value::as_str),
+        at.get("timeZone").and_then(Value::as_str)
+    )
+}
+
+/// What an event answer says, without its content: the shape, id and link present, the link's
+/// host and path (its `eid` query names the calendar's owner), start, end and the zone.
+fn describe_event(label: &str, answer: &Value) {
+    // Some tools wrap the event; take it out when they do.
+    let event = answer.get("event").unwrap_or(answer);
+    println!("{label}: answer shape {}", shape(answer));
+    if !std::ptr::eq(event, answer) {
+        println!("{label}: event shape {}", shape(event));
+    }
+    println!(
+        "{label}: id present {}, id length {}",
+        event.get("id").is_some(),
+        event.get("id").and_then(Value::as_str).map_or(0, str::len)
+    );
+    let link = event.get("htmlLink").and_then(Value::as_str);
+    let link_outline = link.map(|l| {
+        let (base, query) = l.split_once('?').unwrap_or((l, ""));
+        let keys: Vec<&str> = query
+            .split('&')
+            .filter_map(|kv| kv.split('=').next())
+            .filter(|k| !k.is_empty())
+            .collect();
+        format!("{base} query keys {keys:?}")
+    });
+    println!("{label}: htmlLink {link_outline:?}");
+    println!("{label}: {}", when(event, "start"));
+    println!("{label}: {}", when(event, "end"));
+    for key in [
+        "timeZone",
+        "status",
+        "eventType",
+        "attendees",
+        "organizer",
+        "creator",
+    ] {
+        if let Some(v) = event.get(key) {
+            let shown = if key == "timeZone" || key == "status" || key == "eventType" {
+                v.to_string()
+            } else {
+                shape(v)
+            };
+            println!("{label}: {key} {shown}");
+        }
+    }
+}
+
+/// The test event's arguments from `EVENT_ARGS`: a JSON object with no guests (`attendees`,
+/// `attendeeEmails`), and `notificationLevel` `NONE`, set when missing and refused otherwise, so
+/// the check can never send an invitation from the owner's calendar.
+fn test_event_args(raw: &str) -> Result<Value, String> {
+    let mut args: Value = serde_json::from_str(raw).map_err(|e| format!("not JSON: {e}"))?;
+    let map = args.as_object_mut().ok_or("not a JSON object")?;
+    for guests in ["attendees", "attendeeEmails"] {
+        if map.contains_key(guests) {
+            return Err(format!(
+                "{guests} is not allowed: the test event has no guests"
+            ));
+        }
+    }
+    match map.get("notificationLevel") {
+        None => {
+            map.insert("notificationLevel".into(), Value::String("NONE".into()));
+        }
+        Some(Value::String(level)) if level == "NONE" => {}
+        Some(_) => return Err("notificationLevel must be NONE".to_owned()),
+    }
+    Ok(args)
+}
+
+/// Slice B1 of specs/232-calendar: the calendar write scope, `create_event`'s schema and answer,
+/// and the time zone. See the module comment.
+async fn calendar_write(
+    which: &str,
+    google: &hyperme_core::registry::Connector,
+    store: Arc<Keychain>,
+    oauth: Arc<OAuthClient>,
+    keep: bool,
+) {
+    let Some((_, write_scope)) = WRITE_SCOPES.iter().find(|(name, _)| *name == which) else {
+        println!("CALENDAR_WRITE must be owned or events; the full calendar scope is never asked");
+        return;
+    };
+    let mut scopes =
+        hyperme_core::connector_setup::consent_scopes(google, &["calendar".to_owned()])
+            .expect("calendar scopes");
+    scopes.push((*write_scope).to_owned());
+    let kept = store.get(ACCOUNT).ok().flatten().is_some();
+    if kept {
+        println!("reusing kept sign-in; scopes as granted below");
+    } else {
+        println!("scopes asked: {scopes:?}");
+    }
+    let started = Instant::now();
+    let token = if kept {
+        println!("reusing the kept sign-in");
+        oauth
+            .refresh(&*store, ACCOUNT)
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        let asked: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        // Straight to the OAuth sign-in: setup::sign_in_account revokes a client in "Testing",
+        // and a revoke would end the owner's own grant.
+        oauth
+            .sign_in_detailed(
+                &SystemBrowser,
+                &*store,
+                ACCOUNT,
+                &asked,
+                DEFAULT_LISTEN_TIMEOUT,
+            )
+            .await
+            .map(|signed| signed.access)
+            .map_err(|e| e.to_string())
+    };
+    let token = match token {
+        Ok(token) => token,
+        Err(e) => {
+            println!(
+                "sign-in: failed after {} ms: {e}",
+                started.elapsed().as_millis()
+            );
+            return;
+        }
+    };
+    println!("sign-in: yes, {} ms", started.elapsed().as_millis());
+    println!("scopes granted: {}", granted_scopes(token.secret()).await);
+
+    let auth = Arc::new(AccountAuth::new(oauth.clone(), store.clone(), ACCOUNT).with_token(token));
+    let log = Arc::new(MemoryRequestLog::default());
+    let calendar = google.server("calendar").expect("calendar server");
+    let hyperme_core::registry::Transport::Http(self_url) = &calendar.transport else {
+        return;
+    };
+    let full_url = self_url.trim_end_matches("self").to_owned();
+    let remote = |url: &str| {
+        RemoteServer::new(
+            "calendar",
+            url,
+            auth.clone(),
+            log.clone(),
+            Arc::new(|| UtcDateTime::now().date()),
+        )
+    };
+    for url in [self_url.as_str(), full_url.as_str()] {
+        match remote(url).list_tools().await {
+            Ok(tools) => {
+                let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+                println!("\n{url}: tools {names:?}");
+                for tool in &tools {
+                    if !["create_event", "get_event", "delete_event"].contains(&tool.name.as_ref())
+                    {
+                        continue;
+                    }
+                    let schema = Value::Object((*tool.input_schema).clone());
+                    println!("  {}: input {}", tool.name, schema_outline(&schema));
+                    println!(
+                        "    required {}",
+                        schema.get("required").unwrap_or(&Value::Null)
+                    );
+                    if let Some(defs) = schema.get("$defs").and_then(Value::as_object) {
+                        for (name, def) in defs {
+                            println!("    input $defs.{name}: {}", schema_outline(def));
+                        }
+                    }
+                    if let Some(out) = &tool.output_schema {
+                        let out = Value::Object((**out).clone());
+                        println!("    output {}", schema_outline(&out));
+                    }
+                    if let Some(a) = &tool.annotations {
+                        println!(
+                            "    read_only={:?} destructive={:?} idempotent={:?}",
+                            a.read_only_hint, a.destructive_hint, a.idempotent_hint
+                        );
+                    }
+                }
+            }
+            Err(e) => println!("\n{url}: tools/list failed: {e}"),
+        }
+    }
+
+    // Google's tool descriptions, for the zone rules; they are Google's text, not user data.
+    if std::env::var("DESCRIBE").is_ok_and(|v| v == "1")
+        && let Ok(tools) = remote(self_url).list_tools().await
+    {
+        for tool in tools.iter().filter(|t| t.name == "create_event") {
+            println!("\ncreate_event description: {:?}", tool.description);
+            let schema = Value::Object((*tool.input_schema).clone());
+            println!("create_event input schema: {schema:#}");
+        }
+    }
+
+    if let Ok(raw) = std::env::var("EVENT_ARGS") {
+        let args = match test_event_args(&raw) {
+            Ok(args) => args,
+            Err(why) => {
+                println!("EVENT_ARGS refused: {why}");
+                return;
+            }
+        };
+        let t = Instant::now();
+        let allow = ["create_event".to_owned(), "get_event".to_owned()];
+        match remote(self_url)
+            .call_tool_with(
+                "create_event",
+                args.as_object().cloned(),
+                &allow,
+                &Unattended,
+            )
+            .await
+        {
+            Ok(result) => {
+                println!(
+                    "\ncreate_event: {} ms, is_error {:?}",
+                    t.elapsed().as_millis(),
+                    result.is_error
+                );
+                let answer = answer_json(&result);
+                if result.is_error == Some(true) || answer.is_null() {
+                    // An error's text says why (a scope, a field); it holds no event content.
+                    for block in &result.content {
+                        if let Some(text) = block.as_text() {
+                            println!("create_event text: {}", text.text);
+                        }
+                    }
+                }
+                describe_event("create_event", &answer);
+                let event = answer.get("event").unwrap_or(&answer);
+                if let Some(id) = event.get("id").and_then(Value::as_str) {
+                    // Printed for the delete run only; never recorded.
+                    println!("event id (for DELETE_EVENT, do not record): {id}");
+                    let mut get = serde_json::Map::new();
+                    get.insert("eventId".into(), Value::String(id.to_owned()));
+                    if let Some(cal) = args.get("calendarId") {
+                        get.insert("calendarId".into(), cal.clone());
+                    }
+                    match remote(self_url)
+                        .call_tool_with("get_event", Some(get), &allow, &Unattended)
+                        .await
+                    {
+                        Ok(result) => describe_event("get_event", &answer_json(&result)),
+                        Err(e) => println!("get_event: {e}"),
+                    }
+                }
+            }
+            Err(e) => println!(
+                "\ncreate_event: failed after {} ms: {e}",
+                t.elapsed().as_millis()
+            ),
+        }
+    }
+
+    if let Ok(id) = std::env::var("DELETE_EVENT") {
+        let mut args = serde_json::Map::new();
+        args.insert("eventId".into(), Value::String(id));
+        let allow = ["delete_event".to_owned()];
+        let terminal = TerminalApprover::default();
+        match remote(&full_url)
+            .call_tool_with("delete_event", Some(args), &allow, &terminal)
+            .await
+        {
+            Ok(result) => {
+                println!("\ndelete_event: is_error {:?}", result.is_error);
+                for block in &result.content {
+                    if let Some(text) = block.as_text() {
+                        println!("delete_event text: {}", text.text);
+                    }
+                }
+            }
+            Err(e) => println!("\ndelete_event: {e}"),
+        }
+    }
+
+    if keep {
+        println!("\nsign-in kept for the next run (KEEP=1)");
+    } else {
+        // Never a revoke here (R-32 check): only the local test entry goes.
+        match store.delete(ACCOUNT) {
+            Ok(()) => println!("\ntest sign-in removed from the keychain (not revoked)"),
+            Err(e) => println!("\nremoving the test sign-in: {e}"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let registry = cs::registry(None, &Connectors::default()).expect("built-in presets");
@@ -315,6 +841,12 @@ async fn main() {
     let store = Arc::new(Keychain);
     let oauth = Arc::new(setup::oauth_client(&google, &*store).expect("client in the keychain"));
     println!("client in keychain: yes");
+
+    if let Ok(which) = std::env::var("CALENDAR_WRITE") {
+        let keep = std::env::var("KEEP").is_ok_and(|v| v == "1");
+        calendar_write(&which, &google, store, oauth, keep).await;
+        return;
+    }
 
     let features = vec!["calendar".to_owned(), "gmail".to_owned()];
     // KEEP=1 keeps the sign-in for another run; a kept sign-in is reused instead of a new one.
@@ -335,6 +867,7 @@ async fn main() {
             DEFAULT_LISTEN_TIMEOUT,
         )
         .await
+        .map(|signed| signed.access)
     };
     let token = match signed {
         Ok(token) => token,
@@ -374,11 +907,16 @@ async fn main() {
         if keep {
             println!("\nsign-in kept for the next run (KEEP=1)");
         } else {
-            let mail = MemoryMail::default();
-            match setup::disconnect(&oauth, &*store, &mail, ACCOUNT).await {
-                Ok(()) => println!("\ndisconnect (revoke + keychain): yes"),
-                Err(e) => println!("\ndisconnect: {e}"),
-            }
+            finish(&oauth, &store, &MemoryMail::default()).await;
+        }
+        return;
+    }
+    if std::env::var("VIEW_URL").is_ok_and(|v| v == "1") {
+        view_url(&google, auth, log).await;
+        if keep {
+            println!("\nsign-in kept for the next run (KEEP=1)");
+        } else {
+            finish(&oauth, &store, &MemoryMail::default()).await;
         }
         return;
     }
@@ -430,8 +968,13 @@ async fn main() {
                             })
                             .unwrap_or_default();
                         if std::env::var("SCHEMAS").is_ok_and(|v| v == "1")
-                            && ["list_events", "search_threads", "get_thread"]
-                                .contains(&tool.name.as_ref())
+                            && [
+                                "list_events",
+                                "search_threads",
+                                "get_thread",
+                                "create_draft",
+                            ]
+                            .contains(&tool.name.as_ref())
                         {
                             println!(
                                 "    input schema: {}",
@@ -477,6 +1020,16 @@ async fn main() {
                 ),
             }
         }
+    }
+
+    // LIST_ONLY=1 stops after the tool lists: no pull, no mail or event read (spec 381, slice 1).
+    if std::env::var("LIST_ONLY").is_ok_and(|v| v == "1") {
+        if keep {
+            println!("\nsign-in kept for the next run (KEEP=1)");
+        } else {
+            finish(&oauth, &store, &MemoryMail::default()).await;
+        }
+        return;
     }
 
     // The preset's pulls, on /mcp/v1self, shapes and counts only.
@@ -568,14 +1121,7 @@ async fn main() {
         println!("\nsign-in kept for the next run (KEEP=1)");
         return;
     }
-    let t = Instant::now();
-    match setup::disconnect(&oauth, &*store, &mail, ACCOUNT).await {
-        Ok(()) => println!(
-            "\ndisconnect (revoke + keychain): yes, {} ms",
-            t.elapsed().as_millis()
-        ),
-        Err(e) => println!("\ndisconnect: {e}"),
-    }
+    finish(&oauth, &store, &mail).await;
     println!(
         "refresh token left in keychain: {}",
         store.get(ACCOUNT).ok().flatten().is_some()
@@ -651,5 +1197,37 @@ impl hyperme_core::tasks::TaskStore for NoTasks {
         _: i64,
     ) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_event_args;
+
+    #[test]
+    fn test_event_args_refuse_guests() {
+        for raw in [
+            r#"{"summary":"t","attendees":[{"email":"a@example.com"}]}"#,
+            r#"{"summary":"t","attendeeEmails":["a@example.com"]}"#,
+        ] {
+            assert!(test_event_args(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn test_event_args_force_no_notifications() {
+        let args = test_event_args(r#"{"summary":"t"}"#).unwrap();
+        assert_eq!(args["notificationLevel"], "NONE");
+        assert!(test_event_args(r#"{"summary":"t","notificationLevel":"NONE"}"#).is_ok());
+        for level in [r#""ALL""#, r#""EXTERNAL_ONLY""#, "null", "1"] {
+            let raw = format!(r#"{{"summary":"t","notificationLevel":{level}}}"#);
+            assert!(test_event_args(&raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn test_event_args_refuse_non_objects() {
+        assert!(test_event_args("[]").is_err());
+        assert!(test_event_args("not json").is_err());
     }
 }

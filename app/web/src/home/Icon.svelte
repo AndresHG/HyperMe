@@ -12,6 +12,7 @@
       d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"
     />
   {:else if name === 'insights'}<path d="M3 13.5V9M6.5 13.5V5M10 13.5V7.5M13.5 13.5V2.5" stroke-linecap="round" />
+  {:else if name === 'calendar'}<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
   {:else if name === 'settings'}<circle cx="8" cy="8" r="2.2" /><path
       d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"
     />

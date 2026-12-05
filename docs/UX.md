@@ -95,7 +95,7 @@ It is hidden while idle.
 | State | Look | Copy | How long |
 | --- | --- | --- | --- |
 | Recording | Red dot, live level bars | none | While held |
-| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide | none | Until a key press, ✓, ✕ or Esc (#167) |
+| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide. On the Mac with Hyper shown, Hyper's own pill instead: the ✕ in the dot's place, the ✓ mirrored, seven bars between, about 83 pt wide (spec 391, R-51) | none | Until a key press, ✓, ✕ or Esc (#167) |
 | Working | The bars settle into a thin line and a violet light runs along it (U-15) | none | Until text or deadline |
 | Done | Green check | "Pasted" | 600 ms, then fades |
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |
@@ -316,7 +316,8 @@ actions.
   6. **Insights** ⌘6 (0.2)
   7. **Calendar** ⌘7 (0.3, #232)
 
-  Without the 0.2 preview switch the sidebar is Home, History, Dictionary, ⌘1 to ⌘3. Another
+  The 0.2 preview switch that hid Chat, Commands and Insights was removed on 4 December 2026.
+  Another
   section only if the roadmap adds a job none of these fits, with the owner's word.
 - One mark of attention: a violet dot on Home in the sidebar when something waits for a yes. No
   counts.
@@ -408,6 +409,20 @@ look are HyperMe's own.
 ### The quick sheet
 
 ![Quick sheet: what matters right now, and the way into the full app](ux/quick-sheet.svg)
+
+**0.2 (approved by the owner, 2 December 2026):** [specs/391-dot-quick-sheet](../specs/391-dot-quick-sheet/spec.md)
+brings the bubble (the dot) and the quick sheet into 0.2 (the 0.2 preview switch it sat behind was
+removed on 4 December 2026, #497): hover,
+click, right-click, a shortcut, the ring, a bubble you drag anywhere, a sheet with four tabs
+(Today, Waiting, Chat, Dictations) and one ask box that starts medium and resizes from a corner
+grip, and Open in Chat on every answer card. It follows the owner's reference of 2 December 2026
+(an idea of how to interact, not a look). The owner answered its questions QS-1 to QS-10 the same
+day; dragging the bubble anywhere changes U-8's "bottom centre" (below). Later that day he chose a
+native Swift bubble on the Mac (spec 391, D-8): the logo pill (QS-11), which stays on screen while
+the pill and its cards open beside it (QS-12) ([ux/native-bubble-looks.svg](ux/native-bubble-looks.svg),
+[ux/native-bubble-and-pill.svg](ux/native-bubble-and-pill.svg)). Mockups: [ux/quick-sheet-0-2.svg](ux/quick-sheet-0-2.svg) and
+[ux/answer-to-thread.svg](ux/answer-to-thread.svg). The table below is the Phase 3 plan it starts
+from.
 
 Two ways into HyperMe, for two moments (owner, 26 November 2026). The **quick sheet** is for
 the things you want to do right now. The **Home window** is the full app, for looking back,
@@ -635,7 +650,7 @@ After the owner asked on 26 November 2026 for a design of our own, with views fr
 | --- | --- | --- |
 | U-6 | Quick answers and previews as cards from the pill, and lasting work in Home (History, Today, Meetings), instead of a tabbed panel? | Yes; views come from the roadmap, not the reference (owner) |
 | U-7 | One "Waiting for you" queue in Today, or separate lists for things that need you and things to do? | One queue, since everything outbound waits for a yes anyway (owner) |
-| U-8 | One shape at the bottom centre (dot, pill, card) instead of a corner bubble with a panel above it, so nobody can recognise another product in it (owner, 26 November 2026: "I don't want anyone to be able to recognize the other product") | Yes: the dot, Hyper violet, keycaps instead of button rows (owner) |
+| U-8 | One shape at the bottom centre (dot, pill, card) instead of a corner bubble with a panel above it, so nobody can recognise another product in it (owner, 26 November 2026: "I don't want anyone to be able to recognize the other product") | Yes: the dot, Hyper violet, keycaps instead of button rows (owner). Changed by the owner, 2 December 2026 (spec 391, QS-3): the bubble starts at the bottom centre and can be dragged anywhere; it snaps to the nearest edge and the pill, cards and sheet grow from wherever it is, so there is still one shape and one place to look. It keeps HyperMe's own glass bead, dark sheet and no tail, so U-8's aim that nobody recognises another product still holds |
 | U-9 | Home's style | Decided by the owner, 26 November 2026: a window in Wispr Flow's style, with a Home page and sections from our roadmap |
 | U-10 | What does clicking the dot open? | Decided by the owner, 26 November 2026: a small quick sheet for in-the-moment things, with a switch to the full Home window |
 
@@ -650,7 +665,7 @@ Design details, answered by the owner on 26 November 2026 ("I like B, for the pi
 
 | # | Question | Decided |
 | --- | --- | --- |
-| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner) |
+| U-13 | The dot at rest | B, glass that breathes: still, with a violet halo that breathes three times when something new waits (owner). On the Mac the bubble is a native Swift piece: the HyperMe logo pill, 36 by 22 pt, still at rest, with the violet halo as a ring round it; it stays on screen while you dictate (owner, 2 December 2026, spec 391 D-8, D-9). The bubble became Hyper, the companion (spec 391 D-12), and on Hyper the violet ring became an amber mark with an icon for what waits: a task, a meeting, a connector or something else (owner, 5 December 2026, through the style coordinator, spec 391 D-16). Linux and Windows keep the violet halo |
 | U-14 | The motion while you talk | 1, level bars in the style of Wispr Flow (owner). Our own drawing, not its code or assets |
 | U-15 | The pill while working | The bars settle into a line and a light runs along it (owner) |
 | U-16 | Pill and card colour; language on the pill | Always dark (owner). No language label: the owner found it unneeded, so the pill just says "Pasted" |

@@ -1,0 +1,61 @@
+<script lang="ts">
+  // One turn of a chat thread: the question, then the answer as plain text with its links, never
+  // HTML (spec 271, R-18). Shared by Home's Chat and the quick sheet's Chat tab (spec 391, R-20,
+  // R-44, D-7). `failed` replaces the answer with why it failed; `pending` is an answer still
+  // coming, "Thinking…" until its first words. The page adds its own buttons under it. `plain`:
+  // a mail thread's turn (spec 381 R-27), shown as plain text with no live link.
+  import type { Snippet } from 'svelte';
+
+  let {
+    question,
+    answer,
+    failed = null,
+    pending = false,
+    plain = false,
+    onlink,
+    actions,
+  }: {
+    question: string;
+    answer: string | null;
+    failed?: string | null;
+    pending?: boolean;
+    plain?: boolean;
+    onlink: (href: string) => void;
+    actions?: Snippet;
+  } = $props();
+
+  /** Plain text with its links: never HTML (R-18). */
+  function pieces(text: string): { text: string; href?: string }[] {
+    const out: { text: string; href?: string }[] = [];
+    let at = 0;
+    for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+      if (m.index > at) out.push({ text: text.slice(at, m.index) });
+      out.push({ text: m[0], href: m[0] });
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at) });
+    return out;
+  }
+</script>
+
+<div class="turn" class:pending aria-busy={(pending && !answer) || undefined} data-piece="chat-turn">
+  <p class="question">{question}</p>
+  {#if failed !== null}
+    <p class="answer failed">{failed}</p>
+  {:else if pending}
+    <p class="answer" class:thinking={!answer}>{answer || 'Thinking…'}</p>
+  {:else if plain}
+    <p class="answer">{answer ?? ''}</p>
+  {:else}
+    <p class="answer">{#each pieces(answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); onlink(p.href ?? ''); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
+  {/if}
+  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+</div>
+
+<style>
+  .turn { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-separator); }
+  .question { font-weight: 600; margin: 0 0 var(--space-1); }
+  .answer { margin: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
+  .answer.failed, .answer.thinking { color: var(--color-label-secondary); }
+  .actions { display: flex; gap: var(--space-1); margin-top: var(--space-1); }
+</style>

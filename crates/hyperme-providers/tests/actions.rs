@@ -98,6 +98,10 @@ fn account(features: &[&str]) -> AccountEntry {
         features: features.iter().map(|f| (*f).to_owned()).collect(),
         default_repo: None,
         repos: Vec::new(),
+        default_destination: None,
+        destinations: Vec::new(),
+        granted_scopes: None,
+        default_events: false,
     }
 }
 
@@ -184,7 +188,10 @@ async fn refused_actions_show_no_card() {
     )
     .await
     .unwrap_err();
-    assert!(error.to_string().contains("draft-only"), "{error}");
+    assert!(
+        error.to_string().contains("never runs with this connector"),
+        "{error}"
+    );
     assert!(enter.shown.lock().unwrap().is_empty());
 
     run_action(

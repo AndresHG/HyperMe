@@ -10,8 +10,9 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "PillView")]
 pub struct View {
-    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`;
-    /// the page picks the icon and colour from it.
+    /// `recording`, `locked`, `working`, `done`, `raw`, `quiet`, `notice`, `error` or `retry`,
+    /// `idle` for the bead and `sheet` for the quick sheet (spec 391); the page picks the icon
+    /// and colour from it.
     pub kind: &'static str,
     /// The few words shown, or empty.
     pub label: String,
@@ -37,6 +38,9 @@ pub enum Change {
     Hide,
     /// The previous view stays as it is (its own timer hides it).
     Keep,
+    /// Nothing shows because Hyper draws the dictation (spec 391, R-48): the panel empties as
+    /// when a pill state takes its place, so a card on it leaves as [`AnswerLeaves::FollowUp`].
+    Clear,
 }
 
 fn show(kind: &'static str, label: &str, hide_after_ms: Option<u64>) -> Change {
@@ -133,6 +137,185 @@ pub fn rest(show_while_idle: bool) -> Change {
     } else {
         Change::Hide
     }
+}
+
+/// What the panel shows at rest with the bubble drawn natively or not (spec 391): the native
+/// bubble draws itself, so the pill's page draws no bead and its panel is ordered out, and the
+/// owner never sees two bubbles (R-45). Without it, [`rest`] as in 0.1.
+pub fn rest_for(show_while_idle: bool, native_bubble: bool) -> Change {
+    rest(show_while_idle && !native_bubble)
+}
+
+/// The pill for a status with Hyper on screen or not (spec 391, R-48 as proposed on
+/// 5 December 2026): Hyper draws the recording, hands-free with its ✕ and ✓ (owner, the same day),
+/// and the plain working state itself (R-51), so the pill shows none of them and the owner never
+/// sees two dictation pills; every state with words still shows beside it. Without it (Linux,
+/// Windows, or Hyper hidden), [`change_for`].
+pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
+    match change_for(status) {
+        Change::Show(view)
+            if hyper_shown
+                && view.label.is_empty()
+                && matches!(view.kind, "recording" | "locked" | "working") =>
+        {
+            Change::Clear
+        }
+        other => other,
+    }
+}
+
+/// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
+/// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
+pub fn page_wants_level(hyper_shown: bool) -> bool {
+    !hyper_shown
+}
+
+#[cfg(test)]
+/// Every status, one of each variant, for the R-48 tests here and in `native_bubble`: a new
+/// variant fails to compile here until it is added, so they cover the whole set (review of
+/// PR 506).
+pub(crate) fn every_status() -> Vec<Status> {
+    let all = vec![
+        Status::Idle,
+        Status::Recording,
+        Status::Locked,
+        Status::Transcribing,
+        Status::Cleaning,
+        Status::Pasting,
+        Status::Done {
+            raw: false,
+            via: None,
+        },
+        Status::Done {
+            raw: false,
+            via: Some("Groq".into()),
+        },
+        Status::Done {
+            raw: true,
+            via: None,
+        },
+        Status::Cancelled,
+        Status::NothingHeard,
+        Status::StillWorking,
+        Status::SecureInput,
+        Status::Failed {
+            message: "no network".into(),
+            retry: false,
+        },
+        Status::Failed {
+            message: "no network".into(),
+            retry: true,
+        },
+        Status::Copied { raw: false },
+        Status::Copied { raw: true },
+        Status::Editing,
+        Status::Replaced { via: None },
+        Status::Replaced {
+            via: Some("Groq".into()),
+        },
+        Status::Edited { text: "x".into() },
+        Status::SelectTextFirst,
+        Status::NotAnEdit,
+        Status::SelectionTooLong { limit: 5000 },
+        Status::Question,
+        Status::Answered,
+        Status::Action,
+        Status::Acted,
+    ];
+    for status in &all {
+        match status {
+            Status::Idle
+            | Status::Recording
+            | Status::Locked
+            | Status::Transcribing
+            | Status::Cleaning
+            | Status::Pasting
+            | Status::Done { .. }
+            | Status::Cancelled
+            | Status::NothingHeard
+            | Status::StillWorking
+            | Status::SecureInput
+            | Status::Failed { .. }
+            | Status::Copied { .. }
+            | Status::Editing
+            | Status::Replaced { .. }
+            | Status::Edited { .. }
+            | Status::SelectTextFirst
+            | Status::NotAnEdit
+            | Status::SelectionTooLong { .. }
+            | Status::Question
+            | Status::Answered
+            | Status::Action
+            | Status::Acted => {}
+        }
+    }
+    all
+}
+
+/// What becomes of an answer card's thread when the card leaves the panel (spec 271).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerLeaves {
+    /// Something takes the card's place (a pill state, another card, or a dictation Hyper draws):
+    /// the thread waits for the dictation, which a question continues (R-5); `cancel` stops an
+    /// answer still streaming.
+    FollowUp { thread: i64, cancel: bool },
+    /// The panel empties for good: the card is closed, its answer stops and, with Keep chats off,
+    /// its thread goes (R-20, R-23).
+    Closed { thread: i64 },
+}
+
+/// The fate of the card leaving the panel: `replaced` when something takes its place.
+pub fn answer_leaves(card: Option<&Card>, replaced: bool) -> Option<AnswerLeaves> {
+    let Some(Card::Answer(answer)) = card else {
+        return None;
+    };
+    let thread = answer.thread;
+    Some(if replaced {
+        AnswerLeaves::FollowUp {
+            thread,
+            cancel: answer_unfinished(answer),
+        }
+    } else {
+        AnswerLeaves::Closed { thread }
+    })
+}
+
+/// What the pill's panel does, from what is on it when the main thread gets to it (review of
+/// PR 413: a decision taken under the lock and queued could run after a later one and leave a
+/// card letting clicks through).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelSync {
+    pub ordered_in: bool,
+    /// Whether clicks go through the panel; `None` leaves the setting alone, as 0.1 does.
+    pub ignores_mouse: Option<bool>,
+}
+
+/// With the native bubble the empty panel stays on screen at rest, transparent and letting
+/// clicks through, because WebKit stops drawing an ordered-out panel and is slow to wake for the
+/// next pill (spec 391, R-52). Without it (Linux, Windows): the mouse setting untouched.
+pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
+    PanelSync {
+        ordered_in: showing || native_bubble,
+        ignores_mouse: native_bubble.then_some(!showing),
+    }
+}
+
+/// The few panel calls `apply_sync` makes, so a test can stand in for the panel.
+pub trait PanelOps {
+    fn order(&self, ordered_in: bool);
+    fn ignore_mouse(&self, on: bool);
+    fn shadow_off(&self);
+}
+
+pub fn apply_sync(panel: &impl PanelOps, sync: PanelSync) {
+    if let Some(ignores) = sync.ignores_mouse {
+        panel.ignore_mouse(ignores);
+        if ignores {
+            // Nothing shows: no outline of the last state.
+            panel.shadow_off();
+        }
+    }
+    panel.order(sync.ordered_in);
 }
 
 /// Width of the panel at rest: the 14 pt bead with a little room around it, so only the bead
@@ -242,14 +425,132 @@ pub struct CardView {
     pub mail: Option<String>,
     /// The stale question, once (R-14).
     pub stale: Option<String>,
+    /// Spec 381 R-7, with the 0.3 preview on: "n more" under the to-dos, which opens Today.
+    pub todos_more: Option<String>,
+    /// Spec 381 R-7, with the 0.3 preview on: mail waiting for you.
+    pub mail_part: Option<MailPartView>,
+}
+
+/// The morning card's mail part (spec 381 R-4, R-7): the count, as many threads as fit, newest
+/// first, then "n more" (opens Today).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MailPart")]
+pub struct MailPartView {
+    /// "Mail waiting for you · 8", or "· Updating…" while the pull runs (R-8).
+    pub title: String,
+    pub rows: Vec<MailRowView>,
+    pub more: Option<String>,
+}
+
+/// One thread waiting for you on the card, as plain text, with Reply (R-4, R-5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MailRow")]
+pub struct MailRowView {
+    /// The thread's id: what Reply sends back, so a card shown again with other rows never
+    /// opens another thread (review of PR 451).
+    pub thread: String,
+    /// The account it came from (`google:personal`): what Draft writes from (spec 381 R-11).
+    pub account: String,
+    pub sender: String,
+    pub subject: String,
+    pub preview: String,
+    /// `09:12` today, `1 Dec` on an earlier day.
+    pub time: String,
+    /// What Reply opens: that thread in Gmail. The page sends back the thread's id only.
+    pub link: Option<String>,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The morning card's words from its model (R-17).
+/// The morning card's words from its model (R-17), with every row it may show (spec 381:
+/// up to six to-dos and five mail items). The app fits the card to the screen with
+/// [`morning_view_in`]; tests read the whole card.
+#[cfg(test)]
 pub fn morning_view(card: &MorningCard) -> CardView {
+    morning_view_in(card, None)
+}
+
+/// The morning card's words, fitted to `room` points of screen height when given (spec 381
+/// R-7): to-dos drop first, then mail items, never below three of each. Without the 0.3
+/// preview (no mail part in the model) it is 0.2's card, whatever the room.
+pub fn morning_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
+    let mut view = base_view(card);
+    let Some(mail) = &card.mail else {
+        return view;
+    };
+    let items: &[hyperme_core::brief::MailLine] = match mail {
+        Part::Ready(list) => list,
+        Part::Pending => &[],
+    };
+    // Spec 92's other lines as one foot line (R-7): waiting on blockers, proposals, yesterday.
+    let mut footer = Vec::new();
+    if card.waiting_on > 0 {
+        footer.push(format!("{} waiting on blockers", card.waiting_on));
+    }
+    if card.proposals > 0 {
+        footer.push(plural(card.proposals as usize, "proposal", "proposals"));
+    }
+    footer.extend(view.yesterday.take());
+    view.footer = (!footer.is_empty()).then(|| footer.join(" · "));
+    view.mail = None;
+    let title = match mail {
+        Part::Pending => Some("Mail waiting for you · Updating…".to_owned()),
+        Part::Ready(list) if list.is_empty() => None,
+        Part::Ready(list) => Some(format!("Mail waiting for you · {}", list.len())),
+    };
+    let row = |m: &hyperme_core::brief::MailLine| MailRowView {
+        thread: m.thread.clone(),
+        account: m.account.clone(),
+        sender: m.sender.clone(),
+        subject: m.subject.clone(),
+        preview: m.preview.clone(),
+        time: if m.at.date() == card.date {
+            format!("{:02}:{:02}", m.at.hour(), m.at.minute())
+        } else {
+            let month = m.at.month().to_string();
+            format!("{} {}", m.at.day(), &month[..3])
+        },
+        link: m.link.clone(),
+    };
+    let tasks = view.tasks.clone();
+    let shown = |t: usize, m: usize, view: &mut CardView| {
+        view.tasks = tasks[..t].to_vec();
+        let more = card.more + (tasks.len() - t);
+        view.todos_more = (more > 0).then(|| format!("{more} more"));
+        view.mail_part = title.clone().map(|title| MailPartView {
+            title,
+            rows: items[..m].iter().map(row).collect(),
+            more: (items.len() > m).then(|| format!("{} more", items.len() - m)),
+        });
+    };
+    let (mut t, mut m) = (
+        tasks.len().min(hyperme_core::brief::MORNING_TODOS),
+        items.len().min(hyperme_core::brief::MORNING_MAIL),
+    );
+    if let Some(room) = room {
+        // What is not a row, with room kept for both "n more" lines whatever is dropped.
+        shown(t, m, &mut view);
+        view.todos_more.get_or_insert_with(String::new);
+        if let Some(part) = view.mail_part.as_mut() {
+            part.more.get_or_insert_with(String::new);
+        }
+        let fixed = card_size(&view).1 - t as f64 * CARD_ROW - m as f64 * MAIL_ROW;
+        (t, m) = hyperme_core::brief::fit_rows(
+            tasks.len(),
+            items.len(),
+            room - fixed,
+            CARD_ROW,
+            MAIL_ROW,
+        );
+    }
+    shown(t, m, &mut view);
+    view
+}
+
+/// 0.2's morning card (spec 92, R-17).
+fn base_view(card: &MorningCard) -> CardView {
     let title = format!("Good morning · {} {}", card.date.weekday(), card.date.day());
     let yesterday = card.yesterday.filter(|y| y.done + y.moved > 0).map(|y| {
         if y.moved > 0 {
@@ -323,15 +624,53 @@ pub fn morning_view(card: &MorningCard) -> CardView {
         footer: (!footer.is_empty()).then(|| footer.join(" · ")),
         mail,
         stale,
+        todos_more: None,
+        mail_part: None,
     }
+}
+
+/// Where Reply may go: Gmail's web app, nothing else (spec 381 R-5).
+pub const GMAIL_WEB: &str = "https://mail.google.com/";
+
+/// Reply on the morning card's row for `thread` (spec 381 R-5): hands that thread's Gmail link
+/// to `open` and does nothing else. No model, no MCP tool, nothing created. The row is found by
+/// its thread id among the rows on screen, never by position (review of PR 451).
+/// The mail row for `thread` on the morning card on screen, if it still shows (spec 381).
+pub fn mail_row<'a>(card: Option<&'a Card>, thread: &str) -> Option<&'a MailRowView> {
+    match card {
+        Some(Card::Morning(view)) => view
+            .mail_part
+            .as_ref()
+            .and_then(|p| p.rows.iter().find(|r| r.thread == thread)),
+        _ => None,
+    }
+}
+
+pub fn open_mail_reply(
+    card: Option<&Card>,
+    thread: &str,
+    open: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let link = mail_row(card, thread)
+        .and_then(|r| r.link.clone())
+        .ok_or("That mail is no longer on the card")?;
+    if !link.starts_with(GMAIL_WEB) {
+        return Err("Reply opens Gmail only".to_owned());
+    }
+    open(&link)
 }
 
 /// The morning card's content as the answer to a day question (spec 271, R-6; spec 92, R-20):
 /// the same parts, titled for any hour of the day.
 pub fn day_view(card: &MorningCard) -> CardView {
+    day_view_in(card, None)
+}
+
+/// [`day_view`] fitted to `room` points of screen height (spec 381 R-7).
+pub fn day_view_in(card: &MorningCard, room: Option<f64>) -> CardView {
     CardView {
         title: format!("Today · {} {}", card.date.weekday(), card.date.day()),
-        ..morning_view(card)
+        ..morning_view_in(card, room)
     }
 }
 
@@ -348,8 +687,11 @@ impl CardView {
                 format!("• {} ({})", t.title, t.mark)
             }
         }));
+        lines.extend(self.todos_more.as_ref().map(|m| format!("{m} in Today")));
         lines.extend(self.footer.clone());
         lines.extend(self.mail.clone());
+        // Spec 381 R-31a: the mail part as its count only; no sender, subject or preview.
+        lines.extend(self.mail_part.as_ref().map(|p| p.title.clone()));
         lines.extend(self.stale.clone());
         if lines.len() == 1 {
             lines.push("Nothing planned for today.".to_owned());
@@ -377,10 +719,14 @@ pub struct AlertView {
 /// Lines a card's text takes at the callout size, at most [`EDIT_LINES`]: about 46 characters
 /// fit the card's 320 points.
 pub fn text_lines(text: &str) -> usize {
+    wrapped_lines(text).clamp(1, EDIT_LINES)
+}
+
+/// The lines `text` takes on a card, wrapped at about 46 characters.
+fn wrapped_lines(text: &str) -> usize {
     text.lines()
         .map(|line| line.chars().count().div_ceil(46).max(1))
         .sum::<usize>()
-        .clamp(1, EDIT_LINES)
 }
 
 /// An edit's text shows up to this many lines; longer text scrolls (`Card.svelte` uses 120 px).
@@ -446,6 +792,198 @@ pub struct CommandView {
     pub main: Option<String>,
     /// The second button's word: Paste as text on a best guess.
     pub second: Option<String>,
+    /// The line shown in the attention colour, if any: a ticket's tracker that HyperMe picked
+    /// rather than the user named ("GitHub · owner/name, last used"; spec 382 R-16a).
+    pub attention: Option<u32>,
+    /// Similar open issues under the lines (spec 382 R-28): key and title; a click opens the
+    /// issue's link, which only the app holds.
+    pub similar: Vec<SimilarRow>,
+    /// A quiet line: "Could not check for similar issues" (R-29).
+    pub note: Option<String>,
+    /// A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`.
+    pub draft: Option<Box<DraftView>>,
+}
+
+/// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+/// sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+/// address or subject (R-30).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "DraftCard")]
+pub struct DraftView {
+    /// "Google · personal".
+    pub account: String,
+    /// The addresses ↵ sends to, joined; empty when the rules left nobody (R-17).
+    pub to: String,
+    pub subject: String,
+    /// The draft's text, whole: the card shows its first lines (`DRAFT_LINES`).
+    pub text: String,
+    /// How many lines of the text the card shows, so the page and the panel agree.
+    pub text_rows: u32,
+    /// Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵.
+    pub blanks: Vec<String>,
+    /// Links, addresses and phone numbers not in the user's words (R-19), each with its words.
+    pub marks: Vec<DraftMark>,
+    /// "Reply-To differs from the sender" and the like: warnings, not blocks.
+    pub warnings: Vec<String>,
+    /// ↵ saves: To has someone (R-17).
+    pub ready: bool,
+    /// ⌘K's actions are open: Show all, Open in Gmail (R-18).
+    pub more: bool,
+    /// The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all).
+    pub all: bool,
+    /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+    /// amended, owner, 4 December 2026). The pill takes focus only while it is.
+    pub editing: bool,
+}
+
+/// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
+/// the quick sheet's ask box while it has the cursor (spec 391, R-24), or a draft's Edit form
+/// while it is open (spec 381 R-18 as amended, owner, 4 December 2026). One at a time: the form is
+/// on a card, never on the sheet. `runtime` keeps it in one atomic the panel's
+/// `canBecomeKeyWindow` reads.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyHolder {
+    Nobody = 0,
+    AskBox = 1,
+    EditForm = 2,
+}
+
+#[cfg(target_os = "macos")]
+impl KeyHolder {
+    pub fn from_u8(raw: u8) -> Self {
+        match raw {
+            1 => Self::AskBox,
+            2 => Self::EditForm,
+            _ => Self::Nobody,
+        }
+    }
+
+    /// `who` lets go: the holder after, which is `who`'s only if `who` held it.
+    pub fn released(self, who: Self) -> Self {
+        if self == who { Self::Nobody } else { self }
+    }
+
+    /// After any view change: an Edit form's leave ends (security review of PR 470; only
+    /// `card_draft_edit` gives it again, once its form is on screen), while the ask box keeps the
+    /// cursor through the sheet's own updates and loses it only when the sheet ends (spec 391).
+    pub fn after_view_change(self) -> Self {
+        self.released(Self::EditForm)
+    }
+}
+
+/// Whether the pill may take focus with `view` on its panel and `card` in its slot: only when
+/// the view is a card and that card is a draft's open Edit form (owner, 4 December 2026). A
+/// dictation's pill, another card, the card closed or the form closed all say no.
+#[cfg(target_os = "macos")]
+pub fn focus_after(view: Option<&View>, card: Option<&Card>) -> bool {
+    view.is_some_and(|v| v.kind == "card")
+        && matches!(card, Some(Card::Command(c)) if c.draft.as_ref().is_some_and(|d| d.editing))
+}
+
+/// The Edit form's height under the card's title: the account line, To and Subject rows, the
+/// text box (six lines) and the line for what was wrong (`.edit-form` in the page).
+#[cfg(target_os = "macos")]
+pub const DRAFT_FORM: f64 = CARD_LINE + 2.0 * CARD_ROW + 6.0 * CARD_LINE + 8.0 + CARD_LINE;
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for DraftView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftView")
+            .field("account", &self.account)
+            .field("text", &self.text.chars().count())
+            .field("marks", &self.marks.len())
+            .field("ready", &self.ready)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One mark on a draft (R-19).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftMark {
+    pub text: String,
+    /// "from the mail" or "not from you or the mail".
+    pub words: String,
+}
+
+#[cfg(target_os = "macos")]
+/// The lines of a draft's text the card shows; the rest under Show all (R-18).
+pub const DRAFT_LINES: usize = 4;
+
+#[cfg(target_os = "macos")]
+/// With Show all, the text takes up to this many lines, then scrolls.
+pub const DRAFT_ALL_LINES: usize = 12;
+
+/// The rows a draft's card takes under its title: account, To and Subject, the text (at most
+/// [`DRAFT_LINES`]), a line per mark and per warning.
+#[cfg(target_os = "macos")]
+pub fn draft_rows(draft: &DraftView) -> usize {
+    3 + draft.text_rows as usize + draft.marks.len() + draft.warnings.len()
+}
+
+/// The height of a draft's rows, with ⌘K's actions when open (a row of buttons).
+#[cfg(target_os = "macos")]
+pub fn draft_height(draft: &DraftView) -> f64 {
+    if draft.editing {
+        return DRAFT_FORM;
+    }
+    draft_rows(draft) as f64 * CARD_LINE + if draft.more { CARD_ROW } else { 0.0 }
+}
+
+#[cfg(target_os = "macos")]
+/// The lines of `text` a draft's card shows: one to [`DRAFT_LINES`], or to
+/// [`DRAFT_ALL_LINES`] with Show all.
+pub fn draft_text_rows(text: &str, all: bool) -> u32 {
+    let most = if all { DRAFT_ALL_LINES } else { DRAFT_LINES };
+    wrapped_lines(text).clamp(1, most) as u32
+}
+
+/// ⌘K on a draft's card: its actions open or close (R-18).
+#[cfg(target_os = "macos")]
+pub fn draft_more(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.more = !draft.more;
+    }
+}
+
+/// Edit on a draft's card: the form opens (owner, 4 December 2026).
+#[cfg(target_os = "macos")]
+pub fn draft_edit(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = true;
+        draft.more = false;
+    }
+}
+
+/// Esc on the Edit form: the card as it was.
+#[cfg(target_os = "macos")]
+pub fn draft_edit_cancel(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.editing = false;
+    }
+}
+
+/// Show all on a draft's card: the whole text, scrolling past [`DRAFT_ALL_LINES`].
+#[cfg(target_os = "macos")]
+pub fn draft_show_all(view: &mut CommandView) {
+    if let Some(draft) = view.draft.as_mut() {
+        draft.all = true;
+        draft.more = false;
+        draft.text_rows = draft_text_rows(&draft.text, true);
+    }
+}
+
+/// One similar open issue on a ticket's card (spec 382 R-28).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SimilarRow {
+    pub identifier: String,
+    pub title: String,
+    /// It has a link a click opens.
+    pub link: bool,
 }
 
 /// A voice command's step, held for the one card that shows it (spec 27, slice 6; review of
@@ -498,6 +1036,29 @@ impl<S> CommandSlot<S> {
     pub fn take(&mut self) -> Option<S> {
         self.held.take().map(|(_, step)| step)
     }
+
+    /// The step held, without taking it.
+    pub fn step(&self) -> Option<&S> {
+        self.held.as_ref().map(|(_, step)| step)
+    }
+
+    /// Takes the step held when `which` holds for it (spec 381 R-2: the 0.3 switch turned off
+    /// takes a Draft's step, and leaves any other).
+    pub fn take_if(&mut self, which: impl FnOnce(&S) -> bool) -> Option<S> {
+        if self.step().is_some_and(which) {
+            self.take()
+        } else {
+            None
+        }
+    }
+
+    /// The step held by the card `serial`, to change in place (a draft's Edit).
+    pub fn step_for_mut(&mut self, serial: u64) -> Option<&mut S> {
+        self.held
+            .as_mut()
+            .filter(|(held, _)| *held == serial)
+            .map(|(_, step)| step)
+    }
 }
 
 /// What a key on a card does.
@@ -526,20 +1087,21 @@ pub enum CardAnswer {
     CommandSecond,
     /// A pick on a command's choice card, 1 to 3.
     Pick(u8),
+    /// ⌘K on a draft's card: its actions (spec 381 R-18).
+    CommandMore,
 }
 
 /// The answer card (spec 271, R-1 to R-4; docs/ux/chat.svg): the question as its title, up to
-/// four lines of the answer as it streams, and "More in Chat" when it runs longer.
+/// four lines of the answer as it streams, and "Open in Chat" whatever its length (spec 391,
+/// R-29).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename = "AnswerCard")]
 pub struct AnswerView {
-    /// The thread the answer is kept in, for "Open in Chat".
+    /// The thread the answer is kept in, which "Open in Chat" opens by its id (spec 391, R-29).
     pub thread: i64,
     pub title: String,
     /// The answer so far, "Thinking…" before its first word, or empty on a failure.
     pub text: String,
-    /// The answer runs past four lines: the card shows "More in Chat ⌘O" (R-2).
-    pub more: bool,
     /// The whole answer has arrived: copy and paste are on.
     pub done: bool,
     /// What failed (R-24): the card offers Retry and Paste as text.
@@ -570,30 +1132,8 @@ pub enum AnswerState {
     Failed(String),
 }
 
-/// About how many characters of callout text fit on one line of a 360 pt card.
-const ANSWER_LINE_CHARS: usize = 46;
 /// Lines of answer the card shows (R-2).
 const ANSWER_LINES: usize = 4;
-
-/// The lines `text` takes on the card, wrapping at word boundaries.
-fn answer_lines(text: &str) -> usize {
-    text.lines()
-        .map(|line| {
-            let mut lines = 1;
-            let mut used = 0;
-            for word in line.split_whitespace() {
-                let n = word.chars().count();
-                if used > 0 && used + 1 + n > ANSWER_LINE_CHARS {
-                    lines += 1;
-                    used = n;
-                } else {
-                    used += n + usize::from(used > 0);
-                }
-            }
-            lines
-        })
-        .sum()
-}
 
 /// The answer card for `question` in `thread`.
 pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
@@ -606,7 +1146,6 @@ pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
     Card::Answer(AnswerView {
         thread,
         title: question.trim().to_owned(),
-        more: answer_lines(&text) > ANSWER_LINES,
         text,
         done,
         failed,
@@ -626,11 +1165,88 @@ pub enum Card {
     Command(CommandView),
 }
 
-/// The keys a card takes: none while the 0.2 preview switch is off, so no tap is ever made and
-/// the card is as in 0.1 (review of PR 334). macOS only, like the platform crate it names.
-#[cfg(target_os = "macos")]
-pub fn card_keys_for(card: &Card, preview: bool) -> Vec<hyperme_platform::card_keys::CardKey> {
-    if preview { card.keys() } else { Vec::new() }
+/// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
+/// twice, a connector's "Needs your OK". Every other card (a command, an answer, an edit) was
+/// just asked for. While the sheet is open it is held and rings the bubble instead (R-53); left
+/// without an answer it shrinks back into the bubble as its mark (R-31).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCard {
+    /// Stable for the same thing, so the mark counts it once.
+    pub key: String,
+    /// The mark it leaves when held or not answered; `None` when its item already waits
+    /// elsewhere (a connector's OK is a waiting item) or it has no place in the sheet (a failed
+    /// job, which Settings shows).
+    pub missed: Option<hyperme_core::waiting_mark::WaitingKind>,
+    /// Unix ms after which a held card no longer rises: a meeting nudge once the meeting began.
+    pub until_ms: Option<i64>,
+}
+
+impl OwnCard {
+    /// The morning card: its items are in Today.
+    pub fn morning() -> Self {
+        OwnCard {
+            key: "card:morning".to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Task),
+            until_ms: None,
+        }
+    }
+
+    /// A nudge by its job id (`tasks::nudges_for`): `meeting:<start ms>` until the meeting
+    /// begins, `task:<id>` a due task.
+    pub fn nudge(id: &str) -> Self {
+        use hyperme_core::waiting_mark::WaitingKind;
+        let start = id.strip_prefix("meeting:").map(|ms| ms.parse::<i64>().ok());
+        OwnCard {
+            key: format!("card:{id}"),
+            missed: Some(if start.is_some() {
+                WaitingKind::Meeting
+            } else {
+                WaitingKind::Task
+            }),
+            until_ms: start.flatten(),
+        }
+    }
+
+    /// The alert that a job failed twice (spec 92, R-36), or that a connector needs an OK
+    /// (spec 166, R-8): neither leaves a mark of its own.
+    pub fn alert(key: &str) -> Self {
+        OwnCard {
+            key: format!("card:{key}"),
+            missed: None,
+            until_ms: None,
+        }
+    }
+
+    /// Whether a held card's moment has not passed at `now_ms` (a meeting nudge before the
+    /// meeting begins).
+    pub fn applies(&self, now_ms: i64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms < until)
+    }
+
+    /// The connector's account and server a "Needs your OK" alert is about.
+    pub fn needs_ok(&self) -> Option<&str> {
+        self.key.strip_prefix("card:needs-ok:")
+    }
+}
+
+/// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
+/// applies. Its moment has not passed, its mark still waits (`missed`: a look at Today ends it,
+/// its item then shown), and a connector's alert only while `needs_ok` still lists its account
+/// and server. The others stay as their marks.
+pub fn held_rises<C>(
+    held: Vec<(C, OwnCard)>,
+    now_ms: i64,
+    missed: impl Fn(&str) -> bool,
+    needs_ok: impl Fn(&str) -> bool,
+) -> Option<(C, OwnCard)> {
+    held.into_iter().rev().find(|(_, own)| {
+        own.applies(now_ms)
+            && match (own.missed, own.needs_ok()) {
+                (Some(_), _) => missed(&own.key),
+                (None, Some(server)) => needs_ok(server),
+                (None, None) => true,
+            }
+    })
 }
 
 /// Whether a card may show now: an update only over a card of its kind still on screen, and
@@ -669,10 +1285,16 @@ impl Card {
                 CardKey::CmdR,
                 CardKey::Escape,
             ],
+            // The Edit form takes its keys in the page, with the panel key: the tap lets go.
+            Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => vec![],
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
                     CommandStep::Undone => vec![CardKey::Return],
+                    // Spec 381 R-17: a draft with nobody in To takes no ↵.
+                    CommandStep::Confirm if view.draft.as_ref().is_some_and(|d| !d.ready) => {
+                        vec![]
+                    }
                     CommandStep::Confirm if view.second.is_some() => {
                         vec![CardKey::Return, CardKey::CmdReturn]
                     }
@@ -685,6 +1307,10 @@ impl Card {
                 // Paste as text on a card whose words no History entry keeps (R-20, R-21).
                 if view.second.is_some() && view.step != CommandStep::Confirm {
                     keys.push(CardKey::CmdReturn);
+                }
+                // Spec 381 R-18: ⌘K on a draft's card.
+                if view.draft.is_some() {
+                    keys.push(CardKey::CmdK);
                 }
                 keys.push(CardKey::Escape);
                 keys
@@ -714,6 +1340,15 @@ impl Card {
             (Card::Answer(_), CardKey::CmdR) => Some(CardAnswer::Regenerate),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Command(view), _) if view.draft.as_ref().is_some_and(|d| d.editing) => None,
+            (Card::Command(view), CardKey::Return)
+                if view.draft.as_ref().is_some_and(|d| !d.ready) =>
+            {
+                None
+            }
+            (Card::Command(view), CardKey::CmdK) if view.draft.is_some() => {
+                Some(CardAnswer::CommandMore)
+            }
             (Card::Command(view), key) if key != CardKey::Escape => match (view.step, key) {
                 (CommandStep::Done, CardKey::CmdZ)
                 | (CommandStep::Undone | CommandStep::Confirm, CardKey::Return) => {
@@ -761,6 +1396,16 @@ impl Card {
                     + CARD_TITLE
                     + view.lines.len() as f64 * CARD_LINE
                     + view.options.len() as f64 * CARD_ROW
+                    // Spec 382 R-28: "Similar open issues" and a line per issue, or the quiet
+                    // line (R-29).
+                    + if view.similar.is_empty() {
+                        0.0
+                    } else {
+                        (view.similar.len() + 1) as f64 * CARD_LINE
+                    }
+                    + if view.note.is_some() { CARD_LINE } else { 0.0 }
+                    // Spec 381 R-18: a draft's rows.
+                    + view.draft.as_deref().map_or(0.0, draft_height)
                     + CARD_KEYS,
             ),
         }
@@ -774,6 +1419,9 @@ pub const CARD_TITLE: f64 = 24.0;
 pub const CARD_LINE: f64 = 20.0;
 pub const CARD_ROW: f64 = 32.0;
 pub const CARD_KEYS: f64 = 42.0;
+/// A mail item on the morning card (spec 381 R-4): two 20 pt lines in a raised row, and its
+/// gap (`.mail` in the page).
+pub const MAIL_ROW: f64 = 48.0;
 
 /// The panel's size for a card.
 pub fn card_size(view: &CardView) -> (f64, f64) {
@@ -783,12 +1431,21 @@ pub fn card_size(view: &CardView) -> (f64, f64) {
         view.footer.is_some(),
         view.mail.is_some(),
         view.stale.is_some(),
+        view.todos_more.is_some(),
+        view.mail_part.is_some(),
+        view.mail_part.as_ref().is_some_and(|p| p.more.is_some()),
     ]
     .iter()
     .filter(|&&on| on)
     .count() as f64;
     let tasks = view.tasks.len() as f64;
-    let height = 2.0 * CARD_PAD + CARD_TITLE + lines * CARD_LINE + tasks * CARD_ROW + CARD_KEYS;
+    let mails = view.mail_part.as_ref().map_or(0, |p| p.rows.len()) as f64;
+    let height = 2.0 * CARD_PAD
+        + CARD_TITLE
+        + lines * CARD_LINE
+        + tasks * CARD_ROW
+        + mails * MAIL_ROW
+        + CARD_KEYS;
     (CARD_WIDTH, height)
 }
 
@@ -973,6 +1630,201 @@ mod tests {
         assert_eq!(rest(false), Change::Hide);
     }
 
+    /// Spec 391, R-45, AC-1: never two bubbles. With the native bubble the pill's page draws no
+    /// bead and its panel goes; without it (Linux, Windows), the bead as before.
+    #[test]
+    fn with_the_native_bubble_the_page_draws_no_bead_at_rest() {
+        assert_eq!(rest_for(true, true), Change::Hide);
+        assert_eq!(rest_for(false, true), Change::Hide);
+        assert_eq!(rest_for(true, false), rest(true));
+        assert_eq!(rest_for(false, false), rest(false));
+    }
+
+    /// Spec 391, R-48 and AC-22 as proposed on 5 December 2026 (owner: "I see the old black pill
+    /// and the new Avatar transformed into a dictation pill"): while Hyper shows, it draws the
+    /// recording and the plain working state itself, so the pill's page shows neither; every
+    /// state with words (done, errors, retry, "Still working", "Editing…") is unchanged. Hands-free
+    /// too is Hyper's, with its ✕ and ✓ (owner, 5 December 2026: "when I do the double FN. It only
+    /// works on the old pill. The new pill doesn't work"). Without Hyper on screen (Linux,
+    /// Windows, Hyper hidden), the pill as in 0.1, hands-free bars and buttons included.
+    #[test]
+    fn while_hyper_shows_the_pill_draws_no_recording_look() {
+        let drawn_by_hyper = [
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+        ];
+        for status in every_status() {
+            assert_eq!(
+                change_with(&status, false),
+                change_for(&status),
+                "{status:?}"
+            );
+            let expected = if drawn_by_hyper.contains(&status) {
+                Change::Clear
+            } else {
+                change_for(&status)
+            };
+            assert_eq!(change_with(&status, true), expected, "{status:?}");
+        }
+    }
+
+    /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
+    /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
+    /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
+    #[test]
+    fn locked_with_hyper_shown_hides_the_web_hands_free_pill() {
+        assert_eq!(change_with(&Status::Locked, true), Change::Clear);
+        let Change::Show(view) = change_with(&Status::Locked, false) else {
+            panic!("without Hyper the hands-free pill shows");
+        };
+        assert_eq!(view.kind, "locked");
+    }
+
+    /// Spec 391, R-48, R-51: the page gets the level only when it draws bars, which with Hyper
+    /// on screen is never: Hyper draws them, hands-free's included.
+    #[test]
+    fn the_page_gets_the_level_only_when_it_draws_bars() {
+        assert!(page_wants_level(false));
+        assert!(!page_wants_level(true));
+    }
+
+    fn answer(thread: i64, done: bool) -> Card {
+        Card::Answer(AnswerView {
+            thread,
+            title: "Q".into(),
+            text: String::new(),
+            done,
+            failed: None,
+            note: None,
+        })
+    }
+
+    /// Review of PR 506 (spec 271, R-5, R-20): a dictation Hyper draws takes an answer card's
+    /// place as the recording pill did, so a question asked over it continues its thread and the
+    /// thread is never deleted; only an answer still streaming stops. A panel emptied for good
+    /// closes the card, as before.
+    #[test]
+    fn a_dictation_hyper_draws_keeps_the_answer_thread_for_a_follow_up() {
+        let replaced = |card: &Card| answer_leaves(Some(card), true);
+        assert_eq!(
+            replaced(&answer(7, true)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: false
+            })
+        );
+        assert_eq!(
+            replaced(&answer(7, false)),
+            Some(AnswerLeaves::FollowUp {
+                thread: 7,
+                cancel: true
+            })
+        );
+        assert_eq!(
+            answer_leaves(Some(&answer(7, true)), false),
+            Some(AnswerLeaves::Closed { thread: 7 })
+        );
+        assert_eq!(answer_leaves(None, true), None);
+        let alert = Card::Alert(AlertView {
+            title: "t".into(),
+            detail: "d".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert_eq!(answer_leaves(Some(&alert), true), None);
+    }
+
+    /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
+    /// ordered-out panel and takes about 45 ms to wake it (gate, 3 December 2026: 158 ms with the
+    /// panel ordered out, 112 ms with the bead keeping it on screen), so with the native bubble
+    /// the empty panel stays on screen at rest, letting clicks through. Without the native bubble
+    /// the mouse setting is never touched (review of PR 413), and the panel goes as before.
+    #[test]
+    fn with_the_native_bubble_the_empty_panel_stays_on_screen_at_rest() {
+        let rest = panel_sync(false, true);
+        assert!(rest.ordered_in);
+        assert_eq!(rest.ignores_mouse, Some(true));
+        assert_eq!(
+            panel_sync(true, true),
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: Some(false)
+            }
+        );
+        assert_eq!(
+            panel_sync(false, false),
+            PanelSync {
+                ordered_in: false,
+                ignores_mouse: None
+            }
+        );
+        assert_eq!(
+            panel_sync(true, false),
+            PanelSync {
+                ordered_in: true,
+                ignores_mouse: None
+            }
+        );
+    }
+
+    #[derive(Default)]
+    struct FakePanel(std::cell::RefCell<(bool, Option<bool>, bool)>);
+
+    impl PanelOps for FakePanel {
+        fn order(&self, ordered_in: bool) {
+            self.0.borrow_mut().0 = ordered_in;
+        }
+        fn ignore_mouse(&self, on: bool) {
+            self.0.borrow_mut().1 = Some(on);
+        }
+        fn shadow_off(&self) {
+            self.0.borrow_mut().2 = false;
+        }
+    }
+
+    /// Review of PR 413: a hide and a show queue their panel work separately, and the main thread
+    /// may run it in either order. Each piece reads what is showing when it runs, so a card that
+    /// showed last always takes clicks and an empty panel always lets them through, whichever ran
+    /// first.
+    #[test]
+    fn the_panel_follows_what_shows_whichever_order_the_queue_runs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // What a queued sync does when the main thread runs it: read what shows now.
+        fn sync(panel: &FakePanel, showing: &AtomicBool) {
+            apply_sync(panel, panel_sync(showing.load(Ordering::SeqCst), true));
+        }
+        // hide() then show_card_as(): a card shows last, so it must take clicks; and a show
+        // then a hide: the empty panel must let clicks through.
+        for (first, last, want_ignores) in [(false, true, false), (true, false, true)] {
+            let showing = AtomicBool::new(first);
+            // Both syncs are queued; the state has moved on to `last` before either runs.
+            showing.store(last, Ordering::SeqCst);
+            let queued: [fn(&FakePanel, &AtomicBool); 2] = [sync, sync];
+            for reversed in [false, true] {
+                let panel = FakePanel::default();
+                let order: Vec<_> = if reversed {
+                    queued.iter().rev().collect()
+                } else {
+                    queued.iter().collect()
+                };
+                for run in order {
+                    run(&panel, &showing);
+                }
+                let (ordered_in, ignores, _) = *panel.0.borrow();
+                assert!(ordered_in);
+                assert_eq!(
+                    ignores,
+                    Some(want_ignores),
+                    "showing last {last}, reversed {reversed}"
+                );
+            }
+        }
+    }
+
     /// The label sits in the exact centre: the state's mark is drawn at the left edge, so the
     /// pill keeps the same room on the right (owner, 26 November 2026: "Pasted" sat right of
     /// centre).
@@ -1043,7 +1895,7 @@ mod level_tests {
         let page = include_str!("../../web/src/pill/Pill.svelte");
         assert!(page.contains(".then(() => commands.pillView())"));
         // Hidden means nothing drawn: no capsule, no bars left over from the warm-up.
-        assert!(page.contains(".pill.hidden, .pill.card { display: none; }"));
+        assert!(page.contains(".pill.hidden, .pill.card, .pill.sheet { display: none; }"));
     }
 
     /// scripts/measure-pill.sh times the first frame from the page's mark; without it the
@@ -1099,6 +1951,7 @@ mod level_tests {
             rolled,
             stale: false,
             new: false,
+            mirror: None,
         }
     }
 
@@ -1113,21 +1966,17 @@ mod level_tests {
             mail_to_answer: Part::Pending,
             yesterday: None,
             stale: Vec::new(),
+            mail: None,
         }
     }
 
-    /// Review of PR 334: with the 0.2 preview switch off no card takes keys, so no tap is made;
-    /// with it on, the morning card and alerts take ↵ and Esc.
+    /// Review of PR 334: the morning card and alerts take ↵ and Esc.
     #[cfg(target_os = "macos")]
     #[test]
-    fn no_card_takes_keys_with_the_preview_off() {
+    fn the_morning_card_takes_return_and_escape() {
         use hyperme_platform::card_keys::CardKey;
         let morning = super::Card::Morning(morning_view(&card()));
-        assert!(super::card_keys_for(&morning, false).is_empty());
-        assert_eq!(
-            super::card_keys_for(&morning, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(morning.keys(), [CardKey::Return, CardKey::Escape]);
     }
 
     /// Spec 151, R-19a (amended with card keys): the edited-text card takes ↵ for Copy and Esc
@@ -1138,10 +1987,7 @@ mod level_tests {
         use super::CardAnswer;
         use hyperme_platform::card_keys::CardKey;
         let edited = super::edited_card("Shorter text.");
-        assert_eq!(
-            super::card_keys_for(&edited, true),
-            [CardKey::Return, CardKey::Escape]
-        );
+        assert_eq!(edited.keys(), [CardKey::Return, CardKey::Escape]);
         assert_eq!(edited.answer(CardKey::Return), Some(CardAnswer::Copy));
         assert_eq!(edited.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
         let morning = super::Card::Morning(morning_view(&card()));
@@ -1371,9 +2217,9 @@ mod level_tests {
         assert!(!closing_pill_skipped(true, &Status::Idle));
     }
 
-    /// Spec 271, AC-2 (R-1, R-2): the answer card has one size while it streams, room for four
-    /// lines and the "More in Chat" line; a long answer says there is more, a short one does
-    /// not; a failure says what failed and offers Retry (R-24).
+    /// Spec 271, AC-2 (R-1, R-2), as amended by spec 391 R-29: the answer card has one size
+    /// while it streams, room for four lines and the "Open in Chat" line, whatever the answer's
+    /// length; a failure says what failed and offers Retry (R-24).
     #[test]
     fn the_answer_card_holds_four_lines() {
         use super::{AnswerState, answer_card};
@@ -1394,21 +2240,13 @@ mod level_tests {
             panic!()
         };
         assert_eq!(
-            (view.title.as_str(), view.text.as_str(), view.more),
-            ("What is the capital of Peru?", "Thinking…", false)
+            (view.title.as_str(), view.text.as_str()),
+            ("What is the capital of Peru?", "Thinking…")
         );
         let super::Card::Answer(view) = &short else {
             panic!()
         };
-        assert!(!view.more && view.done);
-        let super::Card::Answer(view) = &long else {
-            panic!()
-        };
-        assert!(view.more);
-        let super::Card::Answer(view) = &wrapped else {
-            panic!()
-        };
-        assert!(view.more, "80 words wrap past four lines");
+        assert!(view.done);
         let failed = answer_card(
             7,
             "Will it rain?",
@@ -1419,6 +2257,56 @@ mod level_tests {
         };
         assert_eq!(view.failed.as_deref(), Some("Took too long"));
         assert_eq!(view.thread, 7);
+    }
+
+    /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one
+    /// does, and so does a failed one (it takes ⌘O too; review of PR 398): the page shows it on
+    /// every answer, with no length test (⌘O beside it while the card holds its keys, like every
+    /// other button), and the card carries the thread it opens.
+    #[test]
+    fn every_answer_card_offers_open_in_chat() {
+        use super::{AnswerState, answer_card};
+        let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
+        let json = serde_json::to_value(&one_line).unwrap();
+        assert_eq!(json["kind"], "answer");
+        assert_eq!(json["thread"], 42);
+        assert!(json.get("more").is_none(), "no length test left: {json}");
+        let page = include_str!("../../web/src/pill/Card.svelte");
+        assert!(!page.contains("More in Chat"));
+        assert!(!page.contains("card.more"));
+        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>"#;
+        let answer = page
+            .split("{#if card?.kind === 'answer'}")
+            .nth(1)
+            .and_then(|rest| rest.split("{:else if card?.kind === 'command'}").next())
+            .unwrap();
+        let (failed, shown) = answer.split_once("{:else}").unwrap();
+        for branch in [failed, shown] {
+            let above_keys = branch.split("<div class=\"keys\">").next().unwrap();
+            assert_eq!(above_keys.matches(button).count(), 1, "{branch}");
+        }
+        assert_eq!(page.matches(button).count(), 2, "only on answers");
+    }
+
+    /// Spec 391, AC-13 (R-29): ⌘O on a one-line answer opens Chat, through the keys the answer
+    /// card already held (no new key is taken).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_o_opens_chat_from_a_one_line_answer() {
+        use super::{AnswerState, CardAnswer, answer_card};
+        use hyperme_platform::card_keys::CardKey;
+        let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
+        assert_eq!(one_line.answer(CardKey::CmdO), Some(CardAnswer::OpenChat));
+        assert_eq!(
+            one_line.keys(),
+            [
+                CardKey::Return,
+                CardKey::CmdReturn,
+                CardKey::CmdO,
+                CardKey::CmdR,
+                CardKey::Escape
+            ]
+        );
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.
@@ -1527,6 +2415,10 @@ mod level_tests {
                 options: options.iter().map(|o| (*o).to_owned()).collect(),
                 main: Some("Undo".into()),
                 second: second.map(str::to_owned),
+                attention: None,
+                similar: Vec::new(),
+                note: None,
+                draft: None,
             })
         };
         let done = card(CommandStep::Done, &[], None);
@@ -1674,5 +2566,466 @@ mod command_slot_tests {
         assert_eq!(slot.current(), None);
         assert_eq!(slot.take_for(serial), None);
         assert_eq!(slot.take_for(serial + 1), None);
+    }
+}
+
+/// Spec 381 slice 3: the morning card's mail part as the pill draws it.
+#[cfg(test)]
+mod mail_card_tests {
+    use super::{
+        CARD_KEYS, CARD_LINE, CARD_PAD, CARD_ROW, CARD_TITLE, MAIL_ROW, card_size, day_view,
+        morning_view, morning_view_in,
+    };
+    use hyperme_core::brief::{DayCounts, MailLine, MorningCard, Part, TaskLine};
+    use hyperme_core::tasks::Group;
+    use time::{Date, Month, PrimitiveDateTime, Time};
+
+    fn day(d: u8) -> Date {
+        Date::from_calendar_date(2026, Month::December, d).unwrap()
+    }
+
+    fn todo(i: usize) -> TaskLine {
+        TaskLine {
+            id: i as i64,
+            title: format!("To-do {i}"),
+            group: Group::Planned,
+            due: None,
+            rolled: 0,
+            stale: false,
+            new: false,
+            mirror: None,
+        }
+    }
+
+    fn mail(i: usize, d: u8) -> MailLine {
+        MailLine {
+            account: "google:personal".into(),
+            thread: format!("t{i}"),
+            sender: format!("Sender {i}"),
+            subject: format!("Invented subject {i}"),
+            preview: format!("Invented preview {i}"),
+            at: PrimitiveDateTime::new(day(d), Time::from_hms(9, 12, 0).unwrap()),
+            link: Some(format!("https://mail.google.com/mail/#all/t{i}")),
+        }
+    }
+
+    /// AC-4's store: two meetings are not needed here; six to-dos shown of nine, eight threads.
+    fn card() -> MorningCard {
+        MorningCard {
+            date: day(2),
+            meetings: Part::Ready(Vec::new()),
+            top: (1..=6).map(todo).collect(),
+            more: 3,
+            waiting_on: 3,
+            proposals: 1,
+            mail_to_answer: Part::Ready(8),
+            yesterday: Some(DayCounts {
+                captured: 5,
+                done: 4,
+                moved: 0,
+                dropped: 0,
+            }),
+            stale: Vec::new(),
+            mail: Some(Part::Ready((0..8).map(|i| mail(i, 2)).collect())),
+        }
+    }
+
+    /// AC-4, AC-2, R-4, R-7: six to-dos then "3 more", five mail items then "3 more", each with
+    /// sender, subject, preview and time, and spec 92's other lines as one foot line.
+    #[test]
+    fn the_three_part_card_lists_six_to_dos_and_five_mails() {
+        let view = morning_view(&card());
+        assert_eq!(view.tasks.len(), 6);
+        assert_eq!(view.todos_more.as_deref(), Some("3 more"));
+        let part = view.mail_part.as_ref().expect("a mail part");
+        assert_eq!(part.title, "Mail waiting for you · 8");
+        assert_eq!(part.rows.len(), 5);
+        assert_eq!(part.more.as_deref(), Some("3 more"));
+        assert_eq!(part.rows[0].sender, "Sender 0");
+        assert_eq!(part.rows[0].subject, "Invented subject 0");
+        assert_eq!(part.rows[0].preview, "Invented preview 0");
+        assert_eq!(part.rows[0].time, "09:12");
+        assert_eq!(
+            view.footer.as_deref(),
+            Some("3 waiting on blockers · 1 proposal · Yesterday: 4 done")
+        );
+        assert_eq!(view.mail, None, "no count line beside the mail part");
+        assert_eq!(view.yesterday, None, "yesterday is in the foot line");
+    }
+
+    /// AC-4, R-7: on a short screen the card shows fewer rows and larger "n more" counts, never
+    /// fewer than three to-dos and three mail items, and fits the room it was given.
+    #[test]
+    fn a_short_screen_drops_to_dos_first_then_mails_never_below_three() {
+        let full = card_size(&morning_view(&card())).1;
+        let view = morning_view_in(&card(), Some(full - 2.0 * CARD_ROW));
+        assert_eq!(view.tasks.len(), 4);
+        assert_eq!(view.todos_more.as_deref(), Some("5 more"));
+        assert_eq!(view.mail_part.as_ref().unwrap().rows.len(), 5);
+        assert!(card_size(&view).1 <= full - 2.0 * CARD_ROW);
+
+        let tiny = morning_view_in(&card(), Some(100.0));
+        assert_eq!(tiny.tasks.len(), 3);
+        assert_eq!(tiny.todos_more.as_deref(), Some("6 more"));
+        let part = tiny.mail_part.as_ref().unwrap();
+        assert_eq!(part.rows.len(), 3);
+        assert_eq!(part.more.as_deref(), Some("5 more"));
+    }
+
+    /// R-8: while the mail pull runs, the mail part says "Updating…"; with nothing waiting it
+    /// is not shown.
+    #[test]
+    fn the_mail_part_updates_and_hides_when_empty() {
+        let mut c = card();
+        c.mail = Some(Part::Pending);
+        let part = morning_view(&c).mail_part.unwrap();
+        assert_eq!(part.title, "Mail waiting for you · Updating…");
+        assert!(part.rows.is_empty());
+        c.mail = Some(Part::Ready(Vec::new()));
+        assert_eq!(morning_view(&c).mail_part, None);
+    }
+
+    /// R-4: a mail from an earlier day shows its date, not a time.
+    #[test]
+    fn an_older_mail_shows_its_date() {
+        let mut c = card();
+        c.mail = Some(Part::Ready(vec![mail(0, 1)]));
+        assert_eq!(morning_view(&c).mail_part.unwrap().rows[0].time, "1 Dec");
+    }
+
+    /// The panel fits the card: the mail part's title, rows and "n more" lines are counted.
+    #[test]
+    fn the_panel_fits_the_mail_part() {
+        let view = morning_view(&card());
+        let lines = 1.0 /* todos more */ + 1.0 /* footer */ + 1.0 /* mail title */ + 1.0;
+        assert_eq!(
+            card_size(&view).1,
+            2.0 * CARD_PAD
+                + CARD_TITLE
+                + lines * CARD_LINE
+                + 6.0 * CARD_ROW
+                + 5.0 * MAIL_ROW
+                + CARD_KEYS
+        );
+    }
+
+    /// AC-16 (morning-card half), R-31a: the day answer kept in Chat holds the mail count and
+    /// no sender, subject or preview line.
+    #[test]
+    fn the_day_answer_in_chat_keeps_the_mail_count_only() {
+        let text = day_view(&card()).text();
+        assert!(text.contains("Mail waiting for you · 8"), "{text}");
+        assert!(!text.contains("Sender"), "{text}");
+        assert!(!text.contains("Invented"), "{text}");
+    }
+
+    /// AC-1, R-1: with the switch off (no mail part in the model) the view has none of the new
+    /// fields, so the page draws 0.2's card.
+    #[test]
+    fn without_the_switch_the_view_is_0_2s() {
+        let mut c = card();
+        c.mail = None;
+        c.top.truncate(5);
+        let view = morning_view(&c);
+        assert_eq!(view.mail_part, None);
+        assert_eq!(view.todos_more, None);
+        assert_eq!(view.yesterday.as_deref(), Some("Yesterday: 4 done"));
+        assert_eq!(view.mail.as_deref(), Some("8 mails to answer"));
+        assert_eq!(
+            view.footer.as_deref(),
+            Some("3 waiting on blockers · 3 more in Today")
+        );
+    }
+}
+
+/// Spec 381 AC-3, R-5: Reply on the morning card opens that row's thread in Gmail and nothing
+/// else: no model, no MCP tool, only the opener.
+#[cfg(test)]
+mod mail_reply_tests {
+    use super::{Card, CardView, MailPartView, MailRowView, open_mail_reply};
+
+    fn card(link: &str) -> Card {
+        Card::Morning(CardView {
+            title: "Good morning · Wednesday 2".into(),
+            yesterday: None,
+            meetings: None,
+            tasks: Vec::new(),
+            footer: None,
+            mail: None,
+            stale: None,
+            todos_more: None,
+            mail_part: Some(MailPartView {
+                title: "Mail waiting for you · 1".into(),
+                rows: vec![MailRowView {
+                    thread: "18c2f0".into(),
+                    account: "google:personal".into(),
+                    sender: "Sender".into(),
+                    subject: "Invented".into(),
+                    preview: "Invented preview".into(),
+                    time: "09:12".into(),
+                    link: Some(link.into()),
+                }],
+                more: None,
+            }),
+        })
+    }
+
+    #[test]
+    fn reply_opens_the_rows_thread_and_only_that() {
+        let link = "https://mail.google.com/mail/#all/18c2f0";
+        let mut opened = Vec::new();
+        open_mail_reply(Some(&card(link)), "18c2f0", |l| {
+            opened.push(l.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened, vec![link.to_owned()]);
+
+        // A thread not on the card (it was shown again with other rows), no card, or a link
+        // that is not Gmail's opens nothing.
+        let mut opened = Vec::new();
+        let mut open = |l: &str| {
+            opened.push(l.to_owned());
+            Ok(())
+        };
+        assert!(open_mail_reply(Some(&card(link)), "other", &mut open).is_err());
+        assert!(open_mail_reply(None, "18c2f0", &mut open).is_err());
+        assert!(
+            open_mail_reply(Some(&card("https://evil.example/x")), "18c2f0", &mut open).is_err()
+        );
+        assert!(opened.is_empty());
+    }
+}
+
+/// Spec 381 slice 4: the draft's card as the pill holds it.
+#[cfg(all(test, target_os = "macos"))]
+mod draft_card_tests {
+    use super::*;
+    use hyperme_platform::card_keys::CardKey;
+
+    fn card(ready: bool, text: &str) -> Card {
+        Card::Command(CommandView {
+            serial: 4,
+            step: CommandStep::Confirm,
+            title: "New draft in Google · personal".into(),
+            lines: vec![],
+            options: vec![],
+            main: Some("Save draft".into()),
+            second: None,
+            attention: None,
+            similar: Vec::new(),
+            note: None,
+            draft: Some(Box::new(DraftView {
+                account: "Google · personal".into(),
+                to: if ready {
+                    "alex@example.test".into()
+                } else {
+                    String::new()
+                },
+                subject: "Re: Invoice 1042".into(),
+                text: text.into(),
+                text_rows: draft_text_rows(text, false),
+                blanks: vec![],
+                marks: vec![DraftMark {
+                    text: "https://x.test".into(),
+                    words: "not from you or the mail".into(),
+                }],
+                warnings: vec![],
+                ready,
+                more: false,
+                all: false,
+                editing: false,
+            })),
+        })
+    }
+
+    /// AC-6, AC-9, R-17, R-18: ↵ saves only with someone in To; ⌘K is held on a draft's card
+    /// and opens its actions; Esc always closes.
+    #[test]
+    fn keys_follow_to_and_k_opens_more() {
+        let ready = card(true, "Hi Alex,\nYes.");
+        assert_eq!(
+            ready.keys(),
+            [CardKey::Return, CardKey::CmdK, CardKey::Escape]
+        );
+        assert_eq!(ready.answer(CardKey::Return), Some(CardAnswer::CommandMain));
+        assert_eq!(ready.answer(CardKey::CmdK), Some(CardAnswer::CommandMore));
+        let empty = card(false, "Hi,");
+        assert_eq!(empty.keys(), [CardKey::CmdK, CardKey::Escape]);
+        assert_eq!(empty.answer(CardKey::Return), None);
+        assert_eq!(empty.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+    }
+
+    /// R-18: the panel fits the draft's rows: 3 fields, the text (at most four lines, twelve
+    /// with Show all), a line per mark, and ⌘K's row when open.
+    #[test]
+    fn the_panel_fits_the_draft() {
+        let base = 2.0 * CARD_PAD + CARD_TITLE + CARD_KEYS;
+        assert_eq!(
+            card(true, "a\nb").size().1,
+            base + (3.0 + 2.0 + 1.0) * CARD_LINE
+        );
+        let long = "line\n".repeat(20);
+        let Card::Command(mut view) = card(true, &long) else {
+            unreachable!()
+        };
+        assert_eq!(view.draft.as_ref().unwrap().text_rows, 4);
+        draft_more(&mut view);
+        assert_eq!(
+            Card::Command(view.clone()).size().1,
+            base + (3.0 + 4.0 + 1.0) * CARD_LINE + CARD_ROW
+        );
+        draft_show_all(&mut view);
+        let draft = view.draft.as_ref().unwrap();
+        assert!(draft.all && !draft.more);
+        assert_eq!(draft.text_rows as usize, DRAFT_ALL_LINES);
+        draft_edit(&mut view);
+        assert_eq!(Card::Command(view.clone()).size().1, base + DRAFT_FORM);
+        draft_edit_cancel(&mut view);
+        assert!(!view.draft.as_ref().unwrap().editing);
+    }
+
+    /// R-18 as amended (owner, 4 December 2026), R-23: the Edit form holds no card key, so the
+    /// tap lets go and the form types in the page; the pill may take focus only while a form
+    /// is open, and never otherwise.
+    #[test]
+    fn the_edit_form_takes_no_card_keys_and_focus_is_off_by_default() {
+        let Card::Command(mut view) = card(true, "Hi") else {
+            unreachable!()
+        };
+        draft_edit(&mut view);
+        let editing = Card::Command(view);
+        assert!(editing.keys().is_empty());
+        assert_eq!(editing.answer(CardKey::Return), None);
+        assert_eq!(editing.answer(CardKey::Escape), None);
+    }
+
+    fn view(kind: &'static str) -> View {
+        View {
+            kind,
+            label: String::new(),
+            hide_after_ms: None,
+            retry: false,
+        }
+    }
+
+    /// Security review of PR 470: the pill may take focus only with an open Edit form on screen.
+    /// A dictation's pill (Recording), another kind of card, the card closed (Esc), and the form
+    /// closed by ⌘↵ or Esc (the card rebuilt, not editing) all say no; and every view change
+    /// ends the form's leave (`runtime::set_view`), so it is never left on.
+    #[test]
+    fn focus_only_with_an_open_edit_form() {
+        let Card::Command(mut form) = card(true, "Hi") else {
+            unreachable!()
+        };
+        let closed = Card::Command(form.clone());
+        draft_edit(&mut form);
+        let form = Card::Command(form);
+        let card_view = view("card");
+        assert!(focus_after(Some(&card_view), Some(&form)));
+        assert!(!focus_after(Some(&view("recording")), Some(&form)));
+        assert!(!focus_after(None, Some(&form)));
+        assert!(!focus_after(Some(&card_view), Some(&closed)));
+        let morning = Card::Alert(AlertView {
+            title: "x".into(),
+            detail: "y".into(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+        });
+        assert!(!focus_after(Some(&card_view), Some(&morning)));
+        assert!(!focus_after(Some(&card_view), None));
+        // A dictation starting is a view change: it shows the recording pill.
+        assert!(matches!(
+            change_for(&Status::Recording),
+            Change::Show(View {
+                kind: "recording",
+                ..
+            })
+        ));
+        // Each view change ends the Edit form's leave.
+        assert_eq!(KeyHolder::EditForm.after_view_change(), KeyHolder::Nobody);
+    }
+
+    /// PR 461 and PR 470 share the panel's one key flag (coordinator, 4 December 2026): a view
+    /// change that keeps the quick sheet up never takes the ask box's cursor, and each holder
+    /// lets go only of its own leave.
+    #[test]
+    fn the_ask_box_keeps_the_cursor_through_view_changes_and_holders_release_only_their_own() {
+        assert_eq!(KeyHolder::AskBox.after_view_change(), KeyHolder::AskBox);
+        assert_eq!(KeyHolder::Nobody.after_view_change(), KeyHolder::Nobody);
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::EditForm),
+            KeyHolder::AskBox
+        );
+        assert_eq!(
+            KeyHolder::EditForm.released(KeyHolder::AskBox),
+            KeyHolder::EditForm
+        );
+        assert_eq!(
+            KeyHolder::AskBox.released(KeyHolder::AskBox),
+            KeyHolder::Nobody
+        );
+        for holder in [KeyHolder::Nobody, KeyHolder::AskBox, KeyHolder::EditForm] {
+            assert_eq!(KeyHolder::from_u8(holder as u8), holder);
+        }
+    }
+}
+
+#[cfg(test)]
+mod own_card_tests {
+    use hyperme_core::waiting_mark::WaitingKind;
+
+    use super::OwnCard;
+
+    /// Spec 391, AC-14, R-31, R-53: a meeting nudge leaves a meeting mark and rises after the
+    /// sheet closes only before the meeting begins; a task nudge and the morning card leave a
+    /// task mark and always apply; an alert leaves none.
+    #[test]
+    fn cards_that_rise_on_their_own_and_what_they_leave() {
+        let meeting = OwnCard::nudge("meeting:1000");
+        assert_eq!(meeting.key, "card:meeting:1000");
+        assert_eq!(meeting.missed, Some(WaitingKind::Meeting));
+        assert!(meeting.applies(999));
+        assert!(!meeting.applies(1000), "the meeting has begun");
+        let task = OwnCard::nudge("task:7");
+        assert_eq!(task.missed, Some(WaitingKind::Task));
+        assert!(task.applies(i64::MAX));
+        let morning = OwnCard::morning();
+        assert_eq!(morning.missed, Some(WaitingKind::Task));
+        assert!(morning.applies(i64::MAX));
+        let failed = OwnCard::alert("job:sync");
+        assert_eq!(failed.missed, None);
+        assert!(failed.applies(0));
+    }
+
+    /// Spec 391, R-53 (review of PR 535): the newest held card that still applies rises; a
+    /// meeting whose start has passed, a card whose mark a look at Today ended, and a
+    /// connector's alert once the connector no longer needs its OK do not.
+    #[test]
+    fn the_newest_held_card_that_still_applies_rises() {
+        use super::held_rises;
+        let held = |cards: &[OwnCard]| -> Vec<(usize, OwnCard)> {
+            cards.iter().cloned().enumerate().collect()
+        };
+        let morning = OwnCard::morning();
+        let meeting = OwnCard::nudge("meeting:1000");
+        let ok = OwnCard::alert("needs-ok:google:work:gmail");
+        let all = |_: &str| true;
+        let cards = [morning.clone(), meeting.clone(), ok.clone()];
+        let rises = held_rises(held(&cards), 0, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(2), "the newest");
+        let answered = |s: &str| s != "google:work:gmail";
+        let rises = held_rises(held(&cards), 0, all, answered).map(|(i, _)| i);
+        assert_eq!(rises, Some(1), "the OK was given in the sheet");
+        let rises = held_rises(held(&cards[..2]), 1000, all, all).map(|(i, _)| i);
+        assert_eq!(rises, Some(0), "the meeting has begun");
+        let seen = |_: &str| false;
+        assert_eq!(
+            held_rises(held(&cards[..2]), 0, seen, all),
+            None,
+            "Today was seen"
+        );
+        assert!(held_rises::<usize>(Vec::new(), 0, all, all).is_none());
     }
 }

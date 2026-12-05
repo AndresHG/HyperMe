@@ -118,6 +118,18 @@ macOS comes first. Linux and Windows follow, so keep platform code behind a trai
 `#[cfg(target_os = ...)]` module, and keep the core free of platform calls. CI runs on Linux and
 macOS today; Windows joins when there is code for it.
 
+On a Mac, `hyperme-platform` also builds a small Swift package, the native bubble
+(`crates/hyperme-platform/swift/HyperMeBubble`, [spec 391](specs/391-dot-quick-sheet/design.md)),
+so building needs Xcode or the Command Line Tools. Some Xcode 27 builds leave the package's C
+functions internal; rustup's `llvm-tools` lets the build promote them (Xcode 27.1 did not need it,
+3 December 2026), and the build stops and says so when they stay internal or Swift is missing:
+
+```sh
+rustup component add llvm-tools
+```
+
+Its own tests run with `swift test` in that folder. Linux and Windows builds never need Swift.
+
 ## Licence
 
 HyperMe is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
