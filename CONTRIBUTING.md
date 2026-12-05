@@ -22,11 +22,20 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
    - **L**: a new part, a new provider or connector, a change to what leaves the machine, or work
      that needs more than one pull request. Write a spec in `specs/<issue>-<slug>/spec.md` and get
      it agreed before production code. See `specs/README.md`.
-2. **Write the failing test.** Each test names the `AC-n` it proves, in a comment or doc comment.
-   A bug fix starts with a test that reproduces the bug.
-3. **Make it pass** with the simplest code that does.
-4. **Measure** anything that touches a budget (latency, memory, CPU) and record the numbers in
+2. **Look before building.** Search the repository for code that already does the job or comes
+   close, and share it instead of copying it. Then look for a well-kept, widely used library. Say
+   what you found in the issue, or in the spec for an L-sized change.
+3. **Write the failing test.** Each test names the `AC-n` it proves, in a comment or doc comment.
+   A bug fix starts with a test that reproduces the bug. Each test proves one behaviour or one
+   logic change; do not add tests to raise a count or to cover the same behaviour twice.
+4. **Make it pass** with the simplest code that does.
+5. **Measure** anything that touches a budget (latency, memory, CPU) and record the numbers in
    `docs/results/` with the date, machine and network.
+6. **Get it reviewed** by someone who did not write it. The review checks the change against what
+   was agreed, not only the code style.
+
+Coding agents follow the fuller path in `CLAUDE.md`, "The build path", which adds a design review
+before code for larger changes.
 
 ## Checks
 
