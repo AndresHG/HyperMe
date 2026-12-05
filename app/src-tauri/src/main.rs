@@ -531,6 +531,18 @@ mod tests {
         assert!(!super::activate_at_launch());
     }
 
+    /// Live check of PR 470: ⌘K on a draft's card froze the app. A lock taken in an `if let`
+    /// condition is held through its block, so a card key that called on (↵, ⌘↵, a digit, ⌘K)
+    /// locked the shared state twice. A card key reads what it needs, lets go, then calls.
+    #[test]
+    fn card_keys_never_call_on_while_holding_the_lock() {
+        let runtime = include_str!("runtime.rs");
+        let keys = &runtime[runtime.find("fn card_key_event(").expect("card_key_event")..];
+        let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
+        assert!(!keys.contains("if let Some(serial) = lock("));
+        assert!(!keys.contains("= lock(app).command"));
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an

@@ -1489,7 +1489,13 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
     }
     let state = match event {
         CardEvent::Key(key) => {
-            let answer = lock(app).card.card().and_then(|card| card.answer(key));
+            // Read under the lock and let go before calling on: each call below locks again
+            // (live check of PR 470, where ⌘K froze the app).
+            let (answer, current) = {
+                let shared = lock(app);
+                let answer = shared.card.card().and_then(|card| card.answer(key));
+                (answer, shared.command.current())
+            };
             match answer {
                 Some(pill::CardAnswer::OpenToday) => card_open_today(app.clone()),
                 // Spec 151, R-19a: Copy puts the edited text on the clipboard, as the click does.
@@ -1519,22 +1525,22 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 // The key came from the card on screen (its tap's serial was checked above), so
                 // it answers with that card's command serial.
                 Some(pill::CardAnswer::CommandMain) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = current {
                         card_command_main(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::CommandSecond) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = current {
                         card_command_second(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = current {
                         card_command_pick(app.clone(), serial, n);
                     }
                 }
                 Some(pill::CardAnswer::CommandMore) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = current {
                         card_command_more(app.clone(), serial);
                     }
                 }
