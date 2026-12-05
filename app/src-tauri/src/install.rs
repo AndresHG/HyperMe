@@ -19,20 +19,20 @@ pub fn is_test_copy(executable: &Path) -> bool {
         || text.contains("/target/")
         || text.starts_with("/tmp/")
         || text.starts_with("/private/tmp/")
-        || (in_per_user_temp_folder(text) && !text.contains("/AppTranslocation/"))
+        || per_user_temp_child(text).is_some_and(|child| child != "AppTranslocation")
 }
 
-/// Whether `path` is under the per-user temporary folder, `/var/folders/<x>/<y>/T/`, in either
-/// spelling (`/var` is a link to `/private/var`).
-fn in_per_user_temp_folder(path: &str) -> bool {
-    let path = path.strip_prefix("/private").unwrap_or(path);
-    let Some(rest) = path.strip_prefix("/var/folders/") else {
-        return false;
-    };
-    let mut parts = rest.split('/');
-    parts.next();
-    parts.next();
-    parts.next() == Some("T")
+/// The first folder under the per-user temporary folder, `/var/folders/<x>/<y>/T/<child>`, in
+/// either spelling (`/var` is a link to `/private/var`); `None` for a path outside it. Only that
+/// first folder decides App Translocation, so a scratch copy that merely contains an
+/// `AppTranslocation` folder deeper down stays a test copy.
+fn per_user_temp_child(path: &str) -> Option<&str> {
+    let rest = path
+        .strip_prefix("/private")
+        .unwrap_or(path)
+        .strip_prefix("/var/folders/")?;
+    let mut parts = rest.split('/').skip(2);
+    (parts.next() == Some("T")).then(|| parts.next()).flatten()
 }
 
 /// The data folder's name under `~/Library/Application Support`.
@@ -84,6 +84,7 @@ mod tests {
         for path in [
             "/var/folders/x1/abc123/T/tmp.Xy12Ab/HyperMe.app/Contents/MacOS/hyperme",
             "/private/var/folders/x1/abc123/T/tmp.Xy12Ab/HyperMe.app/Contents/MacOS/hyperme",
+            "/var/folders/x1/abc123/T/tmp.Xy12Ab/AppTranslocation/HyperMe.app/Contents/MacOS/hyperme",
         ] {
             assert!(is_test_copy(Path::new(path)), "{path}");
         }
@@ -93,12 +94,8 @@ mod tests {
     /// the installed app (#523).
     #[test]
     fn a_translocated_app_in_the_temporary_folder_is_installed() {
-        for path in [
-            "/private/var/folders/x1/abc123/T/AppTranslocation/1234-ABCD/d/HyperMe.app/Contents/MacOS/hyperme",
-            "/var/folders/x1/abc123/T/AppTranslocation/1234-ABCD/d/HyperMe.app/Contents/MacOS/hyperme",
-        ] {
-            assert!(!is_test_copy(Path::new(path)), "{path}");
-        }
+        let path = "/var/folders/x1/abc123/T/AppTranslocation/1234-ABCD/d/HyperMe.app/Contents/MacOS/hyperme";
+        assert!(!is_test_copy(Path::new(path)), "{path}");
     }
 
     /// A test copy never reads or writes the installed app's data.
