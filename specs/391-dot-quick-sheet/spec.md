@@ -19,6 +19,7 @@ bubble sits under the Dock and the menu bar (R-45; review of PR 413). The look i
 redesigned, so QS-11's answer stands until that work replaces it.
 Amended on 4 December 2026 for Hyper's look, from the owner's own words (D-12 to D-15; R-35, R-46,
 R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill (D-9).
+Amended on 5 December 2026 for the mark when something waits (D-16, R-12).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -91,7 +92,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - The sheet starts medium (420 by 520 pt); the owner drags its grip to any size he likes, and it
   keeps that size (QS-2).
 - When something new needs the owner, the bubble's violet halo breathes three times and stays as
-  a still ring (U-13) until he looks. Cards rise on their own only for the few things that cannot
+  a still ring (U-13) until he looks (on Hyper, the amber mark, D-16). Cards rise on their own only for the few things that cannot
   wait (R-30).
 - The owner can drag the bubble anywhere; it snaps to the nearest edge, stays there, and the pill,
   cards and sheet grow from wherever it is (QS-3). It starts at the bottom centre.
@@ -110,7 +111,7 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - **Hyper:** the companion the native bubble draws (D-12).
 - **Quick sheet (the sheet):** the dark panel that rises from the bubble (U-10).
 - **Ring:** the still violet ring on the bubble while something new waits; **halo:** its three
-  slow breaths when something new arrives (U-13).
+  slow breaths when something new arrives (U-13). On Hyper both become the amber mark (D-16).
 - **Waiting item:** something that needs the owner's yes or answer before it goes on (R-17).
 - **Sheet keys:** the sheet answers ↑, ↓, ↵, Esc and its ⌘ keys without taking focus, as cards do
   ("keys until you type", [UX.md](../../docs/UX.md) principle 2).
@@ -197,6 +198,17 @@ question (2 December 2026).
   number on the bubble. "Something" is: a new item in Today (a task captured by voice, a task
   newly unblocked, an item from a sync; today's signal for Home's sidebar dot, spec 92 R-21), and
   each new waiting item of R-17.
+  Amended 5 December 2026 (D-16): on Hyper (the native bubble) the halo and the ring are an amber
+  mark with an icon for what waits (a task, a meeting, a connector, or something else), beside
+  Hyper's head, with a short finite moment when something arrives and then still; still no number
+  on the bubble. The bead on Linux and Windows keeps the violet halo and ring. Showing the icon
+  needs Rust to tell the bubble what waits, a change to the commands of R-47 that is the behaviour
+  side's to design and is not agreed yet; until it is, R-47 stands as written.
+  *Note:* the behaviour side proposed on 5 December 2026, final only once its slice 5 pull request
+  is reviewed, a command `hm_bubble_set_waiting(kind)` (0 nothing waits, 1 task, 2 meeting, 3 a
+  connector needs a yes, 4 other: dictionary suggestions, and 0.3 mail drafts); Rust sends the
+  single most urgent kind (connector, then meeting, then task, then other) and Swift only draws
+  it.
 - R-13. The ring shall clear when everything unseen has been shown: Today's new items when the
   sheet's Today tab or Home's Home page is shown (which also clears their "new" marks, as Home
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
@@ -709,7 +721,7 @@ choice of a native Swift bubble; QS-11 and QS-12 came with it, and he answered b
 | QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds |
 | QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A. Changed by the owner, 4 December 2026, "⌥Space instead (Recommended)" (relayed by the 0.2 coordinator), because ⌃⌥Space is macOS's "Select next source in Input menu" with two keyboard layouts, so both would fire: ⌥Space by default, HyperMe warns of a clash, changeable in Settings, with a None choice |
 | QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
-| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A |
+| QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A. Changed on 5 December 2026 by D-16: an amber mark with an icon, still no number |
 | QS-7 | Mark tasks done from the sheet | A: yes, with ⌘Z to undo. B: read only; open Today to change anything | Decided by the owner, 2 December 2026: A |
 | QS-8 | Build the bubble natively (Swift) | A: no: keep it in the current panel and page, with a native window drag. B: a native bubble that opens the current sheet. C: everything native | Decided by the owner, 2 December 2026: B, "Native Swift bubble (Recommended)": on the Mac the bubble is a small native Swift piece, floating, draggable, a bit bigger, the HyperMe logo with live effects; everything else stays in Rust and the current interface; Linux and Windows keep today's fixed bubble that opens the full app; memory and smoothness measured before it merges (D-8). This replaces the earlier "open for later" |
 | QS-11 | What the native bubble looks like ([mockups](../../docs/ux/native-bubble-looks.svg)); this changes U-13's 14 pt bead on the Mac | A: a bigger glass bead (24 pt) with the logo's pill inside; the violet halo as today. D (not drawn): the same bigger glass bead with no logo, today's bead only larger. B: the speed pill itself, the logo on its dark tile (36 by 22 pt); on hover it moves forward and its trails appear; when something waits its violet dot glows with each breath and a ring stays; it widens into the recording pill. C: a violet orb (28 pt) with the logo's pill inside and a glow | Decided by the owner, 2 December 2026, after seeing the mockups (relayed by the 0.2 coordinator, who quoted him): "B: the logo pill (Recommended)". It was recommended because it is the logo and the same shape as the recording pill |
@@ -738,3 +750,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-13 | Hyper waits alive (breath and blink) with the small movement every 20 to 60 s (R-35, R-46) | Owner, 4 December 2026, said directly to the style coordinator: offered "Decide in the test copy (Recommended)", "Breathe and blink all day" or "Still, small movements only", he first chose "Decide in the test copy (Recommended)"; after the test copy, asked which he preferred, "Breathe and blink" |
 | D-14 | While dictating, Hyper's dot is red, the pill's recording red, and nothing else changes (R-51) | Owner, 4 December 2026, said directly to the style coordinator while watching the test copy: "when we are dictating, we should change the purple ball to red one. the other things can remain the same way" |
 | D-15 | Hyper's cell is 96 pt (R-9, R-46), since PR 504, which recomputed the figures that follow from the cell in R-9, R-39, AC-4 and AC-18 | Owner, 4 December 2026, said directly to the style coordinator: watching the 60 pt run, "if the test I am seeing are with midium size, we definitely want the bigger size."; after seeing 72 and 96 pt, "96 pt, the bigger one"; also "Yes, 96 pt" to the 0.2 coordinator (relayed) |
+| D-16 | On Hyper the mark for something waiting is an amber mark with an icon for what waits (round six's option B in amber: by the head, top right), with a short finite moment when something arrives and then still; the count stays in the hover label and the Waiting tab, no number on Hyper. Replaces QS-6's violet ring on the native bubble (R-12). Rust telling the bubble what waits is the behaviour side's interface change, not agreed yet (its proposal of 5 December 2026 is noted under R-12). Which amber is open ([round six](../../docs/ux/hyper-round-6.html), section 1) | Owner, 5 December 2026, said directly to the style coordinator by clicking options: "B: red mark with an icon", then, asked which colour, "Same mark, in amber" (the others were "Red, as drawn" and "Same mark, in violet"); see the [research note](../../docs/research/2026-12-03-companion-avatar.md), "Decided by the owner, 5 December 2026 (round six)" |
