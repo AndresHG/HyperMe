@@ -196,7 +196,7 @@
         { id: 2, title: 'Send the weekly update', marks: ['due today'], rolled: 0 },
         { id: 3, title: 'Book the team offsite room', marks: [], rolled: 0 },
       ],
-      done_today: 2, waiting: [], tomorrow: '2026-11-28',
+      done_today: 2, waiting: [], tomorrow: '2026-11-28', later: [],
       meetings: [
         { title: 'Stand-up', start: '09:30', end: '09:45', past: true, now: false, starts_in_min: null, link: null },
         { title: 'Design review', start: '11:00', end: '12:00', past: false, now: false, starts_in_min: 90, link: 'https://example.com' },
@@ -271,6 +271,8 @@
   window.__fixtureCalendar = fixtures.calendar_range;
   // History's first page, for a check that changes it (#370).
   window.__fixtureHomePage = fixtures.home_page;
+  // Home's Today, for a check that adds Later's days (#531).
+  window.__fixtureHomeToday = fixtures.home_today;
   window.__mockCalls = [];
   // Every command with its arguments, for checks that look at what a page saved.
   window.__mockInvokes = [];

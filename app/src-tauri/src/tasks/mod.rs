@@ -14,7 +14,7 @@ use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner};
 use hyperme_core::sync;
 use hyperme_core::tasks::{
-    DayRules, Finish, Group, NewTask, Source, TaskId, TaskStore, TaskUpdate,
+    DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
 };
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde::Serialize;
