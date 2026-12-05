@@ -1508,19 +1508,21 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                     });
                 }
                 // The key came from the card on screen (its tap's serial was checked above), so
-                // it answers with that card's command serial.
+                // it answers with that card's command serial. Read through `command_serial`, so
+                // the lock is let go before the call, which locks again (a held guard froze the
+                // app, live check of PR 470).
                 Some(pill::CardAnswer::CommandMain) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = command_serial(app) {
                         card_command_main(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::CommandSecond) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = command_serial(app) {
                         card_command_second(app.clone(), serial);
                     }
                 }
                 Some(pill::CardAnswer::Pick(n)) => {
-                    if let Some(serial) = lock(app).command.current() {
+                    if let Some(serial) = command_serial(app) {
                         card_command_pick(app.clone(), serial, n);
                     }
                 }
