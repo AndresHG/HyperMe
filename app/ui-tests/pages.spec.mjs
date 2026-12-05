@@ -132,7 +132,7 @@ test('home-today-later', async ({ page }) => {
   await page.addInitScript((later) => {
     window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
   }, [
-    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['due 10:00']), row(12, 'Water the plants')] },
+    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
     { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
     { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
   ]);
@@ -141,7 +141,7 @@ test('home-today-later', async ({ page }) => {
   await expect(later.locator('h2')).toHaveText('Later · 5');
   await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
   await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
-  await expect(later.locator('.tag')).toHaveText(['due 10:00', 'after Call the insurance']);
+  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
   const more = later.getByRole('button', { name: 'Show 2 more' });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.click();
@@ -155,6 +155,9 @@ test('home-today-later', async ({ page }) => {
   await later.getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
   expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
+  await later.locator('[data-piece="task-row"]').nth(4).hover();
+  await later.getByRole('button', { name: 'Drop' }).last().click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
   await later.getByRole('button', { name: 'Show less' }).click();
   await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
 });

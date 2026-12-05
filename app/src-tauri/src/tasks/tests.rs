@@ -1615,15 +1615,43 @@ fn later_days_are_labelled_tomorrow_weekdays_then_dates() {
     assert_eq!(
         tomorrow,
         [
-            ("Dentist", &["due 10:00".to_owned()][..]),
+            ("Dentist", &["by 10:00".to_owned()][..]),
             ("Saturday's", &[][..])
         ]
     );
 }
 
-/// #531 AC-2, the owner's case: "remind me tomorrow" at 00:25 on Saturday 28 saved day Sunday 29
-/// (logical today Saturday, by Day start), and at 00:25 a task for Saturday is still Later's
-/// "Tomorrow" because the logical day is Friday. At 04:00 it moves to Today and leaves Later.
+/// #531 AC-3, review of PR 531: a deadline after the listed day is shown, a deadline without a
+/// time reads "deadline", and a date in another year carries the year.
+#[test]
+fn later_marks_deadlines_and_years() {
+    let store = store("later_deadlines");
+    let due = |date: Date| Some(hyperme_core::tasks::Due { date, time: None });
+    let mut plan = task("Draft the report", day(28), day(FRI));
+    plan.due = due(dec(4));
+    block_on(store.add(plan)).unwrap();
+    let mut file = task("File the taxes", day(30), day(FRI));
+    file.due = due(day(30));
+    block_on(store.add(file)).unwrap();
+    let next_year = Date::from_calendar_date(2027, Month::January, 8).unwrap();
+    block_on(store.add(task("Renew the domain", next_year, day(FRI)))).unwrap();
+
+    let now = local(FRI, 9, 30);
+    let later = block_on(load_later(
+        &store,
+        &FixedClock(now),
+        &DayRules::default(),
+        now,
+    ))
+    .unwrap();
+    assert_eq!(later[0].lines[0].marks, ["by Fri 4 Dec"]);
+    assert_eq!(later[1].lines[0].marks, ["deadline"]);
+    assert_eq!(later[2].label, "Fri 8 Jan 2027");
+}
+
+/// #531 AC-2, the owner's case: at 00:25 on Saturday 28 the logical day is still Friday (Day
+/// start 04:00), so a task for Saturday is Later's "Tomorrow", not Today's. At 04:00 it moves to
+/// Today and leaves Later.
 #[test]
 fn later_counts_today_from_day_start() {
     let store = store("later_day_start");

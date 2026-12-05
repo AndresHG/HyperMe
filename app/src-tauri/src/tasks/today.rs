@@ -51,7 +51,8 @@ pub struct LaterDay {
     pub day: String,
     /// "Tomorrow", a weekday name within the coming week, then "Mon 14 Dec".
     pub label: String,
-    /// Marks: `due 10:00` or `due` for a due date that day, `after <blocker>` while waiting.
+    /// Marks: `by 10:00` or `deadline` for a due date that day, `by Friday` for a later one,
+    /// `after <blocker>` while waiting.
     pub lines: Vec<LineRow>,
 }
 
@@ -160,10 +161,12 @@ pub fn later_days(lines: &[LaterLine<'_>], today: Date) -> Vec<LaterDay> {
     for line in lines {
         let task = line.task;
         let mut marks = Vec::new();
-        if let Some(due) = task.due.filter(|d| d.date == line.day) {
+        // "by", not "due": a deadline days away is not a warning (review of PR 531).
+        if let Some(due) = task.due {
             marks.push(match due.time {
-                Some(t) => format!("due {:02}:{:02}", t.hour(), t.minute()),
-                None => "due".to_owned(),
+                _ if due.date != line.day => format!("by {}", later_label(due.date, today)),
+                Some(t) => format!("by {:02}:{:02}", t.hour(), t.minute()),
+                None => "deadline".to_owned(),
             });
         }
         if let Some(on) = line.on {
@@ -190,11 +193,15 @@ pub fn later_days(lines: &[LaterLine<'_>], today: Date) -> Vec<LaterDay> {
     days
 }
 
-/// "Tomorrow", the weekday name up to six days ahead, then the short date.
+/// "Tomorrow", the weekday name up to six days ahead, then the short date, with the year when
+/// it is not this year's.
 fn later_label(day: Date, today: Date) -> String {
     match (day - today).whole_days() {
         1 => "Tomorrow".to_owned(),
         2..=6 => day.weekday().to_string(),
+        _ if day.year() != today.year() => {
+            format!("{} {}", crate::calendar::short_day(day), day.year())
+        }
         _ => crate::calendar::short_day(day),
     }
 }
