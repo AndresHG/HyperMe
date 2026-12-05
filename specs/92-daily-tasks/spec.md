@@ -136,6 +136,10 @@ EARS form. "The app" is HyperMe on macOS.
 - R-21. While the day runs, the app shall add new items to Today as they arrive: tasks captured
   by voice, tasks newly unblocked, and items pulled from connected sources by their sync jobs.
   Items that arrived after the morning card shall carry a "new" mark until the user opens Today.
+  Amended 5 December 2026 (owner, 5 December 2026, picked "Since you last looked"): when no
+  morning card has shown today (a weekend, or before the card), items that arrived after the last
+  look at Today are new, and with no look yet today, items that arrived after the day began (Day
+  start). With a morning card, the later of the card and the last look still decides.
 - R-22. Items that arrive during the day shall not produce a card or a sound. The only nudges in
   the day are the ones the PRD allows: a few minutes before a meeting (default 2 minutes), and
   when a task with a due time is due (default 10 minutes before).
