@@ -2637,8 +2637,10 @@ for (const [name, time, hour] of [['late', '2026-11-27T23:30:00+01:00', 23.5], [
     expect(await nowAt(page)).toBeCloseTo(hour, 2);
     await page.keyboard.press('d');
     await expect(page.locator('.column')).toHaveCount(1);
+    // The day's own answer, not the blank day shown until it comes (#499).
+    await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
     await expect(page.locator('.now')).toBeVisible();
-    expect(await nowAt(page)).toBeCloseTo(hour, 2);
+    await expect.poll(() => nowAt(page)).toBeCloseTo(hour, 2);
   });
 }
 
