@@ -53,6 +53,9 @@ pub struct TurnView {
     pub model: Option<String>,
     /// The spoken question's audio is still kept (R-20).
     pub has_audio: bool,
+    /// Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+    /// Regenerate on a draft's line. Taken from the thread, not the page's list.
+    pub mail: bool,
 }
 
 impl From<Turn> for TurnView {
@@ -71,6 +74,7 @@ impl From<Turn> for TurnView {
             message: t.message,
             model: t.model,
             has_audio: t.has_audio,
+            mail: false,
         }
     }
 }
@@ -982,13 +986,28 @@ fn web_link(url: &str) -> Result<&str, String> {
 /// Opens a link from an answer in the browser.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn chat_open_link(url: String) -> Result<(), String> {
+pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
+    // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
+    let mail = match thread {
+        Some(id) => crate::runtime::with_history(&app, |h| h.mail_ref(id))?,
+        None => None,
+    };
+    link_allowed(mail.is_some())?;
     let url = web_link(&url)?;
     std::process::Command::new("open")
         .arg(url)
         .status()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+/// Whether a link from a thread may open: never from a mail thread (spec 381 R-27).
+fn link_allowed(mail: bool) -> Result<(), String> {
+    if mail {
+        Err("Links in a chat about mail do not open from HyperMe".to_owned())
+    } else {
+        Ok(())
+    }
 }
 
 /// Stops the answer streaming, if any: the page left, or its thread is being deleted (review
@@ -1710,6 +1729,90 @@ mod tests {
         assert_eq!(turn.message.as_deref(), Some("Couldn't read the thread"));
     }
 
+    /// A model that fails with a provider's body holding a marker word.
+    struct FailsWithBody;
+
+    impl AnswerModel for &FailsWithBody {
+        fn model(&self) -> &str {
+            "fails"
+        }
+        async fn stream(
+            &self,
+            _: &[Message],
+            _: &[&Tool],
+            _: UnboundedSender<AnswerEvent>,
+        ) -> Result<(), Error> {
+            Err(Error {
+                kind: ErrorKind::Other,
+                message: "groq: HTTP 400: {\"error\": \"quillfeather-7731 in your request\"}"
+                    .to_owned(),
+            })
+        }
+    }
+
+    /// Spec 381 AC-17 (R-30, R-32; security review of PR 521): a provider's failure on a mail
+    /// turn leaves no word of its body in the turn's message or in what the command log keeps
+    /// ("No summary: …", from `short_failure`).
+    #[test]
+    fn spec381_a_provider_body_never_reaches_the_turn_or_the_log() {
+        use hyperme_core::mail::summary::Kind;
+        let threads = store("mail-provider-body");
+        let model = FailsWithBody;
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let (thread, outcome) = tauri::async_runtime::block_on(super::run_turn(
+            &threads,
+            || {
+                let base = setup(Fake::Hangs)?;
+                Ok(Setup {
+                    model: &model,
+                    provider: base.provider,
+                    rows: base.rows,
+                    context: base.context,
+                    deadline: base.deadline,
+                    idle: base.idle,
+                })
+            },
+            None,
+            None,
+            "summarize the mail from Alex",
+            None,
+            &NoTools,
+            Some(mail_turn(Kind::Summary, true, Ok(thread_read()), &reads)),
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        let hyperme_core::chat::AnswerOutcome::Failed(error) = outcome else {
+            panic!("a failure");
+        };
+        let logged = format!("No summary: {}", super::short_failure(&error.message));
+        assert!(!logged.contains("quillfeather"), "{logged}");
+        let store = threads.lock().unwrap();
+        let message = store.turns(thread).unwrap()[0].message.clone().unwrap();
+        assert!(!message.contains("quillfeather"), "{message}");
+    }
+
+    /// Spec 381 R-27 (security review of PR 521): turns carry their thread's mail tie, and a
+    /// link never opens from a mail thread.
+    #[test]
+    fn spec381_mail_turns_are_marked_and_their_links_refused() {
+        let threads = store("mail-flag");
+        let (thread, _) = threads
+            .lock()
+            .unwrap()
+            .ask(None, "summarize the mail from Alex", None)
+            .unwrap();
+        let turns = threads.lock().unwrap().turns(thread).unwrap();
+        assert!(
+            super::with_mail_flag(turns.clone(), true)
+                .iter()
+                .all(|t| t.mail)
+        );
+        assert!(super::with_mail_flag(turns, false).iter().all(|t| !t.mail));
+        assert!(super::link_allowed(true).is_err());
+        assert!(super::link_allowed(false).is_ok());
+    }
+
     /// Spec 381 AC-1 (R-1): a question with no mail turn takes the 0.2 path unchanged: the
     /// thread is no mail thread and the day word still offers `day_context`.
     #[test]
@@ -1777,8 +1880,19 @@ pub fn chat_search(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    crate::runtime::with_history(&app, |h| h.turns(thread))
-        .map(|turns| turns.into_iter().map(TurnView::from).collect())
+    crate::runtime::with_history(&app, |h| Ok((h.turns(thread)?, h.mail_ref(thread)?)))
+        .map(|(turns, mail)| with_mail_flag(turns, mail.is_some()))
+}
+
+/// Each turn marked with its thread's mail tie (spec 381 R-27).
+fn with_mail_flag(turns: Vec<Turn>, mail: bool) -> Vec<TurnView> {
+    turns
+        .into_iter()
+        .map(|t| TurnView {
+            mail,
+            ..TurnView::from(t)
+        })
+        .collect()
 }
 
 /// Deletes a thread with its turns and audio (R-12, R-21).

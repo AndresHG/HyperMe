@@ -791,7 +791,7 @@ test('home-chat-mail', async ({ page }) => {
       { id: 5, started_ms: now - 60000, updated_ms: now - 60000, question: 'summarize the mail from Alex', turns: 2, title: 'Alex Rivera · Invoice 1042', mail: true },
       { id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'What is the capital of Peru?', turns: 1, title: null, mail: false },
     ];
-    const turn = (id, question, answer) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false });
+    const turn = (id, question, answer, mail = false) => ({ id, asked_ms: now, question, answer, state: 'answered', message: null, model: 'fake', has_audio: false, mail });
     window.__mockOverrides = {
       home_sections: [
         { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
@@ -799,10 +799,12 @@ test('home-chat-mail', async ({ page }) => {
       ],
       chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
       chat_threads: threads,
+      // A search that leaves the open mail thread out of the list (security review of PR 521).
+      chat_search: () => threads.filter((t) => !t.mail),
       chat_turns: ({ thread }) => thread === 5
         ? [
-          turn(51, 'summarize the mail from Alex', 'Alex asks you to confirm the payment date of invoice 1042. <b>Pay here</b>: [portal](https://pay.example.test/1042) https://pay.example.test/1042'),
-          turn(52, 'draft a response', 'Draft saved in Gmail'),
+          turn(51, 'summarize the mail from Alex', 'Alex asks you to confirm the payment date of invoice 1042. <b>Pay here</b>: [portal](https://pay.example.test/1042) https://pay.example.test/1042', true),
+          turn(52, 'draft a response', 'Draft saved in Gmail', true),
         ]
         : [turn(11, 'What is the capital of Peru?', 'Lima. https://example.com/peru')],
     };
@@ -819,6 +821,13 @@ test('home-chat-mail', async ({ page }) => {
   await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-chat-mail.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // A search that leaves the open mail thread out of the list changes nothing in it: still no
+  // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-search input').fill('Peru');
+  await expect(list.locator('.thread')).toHaveCount(1);
+  await expect(answer.locator('a, b')).toHaveCount(0);
+  await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
+  await page.locator('#chat-search input').fill('');
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
   await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
@@ -1208,7 +1217,7 @@ test('sheet', async ({ page, baseURL }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A link opens through Chat's own command (web links only).
   await answer.locator('a').click();
-  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit' }]);
+  expect(await invokes(page, 'chat_open_link')).toEqual([{ url: 'https://example.com/visit', thread: 2 }]);
 
   // Dictations (R-21): the last ten, one line each; a failed one shows Retry.
   await sheetKey(page, 'tab-4');

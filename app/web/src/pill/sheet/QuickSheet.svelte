@@ -433,8 +433,8 @@
                 answer={t.answer ?? null}
                 failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null}
                 pending={t.state === 'asking'}
-                plain={chat.value.thread?.mail ?? false}
-                onlink={(href) => commands.chatOpenLink(href).catch((e) => (note = String(e)))}
+                plain={t.mail}
+                onlink={(href) => commands.chatOpenLink(href, chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null).catch((e) => (note = String(e)))}
               />
             {/each}
           {/if}
@@ -443,8 +443,8 @@
               question={pending.question}
               answer={pending.answer}
               pending
-              plain={chat.value.thread?.mail ?? false}
-              onlink={(href) => commands.chatOpenLink(href).catch((e) => (note = String(e)))}
+              plain={chat.value.turns.some((t) => t.mail)}
+              onlink={(href) => commands.chatOpenLink(href, chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null).catch((e) => (note = String(e)))}
             />
           {/if}
           {#if chat.value.thread}

@@ -132,7 +132,7 @@ export const commands = {
 	 */
 	chatRegenerate: (thread: number, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("chat_regenerate", { thread, model }, options),
 	/**  Opens a link from an answer in the browser. */
-	chatOpenLink: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url }, options),
+	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
 	 *  Stops the answer streaming, if any: the page left, or its thread is being deleted (review
 	 *  of PR 348).
@@ -869,6 +869,11 @@ export type ChatTurn_Deserialize = {
 	model?: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**  One question and its answer. */
@@ -884,6 +889,11 @@ export type ChatTurn_Serialize = {
 	model: string | null,
 	/**  The spoken question's audio is still kept (R-20). */
 	has_audio: boolean,
+	/**
+	 *  Its thread is tied to a mail thread (spec 381 R-27): plain text, no live link, no
+	 *  Regenerate on a draft's line. Taken from the thread, not the page's list.
+	 */
+	mail: boolean,
 };
 
 /**

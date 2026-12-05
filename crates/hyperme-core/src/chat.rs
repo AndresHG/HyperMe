@@ -181,8 +181,15 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             tools.push(&day);
         }
         tools.extend(self.search.iter().copied());
-        self.run(request(question), &tools, day_offered, runner, on_text)
-            .await
+        self.run(
+            request(question),
+            &tools,
+            day_offered,
+            runner,
+            on_text,
+            false,
+        )
+        .await
     }
 
     /// Answers a request about mail (spec 381 R-22, R-23): `messages` built by
@@ -193,11 +200,13 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
         messages: Vec<Message>,
         on_text: impl FnMut(&str),
     ) -> AnswerOutcome {
-        self.run(messages, &[], false, &NoTools, on_text).await
+        self.run(messages, &[], false, &NoTools, on_text, true)
+            .await
     }
 
     /// The rounds of one answer: the model streams, the offered tools it calls run, and the
-    /// last round offers none.
+    /// last round offers none. `about_mail`: a provider's failure keeps its kind and the model's
+    /// name only, never its words, which may quote the request and so the mail (spec 381 R-30).
     async fn run(
         &self,
         mut messages: Vec<Message>,
@@ -205,6 +214,7 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
         day_offered: bool,
         runner: &impl ToolRunner,
         mut on_text: impl FnMut(&str),
+        about_mail: bool,
     ) -> AnswerOutcome {
         let deadline = tokio::time::Instant::now() + self.deadline;
         let (mut text, mut day_called) = (String::new(), false);
@@ -258,6 +268,16 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                 (produced, calls)
             };
             if let Err(error) = produced {
+                if about_mail {
+                    return AnswerOutcome::Failed(Error {
+                        kind: error.kind,
+                        message: format!(
+                            "The answers model ({}) failed ({})",
+                            self.model.model(),
+                            crate::mail::kind_words(error.kind)
+                        ),
+                    });
+                }
                 return AnswerOutcome::Failed(error);
             }
             if calls.is_empty() {

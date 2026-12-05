@@ -330,6 +330,56 @@ async fn ac15_a_mail_answer_offers_no_tool_and_refuses_one() {
     assert_eq!(*model.tools_seen.lock().unwrap(), [0, 0, 0]);
 }
 
+/// A model that fails with a provider's words holding a marker.
+struct FailsWith(&'static str);
+
+impl AnswerModel for FailsWith {
+    fn model(&self) -> &str {
+        "fake-answers"
+    }
+
+    async fn stream(
+        &self,
+        _: &[Message],
+        _: &[&Tool],
+        _: UnboundedSender<AnswerEvent>,
+    ) -> Result<(), Error> {
+        Err(Error {
+            kind: hyperme_core::traits::ErrorKind::Other,
+            message: self.0.to_owned(),
+        })
+    }
+}
+
+/// AC-17 (R-30, R-32; security review of PR 521): a provider's failure on a mail answer keeps
+/// its kind and the model's name only, in its HTTP-body and stream-error forms, so no caller
+/// (the card, the turn, the command log) can keep words that may quote the mail.
+#[tokio::test]
+async fn ac17_a_mail_answers_failure_holds_no_provider_words() {
+    let rows = DayRows::new(&config(true).commands.day);
+    for body in [
+        "groq: HTTP 400: {\"error\": \"bad request: quillfeather-7731\"}",
+        "the stream reported an error: quillfeather-7731",
+    ] {
+        let model = FailsWith(body);
+        let answers = Answers {
+            model: &model,
+            day_rows: &rows,
+            search: Vec::new(),
+            deadline: Duration::from_secs(6),
+            idle: Duration::from_secs(6),
+        };
+        let outcome = answers
+            .answer_mail(vec![Message::User("x".to_owned())], |_| {})
+            .await;
+        let AnswerOutcome::Failed(error) = outcome else {
+            panic!("a failure");
+        };
+        assert!(!error.message.contains("quillfeather"), "{}", error.message);
+        assert!(error.message.contains("fake-answers"), "{}", error.message);
+    }
+}
+
 /// AC-1 (R-1): with the 0.3 switch off the keyword table holds no `summarize_mail` or
 /// `draft_reply` row and the registry no such tool; with it on, both appear. `draft_reply` is
 /// offered only when asked for (a mail thread in Chat).

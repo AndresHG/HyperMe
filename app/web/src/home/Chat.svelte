@@ -46,7 +46,8 @@
   const full = $derived(turns.length >= MAX_TURNS);
   // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
   // show as plain text with no live link.
-  const mail = $derived(threads.find((t) => t.id === open)?.mail ?? false);
+  // Taken from the open thread's own turns, never the list, which a search may leave it out of.
+  const mail = $derived(turns.some((t) => t.mail));
 
   async function load() {
     // A slower earlier search never overwrites a newer one.
@@ -129,7 +130,7 @@
   }
 
   function openLink(href: string) {
-    commands.chatOpenLink(href).catch((why) => (error = String(why)));
+    commands.chatOpenLink(href, open).catch((why) => (error = String(why)));
   }
 
   function fieldKeys(e: KeyboardEvent) {
