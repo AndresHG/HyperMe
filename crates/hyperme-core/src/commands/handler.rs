@@ -88,6 +88,8 @@ impl Commands {
         self.table
             .rows_said(text)
             .iter()
-            .any(|row| *row != "question")
+            // A draft in a mail thread is only for Chat (spec 381 R-23): over a selection its
+            // words stay an edit, as before 0.3.
+            .any(|row| *row != "question" && *row != crate::mail::summary::DRAFT_REPLY)
     }
 }

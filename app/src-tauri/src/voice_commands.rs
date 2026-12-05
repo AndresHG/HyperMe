@@ -121,6 +121,8 @@ fn label_of(tool: &str) -> &'static str {
         "update_task" => "Task change",
         "finish_task" => "Task done",
         CREATE_TICKET => "Ticket",
+        hyperme_core::mail::summary::SUMMARIZE_MAIL => "Mail summary",
+        hyperme_core::mail::summary::DRAFT_REPLY => "Draft reply",
         _ => "Command",
     }
 }
@@ -211,6 +213,8 @@ pub fn discards_words(step: &Step) -> bool {
 /// History row goes; an undone one ends undone and keeps the row; any other ends dropped and
 /// keeps it.
 pub fn dropped(app: &AppHandle, step: Step) {
+    // Spec 381 R-24: Esc on a draft asked in Chat leaves "Draft dropped" in its thread.
+    crate::mail_summary::dropped(app, &step);
     let_go(app, step);
 }
 
@@ -301,7 +305,12 @@ pub enum Step {
 impl Step {
     /// Whether the runtime runs this step before any card shows.
     pub fn runs_first(&self) -> bool {
-        matches!(self, Step::Apply { .. } | Step::Offline { .. })
+        match self {
+            Step::Apply { .. } | Step::Offline { .. } => true,
+            // Spec 381 slice 5: a summary, and a draft asked in Chat.
+            Step::Mail { step, .. } => step.runs_first(),
+            _ => false,
+        }
     }
 
     /// What was said, when the step still carries it.
@@ -493,13 +502,27 @@ fn typed_command(text: &str) -> Command {
 /// A notice is the end of its command, and a failure ends it with its row, as for a voice
 /// command; nothing is written here.
 pub async fn typed(app: &AppHandle, text: &str) -> Typed {
+    typed_in(app, text, None).await
+}
+
+/// [`typed`], from a mail thread in Chat when `in_mail` is given (spec 381 R-23b): the router
+/// gets the follow-up's words alone, and may route them to `draft_reply`.
+pub async fn typed_in(
+    app: &AppHandle,
+    text: &str,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> Typed {
     let command = typed_command(text);
     let mut said = Said::of(&command);
     // HyperMe's own sheet has the keyboard: Paste as text copies instead of pasting into the
     // app behind it.
     said.pid = None;
-    said.steps.push("Typed in the quick sheet".to_owned());
-    let found = work_out(app, &command, &mut said).await;
+    said.steps.push(if in_mail.is_some() {
+        "Typed in a mail chat".to_owned()
+    } else {
+        "Typed in the quick sheet".to_owned()
+    });
+    let found = work_out_in(app, &command, &mut said, in_mail).await;
     let typed = typed_route(found);
     match &typed {
         Typed::Card(step, _) if matches!(**step, Step::Notice(_)) => {
@@ -580,6 +603,18 @@ async fn work_out(
     command: &Command,
     said: &mut Said,
 ) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
+    // Spec 381 R-23: a follow-up spoken while a mail thread's answer card is open.
+    let in_mail = crate::mail_summary::open_in_mail(app);
+    work_out_in(app, command, said, in_mail.as_ref()).await
+}
+
+/// [`work_out`], in the mail thread `in_mail` when given (spec 381 R-23, R-23b).
+async fn work_out_in(
+    app: &AppHandle,
+    command: &Command,
+    said: &mut Said,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> Result<Option<(Step, Option<CommandView>)>, Handed> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
@@ -604,9 +639,12 @@ async fn work_out(
     };
     let connectors = connectors?;
     // R-27: the tools switched off in Settings are never offered.
-    let registry = ToolRegistry::built_in()
-        .with_tickets(&connectors, &config.connectors)
-        .without(&config.commands.off);
+    let registry = crate::mail_summary::with_tools(
+        ToolRegistry::built_in().with_tickets(&connectors, &config.connectors),
+        &config,
+        in_mail,
+    )
+    .without(&config.commands.off);
     let table = KeywordTable::new(&config.commands.keywords);
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
@@ -742,6 +780,12 @@ async fn work_out(
                         }
                     }
                 }
+                hyperme_core::mail::summary::SUMMARIZE_MAIL => {
+                    Ok(Some(crate::mail_summary::route(app, &call.arguments, &said).await))
+                }
+                hyperme_core::mail::summary::DRAFT_REPLY => {
+                    Ok(in_mail.map(|m| crate::mail_summary::draft_step(app, m, &said)))
+                }
                 // Connector tools other than tickets wait for later slices.
                 _ => Ok(None),
             }
@@ -846,6 +890,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 done_card("Saved offline", vec![title, "Check the date".to_owned()]),
             ))
         }
+        Step::Mail { step, said } => crate::mail_summary::start(app, step, said).await,
         other => {
             dropped(app, other);
             None
@@ -994,6 +1039,11 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
 
 /// A pick, 1 to 3, on a choice card. Returns the next card: another choice, or the done card.
 pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandView)> {
+    // Spec 381 R-21: a pick among mail threads to summarize.
+    let step = match step {
+        Step::Mail { step, said } => return crate::mail_summary::pick(app, step, said, n).await,
+        other => other,
+    };
     let Step::Choose { mut plan, said } = step else {
         dropped(app, step);
         return None;
@@ -1639,6 +1689,7 @@ mod tests {
         let target = Target {
             account: "google:personal".to_owned(),
             thread: "t9".to_owned(),
+            chat: None,
         };
         let card = DraftCard {
             target: target.clone(),
@@ -1707,6 +1758,7 @@ mod tests {
         let target = Target {
             account: "google:personal".to_owned(),
             thread: "t9".to_owned(),
+            chat: None,
         };
         let mut slot = crate::pill::CommandSlot::<Step>::default();
         let (serial, _) = slot.arm(Step::Mail {

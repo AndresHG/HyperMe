@@ -58,7 +58,7 @@ pub fn language(messages: &[ThreadMessage], words: Option<&str>) -> Option<Lang>
 
 /// The prompt's line about the language: the detected one named (slice 1's finding), or the
 /// rule when the thread does not say.
-fn language_line(language: Option<Lang>) -> &'static str {
+pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     match language {
         Some(Lang::En) => "Write in English.",
         Some(Lang::Es) => "Escribe en español.",
@@ -569,8 +569,7 @@ pub fn checks(
     account: &crate::connector_settings::AccountEntry,
     read_tool: &str,
 ) -> Result<crate::actions::Gate, Refusal> {
-    use crate::actions::{Gate, gate};
-    use crate::registry::ToolAccess;
+    use crate::actions::gate;
     let needs = connector
         .actions
         .iter()
@@ -583,6 +582,18 @@ pub fn checks(
         return Err(Refusal::DraftsOff);
     }
     gate(connector, account, CREATE_DRAFT).map_err(Refusal::Refused)?;
+    read_check(connector, read_tool)
+}
+
+/// The user's switch for the thread read `read_tool` (R-14b), for a Draft and a summary alike:
+/// Off or forbidden refuses with "Reading mail is off"; Ask answers `Confirm` (the card asks
+/// first); Read answers `Run`.
+pub fn read_check(
+    connector: &crate::registry::Connector,
+    read_tool: &str,
+) -> Result<crate::actions::Gate, Refusal> {
+    use crate::actions::Gate;
+    use crate::registry::ToolAccess;
     if connector
         .forbidden_tools
         .iter()

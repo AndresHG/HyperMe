@@ -12,6 +12,7 @@
 //! else is tried. Nothing here reads a mail: the thread comes from [`crate::sync::read_thread`].
 
 pub mod draft;
+pub mod summary;
 
 use crate::chat::{AnswerEvent, AnswerModel, Earlier, Message};
 use crate::config::Config;

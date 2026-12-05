@@ -42,6 +42,9 @@
     return groups;
   });
   const full = $derived(turns.length >= MAX_TURNS);
+  // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
+  // show as plain text with no live link.
+  const mail = $derived(threads.find((t) => t.id === open)?.mail ?? false);
 
   async function load() {
     // A slower earlier search never overwrites a newer one.
@@ -202,7 +205,7 @@
         <h2>{day.label}</h2>
         {#each day.items as t (t.id)}
           <button class="thread" class:on={t.id === open} onclick={() => show(t.id)}>
-            <span class="q">{t.question}</span>
+            <span class="q">{t.title ?? t.question}</span>
             <span class="time">{timeFormat.format(t.updated_ms)}</span>
           </button>
         {/each}
@@ -213,7 +216,7 @@
     <div class="thread-view">
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} onlink={openLink}>
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail} onlink={openLink}>
             {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
               {#if i === turns.length - 1}
@@ -224,7 +227,7 @@
           </Turn>
         {/each}
         {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
-          <Turn pending question={asking.question} answer={asking.text} onlink={openLink} />
+          <Turn pending question={asking.question} answer={asking.text} plain={mail} onlink={openLink} />
         {/if}
       </div>
       <p class="sr" aria-live="polite">{announce}</p>

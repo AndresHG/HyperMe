@@ -502,3 +502,154 @@ fn keep_chats_off_keeps_a_thread_opened_in_chat_until_chat_lets_go() {
     store.card_closed(thread).unwrap();
     assert!(store.threads(None, 50).unwrap().is_empty());
 }
+
+// --- Spec 381 slice 5: mail threads in Chat ----------------------------------------------------
+
+fn alex() -> hyperme_platform::history::MailRef {
+    hyperme_platform::history::MailRef {
+        account: "google:personal".to_owned(),
+        thread: "t-1042".to_owned(),
+    }
+}
+
+/// Spec 381 AC-14, R-22: a summary's thread is tied to its mail thread and titled with the
+/// sender and subject; the list says it is a mail thread, and other threads are not.
+#[test]
+fn spec381_a_summary_thread_carries_its_mail_ref_and_title() {
+    let dir = temp_dir("mail-ref");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let (plain, _) = store.ask(None, "Capital of Peru?", None).unwrap();
+    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store
+        .tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042")
+        .unwrap();
+    store.answered(turn, "Alex asks for the payment date.", None).unwrap();
+
+    assert_eq!(store.mail_ref(mail).unwrap(), Some(alex()));
+    assert_eq!(store.mail_ref(plain).unwrap(), None);
+    let threads = store.threads(None, 50).unwrap();
+    let row = threads.iter().find(|t| t.id == mail).unwrap();
+    assert_eq!(row.title.as_deref(), Some("Alex Rivera · Invoice 1042"));
+    assert!(row.mail);
+    let other = threads.iter().find(|t| t.id == plain).unwrap();
+    assert_eq!(other.title, None);
+    assert!(!other.mail);
+}
+
+/// Spec 381 AC-16, R-31: a mail thread is gone 14 days after its summary, follow-ups or not,
+/// while another thread stays for Chat's own 30 days; Chat's sweep does it.
+#[test]
+fn spec381_a_mail_thread_goes_after_14_days_and_others_stay() {
+    let dir = temp_dir("mail-14-days");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let (plain, plain_turn) = store.ask(None, "Capital of Peru?", None).unwrap();
+    store.answered(plain_turn, "Lima.", None).unwrap();
+    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    store.answered(turn, "A summary.", None).unwrap();
+
+    // Thirteen days on, a follow-up: the mail thread's clock does not restart.
+    clock.fetch_add(13 * DAY_MS, Ordering::SeqCst);
+    let (_, follow) = store.ask(Some(mail), "What date?", None).unwrap();
+    store.answered(follow, "Friday.", None).unwrap();
+    assert_eq!(store.threads(None, 50).unwrap().len(), 2);
+
+    clock.fetch_add(DAY_MS + 1, Ordering::SeqCst);
+    store.cleanup().unwrap();
+    let left: Vec<i64> = store.threads(None, 50).unwrap().iter().map(|t| t.id).collect();
+    assert_eq!(left, vec![plain]);
+    assert!(store.turns(mail).unwrap().is_empty());
+}
+
+/// Spec 381 R-31: with Chat's own days shorter than 14, those apply to mail threads too.
+#[test]
+fn spec381_chats_shorter_days_apply_to_mail_threads() {
+    let dir = temp_dir("mail-shorter");
+    let (mut store, clock) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(7)),
+    );
+    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    store.answered(turn, "A summary.", None).unwrap();
+    clock.fetch_add(8 * DAY_MS, Ordering::SeqCst);
+    store.cleanup().unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+}
+
+/// Spec 381 AC-16, R-31: disconnecting an account deletes at once its mail threads, and only
+/// those: another account's and plain threads stay.
+#[test]
+fn spec381_disconnect_deletes_that_accounts_mail_threads() {
+    let dir = temp_dir("mail-disconnect");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let (plain, _) = store.ask(None, "Capital of Peru?", None).unwrap();
+    let (mine, _) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store.tie_mail(mine, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    let (work, _) = store.ask(None, "summarize the mail from Sam", None).unwrap();
+    let other = hyperme_platform::history::MailRef {
+        account: "google:work".to_owned(),
+        thread: "t-7".to_owned(),
+    };
+    store.tie_mail(work, &other, "Sam · Offsite").unwrap();
+
+    store.delete_mail_threads("google:personal").unwrap();
+    let mut left: Vec<i64> = store.threads(None, 50).unwrap().iter().map(|t| t.id).collect();
+    left.sort_unstable();
+    assert_eq!(left, vec![plain, work]);
+}
+
+/// Spec 381 R-24a: with Keep chats off, a mail thread lives only while its card is open, as
+/// any thread does.
+#[test]
+fn spec381_keep_chats_off_keeps_no_mail_thread_after_the_card() {
+    let dir = temp_dir("mail-keep-off");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(false, Retention::Days(30)),
+    );
+    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    store.answered(turn, "A summary.", None).unwrap();
+    let (_, follow) = store.ask(Some(mail), "What date?", None).unwrap();
+    store.answered(follow, "Friday.", None).unwrap();
+    assert_eq!(store.turns(mail).unwrap().len(), 2, "follow-ups work while open");
+    store.card_closed(mail).unwrap();
+    assert!(store.threads(None, 50).unwrap().is_empty());
+    assert_eq!(store.mail_ref(mail).unwrap(), None);
+}
+
+/// Spec 381 R-24: after ↵ or Esc on a draft card, the thread keeps a line, never the draft.
+#[test]
+fn spec381_a_draft_note_is_a_turn_without_the_draft() {
+    let dir = temp_dir("mail-draft-note");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 1024),
+        chats(true, Retention::Days(30)),
+    );
+    let (mail, turn) = store.ask(None, "summarize the mail from Alex", None).unwrap();
+    store.tie_mail(mail, &alex(), "Alex Rivera · Invoice 1042").unwrap();
+    store.answered(turn, "A summary.", None).unwrap();
+    store
+        .ask_answered(Some(mail), "draft a response", None, "Draft saved in Gmail")
+        .unwrap();
+    let turns = store.turns(mail).unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].answer.as_deref(), Some("Draft saved in Gmail"));
+    assert_eq!(turns[1].state, TurnState::Answered);
+}

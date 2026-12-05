@@ -88,6 +88,15 @@ pub trait ToolRunner {
     ) -> impl Future<Output = Result<String, String>> + Send;
 }
 
+/// The runner of a request that offers no tool: nothing to run.
+struct NoTools;
+
+impl ToolRunner for NoTools {
+    async fn run(&self, tool: &str, _: &Value) -> Result<String, String> {
+        Err(format!("{tool} is not available"))
+    }
+}
+
 /// An earlier turn of the same thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Earlier {
@@ -163,7 +172,7 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
         &self,
         question: &Question<'_>,
         runner: &impl ToolRunner,
-        mut on_text: impl FnMut(&str),
+        on_text: impl FnMut(&str),
     ) -> AnswerOutcome {
         let day = day_tool();
         let day_offered = question.day_used || self.day_rows.has_day_word(question.text);
@@ -172,14 +181,37 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             tools.push(&day);
         }
         tools.extend(self.search.iter().copied());
+        self.run(request(question), &tools, day_offered, runner, on_text)
+            .await
+    }
 
-        let mut messages = request(question);
+    /// Answers a request about mail (spec 381 R-22, R-23): `messages` built by
+    /// [`crate::mail::summary::request`], streamed with no tool offered whatever its words, under
+    /// the same deadline and idle limit. A tool call is refused, never run.
+    pub async fn answer_mail(
+        &self,
+        messages: Vec<Message>,
+        on_text: impl FnMut(&str),
+    ) -> AnswerOutcome {
+        self.run(messages, &[], false, &NoTools, on_text).await
+    }
+
+    /// The rounds of one answer: the model streams, the offered tools it calls run, and the
+    /// last round offers none.
+    async fn run(
+        &self,
+        mut messages: Vec<Message>,
+        tools: &[&Tool],
+        day_offered: bool,
+        runner: &impl ToolRunner,
+        mut on_text: impl FnMut(&str),
+    ) -> AnswerOutcome {
         let deadline = tokio::time::Instant::now() + self.deadline;
         let (mut text, mut day_called) = (String::new(), false);
         let (mut tokens_in, mut tokens_out) = (0, 0);
         for round in 0..MAX_ROUNDS {
             // The last round offers no tool, so the model must answer.
-            let offered: &[&Tool] = if round + 1 == MAX_ROUNDS { &[] } else { &tools };
+            let offered: &[&Tool] = if round + 1 == MAX_ROUNDS { &[] } else { tools };
             let (sender, mut events) = mpsc::unbounded_channel();
             let (produced, calls) = {
                 let produce = self.model.stream(&messages, offered, sender);
@@ -233,11 +265,17 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             }
             for (id, name, arguments) in calls {
                 let Some(tool) = offered.iter().find(|t| t.name == name) else {
+                    // With no tool offered (a request about mail), the name is the model's and
+                    // may be the mail's: it is not repeated (spec 381 R-30).
+                    let message = if tools.is_empty() {
+                        "the answers model asked for a tool, and this request offers none"
+                            .to_owned()
+                    } else {
+                        format!("the answers model asked for {name}, which a question cannot use")
+                    };
                     return AnswerOutcome::Failed(Error {
                         kind: ErrorKind::Other,
-                        message: format!(
-                            "the answers model asked for {name}, which a question cannot use"
-                        ),
+                        message,
                     });
                 };
                 let content = if !tool.accepts(&arguments) {
