@@ -124,7 +124,8 @@ pub struct Pull {
     pub server: String,
     pub tool: String,
     /// Arguments, of any TOML type (spec 382: `limit = 100`, `fields = [...]`);
-    /// `{today_start}`, `{today_plus_7}` and `{now}` are filled in strings at run time.
+    /// `{yesterday_start}`, `{today_start}`, `{today_plus_7}` and `{now}` are filled in strings
+    /// at run time.
     #[serde(default)]
     pub args: BTreeMap<String, Value>,
     /// Paths of the fields kept from each item, for documentation and review.
