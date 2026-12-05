@@ -84,6 +84,8 @@
   let askStatus = $state('');
   // The box's dictation listens: its microphone shows the recording colour (R-16).
   let listening = $state(false);
+  // Its words are being written (`sheet_panel::ask_status`): they are not in the box yet.
+  const writing = $derived(askStatus === 'Writing…');
   let boxed = $state(false);
   let fresh = $state(false);
   let sending = false;
@@ -250,6 +252,9 @@
     }
     if (k === 'up') selected = rows ? Math.max(0, selected - 1) : -1;
     else if (k === 'down') selected = rows ? Math.min(rows - 1, selected + 1) : -1;
+    // ↵ while the box's dictation listens ends it, as in the box (R-23), rather than acting on
+    // the selected row.
+    else if (k === 'enter' && listening) dictate();
     else if (k === 'enter' || k === 'cmd-enter') main(k === 'cmd-enter');
     else if (k === 'undo') undoDone();
     else if (k === 'pop-out') popOut(tab, tab === 'chat' && chat.state === 'ready' ? (chat.value.thread?.id ?? null) : null);
@@ -348,7 +353,12 @@
     touched();
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
-      send();
+      // ↵ while the box's dictation listens ends it, as a second click on the microphone would,
+      // and sends nothing; its words land in the box and wait for another ↵. While a click is
+      // on its way or the words are being written, ↵ waits for them rather than sending a box
+      // without them (R-23; owner, 5 December 2026, "Stop, words in box").
+      if (listening) dictate();
+      else if (!micBusy && !writing) send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Esc cancels a dictation into the box (Rust does nothing when none runs), then lets go.
