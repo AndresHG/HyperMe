@@ -359,14 +359,59 @@ pub(crate) fn command_rules(
 /// Hyper clears.
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
     use hyperme_platform::presence::MacClock;
-    if let Ok((store, rules)) = state(app) {
-        let now = UtcDateTime::now();
-        let (today, _) = today_of(&MacClock, &rules, now);
-        let _ = store.mark_seen(today, ms(now));
-        crate::home::set_attention(app, false);
+    {
+        // A read of Today that began before this look no longer sets the dot (review of PR 538).
+        let mut looks = lock_looks();
+        *looks += 1;
+        if let Ok((store, rules)) = state(app) {
+            let now = UtcDateTime::now();
+            let (today, _) = today_of(&MacClock, &rules, now);
+            let _ = store.mark_seen(today, ms(now));
+            crate::home::set_attention(app, false);
+        }
     }
     // Missed cards clear even with daily tasks off (review of PR 535).
     crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
+}
+
+/// How many times Today was looked at in this run: a read of Today sets Home's dot only if no
+/// look came while it ran, so it never relights the dot over a look (review of PR 538).
+static LOOKS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+fn lock_looks() -> std::sync::MutexGuard<'static, u64> {
+    LOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Home's dot after a read of Today that began at look `began` and ended at look `ended`: on
+/// when it holds something new, off when it does not (an undo took the new task away), and as
+/// it was when the read failed or Today was looked at meanwhile.
+fn dot_after(has_new: Result<bool, String>, began: u64, ended: u64) -> Option<bool> {
+    if began != ended {
+        return None;
+    }
+    has_new.ok()
+}
+
+/// Today's tasks changed outside Home's page (a scheduler job, a voice command or its undo):
+/// Home reloads, the nudges are planned again, and Home's dot follows whether Today holds
+/// something new (R-21; [`dot_after`]). The dot's change refreshes the mark on Hyper, which reads
+/// it as Today's part; without one the mark is still read, since a rolled-over task or a
+/// connector's OK may have begun or ended (spec 391, slice 5, R-12).
+pub(crate) fn today_changed(app: &tauri::AppHandle) {
+    crate::home::refresh(app, "home");
+    plan_nudges(app);
+    let began = *lock_looks();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let has_new = page_now(&app).await.map(|page| page.has_new);
+        let looks = lock_looks();
+        match dot_after(has_new, began, *looks) {
+            Some(on) => crate::home::set_attention(&app, on),
+            None => crate::waiting_mark::refresh(&app),
+        }
+    });
 }
 
 /// The store as the scheduler's job table.
@@ -385,19 +430,7 @@ struct AppUi(tauri::AppHandle);
 
 impl Ui for AppUi {
     fn refresh(&self) {
-        crate::home::refresh(&self.0, "home");
-        plan_nudges(&self.0);
-        // A rolled-over task or a connector's OK may have begun or ended (spec 391, slice 5).
-        crate::waiting_mark::refresh(&self.0);
-        // Something new in Today lights the dot until Home shows it (R-21).
-        let app = self.0.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Ok(page) = page_now(&app).await
-                && page.has_new
-            {
-                crate::home::set_attention(&app, true);
-            }
-        });
+        today_changed(&self.0);
     }
     fn morning(&self, card: &MorningCard, update: bool) {
         let view = crate::pill::Card::Morning(crate::pill::morning_view_in(
