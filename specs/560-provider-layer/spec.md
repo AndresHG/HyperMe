@@ -197,8 +197,11 @@ APIs properly."
   default whole.
 - R-21a. The config check shall refuse an override with a provider and no model, or a model and no
   provider, naming the section.
-- R-21b. When an override sets no `reasoning`, it shall take the default's level if its model
-  lists that level, else the model's first listed level; a model with no list gets none.
+- R-21b. When an override sets no `reasoning`, the task shall send no reasoning field, so the
+  provider decides (as R-11c, and as the owner's answer to Q-2 says: "leaving the level unset
+  lets the provider decide"). *Amended in slice 1a (6 December 2026): the approved text had the
+  override take the default's level, which both code reviews showed would change the request of
+  a migrated `off` on a model that cannot stop thinking (Groq's gpt-oss, Luna on OpenRouter).*
 - R-21c. An override shall never take the default's `endpoint`: it uses its own provider's
   endpoint from the catalogue unless it sets one.
 - R-22. When a task is added, it shall be named once, in one list in `hyperme_core::config` (its
@@ -376,8 +379,8 @@ cites its AC. AC-24 and AC-33 are measurements the owner runs on his Mac, not te
   `include: ["reasoning.encrypted_content"]`), and none of it reaches the stored thread, the trace
   or the log. (R-14, R-14a, R-62)
 - AC-16. With only `[models.default]` set, commands, chat and email resolve to it; with
-  `[models.email]` set, email resolves to it; an override without `reasoning` takes the default's
-  level when its model lists it, else its first; an override never takes the default's endpoint.
+  `[models.email]` set, email resolves to it; an override without `reasoning` sends no reasoning
+  field; an override never takes the default's endpoint.
   (R-20, R-21, R-21b, R-21c)
 - AC-17. Chat and mail drafts on `anthropic` go to the fake server's `/messages`; on `openai`, to
   `/responses`; never to `/chat/completions`. A mail draft whose email model fails gets no
