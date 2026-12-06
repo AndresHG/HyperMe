@@ -568,7 +568,14 @@ pub mod mac {
             Next::Ignore => return,
             Next::AfterDictation => {
                 AFTER_DICTATION.store(true, Ordering::SeqCst);
-                return;
+                // The dictation may have ended between the read of `busy` and the store, its
+                // `dictation_ended` finding nothing to do: then the try runs now (review of
+                // 149cd81).
+                if crate::runtime::bubble_now(app).busy
+                    || !AFTER_DICTATION.swap(false, Ordering::SeqCst)
+                {
+                    return;
+                }
             }
             Next::Try => {}
         }
