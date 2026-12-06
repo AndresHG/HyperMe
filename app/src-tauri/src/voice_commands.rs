@@ -20,8 +20,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyperme_core::commands::event::CREATE_EVENT;
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
-use hyperme_core::commands::keywords::{KeywordTable, Stage1};
+use hyperme_core::commands::keywords::{self, KeywordTable, Stage1};
 use hyperme_core::commands::similar::{self, SimilarIssue, SimilarSearch};
 use hyperme_core::commands::stages::{Context, Stages, Understood};
 use hyperme_core::commands::task_actions::{
@@ -131,12 +132,13 @@ impl Said {
 }
 
 /// A tool's plain label on the Commands page.
-fn label_of(tool: &str) -> &'static str {
+pub(crate) fn label_of(tool: &str) -> &'static str {
     match tool {
         "add_tasks" => "Task",
         "update_task" => "Task change",
         "finish_task" => "Task done",
         CREATE_TICKET => "Ticket",
+        CREATE_EVENT => "Event",
         hyperme_core::mail::summary::SUMMARIZE_MAIL => "Mail summary",
         hyperme_core::mail::summary::DRAFT_REPLY => "Draft reply",
         _ => "Command",
@@ -175,7 +177,11 @@ impl End {
 /// The command log's row for a command that ended `end` (#284). `undo` is kept only for a
 /// command still done: a ⌘Z on its card ends it Undone, with no record, so the Commands page
 /// can never undo it again.
-fn log_row(end: End, said: &Said, undo: Option<Undo>) -> hyperme_platform::history::NewCommand {
+pub(crate) fn log_row(
+    end: End,
+    said: &Said,
+    undo: Option<Undo>,
+) -> hyperme_platform::history::NewCommand {
     let undo = undo
         .filter(|_| matches!(end, End::Done | End::Confirmed))
         .and_then(|u| serde_json::to_string(&u).ok());
@@ -294,7 +300,11 @@ fn let_go(ends: &impl Ends, step: Step) {
             step,
             said: Some(said),
         } => ends.end(crate::mail_draft::end_when_let_go(&step), &said, None),
-        Step::Notice(_) | Step::Mail { said: None, .. } => {}
+        Step::Event {
+            step,
+            said: Some(said),
+        } => ends.end(crate::event_card::end_when_let_go(&step), &said, None),
+        Step::Notice(_) | Step::Mail { said: None, .. } | Step::Event { said: None, .. } => {}
     }
 }
 
@@ -338,6 +348,12 @@ pub enum Step {
         step: crate::mail_draft::Step,
         said: Option<Said>,
     },
+    /// An event for the calendar (spec 232 slice B4): its preview, done and offline steps, on
+    /// the ticket path's card. `said` is `None` once the command has ended (the event added).
+    Event {
+        step: crate::event_card::Step,
+        said: Option<Said>,
+    },
 }
 
 impl Step {
@@ -362,16 +378,23 @@ impl Step {
             | Step::Done { said, .. }
             | Step::Undone { said }
             | Step::Unclear { said, .. } => Some(said),
-            Step::Notice(said) | Step::Mail { said, .. } => said.as_ref(),
+            Step::Notice(said) | Step::Mail { said, .. } | Step::Event { said, .. } => {
+                said.as_ref()
+            }
         }
     }
 }
 
 /// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
 /// A button's command (Draft on a mail, spec 381) has no words to paste.
-fn unkept(said: Option<&Said>) -> Option<Said> {
+pub(crate) fn unkept(said: Option<&Said>) -> Option<Said> {
     said.filter(|s| s.dictation.is_none() && !s.words.is_empty())
         .cloned()
+}
+
+/// Whether no History entry keeps `said`'s words, so its card offers Paste as text.
+pub(crate) fn words_unkept(said: &Said) -> bool {
+    unkept(Some(said)).is_some()
 }
 
 /// How long the done card offers ⌘Z (spec 92, T-3).
@@ -474,7 +497,7 @@ fn spoken(
 /// Retry on a Commands page row (#231, AC-6): the words said, worked out again, and always
 /// behind the card's ↵: a change that would save at once shows the best-guess card instead,
 /// and offline nothing is saved. The new attempt is a command of its own, with its own row.
-/// `of` is the row retried; `ticket` says it was a ticket, which may exist already.
+/// `of` is the row retried; `ticket` says it was a ticket or an event, which may exist already.
 pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Result<(), String> {
     let command = Command {
         text: words.clone(),
@@ -609,7 +632,8 @@ enum Retried {
 
 /// A retry's card, always behind ↵ (#231, AC-6): a change that would save at once shows the
 /// best-guess card; offline nothing is saved; a ticket says it may exist already, since the
-/// first attempt may have made it before it failed (review of PR 365).
+/// first attempt may have made it before it failed (review of PR 365), and so does an event
+/// (spec 232 R-30). `ticket`: the row retried was a ticket or an event.
 fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: bool) -> Retried {
     match found {
         None => Retried::Nothing("That does not read as a command".into()),
@@ -626,6 +650,20 @@ fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: 
             card.and_then(|c| c.lines.first().cloned())
                 .unwrap_or_else(|| "Nothing was done".into()),
         ),
+        Some((
+            Step::Event {
+                step: crate::event_card::Step::Offline,
+                ..
+            },
+            _,
+        )) => Retried::Ended(End::Failed, crate::event_card::NO_CONNECTION.into()),
+        Some((
+            step @ Step::Event {
+                step: crate::event_card::Step::Card(_),
+                ..
+            },
+            Some(card),
+        )) if ticket => Retried::Card(Box::new((step, crate::event_card::retried(card)))),
         Some((step @ Step::Ticket { .. }, Some(mut card))) if ticket => {
             card.lines.insert(
                 0,
@@ -694,14 +732,8 @@ async fn work_out_in(
         .map_err(|e| e.to_string())?
     };
     let connectors = connectors?;
-    // R-27: the tools switched off in Settings are never offered.
-    let registry = crate::mail_summary::with_tools(
-        ToolRegistry::built_in().with_tickets(&connectors, &config.connectors),
-        &config,
-        in_mail,
-    )
-    .without(&config.commands.off);
-    let table = KeywordTable::new(&config.commands.keywords);
+    let registry = command_tools(&connectors, &config, in_mail);
+    let table = KeywordTable::new(&keywords::rows(&config));
     let now = MacClock.now();
     let local = now.to_offset(MacClock.offset_at(now));
     let context = Context {
@@ -721,10 +753,11 @@ async fn work_out_in(
         fallback: models.fallback.as_ref(),
         deadline: Duration::from_millis(config.commands.deadline_ms),
     };
-    let tasks_row = matches!(
-        table.stage1(&registry, &command.text),
-        Stage1::Hit { ref command, .. } if command == "tasks"
-    );
+    let row = match table.stage1(&registry, &command.text) {
+        Stage1::Hit { command, .. } => Some(command),
+        Stage1::Miss { .. } => None,
+    };
+    let tasks_row = row.as_deref() == Some("tasks");
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.today();
     // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
@@ -762,6 +795,17 @@ async fn work_out_in(
             said.field = Some(task.title.clone());
             let said = said.clone();
             Ok(Some((Step::Offline { task, said }, None)))
+        }
+        // Spec 232 R-31: offline, an event command saves nothing to send later.
+        Understood::Failed(error)
+            if error.kind == ErrorKind::Network && row.as_deref() == Some("event") =>
+        {
+            said.tool = CREATE_EVENT.to_owned();
+            said.label = label_of(CREATE_EVENT);
+            said.steps
+                .push("Offline: the event was not added".to_owned());
+            let (step, card) = crate::event_card::offline(said.clone());
+            Ok(Some((step, Some(card))))
         }
         Understood::Failed(error) => Err(Handed::Failed(error.message)),
         Understood::Call {
@@ -814,6 +858,18 @@ async fn work_out_in(
                             Ok(Some((step, Some(card))))
                         }
                     }
+                }
+                CREATE_EVENT => {
+                    let (step, card) = crate::event_card::planned(
+                        app,
+                        call.arguments.clone(),
+                        said,
+                        connectors.clone(),
+                        config.connectors.clone(),
+                        crate::tasks::command_rules(app, &config),
+                    )
+                    .await;
+                    Ok(Some((step, Some(card))))
                 }
                 "add_tasks" | "update_task" | "finish_task" => {
                     let store = crate::tasks::task_store(app)?;
@@ -872,6 +928,24 @@ async fn work_out_in(
     }
 }
 
+/// The tools offered to the router (R-27, spec 232 R-24): tickets, the mail tools (spec 381;
+/// a reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
+/// events, which with the 0.3 switch off none may (R-36); those switched off in Settings never.
+fn command_tools(
+    connectors: &hyperme_core::registry::Registry,
+    config: &hyperme_core::config::Config,
+    in_mail: Option<&crate::mail_summary::InMail>,
+) -> ToolRegistry {
+    crate::mail_summary::with_tools(
+        ToolRegistry::built_in()
+            .with_tickets(connectors, &config.connectors)
+            .with_events(connectors, &config.connectors),
+        config,
+        in_mail,
+    )
+    .without(&config.commands.off)
+}
+
 async fn apply(
     store: &SqliteTaskStore,
     plan: Plan,
@@ -885,7 +959,7 @@ async fn apply(
 }
 
 /// What the command's words were for is done: its History row goes.
-fn finished(app: &AppHandle, said: &Said) {
+pub(crate) fn finished(app: &AppHandle, said: &Said) {
     if let Some(id) = said.dictation {
         let _ = crate::runtime::with_history_mut(app, |h| {
             hyperme_core::traits::History::discard(h, id)
@@ -1091,6 +1165,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             confirmed,
         } => Some(undo_done(app, undo, said, confirmed).await),
         Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+        Step::Event { step, said } => crate::event_card::main(app, step, said).await,
         Step::Unclear { command, said } => try_again(app, command, said).await,
         step @ Step::Undone { .. } => match pasting(step) {
             Ok((said, end)) => paste_or_copy(app, said, end).await,
@@ -1209,6 +1284,10 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
         | Step::Ticket { said, .. }
         | Step::Unclear { said, .. } => Ok((said, Some(End::Dropped))),
         Step::Undone { said } => Ok((said, Some(End::Undone))),
+        Step::Event {
+            step: crate::event_card::Step::Card(_),
+            said: Some(said),
+        } => Ok((said, Some(End::Dropped))),
         Step::Notice(Some(said)) => Ok((said, None)),
         other => Err(Box::new(other)),
     }
@@ -1237,7 +1316,7 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
 }
 
 /// Whether `tool` is switched off now, in the config as it is (R-27).
-fn switched_off(app: &AppHandle, tool: &str) -> bool {
+pub(crate) fn switched_off(app: &AppHandle, tool: &str) -> bool {
     crate::runtime::config(app).is_ok_and(|config| is_off(&config, tool))
 }
 
@@ -2827,6 +2906,154 @@ mod tests {
             panic!("the history is read with GitHub alone")
         });
         assert_eq!(found.map(|t| t.account).as_deref(), Some("github:work"));
+    }
+
+    fn event_plan() -> hyperme_core::commands::event::EventPlan {
+        use hyperme_core::commands::event::{Clashes, EventPlan, EventTime};
+        let day = time::Date::from_calendar_date(2026, time::Month::December, 3).unwrap();
+        let at = |h| time::PrimitiveDateTime::new(day, time::Time::from_hms(h, 0, 0).unwrap());
+        EventPlan {
+            account: "google:personal".to_owned(),
+            label: "personal".to_owned(),
+            connector: "google".to_owned(),
+            server: "calendar".to_owned(),
+            tool: CREATE_EVENT.to_owned(),
+            arguments: serde_json::json!({"summary": "Lunch", "notificationLevel": "NONE"}),
+            preview: hyperme_core::actions::Preview {
+                title: "New event in Google · personal".to_owned(),
+                lines: vec![("What".to_owned(), "Lunch".to_owned())],
+                enter: "Add to calendar".to_owned(),
+            },
+            when: EventTime::Timed {
+                start: at(13),
+                end: at(14),
+            },
+            clashes: Clashes::Found(Vec::new()),
+        }
+    }
+
+    /// Spec 232 AC-15, R-30: a retry of an event shows its preview again, first saying it may
+    /// already be on the calendar, and waits for ↵ (no write); offline, it ends at once with
+    /// R-31's line and saves nothing.
+    #[test]
+    fn ac15_an_event_retry_shows_the_card_and_never_writes() {
+        let event = || {
+            let plan = event_plan();
+            let card = crate::event_card::card_view(&plan, false);
+            Some((
+                Step::Event {
+                    step: crate::event_card::Step::Card(Box::new(plan)),
+                    said: Some(said(None)),
+                },
+                Some(card),
+            ))
+        };
+        let Retried::Card(found) = for_retry(event(), &[], true) else {
+            panic!("an event retry shows its preview");
+        };
+        assert_eq!(
+            found.1.lines[0],
+            "This event may already be on your calendar"
+        );
+        assert_eq!(found.1.main.as_deref(), Some("Add to calendar"));
+        assert!(matches!(
+            found.0,
+            Step::Event {
+                step: crate::event_card::Step::Card(_),
+                ..
+            }
+        ));
+        let offline = crate::event_card::offline(said(None));
+        let Retried::Ended(end, why) = for_retry(Some((offline.0, Some(offline.1))), &[], true)
+        else {
+            panic!("offline, a retry ends at once");
+        };
+        assert_eq!(end, End::Failed);
+        assert_eq!(why, "No connection: the event was not added");
+        // A refused plan (no default) ends once, here, with its line (review of PR 517).
+        let refused = crate::event_card::card_for(
+            Err(hyperme_core::commands::event::EventError::NoDefault),
+            said(None),
+        );
+        let Retried::Ended(end, why) = for_retry(Some((refused.0, Some(refused.1))), &[], true)
+        else {
+            panic!("a refused retry ends at once");
+        };
+        assert_eq!(end, End::Failed);
+        assert_eq!(why, "Choose a default for events in Settings → Connectors");
+    }
+
+    /// Spec 232 R-28: an event's card let go of (Esc) ends dropped, in one row, with no write;
+    /// once added (`said` is `None`) letting go of the done card adds no second row; the offline
+    /// card let go of ends failed.
+    #[test]
+    fn an_event_card_let_go_of_ends_once() {
+        let app = Rows::default();
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Card(Box::new(event_plan())),
+                said: Some(said(None)),
+            },
+        );
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Added(None),
+                said: None,
+            },
+        );
+        let_go(
+            &app,
+            Step::Event {
+                step: crate::event_card::Step::Offline,
+                said: Some(said(None)),
+            },
+        );
+        let outcomes: Vec<_> = rows(&app).into_iter().map(|r| r.outcome).collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                hyperme_platform::history::CommandOutcome::Dropped,
+                hyperme_platform::history::CommandOutcome::Failed,
+            ]
+        );
+    }
+
+    /// Spec 232 R-36: with the 0.3 switch off nothing changes: no `create_event` among the
+    /// router's tools and no event keyword row, even for an account that granted the write
+    /// scope; with it on, both.
+    #[test]
+    fn with_0_3_off_no_event_tool_or_keywords() {
+        let account = "\n[[connectors.accounts]]\nconnector = \"google\"\nlabel = \"personal\"\n\
+             features = [\"calendar\", \"calendar.events_write\"]\n\
+             granted_scopes = [\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events.readonly\", \
+             \"https://www.googleapis.com/auth/calendar.events\"]\n";
+        for on in [false, true] {
+            let text = hyperme_core::config::DEFAULT_CONFIG
+                .replace("v0_3 = false", &format!("v0_3 = {on}"))
+                + account;
+            let config =
+                hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml"))
+                    .unwrap();
+            let registry = hyperme_core::preview::gate_pulls(
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap(),
+                &config,
+            );
+            let tools = command_tools(&registry, &config, None);
+            let names: Vec<String> = tools.tools().iter().map(|t| t.name.clone()).collect();
+            assert_eq!(names.iter().any(|n| n == CREATE_EVENT), on, "{names:?}");
+            assert!(!names.iter().any(|n| n == "google__create_event"));
+            let rows = keywords::rows(&config);
+            assert_eq!(rows.iter().any(|r| r.command == "event"), on);
+            let table = KeywordTable::new(&rows);
+            let hit = matches!(
+                table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
+                Stage1::Hit { ref command, .. } if command == "event"
+            );
+            assert_eq!(hit, on);
+        }
     }
 
     /// Review of PR 361 (R-27): a tool switched off after its card showed is seen as off when

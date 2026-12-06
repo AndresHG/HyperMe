@@ -364,7 +364,9 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
             pulled
                 .failures
                 .push(format!("{account} needs a new sign-in"));
-        } else if let Err(e @ sync::SyncError::Failed(_)) = &result {
+        } else if let Err(e @ (sync::SyncError::Failed(_) | sync::SyncError::ScopeMissing(_))) =
+            &result
+        {
             pulled.failures.push(format!("{account}: {e}"));
         }
         // "Needs your OK" and the like wait for the user (specs/166): never a failure for the

@@ -66,8 +66,12 @@ pub enum ConnectorError {
     Auth(OAuthError),
     /// The server answered the request with an MCP error.
     Server(String),
-    /// The server could not be reached, or the session failed.
+    /// The server could not be reached, or the session failed, after a request may have been
+    /// sent: a write that ends here may have been made.
     Transport(String),
+    /// No session could be opened (no connection, a refused connection, a timeout or an error
+    /// before any tool call): nothing was sent (spec 232 R-31; review of PR 517).
+    Unreachable(String),
     /// The request counter could not be written.
     Count(String),
     /// The server asked for an approval and nobody answered: unattended, Esc or a timeout
@@ -101,7 +105,7 @@ impl fmt::Display for ConnectorError {
             }
             ConnectorError::Auth(error) => write!(f, "{error}"),
             ConnectorError::Server(reason) => write!(f, "the server answered: {reason}"),
-            ConnectorError::Transport(reason) => {
+            ConnectorError::Transport(reason) | ConnectorError::Unreachable(reason) => {
                 write!(f, "could not reach the server: {reason}")
             }
             ConnectorError::Count(reason) => write!(f, "request count: {reason}"),
@@ -818,7 +822,7 @@ impl RemoteServer {
             )
             .await
             .map_err(|_| {
-                Failure::Other(ConnectorError::Transport(
+                Failure::Other(ConnectorError::Unreachable(
                     "server/discover timed out".to_owned(),
                 ))
             })?;
@@ -1043,8 +1047,9 @@ fn scope_missing(error: &ServiceError) -> bool {
         || text.contains("insufficient authentication scopes")
 }
 
+/// A session that could not open: no tool call was sent on it.
 fn initialize_error(error: ClientInitializeError) -> ConnectorError {
-    ConnectorError::Transport(error.to_string())
+    ConnectorError::Unreachable(error.to_string())
 }
 
 /// The pulls' tool caller (G-5): one account's servers by id, each call checked against the
@@ -1104,10 +1109,9 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
             .map_err(|e| match e {
                 ConnectorError::SignInAgain => SyncError::SignInAgain,
                 // Pulls keep the earlier mapping in 0.2 and 0.3 alike: a failure with the
-                // transport's words (security review of PR 450).
-                ConnectorError::ScopeMissing(reason) => {
-                    ConnectorError::Transport(reason).to_string().into()
-                }
+                // transport's words (security review of PR 450), of its own kind so that Home →
+                // Calendar can give it its own line.
+                ConnectorError::ScopeMissing(reason) => SyncError::ScopeMissing(reason),
                 ConnectorError::ApprovalNeeded(_) => SyncError::NeedsUser(ServerState::NeedsOk),
                 ConnectorError::Denied(_) => SyncError::NeedsUser(ServerState::NotAllowed),
                 ConnectorError::AdminBlocked(_) => SyncError::NeedsUser(ServerState::Blocked),

@@ -590,7 +590,7 @@ export const commands = {
 
 /** Events */
 export const events = {
-	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
+	askPhase: makeEvent<AskPhase, AskPhase>("ask-phase"),
 	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
@@ -770,14 +770,14 @@ export type ApprovalLine_Serialize = {
 };
 
 /**
- *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
- *  colour; false once it stops listening.
+ *  Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
+ *  recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
  */
-export type AskListening = boolean;
+export type AskPhase = BoxPhase;
 
 /**
- *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
- *  message, or empty once it is over.
+ *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+ *  "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
  */
 export type AskStatus = string;
 
@@ -799,6 +799,20 @@ export type Block = {
 	id: string,
 	title: string,
 };
+
+/**
+ *  Where a dictation into the ask box is (R-16, R-23), sent to the page as `ask-phase`: the
+ *  microphone shows the recording colour while it listens, and ↵ ends it then; while its words
+ *  are written ↵ waits for them (owner, 5 December 2026, "Stop, words in box").
+ */
+export type BoxPhase = "listening" | "writing" | 
+/**
+ *  A "Hyper, …" question or command spoken into the box is still running (review of
+ *  PR 551): ↵ waits, so the old draft is never sent beside it.
+ */
+"working" | 
+/**  Nothing is recording, being written or running for the box. */
+"idle";
 
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card = Card_Serialize | Card_Deserialize;
@@ -1345,7 +1359,7 @@ export type ConnectorsView_Deserialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Deserialize[],
 	sheets: SetupSheet_Deserialize[],
-	privacy: Privacy,
+	privacy: Privacy_Deserialize,
 	error?: string | null,
 };
 
@@ -1356,7 +1370,7 @@ export type ConnectorsView_Serialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Serialize[],
 	sheets: SetupSheet_Serialize[],
-	privacy: Privacy,
+	privacy: Privacy_Serialize,
 	error: string | null,
 };
 
@@ -2354,11 +2368,7 @@ export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: nu
 export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
 
 /**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy = {
-	accounts: PrivacyAccount[],
-	where_it_goes: string,
-	kept: string,
-};
+export type Privacy = Privacy_Serialize | Privacy_Deserialize;
 
 /**  One connected account in the Privacy block. */
 export type PrivacyAccount = {
@@ -2372,6 +2382,30 @@ export type PrivacyAccount = {
 	approvals: string,
 	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
 	notes: string[],
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Deserialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests?: string | null,
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Serialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests: string | null,
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */
@@ -2428,6 +2462,8 @@ export type RangeView_Deserialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
@@ -2453,6 +2489,8 @@ export type RangeView_Serialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */

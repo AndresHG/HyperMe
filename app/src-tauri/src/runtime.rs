@@ -858,7 +858,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             std::mem::take(&mut shared.box_dictation)
         });
         if idle_box.is_some() {
-            let _ = events::AskListening(false).emit_to(&app, PILL);
+            let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
         }
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
@@ -962,8 +962,8 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             if let Some(line) = crate::sheet_panel::ask_status(&status) {
                 let _ = events::AskStatus(line).emit_to(&app, PILL);
             }
-            let listening = crate::sheet_panel::ask_listening(&status);
-            let _ = events::AskListening(listening).emit_to(&app, PILL);
+            let phase = crate::sheet_panel::box_phase(&status);
+            let _ = events::AskPhase(phase).emit_to(&app, PILL);
             continue;
         }
         // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
@@ -1819,6 +1819,8 @@ fn arm_command_card(
 ) {
     // Spec 382 R-27: a ticket's card looks for similar open issues beside itself.
     let ticket = crate::voice_commands::ticket_of(&step);
+    // Spec 232 R-27: an event's card for a day outside the cache fills its clash line in.
+    let event = crate::event_card::checking(&step);
     let replaced = {
         let mut shared = lock(app);
         if shared.busy {
@@ -1845,10 +1847,13 @@ fn arm_command_card(
     }
     let done = view.step == pill::CommandStep::Done;
     let serial = view.serial;
-    let base = ticket.as_ref().map(|_| view.clone());
+    let base = (ticket.is_some() || event.is_some()).then(|| view.clone());
     show_card(app, pill::Card::Command(view), false);
-    if let (Some(plan), Some(base)) = (ticket, base) {
+    if let (Some(plan), Some(base)) = (ticket, base.clone()) {
         crate::voice_commands::spawn_similar(app, serial, base, plan);
+    }
+    if let (Some(plan), Some(base)) = (event, base) {
+        crate::event_card::spawn_clashes(app, base, plan);
     }
     if done {
         // A done card offers ⌘Z for five seconds, then goes (R-13), unless another card has

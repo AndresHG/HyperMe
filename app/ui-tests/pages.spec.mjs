@@ -2064,7 +2064,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
   // Listening: the recording colour.
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await expect(mic).toHaveAttribute('aria-label', 'Dictate');
@@ -2077,25 +2077,26 @@ test('sheet-ask-microphone', async ({ page }) => {
   expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
   // The words land in the box and wait for Enter.
   await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   await expect(box).toHaveValue('when is the dentist?');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
   await box.press('Enter');
   expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
   // Esc while it listens cancels the box's dictation and gives the keyboard back.
   await mic.click();
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await box.press('Escape');
   expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
   await expect(box).not.toBeFocused();
   await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   // Not in the Tab order: Tab would take the cursor out of the box.
   await expect(mic).toHaveAttribute('tabindex', '-1');
   // A fast double click is one click while the first is on its way.
@@ -2111,7 +2112,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   // A dictation held with the key while the box had the cursor: the microphone shows it and a
   // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
   await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await mic.click();
   await expect(sheet.locator('footer .note')).toHaveText('');
@@ -2120,13 +2121,154 @@ test('sheet-ask-microphone', async ({ page }) => {
   await page.evaluate(() => {
     window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   const released = (await invokes(page, 'sheet_ask_release')).length;
   await mic.click();
   await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_release')).toHaveLength(released);
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-16, R-23 (owner, 5 December 2026, picked "Stop, words in box"): Enter while the box's
+// dictation listens ends it, as a second click on the microphone would, and sends nothing, not
+// even words already in the box. While its words are being written ("Writing…") Enter waits.
+// Once they land, Enter sends the box as usual. A dictation held with the key into the box
+// ends the same way; Esc while it listens cancels it with nothing inserted.
+test('sheet-ask-microphone-enter', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    let running = false;
+    window.__mockOverrides.sheet_ask = () => ({ kind: 'thread', thread: 2 });
+    window.__mockOverrides.sheet_ask_dictate = ({ cancel }) => {
+      if (cancel) { running = false; return false; }
+      running = !running;
+      return running;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const box = askBox(page);
+  const mic = sheet.locator('.field button.mic');
+  await box.click();
+  await box.fill('call the');
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  await expect(box).toBeFocused();
+  // Started, but Rust's first phase has not come yet: Enter sends nothing and stops nothing.
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  await expect(box).toHaveValue('call the');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  // Enter stops listening, as the second click would; the old words stay and nothing is sent.
+  await box.press('Enter');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('call the');
+  // Enter while the words are being written neither sends a partial box nor stops anything.
+  // The guard is the phase Rust sends, not the box's line: no "Writing…" text is sent here.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
+  // Nor does a "Writing…" line by itself hold Enter back once the phase is idle (below).
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  // The words land and the phase goes idle; a second Enter sends the box, the line still saying
+  // "Writing…".
+  await page.evaluate(() => window.__mockEmit('ask-text', 'bank'));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await expect(box).toHaveValue('call the bank');
+  await box.press('Enter');
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'call the bank' }]);
+  // A dictation held with the key while the box has the cursor: Enter ends it the same way.
+  await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
+  await box.fill('more');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await box.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: false });
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  // Esc while it listens cancels it: nothing lands, nothing is sent.
+  const dictated = (await invokes(page, 'sheet_ask_dictate')).length;
+  await box.press('Escape');
+  expect((await invokes(page, 'sheet_ask_dictate')).slice(dictated)).toEqual([{ cancel: true }]);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('more');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  // A "Hyper, …" question or command spoken into the box is still working (review of PR 551):
+  // Enter waits rather than sending the old draft beside it.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'working'));
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  // A held Enter's repeats do nothing: the press that stopped listening never sends the words
+  // once they land (review of PR 551).
+  const repeat = () => box.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await repeat();
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(before);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await repeat();
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+});
+
+// R-23 (owner, 5 December 2026, "Stop, words in box"): with the box let go while its dictation
+// listens, the sheet's Enter ends it too, instead of acting on the selected row.
+test('sheet-enter-stops-the-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => false;
+  });
+  // A row is selected, so without the dictation Enter would mark it done.
+  await sheetKey(page, 'down');
+  await expect(page.locator('#sheet .content .sel')).toHaveCount(1);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await sheetKey(page, 'enter');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  // While its words are written, or a question spoken into it works, neither ↵ nor ⌘↵ acts on
+  // the selected row (review of PR 551).
+  for (const phase of ['writing', 'working']) {
+    await page.evaluate((p) => window.__mockEmit('ask-phase', p), phase);
+    await sheetKey(page, 'enter');
+  }
+  expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  // ⌘↵ on Dictations pastes the selected one again, except while the box's dictation runs.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'tab-4');
+  await sheetKey(page, 'down');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await sheetKey(page, 'cmd-enter');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await sheetKey(page, 'cmd-enter');
+  expect(await invokes(page, 'home_paste')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'cmd-enter');
+  await expect.poll(() => invokes(page, 'home_paste')).toHaveLength(1);
+});
+
+// Review of PR 551: a started dictation waits for Rust's first phase, but a second click while
+// it waits still reaches Rust (the click is no longer on its way), so it can be stopped; a fast
+// double click while the first is on its way is still one click.
+test('sheet-microphone-click-waits-only-for-its-own-call', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => true;
+  });
+  const box = askBox(page);
+  const mic = page.locator('#sheet .field button.mic');
+  await mic.click();
+  await expect(box).toBeFocused();
+  await mic.click();
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
+  // Enter still waits for the phase.
+  await box.fill('old');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
 });
 
 // R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
@@ -2137,7 +2279,7 @@ test('sheet-esc-cancels-the-microphone', async ({ page }) => {
   await openSheet(page, undefined, {}, () => {
     window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await sheetKey(page, 'escape');
   await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
   expect(await invokes(page, 'sheet_close')).toHaveLength(0);
@@ -2961,13 +3103,15 @@ test('calendar-states', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], offline: true }),
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true }),
     };
   }, withCalendar);
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   await expect(page.locator('#calendar-connect')).toContainText('Connect Google to see your calendar here');
   await expect(page.locator('#calendar-sign-in')).toContainText('Google asked you to sign in again (work)');
   await expect(page.locator('#calendar-failed')).toContainText('Could not reach Google Calendar (personal)');
+  // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
+  await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();
@@ -3143,12 +3287,14 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   const line = page.locator('.column[data-day="2026-11-27"] .now');
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Polled: right after a shift or a change of view the grid can be drawn before the line's
+  // offset follows its new height, so one read may land in between (12.13 h after D, under load).
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
   await page.keyboard.press('Shift+ArrowUp');
   await page.keyboard.press('Shift+ArrowUp');
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
   for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
   expect((await hourWindow(page)).start).toBe(12);
@@ -3159,10 +3305,10 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   await page.keyboard.press('d');
   await expect(page.locator('.column')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   await page.getByRole('button', { name: 'Earlier hours' }).click();
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
 });
 
 // AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
@@ -3583,6 +3729,38 @@ test('calendar-stale-fetch-keeps-the-running-one', async ({ page }) => {
   expect(await fetched()).toBe(2);
 });
 
+// R-19 (review of PR 553): a sync that ends while a fetched range outside the cache is shown
+// fetches it again, so Google's newer answer (an event added by voice, one changed in Google)
+// replaces the one held, never the cache's older copy.
+test('calendar-sync-end-refetches-the-shown-range', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    let fetches = 0;
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        if (!args.fetch) return window.__fixtureCalendar(args);
+        fetches += 1;
+        return { ...window.__fixtureCalendar(args), freshness: fetches === 1 ? 'Updated 09:12' : 'Updated 09:45' };
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  const fetched = () => calendarCalls(page).then((c) => c.filter((a) => a.fetch).length);
+  await expect.poll(fetched).toBe(1);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:12');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await expect.poll(fetched).toBe(2);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:45');
+  // A range inside the cache is read again from the cache alone.
+  await page.keyboard.press('t');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await page.waitForTimeout(600);
+  expect(await fetched()).toBe(2);
+});
+
 // R-14, R-22: leaving Calendar before Rust has said which view to open starts nothing after:
 // no read, no fetch, no timer.
 test('calendar-quick-leave-starts-nothing', async ({ page }) => {
@@ -3898,6 +4076,28 @@ for (const on of [true, false]) {
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }
+// Spec 381 slice 6 (AC-18, R-34): with the 0.3 preview on, Privacy says that the last messages
+// of one thread go to the answers model provider only on a draft, a summary or a follow-up; with
+// it off, Rust sends no line and the page shows none. Invented account.
+const MAIL_REQUESTS =
+  'With the 0.3 preview on, HyperMe sends the last messages of one mail thread to your answers model provider, and only when you ask for a draft, a summary or a follow-up about that thread. Nothing else is sent to sort or list your mail.';
+for (const on of [true, false]) {
+  test(`privacy-mail-requests-${on ? 'on' : 'off'}`, async ({ page }) => {
+    const view = googleView(false);
+    view.privacy.mail_requests = on ? MAIL_REQUESTS : null;
+    await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const row = page.locator('#privacy .row[data-words^="mail draft summary"]');
+    if (on) {
+      await expect(row).toContainText('Mail drafts and summaries');
+      await expect(row).toContainText(MAIL_REQUESTS);
+    } else {
+      await expect(row).toHaveCount(0);
+    }
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
 // Spec 381 slice 3 (AC-2, AC-3, AC-4, R-4, R-7): with the 0.3 preview on, the morning card has
 // three parts: meetings, six to-dos then "3 more", mail waiting for you with five threads (sender,
 // subject, preview, time, Reply) then "3 more", and one foot line. Reply sends the row's thread
@@ -4085,5 +4285,54 @@ test('pill-draft-card', async ({ page }) => {
   await expect(page.locator('#card .field .attention')).toHaveText('empty');
   await expect(page.locator('#card button.main')).toBeDisabled();
   await expect(page.locator('#card button.main kbd')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Spec 232 slice B4 (AC-15, R-27 to R-30): the event's preview card shows What, When, Calendar,
+// Where and each clash as plain text (a title from someone else's invitation never becomes
+// markup), ↵ Add to calendar; a retry says first, in the attention colour, that it may already
+// be there; the done card offers Open and says how to undo. Invented data.
+test('pill-event-card', async ({ page }) => {
+  const card = (over) => ({
+    kind: 'command', serial: 7, step: 'confirm', title: 'New event in Google · personal',
+    lines: [
+      'What: Lunch with Sam', 'When: Thu 3 Dec, 13:00–13:30', 'Calendar: personal',
+      'Where: Casa Pepe', 'Overlaps with "<b>Design review</b>" 13:15',
+    ],
+    options: [], main: 'Add to calendar', second: null, attention: null, similar: [], note: null, draft: null,
+    ...over,
+  });
+  // 206 pt is pill.rs `Card::size` for five lines: 2 × 20 pt padding, the title, the lines, the keys.
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 5 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({}));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .line').nth(4)).toHaveText('Overlaps with "<b>Design review</b>" 13:15');
+  await expect(page.locator('#card b')).toHaveCount(0);
+  await expect(page.locator('#card .keys button.main')).toHaveText('Add to calendar↵');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#card button.main').click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_main').map((i) => i.args.serial))).toEqual([7]);
+
+  // R-30: a retry from the Commands page, its warning first in the attention colour.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 6 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({
+    lines: ['This event may already be on your calendar', ...card({}).lines], attention: 0,
+  }));
+  await expect(page.locator('#card .line.attention')).toHaveText('This event may already be on your calendar');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card-retry.png');
+
+  // R-29: added, with Open and the undo line.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 2 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), card({
+    serial: 8, title: 'Added to your calendar', main: 'Open',
+    lines: ['Calendar: personal', 'To undo it, open it and delete it in Google Calendar'],
+  }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .keys button.main')).toHaveText('Open↵');
+  expect(await page.evaluate(() => document.querySelector('#card').scrollHeight - document.querySelector('#card').clientHeight)).toBe(0);
+  await expect(page).toHaveScreenshot('pill-event-card-added.png');
   expect(await layoutProblems(page)).toEqual([]);
 });
