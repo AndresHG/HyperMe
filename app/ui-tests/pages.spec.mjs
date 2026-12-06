@@ -1114,6 +1114,9 @@ test('home-chat-mail', async ({ page }) => {
   await expect(answer.locator('a, b')).toHaveCount(0);
   await expect(page.locator('#chat .turns button', { hasText: 'Regenerate' })).toHaveCount(0);
   await page.locator('#chat-search input').fill('');
+  // The cleared search reloads the list after its debounce and moves the rows; wait for it, or
+  // the click lands on a row that moved (#601).
+  await expect(list.locator('.thread')).toHaveCount(2);
   // Another thread keeps its links (spec 271, R-18).
   await list.locator('.thread', { hasText: 'Peru' }).click();
   await expect(page.locator('#chat .answer a')).toHaveText('https://example.com/peru');
