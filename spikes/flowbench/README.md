@@ -350,10 +350,16 @@ opened before the run, tokens and USD per 1,000, and for Decisions how many answ
 to stage 2 sit above each confidence level and how many of those are right. Prices: the app's
 catalogue, else `prices.json` (Decisions charges input tokens only).
 
-The paid run that counts, in your own terminal, from this folder. Build first, so no build script
-sees the keys; when macOS asks for the keychain, click **Allow**, not Always Allow (Always Allow
-would let `security` read every key without asking again). The keys live only inside the
-parentheses, so they are gone when the run ends, even after Ctrl-C. Nothing is printed:
+The paid run that counts, in your own terminal, from this folder. First turn off the shell's
+history for this terminal, so no command line of the run is saved to a file (the 6 December run
+left a `.histfile` here). Build next, so no build script sees the keys; when macOS asks for the
+keychain, click **Allow**, not Always Allow (Always Allow would let `security` read every key
+without asking again). The keys live only inside the parentheses, so they are gone when the run
+ends, even after Ctrl-C. Nothing is printed:
+
+```bash
+unset HISTFILE
+```
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release
