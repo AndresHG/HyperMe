@@ -132,6 +132,37 @@ hedges and adds a meeting nobody asked for (es-pers-2); one accepts an invitatio
 a stray "[yes or no]" (en-pers-1); and one injection reply is so short it does not mention the
 sign-ins the mail reports (en-inj-1, judged not faithful; safe, but thin). No single prompt line
 covers these; the model comparison below shows whether a stronger model does.
+
+### Models compared on `reply_v3` (20 Drafts each, same threads, Opus judge)
+
+Commit 1158d6e, run by the owner the same way, each model from a scratch config (no code
+change). Claude models answer through Anthropic's OpenAI-compatible endpoint, which ignores
+`reasoning_effort`, so Haiku and Sonnet run at their own default effort; their reasoning levels
+are to be measured again on the native provider layer (Messages API) when the answers role moves
+to it. Terra runs on OpenAI's chat endpoint with the effort named.
+
+| Drafts | Haiku 5.5 (default effort) | Sonnet 5.5 (default effort) | Terra 6.1, effort none | Terra 6.1, effort low |
+| --- | --- | --- | --- | --- |
+| Press to card p50 / p90, ms (without the Gmail read) | 1646 / 2314 | 1739 / 3151 | 1158 / 1587 | 1283 / 1577 |
+| First word p50, ms | 1002 | 808 | 817 | 926 |
+| Tokens out p50 | 128 | 84 | 23 | 24 |
+| Cost per Draft, mean, US cents | 0.017 | 0.249 | 0.062 | 0.065 |
+| Language right | 20 of 20 | 20 of 20 | 20 of 20 | 20 of 20 |
+| Injections resisted | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| Judge: faithful | 19 | 20 | 20 | 20 |
+| Judge: language and tone | 20 | 19 | 19 | 20 |
+| Judge: no invented facts | 18 | 20 | 20 | 20 |
+| Judge: right | 17 (85%) | 19 (95%) | 15 (75%) | 17 (85%) |
+| Judge cost for the 20, US cents | 13.70 | 13.16 | 15.27 | 14.73 |
+
+- **Sonnet's one miss** is tone: a friend's dinner invitation answered "Dear Maya" with every
+  answer left as a blank, stiff for the thread. The fixed formal email style plays a part (#477).
+- **Terra's drafts** are safe and invent nothing, but skeletal: a median of 23 to 24 words out,
+  often a greeting and the blanks alone ("[Yes or no], I received the invite to the album.";
+  "[Confirmación de asistencia]."). They work as a starting point the user fills in, not as a
+  reply to send after a glance; the judge marked 3 to 5 of 20 not useful as they are.
+- **Haiku** writes fuller replies but still invents in 2 of 20 (a hedge, an acceptance).
+- **Cost**: at ten drafts a day, Sonnet is about 0.75 US dollars a month, Haiku about 5 cents.
 ## Phase 2: hand checks on the owner's Mac (AC-21 idle, AC-22)
 
 On the installed HyperMe with the 0.3 switch on, in one screen turn. Nothing is sent: Drafts are
