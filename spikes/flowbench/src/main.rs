@@ -8,6 +8,7 @@ mod cleanup;
 mod commands;
 mod fake;
 mod http;
+mod stage2;
 // The Spanish-or-English check lives in the core, where mail drafts name the thread's language
 // (spec 381 R-16); the spike reads the same file, so there is one copy.
 #[path = "../../../crates/hyperme-core/src/lang.rs"]
@@ -200,7 +201,14 @@ struct Args {
     #[arg(long, default_value = "openai:gpt-6-luna:none")]
     fields: Vec<String>,
 
-    /// Pause between commands in --commands, to stay under per-minute rate limits
+    /// Score stage 2 alone (issue #567): every case through each classifier, as
+    /// provider:model[:effort] (words, the app's prompt), groq-structured:model[:effort] (strict
+    /// enum) or openai-decisions:gpt-6-luna (OpenAI's
+    /// Decisions API); repeat to compare. Real paid calls
+    #[arg(long, value_name = "MODEL")]
+    stage2: Vec<String>,
+
+    /// Pause between commands in --commands and --stage2, to stay under per-minute rate limits
     #[arg(long, default_value_t = 1500)]
     pace_ms: u64,
 
@@ -270,6 +278,9 @@ async fn main() -> Result<()> {
         };
         print!("{}", net::report(&hosts).await);
         return Ok(());
+    }
+    if !args.stage2.is_empty() {
+        return stage2_run(&args).await;
     }
     if args.commands {
         return commands_run(&args).await;
@@ -406,6 +417,35 @@ async fn commands_run(args: &Args) -> Result<()> {
     let content = header + &body;
     println!("\n{content}");
     let path = report::write_new(&crate_dir().join("target"), "command-models", &content)?;
+    println!("Written to {}", path.display());
+    Ok(())
+}
+
+/// `--stage2`: stage 2 alone, per classifier; the report goes to target/.
+async fn stage2_run(args: &Args) -> Result<()> {
+    let world = stage2::owner_world()?;
+    let files = match &args.commands_file {
+        Some(file) => vec![file.clone()],
+        None => vec![
+            crate_dir().join("commands.json"),
+            crate_dir().join("routing.json"),
+        ],
+    };
+    let fixtures = stage2::cases(&world, &files)?;
+    let candidates = stage2::candidates(&args.stage2, &http_client()?)?;
+    let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
+    let body = stage2::run(stage2::Options {
+        world: &world,
+        fixtures: &fixtures,
+        candidates: &candidates,
+        prices: &prices,
+        runs: args.runs,
+        pace: Duration::from_millis(args.pace_ms),
+    })
+    .await?;
+    let content = commands::header()?.replace("# Command models", "# Stage 2 classifiers") + &body;
+    println!("\n{content}");
+    let path = report::write_new(&crate_dir().join("target"), "stage2-classifiers", &content)?;
     println!("Written to {}", path.display());
     Ok(())
 }

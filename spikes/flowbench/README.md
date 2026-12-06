@@ -307,6 +307,87 @@ uses the day's token allowance that dictation's cleanup shares, so keep runs few
 printed and written to `target/command-models.md`,
 never to `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
 
+## 9b. Score stage 2 alone: the three ways to choose (issue #567, spec 567)
+
+`--stage2` asks only stage 2, the step that decides "command or dictation, and which kind", and
+scores each classifier. The cases that count are those stage 1 leaves to stage 2 (the only ones
+the app asks about): 74 of them, 36 in English and 38 in Spanish, asked in every run and split by
+language. They are the 16 such cases of `commands.json` and the 58 of `routing.json`, written for
+this bench (never anyone's words): commands phrased without keywords, the 5 December misses,
+long and messy sentences, Spanish with English words, calendar events, and dictation that starts
+with the name. A test checks that each one reaches stage 2. All 113 cases are asked in the first
+run only, as a secondary check. The rows offered are those of the owner's setup: the 0.3 preview
+on, GitHub connected and a calendar that may add events.
+
+An answer is right when it names a row whose tools hold the case's expected tool (a move that may
+be a calendar event accepts either row), or `dictation` for a dictation case. Answers are scored
+by what the app would do: an answer with no single name, a refusal or a value outside the list
+is dictation, one later than the app's 4 s deadline is "too long", and any other error is a miss.
+A rate limit, a 5xx, a timeout or a network failure is asked again after 5 s and then 15 s, for
+every classifier alike; what still fails is availability, counted apart, and accuracy compares
+only the (case, run) pairs that every classifier answered.
+Classifiers take turns going first. The report gives each run apart and the spread between runs,
+which spec 567's R-30 needs.
+
+Classifiers, one per way spec 567 answers a choice question:
+
+| Spec | Way | Request |
+| --- | --- | --- |
+| `groq:openai/gpt-oss-20b:low` | Words (today's stage 2) | The app's `ChatModel` with the app's own prompt, captured from `Stages` |
+| `openai:gpt-6-luna:none` | Words | The same, on GPT-6 Luna through chat completions |
+| `openai-decisions:gpt-6-luna` | Decisions | One `choice` question to `POST /v1/decisions`, the rows as choices, spec 567's pinned instructions |
+| `groq-structured:openai/gpt-oss-20b:low` | Structured output | The same prompt as words, with a strict JSON schema whose one field is an enum of the values |
+
+A test checks that spec 567's pinned template rebuilds the app's prompt byte for byte. Before the
+run, each classifier is asked one real question, so every connection is open alike; a key
+without Decisions access, an answer without token counts, or a Decisions answer without a
+confidence stops the run before it spends more. A missing key for any classifier stops it too:
+a report without the Groq baseline cannot answer the question. Times are on warm connections;
+in the app only the cleanup host (Groq) is reliably warm, so they favour a classifier on another
+host, and the report says so. The report gives right answers (cases
+to stage 2, by language, and all cases), misses by kind, p50 / p90 of the request on a connection
+opened before the run, tokens and USD per 1,000, and for Decisions how many answers on the cases
+to stage 2 sit above each confidence level and how many of those are right. Prices: the app's
+catalogue, else `prices.json` (Decisions charges input tokens only).
+
+The paid run that counts, in your own terminal, from this folder. First turn off the shell's
+history for this terminal, so no command line of the run is saved to a file (the 6 December run
+left a `.histfile` here). Build next, so no build script sees the keys; when macOS asks for the
+keychain, click **Allow**, not Always Allow (Always Allow would let `security` read every key
+without asking again). The keys live only inside the parentheses, so they are gone when the run
+ends, even after Ctrl-C. Nothing is printed:
+
+```bash
+unset HISTFILE
+```
+
+```bash
+CARGO_INCREMENTAL=0 cargo build --release
+```
+
+```bash
+( keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w) && \
+  export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty') \
+         OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty') && \
+  unset keys && \
+  target/release/flowbench --stage2 groq:openai/gpt-oss-20b:low \
+    --stage2 openai-decisions:gpt-6-luna \
+    --stage2 openai:gpt-6-luna:none \
+    --runs 3 --pace-ms 3500 )
+```
+
+The third row checks OpenAI's claim that Decisions is up to ten times faster than the same model
+through its other APIs (their claim, not checked). 261 cases asked (113, then 74 twice), three
+classifiers: about 790 small requests, about USD 0.02 on the OpenAI key, about 95,000 Groq
+tokens (half of the free plan's 200,000 a day, which dictation's cleanup shares), and about 20
+minutes; the 3.5 s pause keeps Groq under 30 requests and 8,000 tokens a minute. The report goes
+to `target/stage2-classifiers*.md`, never to `docs/results/`.
+
+Structured output on Groq doubles the Groq requests, so it runs on its own, on another day,
+with one run unless the Groq plan is paid: `--stage2 groq-structured:openai/gpt-oss-20b:low
+--stage2 groq:openai/gpt-oss-20b:low --runs 1 --pace-ms 7000` (about 80,000 Groq tokens and 20
+minutes). It informs spec 567's structured chooser, not the switch to Decisions.
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
@@ -359,7 +440,8 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
-| `--commands-file PATH` | `commands.json` | Command cases for `--commands` |
+| `--commands-file PATH` | `commands.json` (`--stage2`: it and `routing.json`) | Command cases for `--commands` and `--stage2` |
+| `--stage2 MODEL` | none | Score stage 2 alone per classifier (section 9b); repeat to compare |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
 | `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare (also `openai-responses:` and `anthropic-messages:`) |
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
@@ -416,6 +498,8 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/stt/ws.rs` | What the streaming providers share: socket, reader, end of speech |
 | `src/net.rs` | TCP round trips, `--net` |
 | `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
+| `src/stage2.rs` | `--stage2`: stage 2 alone, today's classifier against Decisions and structured output |
+| `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |
