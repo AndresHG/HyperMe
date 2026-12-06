@@ -366,6 +366,29 @@ fn ac7_the_request_holds_blanks_style_and_no_words() {
     assert!(!system.contains("payment date"));
 }
 
+/// R-12 (slice 7, AC-20): the draft request carries the rule that the model never decides for
+/// the user (`reply_v3`); what it does to drafts is measured, not asserted here
+/// (docs/results/2026-12-06-mail-quality.md).
+#[test]
+fn r12_the_request_never_decides_for_the_user() {
+    let thread = vec![from(
+        "Priya <priya@example.test>",
+        &["me@example.test"],
+        "Could we meet this week? I'm free Thursday after 2pm or Friday morning.",
+    )];
+    let request = draft::request(&ask_with(
+        MailParts {
+            messages: &thread,
+            ..MailParts::default()
+        },
+        "formal",
+    ));
+    let Message::System(system) = &request[0] else {
+        unreachable!()
+    };
+    assert!(system.contains("Never decide for Sam Example"), "{system}");
+}
+
 /// R-15, R-16: the user's words sit between their own tags and say the language when they
 /// name one; the earlier turns and the last draft sit in a data wrapper, never as words.
 #[test]

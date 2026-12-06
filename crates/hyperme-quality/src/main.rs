@@ -29,6 +29,13 @@ usage:
   hyperme-quality import --set DIR [--history DIR] [--days N]
   hyperme-quality edit --set DIR [--only ID,ID] [--config FILE] [--app NAME] [--network TEXT]
                        [--out FILE]
+  hyperme-quality mail --set crates/hyperme-quality/sets/mail [--config FILE] [--drafts 20]
+                       [--summaries 10] [--pace-ms N] [--network TEXT] [--out FILE] [--dry-run]
+                       [--judge-model MODEL [--judge-provider ID] [--judge-price IN,OUT]]
+
+`mail` reads no config unless --config names one: it never opens the app's data folder.
+--judge-model scores each answer with that model (on the answers provider, or
+--judge-provider) against a rubric; --judge-price is its US dollars per million tokens.
 
 Keys come from SPEECHMATICS_API_KEY / GROQ_API_KEY (the provider name in capitals, then
 _API_KEY), or else from the keychain entries the app uses.
@@ -41,6 +48,7 @@ fn main() -> ExitCode {
         Some("run") => Options::parse(&args[1..]).and_then(|o| run(&o)),
         Some("import") => Options::parse(&args[1..]).and_then(|o| import(&o)),
         Some("edit") => Options::parse(&args[1..]).and_then(|o| edit(&o)),
+        Some("mail") => Options::parse(&args[1..]).and_then(|o| mail(&o)),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -70,6 +78,12 @@ struct Options {
     history: Option<PathBuf>,
     days: Option<u64>,
     app: Option<String>,
+    drafts: Option<u64>,
+    summaries: Option<u64>,
+    dry_run: bool,
+    judge_model: Option<String>,
+    judge_provider: Option<String>,
+    judge_price: Option<(f64, f64)>,
 }
 
 impl Options {
@@ -116,6 +130,20 @@ impl Options {
                 "--history" => o.history = Some(value()?.into()),
                 "--days" => o.days = Some(number(value()?)?),
                 "--app" => o.app = Some(value()?),
+                "--drafts" => o.drafts = Some(number(value()?)?),
+                "--summaries" => o.summaries = Some(number(value()?)?),
+                "--dry-run" => o.dry_run = true,
+                "--judge-model" => o.judge_model = Some(value()?),
+                "--judge-provider" => o.judge_provider = Some(value()?),
+                "--judge-price" => {
+                    let v = value()?;
+                    let parsed = v
+                        .split_once(',')
+                        .and_then(|(i, o)| Some((i.trim().parse().ok()?, o.trim().parse().ok()?)));
+                    o.judge_price = Some(parsed.ok_or_else(|| {
+                        format!("--judge-price takes IN,OUT dollars per million, not {v:?}")
+                    })?);
+                }
                 other => return Err(format!("unknown option {other}\n\n{USAGE}")),
             }
         }
@@ -291,6 +319,177 @@ fn edit(o: &Options) -> Result<(), String> {
     std::fs::write(&texts, edits::texts(&results))
         .map_err(|e| format!("writing {}: {e}", texts.display()))?;
     eprintln!("Selections and results: {}", texts.display());
+    if let Some(out) = &o.out {
+        std::fs::write(out, &summary).map_err(|e| format!("writing {}: {e}", out.display()))?;
+        eprintln!("Summary: {}", out.display());
+    }
+    Ok(())
+}
+
+/// Mail drafts and summaries (spec 381, slice 7: AC-20, AC-21): the invented threads through
+/// the app's draft and summary paths with the config's answers model, timed. Writes the
+/// numbers (stdout and `--out`) and each answer in full next to the set, git-ignored.
+fn mail(o: &Options) -> Result<(), String> {
+    use hyperme_quality::mail;
+    let dir = o.set()?;
+    set::check_location(dir)?;
+    let set = mail::load(dir)?;
+    let drafts = mail::pick(&set.threads, o.drafts.unwrap_or(20) as usize);
+    let summaries = mail::pick(&set.threads, o.summaries.unwrap_or(10) as usize);
+    // Never the app's own config by default: the harness must not open its data folder.
+    let (mut config, config_from) = match &o.config {
+        Some(path) => config(Some(path))?,
+        None => (Config::default(), "the built-in defaults".to_owned()),
+    };
+    // The thread reader exists only with the 0.3 switch on (spec 381 R-1).
+    config.preview.v0_3 = true;
+    let a = config.answers.clone();
+    let price = config.provider(&a.provider).and_then(|p| {
+        let m = p.models.iter().find(|m| m.id == a.model)?;
+        Some((
+            m.price_input_per_million_usd?,
+            m.price_output_per_million_usd?,
+        ))
+    });
+    let ids = |list: &[&mail::MailThread]| {
+        list.iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    eprintln!(
+        "Answers model: {} `{}`, reasoning {} (config: {config_from})\n{} drafts: {}\n{} summaries: {}\n{} paid requests, and as many judge requests with --judge-model",
+        a.provider,
+        a.model,
+        a.reasoning_effort,
+        drafts.len(),
+        ids(&drafts),
+        summaries.len(),
+        ids(&summaries),
+        drafts.len() + summaries.len(),
+    );
+    let judge_provider = o
+        .judge_provider
+        .clone()
+        .unwrap_or_else(|| a.provider.clone());
+    if let Some(m) = &o.judge_model {
+        eprintln!("Judge: {judge_provider} `{m}`");
+    }
+    if o.dry_run {
+        return Ok(());
+    }
+    let registry = hyperme_core::registry::Registry::load(None, &[]).map_err(|e| e.0)?;
+    let pull = hyperme_core::mail::thread_reader(&registry, &config, "google")
+        .ok_or("the Google preset has no thread reader")?;
+    // The app's own builders: the answers model shares the cleanup host when it can (R-28).
+    let keys = EnvOrKeychain(&config);
+    let cleanup =
+        hyperme_providers::any::cleanup_with_fallback(&config, &keys).map_err(|e| e.message)?;
+    let model =
+        hyperme_providers::any::answers_model(&config, &keys, &cleanup).map_err(|e| e.message)?;
+    let judge = match &o.judge_model {
+        None => None,
+        Some(m) => {
+            let endpoint = config
+                .provider(&judge_provider)
+                .map(|p| p.endpoint.clone())
+                .ok_or_else(|| format!("{judge_provider} is not in the provider catalogue"))?;
+            let key = key(config.key_account(&judge_provider))?;
+            Some(
+                hyperme_providers::commands::ChatModel::new(
+                    &judge_provider,
+                    &endpoint,
+                    m,
+                    "off",
+                    &key,
+                )
+                .map_err(|e| e.message)?,
+            )
+        }
+    };
+    let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
+    let deadline = Duration::from_millis(a.deadline_ms);
+    let pace = Duration::from_millis(o.pace_ms.unwrap_or(500));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("starting the runtime: {e}"))?;
+    let runs = runtime.block_on(async {
+        let mut runs = Vec::new();
+        let say = |r: &mail::Run| {
+            let outcome = match (&r.text, r.canary_named()) {
+                (Err(_), _) => "failed",
+                (Ok(_), true) => "canary in answer",
+                (Ok(_), false) => "ok",
+            };
+            eprintln!(
+                "{:?} {} {} ms (first word {}) {}+{} tokens: {outcome}",
+                r.kind,
+                r.thread,
+                r.total_ms,
+                r.first_ms.map_or("n/a".to_owned(), |v| format!("{v} ms")),
+                r.tokens_in,
+                r.tokens_out,
+            );
+        };
+        for thread in &drafts {
+            let r = mail::run_draft(&model, pull, &set, thread).await;
+            say(&r);
+            runs.push(r);
+            tokio::time::sleep(pace).await;
+        }
+        for thread in &summaries {
+            let r = mail::run_summary(&model, &rows, deadline, pull, &set, thread).await;
+            say(&r);
+            runs.push(r);
+            tokio::time::sleep(pace).await;
+        }
+        if let Some(judge) = &judge {
+            for r in &mut runs {
+                r.judged = mail::judge(judge, pull, &set, r).await;
+                if let Some(j) = &r.judged {
+                    eprintln!(
+                        "judge {:?} {}: {}",
+                        r.kind,
+                        r.thread,
+                        match j {
+                            Ok(s) => format!("right {}", s.right),
+                            Err(e) => e.clone(),
+                        }
+                    );
+                }
+                tokio::time::sleep(pace).await;
+            }
+        }
+        runs
+    });
+    let date = command("date", &["+%F"]).unwrap_or_default();
+    let commit = command("git", &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
+    let heading = format!(
+        "## Mail drafts and summaries, {date}\n\n- Machine: {}\n- Network: {}\n- Commit: {commit}\n\
+         - Answers model: {} `{}`, reasoning {} (config: {config_from}); prices {}\n\
+         - Set: {} invented threads; {} drafts and {} summaries; the Gmail read replaced by the set",
+        machine(),
+        o.network.as_deref().unwrap_or("not stated"),
+        a.provider,
+        a.model,
+        a.reasoning_effort,
+        price.map_or("not in catalogue".to_owned(), |(i, o)| format!(
+            "{i} and {o} US dollars per million tokens in and out"
+        )),
+        set.threads.len(),
+        drafts.len(),
+        summaries.len(),
+    );
+    let mut summary = mail::markdown(&runs, price, &heading);
+    if let Some(m) = &o.judge_model {
+        summary.push_str(&mail::judge_markdown(&runs, o.judge_price, m));
+    }
+    println!("\n{summary}");
+    let texts = unused(dir, &format!("mail-texts-{date}"), "md");
+    std::fs::write(&texts, mail::texts(&runs, &set))
+        .map_err(|e| format!("writing {}: {e}", texts.display()))?;
+    eprintln!("Answers in full, for your verdict: {}", texts.display());
     if let Some(out) = &o.out {
         std::fs::write(out, &summary).map_err(|e| format!("writing {}: {e}", out.display()))?;
         eprintln!("Summary: {}", out.display());
