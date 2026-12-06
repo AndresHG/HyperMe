@@ -47,6 +47,9 @@ pub enum Message {
         id: String,
         content: String,
     },
+    /// The model's thinking from a tool round, passed back before its tool calls (spec 560,
+    /// R-14). Opaque: no content in `Debug`, no `Serialize`.
+    Reasoning(crate::llm::Opaque),
 }
 
 /// What the model streams.
@@ -62,6 +65,8 @@ pub enum AnswerEvent {
         tokens_in: u64,
         tokens_out: u64,
     },
+    /// Thinking the next round must pass back (spec 560, R-14): never shown or kept.
+    Reasoning(crate::llm::Opaque),
 }
 
 /// A model that answers questions, streaming.
@@ -224,11 +229,12 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             // The last round offers no tool, so the model must answer.
             let offered: &[&Tool] = if round + 1 == MAX_ROUNDS { &[] } else { tools };
             let (sender, mut events) = mpsc::unbounded_channel();
-            let (produced, calls) = {
+            let (produced, calls, reasoning) = {
                 let produce = self.model.stream(&messages, offered, sender);
                 tokio::pin!(produce);
                 let mut produced: Option<Result<(), Error>> = None;
                 let mut calls = Vec::new();
+                let mut reasoning = Vec::new();
                 loop {
                     // Until the first word, the deadline from release holds, tool rounds
                     // included; after it, each piece must follow the last within `idle`.
@@ -259,6 +265,7 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                                 tokens_in += i;
                                 tokens_out += o;
                             }
+                            Ok(Some(AnswerEvent::Reasoning(item))) => reasoning.push(item),
                         },
                     }
                 }
@@ -266,7 +273,7 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                     Some(result) => result,
                     None => produce.await,
                 };
-                (produced, calls)
+                (produced, calls, reasoning)
             };
             if let Err(error) = produced {
                 if about_mail {
@@ -284,6 +291,10 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             if calls.is_empty() {
                 break;
             }
+            // The round goes back as one turn: its thinking first, then its calls, then their
+            // results, so a client can group them as its API needs (spec 560, R-14, R-14a).
+            messages.extend(reasoning.into_iter().map(Message::Reasoning));
+            let mut results = Vec::new();
             for (id, name, arguments) in calls {
                 let Some(tool) = offered.iter().find(|t| t.name == name) else {
                     // With no tool offered (a request about mail), the name is the model's and
@@ -314,8 +325,9 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
                     name,
                     arguments,
                 });
-                messages.push(Message::ToolResult { id, content });
+                results.push(Message::ToolResult { id, content });
             }
+            messages.extend(results);
         }
         if text.trim().is_empty() {
             return AnswerOutcome::Failed(Error {

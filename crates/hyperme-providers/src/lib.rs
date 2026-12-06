@@ -3,12 +3,12 @@
 //! keychain, and never appear in an error message (R-25).
 
 pub mod actions;
-pub mod answers;
 pub mod any;
 pub mod chat;
 pub mod cleanup;
 pub mod commands;
 pub mod device;
+pub mod llm;
 pub mod local;
 pub mod mcp;
 mod messages;

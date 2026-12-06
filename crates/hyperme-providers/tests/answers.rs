@@ -1,19 +1,51 @@
-//! Spec 271 slice 3 (#312): the answers model over the OpenAI-compatible client, streamed,
-//! against a local chat server. No test calls a paid API or needs a key.
-
-use hyperme_core::chat::{AnswerEvent, AnswerModel, Message};
-use hyperme_core::commands::tools::Tool;
-use hyperme_core::traits::ErrorKind;
-use hyperme_providers::commands::ChatModel;
-use serde_json::{Value, json};
+//! Spec 560, slice 1b: the chat and email tasks on the provider layer (AC-10 to AC-12, AC-15,
+//! AC-17 to AC-20), built by `any::task_model` from a config, against a local server. No test
+//! calls a paid API or needs a key.
 
 mod chat_server;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use chat_server::*;
+use hyperme_core::chat::{AnswerModel, AnswerOutcome, Answers, Message, Question, ToolRunner};
+use hyperme_core::commands::day::DayRows;
+use hyperme_core::commands::stages::Context;
+use hyperme_core::config::{self, Config, DEFAULT_CONFIG, ResolvedTask, Role, Task};
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+use hyperme_providers::any::{self, cleanup_with_fallback, task_model};
+use serde_json::{Value, json};
 
 const KEY: &str = "not-a-real-key-for-tests";
+/// The thinking in every recorded stream: it must never reach the thread, trace or log.
+const THINKING: &str = "secret plan zq-7";
 
-fn model(endpoint: &str) -> ChatModel {
-    ChatModel::new("groq", endpoint, "openai/gpt-oss-20b", "low", KEY).unwrap()
+fn config(extra: &str) -> Config {
+    Config::parse(
+        &format!("{DEFAULT_CONFIG}\n{extra}"),
+        Path::new("config.toml"),
+    )
+    .unwrap()
+}
+
+fn keys() -> MemorySecretStore {
+    let store = MemorySecretStore::default();
+    for p in ["groq", "openai", "anthropic", "openrouter", "mine", "spare"] {
+        store.set(p, KEY).unwrap();
+    }
+    store
+}
+
+/// `[models.<task>]` on `provider` and `model` at `base`, with `reasoning` when set.
+fn on(task: &str, provider: &str, model: &str, base: &str, reasoning: Option<&str>) -> String {
+    let mut text = format!(
+        "[models.{task}]\nprovider = \"{provider}\"\nmodel = \"{model}\"\nendpoint = \"{base}\"\n"
+    );
+    if let Some(level) = reasoning {
+        text.push_str(&format!("reasoning = \"{level}\"\n"));
+    }
+    text
 }
 
 fn body(request: &str) -> Value {
@@ -21,186 +53,462 @@ fn body(request: &str) -> Value {
     serde_json::from_str(body).unwrap()
 }
 
-fn sse(chunks: &[Value]) -> Answer {
-    let mut text = String::new();
-    for chunk in chunks {
-        text.push_str(&format!("data: {chunk}\n\n"));
-    }
-    text.push_str("data: [DONE]\n\n");
+fn head(request: &str) -> String {
+    request.split_once("\r\n\r\n").unwrap().0.to_lowercase()
+}
+
+/// The requests other than the warm-up's `GET /models`.
+fn posts(seen: &Mutex<Vec<String>>) -> Vec<String> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|r| !r.starts_with("GET /v1/models"))
+        .cloned()
+        .collect()
+}
+
+fn sse(events: &[Value]) -> Answer {
+    let text: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
     answer("200 OK", "text/event-stream", &text)
 }
 
-async fn run(
-    model: &ChatModel,
-    messages: &[Message],
-    tools: &[&Tool],
-) -> (Vec<AnswerEvent>, Result<(), hyperme_core::traits::Error>) {
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let result = model.stream(messages, tools, sender).await;
-    let mut events = Vec::new();
-    while let Ok(event) = receiver.try_recv() {
-        events.push(event);
+fn messages_text(text: &str) -> Answer {
+    sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 5}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+fn responses_text(text: &str) -> Answer {
+    sse(&[
+        json!({"type": "response.output_text.delta", "delta": text}),
+        json!({"type": "response.completed", "response": {"status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5}}}),
+    ])
+}
+
+/// Asks `model` one question, with no tool; the text answered.
+async fn ask(model: &(impl AnswerModel + Sync)) -> Result<String, hyperme_core::traits::Error> {
+    hyperme_core::mail::ask(
+        model,
+        &[
+            Message::System("Rules.".to_owned()),
+            Message::User("<question>Capital of Peru?</question>".to_owned()),
+        ],
+    )
+    .await
+}
+
+/// The one request a task sent, after asking it once.
+async fn sent(extra: impl Fn(&str) -> String, task: Task, reply: Answer) -> (String, Value) {
+    let (base, seen) = serve(models(), reply).await;
+    let config = config(&extra(&base));
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let model = task_model(&config, &config.task(task), &keys(), &cleanup).unwrap();
+    ask(&model).await.unwrap();
+    let posted = posts(&seen);
+    assert_eq!(posted.len(), 1);
+    (posted[0].clone(), body(&posted[0]))
+}
+
+/// AC-10 (R-11, R-16): on Anthropic, a level sends adaptive thinking with its effort; `off`
+/// sends `disabled`, or `between_tools` for Sonnet 5.5, whose catalogue entry says so; every
+/// request sends `anthropic-version: 2026-10-21` and no sampling field.
+#[tokio::test]
+async fn ac10_messages_sends_thinking_and_the_new_version() {
+    for (model, level, thinking, effort) in [
+        ("claude-haiku-5-5", "low", "adaptive", Some("low")),
+        ("claude-haiku-5-5", "off", "disabled", None),
+        ("claude-sonnet-5-5", "off", "between_tools", None),
+    ] {
+        let (request, body) = sent(
+            |base| on("chat", "anthropic", model, base, Some(level)),
+            Task::Chat,
+            messages_text("Lima."),
+        )
+        .await;
+        assert!(request.starts_with("POST /v1/messages"), "{request}");
+        let head = head(&request);
+        assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
+        assert!(head.contains("x-api-key:"), "{head}");
+        assert!(!head.contains("authorization:"), "{head}");
+        assert_eq!(body["thinking"]["type"], thinking, "{model} {level}");
+        assert_eq!(body["output_config"]["effort"].as_str(), effort);
+        for field in ["temperature", "top_p", "top_k"] {
+            assert!(body.get(field).is_none(), "{field}: {body}");
+        }
     }
-    (events, result)
 }
 
-fn day_tool() -> Tool {
-    Tool::read_tool(
-        "day_context",
-        "The day.",
-        json!({"type": "object", "properties": {"range": {"type": "string"}}, "required": ["range"]}),
-    )
-    .unwrap()
-}
-
-/// AC-1 (provider half): text streams piece by piece, reasoning is skipped, and the usage at
-/// the end is reported; the request streams, asks for usage, and offers no tool when none is
-/// given.
+/// AC-11 (R-11a, R-61): on OpenAI, a level sends `reasoning.effort`; `off` sends `none` for a
+/// model whose `reasoning_off` is `none`, else no `reasoning`; every request sends
+/// `store: false`.
 #[tokio::test]
-async fn an_answer_streams_with_its_usage() {
-    let (base, seen) = serve(
-        models(),
-        sse(&[
-            json!({"choices": [{"index": 0, "delta": {"reasoning": "Think."}}]}),
-            json!({"choices": [{"index": 0, "delta": {"content": "Li"}}]}),
-            json!({"choices": [{"index": 0, "delta": {"content": "ma."}}]}),
-            json!({"choices": [], "usage": {"prompt_tokens": 42, "completion_tokens": 3}}),
-        ]),
-    )
-    .await;
-    let messages = [
-        Message::System("Rules.".to_owned()),
-        Message::User("<question>Capital of Peru?</question>".to_owned()),
-    ];
-    let (events, result) = run(&model(&base), &messages, &[]).await;
-    result.unwrap();
-    assert_eq!(
-        events,
-        [
-            AnswerEvent::Text("Li".to_owned()),
-            AnswerEvent::Text("ma.".to_owned()),
-            AnswerEvent::Usage {
-                tokens_in: 42,
-                tokens_out: 3
-            },
-        ]
-    );
-    let sent = body(&seen.lock().unwrap()[0]);
-    assert_eq!(sent["stream"], true);
-    assert_eq!(sent["stream_options"]["include_usage"], true);
-    assert_eq!(sent["model"], "openai/gpt-oss-20b");
-    assert!(sent.get("tools").is_none());
-    assert_eq!(
-        sent["messages"][1]["content"],
-        "<question>Capital of Peru?</question>"
-    );
+async fn ac11_responses_sends_the_effort_and_store_false() {
+    for (model, level, effort) in [
+        ("gpt-6-luna", "low", Some("low")),
+        ("gpt-6-luna", "off", Some("none")),
+        // Not in the catalogue, so no `reasoning_off`.
+        ("gpt-7-typed", "off", None),
+    ] {
+        let (request, body) = sent(
+            |base| on("chat", "openai", model, base, Some(level)),
+            Task::Chat,
+            responses_text("Lima."),
+        )
+        .await;
+        assert!(request.starts_with("POST /v1/responses"), "{request}");
+        assert_eq!(
+            body["reasoning"]["effort"].as_str(),
+            effort,
+            "{model} {level}"
+        );
+        assert_eq!(body["store"], false);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    }
 }
 
-/// R-15: a streamed tool call, its arguments in pieces, comes back whole; tool calls and their
-/// results go back to the model in the shape the API expects.
+/// AC-12 (R-11b, R-11c): over chat completions, a listed level sends `reasoning_effort`; `off`
+/// sends the model's `reasoning_off`, or nothing without one; a task with no level sends none.
 #[tokio::test]
-async fn a_streamed_tool_call_is_put_together() {
-    let (base, seen) = serve(
-        models(),
-        sse(&[
-            json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_9", "type": "function", "function": {"name": "day_context", "arguments": ""}}]}}]}),
-            json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"range\":"}}]}}]}),
-            json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "\"today\"}"}}]}}]}),
-        ]),
-    )
-    .await;
-    let tool = day_tool();
-    let messages = [
-        Message::User("<question>What's after lunch?</question>".to_owned()),
-        Message::ToolCall {
-            id: "call_1".to_owned(),
-            name: "day_context".to_owned(),
-            arguments: json!({"range": "today"}),
-        },
-        Message::ToolResult {
-            id: "call_1".to_owned(),
-            content: "{\"days\":[]}".to_owned(),
-        },
-    ];
-    let (events, result) = run(&model(&base), &messages, &[&tool]).await;
-    result.unwrap();
-    assert_eq!(
-        events,
-        [AnswerEvent::ToolCall {
-            id: "call_9".to_owned(),
-            name: "day_context".to_owned(),
-            arguments: json!({"range": "today"}),
-        }]
-    );
-    let sent = body(&seen.lock().unwrap()[0]);
-    assert_eq!(sent["tools"][0]["function"]["name"], "day_context");
-    assert_eq!(sent["messages"][1]["role"], "assistant");
-    assert_eq!(sent["messages"][1]["tool_calls"][0]["id"], "call_1");
-    assert_eq!(
-        sent["messages"][1]["tool_calls"][0]["function"]["arguments"],
-        "{\"range\":\"today\"}"
-    );
-    assert_eq!(sent["messages"][2]["role"], "tool");
-    assert_eq!(sent["messages"][2]["tool_call_id"], "call_1");
+async fn ac12_chat_completions_sends_reasoning_effort_as_listed() {
+    for (provider, model, level, effort) in [
+        ("groq", "openai/gpt-oss-20b", Some("low"), Some("low")),
+        ("openrouter", "openai/gpt-6-luna", Some("off"), Some("none")),
+        ("openrouter", "some/typed-model", Some("off"), None),
+        ("groq", "openai/gpt-oss-20b", None, None),
+    ] {
+        let (request, body) = sent(
+            |base| on("email", provider, model, base, level),
+            Task::Email,
+            streamed(&["Lima."]),
+        )
+        .await;
+        assert!(
+            request.starts_with("POST /v1/chat/completions"),
+            "{request}"
+        );
+        assert_eq!(
+            body["reasoning_effort"].as_str(),
+            effort,
+            "{model} {level:?}"
+        );
+    }
 }
 
-/// R-24: a rejected key is an Auth failure that never echoes the body; another failure names
-/// the provider.
-#[tokio::test]
-async fn failures_name_the_provider_and_never_the_key() {
-    let (base, _) = serve(
-        models(),
-        answer(
-            "401 Unauthorized",
-            "application/json",
-            &format!("{{\"error\":\"bad key {KEY}\"}}"),
-        ),
-    )
-    .await;
-    let (_, result) = run(&model(&base), &[Message::User("hi".to_owned())], &[]).await;
-    let error = result.unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Auth);
-    assert!(!error.message.contains(KEY));
+/// A stub `day_context`.
+struct Day;
 
-    let (base, _) = serve(
-        models(),
-        answer("500 Internal Server Error", "text/plain", "boom"),
+impl ToolRunner for Day {
+    async fn run(&self, _: &str, _: &Value) -> Result<String, String> {
+        Ok("{\"days\":[]}".to_owned())
+    }
+}
+
+/// Collects every span field and log line, as the trace and the log would see them.
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<String>>);
+
+struct Fields(Arc<Mutex<String>>);
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        let line = format!("{}={value:?} ", field.name());
+        self.0.lock().unwrap().push_str(&line);
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        attrs.record(&mut Fields(self.0.clone()));
+    }
+
+    fn on_record(
+        &self,
+        _: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        values.record(&mut Fields(self.0.clone()));
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        event.record(&mut Fields(self.0.clone()));
+    }
+}
+
+/// One Chat question with a day word, so `day_context` is offered, run by the app's loop inside
+/// a question span; the outcome, every request, and what the trace and log saw.
+async fn tool_round(
+    task: String,
+    first: Answer,
+    second: Answer,
+) -> (AnswerOutcome, Vec<Value>, String) {
+    use tracing_subscriber::layer::SubscriberExt;
+    let (base, seen) = serve_in_turn(models(), vec![first, second]).await;
+    let config = config(&task.replace("BASE", &base));
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let model = task_model(&config, &config.task(Task::Chat), &keys(), &cleanup).unwrap();
+    let rows = DayRows::new(&config.commands.day);
+    let context = Context {
+        now: time::macros::datetime!(2026-12-06 09:00),
+        rules: hyperme_core::tasks::DayRules::default(),
+        time_zone: "Europe/Madrid".to_owned(),
+        app: None,
+        dictionary: String::new(),
+        selection: None,
+    };
+    let answers = Answers {
+        model: &model,
+        day_rows: &rows,
+        search: Vec::new(),
+        deadline: Duration::from_secs(5),
+        idle: Duration::from_secs(5),
+    };
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let span = tracing::info_span!("question", task = "chat", task_model = model.model());
+    let _in = span.enter();
+    let question = Question {
+        text: "What is on today?",
+        earlier: &[],
+        day_used: false,
+        context: &context,
+    };
+    let outcome = answers.answer(&question, &Day, |_| {}).await;
+    tracing::info!(outcome = ?outcome, "answered");
+    let bodies = posts(&seen).iter().map(|r| body(r)).collect();
+    let logged = capture.0.lock().unwrap().clone();
+    (outcome, bodies, logged)
+}
+
+/// AC-15 (R-14, R-14a), Messages: the thinking block, with its signature, goes back in the second
+/// request in one assistant turn before the tool call, and the result in the next user turn;
+/// none of it reaches the answer kept in the thread, the trace or the log.
+#[tokio::test]
+async fn ac15_messages_passes_the_thinking_back_and_keeps_none() {
+    let first = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 40}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": THINKING}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig-1"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "day_context", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"range\":\"today\"}"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (outcome, bodies, logged) = tool_round(
+        on("chat", "anthropic", "claude-haiku-5-5", "BASE", Some("low")),
+        first,
+        messages_text("Nothing today."),
     )
     .await;
-    let (_, result) = run(&model(&base), &[Message::User("hi".to_owned())], &[]).await;
-    let error = result.unwrap_err();
+    let AnswerOutcome::Answered {
+        text, day_called, ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(text, "Nothing today.");
+    assert!(day_called);
+    assert_eq!(bodies.len(), 2);
+    let turns = bodies[1]["messages"].as_array().unwrap();
+    assert_eq!(turns.len(), 3, "{turns:?}");
+    assert_eq!(turns[1]["role"], "assistant");
+    assert_eq!(
+        turns[1]["content"],
+        json!([
+            {"type": "thinking", "thinking": THINKING, "signature": "sig-1"},
+            {"type": "tool_use", "id": "toolu_1", "name": "day_context", "input": {"range": "today"}},
+        ])
+    );
+    assert_eq!(turns[2]["role"], "user");
+    assert_eq!(turns[2]["content"][0]["type"], "tool_result");
+    assert_eq!(turns[2]["content"][0]["tool_use_id"], "toolu_1");
+    assert!(!format!("{outcome:?}").contains(THINKING));
     assert!(
-        error.message.to_lowercase().contains("groq"),
+        logged.contains("Nothing today."),
+        "the capture works: {logged}"
+    );
+    assert!(!logged.contains(THINKING), "{logged}");
+}
+
+/// AC-15 (R-14), Responses: the encrypted reasoning item goes back in the second request before
+/// the function call and its output, asked for with `include`; none of it reaches the answer,
+/// the trace or the log.
+#[tokio::test]
+async fn ac15_responses_passes_the_reasoning_back_and_keeps_none() {
+    let reasoning =
+        json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": THINKING});
+    let first = sse(&[
+        json!({"type": "response.output_item.done", "output_index": 0, "item": reasoning}),
+        json!({"type": "response.output_item.done", "output_index": 1, "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "day_context", "arguments": "{\"range\":\"today\"}", "status": "completed"}}),
+        json!({"type": "response.completed", "response": {"status": "completed", "usage": {"input_tokens": 40, "output_tokens": 30}}}),
+    ]);
+    let (outcome, bodies, logged) = tool_round(
+        on("chat", "openai", "gpt-6-luna", "BASE", Some("low")),
+        first,
+        responses_text("Nothing today."),
+    )
+    .await;
+    assert!(
+        matches!(&outcome, AnswerOutcome::Answered { text, .. } if text == "Nothing today."),
+        "{outcome:?}"
+    );
+    assert_eq!(bodies.len(), 2);
+    let input = bodies[1]["input"].as_array().unwrap();
+    assert_eq!(input[1], reasoning);
+    assert_eq!(input[2]["type"], "function_call");
+    assert_eq!(input[2]["call_id"], "call_1");
+    assert_eq!(input[3]["type"], "function_call_output");
+    assert_eq!(input[3]["call_id"], "call_1");
+    assert_eq!(bodies[1]["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(bodies[1]["store"], false);
+    assert!(!format!("{outcome:?}").contains(THINKING));
+    assert!(!logged.contains(THINKING), "{logged}");
+}
+
+/// A config whose cleanup has a fallback, `spare`, at `spare`, plus `extra`.
+fn with_fallback(spare: &str, extra: &str) -> Config {
+    let text = format!(
+        "{DEFAULT_CONFIG}\n[providers.spare]\nname = \"Spare\"\nprotocol = \"openai-chat\"\n\
+         endpoint = \"{spare}\"\nroles = [\"cleanup\"]\n{extra}"
+    );
+    let text = config::set_fallback(&text, Role::Cleanup, Some(("spare", "tiny"))).unwrap();
+    Config::parse(&text, Path::new("config.toml")).unwrap()
+}
+
+/// AC-17 (R-5, R-23, R-27; spec 381 R-28): Chat and email on Anthropic go to `/messages`, on
+/// OpenAI to `/responses`, never to `/chat/completions`; an email model that fails gets no
+/// fallback request; a provider without a key fails with "No <provider> key yet".
+#[tokio::test]
+async fn ac17_tasks_use_the_native_api_and_mail_never_falls_back() {
+    for (provider, model, reply, path) in [
+        (
+            "anthropic",
+            "claude-haiku-5-5",
+            messages_text("Hi."),
+            "POST /v1/messages",
+        ),
+        (
+            "openai",
+            "gpt-6-luna",
+            responses_text("Hi."),
+            "POST /v1/responses",
+        ),
+    ] {
+        for task in [Task::Chat, Task::Email] {
+            let (request, _) = sent(
+                |base| on(task.key(), provider, model, base, None),
+                task,
+                reply.clone(),
+            )
+            .await;
+            assert!(request.starts_with(path), "{provider} {task:?}: {request}");
+        }
+    }
+
+    let (main, main_seen) = serve(
+        models(),
+        answer("500 Internal Server Error", "text/plain", "down"),
+    )
+    .await;
+    let (spare, spare_seen) = serve(models(), streamed(&["never"])).await;
+    let config = with_fallback(
+        &spare,
+        &on("email", "anthropic", "claude-haiku-5-5", &main, Some("low")),
+    );
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    assert!(cleanup.fallback().is_some(), "a fallback is set");
+    let model = task_model(&config, &config.task(Task::Email), &keys(), &cleanup).unwrap();
+    let error = ask(&model).await.unwrap_err();
+    assert!(
+        error.message.contains("no other provider was tried"),
         "{}",
         error.message
     );
+    let sent = posts(&main_seen);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].starts_with("POST /v1/messages"), "{}", sent[0]);
+    assert!(posts(&spare_seen).is_empty());
+
+    let only_groq = MemorySecretStore::default();
+    only_groq.set("groq", KEY).unwrap();
+    let cleanup = cleanup_with_fallback(&config, &only_groq).unwrap();
+    let error = task_model(&config, &config.task(Task::Email), &only_groq, &cleanup).unwrap_err();
+    assert_eq!(error.message, "No anthropic key yet");
 }
 
-/// R-25 (PRD Q-11; review of PR 328): the default answers model is on the cleanup provider, so
-/// it shares the cleanup host and finds the connection the key-down warm-up opened; on another
-/// provider it gets its own host.
+/// AC-18 (R-26): Switch model to a model that does not take the current level sends that
+/// model's first listed level.
+#[tokio::test]
+async fn ac18_switch_model_takes_the_new_models_first_level() {
+    let (base, seen) = serve(models(), streamed(&["Hi."])).await;
+    let config = config(&format!(
+        "[providers.mine]\nname = \"Mine\"\nprotocol = \"openai-chat\"\nendpoint = \"{base}\"\n\
+         roles = [\"tasks\"]\n[[providers.mine.models]]\nid = \"small-1\"\nreasoning = [\"off\", \"low\"]\n\
+         [[providers.mine.models]]\nid = \"big-1\"\nreasoning = [\"medium\", \"high\"]\n\
+         [models.chat]\nprovider = \"mine\"\nmodel = \"small-1\"\nreasoning = \"low\"\n"
+    ));
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let switched = config.task_with_model(Task::Chat, "big-1");
+    let model = task_model(&config, &switched, &keys(), &cleanup).unwrap();
+    ask(&model).await.unwrap();
+    let sent = body(&posts(&seen)[0]);
+    assert_eq!(sent["model"], "big-1");
+    assert_eq!(sent["reasoning_effort"], "medium");
+}
+
+/// AC-19 (R-9): a level the catalogue model does not list fails before anything is sent,
+/// naming the provider, the model and the level.
+#[tokio::test]
+async fn ac19_an_unlisted_level_fails_before_sending() {
+    let (base, seen) = serve(models(), streamed(&["never"])).await;
+    let config = config(&on(
+        "chat",
+        "groq",
+        "openai/gpt-oss-20b",
+        &base,
+        Some("low"),
+    ));
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let task = ResolvedTask {
+        reasoning: Some("max".to_owned()),
+        ..config.task(Task::Chat)
+    };
+    let error = task_model(&config, &task, &keys(), &cleanup).unwrap_err();
+    for word in ["groq", "openai/gpt-oss-20b", "max"] {
+        assert!(error.message.contains(word), "{word}: {}", error.message);
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// AC-20 (R-7): a chat task on cleanup's provider and endpoint over chat completions shares
+/// cleanup's host, so it finds the connection the key-down warm-up opened; a native protocol gets
+/// its own.
 #[test]
-fn the_default_answers_model_shares_the_cleanup_host() {
-    use hyperme_core::config::{Config, Task};
-    use hyperme_core::secrets::{MemorySecretStore, SecretStore};
-    use hyperme_providers::any;
+fn ac20_a_chat_task_on_cleanups_host_shares_it() {
     let config = Config::default();
-    let keys = MemorySecretStore::default();
-    keys.set("groq", KEY).unwrap();
-    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+    let keys = keys();
+    let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
     let any::AnyCleanup::Chat(chat) = cleanup.main();
-    let chat_task = config.task(Task::Chat);
-    let answers = any::task_model(&config, &chat_task, &keys, &cleanup).unwrap();
-    assert_eq!(answers.model(), chat_task.model);
+    let answers = task_model(&config, &config.task(Task::Chat), &keys, &cleanup).unwrap();
     assert!(answers.host().shares_connections_with(chat.host()));
 
-    let other = config.task_with_model(Task::Chat, "gpt-6-luna");
-    let other = hyperme_core::config::ResolvedTask {
-        provider: "openai".to_owned(),
-        endpoint: "https://api.openai.com/v1".to_owned(),
-        ..other
-    };
-    keys.set("openai", KEY).unwrap();
-    let answers = any::task_model(&config, &other, &keys, &cleanup).unwrap();
+    let config = self::config("[models.chat]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"\n");
+    let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
+    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    let answers = task_model(&config, &config.task(Task::Chat), &keys, &cleanup).unwrap();
     assert!(!answers.host().shares_connections_with(chat.host()));
 }

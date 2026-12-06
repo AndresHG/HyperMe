@@ -247,7 +247,7 @@ pub(crate) fn setup(
     app: &AppHandle,
     task: hyperme_core::config::Task,
     model: Option<&str>,
-) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
+) -> Result<Setup<hyperme_providers::llm::AnswersModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;

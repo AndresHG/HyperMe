@@ -18,6 +18,7 @@ use hyperme_core::traits::{
 
 use crate::cleanup::ChatCleanup;
 use crate::commands::{ChatModel, FieldsModel, MessagesModel, ResponsesModel};
+use crate::llm::{self, AnswersModel, AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use crate::openai_rt::{OpenAiRealtime, OpenAiSession};
 use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
 
@@ -319,30 +320,44 @@ fn on_host(task: &ResolvedTask, host: &crate::chat::ChatHost) -> bool {
 
 /// A task's model for Chat and questions or for email (spec 560, R-23; specs/271-chat, R-14;
 /// spec 381, R-28): `task` is [`Config::task`], or [`Config::task_with_model`] for Switch
-/// model. Until slice 1b it asks over chat completions on every protocol, as Chat always did
-/// (Anthropic's at its compatibility layer). On the cleanup provider and endpoint it shares the
-/// live cleanup host, so it finds the connection the key-down warm-up opened; elsewhere it gets
-/// its own. A provider without a key fails: a task never falls back to another model (R-27).
+/// model. It speaks its provider's own API (R-5): Messages for Anthropic, Responses for OpenAI,
+/// chat completions for the rest. Over chat completions on the cleanup provider and endpoint it
+/// shares the live cleanup host, so it finds the connection the key-down warm-up opened (R-7);
+/// elsewhere it gets its own. A level the catalogue model does not take fails here, before
+/// anything is sent (R-9). A provider without a key fails: a task never falls back to another
+/// model (R-27), and mail never goes to a fallback (spec 381, R-28).
 pub fn task_model(
     config: &Config,
     task: &ResolvedTask,
     keys: &dyn SecretStore,
     cleanup: &Cleanup,
-) -> Result<ChatModel, Error> {
+) -> Result<AnswersModel, Error> {
+    let (provider, endpoint, model) = (&task.provider, &task.endpoint, &task.model);
+    let protocol = protocol(config, provider)?;
+    let listed = config.listed_model(provider, model);
+    llm::check_level(provider, model, listed, task.reasoning.as_deref())?;
+    let wire = config::reasoning_wire(protocol, listed, task.reasoning.as_deref());
     let AnyCleanup::Chat(cleanup) = cleanup.main();
     let host = cleanup.host();
-    let effort = chat_effort(config, task);
-    if on_host(task, host) {
-        return Ok(ChatModel::on(host.clone(), &task.model, &effort));
-    }
-    chat_model(
-        config,
-        &task.provider,
-        &task.endpoint,
-        &task.model,
-        &effort,
-        keys,
-    )
+    let built = match protocol {
+        Protocol::OpenaiChat if on_host(task, host) => {
+            AnyModel::Chat(OpenAiChat::on(host.clone(), model))
+        }
+        Protocol::OpenaiChat => {
+            let key = key_for(config, provider, keys)?;
+            AnyModel::Chat(OpenAiChat::new(provider, endpoint, model, &key)?)
+        }
+        Protocol::OpenaiResponses => {
+            let key = key_for(config, provider, keys)?;
+            AnyModel::Responses(OpenAiResponses::new(provider, endpoint, model, &key)?)
+        }
+        Protocol::AnthropicMessages => {
+            let key = key_for(config, provider, keys)?;
+            AnyModel::Messages(AnthropicMessages::new(provider, endpoint, model, &key)?)
+        }
+        other => return Err(wrong_role(provider, other, "tasks")),
+    };
+    Ok(AnswersModel::new(built, wire))
 }
 
 /// Settings' Test for the Commands row (specs/27-voice-commands, R-25; spec 560, R-54): one
@@ -388,9 +403,8 @@ fn task_wire(config: &Config, task: &ResolvedTask, protocol: Protocol) -> Reason
     )
 }
 
-/// The `reasoning_effort` a task sends over chat completions: the OpenAI word of its wire, or
-/// `off` for none. Claude, asked at Anthropic's compatibility layer until slice 1b, gets none,
-/// as before: that layer ignores the field.
+/// The `reasoning_effort` the commands task sends over chat completions until spec 560's slice
+/// 2: the OpenAI word of its wire, or `off` for none.
 fn chat_effort(config: &Config, task: &ResolvedTask) -> String {
     let protocol = config
         .provider(&task.provider)
@@ -442,9 +456,8 @@ fn fields_model(
     }
 }
 
-/// A model over chat completions, as cleanup's fallback and the chat and email tasks ask until
-/// spec 560's slices 1b and 2: on OpenAI's and Anthropic's hosts too, which serve it at the
-/// same base URL (R-35). `reasoning_effort` is sent as written; `off` leaves it out.
+/// A model over chat completions, as cleanup's fallback asks for commands until spec 560's
+/// slice 2: on OpenAI's and Anthropic's hosts too, which serve it at the same base URL (R-35). `reasoning_effort` is sent as written; `off` leaves it out.
 fn chat_model(
     config: &Config,
     provider: &str,
