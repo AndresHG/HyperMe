@@ -428,7 +428,9 @@ its answers.
   the cursor in the same frame (amended 3 December 2026, after the owner found Swift's own loop slow
   to follow); every drag gives exactly one drag started and one drag ended (design.md says how).
   A drag end is placed by Rust (R-9, slice 6). Commands that arrive during a drag are applied when it ends,
-  except the activity and the voice level, which are applied at once. *Approved by the owner,
+  except the activity and the voice level, which are applied at once, and a place, which is
+  dropped: Rust answers the drag end with the bubble's place, and a place queued during the drag
+  (a screen change's) applied after it would pull the bubble back (#518). *Approved by the owner,
   4 December 2026 ("Yes, those timings", asked by the 0.2 coordinator):* the activity also has done (briefly after a pasted or copied dictation, held
   900 ms) and error (after a failed one, held 1500 ms), each followed by idle; and the voice
   level of R-51 is a command, sent only while the bubble shows listening.
