@@ -30,7 +30,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the proposed 0.3 preview switch, the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
-- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (not yet approved)
+- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
 - `specs/92-daily-tasks/`: draft phase 4 spec for the task list with dependencies, the morning card
   and the scheduler (core slices 1 to 6 approved to start, 26 November 2026)
@@ -70,6 +70,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
   piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
   pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
+- `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
+  (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
+  entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
