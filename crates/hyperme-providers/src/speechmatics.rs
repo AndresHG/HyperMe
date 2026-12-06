@@ -20,7 +20,7 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use crate::ws::{self, Sink, Stream, auth_error, provider_error};
+use crate::ws::{self, Sink, Stream, auth_error, busy_error, provider_error};
 
 /// The rate of the PCM the session expects: mono, 16-bit. Phase 0 measured at this rate.
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -417,20 +417,6 @@ async fn read_until_final(mut stream: Stream, provider: String) -> Read {
         "the connection dropped before the final transcript",
     );
     (Err(error), None)
-}
-
-/// "Speechmatics is busy: …": the plan's sessions at once are all in use. It names the
-/// provider (R-21) in words the pill and History can show as they are.
-fn busy_error(provider: &str) -> Error {
-    let mut name = provider.chars();
-    let name: String = name
-        .next()
-        .map(|c| c.to_uppercase().chain(name).collect())
-        .unwrap_or_default();
-    Error {
-        kind: ErrorKind::Busy,
-        message: format!("{name} is busy: too many sessions at once. Try again."),
-    }
 }
 
 /// An `Error` event from the server.

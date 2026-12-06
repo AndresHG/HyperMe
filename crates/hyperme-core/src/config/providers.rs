@@ -24,15 +24,25 @@ pub enum Protocol {
     OpenaiResponses,
     /// Anthropic's Messages API, which carries Claude's thinking (issue #547; spec 560, R-5).
     AnthropicMessages,
+    /// Soniox's real-time WebSocket API.
+    SonioxRt,
+    /// AssemblyAI's Universal Streaming WebSocket API (v3).
+    AssemblyaiRt,
+    /// An OpenAI-compatible `/audio/transcriptions` upload, sent whole on key release: Groq's
+    /// Whisper. It does not stream.
+    OpenaiTranscribe,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 5] = [
+    pub const ALL: [Protocol; 8] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
         Protocol::OpenaiResponses,
         Protocol::AnthropicMessages,
+        Protocol::SonioxRt,
+        Protocol::AssemblyaiRt,
+        Protocol::OpenaiTranscribe,
     ];
 
     /// The name written in the catalogue.
@@ -43,6 +53,9 @@ impl Protocol {
             Protocol::OpenaiRealtime => "openai-realtime",
             Protocol::OpenaiResponses => "openai-responses",
             Protocol::AnthropicMessages => "anthropic-messages",
+            Protocol::SonioxRt => "soniox-rt",
+            Protocol::AssemblyaiRt => "assemblyai-rt",
+            Protocol::OpenaiTranscribe => "openai-transcribe",
         }
     }
 
@@ -50,7 +63,11 @@ impl Protocol {
     /// through the same host's `/chat/completions` until spec 560's slice 3 (R-18, R-35).
     pub fn roles(self) -> &'static [Role] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
+            Protocol::SpeechmaticsRt
+            | Protocol::OpenaiRealtime
+            | Protocol::SonioxRt
+            | Protocol::AssemblyaiRt
+            | Protocol::OpenaiTranscribe => &[Role::Speech],
             Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
                 &[Role::Cleanup, Role::Commands]
             }
@@ -60,10 +77,14 @@ impl Protocol {
     /// The URL schemes its endpoint may use.
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
-            Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
-            Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
-                &["https", "http"]
-            }
+            Protocol::SpeechmaticsRt
+            | Protocol::OpenaiRealtime
+            | Protocol::SonioxRt
+            | Protocol::AssemblyaiRt => &["wss", "ws"],
+            Protocol::OpenaiChat
+            | Protocol::OpenaiResponses
+            | Protocol::AnthropicMessages
+            | Protocol::OpenaiTranscribe => &["https", "http"],
         }
     }
 }
@@ -280,7 +301,14 @@ pub fn reasoning_wire(
         (Protocol::OpenaiChat | Protocol::OpenaiResponses, level) => {
             ReasoningWire::Effort(level.to_owned())
         }
-        (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime, _) => ReasoningWire::Omit,
+        (
+            Protocol::SpeechmaticsRt
+            | Protocol::OpenaiRealtime
+            | Protocol::SonioxRt
+            | Protocol::AssemblyaiRt
+            | Protocol::OpenaiTranscribe,
+            _,
+        ) => ReasoningWire::Omit,
     }
 }
 

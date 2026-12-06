@@ -4,11 +4,13 @@
 # To add a provider of your own, or point a built-in one at another host, copy an entry into
 # config.toml. An entry there with the same name replaces the built-in one. Keys never go here.
 #
-# protocol   how HyperMe talks to it: "speechmatics-rt" or "openai-realtime" (streaming
-#            speech), "openai-chat" (an OpenAI-compatible chat completions API),
-#            "openai-responses" (OpenAI's Responses API) or "anthropic-messages" (Anthropic's
-#            Messages API). Cleanup reaches the last two through the same host's
-#            chat completions until the provider layer moves it (specs/560-provider-layer)
+# protocol   how HyperMe talks to it: "speechmatics-rt", "openai-realtime", "soniox-rt" or
+#            "assemblyai-rt" (streaming speech), "openai-transcribe" (an OpenAI-compatible
+#            /audio/transcriptions upload sent on key release, for speech), "openai-chat" (an
+#            OpenAI-compatible chat completions API), "openai-responses" (OpenAI's Responses
+#            API) or "anthropic-messages" (Anthropic's Messages API). Cleanup reaches the last
+#            two through the same host's chat completions until the provider layer moves it
+#            (specs/560-provider-layer)
 # roles      the jobs it can do: "speech", "cleanup", "tasks" (a model for voice commands'
 #            fields, Chat and questions, and email; "commands" is read the same)
 # key_url    where "Get a key" goes
@@ -70,6 +72,68 @@ roles = ["speech"]
 id = "gpt-live-transcribe"
 price_per_hour_usd = 1.02
 prices_checked = "2026-11-27"
+
+# The three speech providers below are a research track (docs/research/2026-11-30-speech-options.md,
+# owner, 30 November 2026): the quality harness benchmarks them against Speechmatics on the
+# owner's samples with --config. None is measured yet. In the harness, --dictionary passes the
+# written forms to the model as custom terms; the app does not pass them yet.
+
+# Soniox real-time. Checked on 30 November 2026 against docs.soniox.com/stt/api-reference/websocket-api:
+# the key as a Bearer header, pcm_s16le, one model for Spanish and English, the dictionary as
+# context.terms, finalize then an empty frame. EU projects (on request) use
+# wss://stt-rt.eu.soniox.com/transcribe-websocket with a key made in an EU project.
+[providers.soniox]
+name = "Soniox"
+order = 30
+protocol = "soniox-rt"
+endpoint = "wss://stt-rt.soniox.com/transcribe-websocket"
+key_url = "https://console.soniox.com"
+roles = ["speech"]
+
+# soniox.com/pricing: real-time about USD 0.12 an hour (USD 2 per million audio tokens in,
+# USD 4 per million text tokens out; the custom terms count as tokens).
+[[providers.soniox.models]]
+id = "stt-rt-v6"
+price_per_hour_usd = 0.12
+prices_checked = "2026-11-30"
+
+# AssemblyAI Universal Streaming v3, EU data zone. Checked on 30 November 2026 against
+# assemblyai.com/docs/api-reference/streaming-api/streaming-api: the bare key in the
+# Authorization header, the settings in the query, the dictionary as keyterms_prompt (up to 100
+# terms of up to 50 characters). wss://streaming.assemblyai.com/v3/ws is the global one.
+[providers.assemblyai]
+name = "AssemblyAI"
+order = 40
+protocol = "assemblyai-rt"
+endpoint = "wss://streaming.eu.assemblyai.com/v3/ws"
+key_url = "https://www.assemblyai.com/dashboard/api-keys"
+roles = ["speech"]
+
+# assemblyai.com/pricing (updated 10 November 2026): USD 0.30 an hour, keyterms included. Billed
+# for the time the session is open, not the audio sent.
+[[providers.assemblyai.models]]
+id = "assemblyai-stt-3-7-realtime"
+price_per_hour_usd = 0.30
+prices_checked = "2026-11-30"
+
+# Groq's Whisper as one upload on key release: it does not stream. Checked on 30 November 2026
+# against console.groq.com/docs/speech-to-text: POST /audio/transcriptions, a WAV, the
+# dictionary as the prompt (224 tokens). Uses the Groq key the cleanup uses.
+[providers.groq-speech]
+name = "Groq"
+order = 50
+protocol = "openai-transcribe"
+endpoint = "https://api.groq.com/openai/v1"
+key_url = "https://console.groq.com/keys"
+key_from = "groq"
+roles = ["speech"]
+
+# console.groq.com/docs/model/whisper-large-v3-turbo: USD 0.04 an hour, at least 10 s billed a
+# request.
+[[providers.groq-speech.models]]
+id = "whisper-large-v3-turbo"
+price_per_hour_usd = 0.04
+prices_checked = "2026-11-30"
 
 [providers.groq]
 name = "Groq"
