@@ -45,8 +45,9 @@ Settings) and does not rewrite it.
   switch on. With it off nothing in this spec shows, runs or is spawned.
 - **R-2.** Only reply drafts, only Claude Code, only the projects written in the config. No
   Settings page, no cue words, no Codex.
-- **R-2a.** Only the owner's own projects and his own mail: never his employer's or a client's
-  work data, which `CLAUDE.md` keeps out of scope until he says otherwise (Q-0).
+- **R-2a.** Only the owner's own projects and his own mail (his answer to Q-0). Never his
+  employer's or a client's work data, which `CLAUDE.md` keeps out of scope. A company project of
+  his may come later, on his word, never in the trial.
 - **R-3.** Deep runs never go through the provider layer (spec 560, `hyperme-providers`): they
   start the user's own Claude Code binary and read what it prints. The two never meet in code.
 
@@ -131,7 +132,7 @@ Settings) and does not rewrite it.
 
 ### Asks: the question card (owner, 6 December 2026)
 
-- **R-21.** The agent's asks reach HyperMe while the run waits, by the route the owner picks (Q-2,
+- **R-21.** The agent's asks reach HyperMe while the run waits, by the route the owner chose (Q-2,
   section 12): **(a)** `--permission-prompt-tool` with a helper HyperMe starts for that run only
   (documented), or **(b)** Claude Code's stdio control protocol (`control_request` and
   `control_response`, not documented as a public contract). The adapter answers by request id,
@@ -145,16 +146,12 @@ Settings) and does not rewrite it.
   the last is answered. Digits pick options (several when the question allows it), typing writes a
   free answer, Enter sends. A question with no options takes typed text only; a question with more
   than 4 options or none of the expected shape is refused as malformed (R-22).
-- **R-24.** A **permission ask for an unknown tool**, as Q-1b decides:
-  - *Recommended, and the behaviour until he answers:* refused at once, shown on the running line
-    and under Refused as "unknown tool", with server, tool and arguments, and counted. After the
-    run the owner marks each refused unknown tool "would have helped" or not; that count goes to
-    R-40, and tools he trusts go into `read_only_tools` after B0 or between runs.
-  - *If he chooses the A key:* the card shows the server, the tool and its full arguments, with
-    the line "HyperMe can't tell whether this tool only reads". **A** allows this one call; Enter
-    and Esc refuse it. When the arguments are longer than the card shows, A works only after ⌘K
-    has shown them in full. When an argument holds 20 or more characters copied from the thread,
-    the card says "This sends words from the mail" and A is not offered.
+- **R-24.** A **permission ask for an unknown tool** (the owner's answer to Q-1b: the A key) shows
+  the server, the tool and its full arguments, with the line "HyperMe can't tell whether this tool
+  only reads". **A** allows this one call; Enter and Esc refuse it. When the arguments are longer
+  than the card shows, A works only after ⌘K has shown them in full. When an argument holds 20 or
+  more characters copied from the thread, the card says "This sends words from the mail" and A is
+  not offered. The guards of R-25 to R-31 hold for every such card.
 - **R-25.** The card never offers to allow a call `decide` refuses: a write, a shell or code-running
   tool, a secret file, a path outside the folders. Those are refused at once and shown under
   Refused.
@@ -206,9 +203,8 @@ Settings) and does not rewrite it.
   reached a result. Deep runs go into 0.4 as the research's slices say if, of those, at least half
   were sent after few edits **and** in at least half a quick draft would not have done. Stopped and
   failed runs are counted apart and do not lower the bar. The question card stays in 0.4 if at
-  least one answered question made a draft better. Allowing unknown tools comes into 0.4 if, in
-  at least two runs, a refused unknown tool would have helped (or, with the A key, an allowed one
-  helped and the owner regrets none).
+  least one answered question made a draft better. Allowing unknown tools with the A key stays in
+  0.4 if at least one allowed call made a draft better and the owner regrets no allowed call.
 
 ### Budgets
 
@@ -278,16 +274,14 @@ Asks:
 - **AC-22.** A question that allows several choices takes several digits. (R-23)
 - **AC-23.** A question with no options takes typed text only. (R-23)
 - **AC-24.** A typed answer is sent as typed, with nothing added. (R-23)
-- **AC-25a (S).** With Q-1b's recommended answer, a permission ask for an unknown tool never shows a
-  card: it is refused at once, shown under Refused as "unknown tool" and counted. (R-24)
-- **AC-25.** *(Only with the A key.)* A permission ask for an unknown tool shows server, tool and
+- **AC-25.** A permission ask for an unknown tool shows server, tool and
   full arguments and the line "HyperMe can't tell whether this tool only reads". (R-24)
-- **AC-26 (S).** *(Only with the A key.)* On that card, Enter refuses the call. (R-24)
-- **AC-27.** *(Only with the A key.)* On that card, A allows that one call; the same tool asks again on its next call.
+- **AC-26 (S).** On that card, Enter refuses the call. (R-24)
+- **AC-27.** On that card, A allows that one call; the same tool asks again on its next call.
   (R-24, R-18)
-- **AC-28 (S).** *(Only with the A key.)* When the arguments are cut, A does nothing until ⌘K has shown them in full.
+- **AC-28 (S).** When the arguments are cut, A does nothing until ⌘K has shown them in full.
   (R-24)
-- **AC-29 (S).** *(Only with the A key.)* When an argument holds 20 or more characters of the thread, the card says "This
+- **AC-29 (S).** When an argument holds 20 or more characters of the thread, the card says "This
   sends words from the mail" and A is not offered. (R-24)
 - **AC-30 (S).** No answer HyperMe sends carries a permission update; Claude Code's settings files
   in the fake home are unchanged after a run. (R-18)
@@ -536,8 +530,8 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 | It failed because | Guard |
 | --- | --- |
 | A Claude Code update changed the ask messages and runs hung or allowed by default | version range (R-12), golden fixtures (A-15), fail closed (section 7), every ask answered (R-22) |
-| An injected mail got a call allowed on the card by a tired Enter | unknown tools refused by default (Q-1b); with the A key, Enter never allows (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
-| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; unknown tools refused unless Q-1b chooses the A key |
+| An injected mail got a call allowed on the card by a tired Enter | Enter never allows; only A, on full arguments (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
+| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; an unknown tool runs only on A with its full arguments shown, and never when they carry mail words |
 | The owner's MCP servers did not start, so the agent had no tools and the day tested nothing | fixed `PATH` (R-10); B0 lists failed servers before the day |
 | The deny globs did not match connector names | A-2; exact-name fallback in the gate |
 | A secret leaked through Grep, an `@import`, a debug file or a fetch | A-4, A-5, A-8, A-11 in the gate; stop rule; marks on the result |
@@ -568,34 +562,23 @@ the agent's questions and permission asks on a card during the trial (yes, added
 (yes); the decision bar (agreed, now R-40 with its counting rules); the day picked when the build is
 ready.
 
-To be answered in his own words with the approval (plain words, one decision each; each with a
-recommendation):
+The owner's answers of 6 December 2026 to the build-path questions, relayed by the 0.3
+coordinator:
 
-- **Q-0. Whose project.** HyperMe keeps your employer's and clients' work data out of its scope
-  until you say otherwise. For the trial: only your own projects and your own mail, or do you lift
-  that rule for the trial? Until you answer, the spec says own projects only (R-2a).
-  *Recommended: own projects only.*
-- **Q-1a. The agent's questions on a card.** You said yes on 6 December: when the agent asks you
-  something, the card shows its question and options, and your answer goes back. Recorded as
-  decided; no answer needed unless you want to change it.
-- **Q-1b. Tools HyperMe can't tell only read.** When the agent wants such a tool, either (1)
-  HyperMe refuses it and lists it, you mark after the run whether it would have helped, and tools
-  you trust go on your read list between runs; or (2) the card lets you allow that one call with
-  the A key (Enter and Esc refuse). *Recommended: (1).* A key pressed on a card that real mail
-  shaped is the one way a write could get through, and the day's count tells 0.4 whether allowing
-  is worth that risk; your read list already lets the tools you trust run.
-- **Q-2. How the questions reach the card.** (a) A small helper started only for that run passes
-  them to the card over a private connection on your Mac, closed when the run ends (the documented
-  way); or (b) HyperMe reads them straight from the agent's output (no helper, but a format not
-  documented, which an update could change). *Recommended: (a).*
-- **Q-3. Card limits.** A card waits 10 minutes, then counts as no answer; at most 5 asks reach a
-  card in a run; every run ends by twice its time limit whatever the cards do. *Recommended: as
-  written.*
-- **Q-4. The card's words.** "The agent asks · Deep draft · <project>"; "Asked by the agent; the
-  mail it read may have shaped this"; and with the A key, "HyperMe can't tell whether this tool
-  only reads" and "This sends words from the mail". *Recommended: as written.*
+- **Q-0. Whose project:** his own projects and his own mail only on the trial day (R-2a). A company
+  project of his may come later, on his word. Never named in the repository, issues or pull
+  requests.
+- **Q-1a. The agent's questions on a card:** yes (decided earlier the same day).
+- **Q-1b. Tools HyperMe can't tell only read:** allowed with the A key, against the recommendation
+  to refuse them; every guard kept (R-24 to R-31: never Enter, not when the arguments carry mail
+  words or were cut, the 500 ms guard, the cap).
+- **Q-2. How asks reach the card:** the small helper (a), after research into how well-known
+  open-source projects wrap Claude Code headless (section 5); an established pattern replaces it
+  only if better. RESEARCH-PENDING
+- **Q-3. Card limits:** as written.
+- **Q-4. The card's words:** as written.
 
-**Terms, in one sentence for the approval:** starting your own, unmodified Claude Code on your own
+**Terms, in one sentence, asked with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
 
 ## 13. Non-goals
