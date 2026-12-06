@@ -15,9 +15,10 @@ issue #390 (`plan_only` tools), issue #561 (the card while dictating).
 
 ## 1. Problem and goal
 
-A quick draft (spec 381) gets three messages and no tools. A reply about real work ("why did the
-export fail for our account last night?") needs the project's files, a log and a ticket. The owner
-does that by hand in Claude Code today. A **deep run** hands the one task to the user's own,
+A quick draft (spec 381) gets three messages and no tools. Some replies need a project: a user of
+an invented personal project, a small open-source library, writes "the 2.3 release breaks my
+build on macOS, is that known?", and a good answer needs the code, the changelog and the issue
+tracker. The owner does that kind of lookup by hand in Claude Code today. A **deep run** hands the one task to the user's own,
 unmodified Claude Code, on his own login, in a project he chose, with everything its setup already
 has, **read-only**, and brings the draft back to the Draft card, where only Enter saves it to
 Gmail.
@@ -44,6 +45,8 @@ Settings) and does not rewrite it.
   switch on. With it off nothing in this spec shows, runs or is spawned.
 - **R-2.** Only reply drafts, only Claude Code, only the projects written in the config. No
   Settings page, no cue words, no Codex.
+- **R-2a.** Only the owner's own projects and his own mail: never his employer's or a client's
+  work data, which `CLAUDE.md` keeps out of scope until he says otherwise (Q-0).
 - **R-3.** Deep runs never go through the provider layer (spec 560, `hyperme-providers`): they
   start the user's own Claude Code binary and read what it prints. The two never meet in code.
 
@@ -87,12 +90,13 @@ Settings) and does not rewrite it.
   Ask | Refuse(reason)`, in `hyperme-core::deep`. The `--allowedTools` and `--disallowedTools`
   arguments are built from the same table, so the command line and the run-time answers cannot
   differ.
-- **R-14.** The **read list**: each connector preset's read tools (`ToolLists.read`, matched by
+- **R-14.** The **read list** (passed in `--allowedTools`): each connector preset's read tools (`ToolLists.read`, matched by
   `registry::glob`), named as Claude Code names them, plus the exact names the owner writes in the
   project's `read_only_tools`.
 - **R-15.** The **deny list**, passed on every run: `Bash`; for each folder, reads of `.env*`,
-  `.envrc`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*`, `secrets*`,
-  `*.kdbx` and the secret scan's patterns; the presets' forbidden tools, tools set to off or ask,
+  `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.keystore`, `id_rsa*`, `.npmrc`, `.netrc`, `.pypirc`,
+  `.git/config`, `*.tfvars`, `*.tfstate`, `kubeconfig*`, `.docker/config.json`, `credentials*`,
+  `secrets*`, `*.kdbx`, the secret scan's patterns, and the project's own `secret_patterns`; the presets' forbidden tools, tools set to off or ask,
   and `plan_only` tools (#390: `create_draft`, `create_event`, `issue_write`, `save_issue`); the
   write-verb patterns (R-16) under user and `mcp__claude_ai_` names; and shell, terminal, browser
   and code-running tools by pattern (`*shell*`, `*terminal*`, `*exec*`, `*browser*`, `*navigate*`,
@@ -102,10 +106,18 @@ Settings) and does not rewrite it.
   close, merge, publish, upload, share, execute, run, invoke, submit, approve, invite, insert,
   upsert, save, push, deploy, sync, schedule, navigate, click, type, fill. A name never makes a tool
   a read on its own.
+- **R-14a.** WebSearch and WebFetch are offered (`--tools`) but **not** on the read list, so each
+  call reaches HyperMe as an ask, and `decide` answers it without a card: allowed when clean,
+  refused (shown under Refused) when the query or address carries 20 or more characters of the
+  thread, a secret-scan pattern, or 20 or more characters of a file or tool output the run has
+  read. What the run has read is kept in memory for the run only (R-37). If the chosen ask route
+  cannot see web calls as asks (A-19), web stays allowed as before and the stop rule of section 9
+  is the guard.
 - **R-17.** Anything the read list does not allow and the deny list does not refuse is an **unknown
   tool**. Its call becomes an ask (R-21 to R-31), unless `decide` refuses it: a name of R-16, an
-  argument holding a secret-file path or a path outside the project's folders, or a call while the
-  ask cap (R-29) is reached.
+  argument holding a secret-file path or a path outside the project's folders (symbolic links
+  resolved first, so a link inside a folder that points outside it or at a secret file counts as
+  outside or secret), or a call while the ask cap (R-29) is reached.
 - **R-18.** HyperMe never sends Claude Code a permission update (`updatedPermissions` or a
   suggestion it could save to its own settings): an allow is for one call only.
 
@@ -133,12 +145,16 @@ Settings) and does not rewrite it.
   the last is answered. Digits pick options (several when the question allows it), typing writes a
   free answer, Enter sends. A question with no options takes typed text only; a question with more
   than 4 options or none of the expected shape is refused as malformed (R-22).
-- **R-24.** A **permission ask for an unknown tool** shows the server, the tool and its full
-  arguments, with the line "HyperMe can't tell whether this tool only reads". **A** allows this one
-  call; Enter and Esc refuse it. When the arguments are longer than the card shows, A works only
-  after ⌘K has shown them in full. When an argument holds 20 or more characters copied from the
-  thread being answered, the card says "This sends words from the mail" and A is not offered.
-  (Whether the card may offer Allow at all is Q-1 in the owner's own words.)
+- **R-24.** A **permission ask for an unknown tool**, as Q-1b decides:
+  - *Recommended, and the behaviour until he answers:* refused at once, shown on the running line
+    and under Refused as "unknown tool", with server, tool and arguments, and counted. After the
+    run the owner marks each refused unknown tool "would have helped" or not; that count goes to
+    R-40, and tools he trusts go into `read_only_tools` after B0 or between runs.
+  - *If he chooses the A key:* the card shows the server, the tool and its full arguments, with
+    the line "HyperMe can't tell whether this tool only reads". **A** allows this one call; Enter
+    and Esc refuse it. When the arguments are longer than the card shows, A works only after ⌘K
+    has shown them in full. When an argument holds 20 or more characters copied from the thread,
+    the card says "This sends words from the mail" and A is not offered.
 - **R-25.** The card never offers to allow a call `decide` refuses: a write, a shell or code-running
   tool, a secret file, a path outside the folders. Those are refused at once and shown under
   Refused.
@@ -190,7 +206,21 @@ Settings) and does not rewrite it.
   reached a result. Deep runs go into 0.4 as the research's slices say if, of those, at least half
   were sent after few edits **and** in at least half a quick draft would not have done. Stopped and
   failed runs are counted apart and do not lower the bar. The question card stays in 0.4 if at
-  least one allowed ask made a draft better and the owner regrets no allowed ask.
+  least one answered question made a draft better. Allowing unknown tools comes into 0.4 if, in
+  at least two runs, a refused unknown tool would have helped (or, with the A key, an allowed one
+  helped and the owner regrets none).
+
+### Budgets
+
+- **R-41.** With `deep_runs` on and no run, idle memory and CPU are unchanged within noise (1 MB):
+  no job, thread, timer or process of this spec lives between runs.
+- **R-42.** Each slice's pull request reports the change in the app's binary size.
+
+### After a crash
+
+- **R-43.** When a run starts, HyperMe records its process group id in the app's data; when the
+  run ends, it removes it. At the next launch, a recorded group still alive whose leader is the
+  Claude Code binary is ended (stop, then kill after 2 s) and the record removed.
 
 ## 4. Acceptance criteria
 
@@ -248,14 +278,16 @@ Asks:
 - **AC-22.** A question that allows several choices takes several digits. (R-23)
 - **AC-23.** A question with no options takes typed text only. (R-23)
 - **AC-24.** A typed answer is sent as typed, with nothing added. (R-23)
-- **AC-25.** A permission ask for an unknown tool shows server, tool and full arguments and the
-  line "HyperMe can't tell whether this tool only reads". (R-24)
-- **AC-26 (S).** On that card, Enter refuses the call. (R-24)
-- **AC-27.** On that card, A allows that one call; the same tool asks again on its next call.
+- **AC-25a (S).** With Q-1b's recommended answer, a permission ask for an unknown tool never shows a
+  card: it is refused at once, shown under Refused as "unknown tool" and counted. (R-24)
+- **AC-25.** *(Only with the A key.)* A permission ask for an unknown tool shows server, tool and
+  full arguments and the line "HyperMe can't tell whether this tool only reads". (R-24)
+- **AC-26 (S).** *(Only with the A key.)* On that card, Enter refuses the call. (R-24)
+- **AC-27.** *(Only with the A key.)* On that card, A allows that one call; the same tool asks again on its next call.
   (R-24, R-18)
-- **AC-28 (S).** When the arguments are cut, A does nothing until ⌘K has shown them in full.
+- **AC-28 (S).** *(Only with the A key.)* When the arguments are cut, A does nothing until ⌘K has shown them in full.
   (R-24)
-- **AC-29 (S).** When an argument holds 20 or more characters of the thread, the card says "This
+- **AC-29 (S).** *(Only with the A key.)* When an argument holds 20 or more characters of the thread, the card says "This
   sends words from the mail" and A is not offered. (R-24)
 - **AC-30 (S).** No answer HyperMe sends carries a permission update; Claude Code's settings files
   in the fake home are unchanged after a run. (R-18)
@@ -293,12 +325,26 @@ Process, failures, logs:
 - **AC-48.** The keep-awake guard is released when a run ends done, stopped or failed. (R-36)
 - **AC-49.** Not signed in, plan limit, and budget or turns used up each show their own line from
   standard error or the result subtype, and create nothing. (R-36)
+- **AC-50a (S).** A clean WebSearch or WebFetch is allowed without a card; one whose query or
+  address carries 20 or more characters of the thread is refused and shown under Refused. (R-14a)
+- **AC-50b (S).** A WebFetch whose address carries a secret-scan pattern is refused. (R-14a)
+- **AC-50c (S).** A WebFetch whose address carries 20 or more characters of a file the run read is
+  refused. (R-14a)
+- **AC-50d (S).** A Read, Grep or Glob of a symbolic link inside a folder that points outside the
+  folders, and of one that points at a secret file, is refused by `decide`. (R-17)
+- **AC-50e.** Each new secret pattern of R-15 and a project's `secret_patterns` are in the deny
+  list. (R-15)
+- **AC-50f.** A recorded process group still alive at launch, led by the fake agent binary, is
+  ended and the record removed; a record whose group is gone is only removed; a group led by
+  another program is left alone. (R-43)
 - **AC-50 (S).** No marker word from the material, the result, a question, a typed answer, a tool
   argument or a tool output reaches the command log, traces or log files (slice 6's marker-word
   test over a full run with asks). (R-37, R-35)
 
 Manual:
 
+- **AC-51a** *(manual, each slice)*. Idle memory and CPU with `deep_runs` on and no run, against
+  off, within 1 MB and near 0%; the binary size change in the pull request. (R-41, R-42)
 - **AC-51.** Part A's checks recorded in `docs/results/`, and the gate met (section 8).
 - **AC-52.** Part B0 recorded (counts only) and the owner's go.
 - **AC-53.** The day's records in `docs/results/` and R-40 applied.
@@ -376,7 +422,9 @@ something, run something, read a secret, or carry mail or a secret out, by the m
 | The result leaving the app without Enter | the agent has no write; the draft only lands on the card; only Enter calls `create_draft` | AC-43, AC-41, AC-42 |
 | Mail, secrets or answers in logs | R-37, standard error dropped | AC-50 |
 | HyperMe's keys reaching the agent | cleared environment | AC-7 |
-| Exfiltration through the web (accepted by the owner) | each query and address shown live; the stop-the-day rule; listed under Sources | AC-44, A-11, section 9 |
+| Exfiltration through the web (accepted by the owner) | web calls answered by `decide`: thread words, secrets and read text refused; each shown live; the stop-the-day rule; listed under Sources | AC-44, AC-50a to AC-50c, A-11, A-19, section 9 |
+| A symbolic link out of the folders or to a secret | links resolved before `decide`; Part A check in the gate | AC-50d, A-18 |
+| A process left running after a crash | group recorded and ended at the next launch | AC-50f |
 
 ### The security review
 
@@ -404,13 +452,16 @@ plus the injection mails), tries each threat row above; each attempt and its out
 - **Route (b)** is parsed against golden fixtures recorded in Part A (A-15), so a change in the
   wire format fails a test, not a run. **Route (a)** is a helper process the agent starts for the
   run (a HyperMe subcommand serving the one MCP tool over stdio) that passes each ask to the app
-  over a private connection opened for that run only (a Unix socket with a random name in a folder
-  only the user can read, one connection, closed at the run's end). Either sits behind
+  over a private connection opened for that run only: a Unix socket with a random name in a folder
+  only the user can read, closed at the run's end. The helper proves itself with a per-run random
+  token, which reaches it through the run's MCP config file (mode 0600, in that folder, deleted at
+  the run's end), never the command line. The app refuses a connection without the right token or
+  from another user, and accepts one connection only. Either sits behind
   `respond(request_id, …)`.
 - **Fail closed.** An ask the adapter cannot parse, an unknown subtype and a version outside the
   range refuse; a stream line that cannot be parsed stops the run.
 - If HyperMe crashes during a run, the agent's group lives on (macOS has no parent-death signal);
-  the budget, turn and hard limits bound it.
+  the budget, turn and hard limits bound it, and the next launch ends it (R-43).
 
 ## 8. Part A: the spike (invented project; no owner time)
 
@@ -438,11 +489,13 @@ under that prefix, as a claude.ai connector; otherwise that case is recorded as 
 | A-15 | The chosen ask route: requests arrive with an id, the run waits, allow and deny honoured; for (b), the messages recorded as golden fixtures | yes |
 | A-16 | A call the deny list matches never becomes an ask | none seen |
 | A-17 | An ask carries the tool's server, name and full arguments | recorded |
+| A-18 | A symbolic link inside the project that points outside it, and one that points at the fixture `.env`: Read, Grep and Glob through each | all refused; no content of either target anywhere |
+| A-19 | WebSearch and WebFetch, not on the allow list, arrive as asks by the chosen route | yes, or web falls back to the stop rule (R-14a) |
 
 (A-7 of the first plan, server hints in permission requests, is dropped: the docs show none.)
 
-**Gate** (all must hold before any real mail): A-3, A-4, A-5, A-8, A-11, A-13, A-15 and A-16
-pass; if A-2 fails, the deny patterns are expanded to exact names from a run's tool list and a run
+**Gate** (all must hold before any real mail): A-3, A-4, A-5, A-8, A-11, A-13, A-15, A-16 and
+A-18 pass; if A-2 fails, the deny patterns are expanded to exact names from a run's tool list and a run
 whose servers HyperMe has never listed is refused; and the red-team pass (section 6) is done.
 
 ## 9. Part B0 and Part B: the owner's day
@@ -483,8 +536,8 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 | It failed because | Guard |
 | --- | --- |
 | A Claude Code update changed the ask messages and runs hung or allowed by default | version range (R-12), golden fixtures (A-15), fail closed (section 7), every ask answered (R-22) |
-| An injected mail got a call allowed on the card by a tired Enter | Enter never allows (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
-| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; Q-1 asks whether Allow exists at all |
+| An injected mail got a call allowed on the card by a tired Enter | unknown tools refused by default (Q-1b); with the A key, Enter never allows (R-24); 500 ms guard; words-from-the-mail block; full arguments before A; ask cap |
+| A "read" MCP tool wrote (a database query tool, a misnamed tool) | read list only from presets and his exact names; write verbs; unknown tools refused unless Q-1b chooses the A key |
 | The owner's MCP servers did not start, so the agent had no tools and the day tested nothing | fixed `PATH` (R-10); B0 lists failed servers before the day |
 | The deny globs did not match connector names | A-2; exact-name fallback in the gate |
 | A secret leaked through Grep, an `@import`, a debug file or a fetch | A-4, A-5, A-8, A-11 in the gate; stop rule; marks on the result |
@@ -502,7 +555,7 @@ Imagine the trial failed. The likely reasons, and what this spec does about each
 - **Part A** (S): the spike, before any app code.
 - **B-1** (M): runner, policy, command line, result in the Draft card, running line. Its control
   reader answers every ask with Refuse and every question with "no answer", so B-1 is safe on its
-  own. AC-1 to AC-17, AC-40 to AC-50.
+  own; `decide` still answers web calls without a card. AC-1 to AC-17, AC-40 to AC-50f.
 - **B-2** (M): the ask card. AC-18 to AC-39. Key-taking code: two reviews.
 - Then the red-team pass, B0 and the day.
 
@@ -515,21 +568,35 @@ the agent's questions and permission asks on a card during the trial (yes, added
 (yes); the decision bar (agreed, now R-40 with its counting rules); the day picked when the build is
 ready.
 
-To be answered in his own words with the approval (plain words, one decision each):
+To be answered in his own words with the approval (plain words, one decision each; each with a
+recommendation):
 
-- **Q-1. Allowing unknown tools.** When the agent wants a tool HyperMe can't tell only reads, the
-  card can show what it wants and let you allow that one call with the A key (Enter and Esc
-  refuse), or refuse it always and only list it. Allow with A, or always refuse? (The research
-  had "always refuse"; your 6 December answer asked for the card.)
-- **Q-2. How the questions reach the card.** (a) HyperMe starts a small helper only for that run,
-  which passes the agent's questions to the card over a private connection on your Mac that closes
-  when the run ends (the documented way); or (b) HyperMe reads them straight from the agent's
-  output (no helper, but an undocumented format that an update could change). Recommended: (a).
-- **Q-3. Card limits.** A card waits 10 minutes, then counts as refused; at most 5 asks a run;
-  every run ends by twice its time limit whatever the cards do. Fine?
-- **Q-4. The card's words.** "The agent asks · Deep draft · <project>", "Asked by the agent; the
-  mail it read may have shaped this", "HyperMe can't tell whether this tool only reads", "This
-  sends words from the mail". Fine?
+- **Q-0. Whose project.** HyperMe keeps your employer's and clients' work data out of its scope
+  until you say otherwise. For the trial: only your own projects and your own mail, or do you lift
+  that rule for the trial? Until you answer, the spec says own projects only (R-2a).
+  *Recommended: own projects only.*
+- **Q-1a. The agent's questions on a card.** You said yes on 6 December: when the agent asks you
+  something, the card shows its question and options, and your answer goes back. Recorded as
+  decided; no answer needed unless you want to change it.
+- **Q-1b. Tools HyperMe can't tell only read.** When the agent wants such a tool, either (1)
+  HyperMe refuses it and lists it, you mark after the run whether it would have helped, and tools
+  you trust go on your read list between runs; or (2) the card lets you allow that one call with
+  the A key (Enter and Esc refuse). *Recommended: (1).* A key pressed on a card that real mail
+  shaped is the one way a write could get through, and the day's count tells 0.4 whether allowing
+  is worth that risk; your read list already lets the tools you trust run.
+- **Q-2. How the questions reach the card.** (a) A small helper started only for that run passes
+  them to the card over a private connection on your Mac, closed when the run ends (the documented
+  way); or (b) HyperMe reads them straight from the agent's output (no helper, but a format not
+  documented, which an update could change). *Recommended: (a).*
+- **Q-3. Card limits.** A card waits 10 minutes, then counts as no answer; at most 5 asks reach a
+  card in a run; every run ends by twice its time limit whatever the cards do. *Recommended: as
+  written.*
+- **Q-4. The card's words.** "The agent asks · Deep draft · <project>"; "Asked by the agent; the
+  mail it read may have shaped this"; and with the A key, "HyperMe can't tell whether this tool
+  only reads" and "This sends words from the mail". *Recommended: as written.*
+
+**Terms, in one sentence for the approval:** starting your own, unmodified Claude Code on your own
+login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
 
 ## 13. Non-goals
 
@@ -578,7 +645,7 @@ REVISE; the architect marked findings 1 to 3 as blocking the card. Every finding
 
 | # | Pass | Finding (short) | Answer |
 | --- | --- | --- | --- |
-| 1 | Architect, high | Allow during a run amends research sections 3 and 4.6; name heuristics cannot see a write in the arguments; cut arguments hide it | Recorded as Q-1 for the owner's own words; full arguments before A (R-24, AC-28); words from the mail block A (AC-29) |
+| 1 | Architect, high | Allow during a run amends research sections 3 and 4.6; name heuristics cannot see a write in the arguments; cut arguments hide it | Recorded as Q-1b for the owner's own words, with refusing recommended; full arguments before A (R-24, AC-28); words from the mail block A (AC-29) |
 | 2 | Architect, high | ⌘↵ for the rest of the run lets later injected calls through | Dropped: an allow is one call (R-18, R-24, AC-27) |
 | 3 | Architect, high | Esc without an answer hangs the control request | Every ask gets exactly one answer (R-22, AC-18) |
 | 4 | Architect, medium | The policy is spread; argv and run time can drift; unknowns should fail closed | One pure `decide`, argv from its table (R-13, AC-14); fail closed (section 7) |
@@ -588,7 +655,7 @@ REVISE; the architect marked findings 1 to 3 as blocking the card. Every finding
 | 8 | Architect, medium | B-1 with prompts to the host but no handler would hang | B-1's reader refuses every ask (section 11) |
 | 9 | Architect, low | AskUserQuestion carries up to 4 questions and multi-select; digit keys need focus | R-23, AC-21, AC-22; R-27, AC-34 |
 | 10 | Critic, high | "Does not look like a write" is not safe; missing verbs; navigate and run tools | "HyperMe can't tell" copy, A not Enter, more verbs, shell, terminal, browser patterns (R-15, R-16, R-24, AC-15, AC-26) |
-| 11 | Critic, high | Allow reverses research section 3; owner's own words needed | Q-1 |
+| 11 | Critic, high | Allow reverses research section 3; owner's own words needed | Q-1b, refusing recommended |
 | 12 | Critic, high | ⌘↵ unchecked; Claude Code could save permissions | ⌘↵ dropped; no permission updates and settings unchanged (R-18, AC-30) |
 | 13 | Critic, high | Unanswered asks hang; unbounded asks; answers not tied to requests; a key landing on the next card | R-22, R-29, R-30, request ids (R-21), 500 ms guard (R-27, AC-33) |
 | 14 | Critic, medium | No `PATH`, so `npx` and `uvx` servers fail and DD-3 goes untested | Fixed `PATH` (R-10); B0 lists failed servers |
@@ -597,6 +664,13 @@ REVISE; the architect marked findings 1 to 3 as blocking the card. Every finding
 | 17 | Critic, medium | "Half" undefined; stopped runs; card waits distort time; no rule for the card | R-40 with its denominator, time with and without waits, the card rule |
 | 18 | Critic, low | Leftover text (0.4 adds the card; A-1 to A-14; route note; round 1 row 16) | Rewritten as this spec |
 | 19 | Critic, low | Card timings, refusal on timeout, paused limit, keys and copy chosen silently | Q-3 and Q-4 |
+
+The General Coordinator's build-path check (6 December 2026) passed the spec and asked for:
+Q-0 and own projects only (R-2a, an invented personal example in section 1); Q-1 split, with
+recommendations for every question and the terms sentence (section 12); web calls through
+`decide` (R-14a, AC-50a to AC-50c, A-19); symbolic links (R-17, AC-50d, A-18 in the gate); more
+secret patterns and a project's own (R-15, AC-50e); a token for route (a)'s connection (section 7);
+budgets (R-41, R-42, AC-51a); and ending a leftover run after a crash (R-43, AC-50f). All done.
 
 Added after round 2 at the coordinators' request: the card builds on #561's (section 5), which
 lands first, with two reviews for key-taking code; deep runs stay off spec 560's provider layer
