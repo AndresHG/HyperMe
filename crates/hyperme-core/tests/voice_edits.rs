@@ -1197,8 +1197,8 @@ async fn questions_and_edits_stay_apart_from_commands() {
     assert!(position(&log, "command: ").is_none());
 }
 
-/// AC-2b (spec 27 R-4, slice 6): the name's entry joins the live dictionary unless the user has
-/// their own, and cleanup gets it.
+/// AC-2b (spec 27 R-4, slice 6): the name's entry joins the live dictionary once, and cleanup
+/// gets it.
 #[tokio::test(start_paused = true)]
 async fn the_name_entry_is_live() {
     use hyperme_core::dictionary::{Dictionary, Term, live, name_term};
@@ -1208,7 +1208,7 @@ async fn the_name_entry_is_live() {
     };
     let stored = Dictionary::new(vec![mine.clone()]);
     let with_name = Dictionary::new(vec![mine.clone(), name_term()]);
-    // The default entry joins, unless the user has their own.
+    // The default entry joins, and is not doubled when the stored one already has its forms.
     assert_eq!(live(&stored), with_name);
     assert_eq!(live(&with_name), with_name);
 
