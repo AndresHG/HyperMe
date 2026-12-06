@@ -1539,7 +1539,7 @@ fn show_card_as(
     }
     let _ = events::Card(card.clone()).emit_to(app, PILL);
     if !update {
-        hold_card_keys(app, &card);
+        hold_card_keys(app);
     }
     sync_panel(app);
     shadow(app, pill::wants_shadow("card"));
@@ -1587,41 +1587,40 @@ fn show_card_as(
 const BUSY_POLL: Duration = Duration::from_millis(250);
 
 /// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
-/// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
-fn hold_card_keys(app: &AppHandle, card: &pill::Card) {
+/// tap cannot be made; the page shows which (card keys, owner, 29 November 2026). The keys are
+/// the card's on screen when the tap is made, read under that lock (#581), never a copy's.
+fn hold_card_keys(app: &AppHandle) {
     use hyperme_platform::card_keys::{
         self,
         macos::{input_is_ascii, secure_input_on},
     };
-    let keys = card.keys();
-    // The gate's copy holds no keys: they would be taken from the owner's own copy.
-    #[cfg(feature = "gate391")]
-    let keys = if crate::gate391::on() {
-        Vec::new()
-    } else {
-        keys
+    let keys_of = |card: &pill::Card| {
+        // The gate's copy holds no keys: they would be taken from the owner's own copy.
+        #[cfg(feature = "gate391")]
+        if crate::gate391::on() {
+            return Vec::new();
+        }
+        card.keys()
     };
-    let mut shared = lock(app);
-    if keys.is_empty() {
-        shared.card.keys().card_gone();
-        return;
-    }
-    // Each event carries its card's serial: one from a card that was replaced is ignored.
-    let serial = shared.card.keys().next_serial();
     let handle = app.clone();
-    let sink: card_keys::Sink = Arc::new(move |event| {
-        // On the tap's thread: hand it over and return at once.
-        let app = handle.clone();
-        tauri::async_runtime::spawn(async move { card_key_event(&app, serial, event) });
-    });
-    let state = shared.card.keys().card_shown(
-        &keys, // An input method composing counts as typing: click to confirm.
-        card_keys::typing_now() || !input_is_ascii(),
-        secure_input_on(),
+    // Each event carries its card's serial: one from a card that was replaced is ignored.
+    let sink = |serial| -> card_keys::Sink {
+        Arc::new(move |event| {
+            // On the tap's thread: hand it over and return at once.
+            let app = handle.clone();
+            tauri::async_runtime::spawn(async move { card_key_event(&app, serial, event) });
+        })
+    };
+    let state = lock(app).card.hold_keys(
+        keys_of,
+        // An input method composing counts as typing: click to confirm.
+        || card_keys::typing_now() || !input_is_ascii(),
+        secure_input_on,
         sink,
     );
-    drop(shared);
-    let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
+    if let Some(state) = state {
+        let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
+    }
 }
 
 /// A key the card took, or the keys let go or lost.
@@ -2228,12 +2227,12 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
         if on {
             update_key_holder(|_| pill::KeyHolder::EditForm);
         }
-        card.filter(|_| on)
+        on
     };
-    let Some(card) = form else {
+    if !form {
         return;
-    };
-    hold_card_keys(&app, &card);
+    }
+    hold_card_keys(&app);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if key_holder() != pill::KeyHolder::EditForm {
@@ -2278,9 +2277,8 @@ pub fn card_draft_typed(app: AppHandle, serial: u64, to: String, subject: String
 /// and holds its keys again.
 fn end_edit(app: &AppHandle, view: pill::CommandView) {
     lock(app).draft_buffer = None;
-    let card = pill::Card::Command(view);
-    show_card(app, card.clone(), true);
-    hold_card_keys(app, &card);
+    show_card(app, pill::Card::Command(view), true);
+    hold_card_keys(app);
 }
 
 /// Esc on a draft's Edit form: the card as it was, nothing changed.
