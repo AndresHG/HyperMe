@@ -291,6 +291,59 @@ fn custom_servers_come_from_the_config() {
     assert_eq!(tracker.servers[0].scopes, ["read"]);
 }
 
+/// Issue #380 (owner, 6 December 2026): on a custom server, tools that send or post start off
+/// until the user switches them on in Settings, as their default too, so the Settings row shows
+/// Off. Other unlisted tools still ask before; a tool the server's own lists name keeps that
+/// list's access; the user's switch wins.
+#[test]
+fn send_like_tools_start_off_on_custom_servers() {
+    let config = config_with(
+        r#"
+[[connectors.custom]]
+id = "chat"
+name = "Team chat"
+url = "https://chat.example.com/mcp"
+auth = "none"
+tools = { ask = ["send_report"] }
+"#,
+    )
+    .unwrap();
+    let registry = Registry::load(None, &config.connectors.custom).unwrap();
+    let chat = registry.get("chat").unwrap();
+    for tool in [
+        "send_message",
+        "message_send",
+        "reply",
+        "reply_to_thread",
+        "forward",
+        "post_message",
+        "publish_page",
+    ] {
+        assert_eq!(chat.access(tool), ToolAccess::Off, "{tool}");
+        assert_eq!(chat.default_access(tool), ToolAccess::Off, "{tool}");
+    }
+    for tool in ["search", "create_page", "list_replies"] {
+        assert_eq!(chat.access(tool), ToolAccess::Ask, "{tool}");
+    }
+    assert_eq!(
+        chat.access("send_report"),
+        ToolAccess::Ask,
+        "listed by hand"
+    );
+
+    let switched = registry.with_user_tools(&std::collections::BTreeMap::from([(
+        "chat".to_owned(),
+        hyperme_core::registry::ToolLists {
+            ask: vec!["send_message".to_owned()],
+            ..Default::default()
+        },
+    )]));
+    assert_eq!(
+        switched.get("chat").unwrap().access("send_message"),
+        ToolAccess::Ask
+    );
+}
+
 /// R-4: a custom server needs a URL or a command (not both), OAuth needs its endpoints, ids
 /// are unique across presets and custom servers, and a token never goes in the file. An older
 /// config with no connectors section still loads.

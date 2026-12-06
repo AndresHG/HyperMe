@@ -426,6 +426,9 @@ pub struct Connector {
     pub tools: ToolLists,
     /// The default for a tool no list in `tools` names: ask before, or off (spec 382 R-12).
     pub unlisted: ToolAccess,
+    /// Tool patterns that start off when no list in `tools` names them, until the user switches
+    /// them on: on a custom server, anything that sends or posts (#380; owner, 6 December 2026).
+    pub unlisted_off: Vec<String>,
     /// The user's switches from Settings (exact tool names), which win over `tools`.
     pub user_tools: ToolLists,
     pub pulls: Vec<Pull>,
@@ -644,9 +647,16 @@ impl Connector {
             .unwrap_or_else(|| self.default_access(tool))
     }
 
-    /// The preset's or custom server's default for `tool`: its lists, else `unlisted`.
+    /// The preset's or custom server's default for `tool`: its lists, else off for an
+    /// `unlisted_off` pattern, else `unlisted`.
     pub fn default_access(&self, tool: &str) -> ToolAccess {
-        self.tools.listed(tool).unwrap_or(self.unlisted)
+        self.tools.listed(tool).unwrap_or_else(|| {
+            if self.unlisted_off.iter().any(|p| glob(p, tool)) {
+                ToolAccess::Off
+            } else {
+                self.unlisted
+            }
+        })
     }
 
     /// The user's switch for `tool`, if they set one. Exact names only; the strictest wins.
@@ -753,6 +763,20 @@ struct ServerFile {
     #[serde(default)]
     units: BTreeMap<String, u32>,
 }
+
+/// Tool names that send or post, off on a custom server until the user switches them on
+/// (#380). The send patterns are those the Google preset forbids outright.
+const SEND_LIKE: &[&str] = &[
+    "send_*",
+    "*_send",
+    "*_send_*",
+    "reply",
+    "reply_*",
+    "forward",
+    "forward_*",
+    "post_*",
+    "publish_*",
+];
 
 /// How a custom server signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -867,6 +891,7 @@ impl CustomServer {
             }],
             tools: self.tools.clone(),
             unlisted: ToolAccess::Ask,
+            unlisted_off: SEND_LIKE.iter().map(|p| (*p).to_owned()).collect(),
             user_tools: ToolLists::default(),
             pulls: Vec::new(),
             forbidden_scopes: Vec::new(),
@@ -1218,6 +1243,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         servers,
         tools: file.tools,
         unlisted,
+        unlisted_off: Vec::new(),
         user_tools: ToolLists::default(),
         pulls: file.pull,
         forbidden_scopes: file.forbidden_scopes,
