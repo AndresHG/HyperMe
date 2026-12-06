@@ -72,9 +72,10 @@ Function names belong to section 7; the requirements say what the user sees.
 
 ### One Draft at a time
 
-- **R-5.** When a Draft is asked for while another Draft is shown or parked, HyperMe shall bring
-  the existing Draft back instead of starting the new one, with a line saying a draft is already
-  open (Q-7).
+- **R-5.** When a Draft is asked for while another Draft is being written, shown or parked, HyperMe
+  shall bring the existing Draft back (or its "Writing a draft…" state) instead of starting the new
+  one, with a line saying a draft is already open (Q-7).
+- **R-5a.** HyperMe shall never drop a parked Draft to park another one.
 
 ### Dictation and the cursor (#561's rules, unchanged)
 
@@ -98,8 +99,9 @@ Function names belong to section 7; the requirements say what the user sees.
   in its Edit form if it was open, refilled with what was typed.
 - **R-8b.** When a Draft is parked, HyperMe shall release the keyboard holder before the next
   surface takes the panel.
-- **R-8c.** When a parked Draft comes back, HyperMe shall not give its Edit form the keyboard; the
-  form takes it again only after a click.
+- **R-8c.** When a parked Draft comes back, HyperMe shall not give its Edit form the keyboard (the
+  form takes it again only after a click), and the draft panel shall hold no keys for the rest of
+  that Draft (R-12).
 - **R-8d.** At every moment at most one field of the panel shall hold the keyboard.
 - **R-8e.** While a Draft is parked, Hyper shall show its waiting mark until the Draft comes back
   or ends (Q-5).
@@ -111,14 +113,16 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-9.** The Edit form shall take the keyboard only after a click on it or on Edit.
 - **R-9a.** The ask box (on the sheet) and the Edit form (on the draft panel) shall never hold the
   keyboard together (spec 391 R-24 extended).
-- **R-10.** While the preview shows, the Draft has not been typed in, and the Draft has been on
-  screen for less than 60 s since it appeared or came back, the draft panel shall hold the Draft's
-  keys (↵ saves when To is set, ⌘K opens More, Esc drops) without becoming key (Q-3, Q-6).
+- **R-10.** While the preview shows, the Draft has not been typed in nor parked, and it has been on
+  screen for less than 60 s since it first appeared, the draft panel shall hold the Draft's keys (↵ saves when To is set, ⌘K opens More, Esc drops) without becoming key (Q-3, Q-6).
 - **R-11.** While the Edit form holds the keyboard, ⌘↵ shall apply and Esc shall cancel the form,
   and the panel shall hold no other keys.
-- **R-12.** Once the Draft has been typed in, or has been on screen for 60 s, the draft panel shall
-  hold no keys for the rest of that Draft; Save, Edit, More and Drop work by click (the owner's
-  "click-only for now"; Q-3).
+- **R-12.** Once the Draft has been typed in, has been on screen for 60 s, or has been parked and
+  restored, the draft panel shall hold no keys for the rest of that Draft; Save, Edit, More and Drop
+  work by click (the owner's "click-only for now"; Q-3).
+- **R-12a.** Every state the draft panel shows (read first, writing, saving, saved, failed, drafts
+  off, nothing saved) shall hold its keys (↵, Esc) for at most 60 s from when it appeared; after
+  that it is click-only too.
 - **R-13.** Every save, by ↵ or by a click on Save, shall go through the action gate and the
   confirmation step, as today.
 - **R-13a.** Every key answer and click on the draft panel shall act only on the Draft it was read
@@ -126,7 +130,9 @@ Function names belong to section 7; the requirements say what the user sees.
 
 ### What closes it
 
-- **R-14.** The draft panel shall not close on a timer (Q-6).
+- **R-14.** While the draft panel shows a Draft (its preview or Edit form) or its writing or saving
+  state, it shall not close on a timer (Q-6). The other states (read first, saved, failed, drafts
+  off, nothing saved) keep today's linger: they hold no text to lose.
 - **R-14a.** The draft panel shall not close on a click outside it or when another app comes to
   the front.
 - **R-15.** The draft panel shall close when the Draft is saved, after the saved state's linger.
@@ -150,8 +156,8 @@ Function names belong to section 7; the requirements say what the user sees.
 ### Budgets
 
 - **R-21.** The move shall add no always-on work: no job, thread, timer or process lives while no
-  Draft is shown or parked. The only new timer is the 60 s key window's, armed while a Draft shows
-  and dropped when it ends or is parked.
+  Draft is shown or parked. The only new timer is the 60 s key window's, armed while a draft panel
+  state holds keys and dropped when it ends, is parked or holds keys no more.
 - **R-22.** With the 0.3 switch on and no Draft open, idle memory and CPU shall be unchanged within
   noise (1 MB, near 0%).
 - **R-23.** Each slice's pull request shall report the change in the app's binary size.
@@ -169,13 +175,15 @@ the mock. *(live)*: the owner's check on the installed app.
   today (the `pill-draft-card` steps, moved). (R-2)
 - **AC-3** *(pure)* With the sheet open, showing a Draft view ends the sheet (one close reported).
   (R-3)
-- **AC-4** *(pure)* `draft_request` with a Draft shown or parked returns BringBack with the
-  existing Draft and the line; with none, Start. (R-5)
+- **AC-4** *(pure)* `draft_request` with a Draft being written, shown or parked returns BringBack
+  with the existing Draft (or its writing state) and the line; with none, Start. `park` with the
+  slot already full keeps the parked Draft (never reached under R-5; asserted in tests). (R-5, R-5a)
 - **AC-5** *(pure)* With a Draft panel up: `dictation_panel` keeps it; `latch` with the form holding
   the keyboard returns the form, otherwise the app; `words_go` for the app while the form holds the
   keyboard is Clipboard, never Paste. (R-6, R-7, R-7a, R-7b)
 - **AC-6** *(pure)* `on_ready` for a finished Draft during a dictation returns Park; after the
-  dictation, `after_kept_panel`'s pick shows it. (R-7c)
+  dictation, with that Draft's "Writing a draft…" state still on the panel, `after_kept_panel`'s
+  pick replaces it with the parked Draft. (R-7c)
 - **AC-7** *(pure)* `parked_draft` parks a Draft in preview (form empty) and one in its Edit form
   (form refilled), keeping `typed`; each replacement path (command card, another card, the sheet
   opening) calls it before the step is taken. (R-8, R-8a)
@@ -185,16 +193,20 @@ the mock. *(live)*: the owner's check on the installed app.
 - **AC-9** *(pure)* The waiting-mark rule reports the parked Draft's key while it is parked, and not
   once it is restored or ended. (R-8e)
 - **AC-10** *(pure)* `holds_rising` is true while a Draft view shows and false otherwise; a held
-  morning card rises when the Draft ends. (R-8f)
+  morning card rises when the Draft ends (saved, dropped, drafts off) and when the user's own action
+  parks it, not only when the sheet ends. (R-8f)
 - **AC-11** *(pure)* `Card::keys` for a Draft view: preview, not typed, under 60 s, To set: ↵, ⌘K,
   Esc; To empty: no ↵; form open: none; typed (also typed then cancelled, also restored with
-  `typed`): none; 60 s on screen: none. (R-10, R-11, R-12)
+  `typed`): none; 60 s on screen: none; restored after a park, untyped: none. Every
+  other `sheet_frame` view (read first, writing, saving, saved, failed, drafts off): its keys before
+  60 s, none after. (R-8c, R-10, R-11, R-12, R-12a)
 - **AC-12** *(fake)* Save by click and by ↵ each reach the draft write through the gate exactly
   once; a second click while saving sends nothing. (R-13)
 - **AC-13** *(fake)* A key answer or click read under a Draft's serial, arriving after a command
   card took the panel, does nothing: no save, no drop, no edit on the command card. (R-13a)
-- **AC-14** *(pure)* No linger timer is started for a view with `sheet_frame` set; Outside and an
-  app switch leave it; Esc (held), Drop, saved, drafts off and the switch off each close it once,
+- **AC-14** *(pure)* No linger timer is started for a Draft's preview or Edit form or its writing or
+  saving state; the read-first, saved, failed, drafts-off and nothing-saved states keep today's
+  linger. Outside and an app switch leave a Draft; Esc (held), Drop, saved, drafts off and the switch off each close it once,
   and the switch off also empties the parking slot. (R-14, R-14a, R-15, R-15a, R-15b)
 - **AC-15** *(pure)* `on_click` with a Draft view returns ParkAndOpenSheet; closing that sheet
   brings the Draft back; `place_current` after a drag gives the sheet frame at the new place.
@@ -237,19 +249,31 @@ lose a Draft.
 - A pure `pill::card_frame(view, place, area)` returns the sheet frame for `sheet_frame` views and
   today's card rect otherwise; `show_card_as` and `place_current` use it.
 - `pill::parked_draft` parks any Draft step (preview or form); the form is filled only when editing.
-  It is called in `arm_command_card`, in `show_card_as` for another card, in `show_when` before the
-  command is taken (the sheet opening), and when `arm_command_card` meets a running dictation with a
+  It is called in `arm_command_card`, in `show_card_as` for another card, in `show_when` before
+  `card_replaced` clears the card (the sheet opening, by click or shortcut), and when `arm_command_card` meets a running dictation with a
   `Step::Mail` (instead of turning it into a notice).
-- A pure `mail_draft::draft_request(shown, parked) -> Start | BringBack` enforces one Draft at a
-  time.
-- `DraftView` gains `typed: bool` and `keys_until: Option<Instant>`-equivalent in milliseconds since
-  shown (set when shown or restored); `Card::keys` returns none for a Draft view once `typed` or past
-  60 s. `parked_draft` carries both. A one-shot timer, armed when the Draft is shown or restored and
-  dropped when it is parked or ends, declares the card's keys again at 60 s, so the tap is released
-  then and not at the next key press (R-12, R-21).
+- A pure `mail_draft::draft_request(writing, shown, parked) -> Start | BringBack` enforces one Draft
+  at a time. `writing` is a flag set when a Draft's write starts and cleared when its card is armed
+  or the write fails, so a second request during a write is caught (architect confirmation, A3).
+  `park` never replaces a parked Draft, and the re-park after a refused restore never overwrites
+  the slot.
+- `DraftView` gains `typed: bool`; `CommandView` gains the 60 s key window (`keys_until`, in
+  milliseconds, set when the view first holds keys, never reset by a restore). `Card::keys` returns
+  none for a Draft view once `typed`, restored, or past the window. `parked_draft` carries `typed`
+  and marks the Draft restored: a restored Draft holds no keys for the rest of that Draft (R-8c).
+  The window applies to every `sheet_frame` view, so the read-first, writing, saving, saved, failed and drafts-off states are bounded too
+  (R-12a). A one-shot timer, armed when such a view first holds keys and dropped when it ends or is
+  parked, declares the card's keys again at 60 s, so the tap is released then and not at the next
+  key press (R-12, R-21).
 - `sheet_panel::on_click` gains `Click::ParkAndOpenSheet` for a Draft view.
-- `holds_rising(view)` is true for the sheet and for a `sheet_frame` card.
-- The linger starts only for views without `sheet_frame`.
+- `holds_rising(view)` is true for the sheet and for a Draft's `sheet_frame` card. `rise_held`
+  runs today only from `hide_as` when the sheet ended; it also runs when a Draft ends (saved after
+  its linger, dropped, drafts off, the switch off) and when the user's own action parks it.
+- When a dictation ends and the card on the panel is still the parked Draft's own "Writing a
+  draft…" state, `after_kept_panel` treats the panel as free and shows the parked Draft in its
+  place (R-7c; architect confirmation, A5).
+- The linger is skipped only for a Draft's preview and Edit form and its writing and saving states;
+  the other `sheet_frame` states keep it.
 - `switch_changed` also clears `Shared.parked_draft` when `closes_on_switch_off` holds.
 - The waiting mark gets a parked Draft under the key `draft:<thread id>` and the kind of a card
   left without an answer.
@@ -299,6 +323,9 @@ It is three months later and this failed. Why?
 | The morning card took the panel and the draft was lost | R-8f, AC-10 |
 | The reply finished writing while he dictated, and it was gone | R-7c, AC-6 |
 | ↵ typed in Slack saved a draft he never edited, minutes after it opened | R-10, R-12, AC-11 (the 60 s key window) |
+| A draft set aside came back on its own and took ↵ while he typed elsewhere | R-8c, AC-11 |
+| "Read this thread?" left on screen read the thread when he pressed ↵ in another app | R-12a, AC-11 |
+| A second draft asked while the first was still writing dropped the first one's edits | R-5, R-5a, AC-4 |
 | He could no longer Esc a draft away | R-10 within 60 s; Drop otherwise (Q-3 offers the readings) |
 | Words meant for Slack went into the draft, or into Slack while the form was open | R-7 to R-7b, AC-5 |
 | A ticket card opened at the sheet's size | R-19, AC-1 |
@@ -332,7 +359,7 @@ First, how a draft behaves if every proposal below is taken:
    in it, you use the buttons.
 4. Dictating while you edit it writes into the draft; otherwise your words go to the app in front.
 5. A "Hyper, …" request or a click on Hyper sets the draft aside, with Hyper's waiting mark, and
-   brings it back with your edits when that is done.
+   brings it back with your edits when that is done; from then on you use its buttons.
 6. Dragging Hyper moves the draft with it.
 7. Asking for a second draft brings back the open one and says so; saving or dropping closes the
    panel.
@@ -433,6 +460,24 @@ No rule misread; the reading of R-53 matches how command cards work. Each note a
 | 11 | Low: *(fake)* undefined | Defined in section 5 |
 | 12 | Low: Q-1 misses "set aside without opening the sheet" | Q-1 (b) |
 | 13 | Low: #545 still open | #545 merged in PR 578; sections 6, 7 and 11 re-read on 65b8a9b |
+
+### Architect confirmation pass (clean context, on e5a341a, code at 65b8a9b): REVISE, BLOCK on A3, A5, B1
+
+Asked only whether findings 1 to 5 are closed and whether the revision opened a new way to lose a
+Draft or hold keys too long. Findings 1, 2 and 4 closed; 3 and 5 not; three new ways found. All
+answered in this revision:
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| A2 | Parking "before the command is taken" in `show_when` can fall after `card_replaced` has cleared the card, and the step is dropped | Section 7: parked before `card_replaced`; covers the sheet's shortcut too |
+| A3 | A second Draft asked while the first is still writing passes `draft_request`; the later park evicts the first with its edits; the re-park after a refused restore can overwrite too | R-5 counts a write in flight; R-5a; `writing` flag and a `park` that never replaces (section 7); AC-4 |
+| A4 | A held morning card rises only when the sheet ends, not when a Draft ends | Section 7: `rise_held` also on a Draft's end and on a park by the user's own action; AC-10 |
+| A5 | A Draft finished during a dictation stays parked behind a frozen "Writing a draft…" state | Section 7: `after_kept_panel` replaces the Draft's own writing state with it; AC-6 |
+| B1 | The read-first, saved, failed and drafts-off states got `sheet_frame` and lost the linger, holding ↵ and Esc with no limit ("Read this thread?" read by ↵ typed in Slack); R-15 contradicted AC-14 | R-12a: every draft panel state holds keys for at most 60 s; R-14: only a Draft and its writing and saving states skip the linger; AC-11, AC-14, two pre-mortem rows |
+| B2 | A restored untyped preview took ↵, ⌘K and Esc again for 60 s, on a timer, while he typed elsewhere | R-8c, R-10, R-12: a restored Draft holds no keys for the rest of that Draft; AC-11; owner summary line 5 |
+
+Two fields holding the keyboard at once: none found (`set_view` releases the Edit form at every
+change, and a restore does not give it back). No further pass was run on these answers.
 
 **After the answers:** both passes' findings are answered above. The spec is still a draft: Q-1 to
 Q-7 wait for the owner, and the look questions for the style coordinator.
