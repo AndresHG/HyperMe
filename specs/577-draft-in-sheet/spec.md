@@ -147,6 +147,8 @@ Function names belong to section 7; the requirements say what the user sees.
   Drop).
 - **R-15c.** When the "Writing a draft…" state is closed (Esc while its keys are held, or a click),
   HyperMe shall end that Draft: the write's result, when it comes, is discarded and nothing shows.
+  When R-7c has already parked that Draft's result behind the writing state, closing the writing
+  state drops the parked Draft too.
 - **R-15b.** The draft panel shall close when drafts are switched off for the account, or the 0.3
   switch is turned off; a parked Draft is dropped then too.
 - **R-16.** When the user clicks Hyper while the draft panel shows, HyperMe shall park the Draft and
@@ -273,8 +275,9 @@ lose a Draft.
 - A pure `mail_draft::draft_request(writing, shown, parked) -> Start | BringBack` enforces one Draft
   at a time. `writing` is a flag set under the same lock as the `draft_request` check, when the
   request comes in (not when the write starts: `start` spawns `first()` before `write()`), and
-  cleared when its card is armed, the write fails, or the writing state is closed (R-15c). So two
-  quick presses cannot both pass (second confirmation, N1).
+  cleared whenever the write's result is delivered: armed, parked (R-7c, R-7d), failed, or
+  discarded by its cancel mark (R-15c). So two quick presses cannot both pass (second confirmation,
+  N1), and a parked result never leaves the flag set for good (third confirmation, W2).
   `park` never replaces a parked Draft, and the re-park after a refused restore never overwrites
   the slot.
 - `DraftView` gains `typed: bool`; `CommandView` gains the 60 s key window (`keys_until`, in
@@ -301,12 +304,20 @@ lose a Draft.
   card on the panel is still the parked Draft's own "Writing a draft…" state, the `Keep` branch calls
   `after_kept_panel`, and `notice_waits` lets that case through instead of stopping for every
   `card` view. The restore goes through `show_card_as` with PR 594's `may` gate, checking that the
-  writing state is still the card on screen (R-7c; architect confirmation A5, second confirmation).
+  panel is empty or the parked Draft's own writing state is on it (R-7c; architect confirmation A5,
+  second confirmation). Empty counts because a dictation's message (such as "nothing heard") can
+  replace the writing state, and `hide_as` then calls `after_kept_panel` with nothing on the panel
+  when that message's linger ends; a gate on the writing state alone would park the Draft again
+  every time (third confirmation, W1).
 - A Draft that finishes while another card is on the panel (R-7d) is parked in `arm_command_card`
   instead of replacing that card; it shows when the panel is next free, through the same
   `after_kept_panel` path.
 - Closing the writing state (R-15c) sets a cancel mark that `write`'s result checks before arming its
-  card; the result is then dropped like a refused step.
+  card; the result is then dropped like a refused step. The mark belongs to its request (it carries
+  that request's id, and a new request makes a mark of its own instead of resetting the old one), so
+  a closed write can never reappear beside a newer Draft, the only path to two Drafts. When the
+  writing state is closed after R-7c has already parked its result, the close drops that parked
+  Draft as well, so it does not rise later (third confirmation, W3).
 - The linger is skipped only for a Draft's preview and Edit form and its writing and saving states;
   the other `sheet_frame` states keep it.
 - `switch_changed` also clears `Shared.parked_draft` when `closes_on_switch_off` holds.
@@ -529,7 +540,18 @@ A3 and B1 closed. Each remaining finding and its answer:
 | N2 | A Draft that finishes during a dictation is parked in `arm_command_card`, not through `parked_draft`, so it is not marked restored | R-7e; section 7 marks it there too; AC-6 asserts no keys |
 | N3 | On master today: Esc on "Writing a draft…" does not stop the write; the Draft later appears holding keys and can replace a ticket card he is answering | This spec fixes both: R-15c (closing the writing state ends the Draft, its result discarded) and R-7d (a finished Draft never replaces another card; it parks), with R-7e (no keys); AC-6, AC-6a, AC-14. Lands in slice 2 |
 
-No further pass was run on these answers.
+### Third architect confirmation pass (clean context, on e13331f, code at a2087632): CLOSED, no new blockers
+
+A5 and B-new closed; N1 to N3 handled. Three non-blocking gaps, worded in:
+
+| # | Gap | Answer |
+| --- | --- | --- |
+| W1 | The restore gate "the writing state is still the card on screen" strands a Draft when a dictation's message ("nothing heard") replaced the writing state: after its linger `hide_as` calls `after_kept_panel` with an empty panel, and the gate parks the Draft again every time | Section 7: the gate is "the panel is empty, or the parked Draft's own writing state is on it" |
+| W2 | `writing` cleared only "when its card is armed" stays set for good after an R-7c or R-7d result is parked | Section 7: cleared whenever the result is delivered (armed, parked, failed, or discarded by the cancel mark) |
+| W3 | The cancel mark must belong to its request, or a new request resets it and a closed write reappears beside the new Draft; a close after R-7c parked the result must drop that parked Draft | R-15c's second sentence; section 7: a mark per request, and a close drops a parked result |
+
+The architect pass is closed. The spec is still a draft until the owner answers section 12 and the
+style coordinator the look questions.
 
 **After the answers:** both passes' findings are answered above. The spec is still a draft: Q-1 to
 Q-7 wait for the owner, and the look questions for the style coordinator.
