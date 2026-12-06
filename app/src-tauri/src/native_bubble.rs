@@ -5,7 +5,8 @@
 //! A click opens or closes the quick sheet beside the bubble (slice 3, decided by the runtime
 //! from the view on screen when it handles the click); a click in another app and the start of a
 //! drag close it. Hover and a right-click go to `bubble` (the 400 ms label and the menu, slice
-//! 1b). A drag end snaps through `geometry::snap` and glides into place, saved per screen
+//! 1b). A drag end stays where it was let go, kept inside the usable area (`geometry::drop_at`,
+//! #590), gliding in if it was let go partly outside, saved per screen
 //! arrangement (`bubble_place`), and a screen change places the bubble again (slice 6).
 //! Dictation statuses reach the bubble as its activity (`activity_for`), and "listening" only
 //! from the Recording status, so nothing is ever sent to it between the hotkey's key-down and
@@ -197,7 +198,7 @@ pub fn from_appkit(x: f64, y: f64, height: f64, main_height: f64) -> Point {
     }
 }
 
-/// R-9: the glide into a snapped place.
+/// R-9: the glide into a place (from a drop partly outside, or Reset position).
 pub const GLIDE_MS: u32 = 180;
 
 /// What the app does for one event.
@@ -215,8 +216,10 @@ pub enum Action {
     Clicked,
     /// Closes the sheet if it is still open (R-26, R-43); a drag start also takes the label.
     CloseSheet(Close),
-    /// Let go: the bubble glides to this snapped place, which is saved for the arrangement (R-9).
-    Snapped(Spot),
+    /// The bubble glides to this place: where it was let go, kept inside (R-9, #590), saved for
+    /// the arrangement; or the bottom centre on Reset position (R-11), whose saved place is
+    /// forgotten.
+    Glide(Spot),
     /// Put the bubble here, at once.
     Place(Spot),
     /// The bubble stays where it is, said again in AppKit's points for the screens as they are
@@ -263,12 +266,12 @@ pub fn on_event(
                 x: origin.x + w / 2.0,
                 y: origin.y + h / 2.0,
             };
-            match geometry::snap(centre, &screens.areas) {
-                Some((index, place)) => Action::Snapped(Spot {
+            match geometry::drop_at(centre, &screens.areas) {
+                Some((index, place)) => Action::Glide(Spot {
                     place,
                     area: screens.areas[index],
                 }),
-                // No screen to snap on: back to Rust's place, which stays the one that decides
+                // No screen to drop on: back to Rust's place, which stays the one that decides
                 // where the bubble is (review of PR 513).
                 None => Action::Place(spot),
             }
@@ -312,7 +315,7 @@ pub fn sheet_command(showing: bool, spot: Option<Spot>) -> (bool, Option<PanelSi
 /// during a dictation (R-7), whose pill is beside the bubble (review of PR 456).
 pub fn reset(screens: &Screens, busy: bool) -> Action {
     match screens.start() {
-        Some(start) if !busy => Action::Snapped(start),
+        Some(start) if !busy => Action::Glide(start),
         _ => Action::Nothing,
     }
 }
@@ -320,15 +323,15 @@ pub fn reset(screens: &Screens, busy: bool) -> Action {
 /// Whether an action moves the bubble, so an open sheet, which opened beside the old place, is
 /// closed first (review of PR 456). A drag already closed it at its start.
 pub fn moves(action: &Action) -> bool {
-    matches!(action, Action::Place(_) | Action::Snapped(_))
+    matches!(action, Action::Place(_) | Action::Glide(_))
 }
 
 /// The bubble's side of an action: only `place` (R-47), at once for [`Action::Place`] and with
-/// the 180 ms glide for [`Action::Snapped`].
+/// the 180 ms glide for [`Action::Glide`].
 pub fn command(action: &Action, bubble: &dyn Bubble, main_height: f64) {
     let (spot, glide) = match action {
         Action::Place(spot) | Action::Reaffirm(spot) => (spot, 0),
-        Action::Snapped(spot) => (spot, GLIDE_MS),
+        Action::Glide(spot) => (spot, GLIDE_MS),
         _ => return,
     };
     let (x, y) = to_appkit(spot.place.origin, geometry::CELL, main_height);
@@ -392,7 +395,7 @@ pub mod mac {
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static SHOWN: AtomicBool = AtomicBool::new(false);
     static SPOT: Mutex<Option<Spot>> = Mutex::new(None);
-    /// The saved places (R-9), read once at install and written on each snap and reset.
+    /// The saved places (R-9), read once at install and written on each drop and reset.
     static PLACES: Mutex<Places> = Mutex::new(Places::empty());
     /// The count of saves made, and the last one written to the file.
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -499,7 +502,7 @@ pub mod mac {
         let area = start.area;
         let half = geometry::CELL / 2.0;
         let centre = area.centre();
-        let edge = geometry::snap(centre, &screens.areas).map_or(Edge::Bottom, |(_, p)| p.edge);
+        let edge = geometry::drop_at(centre, &screens.areas).map_or(Edge::Bottom, |(_, p)| p.edge);
         let spot = Spot {
             place: Place {
                 edge,
@@ -597,7 +600,7 @@ pub mod mac {
                 }
                 crate::runtime::close_sheet(app, cause);
             }
-            Action::Snapped(spot) => {
+            Action::Glide(spot) => {
                 save_place(app, &screens, Some(spot));
                 place(app, action, spot, screens.main_height);
             }
@@ -648,7 +651,7 @@ pub mod mac {
             };
             let busy = crate::runtime::bubble_now(&app).busy;
             let action = super::reset(&screens, busy);
-            if let Action::Snapped(start) = action {
+            if let Action::Glide(start) = action {
                 save_place(&app, &screens, None);
                 crate::bubble::mac::dismiss(&app);
                 place(&app, action, start, screens.main_height);
@@ -1215,12 +1218,13 @@ mod tests {
         on_event(event, start(), screens, &Places::default(), false)
     }
 
-    /// AC-21, R-9: a drag end snaps through `geometry::snap` and sends exactly one place command,
+    /// AC-21, R-9, #590 AC-2: a drag end near the left edge is kept inside through
+    /// `geometry::drop_at` (12 pt in, not moved along the edge) and sends exactly one place command,
     /// with the 180 ms glide, in AppKit points.
     #[test]
-    fn a_drag_end_snaps_and_glides_with_one_place_command() {
-        // Let go at the left, a little below the middle.
-        let action = let_go(Point { x: 100.0, y: 422.0 }, &screens());
+    fn a_drag_end_is_kept_inside_and_glides_with_one_place_command() {
+        // Let go partly past the left edge, a little below the middle.
+        let action = let_go(Point { x: -20.0, y: 422.0 }, &screens());
         let want = Spot {
             place: Place {
                 edge: Edge::Left,
@@ -1228,15 +1232,33 @@ mod tests {
             },
             area: screens().areas[0],
         };
-        assert_eq!(action, Action::Snapped(want));
+        assert_eq!(action, Action::Glide(want));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         // 982 - 422 - 96 = 464.
         assert_eq!(*fake.0.borrow(), vec!["place 12 464 180".to_owned()]);
     }
 
+    /// #590 AC-1: a drag end in the middle of the screen stays exactly where it was let go: one
+    /// place command at the drop frame (a glide of no distance, so nothing visibly moves), and
+    /// that is the place saved (`Glide` is the action that saves).
+    #[test]
+    fn a_drag_end_in_the_middle_stays_where_it_was_let_go() {
+        let dropped = Point { x: 600.5, y: 300.0 };
+        let action = let_go(dropped, &screens());
+        let Action::Glide(spot) = action else {
+            panic!("{action:?}");
+        };
+        assert_eq!(spot.place.origin, dropped);
+        assert_eq!(spot.area, screens().areas[0]);
+        let fake = Fake::default();
+        command(&action, &fake, 982.0);
+        let (x, y) = to_appkit(dropped, geometry::CELL, 982.0);
+        assert_eq!(*fake.0.borrow(), vec![format!("place {x} {y} 180")]);
+    }
+
     /// R-7, review of PR 456: a drag that ends during a dictation puts the bubble back where it
-    /// was, at once, so the pill stays beside it; it is not saved (only `Snapped` is).
+    /// was, at once, so the pill stays beside it; it is not saved (only `Glide` is).
     #[test]
     fn a_drag_end_during_a_dictation_goes_back() {
         let (x, y) = to_appkit(Point { x: 100.0, y: 422.0 }, geometry::CELL, 982.0);
@@ -1253,13 +1275,13 @@ mod tests {
 
     /// AC-4 (moving half), R-9, R-10, R-48: on usable areas of 1512 × 913 and 1920 × 1050 pt side
     /// by side, a bubble let go in each corner, on each edge, at the centre, between the screens
-    /// and off every screen snaps where `geometry::snap` says (its corner and tie rules are
+    /// and off every screen lands where `geometry::drop_at` says (its clamp and tie rules are
     /// proved by `hyperme_core::geometry`'s own tests, such as
-    /// `corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top`), inside the usable area
-    /// and 12 pt in; the sheet then opens 8 pt from it toward the screen's middle, and a pill
+    /// `a_drop_in_a_corner_or_partly_off_screen_is_clamped_inside`), inside the usable area
+    /// and 12 pt in; a drop in the middle stays there (#590 AC-1, AC-5); the sheet then opens 8 pt from it toward the screen's middle, and a pill
     /// and a card beside it, never over it and inside the area.
     #[test]
-    fn every_place_let_go_snaps_and_things_grow_away_from_its_edge() {
+    fn every_place_let_go_is_kept_inside_and_things_grow_away_from_its_edge() {
         let small = screens().areas[0];
         let large = Rect {
             x: 1512.0,
@@ -1306,9 +1328,9 @@ mod tests {
                 },
                 &both,
             );
-            let (index, place) = geometry::snap(centre, &both.areas).unwrap();
+            let (index, place) = geometry::drop_at(centre, &both.areas).unwrap();
             let area = both.areas[index];
-            assert_eq!(action, Action::Snapped(Spot { place, area }), "at {x},{y}");
+            assert_eq!(action, Action::Glide(Spot { place, area }), "at {x},{y}");
             let cell = place.cell();
             assert!(area.holds(&cell, geometry::MARGIN - 1e-9), "at {x},{y}");
 
@@ -1416,7 +1438,7 @@ mod tests {
             main_height,
         };
         let spot = Spot {
-            place: geometry::snap(
+            place: geometry::drop_at(
                 Point {
                     x: 1000.0,
                     y: -10.0,
@@ -1444,7 +1466,7 @@ mod tests {
         assert_ne!(*before.0.borrow(), *after.0.borrow());
     }
 
-    /// Review of PR 513: a drop Rust cannot snap (no screen known) sends the bubble back to
+    /// Review of PR 513: a drop Rust cannot place (no screen known) sends the bubble back to
     /// Rust's place, so Swift never keeps a place Rust does not know.
     #[test]
     fn a_drop_with_no_screen_goes_back_to_rusts_place() {
@@ -1468,7 +1490,7 @@ mod tests {
 
     /// Regression coverage for the owner's "the panel is being opened from the old position"
     /// (5 December 2026; passes on master too, the bug was in Swift, which reported a lagging
-    /// frame): a drag to a new place, then a click. The drop's frame snaps to the new place,
+    /// frame): a drag to a new place, then a click. The drop's frame gives the new place,
     /// which is the spot when the click comes (events are handled in order), so the sheet
     /// anchors beside the new place, never the old.
     #[test]
@@ -1492,7 +1514,7 @@ mod tests {
             &Places::default(),
             false,
         );
-        let Action::Snapped(new) = action else {
+        let Action::Glide(new) = action else {
             panic!("{action:?}");
         };
         assert_eq!(new.place.edge, Edge::Right);
@@ -1523,7 +1545,7 @@ mod tests {
     /// Regression coverage around the bug of 5 December 2026 (R-9, R-10; passes on master too,
     /// the bug was in Swift): the owner's arrangement with two screens above and to
     /// the left of the built-in one (negative coordinates). A drop on the upper screen, reported
-    /// in AppKit's bottom-left points, snaps on that screen, and the sheet opens beside the
+    /// in AppKit's bottom-left points, lands on that screen, and the sheet opens beside the
     /// bubble there, inside that screen. A place saved for a screen that is gone from the list
     /// gives the main screen's bottom centre.
     #[test]
@@ -1568,7 +1590,7 @@ mod tests {
             &Places::default(),
             false,
         );
-        let Action::Snapped(spot) = action else {
+        let Action::Glide(spot) = action else {
             panic!("{action:?}");
         };
         assert_eq!(spot.area, screens.areas[2]);
@@ -1607,7 +1629,7 @@ mod tests {
     fn the_bubble_is_told_where_the_open_sheet_lies() {
         let area = screens().areas[0];
         let corner = Spot {
-            place: geometry::snap(
+            place: geometry::drop_at(
                 Point {
                     x: area.right() - 1.0,
                     y: area.bottom() - 1.0,
@@ -1634,12 +1656,12 @@ mod tests {
         assert_eq!(*fake.0.borrow(), vec!["sheet true Some(UpLeft)".to_owned()]);
     }
 
-    /// R-11, R-7, review of PR 456: Reset position glides the bubble to the main screen's bottom
-    /// centre with one place command, and does nothing during a dictation.
+    /// R-11, R-7, review of PR 456, #590 AC-4: Reset position glides the bubble to the main
+    /// screen's bottom centre with one place command, and does nothing during a dictation.
     #[test]
     fn reset_position_glides_home_but_not_during_a_dictation() {
         let action = reset(&screens(), false);
-        assert_eq!(action, Action::Snapped(start()));
+        assert_eq!(action, Action::Glide(start()));
         let fake = Fake::default();
         command(&action, &fake, 982.0);
         assert_eq!(*fake.0.borrow(), vec!["place 708 56 180".to_owned()]);
@@ -1647,7 +1669,7 @@ mod tests {
         assert_eq!(reset(&Screens::default(), false), Action::Nothing);
     }
 
-    /// Review of PR 456: what moves the bubble (Reset position, a screen change, a snap) closes
+    /// Review of PR 456: what moves the bubble (Reset position, a screen change, a drop) closes
     /// an open sheet first (`Close::Moved`; the runtime closes it once); hover, menu and clicks
     /// do not.
     #[test]
