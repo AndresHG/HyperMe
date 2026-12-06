@@ -40,6 +40,12 @@ pub struct SheetKey(pub String);
 #[tauri_specta(event_name = "ask-text")]
 pub struct AskText(pub String);
 
+/// A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
+/// inserts them at the cursor of the focused field.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "edit-text")]
+pub struct EditText(pub String);
+
 /// How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
 /// "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
 #[derive(Clone, Serialize, Type, Event)]

@@ -147,6 +147,13 @@ pub trait Inserter {
     /// Puts back the clipboard kept by [`copy_selection`](Self::copy_selection) when the edit
     /// ends without a paste, unless something else wrote to it since (R-20).
     fn restore_clipboard(&mut self) {}
+
+    /// Whether the last [`paste`](Self::paste) only left the text on the clipboard, because the
+    /// place it was meant for was gone or pasting would have put it in the wrong place (spec 391
+    /// issue 561): the dictation then ends as copied, not pasted, so the user is told.
+    fn only_copied(&mut self) -> bool {
+        false
+    }
 }
 
 /// Identifies the focused element at key-down, for the check before an edit's paste (spec 151,
