@@ -223,17 +223,17 @@ fn main() {
             pill(app.handle())?;
             // Spec 391: the native bubble, before the runtime first settles the pill (so the page
             // never draws the bead beside it).
+            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only: now, or
+            // once a screen appears when there is none at launch (#602).
             #[cfg(target_os = "macos")]
             {
-                let config = runtime::config(app.handle()).ok();
-                native_bubble::mac::install(
-                    app.handle(),
-                    config
-                        .as_deref()
-                        .is_none_or(|c| c.dictation.show_while_idle),
-                );
+                let reset_menu = menu.menu.clone();
+                native_bubble::mac::install(app.handle(), move |app| {
+                    if let Err(e) = add_reset_position(app, &reset_menu) {
+                        tracing::warn!("could not add Reset position: {e}");
+                    }
+                });
             }
-            // Spec 391, R-11: "Reset position" in the menu, with the native bubble only.
             #[cfg(target_os = "macos")]
             if native_bubble::mac::active() {
                 add_reset_position(app.handle(), &menu.menu)?;

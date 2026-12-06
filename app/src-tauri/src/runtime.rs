@@ -2412,6 +2412,16 @@ fn shadow(app: &AppHandle, on: bool) {
     });
 }
 
+/// The native bubble was built after launch (#602, no screen until then): a panel at rest on the
+/// bead settles again, so the bead goes and Hyper is the one bubble (R-45). Anything else on the
+/// panel (a dictation, a card) is left alone; it settles the same way when it ends.
+pub(crate) fn bubble_built(app: &AppHandle) {
+    settle_when(app, |shared| match &shared.view {
+        Some(view) => view.kind == "idle",
+        None => shared.card.card().is_none(),
+    });
+}
+
 /// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
 /// (spec 391) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {

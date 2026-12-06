@@ -160,6 +160,14 @@ impl Mark {
         self.sent_ring.0
     }
 
+    /// The whole mark as last sent, for a bubble that missed the sends (#602).
+    pub fn current(&self) -> Sends {
+        Sends {
+            waiting: Some(self.sent_kind),
+            ring: Some(self.sent_ring),
+        }
+    }
+
     fn sends(&mut self) -> Sends {
         let kind = most_urgent(
             self.items
