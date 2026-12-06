@@ -8,7 +8,7 @@
   import { onMount, tick } from 'svelte';
   import { commands, on, type ChatInfo, type ChatThread, type ChatTurn } from '../lib/ipc';
   import { Button, Menu, type MenuItem } from '../lib/ui';
-  import { dayLabel, timeFormat } from '../lib/format';
+  import { groupByDay, timeFormat } from '../lib/format';
   import Turn from '../lib/pieces/ChatTurn.svelte';
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
@@ -20,13 +20,16 @@
   const DRAFT_LINES = ['Draft saved in Gmail', 'Draft dropped'];
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
+  // The newest chats with no search, for New question: a search in the list never filters them.
+  let recent = $state<ChatThread[]>([]);
   let query = $state('');
   let open = $state<number | null>(null);
   let turns = $state<ChatTurn[]>([]);
   let draft = $state('');
   // The answer streaming from this page, and the thread it belongs to (null until a new
-  // question's thread is known): shown only in that thread (review of PR 348).
-  let asking = $state<{ thread: number | null; question: string; text: string } | null>(null);
+  // question's thread is known): shown only in that thread (review of PR 348). `from` is where it
+  // was asked, so a new question keeps its place while its thread becomes known (review of PR 511).
+  let asking = $state<{ from: number | null; thread: number | null; question: string; text: string } | null>(null);
   let announce = $state('');
   let loads = 0;
   let error = $state('');
@@ -49,31 +52,32 @@
   // New question with nothing asked yet: the page offers the recent chats (L-4).
   const RECENT = 5;
 
-  function byDay(list: ChatThread[]) {
-    const groups: { label: string; items: ChatThread[] }[] = [];
-    for (const t of list) {
-      const label = dayLabel(t.updated_ms);
-      if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
-      groups.at(-1)!.items.push(t);
-    }
-    return groups;
-  }
-  const days = $derived(byDay(threads));
+  const days = $derived(groupByDay(threads, (t) => t.updated_ms));
   // The recent chats by day, like the Chats list: the name and the time (owner, 6 December 2026).
-  const recentDays = $derived(byDay(threads.slice(0, RECENT)));
+  const recentDays = $derived(groupByDay(recent.slice(0, RECENT), (t) => t.updated_ms));
   const full = $derived(turns.length >= MAX_TURNS);
-  const landing = $derived(open === null && !(asking && asking.thread === null));
+  const landing = $derived(open === null && !(asking && asking.from === null));
   // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
   // show as plain text with no live link.
   // Taken from the open thread's own turns, never the list, which a search may leave it out of.
   const mail = $derived(turns.some((t) => t.mail));
 
-  async function load() {
+  // The newest load, so ↵ in the list can wait for a search already sent (review of PR 511).
+  let loading: Promise<void> = Promise.resolve();
+  function load() {
+    loading = run();
+    return loading;
+  }
+  async function run() {
     // A slower earlier search never overwrites a newer one.
     const mine = ++loads;
+    const words = query.trim();
     try {
-      const found = query.trim() ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
-      if (mine === loads) threads = found;
+      const found = words ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
+      if (mine === loads) {
+        threads = found;
+        if (!words) recent = found;
+      }
       error = '';
     } catch (e) {
       if (mine === loads) error = String(e);
@@ -146,11 +150,14 @@
       listBox?.querySelector<HTMLElement>(`#chat-option-${listAt}`)?.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
-      // A search still waiting to run finishes first, so ↵ opens a row of what was typed.
+      // A search still waiting to run, or sent and not answered, finishes first, so ↵ opens a
+      // row of what was typed.
       if (searchTimer !== undefined) {
         clearTimeout(searchTimer);
         searchTimer = undefined;
         await load();
+      } else {
+        await loading;
       }
       const t = threads[listAt];
       if (t) pick(t.id);
@@ -187,7 +194,7 @@
     await tick();
     grow();
     const from = open;
-    asking = { thread: from, question, text: '' };
+    asking = { from, thread: from, question, text: '' };
     announce = '';
     try {
       const id = await commands.chatAsk(from, question);
@@ -209,7 +216,7 @@
     if (open === null || asking) return;
     const last = turns.at(-1);
     const from = open;
-    asking = { thread: from, question: last?.question ?? '', text: '' };
+    asking = { from, thread: from, question: last?.question ?? '', text: '' };
     announce = '';
     try {
       const id = await commands.chatRegenerate(from, model);
@@ -312,6 +319,12 @@
 
 <svelte:window onkeydown={pageKeys} onmousedown={outside} />
 
+<!-- A chat's row, in the Chats list and in New question's recent chats: its name and time. -->
+{#snippet row(t: ChatThread)}
+  <span class="q">{t.title ?? t.question}</span>
+  <span class="time">{timeFormat.format(t.updated_ms)}</span>
+{/snippet}
+
 <section id="chat" aria-labelledby="chat-title">
   <header>
     <div>
@@ -378,8 +391,7 @@
                       tabindex="-1"
                       onclick={() => pick(t.id)}
                     >
-                      <span class="q">{t.title ?? t.question}</span>
-                      <span class="time">{timeFormat.format(t.updated_ms)}</span>
+                      {@render row(t)}
                     </div>
                   {/each}
                 </div>
@@ -408,19 +420,18 @@
         <div class="landing">
           <p class="prompt">Ask Hyper a question</p>
           <p class="lead">Type it below, or say "Hyper, …" anywhere and find it here.</p>
-          {#if threads.length}
+          {#if recent.length}
             <div class="recent">
               {#each recentDays as day (day.label)}
                 <h2>{day.label}</h2>
                 {#each day.items as t (t.id)}
                   <button class="thread" onclick={() => show(t.id)}>
-                    <span class="q">{t.title ?? t.question}</span>
-                    <span class="time">{timeFormat.format(t.updated_ms)}</span>
+                    {@render row(t)}
                   </button>
                 {/each}
               {/each}
             </div>
-            {#if threads.length > RECENT}
+            {#if recent.length > RECENT}
               <button class="link all" onclick={openList}>All chats…</button>
             {/if}
           {/if}
@@ -438,7 +449,7 @@
             {/snippet}
           </Turn>
         {/each}
-        {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
+        {#if asking && (asking.thread === open || (asking.from === null && open === null))}
           <Turn pending question={asking.question} answer={asking.text} plain={mail} onlink={openLink} />
         {/if}
       </div>

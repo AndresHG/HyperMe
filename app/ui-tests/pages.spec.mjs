@@ -1036,6 +1036,82 @@ test('pill-mail-choose', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
 });
 
+// L-3, L-4, review of PR 511: a new question asked with no thread open keeps its streaming answer
+// in view once its thread is known; the landing never comes back mid-answer.
+test('home-chat-new-question-streams', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const old = [{ id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'Capital of Peru?', turns: 1 }];
+    const asked = { id: 2, started_ms: now, updated_ms: now, question: 'When is the offsite?', turns: 1 };
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: () => (window.__answered ? [asked, ...old] : old),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: thread === 2 ? asked.question : 'Capital of Peru?', answer: thread === 2 ? 'At the lake, Friday' : 'Lima', state: 'answered', message: null, model: 'fake', has_audio: false }],
+      chat_ask: () => new Promise((resolve) => { window.__finish = () => { window.__answered = true; resolve(2); }; }),
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing')).toBeVisible();
+  await page.locator('#chat textarea').fill('When is the offsite?');
+  await page.locator('#chat textarea').press('Enter');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#chat .turns')).toContainText('When is the offsite?');
+  // The first progress names the new thread: the answer keeps streaming in view.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake');
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake, Fri']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake, Fri');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeEnabled();
+  // Done: the thread opens with its saved answer.
+  await page.evaluate(() => window.__finish());
+  await expect(page.locator('#chat .turns .answer')).toHaveText('At the lake, Friday');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+});
+
+// L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
+// that search, not of the list before it; New question's recent chats stay unfiltered meanwhile.
+test('home-chat-list-enter-waits-for-search', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // The search answers only when the test lets it.
+      chat_search: ({ query }) => new Promise((resolve) => {
+        window.__answerSearch = () => resolve(threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())));
+      }),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#chat .landing .all').click();
+  await page.locator('#chat-search input').pressSequentially('piano');
+  // The search is sent and has not answered.
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // The recent chats behind a search keep every chat.
+  await page.keyboard.press('Meta+n');
+  await page.locator('#chat-list-button').click();
+  await page.locator('#chat-search input').pressSequentially('garden');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(1);
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
