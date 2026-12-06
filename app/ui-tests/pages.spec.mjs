@@ -2700,8 +2700,10 @@ test('insights-reset', async ({ page }) => {
 
 // #369: the Dictionary page shows one row per word, its misspellings beside it. Saves echo what
 // the page sends, so each check reads the entries `dictionary_save` got. `window.__dictStore`
-// changes the stored list behind the page's back (a word learned, or fixed from History), and
-// `slowSave` makes each save take a while, to race two changes.
+// changes the stored list behind the page's back (a word learned, or fixed from History),
+// `slowSave` makes each save take a while, to race two changes, and `learnAfterRead` stores a list
+// just after the page's next read, before its save (#373). A save whose base is no longer the
+// stored list is refused, as the store does; `refuseSaves` refuses every save.
 async function openDictionary(page, view = {}, overrides = {}) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
@@ -2718,10 +2720,17 @@ async function openDictionary(page, view = {}, overrides = {}) {
     // The order saves and the other dictionary commands finish in.
     window.__dictLog = [];
     let failures = overrides.failSaves ?? 0;
+    window.__learnAfterRead = (entries) => (learnAfterRead = entries);
+    let learnAfterRead = null;
     window.__mockOverrides = {
-      dictionary_view: () => current,
-      dictionary_save: async ({ entries }) => {
+      dictionary_view: () => {
+        const read = current;
+        if (learnAfterRead) [current, learnAfterRead] = [{ ...current, entries: learnAfterRead }, null];
+        return read;
+      },
+      dictionary_save: async ({ base, entries }) => {
         if (overrides.slowSave) await wait(300);
+        if (overrides.refuseSaves || JSON.stringify(base) !== JSON.stringify(current.entries)) return null;
         if (failures > 0) {
           failures--;
           throw 'The dictionary could not be saved.';
@@ -2938,6 +2947,41 @@ test('dictionary-keeps-words-added-elsewhere', async ({ page }) => {
     { written: 'Quorbit', heard: ['corbit'] },
     { written: 'Ruiz', heard: [] },
   ]);
+});
+
+// #373: a word learned between the page's read and its save is not saved away: the store refuses
+// the save, and the page applies its change again to a fresh read.
+test('dictionary-keeps-a-word-learned-mid-save', async ({ page }) => {
+  await openDictionary(page);
+  await page.evaluate(() => window.__learnAfterRead([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__dictLog)).toEqual(['save']);
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix', 'Quorbit', 'Ruiz']);
+});
+
+// #373: when every try is refused, the page says so and shows the list as last read.
+test('dictionary-every-try-refused', async ({ page }) => {
+  await openDictionary(page, {}, { refuseSaves: true });
+  await page.evaluate(() => window.__dictStore([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').length)).toBe(3);
+  await expect(page.locator('#dict-error')).toHaveText('The dictionary changed meanwhile. Try again.');
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix']);
+  for (const h of ['zen trix', 'sun trix', 'sentrix']) await expect(misspelling(page, 'Zentrix', h)).toBeVisible();
 });
 
 // Review of #371: two quick changes both land; the second starts from the first one's result.

@@ -363,8 +363,12 @@ export const commands = {
 	/**  Restarts HyperMe so saved settings take effect. */
 	appRestart: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_restart", undefined, options),
 	dictionaryView: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_view", undefined, options),
-	/**  Saves the list from the page (R-11, R-15). */
-	dictionarySave: (entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_save", { entries }, options),
+	/**
+	 *  Saves the list from the page (R-11, R-15), changed from `base`, the list the page read.
+	 *  `None` when the stored list is no longer `base` (#373): the page reads again and reapplies
+	 *  its change.
+	 */
+	dictionarySave: (base: DictionaryEntry[], entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize | null>("dictionary_save", { base, entries }, options),
 	/**  Import (R-13): a text or CSV file the page read, merged into the list. */
 	dictionaryImport: (name: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_import", { name, text }, options),
 	/**  Export (R-13): writes the list to the Downloads folder and shows it in Finder. */
