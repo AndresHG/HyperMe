@@ -307,6 +307,42 @@ uses the day's token allowance that dictation's cleanup shares, so keep runs few
 printed and written to `target/command-models.md`,
 never to `docs/results/`: copy the numbers there by hand. `cargo test` never runs the bench.
 
+## 9b. Score stage 2 alone: OpenAI Decisions against today's classifier (issue #567)
+
+`--stage2` asks only stage 2, the step that decides "command or dictation, and which kind",
+and scores each classifier on every case in `commands.json`, whether or not stage 1 would have
+decided it; the report also scores the cases stage 1 leaves to stage 2. An answer is right when
+it names a row whose tools hold the case's expected tool, or `dictation` for a dictation case.
+A command routed to dictation is counted on its own: it is the worst miss.
+
+A classifier is either the app's chat model with the app's own prompt (captured from `Stages`,
+so it is the request that ships), as `provider:model[:effort]`, or `openai-decisions:gpt-6-luna`:
+one `choice` question to OpenAI's Decisions API (`POST /v1/decisions`) with the same rows and
+descriptions as choices. The report gives right answers (all, to stage 2, English and Spanish),
+misses by kind, p50 / p90 of the request on a warm connection, tokens and USD per 1,000, and for
+Decisions how many answers sit above each confidence level and how many of those are right.
+Prices: the app's catalogue, else `prices.json` (Decisions charges input tokens only).
+
+The paid run, in your own terminal (reading the keychain shows a dialog; nothing is printed):
+
+```bash
+keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w)
+export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty')
+export OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty')
+unset keys
+CARGO_INCREMENTAL=0 cargo run --release -- --stage2 groq:openai/gpt-oss-20b:low \
+  --stage2 openai-decisions:gpt-6-luna \
+  --stage2 openai:gpt-6-luna:none \
+  --runs 2 --pace-ms 3000
+```
+
+The third row is GPT-6 Luna asked the app's way, as a check on OpenAI's claim that Decisions is
+about ten times faster than the same model through its other APIs. 55 cases, two runs, three
+classifiers: 330 small requests, under USD 0.01 on the OpenAI key, about 35,000 Groq tokens of
+the free plan's 200,000 a day that dictation's cleanup shares, and about 7 minutes (the 3 s pause
+keeps Groq under its free plan's 30 requests a minute). The report goes to
+`target/stage2-classifiers-*.md`, never to `docs/results/`.
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
@@ -359,7 +395,8 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
-| `--commands-file PATH` | `commands.json` | Command cases for `--commands` |
+| `--commands-file PATH` | `commands.json` | Command cases for `--commands` and `--stage2` |
+| `--stage2 MODEL` | none | Score stage 2 alone per classifier (section 9b); repeat to compare |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
 | `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare (also `openai-responses:` and `anthropic-messages:`) |
 | `--pace-ms N` | `1500` | Pause between commands, for per-minute rate limits |
@@ -416,6 +453,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/stt/ws.rs` | What the streaming providers share: socket, reader, end of speech |
 | `src/net.rs` | TCP round trips, `--net` |
 | `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
+| `src/stage2.rs` | `--stage2`: stage 2 alone, today's classifier against OpenAI's Decisions API |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |
