@@ -201,7 +201,9 @@ switch is on (R-1).
   (deleting drafts stays off, spec 97 R-5). There is no retry after ↵; a timeout says "May have
   been saved: check Drafts in Gmail" (not the ticket's wording), and that timeout pauses while
   an approval card from Gmail's server is open after ↵ (spec 166). A saved draft does not close
-  its Reply task (spec 97, R-27).
+  its Reply task (spec 97, R-27). Open in Gmail on that card shall open the mail thread, with
+  the draft inside it, in the thread's own Google account, as Reply does (R-5) (owner, by button,
+  6 December 2026, #609).
 - R-20a. The draft path shall first ask `actions::gate` for `create_draft`, which `run_ticket`
   does not do: a refusal (Off, forbidden, drafts switch off) ends on its card and creates
   nothing; `Gate::Run` (the user's Read) is treated as Confirm, so the card still shows (R-20);

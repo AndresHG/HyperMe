@@ -170,8 +170,11 @@ pub fn pressed(
     open: impl FnOnce(String) -> Result<(), String>,
 ) -> Option<(Step, Said)> {
     if let Step::Saved(link) = step {
-        if let Some(link) = link {
-            let _ = open(link);
+        // On an error, the kind only: never the link, which names the thread and the account.
+        if let Some(link) = link
+            && open(link).is_err()
+        {
+            tracing::warn!("saved draft: Open in Gmail did not open");
         }
         return None;
     }
@@ -1109,11 +1112,11 @@ mod tests {
         assert!(said.fields.is_none() && said.field.is_none());
     }
 
-    /// AC-13, R-20: ↵ or Open in Gmail on the "Draft saved in Gmail" card opens its link. The
+    /// R-20, #609: ↵ or Open in Gmail on the "Draft saved in Gmail" card opens its link. The
     /// command ended at the save, so that card holds no `Said`; the press used to stop there and
     /// open nothing. Every other step still needs its `Said`.
     #[test]
-    fn ac13_open_in_gmail_after_the_save_opens_the_link() {
+    fn r20_open_in_gmail_after_the_save_opens_the_link() {
         let link = "https://mail.google.com/mail/?authuser=me%40example.test#all/t9";
         let mut opened = Vec::new();
         let rest = pressed(Step::Saved(Some(link.to_owned())), None, |l| {
