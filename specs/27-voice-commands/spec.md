@@ -48,9 +48,12 @@ EARS form. "The app" is HyperMe on macOS.
   "Hey Hyper …", "Oye Hyper …"), the app shall strip the name and route the rest to a command.
 - R-3. When neither holds, the app shall paste the dictation as today. The name in the middle of a
   sentence never routes.
-- R-4. The name's misheard forms ("Háiper", "Hiper", "Haiper") shall be a default dictionary entry
-  with heard forms (spec 93), editable on the Dictionary page. This replaces the prefix list of spec
-  151 (R-5); there is one matcher for both.
+- R-4. The name's misheard forms ("Háiper", "Hiper", "Jaiper", "Aiper", "Hayper"; the matcher
+  ignores case and accents, so these also cover "Haiper" and "Jáiper") shall be a default
+  dictionary entry with heard forms (spec 93). A user's own entry for the name on the Dictionary
+  page adds its heard forms to these and never replaces them; the page shows that entry as the
+  user wrote it (issue 607). This replaces the prefix list of spec 151 (R-5); there is one matcher
+  for both.
 - R-5. When a command transcript has a selection (spec 151, R-1) and the pre-filter (R-8) reads it
   as an edit, the app shall run the voice edit of spec 151. Otherwise the selection goes to the
   command as context ("this", R-17).
@@ -302,8 +305,8 @@ EARS form. "The app" is HyperMe on macOS.
   …" and the same with the command key and no name all route to a command; "remind me to call you
   on Monday", "Hyper is our app name" in mid-sentence, "hyperlink this" and "hypertension …" are
   pasted as dictation. (R-1 to R-3, R-6)
-- AC-2. Each default misheard form of the name routes; removing one on the Dictionary page stops it
-  routing. (R-4)
+- AC-2. Each default misheard form of the name routes; removing a form the user added on the
+  Dictionary page stops it routing, and the default forms keep routing (issue 607). (R-4)
 - AC-3. With a selection, "Hyper, make this shorter" runs the spec 151 edit; "Hyper, create a ticket
   for this" sends the selection as context and the card shows it. (R-5, R-17)
 - AC-4. Against a test server, the request carries only the R-30 fields, the narrowed tools for each

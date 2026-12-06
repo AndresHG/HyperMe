@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::commands::route::{Route, route};
-use hyperme_core::dictionary::{Dictionary, NAME, Term, name_term};
+use hyperme_core::dictionary::{Dictionary, NAME, Term, live, name_term};
 
 /// The transcript after the dictionary, as the router sees it (R-2).
 fn heard(dictionary: &Dictionary, transcript: &str) -> String {
@@ -221,6 +221,69 @@ fn the_name_entry_round_trips_through_the_file() {
     let d = with_name();
     assert_eq!(Dictionary::parse(&d.to_text()).terms(), &[name_term()]);
     assert_eq!(Dictionary::check(&[name_term()]), Ok(()));
+}
+
+fn mine_jaiper() -> Dictionary {
+    Dictionary::new(vec![Term {
+        written: NAME.to_owned(),
+        heard: vec!["Jaiper".to_owned()],
+    }])
+}
+
+/// Issue 607, AC-1: a user's own entry for the name adds to the built-in mishearings; both its
+/// heard forms and the built-in ones route. AC-4: the name in mid-sentence still never routes.
+#[test]
+fn a_users_own_name_entry_adds_to_the_built_in_forms() {
+    let d = live(&mine_jaiper());
+    for said in [
+        "Háiper, recuérdame comprar pan",
+        "Jaiper, recuérdame comprar pan",
+    ] {
+        assert_eq!(
+            route(&heard(&d, said), false, false),
+            command("recuérdame comprar pan"),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        route(&heard(&d, "le dije a Jaiper que no"), false, false),
+        Route::Dictation
+    );
+}
+
+/// Issue 607, AC-2: the forms Spanish speech writes for the name route with no entry of the
+/// user's own.
+#[test]
+fn the_spanish_forms_of_the_name_route() {
+    let d = live(&Dictionary::default());
+    for form in ["Jaiper", "Jáiper", "Aiper", "Hayper"] {
+        let said = format!("{form}, add milk");
+        assert_eq!(
+            route(&heard(&d, &said), false, false),
+            command("add milk"),
+            "{said}"
+        );
+    }
+}
+
+/// Issue 607, AC-3: the built-in forms are joined only in the live dictionary, never written
+/// into the user's stored entry (which the Dictionary page lists), and without their entry the
+/// built-in forms still route.
+#[test]
+fn the_stored_name_entry_stays_as_written() {
+    let stored = mine_jaiper();
+    let merged = live(&stored);
+    assert_eq!(stored.terms()[0].heard, ["Jaiper"]);
+    let name = merged.terms().iter().find(|t| t.written == NAME).unwrap();
+    assert!(name.heard.iter().any(|h| h == "Háiper"), "{name:?}");
+    assert_eq!(
+        route(
+            &heard(&live(&Dictionary::default()), "Háiper, add milk"),
+            false,
+            false
+        ),
+        command("add milk")
+    );
 }
 
 /// R-6: the router reads at most the first few words, so its cost does not grow with the
