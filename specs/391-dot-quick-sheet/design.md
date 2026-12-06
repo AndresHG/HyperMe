@@ -556,7 +556,10 @@ These still hold and bind the native bubble and the sheet
   calls `makeKeyWindow` (the panel is non-activating, so HyperMe is not activated); Esc, a
   command's card or the sheet closing clears the flag, and the panel is ordered out and straight
   back in, unable to become key, so the window server hands key status back to the app in front.
-  Not yet measured live (AC-3).
+  Not yet measured live (AC-3). *Issue 606:* ordering the panel out flashed the open sheet, so
+  while anything shows an invisible non-activating panel takes key status and is ordered out
+  instead; the pill's panel is ordered out only when it is empty, and not at all when it is not
+  key.
 - **Sheet keys.** `CardKey` (`card_keys/mod.rs:54`) gains ↑, ↓, ⌘1 to ⌘4 and ⌘↑; Space and letters
   stay out, so they always count as typing and release the keys (R-25).
 - **Ring.** Built in slice 5 as `hyperme_core::waiting_mark::Mark` (pure: what is unseen, the
