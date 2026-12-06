@@ -651,14 +651,10 @@ mod window {
         blocks()
     }
 
-    /// Sets whether Today holds something new when `on` is given; returns the sidebar dot either
-    /// way (the whole mark, spec 391 AC-12), so the page can ask on load.
+    /// The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load.
     #[tauri::command]
     #[specta::specta]
-    pub fn home_attention(app: AppHandle, on: Option<bool>) -> bool {
-        if let Some(on) = on {
-            set_today_new(&app, on);
-        }
+    pub fn home_attention() -> bool {
         crate::waiting_mark::on()
     }
 

@@ -93,7 +93,7 @@
 
   onMount(async () => {
     [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
-    attention = await commands.homeAttention(null);
+    attention = await commands.homeAttention();
     ready = true;
     const pending = await commands.settingsPending();
     if (pending) openSettings(pending);

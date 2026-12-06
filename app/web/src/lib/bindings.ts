@@ -25,11 +25,8 @@ export const commands = {
 	homeSections: (options?: InvokeOptions) => __TAURI_INVOKE<Section[]>("home_sections", undefined, options),
 	/**  The Home page's blocks (R-9). */
 	homeBlocks: (options?: InvokeOptions) => __TAURI_INVOKE<Block[]>("home_blocks", undefined, options),
-	/**
-	 *  Sets whether Today holds something new when `on` is given; returns the sidebar dot either
-	 *  way (the whole mark, spec 391 AC-12), so the page can ask on load.
-	 */
-	homeAttention: (on: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", { on }, options),
+	/**  The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load. */
+	homeAttention: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", undefined, options),
 	homeRefresh: (target: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_refresh", { target }, options),
 	/**  The page's local time zone comes from the page, which knows it (R-7). */
 	homeStats: (utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<StatsView>("home_stats", { utcOffsetMinutes }, options),

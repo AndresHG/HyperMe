@@ -565,7 +565,8 @@ These still hold and bind the native bubble and the sheet
   `ring(on, breathe)` and to Home's dot, set by today's Today signal
   (`tasks/mod.rs:329`) and by new emitters for each waiting source (connector state change to
   "Needs your OK", new dictionary suggestions, a task reaching the roll-over limit), and cleared as
-  R-13 says. `home::set_attention` (`home.rs:580`) reads from it, so Home's dot and the ring agree.
+  R-13 says. Home's dot is sent from the same change-only sends (`waiting_mark::send` calls
+  `home::show_dot` when the ring turns on or off; issue 536), so Home's dot and the ring agree.
 - **Home targets.** Chat gains a target with a thread id (`chats.rs:905` opens `chat`, which shows
   the newest thread).
 - **Preview off.** The native bubble is never created; the pill's page draws the 0.1 bead;
