@@ -70,6 +70,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
   piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
   pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
+- `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
+  (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
+  entry per provider, and a default model for tasks with per-task overrides (not yet approved)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
