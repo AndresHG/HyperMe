@@ -272,13 +272,15 @@ later, as new question kinds behind the same trait, not new traits.
 - R-30. Stage 2 shall move to another way only on the owner's copy, only after his yes to Q-1, and
   only if `flowbench --stage2` (3 runs, the routed cases asked in every run, **at least 30 routed
   cases in each language**, in the rows his setup offers) shows the candidate, on the routed cases
-  that every classifier answered, scored by what the app would do (no single name is dictation;
-  past the deadline is too long): no more commands routed to dictation than today's Groq step; no
+  that every classifier answered, scored by what the app would do (no single name, a refusal or a
+  value outside the list is dictation; past the deadline is too long; any other error is a
+  miss): no more commands routed to dictation than today's Groq step; no
   more dictation routed to commands than Groq; right answers no fewer than Groq's, in English and
   in Spanish; and a p50 no more than 50 ms slower and a p90 no more than 100 ms slower. It
   **wins** (and is recommended) only if, beyond that, it is faster at the median by more than
   50 ms, or right on more cases than the largest spread between runs of either classifier. Rate
-  limits and failures that remain after the retries are reported as availability, not accuracy.
+  limits, 5xx, timeouts and network failures that remain after three tries are availability, not
+  accuracy, and the candidate shall have no more of them than Groq.
   The shipped default stays on the cleanup provider whatever the result: new users have only a
   Groq key. The numbers go to `docs/results/`. *This rule was written before the run.*
 - R-30a. The routed cases shall include, in each language: commands phrased without keywords;
@@ -545,5 +547,14 @@ It passed, with four points before the bench run and before the owner is asked.
 | B11 | A missing key ran without the baseline; keys left exported after Ctrl-C | Any missing key stops the run; README runs in a subshell |
 | B12 | `named` copied from the app | Comment pins it to the app's until R-7 moves it to core |
 | B13 | Warm times favour a classifier on another host | Said in the report and the README; R-31 checks the real cold connections after a switch |
+
+The reviewer confirmed these and found four more, all fixed:
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| B14 | A Decisions refusal or unreadable answer counted as an outage, dropping the case for every classifier | It is an invalid answer, scored as dictation and kept; only retryable failures still failing after three tries are availability; any other error is a miss; test |
+| B15 | Latency over a different set of pairs per classifier | p50 and p90 on the same pairs as accuracy |
+| B16 | R-30 bounded nothing about availability | R-30: no more failures after the retries than Groq. R-30's criteria are part of what the owner approves with this spec, in his own words, before the run counts |
+| B17 | The spread compared runs of different sizes | Computed on the routed cases every classifier answered in every run, with that number shown |
 | 3. Q-1: the retention clause, and what goes where today on his copy | Q-1 rewritten: OpenAI's pages don't say how long requests are kept without zero data retention; today his command details go to Anthropic (Claude Haiku) and the routing words to Groq |
 | 4. Check the first week after a switch from his traces; say how to go back | R-31 and AC-21; the way back is removing `[models.route]` |

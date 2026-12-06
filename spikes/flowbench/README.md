@@ -321,10 +321,11 @@ on, GitHub connected and a calendar that may add events.
 
 An answer is right when it names a row whose tools hold the case's expected tool (a move that may
 be a calendar event accepts either row), or `dictation` for a dictation case. Answers are scored
-by what the app would do: an answer with no single name is dictation, and one later than the
-app's 4 s deadline is "too long". A rate limit, a 5xx, a timeout or a network failure is asked
-again after 5 s and then 15 s, for every classifier alike; what still fails is availability,
-counted apart, and accuracy compares only the (case, run) pairs that every classifier answered.
+by what the app would do: an answer with no single name, a refusal or a value outside the list
+is dictation, one later than the app's 4 s deadline is "too long", and any other error is a miss.
+A rate limit, a 5xx, a timeout or a network failure is asked again after 5 s and then 15 s, for
+every classifier alike; what still fails is availability, counted apart, and accuracy compares
+only the (case, run) pairs that every classifier answered.
 Classifiers take turns going first. The report gives each run apart and the spread between runs,
 which spec 567's R-30 needs.
 
