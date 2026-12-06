@@ -201,6 +201,38 @@ fn tool_switches_override_defaults_and_save() {
     assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off, false).is_err());
 }
 
+/// Issue #380, review of PR 570: Settings offers no read for a custom server's tool that sends
+/// or posts, and refuses to save read for it, so it always shows its preview; other tools keep
+/// read.
+#[test]
+fn settings_never_offers_read_for_a_tool_that_sends() {
+    let mut connectors = config(
+        "[[connectors.custom]]\nid = \"chat\"\nname = \"Team chat\"\nurl = \"https://chat.example.com/mcp\"\nauth = \"none\"\ntools = { ask = [\"send_report\", \"search\"] }\n",
+    )
+    .connectors;
+    let registry = cs::registry(None, &connectors).unwrap();
+    let rows = cs::tool_rows(registry.get("chat").unwrap());
+    let row = |name: &str| rows.iter().find(|r| r.name == name).unwrap();
+    assert!(!row("send_report").read_allowed);
+    assert!(row("search").read_allowed);
+
+    let refused = cs::set_tool(
+        &mut connectors,
+        "chat",
+        "send_report",
+        ToolAccess::Read,
+        false,
+    );
+    assert!(refused.unwrap_err().contains("cannot be set to read"));
+    assert!(
+        connectors
+            .tools
+            .get("chat")
+            .is_none_or(|l| l.read.is_empty())
+    );
+    cs::set_tool(&mut connectors, "chat", "search", ToolAccess::Read, false).unwrap();
+}
+
 /// R-3: an account turns off without disconnecting, and back on.
 #[test]
 fn an_account_turns_off_and_on() {

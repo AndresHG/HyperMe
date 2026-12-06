@@ -426,9 +426,10 @@ pub struct Connector {
     pub tools: ToolLists,
     /// The default for a tool no list in `tools` names: ask before, or off (spec 382 R-12).
     pub unlisted: ToolAccess,
-    /// Tool patterns that start off when no list in `tools` names them, until the user switches
-    /// them on: on a custom server, anything that sends or posts (#380; owner, 6 December 2026).
-    pub unlisted_off: Vec<String>,
+    /// A custom server's guard on tools that send or post ([`send_like`]; #380, owner,
+    /// 6 December 2026): off when no list names them, until the user switches them on, and never
+    /// read, so each call shows its preview and waits for Enter.
+    pub guard_send_like: bool,
     /// The user's switches from Settings (exact tool names), which win over `tools`.
     pub user_tools: ToolLists,
     pub pulls: Vec<Pull>,
@@ -643,20 +644,38 @@ impl Connector {
         if self.forbidden_tools.iter().any(|p| glob(p, tool)) {
             return ToolAccess::Off;
         }
-        self.user_access(tool)
-            .unwrap_or_else(|| self.default_access(tool))
+        let access = self
+            .user_access(tool)
+            .unwrap_or_else(|| self.default_access(tool));
+        if access == ToolAccess::Read && !self.read_allowed(tool) {
+            ToolAccess::Ask
+        } else {
+            access
+        }
     }
 
-    /// The preset's or custom server's default for `tool`: its lists, else off for an
-    /// `unlisted_off` pattern, else `unlisted`.
+    /// Whether `tool` may run without a preview: not a guarded tool that sends or posts
+    /// (#380; CLAUDE.md, anything that sends or posts shows a preview and waits for Enter).
+    pub fn read_allowed(&self, tool: &str) -> bool {
+        !(self.guard_send_like && send_like(tool))
+    }
+
+    /// The preset's or custom server's default for `tool`: its lists, else off for a guarded
+    /// tool that sends or posts, else `unlisted`. Never read where [`Self::read_allowed`] says
+    /// no.
     pub fn default_access(&self, tool: &str) -> ToolAccess {
-        self.tools.listed(tool).unwrap_or_else(|| {
-            if self.unlisted_off.iter().any(|p| glob(p, tool)) {
+        let listed = self.tools.listed(tool).unwrap_or_else(|| {
+            if self.guard_send_like && send_like(tool) {
                 ToolAccess::Off
             } else {
                 self.unlisted
             }
-        })
+        });
+        if listed == ToolAccess::Read && !self.read_allowed(tool) {
+            ToolAccess::Ask
+        } else {
+            listed
+        }
     }
 
     /// The user's switch for `tool`, if they set one. Exact names only; the strictest wins.
@@ -764,19 +783,75 @@ struct ServerFile {
     units: BTreeMap<String, u32>,
 }
 
-/// Tool names that send or post, off on a custom server until the user switches them on
-/// (#380). The send patterns are those the Google preset forbids outright.
-const SEND_LIKE: &[&str] = &[
-    "send_*",
-    "*_send",
-    "*_send_*",
+/// Words that make a tool name one that sends or posts, wherever they stand (#380).
+const SEND_WORDS: &[&str] = &[
+    "send",
     "reply",
-    "reply_*",
+    "respond",
     "forward",
-    "forward_*",
-    "post_*",
-    "publish_*",
+    "post",
+    "publish",
+    "share",
+    "invite",
+    "broadcast",
+    "notify",
+    "tweet",
+    "email",
 ];
+
+/// Things a tool sends when it makes one (`create_message`, `add_comment`).
+const SENT_THINGS: &[&str] = &["message", "comment", "mail", "reaction"];
+
+/// Words that make one of [`SENT_THINGS`].
+const MAKING_WORDS: &[&str] = &["create", "add", "new", "write", "compose", "submit", "make"];
+
+/// First words of a tool that only reads (`get_post`, `list_messages`): never send-like.
+const READING_WORDS: &[&str] = &[
+    "get", "list", "search", "read", "fetch", "find", "query", "view", "describe", "count",
+    "lookup", "show",
+];
+
+/// A tool name's words, lowercased: split on `_`, `-`, `.`, spaces and lower-to-upper case
+/// changes (`postMessage` is `post`, `message`).
+fn words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut lower_before = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            lower_before = false;
+            continue;
+        }
+        if c.is_uppercase() && lower_before && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        lower_before = c.is_lowercase() || c.is_ascii_digit();
+        current.extend(c.to_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// Whether a tool's name says it sends or posts (#380): a sending word anywhere
+/// (`slack_post_message`, `chat_reply`, `sendEmail`, `share-file`), or a making word with a
+/// thing that is sent (`create_message`, `add_comment`), unless its first word only reads
+/// (`get_post`, `list_messages`). Names only: a server's description is its own text.
+pub fn send_like(tool: &str) -> bool {
+    let words = words(tool);
+    if words
+        .first()
+        .is_some_and(|w| READING_WORDS.contains(&w.as_str()))
+    {
+        return false;
+    }
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    has(SEND_WORDS) || (has(MAKING_WORDS) && has(SENT_THINGS))
+}
 
 /// How a custom server signs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -891,7 +966,7 @@ impl CustomServer {
             }],
             tools: self.tools.clone(),
             unlisted: ToolAccess::Ask,
-            unlisted_off: SEND_LIKE.iter().map(|p| (*p).to_owned()).collect(),
+            guard_send_like: true,
             user_tools: ToolLists::default(),
             pulls: Vec::new(),
             forbidden_scopes: Vec::new(),
@@ -1243,7 +1318,7 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
         servers,
         tools: file.tools,
         unlisted,
-        unlisted_off: Vec::new(),
+        guard_send_like: false,
         user_tools: ToolLists::default(),
         pulls: file.pull,
         forbidden_scopes: file.forbidden_scopes,
