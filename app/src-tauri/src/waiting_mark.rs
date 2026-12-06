@@ -238,4 +238,43 @@ mod tests {
             Sends::default()
         );
     }
+
+    /// AC-12, R-13 (issue 536): Home's sidebar dot follows the whole mark. Each waiting source
+    /// lights it with Today holding nothing new; a look at Today (Home's Home page) leaves it on,
+    /// so nothing waiting is cleared unseen; the Waiting tab clears it.
+    #[test]
+    fn each_waiting_item_lights_homes_dot_until_waiting_is_seen() {
+        let connectors = [ConnectorWait {
+            account: "google:personal".into(),
+            server: "gmail".into(),
+            summary: "Google mail wants your OK".into(),
+            at_ms: 1,
+        }];
+        let stale = [StaleWait {
+            task: 7,
+            title: "Call the bank".into(),
+            at_ms: 2,
+        }];
+        let suggestions = [SuggestionWait {
+            written: "HyperMe".into(),
+            heard: "hyper me".into(),
+            at_ms: 3,
+        }];
+        let reads = [
+            unseen_items(&connectors, &[], &[], false, &[]),
+            unseen_items(&[], &stale, &[], false, &[]),
+            unseen_items(&[], &[], &suggestions, false, &[]),
+        ];
+        for items in reads {
+            let mut mark = Mark::new();
+            mark.update(&[]);
+            assert!(!mark.on());
+            mark.update(&items);
+            assert!(mark.on(), "{:?} lights Home's dot", items[0].key);
+            mark.look(Group::Today);
+            assert!(mark.on(), "{:?} stays after a look at Today", items[0].key);
+            mark.look(Group::Waiting);
+            assert!(!mark.on(), "{:?} clears once Waiting is seen", items[0].key);
+        }
+    }
 }
