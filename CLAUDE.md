@@ -70,6 +70,9 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
   piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
   pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
+- `specs/507-deep-runs-trial/`: spec for the deep-runs trial (deep reply drafts in the
+  user's own Claude Code, read-only, behind a switch of its own; the agent's asks on a card);
+  approved by the owner, 6 December 2026; built after 0.3's own work and #561, no date
 - `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
   (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
   entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
