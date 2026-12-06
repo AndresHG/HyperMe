@@ -113,11 +113,13 @@ into = "events"
 # are fetched only on demand, never stored (R-18). search_threads answers {threads: [Thread],
 # ...}; a Thread has id and messages, a Message subject, sender, snippet, internalDate and
 # labelIds. Threads that need the user's approval are held back (omittedContent,
-# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166).
+# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166). The view is
+# THREAD_VIEW_MINIMAL: THREAD_VIEW_METADATA_ONLY sends no subject and no snippet, so every task
+# read "Reply: (no subject)" (live probe of the key names, 6 December 2026).
 [[pull]]
 server = "gmail"
 tool = "search_threads"
-args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_METADATA_ONLY" }
+args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_MINIMAL" }
 keep = ["id", "messages[].subject", "messages[].sender", "messages[].snippet", "messages[].internalDate", "messages[].labelIds"]
 list = "threads"
 fields = { id = "id", subject = "messages.0.subject", sender = "messages.-1.sender", snippet = "messages.-1.snippet", date = "messages.-1.internalDate|messages.-1.date", labels = "messages.-1.labelIds", last_labels = "messages.-1.labelIds" }

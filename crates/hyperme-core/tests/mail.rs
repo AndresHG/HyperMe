@@ -55,9 +55,30 @@ impl FakeGmail {
 
 impl ToolCaller for FakeGmail {
     async fn call(&self, _server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
-        self.calls.lock().unwrap().push((tool.to_owned(), args));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((tool.to_owned(), args.clone()));
         match tool {
-            "search_threads" => Ok(json!({ "threads": self.threads.lock().unwrap().clone() })),
+            "search_threads" => {
+                let mut threads = self.threads.lock().unwrap().clone();
+                // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
+                // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
+                // view, does not.
+                let full = ["THREAD_VIEW_MINIMAL", "THREAD_VIEW_SUMMARY"];
+                if !full.iter().any(|v| args["view"] == *v) {
+                    for message in threads
+                        .iter_mut()
+                        .flat_map(|t| t["messages"].as_array_mut().into_iter().flatten())
+                    {
+                        if let Some(m) = message.as_object_mut() {
+                            m.remove("subject");
+                            m.remove("snippet");
+                        }
+                    }
+                }
+                Ok(json!({ "threads": threads }))
+            }
             "get_thread" => Ok(json!({ "id": "t9", "messageCount": 2, "messages": [
                 { "plaintextBody": "earlier message" },
                 { "plaintextBody": self.body.lock().unwrap().clone() },

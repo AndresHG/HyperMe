@@ -20,6 +20,11 @@
 //! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and removes its sign-in,
 //! reading no mail and no event (specs/381-mail-triage, slice 1).
 //!
+//! `PROBE=1` prints the key names, never a value, of `search_threads` in each of Gmail's views
+//! and of `list_events`. With `APP_ACCOUNT=` (or `APP_ACCOUNT=google:<label>`) it reuses the
+//! installed app's own grant read-only instead of signing in: one Keychain read, nothing written
+//! or deleted, no browser, never a revoke; it refuses every other mode.
+//!
 //! `VIEW_URL=1` (specs/381-mail-triage, slice 3) lists the mail pull once, reads its first thread
 //! with `get_thread`, and prints only the outline of each `viewUrl` (addresses and ids masked)
 //! and the names of any profile or send-as tools: nothing of the mail itself.
@@ -80,8 +85,72 @@ const ACCOUNT: &str = "google:livecheck";
 #[derive(Debug)]
 struct Keychain;
 
+/// `APP_ACCOUNT=<key>` (for example `google:personal`): the check's account reads the installed
+/// app's own grant from the shared item, read-only. Nothing is written to or deleted from the
+/// Keychain: a refreshed token stays in this process, and the grant is never revoked, so the
+/// installed app stays signed in. Without a value, the key names (never values) are listed.
+fn app_account() -> Option<String> {
+    std::env::var("APP_ACCOUNT").ok()
+}
+
+static IN_MEMORY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The shared item, read from the Keychain once per run, so macOS asks at most once.
+static SHARED: std::sync::OnceLock<Option<Value>> = std::sync::OnceLock::new();
+
+fn shared_item() -> Result<Option<Value>, SecretError> {
+    if let Some(cached) = SHARED.get() {
+        return Ok(cached.clone());
+    }
+    let read = read_shared_item()?;
+    let _ = SHARED.set(read.clone());
+    Ok(read)
+}
+
+fn read_shared_item() -> Result<Option<Value>, SecretError> {
+    let out = Command::new("security")
+        .args([
+            "find-generic-password",
+            "-s",
+            SERVICE,
+            "-a",
+            "HyperMe keys",
+            "-w",
+        ])
+        .output()
+        .map_err(|e| SecretError(e.to_string()))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    serde_json::from_slice(&out.stdout)
+        .map(Some)
+        .map_err(|_| SecretError("the shared keychain item is not readable".into()))
+}
+
 impl SecretStore for Keychain {
     fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+        if let (true, Some(app)) = (account == ACCOUNT, app_account()) {
+            if let Some(token) = IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+                return Ok(Some(token));
+            }
+            let keys = shared_item()?.unwrap_or(Value::Null);
+            if app.is_empty() {
+                let names: Vec<&String> = keys
+                    .as_object()
+                    .map(|m| m.keys().filter(|k| k.starts_with("google:")).collect())
+                    .unwrap_or_default();
+                println!("app Google accounts in the shared item: {}", names.len());
+                // One Google account: use it, so the Keychain is asked only once.
+                return Ok(match names.as_slice() {
+                    [only] => keys[only.as_str()].as_str().map(str::to_owned),
+                    _ => None,
+                });
+            }
+            if !app.starts_with("google:") {
+                return Ok(None);
+            }
+            return Ok(keys[app.as_str()].as_str().map(str::to_owned));
+        }
         let out = Command::new("security")
             .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
             .output()
@@ -93,26 +162,20 @@ impl SecretStore for Keychain {
         }
         // The app keeps all of a service's keys in one item (hyperme-platform's keychain.rs);
         // macOS may ask once before this tool may read it.
-        let out = Command::new("security")
-            .args([
-                "find-generic-password",
-                "-s",
-                SERVICE,
-                "-a",
-                "HyperMe keys",
-                "-w",
-            ])
-            .output()
-            .map_err(|e| SecretError(e.to_string()))?;
-        if !out.status.success() {
+        let Some(keys) = shared_item()? else {
             return Ok(None);
-        }
-        let keys: Value = serde_json::from_slice(&out.stdout)
-            .map_err(|_| SecretError("the shared keychain item is not readable".into()))?;
+        };
         Ok(keys[account].as_str().map(str::to_owned))
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
+        // With APP_ACCOUNT nothing is ever written to the Keychain.
+        if app_account().is_some() {
+            if account == ACCOUNT {
+                *IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()) = Some(value.to_owned());
+            }
+            return Ok(());
+        }
         let status = Command::new("security")
             .args([
                 "add-generic-password",
@@ -134,6 +197,13 @@ impl SecretStore for Keychain {
     }
 
     fn delete(&self, account: &str) -> Result<(), SecretError> {
+        // With APP_ACCOUNT nothing is ever deleted from the Keychain.
+        if app_account().is_some() {
+            if account == ACCOUNT {
+                *IN_MEMORY.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
+            return Ok(());
+        }
         let _ = Command::new("security")
             .args(["delete-generic-password", "-s", SERVICE, "-a", account])
             .output();
@@ -178,6 +248,29 @@ fn schema_outline(schema: &Value) -> String {
         return format!("ref {r}");
     }
     format!("{kind}{enums}")
+}
+
+/// Key names only, at every depth (the first item of each list, with the list's length), never
+/// a value: what the probe prints of an answer that may hold mail.
+fn keys_deep(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let keys: Vec<String> = map
+                .iter()
+                .map(|(k, v)| match v {
+                    Value::Object(_) | Value::Array(_) => format!("{k}: {}", keys_deep(v)),
+                    _ => k.clone(),
+                })
+                .collect();
+            format!("{{{}}}", keys.join(", "))
+        }
+        Value::Array(list) => format!(
+            "[{} items; first: {}]",
+            list.len(),
+            list.first().map_or("-".to_owned(), keys_deep)
+        ),
+        _ => "value".to_owned(),
+    }
 }
 
 /// The keys of a JSON value's shape, never its values.
@@ -838,6 +931,32 @@ async fn calendar_write(
 async fn main() {
     let registry = cs::registry(None, &Connectors::default()).expect("built-in presets");
     let google = registry.get("google").expect("google preset").clone();
+    // APP_ACCOUNT runs only the key-name probe: every other mode may change state at Google
+    // (APPROVE, REVOKE, CALENDAR_WRITE) or print more than key names (VIEW_URL, SCHEMAS).
+    if app_account().is_some() {
+        const OTHER_MODES: [&str; 11] = [
+            "REVOKE",
+            "CALENDAR_WRITE",
+            "APPROVE",
+            "VIEW_URL",
+            "LIST_ONLY",
+            "KEEP",
+            "SCHEMAS",
+            "EVENT_ARGS",
+            "DELETE_EVENT",
+            "DESCRIBE",
+            "SERVER",
+        ];
+        let other = OTHER_MODES.iter().any(|v| std::env::var(v).is_ok());
+        let app = app_account().unwrap_or_default();
+        if std::env::var("PROBE").as_deref() != Ok("1")
+            || other
+            || !(app.is_empty() || app.starts_with("google:"))
+        {
+            println!("APP_ACCOUNT runs only with PROBE=1, alone, for a google: account");
+            return;
+        }
+    }
     let store = Arc::new(Keychain);
     let oauth = Arc::new(setup::oauth_client(&google, &*store).expect("client in the keychain"));
     println!("client in keychain: yes");
@@ -853,21 +972,30 @@ async fn main() {
     let keep = std::env::var("KEEP").is_ok_and(|v| v == "1");
     let kept = store.get(ACCOUNT).ok().flatten().is_some();
     let started = Instant::now();
+    if app_account().is_some() && !kept {
+        println!("APP_ACCOUNT: no such app grant; no sign-in started");
+        return;
+    }
     let signed = if kept {
         println!("reusing the kept sign-in");
         oauth.refresh(&*store, ACCOUNT).await.map_err(Into::into)
     } else {
-        setup::sign_in_account(
-            &oauth,
-            &google,
-            &SystemBrowser,
-            &*store,
-            "livecheck",
-            &features,
-            DEFAULT_LISTEN_TIMEOUT,
-        )
-        .await
-        .map(|signed| signed.access)
+        // Straight to the OAuth sign-in: setup::sign_in_account revokes a client in "Testing",
+        // and a revoke would end the owner's own grant.
+        let scopes =
+            hyperme_core::connector_setup::consent_scopes(&google, &features).expect("read scopes");
+        let asked: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        oauth
+            .sign_in_detailed(
+                &SystemBrowser,
+                &*store,
+                ACCOUNT,
+                &asked,
+                DEFAULT_LISTEN_TIMEOUT,
+            )
+            .await
+            .map(|signed| signed.access)
+            .map_err(setup::SetupError::from)
     };
     let token = match signed {
         Ok(token) => token,
@@ -1056,12 +1184,9 @@ async fn main() {
             let args = serde_json::json!({ "query": "in:inbox newer_than:7d", "view": view, "pageSize": 5 });
             match caller.call("gmail", "search_threads", args).await {
                 Ok(a) => println!(
-                    "probe search_threads view={view}: shape {} omitted {} estimate-present {}",
-                    shape(&a),
-                    a.get("omittedContent")
-                        .map(|o| o.to_string())
-                        .unwrap_or_default(),
-                    a.get("resultCountEstimate").is_some()
+                    "probe search_threads view={view}: keys {} omitted-keys {}",
+                    keys_deep(&a),
+                    a.get("omittedContent").map(keys_deep).unwrap_or_default(),
                 ),
                 Err(e) => println!("probe view={view}: {e}"),
             }
