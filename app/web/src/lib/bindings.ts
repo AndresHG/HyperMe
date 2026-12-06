@@ -1887,6 +1887,11 @@ export type HomeInfo = {
 	 *  for the note at the top of Home; the Setup check lists them.
 	 */
 	unknown_settings: number,
+	/**
+	 *  The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+	 *  "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+	 */
+	dictation_key: string,
 };
 
 /**  Home reloads a block or a section (R-22). */

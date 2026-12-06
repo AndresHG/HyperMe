@@ -31,7 +31,7 @@
     { from: 'stale_task', summary: 'Renew the passport', review: { kind: 'today', task: 9 } },
   ];
   const fixtures = {
-    home_info: { history: true, dictionary: true, unknown_settings: 0 },
+    home_info: { history: true, dictionary: true, unknown_settings: 0, dictation_key: 'Fn' },
     home_sections: [
       { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
       { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },

@@ -2,7 +2,7 @@
 //! module decides what hover, the hover timer and a right-click do, so the decisions are
 //! tested without a window; the effects run after the lock is released (review of PR 405).
 
-use hyperme_core::config::{Hotkey, Modifier};
+use hyperme_core::config::{Config, Hotkey, Modifier};
 
 /// R-3: the pointer rests this long on the bubble before the label shows.
 pub const HOVER_MS: u64 = 400;
@@ -34,6 +34,12 @@ pub fn key_name(hotkey: &Hotkey) -> String {
             name
         }
     }
+}
+
+/// The dictation key of `config` as [`key_name`] names it; Fn, the default, when the config
+/// does not load. The bubble's label and Home's hints use it (issue 516).
+pub fn dictation_key(config: Option<&Config>) -> String {
+    config.map_or_else(|| "Fn".to_owned(), |c| key_name(&c.dictation.hotkey))
 }
 
 /// R-3: the label's words.
@@ -238,7 +244,7 @@ pub mod mac {
     use tauri_nspanel::ManagerExt;
 
     use super::{
-        Bubble, Effects, after_hover, enter, hover_label, key_name, menu_position,
+        Bubble, Effects, after_hover, dictation_key, enter, hover_label, menu_position,
         menu_still_wanted, step,
     };
     use crate::{PILL, runtime};
@@ -337,10 +343,7 @@ pub mod mac {
     /// The label for the user's own key (R-3). The waiting count comes with the waiting sources
     /// (slice 5); until then nothing counts as waiting.
     fn label(app: &AppHandle) -> String {
-        let key = runtime::config(app)
-            .map(|config| key_name(&config.dictation.hotkey))
-            .unwrap_or_else(|_| "Fn".to_owned());
-        hover_label(&key, 0)
+        hover_label(&dictation_key(runtime::config(app).ok().as_deref()), 0)
     }
 
     /// The pill's panel made non-resizable and the bubble's decisions ready for the native
@@ -592,6 +595,17 @@ mod tests {
             key: "d".into(),
         };
         assert_eq!(key_name(&letter), "⇧⌘D");
+    }
+
+    /// Issue 516, AC-1: Home's hints name the config's dictation key as the label does, and Fn
+    /// when the config does not load.
+    #[test]
+    fn the_dictation_key_comes_from_the_config() {
+        let text = hyperme_core::config::DEFAULT_CONFIG
+            .replace("hotkey = \"fn\"", "hotkey = \"right_option\"");
+        let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+        assert_eq!(dictation_key(Some(&config)), "Right Option");
+        assert_eq!(dictation_key(None), "Fn");
     }
 
     /// AC-21, AC-3 (menu half), R-5: a right-click (or Control-click, which the native bubble
