@@ -441,10 +441,9 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<PullReport, SyncError> {
-    let args = expand_args(&pull.args, now, zone);
-    let answer = caller.call(&pull.server, &pull.tool, args).await?;
+    let items = event_items(caller, pull, expand_args(&pull.args, now, zone)).await?;
     let mut report = PullReport::default();
-    let (events, skipped) = map_events(&answer, pull, account, zone)?;
+    let (events, skipped) = map_events(&items, pull, account, zone);
     report.skipped = skipped;
     let (from, to) = cache_window(now, zone);
     let before = store.between(Some(account), from, to)?;
@@ -491,22 +490,56 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     Ok(report)
 }
 
-/// The events in a calendar answer, and how many items lacked the fields an event needs.
-fn map_events(
-    answer: &Value,
+/// The items of every page of a calendar pull (issue #554): the pages Google's
+/// `nextPageToken` leads to, within MAX_PAGES. A partial list is an error, so nothing is
+/// replaced or closed from it; so is a page that fails or has the wrong shape.
+async fn event_items<C: ToolCaller>(
+    caller: &C,
     pull: &Pull,
-    account: &str,
-    zone: &dyn Zone,
-) -> Result<(Vec<Event>, usize), String> {
+    args: Value,
+) -> Result<Vec<Value>, SyncError> {
+    let read = |answer: &Value| {
+        items(answer, pull)
+            .map(|page| Some(page.to_vec()))
+            .map_err(SyncError::Failed)
+    };
+    let listed = match &pull.cursor {
+        Some(cursor) => cursor_pages(caller, pull, cursor, args, read).await?,
+        None => {
+            let answer = caller.call(&pull.server, &pull.tool, args).await?;
+            Listed {
+                items: read(&answer)?.unwrap_or_default(),
+                whole: true,
+                total: None,
+            }
+        }
+    };
+    if !listed.whole {
+        return Err(incomplete(pull));
+    }
+    Ok(listed.items)
+}
+
+/// What a pull whose list was partial fails with: nothing changed.
+fn incomplete(pull: &Pull) -> SyncError {
+    SyncError::Failed(format!(
+        "{}: the list was incomplete (more than {MAX_PAGES} pages, or an answer HyperMe \
+         does not read), so nothing changed",
+        pull.tool
+    ))
+}
+
+/// The events among calendar items, and how many items lacked the fields an event needs.
+fn map_events(items: &[Value], pull: &Pull, account: &str, zone: &dyn Zone) -> (Vec<Event>, usize) {
     let mut events = Vec::new();
     let mut skipped = 0;
-    for item in items(answer, pull)? {
+    for item in items {
         match map_event(item, pull, account, zone) {
             Some(event) => events.push(event),
             None => skipped += 1,
         }
     }
-    Ok((events, skipped))
+    (events, skipped)
 }
 
 /// One calendar item as an event, with the pull's fields; `None` without the fields an event
@@ -586,8 +619,8 @@ pub async fn fetch_range<C: ToolCaller>(
         now,
         zone,
     );
-    let answer = caller.call(&pull.server, &pull.tool, args).await?;
-    let (events, _) = map_events(&answer, pull, account, zone)?;
+    let items = event_items(caller, pull, args).await?;
+    let (events, _) = map_events(&items, pull, account, zone);
     Ok(events)
 }
 
@@ -1217,8 +1250,8 @@ pub async fn read_thread<C: ToolCaller>(
         .collect())
 }
 
-/// The most pages an issues pull reads: 1,000 issues at GitHub's 100 a page. Past that the
-/// answer is partial and nothing is closed.
+/// The most pages a pull reads: 1,000 issues at GitHub's 100 a page, 2,500 events at Google's
+/// 250 (issue #554). Past that the answer is partial and nothing is closed or replaced.
 const MAX_PAGES: u32 = 10;
 
 /// What one issues pull did (spec 92 slice 11).
@@ -1310,11 +1343,7 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     // nothing quietly (more than MAX_PAGES pages, or an answer in another shape). GitHub's page
     // path keeps its 0.2 behaviour.
     if pull.cursor.is_some() && !listed.whole {
-        return Err(SyncError::Failed(format!(
-            "{}: the list was incomplete (more than {MAX_PAGES} pages, or an answer HyperMe \
-             does not read), so nothing changed",
-            pull.tool
-        )));
+        return Err(incomplete(pull));
     }
 
     let mut seen: Vec<String> = Vec::new();
@@ -1531,9 +1560,8 @@ async fn list_by_page<C: ToolCaller>(
 }
 
 /// Cursor paging (spec 382 R-22, R-23): the pages of each `over` value in turn (Linear's
-/// `unstarted`, then `started`), each page sending back the cursor the last one gave. Whole only
-/// when every value's last page said there is no more, within MAX_PAGES each; an answer without
-/// its list, without "more", or with more but no cursor stops the listing, and it is partial.
+/// `unstarted`, then `started`). Whole only when every value's pages are; an answer without its
+/// list stops the listing, and it is partial.
 async fn list_by_cursor<C: ToolCaller>(
     caller: &C,
     pull: &Pull,
@@ -1549,50 +1577,20 @@ async fn list_by_cursor<C: ToolCaller>(
             .collect(),
         None => vec![None],
     };
+    let read = |answer: &Value| {
+        Ok(lookup(answer, &pull.list)
+            .and_then(Value::as_array)
+            .cloned())
+    };
     let mut items: Vec<Value> = Vec::new();
     for value in values {
-        let mut next: Option<Value> = None;
-        let mut last = false;
-        for _ in 0..MAX_PAGES {
-            let mut args = expand_args(&pull.args, now, zone);
-            if let Some(map) = args.as_object_mut() {
-                for (name, size) in &pull.page_size {
-                    map.insert(name.clone(), Value::from(*size));
-                }
-                if let Some((arg, value)) = value {
-                    map.insert(arg.to_owned(), Value::String(value.to_owned()));
-                }
-                if let Some(next) = &next {
-                    map.insert(cursor.arg.clone(), next.clone());
-                }
-            }
-            let answer = caller.call(&pull.server, &pull.tool, args).await?;
-            let Some(page) = lookup(&answer, &pull.list).and_then(Value::as_array) else {
-                return Ok(Listed {
-                    items,
-                    whole: false,
-                    total: None,
-                });
-            };
-            items.extend(page.iter().cloned());
-            match lookup(&answer, &cursor.more).and_then(Value::as_bool) {
-                Some(false) => {
-                    last = true;
-                    break;
-                }
-                // More, with a new cursor; a missing, empty or repeated one is partial.
-                Some(true) => match lookup(&answer, &cursor.next) {
-                    Some(Value::String(s))
-                        if !s.is_empty() && next.as_ref().and_then(Value::as_str) != Some(s) =>
-                    {
-                        next = Some(Value::String(s.clone()));
-                    }
-                    _ => break,
-                },
-                None => break,
-            }
+        let mut args = expand_args(&pull.args, now, zone);
+        if let (Some(map), Some((arg, value))) = (args.as_object_mut(), value) {
+            map.insert(arg.to_owned(), Value::String(value.to_owned()));
         }
-        if !last {
+        let listed = cursor_pages(caller, pull, cursor, args, read).await?;
+        items.extend(listed.items);
+        if !listed.whole {
             return Ok(Listed {
                 items,
                 whole: false,
@@ -1603,6 +1601,72 @@ async fn list_by_cursor<C: ToolCaller>(
     Ok(Listed {
         items,
         whole: true,
+        total: None,
+    })
+}
+
+/// Whether an answer says more pages follow: the `more` flag, or, for a cursor without one, a
+/// next cursor in the answer (Google's `nextPageToken`, issue #554). `None` when the flag is
+/// missing or not a flag.
+pub(crate) fn more_follows(cursor: &crate::registry::Cursor, answer: &Value) -> Option<bool> {
+    match &cursor.more {
+        Some(more) => lookup(answer, more).and_then(Value::as_bool),
+        None => Some(
+            lookup(answer, &cursor.next)
+                .and_then(Value::as_str)
+                .is_some_and(|next| !next.is_empty()),
+        ),
+    }
+}
+
+/// The pages of one listing, each sending back the cursor the last one gave, with the pull's
+/// page size. `read` takes a page's items from its answer (`None`: the answer lacks its list).
+/// Whole only when the last page said there is no more, within MAX_PAGES; an answer without
+/// its list, without "more", or with more but a missing, empty or repeated cursor stops the
+/// listing, and it is partial. A call that fails fails the listing.
+async fn cursor_pages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    cursor: &crate::registry::Cursor,
+    mut args: Value,
+    read: impl Fn(&Value) -> Result<Option<Vec<Value>>, SyncError>,
+) -> Result<Listed, SyncError> {
+    if let Some(map) = args.as_object_mut() {
+        for (name, size) in &pull.page_size {
+            map.insert(name.clone(), Value::from(*size));
+        }
+    }
+    let mut items: Vec<Value> = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let mut page_args = args.clone();
+        if let (Some(map), Some(next)) = (page_args.as_object_mut(), &next) {
+            map.insert(cursor.arg.clone(), Value::String(next.clone()));
+        }
+        let answer = caller.call(&pull.server, &pull.tool, page_args).await?;
+        let Some(page) = read(&answer)? else { break };
+        items.extend(page);
+        match more_follows(cursor, &answer) {
+            Some(false) => {
+                return Ok(Listed {
+                    items,
+                    whole: true,
+                    total: None,
+                });
+            }
+            // More, with a new cursor; a missing, empty or repeated one is partial.
+            Some(true) => match lookup(&answer, &cursor.next) {
+                Some(Value::String(s)) if !s.is_empty() && next.as_deref() != Some(s) => {
+                    next = Some(s.clone());
+                }
+                _ => break,
+            },
+            None => break,
+        }
+    }
+    Ok(Listed {
+        items,
+        whole: false,
         total: None,
     })
 }
