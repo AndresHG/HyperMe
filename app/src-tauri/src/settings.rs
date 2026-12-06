@@ -406,6 +406,16 @@ fn toml_string(s: &str) -> String {
     out
 }
 
+/// The config text a Test builds its candidate from: moved to `[models]` first when the start-up
+/// move could not be written, as a saved edit is (spec 560, R-33c), so Test and the saved
+/// choice agree.
+fn moved_text(text: &str) -> String {
+    match config::migrate_models(text) {
+        Ok(Some(migration)) => migration.text,
+        _ => text.to_owned(),
+    }
+}
+
 /// The Commands row's level (spec 560, R-51): a shared word, or empty for "Provider default",
 /// which writes no `reasoning` in `[models.commands]` (R-11c).
 fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
@@ -619,8 +629,8 @@ pub async fn fallback_set(
     let (text, _) = crate::runtime::config_file(&app)
         .load_with_text()
         .map_err(|e| e.to_string())?;
-    let candidate =
-        config::set_fallback(&text, role, Some((&provider, &model))).map_err(|e| e.to_string())?;
+    let candidate = config::set_fallback(&moved_text(&text), role, Some((&provider, &model)))
+        .map_err(|e| e.to_string())?;
     let config = Config::parse(&candidate, &path).map_err(|e| e.to_string())?;
     let keys = provider_keychain();
     let start = Instant::now();
@@ -963,8 +973,9 @@ pub async fn key_test(
             .load_with_text()
             .map_err(|e| e.to_string())?;
         let model = model.unwrap_or_default();
-        let candidate = config::choose_provider(&text, role_named(&role)?, &provider, &model)
-            .map_err(|e| e.to_string())?;
+        let candidate =
+            config::choose_provider(&moved_text(&text), role_named(&role)?, &provider, &model)
+                .map_err(|e| e.to_string())?;
         config = Config::parse(&candidate, &config_path(&app)).map_err(|e| e.to_string())?;
     }
     let keys = provider_keychain();
@@ -1107,6 +1118,31 @@ pub fn app_restart(app: AppHandle) {
 mod tests {
     /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
     /// "Provider default" (empty) leaves no level there, so none is sent.
+    #[test]
+    fn a_test_candidate_comes_from_the_moved_text() {
+        use hyperme_core::config::{Config, Role, Task, choose_provider};
+        // Spec 560, AC-2 (R-33c): an older file whose move was not written, with its own
+        // answers model; Test of a new Commands model keeps that model for Chat.
+        let old =
+            include_str!("../../../crates/hyperme-core/tests/fixtures/config-before-560.toml")
+                .replacen(
+                    "[answers]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"",
+                    "[answers]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"",
+                    1,
+                );
+        assert!(old.contains("gpt-6-luna"));
+        let candidate = choose_provider(
+            &super::moved_text(&old),
+            Role::Commands,
+            "anthropic",
+            "claude-haiku-5-5",
+        )
+        .unwrap();
+        let config = Config::parse(&candidate, std::path::Path::new("config.toml")).unwrap();
+        assert_eq!(config.task(Task::Chat).model, "gpt-6-luna");
+        assert_eq!(config.task(Task::Commands).provider, "anthropic");
+    }
+
     #[test]
     fn the_commands_level_is_set_and_cleared() {
         use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};

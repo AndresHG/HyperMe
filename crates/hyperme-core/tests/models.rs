@@ -349,7 +349,7 @@ fn ac1_an_effort_a_model_cannot_take_is_dropped_and_said() {
         old_answers: effort("low"),
         default: Some(("groq", "openai/gpt-oss-20b", Some("low"))),
         commands: Some(("gemini", "gemini-3.5-flash-lite", None)),
-        note: Some("commands.reasoning_effort dropped: gemini-3.5-flash-lite takes no level"),
+        note: Some("commands.reasoning_effort dropped: gemini-3.5-flash-lite takes no level low"),
     };
     // `moved` compares the in-memory reading of the old file, which drops it the same way.
     let (after, keys) = moved(&case);
@@ -378,21 +378,46 @@ fn ac1_line_endings_and_trailing_lines_stay() {
     );
 }
 
-/// AC-1 (R-33c), the config check: a model derived from an older file that the check refuses
-/// is named by the user's own key, and a bad old effort is reported, not dropped.
+/// AC-1, AC-2 (R-32, R-33c): an older file that loaded before still loads. An effort the old
+/// build sent as written but that is no level the model takes (a typed model's raw `none`, a
+/// word a catalogue model does not list) is dropped and said so; only what the old build also
+/// refused fails, named by the user's own key.
 #[test]
-fn ac1_a_bad_old_file_names_its_own_keys() {
+fn ac1_old_efforts_no_model_takes_are_dropped_and_the_file_loads() {
+    for (name, text, note) in [
+        (
+            "a typed model on groq with none",
+            commands_on(BEFORE, "groq", "my-typed-model", "none"),
+            "commands.reasoning_effort dropped: my-typed-model takes no level none",
+        ),
+        (
+            "gpt-oss with a word it does not list",
+            set_in(BEFORE, "commands", "reasoning_effort", "\"minimal\""),
+            "commands.reasoning_effort dropped: openai/gpt-oss-20b takes no level minimal",
+        ),
+    ] {
+        let before = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(before.task(Task::Commands).reasoning, None, "{name}");
+        let migration = migrate_models(&text).unwrap().unwrap();
+        assert!(
+            migration.moved.iter().any(|k| k == note),
+            "{name}: {:?}",
+            migration.moved
+        );
+        let after = parse(&migration.text).unwrap();
+        assert_eq!(
+            after.task_wire(Task::Commands),
+            ReasoningWire::Omit,
+            "{name}"
+        );
+        assert_eq!(
+            before.task_wire(Task::Chat),
+            after.task_wire(Task::Chat),
+            "{name}"
+        );
+    }
     let error = parse(&set_in(BEFORE, "commands", "provider", "\"speechmatics\"")).unwrap_err();
     assert!(error.contains("[commands] provider"), "{error}");
-    let error = parse(&set_in(
-        BEFORE,
-        "commands",
-        "reasoning_effort",
-        "\"minimal\"",
-    ))
-    .unwrap_err();
-    assert!(error.contains("[commands] reasoning_effort"), "{error}");
-    assert!(error.contains("minimal"), "{error}");
 }
 
 /// AC-1 (R-32a), the owner's file to the letter: the old lines commented out under the note,

@@ -177,7 +177,7 @@ impl Legacy {
 struct Plan {
     default: Option<TaskModel>,
     commands: Option<TaskModel>,
-    /// Old efforts a model that takes no level cannot keep, as log lines (R-32).
+    /// Old efforts no level of the model sends, dropped, as log lines (R-32).
     dropped: Vec<String>,
 }
 
@@ -226,7 +226,7 @@ fn plan(own: &BTreeMap<String, ProviderEntry>, commands: &Legacy, answers: &Lega
             Outcome::Level(level) => level,
             Outcome::Dropped => {
                 dropped.push(format!(
-                    "{section}.reasoning_effort dropped: {model} takes no level"
+                    "{section}.reasoning_effort dropped: {model} takes no level {effort}"
                 ));
                 None
             }
@@ -316,15 +316,15 @@ fn old_wire(
 enum Outcome {
     /// This level, or none.
     Level(Option<String>),
-    /// The model takes no level, so the old effort goes (R-32, logged).
+    /// No level the model takes sends it, so the old effort goes (R-32, logged): a file that
+    /// loaded before always loads.
     Dropped,
 }
 
 /// The shared word that sends what `effort` sent (R-32): the first level the model takes whose
 /// request is the same ([`reasoning_wire`]); none when the old request had no field (R-11c);
-/// `off` for Claude through the compatibility layer, which never thought; dropped, and logged,
-/// on a catalogue model that takes no level; else the word kept, for the config check to accept
-/// or refuse by its old name.
+/// `off` for Claude through the compatibility layer, which never thought; the word itself when
+/// the model takes it; else dropped, and logged, so a file that loaded before still loads.
 fn reasoning_for(
     own: &BTreeMap<String, ProviderEntry>,
     old_provider: &str,
@@ -350,8 +350,8 @@ fn reasoning_for(
     match old {
         Some(ReasoningWire::Omit) => Outcome::Level(None),
         None => Outcome::Level(levels.contains(&"off").then(|| "off".to_owned())),
-        Some(_) if levels.is_empty() => Outcome::Dropped,
-        Some(_) => Outcome::Level(Some(effort.to_owned())),
+        Some(_) if levels.contains(&effort) => Outcome::Level(Some(effort.to_owned())),
+        Some(_) => Outcome::Dropped,
     }
 }
 
