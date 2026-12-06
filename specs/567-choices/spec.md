@@ -1,8 +1,10 @@
 # Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
 
-- **Status:** draft, revised after the architect and critic passes, 6 December 2026. Not
-  approved: no production code until the owner approves it in his own words, and none before spec
-  560's slice 2 has merged (below).
+- **Status:** approved by the owner, 6 December 2026, in his own words in this spec's session:
+  "I approve spec 567". Earlier the same day, through the 0.2 coordinator's question buttons, he
+  chose "Approve, rule included" for this spec with R-30's rule as it stands. No production code
+  before spec 560's slice 2 has merged; the switch of his copy's stage 2 still waits for his
+  answer to Q-1 (below). The bench result is in `docs/results/2026-12-06-stage2-decisions.md`.
 - **Issue:** [#567](https://github.com/AndresHG/HyperMe/issues/567). **Size:** L.
 - **Owner of delivery:** the 0.2 coordinator.
 - **Builds on:** spec 560 (provider layer), **approved** by the owner on 6 December 2026 (PR 562).
