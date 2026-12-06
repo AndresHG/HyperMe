@@ -418,6 +418,12 @@ Then one question: **all as proposed, or change some?** The alternatives below a
 the ones he wants to change. Line 4 is his own answer of 6 December and is not asked again. Lines
 2, 3, 5, 6 and 7 are Q-6, Q-3, Q-1 with Q-5, Q-4, and Q-7 with Q-2.
 
+**The owner's answer (6 December 2026):** "All as proposed", chosen by button in the 0.3
+coordination session after he was shown the seven lines above word for word. So Q-1 to Q-7 take
+their proposals: Q-1 (a), Q-2 close the panel, Q-3 (a) with (d), Q-4 moves with Hyper, Q-5 the
+waiting mark, Q-6 stays until saved or dropped, Q-7 brings back the open one. This answers the
+questions; it is not yet his approval of the spec, which he gives in his own words.
+
 | # | Decision | Why |
 | --- | --- | --- |
 | D-1 | A Draft stays a `card` view and takes the sheet frame; no new view kind | Every #561 rule matched on `card` (about ten places in Rust and the page) holds unchanged; only size, place, linger, parking and rising cards need a Draft check (architect pass, finding 8). The first draft's `draft` view kind and a page inside the sheet were both rejected |
@@ -551,8 +557,10 @@ A5 and B-new closed; N1 to N3 handled. Three non-blocking gaps, worded in:
 | W2 | `writing` cleared only "when its card is armed" stays set for good after an R-7c or R-7d result is parked | Section 7: cleared whenever the result is delivered (armed, parked, failed, or discarded by the cancel mark) |
 | W3 | The cancel mark must belong to its request, or a new request resets it and a closed write reappears beside the new Draft; a close after R-7c parked the result must drop that parked Draft | R-15c's second sentence; section 7: a mark per request, and a close drops a parked result |
 
-The architect pass is closed. The spec is still a draft until the owner answers section 12 and the
-style coordinator the look questions.
+The architect pass is closed. The owner answered section 12 on 6 December 2026 ("All as
+proposed"). The spec is still a draft until he approves it in his own words and the style
+coordinator answers the look questions.
 
-**After the answers:** both passes' findings are answered above. The spec is still a draft: Q-1 to
-Q-7 wait for the owner, and the look questions for the style coordinator.
+**After the answers:** both passes' findings are answered above. Q-1 to Q-7 take their proposals
+(section 12). The spec is still a draft: it waits for the owner's approval in his own words, and the
+look questions for the style coordinator.
