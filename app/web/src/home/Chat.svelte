@@ -49,15 +49,18 @@
   // New question with nothing asked yet: the page offers the recent chats (L-4).
   const RECENT = 5;
 
-  const days = $derived.by(() => {
+  function byDay(list: ChatThread[]) {
     const groups: { label: string; items: ChatThread[] }[] = [];
-    for (const t of threads) {
+    for (const t of list) {
       const label = dayLabel(t.updated_ms);
       if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
       groups.at(-1)!.items.push(t);
     }
     return groups;
-  });
+  }
+  const days = $derived(byDay(threads));
+  // The recent chats by day, like the Chats list: the name and the time (owner, 6 December 2026).
+  const recentDays = $derived(byDay(threads.slice(0, RECENT)));
   const full = $derived(turns.length >= MAX_TURNS);
   const landing = $derived(open === null && !(asking && asking.thread === null));
   // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
@@ -406,13 +409,15 @@
           <p class="prompt">Ask Hyper a question</p>
           <p class="lead">Type it below, or say "Hyper, …" anywhere and find it here.</p>
           {#if threads.length}
-            <h2>Recent</h2>
             <div class="recent">
-              {#each threads.slice(0, RECENT) as t (t.id)}
-                <button class="thread" onclick={() => show(t.id)}>
-                  <span class="q">{t.title ?? t.question}</span>
-                  <span class="time">{dayLabel(t.updated_ms)} · {timeFormat.format(t.updated_ms)}</span>
-                </button>
+              {#each recentDays as day (day.label)}
+                <h2>{day.label}</h2>
+                {#each day.items as t (t.id)}
+                  <button class="thread" onclick={() => show(t.id)}>
+                    <span class="q">{t.title ?? t.question}</span>
+                    <span class="time">{timeFormat.format(t.updated_ms)}</span>
+                  </button>
+                {/each}
               {/each}
             </div>
             {#if threads.length > RECENT}
@@ -499,8 +504,7 @@
   .column, .ask { width: 100%; max-width: 720px; margin-inline: auto; }
   .landing { padding: var(--space-8) 0 var(--space-4); }
   .prompt { font: var(--weight-semibold) var(--text-title2) var(--font-system); margin: 0 0 var(--space-1); }
-  .landing h2 { padding: 0; margin-top: var(--space-6); }
-  .recent { display: flex; flex-direction: column; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); padding: var(--space-1); }
+  .recent { display: flex; flex-direction: column; margin-top: var(--space-6); border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); padding: var(--space-1); }
   .all { margin-top: var(--space-2); }
   .ask { flex: none; padding-top: var(--space-3); }
   .ask .note { margin: 0; padding: var(--space-3); text-align: center; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); background: var(--color-card-bg); }

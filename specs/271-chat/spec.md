@@ -2,8 +2,8 @@
 
 **Status:** approved by the owner, 29 November 2026 ("Approve all three"). Open questions CH-1 to
 CH-5 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md). A layout
-amendment of the Chat page (L-1 to L-6, below) is **proposed, 5 December 2026, waiting for the
-owner's verification**.
+amendment of the Chat page (L-1 to L-6, below) was approved by the owner on 6 December 2026
+("I like this new renders … the drop down looks good … and the rest looks good").
 **Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
 a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
@@ -14,7 +14,7 @@ spec [27](../27-voice-commands/spec.md) R-13 (read class), R-28, R-30, C-6 and s
 [92](../92-daily-tasks/spec.md) R-20 and R-40; spec [96](../96-provider-settings/spec.md) (the
 answers role); spec [98](../98-home-window/spec.md) (Home sections, R-5, R-22);
 [UX.md](../../docs/UX.md), "The pill grows into cards" (answer card).
-**Mockup:** [docs/ux/chat.svg](../../docs/ux/chat.svg) (the first layout); the proposed layout of 5 December 2026 is [docs/ux/chat-page-redesign.html](../../docs/ux/chat-page-redesign.html).
+**Mockup:** [docs/ux/chat.svg](../../docs/ux/chat.svg) (the first layout); the layout of 5 December 2026 (approved 6 December) is [docs/ux/chat-page-redesign.html](../../docs/ux/chat-page-redesign.html).
 
 ## Problem
 
@@ -157,7 +157,7 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - R-26. Chat adds nothing to idle memory or CPU: the store is the history database, the section
   costs nothing while Home is closed (spec 98, R-2).
 
-## Layout amendment (proposed, 5 December 2026, waiting for the owner's verification)
+## Layout amendment (approved by the owner, 6 December 2026)
 
 **Why:** the owner, 5 December 2026: the chat area was too small, and the list of chats stood as a
 second full-height menu beside Home's sidebar ("menu after menu"). At 900 points the conversation
@@ -178,8 +178,8 @@ where things sit, not what they do: R-1 to R-26 and AC-1 to AC-13 hold unchanged
   points wide, with the newest turn in view when it opens and while an answer streams. Each turn
   keeps the look it shares with the quick sheet's Chat tab (spec 391, D-7).
 - L-4. With no thread open (**New question**, or no threads yet), the column shall show "Ask Hyper
-  a question" and the five newest threads as rows; **All chats…** opens the popover of L-2 when
-  there are more.
+  a question" and the five newest threads grouped by day as in L-2, each row the thread's name
+  and time (owner, 6 December 2026); **All chats…** opens the popover of L-2 when there are more.
 - L-5. The field of R-10 shall sit pinned under the column: one line that grows to six as the user
   types, a send button, and the line "↵ to send · ⇧↵ for a new line · hold fn to dictate". The
   20-turn line of R-11 takes its place in a full thread.
@@ -278,4 +278,4 @@ Asked on 29 November 2026 through the 0.2 coordinator; the recommendation is fir
 | D-3 | Calendar content may go to the user's own model provider only when a question needs it (PRD G-3). Task titles and notes may leave the Mac as context for a spoken command or to the user's own language model provider (spec 92, R-40), so `day_context` sending task titles and states to the answers provider is allowed; this spec still sends titles only, never notes (R-15) | Owner, PRD G-3; spec 92 R-40 |
 | D-4 | Short exchanges, not a chat client | PRD section 8 |
 | D-5 | CH-1 to CH-5 as answered above | Owner, 29 November 2026 |
-| D-6 | The Chat page layout of L-1 to L-6: the list of chats in a popover, the thread in one centred column. Proposed, waiting for the owner's verification | This spec's layout amendment, 5 December 2026 |
+| D-6 | The Chat page layout of L-1 to L-6: the list of chats in a popover, the thread in one centred column. Approved: "the drop down looks good … and the rest looks good"; the recent chats by day, name and time | Owner, 6 December 2026 |

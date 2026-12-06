@@ -946,6 +946,9 @@ test('home-chat', async ({ page, baseURL }) => {
   // New question: the page offers the recent chats and the field (L-4).
   await page.keyboard.press('Meta+n');
   await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(2);
+  // By day, like the Chats list: each row the name and the time (owner, 6 December 2026).
+  await expect(page.locator('#chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
+  await expect(page.locator('#chat .landing .recent .thread .time').first()).toHaveText('10:29');
   await expect(page.locator('#chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
   await expect(page).toHaveScreenshot('home-chat-new.png');
   expect(await layoutProblems(page)).toEqual([]);
