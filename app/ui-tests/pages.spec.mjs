@@ -936,9 +936,6 @@ test('pill-disabled-main', async ({ page }) => {
   await page.mouse.up();
 });
 
-// Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
-// the preview. Threads by day, newest first; search ignores case and accents; an answer is
-// plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
 // Issue 516, AC-1 and AC-2: Home's sidebar hint and Chat's composer hint name the user's own
 // dictation key (here Right Option) as the bubble's label does (spec 391, R-3); Rust names it
 // (`bubble::key_name`). AC-3: a key changed in Settings shows once Settings closes.
@@ -962,6 +959,9 @@ test('home-dictation-key', async ({ page }) => {
   await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
 });
 
+// Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
+// the preview. Threads by day, newest first; search ignores case and accents; an answer is
+// plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
 test('home-chat', async ({ page, baseURL }) => {
   await page.addInitScript(() => {
     const now = Date.UTC(2026, 10, 27, 9, 30);
