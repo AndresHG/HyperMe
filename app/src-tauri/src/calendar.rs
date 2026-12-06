@@ -569,7 +569,6 @@ pub async fn read_range<S: Source>(
                     offline = false;
                     // Range, label, count and timing only: never a title, place or link (R-14).
                     tracing::info!(
-                        target: "calendar",
                         from = %from,
                         to = %to,
                         account = %account.label,
@@ -584,7 +583,6 @@ pub async fn read_range<S: Source>(
                     offline &= looks_offline(&error);
                     // The kind only: the error's words may quote the server (R-14).
                     tracing::warn!(
-                        target: "calendar",
                         from = %from,
                         to = %to,
                         account = %account.label,
@@ -1624,6 +1622,44 @@ mod tests {
             assert!(text.contains(&format!("error={kind:?}")), "{kind}: {text}");
             assert!(!text.contains("Dentist"), "{text}");
         }
+    }
+
+    /// The owner's retest after PR 555: a failed fetch's warning reaches the warnings file
+    /// (`~/Library/Logs/HyperMe/warnings.log`) through the app's own subscriber, which keeps
+    /// only HyperMe's targets: a line with the kind, never the error's words.
+    #[tokio::test]
+    async fn a_failed_fetch_reaches_the_warnings_file() {
+        use hyperme_core::warnings::{LineSink, WarningsLayer};
+        use tracing::instrument::WithSubscriber;
+        struct File(Arc<Mutex<Vec<String>>>);
+        impl LineSink for File {
+            fn write_line(&self, line: &str) {
+                self.0.lock().unwrap().push(line.to_owned());
+            }
+        }
+        register_fetch_logs();
+        let file = Arc::new(Mutex::new(Vec::<String>::new()));
+        let warnings = WarningsLayer::new(Arc::new(File(file.clone())), None);
+        let dispatch = hyperme_core::trace::subscriber_layers(Vec::new(), warnings, Vec::new());
+        let fake = Fake {
+            error: Some(SyncError::Failed(TOOK_TOO_LONG.to_owned())),
+            ..Fake::default()
+        };
+        let day = date!(2026 - 12 - 22);
+        read(
+            &Mutex::new(Slot::default()),
+            &fake,
+            &accounts(&["personal"]),
+            day,
+            day + Duration::days(1),
+            true,
+        )
+        .with_subscriber(dispatch)
+        .await;
+        let lines = file.lock().unwrap().join("\n");
+        assert!(lines.contains("range fetch failed"), "{lines}");
+        assert!(lines.contains("account=personal"), "{lines}");
+        assert!(lines.contains("error=timeout"), "{lines}");
     }
 
     /// The timed events shown in `view`, by title.
