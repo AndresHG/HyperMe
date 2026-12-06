@@ -199,12 +199,12 @@ fn choose(
         // Spec 560, R-51: the Commands row edits the commands task's own model.
         let config = Config::parse(text, path)?;
         let current = config.task(Task::Commands);
-        let level = match effort {
-            Some(level) => Some(level.to_owned()),
-            None if current.provider == provider => {
-                config.fitting_level(provider, model, current.reasoning.as_deref())
-            }
-            None => config.fitting_level(provider, model, None),
+        // No level stays none (the provider decides); a level stays when the new model takes
+        // it, else becomes the model's first.
+        let level = match (effort, current.reasoning.as_deref()) {
+            (Some(level), _) => Some(level.to_owned()),
+            (None, None) => None,
+            (None, Some(level)) => config.fitting_level(provider, model, Some(level)),
         };
         return choose_task_model(text, Task::Commands, provider, model, level.as_deref());
     }
@@ -254,8 +254,9 @@ fn choose(
     Ok(out)
 }
 
-/// Sets a task's own model, `[models.<task>]`, to `provider`, `model` and `reasoning` (none
-/// takes the default's level where the model has it, R-21b), adding the section at the end
+/// Sets a task's own model, `[models.<task>]`, to `provider`, `model` and `reasoning` (an
+/// override without a level sends none, so the provider decides: R-21b), adding the section at
+/// the end
 /// when the file has none (spec 560, R-51). A change of provider comments out the section's
 /// endpoint. The result is validated, so a provider or level the model cannot take is refused
 /// and nothing changes.

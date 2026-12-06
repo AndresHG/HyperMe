@@ -110,9 +110,12 @@ impl ConfigFile {
         // lands on `[models]` and the default derived from `[answers]` stays.
         let text: Arc<str> = match crate::config::migrate_models(&text) {
             Ok(Some(migration)) => {
-                if let Err(error) = keep_original(&self.path, &text) {
-                    tracing::warn!("config.toml: could not keep the file before [models]: {error}");
-                }
+                // As at start-up: no move, and so no edit, without the original kept.
+                let backup = self.path.with_extension("toml.before-models");
+                keep_original(&self.path, &text).map_err(|source| ConfigError::Io {
+                    path: backup,
+                    source,
+                })?;
                 tracing::info!(
                     "config.toml: moved {} to [models] (spec 560)",
                     migration.moved.join(", ")
@@ -439,5 +442,24 @@ mod tests {
             std::fs::read_to_string(path.with_extension("toml.before-models")).unwrap(),
             before
         );
+    }
+
+    /// Spec 560, AC-2 (R-33): a Settings edit that would move the file but cannot keep its
+    /// original copy is refused, as at start-up, and the file stays as it was.
+    #[test]
+    fn ac2_an_edit_that_cannot_keep_the_original_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("no-backup");
+        let before = include_str!("../tests/fixtures/config-before-560.toml");
+        std::fs::write(&path, before).unwrap();
+        let file = ConfigFile::new(&path);
+        file.load().unwrap();
+        let dir = path.parent().unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = file.rewrite(|text| config::set_value(text, "cleanup", "model", "\"x\""));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("before-models"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 }

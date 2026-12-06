@@ -363,12 +363,21 @@ impl Config {
         for task in Task::ALL {
             let t = self.task(task);
             let key = |field: &str| format!("{}.{field}", t.section);
+            // Commands call tools, so they need a provider that does tasks. Chat and email ask
+            // in words, as `[answers]` did on any cleanup provider (the server on this Mac, one
+            // added in Settings), so either role will do.
+            let fits = |entry: &ProviderEntry| {
+                entry.roles.contains(&Role::Commands)
+                    || (task != Task::Commands && entry.roles.contains(&Role::Cleanup))
+            };
             let entry = match self.providers.get(&t.provider) {
-                Some(entry) if entry.roles.contains(&Role::Commands) => entry,
+                Some(entry) if fits(entry) => entry,
                 found => {
                     let fitting = self
-                        .providers_for(Role::Commands)
-                        .map(|(id, _)| id)
+                        .providers
+                        .iter()
+                        .filter(|(_, e)| fits(e))
+                        .map(|(id, _)| id.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
                     let why = if found.is_some() {

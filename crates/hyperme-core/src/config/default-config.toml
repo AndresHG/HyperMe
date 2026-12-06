@@ -247,8 +247,8 @@ reasoning = "low"
 # Optional: another endpoint for this provider.
 # endpoint = "https://api.groq.com/openai/v1"
 
-# Optional: a task's own model. Leave a task out to use the default. Without reasoning, a task
-# takes the default's level if its model has it, else the model's first.
+# Optional: a task's own model. Leave a task out to use the default. A task's own model without
+# reasoning sends none, so the provider decides.
 # [models.commands]
 # provider = "anthropic"
 # model = "claude-haiku-5-5"

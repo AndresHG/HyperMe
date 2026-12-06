@@ -78,8 +78,8 @@ fn ac12_a_choice_writes_the_commands_section() {
         ("openai", "gpt-6-luna")
     );
     assert_eq!(task.endpoint, "https://api.openai.com/v1");
-    // On another provider, the model's first (fastest) level, as the row always chose.
-    assert_eq!(task.reasoning.as_deref(), Some("off"));
+    // Spec 560 (R-51): the current level, low, which Luna takes.
+    assert_eq!(task.reasoning.as_deref(), Some("low"));
     assert_eq!(config.task(Task::Chat).provider, "groq");
     assert_eq!(
         (
@@ -261,4 +261,33 @@ fn a_command_key_that_clashes_is_refused() {
     ] {
         assert!(with_keys(hotkey, command).is_ok(), "{hotkey} / {command}");
     }
+}
+
+/// Spec 560 (R-51, R-11c): picking a model keeps "Provider default" (no level) when that is the
+/// current one, keeps a level the new model takes, and otherwise takes the model's first.
+#[test]
+fn a_model_choice_keeps_no_level_or_a_level_the_model_takes() {
+    let none = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
+    );
+    let out = choose_provider(&none, Role::Commands, "openai", "gpt-6-luna").unwrap();
+    assert_eq!(parse(&out).task(Task::Commands).reasoning, None);
+
+    let high = format!("{none}reasoning = \"high\"\n");
+    let out = choose_provider(&high, Role::Commands, "anthropic", "claude-sonnet-5-5").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("high")
+    );
+    let out = choose_provider(&high, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("high")
+    );
+    let lows = format!("{none}reasoning = \"off\"\n");
+    let out = choose_provider(&lows, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("low")
+    );
 }

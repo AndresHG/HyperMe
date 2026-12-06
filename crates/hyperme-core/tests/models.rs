@@ -630,3 +630,37 @@ fn an_override_without_a_level_sends_none_and_not_the_defaults_endpoint() {
         Some("medium")
     );
 }
+
+/// AC-1, AC-2 (R-19 as the old build read it): `[answers]` was checked against the cleanup role,
+/// so an older file with answers on the server on this Mac (or a cleanup server added in
+/// Settings) still loads, moves to `[models.default]` there, and resolves the same; commands
+/// keep needing a provider that does tasks.
+#[test]
+fn ac1_answers_on_a_cleanup_only_provider_still_load_and_move() {
+    let text = set_in(
+        &set_in(BEFORE, "answers", "provider", "\"local\""),
+        "answers",
+        "model",
+        "\"llama3.2\"",
+    );
+    let before = parse(&text).unwrap();
+    let migration = migrate_models(&text).unwrap().unwrap();
+    assert_eq!(
+        section(&migration.text, "default"),
+        Some(owned("local", "llama3.2", Some("low")))
+    );
+    let after = parse(&migration.text).unwrap();
+    for task in Task::ALL {
+        assert_eq!(resolved(&before, task), resolved(&after, task), "{task:?}");
+        assert_eq!(before.task_wire(task), after.task_wire(task), "{task:?}");
+    }
+    assert_eq!(after.task(Task::Chat).provider, "local");
+    assert_eq!(after.task(Task::Commands).provider, "groq");
+
+    let commands_on_local = format!(
+        "{}\n[models.commands]\nprovider = \"local\"\nmodel = \"llama3.2\"\n",
+        DEFAULT_CONFIG
+    );
+    let error = parse(&commands_on_local).unwrap_err();
+    assert!(error.contains("models.commands.provider"), "{error}");
+}

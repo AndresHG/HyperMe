@@ -89,11 +89,11 @@
 
   // A catalogue model's menu comes whole from the app, with "off" only where its protocol takes
   // it (#547: Claude Sonnet 5.5 refuses "off"); a model typed by hand gets "off" and its own.
-  // Voice commands (spec 560): a model with no levels shows no menu; with no level set, the
-  // first choice is "Provider default", which is no level at all ('').
+  // Voice commands (spec 560): a model with no levels shows no menu; otherwise the first choice
+  // is "Provider default", which is no level at all (''), so a saved level can be cleared.
   const efforts = $derived.by(() => {
     const info = shown?.models.find((m) => m.id === activeModel);
-    if (info && role === 'commands' && info.reasoning_effort.length > 0 && !r?.reasoning_effort) {
+    if (info && role === 'commands' && info.reasoning_effort.length > 0) {
       return ['', ...info.reasoning_effort];
     }
     if (info) return info.reasoning_effort;

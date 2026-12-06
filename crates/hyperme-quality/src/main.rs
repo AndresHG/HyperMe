@@ -343,7 +343,8 @@ fn mail(o: &Options) -> Result<(), String> {
     };
     // The thread reader exists only with the 0.3 switch on (spec 381 R-1).
     config.preview.v0_3 = true;
-    let a = config.answers.clone();
+    // Mail drafts and summaries use the email task (spec 560, R-23).
+    let a = config.task(hyperme_core::config::Task::Email);
     let price = config.provider(&a.provider).and_then(|p| {
         let m = p.models.iter().find(|m| m.id == a.model)?;
         Some((
@@ -361,7 +362,7 @@ fn mail(o: &Options) -> Result<(), String> {
         "Answers model: {} `{}`, reasoning {} (config: {config_from})\n{} drafts: {}\n{} summaries: {}\n{} paid requests, and as many judge requests with --judge-model",
         a.provider,
         a.model,
-        a.reasoning_effort,
+        a.reasoning.as_deref().unwrap_or("none set"),
         drafts.len(),
         ids(&drafts),
         summaries.len(),
@@ -386,7 +387,7 @@ fn mail(o: &Options) -> Result<(), String> {
     let cleanup =
         hyperme_providers::any::cleanup_with_fallback(&config, &keys).map_err(|e| e.message)?;
     let model =
-        hyperme_providers::any::answers_model(&config, &keys, &cleanup).map_err(|e| e.message)?;
+        hyperme_providers::any::task_model(&config, &a, &keys, &cleanup).map_err(|e| e.message)?;
     let judge = match &o.judge_model {
         None => None,
         Some(m) => {
@@ -408,7 +409,7 @@ fn mail(o: &Options) -> Result<(), String> {
         }
     };
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
-    let deadline = Duration::from_millis(a.deadline_ms);
+    let deadline = Duration::from_millis(config.answers.deadline_ms);
     let pace = Duration::from_millis(o.pace_ms.unwrap_or(500));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -473,7 +474,7 @@ fn mail(o: &Options) -> Result<(), String> {
         o.network.as_deref().unwrap_or("not stated"),
         a.provider,
         a.model,
-        a.reasoning_effort,
+        a.reasoning.as_deref().unwrap_or("none set"),
         price.map_or("not in catalogue".to_owned(), |(i, o)| format!(
             "{i} and {o} US dollars per million tokens in and out"
         )),
