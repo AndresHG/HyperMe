@@ -893,9 +893,16 @@ test('home-chat', async ({ page, baseURL }) => {
   });
   await open(page, 'home.html#chat');
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
-  const list = page.locator('#chat nav.threads');
+  // Layout amendment of 5 December 2026 (L-1, L-2): no list of chats beside Home's sidebar; it
+  // opens from the Chats button.
+  await expect(page.locator('#chat [role="listbox"]')).toHaveCount(0);
+  await page.locator('#chat-list-button').click();
+  const list = page.locator('#chat [role="listbox"]');
   await expect(list.locator('h2').first()).toHaveText(/Today/);
   await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat-list-button')).toBeFocused();
   // Plain text, never HTML: the tag shows as text and nothing runs; the link is a link.
   const answer = page.locator('#chat .answer').first();
   await expect(answer).toContainText('<img src=x onerror=');
@@ -907,15 +914,47 @@ test('home-chat', async ({ page, baseURL }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://example.com/cita']);
   await expect(page.locator('#chat-not-kept')).toContainText('Chats are not kept');
   // Search folds case and accents.
+  await page.locator('#chat-list-button').click();
   await page.locator('#chat-search input').fill('DENTISTA manana');
   await expect(list.locator('.thread')).toHaveCount(1);
   await page.locator('#chat-search input').fill('');
-  // A thread of 20 turns takes no more.
-  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(list.locator('.thread')).toHaveCount(2);
+  // The list with its search, over the page (L-2).
+  await expect(page).toHaveScreenshot('home-chat-list.png');
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  // Arrows and ↵ open a chat from the search field; the list closes (L-2).
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  // A thread of 20 turns takes no more; the newest turn is in view (L-3).
   await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
   await expect(page.locator('#chat textarea')).toHaveCount(0);
+  await expect(page.locator('#chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
   await expect(page).toHaveScreenshot('home-chat.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // The conversation has most of the width: at 900 points its column is the whole content area,
+  // and at 1400 it stays a readable 720 points, centred (L-3).
+  const column = () => page.locator('#chat .column').boundingBox();
+  expect((await column()).width).toBeGreaterThan(600);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect.poll(async () => (await column()).width).toBe(720);
+  const main = await page.locator('#main').boundingBox();
+  const c = await column();
+  expect(Math.abs(c.x + c.width / 2 - (main.x + main.width / 2))).toBeLessThan(12);
+  await expect(page).toHaveScreenshot('home-chat-wide.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // New question: the page offers the recent chats and the field (L-4).
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(2);
+  // By day, like the Chats list: each row the name and the time (owner, 6 December 2026).
+  await expect(page.locator('#chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
+  await expect(page.locator('#chat .landing .recent .thread .time').first()).toHaveText('10:29');
+  await expect(page.locator('#chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
+  await expect(page).toHaveScreenshot('home-chat-new.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#chat .landing .recent .thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
+  await page.setViewportSize({ width: 900, height: 600 });
   expect(outside).toEqual([]);
   // Leaving the page lets go of the open thread (with Keep chats off it goes, R-20).
   await page.locator('nav a[data-id="history"]').click();
@@ -951,9 +990,13 @@ test('home-chat-mail', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat/5');
-  const list = page.locator('#chat nav.threads');
+  // The list of chats is the Chats pop-up (spec 271, L-2).
+  await page.locator('#chat-list-button').click();
+  const list = page.locator('#chat [role="listbox"]');
   await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
   await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
   const answer = page.locator('#chat .answer').first();
   await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
   await expect(answer.locator('a, b')).toHaveCount(0);
@@ -964,6 +1007,7 @@ test('home-chat-mail', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A search that leaves the open mail thread out of the list changes nothing in it: still no
   // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-list-button').click();
   await page.locator('#chat-search input').fill('Peru');
   await expect(list.locator('.thread')).toHaveCount(1);
   await expect(answer.locator('a, b')).toHaveCount(0);
@@ -992,6 +1036,82 @@ test('pill-mail-choose', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
 });
 
+// L-3, L-4, review of PR 511: a new question asked with no thread open keeps its streaming answer
+// in view once its thread is known; the landing never comes back mid-answer.
+test('home-chat-new-question-streams', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const old = [{ id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'Capital of Peru?', turns: 1 }];
+    const asked = { id: 2, started_ms: now, updated_ms: now, question: 'When is the offsite?', turns: 1 };
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: () => (window.__answered ? [asked, ...old] : old),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: thread === 2 ? asked.question : 'Capital of Peru?', answer: thread === 2 ? 'At the lake, Friday' : 'Lima', state: 'answered', message: null, model: 'fake', has_audio: false }],
+      chat_ask: () => new Promise((resolve) => { window.__finish = () => { window.__answered = true; resolve(2); }; }),
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing')).toBeVisible();
+  await page.locator('#chat textarea').fill('When is the offsite?');
+  await page.locator('#chat textarea').press('Enter');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#chat .turns')).toContainText('When is the offsite?');
+  // The first progress names the new thread: the answer keeps streaming in view.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake');
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake, Fri']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake, Fri');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeEnabled();
+  // Done: the thread opens with its saved answer.
+  await page.evaluate(() => window.__finish());
+  await expect(page.locator('#chat .turns .answer')).toHaveText('At the lake, Friday');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+});
+
+// L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
+// that search, not of the list before it; New question's recent chats stay unfiltered meanwhile.
+test('home-chat-list-enter-waits-for-search', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // The search answers only when the test lets it.
+      chat_search: ({ query }) => new Promise((resolve) => {
+        window.__answerSearch = () => resolve(threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())));
+      }),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#chat .landing .all').click();
+  await page.locator('#chat-search input').pressSequentially('piano');
+  // The search is sent and has not answered.
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // The recent chats behind a search keep every chat.
+  await page.keyboard.press('Meta+n');
+  await page.locator('#chat-list-button').click();
+  await page.locator('#chat-search input').pressSequentially('garden');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(1);
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
@@ -1017,7 +1137,10 @@ test('home-chat-thread', async ({ page }) => {
   });
   const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
   await open(page, 'home.html#chat/1');
-  const list = page.locator('#chat nav.threads');
+  const list = page.locator('#chat [role="listbox"]');
+  // The list of chats opens from the Chats button (layout amendment, L-2).
+  const showList = () => page.locator('#chat-list-button').click();
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
   await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
   // The user goes to the newer thread; a later card of thread 1 opens it again, with the same
@@ -1025,6 +1148,7 @@ test('home-chat-thread', async ({ page }) => {
   await list.locator('.thread', { hasText: 'Typed later' }).click();
   await expect(page.locator('#chat .answer').first()).toHaveText('Newer.');
   await page.evaluate(() => window.openAt('chat/1'));
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
   await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(2);
@@ -1035,8 +1159,118 @@ test('home-chat-thread', async ({ page }) => {
   await expect.poll(() => turnsAsked(1)).toBe(before + 1);
   // An id no longer listed opens the newest thread.
   await page.evaluate(() => window.openAt('chat/99'));
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Typed later');
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  await page.keyboard.press('Escape');
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
+// question offers All chats…; the list is a combobox over a listbox; Tab or a click outside closes
+// it, ↑ wraps, ↵ right after typing opens a row of what was typed, ⌘N closes it; the field grows to
+// six lines, no more; and at 720 by 480 nothing runs out of its box.
+test('home-chat-list-keys', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      chat_search: ({ query }) => threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat');
+  const button = page.locator('#chat-list-button');
+  const list = page.locator('#chat [role="listbox"]');
+  const search = page.locator('#chat-search input');
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+
+  // A combobox over a listbox, the active row named by aria-activedescendant.
+  await button.click();
+  await expect(search).toHaveAttribute('role', 'combobox');
+  await expect(search).toHaveAttribute('aria-controls', 'chat-options');
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  await expect(list.locator('#chat-option-0')).toHaveAttribute('aria-selected', 'true');
+  // ↑ from the first row wraps to the last.
+  await page.keyboard.press('ArrowUp');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-6');
+  await page.keyboard.press('ArrowDown');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  // A click on a day label keeps the list; a click outside closes it.
+  await list.locator('h2').first().click();
+  await expect(list).toHaveCount(1);
+  await page.locator('#chat h1').click();
+  await expect(list).toHaveCount(0);
+  // Tab out of the search closes the list too, so Esc never meets a list left open.
+  await button.click();
+  await page.keyboard.press('Tab');
+  await expect(list).toHaveCount(0);
+  // ↵ right after typing waits for the search: it opens the chat typed, not the old first row.
+  await button.click();
+  await search.pressSequentially('piano');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // ⌘N closes an open list and starts a new question; more than five chats offer All chats….
+  await button.click();
+  await page.keyboard.press('Meta+n');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  // Already in a new question: its button rests; the send button is the page's one violet action.
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeDisabled();
+  await page.locator('#chat .landing .all').click();
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+
+  // The field grows line by line up to six lines, then scrolls.
+  const textarea = page.locator('#chat textarea');
+  const one = (await textarea.boundingBox()).height;
+  await textarea.fill('1\n2\n3');
+  await textarea.dispatchEvent('input');
+  const three = (await textarea.boundingBox()).height;
+  expect(three).toBeGreaterThan(one);
+  await textarea.fill(Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n'));
+  await textarea.dispatchEvent('input');
+  const six = await textarea.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return 6 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom);
+  });
+  await expect.poll(async () => Math.round((await textarea.boundingBox()).height)).toBe(Math.round(six));
+
+  // Home's minimum window: nothing runs out of its box, the list stays inside the window.
+  await textarea.fill('');
+  await textarea.dispatchEvent('input');
+  await page.setViewportSize({ width: 720, height: 480 });
+  await page.locator('#chat .landing .recent .thread').first().click();
+  expect(await layoutProblems(page)).toEqual([]);
+  await button.click();
+  const box = await page.locator('#chat .popover').boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual(480);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  await expect(page).toHaveScreenshot('home-chat-narrow.png');
+  // At every size the list's right edge lines up with the Chats button's, and it opens below the
+  // header's buttons, never over them (style coordinator, PR 511).
+  for (const size of [{ width: 720, height: 480 }, { width: 900, height: 600 }, { width: 1400, height: 800 }]) {
+    await page.setViewportSize(size);
+    const b = await button.boundingBox();
+    const pop = await page.locator('#chat .popover').boundingBox();
+    expect(Math.abs(pop.x + pop.width - (b.x + b.width))).toBeLessThan(1);
+    for (const control of await page.locator('#chat header .tools > *').all()) {
+      const c = await control.boundingBox();
+      if (c) expect(pop.y).toBeGreaterThanOrEqual(c.y + c.height);
+    }
+  }
 });
 
 // The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with
