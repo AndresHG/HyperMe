@@ -3070,6 +3070,11 @@ export type ToolRow = {
 	default: ToolAccess,
 	/**  The user set this tool's switch. */
 	changed: boolean,
+	/**
+	 *  Read is offered: false for a custom server's tool that sends or posts, which always
+	 *  shows its preview (#380).
+	 */
+	read_allowed: boolean,
 };
 
 /**

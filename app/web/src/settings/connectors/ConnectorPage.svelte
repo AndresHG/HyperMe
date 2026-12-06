@@ -229,7 +229,7 @@
           value={t.access}
           onchange={(e) => commands.connectorsSetTool(connector, t.name, e.currentTarget.value as ToolAccess).then(refresh).catch(s.fail)}
         >
-          {#each ACCESS as [value, title] (value)}<option {value}>{title}{value === t.default ? ' (default)' : ''}</option>{/each}
+          {#each ACCESS.filter(([value]) => value !== 'read' || t.read_allowed) as [value, title] (value)}<option {value}>{title}{value === t.default ? ' (default)' : ''}</option>{/each}
         </select>
       </div>
     {:else}
