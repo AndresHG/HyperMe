@@ -226,7 +226,8 @@ the mock. *(live)*: the owner's check on the installed app.
   saving state; the read-first, saved, failed, drafts-off and nothing-saved states keep today's
   linger. Outside and an app switch leave a Draft; Esc (held), Drop, saved, drafts off and the
   switch off each close it once, and the switch off also empties the parking slot. Closing the
-  writing state, then letting the fake write finish, shows nothing and leaves the slot empty. (R-14,
+  writing state, then letting the fake write finish, shows nothing and leaves the slot empty; so
+  does closing it after the result was already parked behind it. (R-14,
   R-14a, R-15, R-15a, R-15b, R-15c)
 - **AC-15** *(pure)* `on_click` with a Draft view returns ParkAndOpenSheet; closing that sheet
   brings the Draft back; `place_current` after a drag gives the sheet frame at the new place.
