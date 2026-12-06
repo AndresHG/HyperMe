@@ -123,7 +123,7 @@ pub enum Step {
     Failed(Target),
     /// The drafts switch is off: ↵ opens the account's page (R-13).
     DraftsOff,
-    /// Saved: ↵ opens it in Gmail when Gmail gave its link (R-20).
+    /// Saved: ↵ opens its thread in Gmail, in its account, when the thread has a link (R-20).
     Saved(Option<String>),
     /// A draft asked in Chat (spec 381 R-23), started once the dictation has ended: the checks,
     /// then the read and the reply, as the button's.
@@ -158,6 +158,27 @@ pub fn end_when_let_go(step: &Step) -> End {
         | Step::Summary(_) => End::Dropped,
         Step::Failed(_) | Step::DraftsOff => End::Failed,
     }
+}
+
+/// ↵ or the main button on a Draft's card, before the steps that need the app: the step and
+/// its `Said` for `main`, or `None` when the press is done here or has nothing to act on.
+/// A saved draft's card holds no `Said` (its command ended at the save), so its Open in Gmail
+/// (R-20) is handled before the `Said` is asked for (#609).
+pub fn pressed(
+    step: Step,
+    said: Option<Said>,
+    open: impl FnOnce(String) -> Result<(), String>,
+) -> Option<(Step, Said)> {
+    if let Step::Saved(link) = step {
+        // On an error, the kind only: never the link, which names the thread and the account.
+        if let Some(link) = link
+            && open(link).is_err()
+        {
+            tracing::warn!("saved draft: Open in Gmail did not open");
+        }
+        return None;
+    }
+    Some((step, said?))
 }
 
 /// Whether the 0.3 switch turned off closes the card holding `step` (R-2): a Draft's card, or
@@ -671,7 +692,7 @@ mod app {
         step: Step,
         said: Option<Said>,
     ) -> Option<(crate::voice_commands::Step, CommandView)> {
-        let said = said?;
+        let (step, said) = pressed(step, said, crate::tasks::tasks_open_meeting)?;
         match step {
             Step::ReadFirst(target) | Step::Failed(target) => Some(write(app, target, said).await),
             Step::DraftsOff => {
@@ -679,12 +700,8 @@ mod app {
                 crate::settings::open(app, "connectors");
                 None
             }
-            Step::Saved(link) => {
-                if let Some(link) = link {
-                    let _ = crate::tasks::tasks_open_meeting(link);
-                }
-                None
-            }
+            // Opened by `pressed`.
+            Step::Saved(_) => None,
             Step::Card(card) => Some(save(app, *card, said).await),
             Step::Start(target) => Some(first(app, target, said).await),
             Step::Pick(choices) => {
@@ -753,7 +770,10 @@ mod app {
         .await;
         let (outcome, said) = said_after(said, &end);
         match end {
-            Ok(DraftEnd::Saved { link }) => {
+            Ok(DraftEnd::Saved { .. }) => {
+                // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                // #609); Gmail's own link for the draft names no account.
+                let link = thread_link_of(app, &place, &card).ok();
                 // The thread keeps the line, never the draft (R-24).
                 crate::mail_summary::saved(app, &card.target);
                 crate::voice_commands::ended(app, outcome, &said, None);
@@ -910,7 +930,13 @@ mod app {
     /// Open the thread in Gmail, from ⌘K on the card (R-18): the mail pull's link for it.
     pub fn open_thread(app: &AppHandle, card: &DraftCard) -> Result<(), String> {
         let place = place(app, &card.target.account)?;
-        let link = place
+        crate::tasks::tasks_open_meeting(thread_link_of(app, &place, card)?)
+    }
+
+    /// The draft's thread in Gmail from the mail pull's link, in the thread's own account: what
+    /// ⌘K's Open in Gmail (R-18) and the saved card's ↵ (R-20, #609) open.
+    fn thread_link_of(app: &AppHandle, place: &Place, card: &DraftCard) -> Result<String, String> {
+        place
             .registry
             .get(&card.connector)
             .into_iter()
@@ -932,8 +958,7 @@ mod app {
                 )
             })
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
-            .ok_or("This thread has no Gmail link")?;
-        crate::tasks::tasks_open_meeting(link)
+            .ok_or_else(|| "This thread has no Gmail link".to_owned())
     }
 
     /// The 0.3 preview switch changed: with it off, an open Draft card closes and creates
@@ -1085,6 +1110,32 @@ mod tests {
         );
         assert_eq!(said.account.as_deref(), Some("google:personal"));
         assert!(said.fields.is_none() && said.field.is_none());
+    }
+
+    /// R-20, #609: ↵ or Open in Gmail on the "Draft saved in Gmail" card opens its link. The
+    /// command ended at the save, so that card holds no `Said`; the press used to stop there and
+    /// open nothing. Every other step still needs its `Said`.
+    #[test]
+    fn r20_open_in_gmail_after_the_save_opens_the_link() {
+        let link = "https://mail.google.com/mail/?authuser=me%40example.test#all/t9";
+        let mut opened = Vec::new();
+        let rest = pressed(Step::Saved(Some(link.to_owned())), None, |l| {
+            opened.push(l);
+            Ok(())
+        });
+        assert!(rest.is_none(), "the card goes");
+        assert_eq!(opened, [link]);
+
+        let target = card(&["alex@example.test"], false, "Hi").target;
+        let mut opened = Vec::new();
+        let mut open = |l: String| {
+            opened.push(l);
+            Ok(())
+        };
+        assert!(pressed(Step::Failed(target.clone()), None, &mut open).is_none());
+        let rest = pressed(Step::Failed(target.clone()), Some(said(&target)), &mut open);
+        assert!(matches!(rest, Some((Step::Failed(_), _))));
+        assert!(opened.is_empty());
     }
 
     /// AC-9, AC-11 (R-17, R-18, R-19 as amended, owner, 4 December 2026): Edit fills an empty
