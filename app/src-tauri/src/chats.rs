@@ -233,7 +233,10 @@ impl Threads for AppHandle {
 /// What a question needs once it is kept: the model and the rest of R-14.
 pub(crate) struct Setup<M> {
     pub model: M,
+    /// The task, its provider and its reasoning level, for the trace (spec 560, R-62).
+    pub task: hyperme_core::config::Task,
     pub provider: String,
+    pub reasoning: Option<String>,
     pub rows: hyperme_core::commands::day::DayRows,
     pub context: hyperme_core::commands::stages::Context,
     pub deadline: std::time::Duration,
@@ -273,7 +276,9 @@ pub(crate) fn setup(
     let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
     Ok(Setup {
         model,
+        task,
         provider: resolved.provider,
+        reasoning: resolved.reasoning,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
@@ -485,8 +490,11 @@ where
         error_kind = tracing::field::Empty,
         day_context_offered = tracing::field::Empty,
         day_context_called = tracing::field::Empty,
-        answers_provider = setup.provider.as_str(),
-        answers_model = setup.model.model(),
+        task = setup.task.key(),
+        task_provider = setup.provider.as_str(),
+        task_model = setup.model.model(),
+        // No level set sends no reasoning field: the provider decides (R-11c).
+        task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
     );
     pending.root = Some(root.clone());
     // The answer's span starts with the request, after a mail turn's read (spec 381 R-33).
@@ -1427,7 +1435,9 @@ mod tests {
         let config = Config::default();
         Ok(Setup {
             model,
+            task: hyperme_core::config::Task::Chat,
             provider: "fake".to_owned(),
+            reasoning: None,
             rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
             context: hyperme_core::commands::stages::Context {
                 now: time::macros::datetime!(2026-11-27 12:00),
@@ -1754,7 +1764,9 @@ mod tests {
         let base = setup(Fake::Hangs)?;
         Ok(Setup {
             model,
+            task: base.task,
             provider: base.provider,
+            reasoning: base.reasoning,
             rows: base.rows,
             context: base.context,
             deadline: base.deadline,
@@ -1946,7 +1958,9 @@ mod tests {
                 let base = setup(Fake::Hangs)?;
                 Ok(Setup {
                     model: &model,
+                    task: base.task,
                     provider: base.provider,
+                    reasoning: base.reasoning,
                     rows: base.rows,
                     context: base.context,
                     deadline: base.deadline,

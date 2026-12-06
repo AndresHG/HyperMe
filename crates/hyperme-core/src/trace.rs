@@ -181,8 +181,11 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
             ("error_kind", Kind::Name),
             ("day_context_offered", Kind::Bool),
             ("day_context_called", Kind::Bool),
-            ("answers_provider", Kind::Name),
-            ("answers_model", Kind::Name),
+            // Spec 560, R-62: the task, its provider, model and reasoning level.
+            ("task", Kind::Name),
+            ("task_provider", Kind::Name),
+            ("task_model", Kind::Name),
+            ("task_reasoning", Kind::Name),
         ],
     ),
     (ROUTE, &[]),
@@ -206,8 +209,11 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
         &[
             ("outcome", Kind::Name),
             ("error_kind", Kind::Name),
-            ("answers_provider", Kind::Name),
-            ("answers_model", Kind::Name),
+            // Spec 560, R-62: the task, its provider, model and reasoning level.
+            ("task", Kind::Name),
+            ("task_provider", Kind::Name),
+            ("task_model", Kind::Name),
+            ("task_reasoning", Kind::Name),
         ],
     ),
     (

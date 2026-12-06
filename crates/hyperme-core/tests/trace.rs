@@ -151,7 +151,7 @@ async fn undeclared_fields_and_text_never_reach_a_trace() {
     assert!(!shown.contains("TextEdit"), "{shown}");
 }
 
-/// Spec 271, AC-11 (R-23): a question leaves one trace of kind `question` with the route and
+/// Spec 271, AC-11 (R-23), spec 560 AC-21 (R-62): a question leaves one trace of kind `question` with the route and
 /// answer stages, whether `day_context` was offered and called, tokens, the model and the
 /// outcome; its text (question, answer, day context) never reaches it.
 #[tokio::test(start_paused = true)]
@@ -168,8 +168,10 @@ async fn a_question_trace_keeps_numbers_and_names_only() {
             outcome = tracing::field::Empty,
             day_context_offered = true,
             day_context_called = tracing::field::Empty,
-            answers_provider = "fake",
-            answers_model = "fake-model",
+            task = "chat",
+            task_provider = "fake",
+            task_model = "fake-model",
+            task_reasoning = "low",
         );
         drop(tracing::info_span!(parent: &root, ROUTE));
         {
@@ -198,7 +200,11 @@ async fn a_question_trace_keeps_numbers_and_names_only() {
     assert_eq!(root.name("outcome"), Some("answered"));
     assert_eq!(root.bool("day_context_offered"), Some(true));
     assert_eq!(root.bool("day_context_called"), Some(true));
-    assert_eq!(root.name("answers_model"), Some("fake-model"));
+    // Spec 560, AC-21 (R-62): the task, its provider, model and level.
+    assert_eq!(root.name("task"), Some("chat"));
+    assert_eq!(root.name("task_provider"), Some("fake"));
+    assert_eq!(root.name("task_model"), Some("fake-model"));
+    assert_eq!(root.name("task_reasoning"), Some("low"));
     let answer = trace.span(ANSWER).unwrap();
     assert_eq!(answer.u64("tokens_in"), Some(120));
     assert_eq!(answer.u64("tokens_out"), Some(9));
