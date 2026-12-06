@@ -1,7 +1,9 @@
 # Chat: where spoken questions and their answers go
 
 **Status:** approved by the owner, 29 November 2026 ("Approve all three"). Open questions CH-1 to
-CH-5 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md).
+CH-5 answered by the owner the same day (Decisions). Slices: [tasks.md](tasks.md). A layout
+amendment of the Chat page (L-1 to L-6, below) was approved by the owner on 6 December 2026
+("I like this new renders … the drop down looks good … and the rest looks good").
 **Issue:** [#271](https://github.com/AndresHG/hyperme/issues/271). **Size:** L (a new Home section,
 a new store, a change to what leaves the Mac: today's tasks and calendar to the answers model).
 **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind the "0.2 preview" switch
@@ -12,7 +14,7 @@ spec [27](../27-voice-commands/spec.md) R-13 (read class), R-28, R-30, C-6 and s
 [92](../92-daily-tasks/spec.md) R-20 and R-40; spec [96](../96-provider-settings/spec.md) (the
 answers role); spec [98](../98-home-window/spec.md) (Home sections, R-5, R-22);
 [UX.md](../../docs/UX.md), "The pill grows into cards" (answer card).
-**Mockup:** [docs/ux/chat.svg](../../docs/ux/chat.svg).
+**Mockup:** [docs/ux/chat.svg](../../docs/ux/chat.svg) (the first layout); the layout of 5 December 2026 (approved 6 December) is [docs/ux/chat-page-redesign.html](../../docs/ux/chat-page-redesign.html).
 
 ## Problem
 
@@ -78,7 +80,8 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
 - R-7. Home shall have a **Chat** section in the sidebar, second: Home, Chat, History, Commands,
   Dictionary, Insights, with ⌘1 to ⌘6 by position (⌘7 for Calendar in 0.3) (CH-4).
 - R-8. Chat shall show threads newest first, grouped by day as History is (spec 98, R-10), each a
-  row with the question's first line and the time; a click or ↵ opens the thread on the right.
+  row with the question's first line and the time; a click or ↵ opens the thread. Where the list
+  sits is L-2 (layout amendment; before it, the list was a column with the thread on its right).
 - R-9. Every question asked by voice shall be kept as a thread in Chat, whether or not ⌘O was
   pressed (CH-1), while Keep chats is on (R-19). The thread is the only place a question's text
   and audio are kept: questions make no history item (spec 27, R-28 as amended 29 November 2026),
@@ -153,6 +156,41 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   answers model; "what's on today?" under 150 ms from release to card (R-6).
 - R-26. Chat adds nothing to idle memory or CPU: the store is the history database, the section
   costs nothing while Home is closed (spec 98, R-2).
+
+## Layout amendment (approved by the owner, 6 December 2026)
+
+**Why:** the owner, 5 December 2026: the chat area was too small, and the list of chats stood as a
+second full-height menu beside Home's sidebar ("menu after menu"). At 900 points the conversation
+had about 370 points. Research and the options weighed:
+[docs/research/2026-12-05-chat-page-layout.md](../../docs/research/2026-12-05-chat-page-layout.md);
+preview: [docs/ux/chat-page-redesign.html](../../docs/ux/chat-page-redesign.html). This changes
+where things sit, not what they do: R-1 to R-26 and AC-1 to AC-13 hold unchanged.
+
+- L-1. Chat shall show no list column beside Home's sidebar. The header keeps the page title and
+  holds, on the right, a **⋯** menu with **Delete chat…** (while a thread is open; it asks once,
+  R-12, with red only on the confirming button), **Chats** and **New question** (⌘N, R-10).
+- L-2. **Chats** shall open a popover under it holding the search field (R-13), focused, and the
+  threads of R-8. ↑ and ↓ move along the rows, ↵ opens the row, a click opens a row; opening a
+  thread, Esc, ⌘N, Tab out of it or a click outside closes the popover, and Esc gives focus back
+  to **Chats**. ↵ right after typing waits for the search to finish. Closing it clears the search.
+  For screen readers the search field is a combobox over a listbox of the rows.
+- L-3. The open thread shall take Home's whole content area in one column, centred, at most 720
+  points wide, with the newest turn in view when it opens and while an answer streams. Each turn
+  keeps the look it shares with the quick sheet's Chat tab (spec 391, D-7).
+- L-4. With no thread open (**New question**, or no threads yet), the column shall show "Ask Hyper
+  a question" and the five newest threads grouped by day as in L-2, each row the thread's name
+  and time (owner, 6 December 2026); **All chats…** opens the popover of L-2 when there are more.
+- L-5. The field of R-10 shall sit pinned under the column: one line that grows to six as the user
+  types, a send button, and the line "↵ to send · ⇧↵ for a new line · hold fn to dictate". The
+  20-turn line of R-11 takes its place in a full thread.
+- L-6. Page tests show Chat in light and dark at 900 by 600 (a thread, the list open), at 1400
+  by 800 (a thread, New question) and at Home's minimum of 720 by 480 (the list open), and check
+  that the column is wider than 600 points at 900 and 720 points, centred, at 1400, and that the
+  list stays inside the window.
+
+Rejected, with reasons in the research note: a collapsible history column (still a second menu
+when open, hidden when closed) and chats nested under Chat in Home's sidebar (mixes navigation and
+content, grows the shared sidebar).
 
 ## Acceptance criteria
 
@@ -240,3 +278,4 @@ Asked on 29 November 2026 through the 0.2 coordinator; the recommendation is fir
 | D-3 | Calendar content may go to the user's own model provider only when a question needs it (PRD G-3). Task titles and notes may leave the Mac as context for a spoken command or to the user's own language model provider (spec 92, R-40), so `day_context` sending task titles and states to the answers provider is allowed; this spec still sends titles only, never notes (R-15) | Owner, PRD G-3; spec 92 R-40 |
 | D-4 | Short exchanges, not a chat client | PRD section 8 |
 | D-5 | CH-1 to CH-5 as answered above | Owner, 29 November 2026 |
+| D-6 | The Chat page layout of L-1 to L-6: the list of chats in a popover, the thread in one centred column. Approved: "the drop down looks good … and the rest looks good"; the recent chats by day, name and time | Owner, 6 December 2026 |
