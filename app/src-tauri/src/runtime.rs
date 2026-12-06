@@ -840,7 +840,6 @@ async fn forward_audio(
 ) {
     let mut last = Instant::now() - LEVEL_EVERY;
     let mut bubble = crate::native_bubble::LevelGate::default();
-    let native = crate::native_bubble::mac::active();
     while let Some(event) = frames.recv().await {
         if let Event::Audio(frame) = &event
             && last.elapsed() >= LEVEL_EVERY
@@ -854,7 +853,8 @@ async fn forward_audio(
             }
             // Spec 391: the same number to the native bubble, only once it listens (after the
             // Recording status, so never on the key-down path), at most 30 a second.
-            if native {
+            // Read each time: Hyper may be built after launch (#602).
+            if crate::native_bubble::mac::active() {
                 bubble_level(&app, &mut bubble, level);
             }
         }
@@ -883,6 +883,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 keys_back.then_some(shared.generation),
             )
         });
+        if status == Status::Idle {
+            crate::native_bubble::mac::dictation_ended(&app);
+        }
         let idle_box = idle_box.map(|(target, keys_back)| {
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
             // Esc in the box during its dictation: the sheet's keys come back now.
@@ -2409,6 +2412,16 @@ fn shadow(app: &AppHandle, on: bool) {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             on_panel(&app, |panel| panel.as_panel().invalidateShadow());
         }
+    });
+}
+
+/// The native bubble was built after launch (#602, no screen until then): a panel at rest on the
+/// bead settles again, so the bead goes and Hyper is the one bubble (R-45). Anything else on the
+/// panel (a dictation, a card) is left alone; it settles the same way when it ends.
+pub(crate) fn bubble_built(app: &AppHandle) {
+    settle_when(app, |shared| match &shared.view {
+        Some(view) => view.kind == "idle",
+        None => shared.card.card().is_none(),
     });
 }
 
