@@ -64,7 +64,9 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   pointer over it; it then shrinks back into the dot. The thread stays in Chat (R-9).
 - R-5. While the answer card is open, a new dictation that starts with the name shall continue
   the same thread as a follow-up (CH-1). A dictation without the name pastes as usual and closes
-  the card.
+  the card. *Amended 6 December 2026 (owner, issue 561; spec 391 R-26):* while Hyper is on screen
+  it leaves the card open, and its answer keeps streaming; the card closes, and its thread goes
+  under R-20, when another card takes its place or it closes as usual.
 
 ### "What's on today?"
 
