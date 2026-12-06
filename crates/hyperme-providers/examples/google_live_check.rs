@@ -20,6 +20,11 @@
 //! `get_thread` and `create_draft`. `LIST_ONLY=1` stops after the tool lists and removes its sign-in,
 //! reading no mail and no event (specs/381-mail-triage, slice 1).
 //!
+//! `PROBE=1` prints the key names, never a value, of `search_threads` in each of Gmail's views
+//! and of `list_events`. With `APP_ACCOUNT=` (or `APP_ACCOUNT=google:<label>`) it reuses the
+//! installed app's own grant read-only instead of signing in: one Keychain read, nothing written
+//! or deleted, no browser, never a revoke; it refuses every other mode.
+//!
 //! `VIEW_URL=1` (specs/381-mail-triage, slice 3) lists the mail pull once, reads its first thread
 //! with `get_thread`, and prints only the outline of each `viewUrl` (addresses and ids masked)
 //! and the names of any profile or send-as tools: nothing of the mail itself.
@@ -141,6 +146,9 @@ impl SecretStore for Keychain {
                     _ => None,
                 });
             }
+            if !app.starts_with("google:") {
+                return Ok(None);
+            }
             return Ok(keys[app.as_str()].as_str().map(str::to_owned));
         }
         let out = Command::new("security")
@@ -242,7 +250,6 @@ fn schema_outline(schema: &Value) -> String {
     format!("{kind}{enums}")
 }
 
-/// The keys of a JSON value's shape, never its values.
 /// Key names only, at every depth (the first item of each list, with the list's length), never
 /// a value: what the probe prints of an answer that may hold mail.
 fn keys_deep(value: &Value) -> String {
@@ -266,6 +273,7 @@ fn keys_deep(value: &Value) -> String {
     }
 }
 
+/// The keys of a JSON value's shape, never its values.
 fn shape(value: &Value) -> String {
     match value {
         Value::Object(map) => {
@@ -923,13 +931,31 @@ async fn calendar_write(
 async fn main() {
     let registry = cs::registry(None, &Connectors::default()).expect("built-in presets");
     let google = registry.get("google").expect("google preset").clone();
-    if app_account().is_some()
-        && (std::env::var("PROBE").as_deref() != Ok("1")
-            || std::env::var("REVOKE").is_ok()
-            || std::env::var("CALENDAR_WRITE").is_ok())
-    {
-        println!("APP_ACCOUNT runs only with PROBE=1, never with REVOKE or CALENDAR_WRITE");
-        return;
+    // APP_ACCOUNT runs only the key-name probe: every other mode may change state at Google
+    // (APPROVE, REVOKE, CALENDAR_WRITE) or print more than key names (VIEW_URL, SCHEMAS).
+    if app_account().is_some() {
+        const OTHER_MODES: [&str; 11] = [
+            "REVOKE",
+            "CALENDAR_WRITE",
+            "APPROVE",
+            "VIEW_URL",
+            "LIST_ONLY",
+            "KEEP",
+            "SCHEMAS",
+            "EVENT_ARGS",
+            "DELETE_EVENT",
+            "DESCRIBE",
+            "SERVER",
+        ];
+        let other = OTHER_MODES.iter().any(|v| std::env::var(v).is_ok());
+        let app = app_account().unwrap_or_default();
+        if std::env::var("PROBE").as_deref() != Ok("1")
+            || other
+            || !(app.is_empty() || app.starts_with("google:"))
+        {
+            println!("APP_ACCOUNT runs only with PROBE=1, alone, for a google: account");
+            return;
+        }
     }
     let store = Arc::new(Keychain);
     let oauth = Arc::new(setup::oauth_client(&google, &*store).expect("client in the keychain"));

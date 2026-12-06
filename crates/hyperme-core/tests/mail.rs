@@ -62,9 +62,11 @@ impl ToolCaller for FakeGmail {
         match tool {
             "search_threads" => {
                 let mut threads = self.threads.lock().unwrap().clone();
-                // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_METADATA_ONLY
-                // sends no subject and no snippet; THREAD_VIEW_MINIMAL and _SUMMARY send both.
-                if args["view"] == "THREAD_VIEW_METADATA_ONLY" {
+                // As Gmail answers (live probe, 6 December 2026): THREAD_VIEW_MINIMAL and
+                // _SUMMARY send subject and snippet; THREAD_VIEW_METADATA_ONLY, or any other
+                // view, does not.
+                let full = ["THREAD_VIEW_MINIMAL", "THREAD_VIEW_SUMMARY"];
+                if !full.iter().any(|v| args["view"] == *v) {
                     for message in threads
                         .iter_mut()
                         .flat_map(|t| t["messages"].as_array_mut().into_iter().flatten())
