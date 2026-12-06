@@ -315,8 +315,9 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             // The round goes back as one turn: its thinking first, then its calls, then their
             // results, so a client can group them as its API needs (spec 560, R-14, R-14a).
             messages.extend(reasoning.into_iter().map(Message::Reasoning));
-            // What the model wrote before its calls belongs to the same turn.
-            if text.len() > round_start {
+            // What the model wrote before its calls belongs to the same turn. Blank lines alone
+            // are not sent: the Messages API refuses a text block of whitespace.
+            if !text[round_start..].trim().is_empty() {
                 messages.push(Message::Assistant(text[round_start..].to_owned()));
             }
             let mut results = Vec::new();

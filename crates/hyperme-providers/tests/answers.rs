@@ -515,6 +515,30 @@ async fn ac15_a_rounds_text_goes_back_with_its_calls() {
     }
 }
 
+/// AC-15: a round whose text is only blank lines sends no text back with its calls, since the
+/// Messages API refuses a text block of whitespace alone.
+#[tokio::test]
+async fn ac15_blank_round_text_is_not_sent_back() {
+    let (_, bodies, _) = tool_round(
+        on("chat", "anthropic", "claude-haiku-5-5", "BASE", Some("low")),
+        vec![
+            call_round("anthropic", Some("\n\n"), "call_1"),
+            text_round("anthropic", "Nothing today."),
+        ],
+    )
+    .await;
+    let turn = &bodies[1]["messages"][1];
+    assert_eq!(turn["role"], "assistant");
+    assert!(
+        turn["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|block| block["type"] != "text"),
+        "{turn}"
+    );
+}
+
 /// A config whose cleanup has a fallback, `spare`, at `spare`, plus `extra`.
 fn with_fallback(spare: &str, extra: &str) -> Config {
     let text = format!(
