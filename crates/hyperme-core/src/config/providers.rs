@@ -221,6 +221,12 @@ impl ModelEntry {
         }
     }
 
+    /// Whether a task may ask this model for `level` (spec 560, R-9, R-13): the config check and
+    /// the clients ask this one question.
+    pub fn takes(&self, level: &str) -> bool {
+        self.reasoning.iter().any(|l| l == level)
+    }
+
     /// Cleanup's effort menu and check: `off` (the field left out) and the model's
     /// `reasoning_effort` values, as sent over chat completions on every protocol until spec
     /// 560's slice 3 (D-9).

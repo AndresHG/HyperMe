@@ -336,7 +336,7 @@ pub fn task_model(
     let protocol = protocol(config, provider)?;
     let listed = config.listed_model(provider, model);
     llm::check_level(provider, model, listed, task.reasoning.as_deref())?;
-    let wire = config::reasoning_wire(protocol, listed, task.reasoning.as_deref());
+    let wire = task_wire(config, task, protocol);
     let AnyCleanup::Chat(cleanup) = cleanup.main();
     let host = cleanup.host();
     let built = match protocol {
@@ -457,7 +457,8 @@ fn fields_model(
 }
 
 /// A model over chat completions, as cleanup's fallback asks for commands until spec 560's
-/// slice 2: on OpenAI's and Anthropic's hosts too, which serve it at the same base URL (R-35). `reasoning_effort` is sent as written; `off` leaves it out.
+/// slice 2: on OpenAI's and Anthropic's hosts too, which serve it at the same base URL (R-35).
+/// `reasoning_effort` is sent as written; `off` leaves it out.
 fn chat_model(
     config: &Config,
     provider: &str,
