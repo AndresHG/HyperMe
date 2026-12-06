@@ -1,9 +1,8 @@
 # Provider layer: every provider on its own API, reasoning per model, a default model for tasks
 
-- **Status:** draft, revised after the architect and critic passes, 6 December 2026, with the
-  owner's answers to Q-1 to Q-6 folded in as the 0.2 coordinator relayed them. The coordinator
-  reports that he approved it in its session; this file is marked approved once he confirms in his
-  own words.
+- **Status:** approved by the owner, 6 December 2026, in his own words in this spec's session: "I
+  approve spec 560 with my answers". His answers to Q-1 to Q-6 are folded in below; Q-7 is asked
+  when slice 1b lands.
 - **Issue:** [#560](https://github.com/AndresHG/HyperMe/issues/560). **Size:** L.
 - **Owner of delivery:** the 0.2 coordinator. The 0.3 coordinator waits on slice 1 for mail
   drafts with reasoning on Claude (spec 381, slice 7).
