@@ -936,6 +936,29 @@ test('pill-disabled-main', async ({ page }) => {
   await page.mouse.up();
 });
 
+// Issue 516, AC-1 and AC-2: Home's sidebar hint and Chat's composer hint name the user's own
+// dictation key (here Right Option) as the bubble's label does (spec 391, R-3); Rust names it
+// (`bubble::key_name`). AC-3: a key changed in Settings shows once Settings closes.
+test('home-dictation-key', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      home_info: { history: true, dictionary: true, unknown_settings: 0, dictation_key: 'Right Option' },
+    };
+  });
+  await open(page, 'home.html#chat');
+  const sidebar = page.locator('nav .hint');
+  await expect(sidebar).toHaveText('Hold Right Option to dictate. Say "Hyper, …" for a command.');
+  await expect(page.locator('#chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  await page.evaluate(() => { window.__mockOverrides.home_info = { ...window.__mockOverrides.home_info, dictation_key: '⌃⌥Space' }; });
+  await page.evaluate(() => window.closeSettings());
+  await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
+});
+
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.

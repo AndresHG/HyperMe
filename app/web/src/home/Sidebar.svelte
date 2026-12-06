@@ -5,8 +5,13 @@
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
-  let { sections, current, attention }: { sections: Section[]; current: string; attention: boolean } =
-    $props();
+  // `dictationKey`: the user's dictation key as Rust names it, as on the bubble's label (issue 516).
+  let {
+    sections,
+    current,
+    attention,
+    dictationKey,
+  }: { sections: Section[]; current: string; attention: boolean; dictationKey: string } = $props();
 
 
   function open(e: MouseEvent, section: string) {
@@ -30,7 +35,7 @@
     {/each}
   </div>
   <div class="spacer"></div>
-  <p class="hint">Hold <kbd class="key">fn</kbd> to dictate. Say "Hyper, …" for a command.</p>
+  <p class="hint">Hold <kbd class="key">{dictationKey}</kbd> to dictate. Say "Hyper, …" for a command.</p>
   <div class="bottom">
     <a href="#settings" id="open-settings" onclick={(e) => open(e, settingsSection)}><Icon name="settings" /><span class="label">Settings</span><kbd>⌘,</kbd></a>
     <a href="#help" id="open-help" onclick={(e) => open(e, 'about')}><Icon name="help" /><span class="label">Help</span></a>

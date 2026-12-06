@@ -12,7 +12,7 @@
   import TodayPage from './TodayPage.svelte';
 
   let sections = $state<Section[]>([]);
-  let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0 });
+  let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0, dictation_key: 'Fn' });
   let attention = $state(false);
   let ready = $state(false);
   let hash = $state(location.hash);
@@ -91,6 +91,15 @@
     }
   });
 
+  // Issue 516: the hints name the dictation key, which Settings may change; read it again when
+  // Settings closes.
+  let settingsWasOpen = false;
+  $effect(() => {
+    const open = sheet.open;
+    if (settingsWasOpen && !open) commands.homeInfo().then((i) => (info.dictation_key = i.dictation_key));
+    settingsWasOpen = open;
+  });
+
   onMount(async () => {
     [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
     attention = await commands.homeAttention();
@@ -103,7 +112,7 @@
 <svelte:window {onkeydown} onhashchange={() => (hash = location.hash)} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} />
+<Sidebar {sections} current={route.id} {attention} dictationKey={info.dictation_key} />
 <main id="main" bind:this={scroller}>
   {#if info?.unknown_settings}
     <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
@@ -125,7 +134,7 @@
       {:else if route.id === 'chat'}
         <!-- Spec 271: its own chunk, fetched the first time Chat opens, like Insights. -->
         {#await import('./Chat.svelte') then { default: Chat }}
-          <Chat thread={chatThread(route.block)} />
+          <Chat thread={chatThread(route.block)} dictationKey={info.dictation_key} />
         {/await}
       {:else if route.id === 'insights'}
         <!-- Spec 235: its own chunk, fetched the first time Insights opens (R-18). -->

@@ -789,7 +789,7 @@ mod window {
     }
 
     /// What the page needs to know once (R-19, R-21).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename = "HomeInfo")]
     pub struct Info {
         /// History is on; while it is off, History lists only failed items with audio.
@@ -798,6 +798,9 @@ mod window {
         /// How many settings in config.toml this version does not know and ignores (#327),
         /// for the note at the top of Home; the Setup check lists them.
         pub unknown_settings: u32,
+        /// The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+        /// "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+        pub dictation_key: String,
     }
 
     /// The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
@@ -811,11 +814,12 @@ mod window {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_info(app: AppHandle) -> Info {
+        let config = crate::runtime::config(&app).ok();
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
-            unknown_settings: crate::runtime::config(&app)
-                .map_or(0, |c| c.unknown_keys().len() as u32),
+            unknown_settings: config.as_ref().map_or(0, |c| c.unknown_keys().len() as u32),
+            dictation_key: crate::bubble::dictation_key(config.as_deref()),
         }
     }
 

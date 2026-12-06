@@ -14,7 +14,8 @@
   import { openSettings } from './settings.svelte';
 
   // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
-  let { thread = null }: { thread?: number | null } = $props();
+  // `dictationKey`: the user's dictation key, named as on the bubble's label (issue 516).
+  let { thread = null, dictationKey }: { thread?: number | null; dictationKey: string } = $props();
   const MAX_TURNS = 20;
   // A draft's line in a mail thread (spec 381 R-24): not an answer, so not regenerated (R-23a).
   const DRAFT_LINES = ['Draft saved in Gmail', 'Draft dropped'];
@@ -477,7 +478,7 @@
           <Icon name="send" size={14} stroke={1.8} />
         </Button>
       </div>
-      <p class="hint">↵ to send · ⇧↵ for a new line · hold fn to dictate</p>
+      <p class="hint">↵ to send · ⇧↵ for a new line · hold {dictationKey} to dictate</p>
     {/if}
   </div>
   <Menu items={moreItems} bind:open={moreOpen} x={moreAt.x} y={moreAt.y} label="Chat actions" onpick={() => (confirmDelete = true)} />
