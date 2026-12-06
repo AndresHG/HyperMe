@@ -209,6 +209,30 @@ pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
     })
 }
 
+/// The line under the ask box for a dictation's status while the sheet stays (issue 561): a
+/// dictation into the box keeps its own line ([`ask_status`]); any other says its message
+/// (owner, Q-1: "Keep it open") and, only without Hyper on screen, how it goes ("Listening…",
+/// "Writing…"; Q-2: "Sheet stays"). Every other end clears it; `None` (only for `Idle`) leaves it,
+/// so the idle after a failure never wipes the failure.
+pub fn sheet_line(
+    status: &hyperme_core::dictation::Status,
+    boxed: bool,
+    hyper_shown: bool,
+) -> Option<String> {
+    use hyperme_core::dictation::Status;
+    if boxed {
+        return ask_status(status);
+    }
+    let phase = box_phase(status);
+    Some(match status {
+        Status::Idle => return None,
+        _ if !hyper_shown && phase != BoxPhase::Idle => phase.line().to_owned(),
+        _ => crate::pill::dictation_message(status)
+            .map(|view| view.label)
+            .unwrap_or_default(),
+    })
+}
+
 /// Why the sheet closed (R-26). A dictation is no cause: with Hyper on screen the sheet stays
 /// (issue 561); without it the recording pill takes the panel, which ends the sheet like any
 /// other view.
@@ -621,6 +645,51 @@ mod tests {
         assert_eq!(words_go(App, AskBox, true, true), Words::Clipboard);
         assert_eq!(words_go(App, EditForm, true, true), Words::Clipboard);
         assert_eq!(words_go(App, App, false, true), Words::Clipboard);
+    }
+
+    /// Issue 561, AC-16: the sheet's line for a dictation not meant for the box says its
+    /// message, and how it goes only when Hyper is not on screen to show it; a box dictation keeps
+    /// the box's own line; the idle leaves the line as it is.
+    #[test]
+    fn the_sheet_line_says_what_hyper_cannot() {
+        use hyperme_core::dictation::Status;
+        let failed = Status::Failed {
+            message: "No network".into(),
+            retry: false,
+        };
+        assert_eq!(
+            sheet_line(&Status::Recording, false, true).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            sheet_line(&Status::Recording, false, false).as_deref(),
+            Some("Listening…")
+        );
+        assert_eq!(
+            sheet_line(&Status::Transcribing, false, false).as_deref(),
+            Some("Writing…")
+        );
+        assert_eq!(
+            sheet_line(&Status::Copied { raw: false }, false, true).as_deref(),
+            Some("Copied")
+        );
+        assert_eq!(
+            sheet_line(&failed, false, true).as_deref(),
+            Some("No network")
+        );
+        let pasted = Status::Done {
+            raw: false,
+            via: None,
+        };
+        assert_eq!(sheet_line(&pasted, false, false).as_deref(), Some(""));
+        assert_eq!(sheet_line(&Status::Idle, false, true), None);
+        for status in [Status::Recording, Status::Copied { raw: false }, failed] {
+            assert_eq!(
+                sheet_line(&status, true, true),
+                ask_status(&status),
+                "{status:?}"
+            );
+        }
     }
 
     /// R-16, R-23: a click on the box's microphone starts a dictation into the box on the open

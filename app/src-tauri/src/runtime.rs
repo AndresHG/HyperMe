@@ -121,6 +121,14 @@ struct Shared {
     /// The ask box's microphone sent the dictation's key-down (spec 391, R-16): a second click
     /// sends its key-up. Until the engine is idle again.
     box_mic: bool,
+    /// A dictation's message that a card on the panel kept from showing (issue 561, Q-1): it
+    /// shows as its pill once the card closes; the next dictation drops it.
+    card_message: Option<View>,
+    /// The draft's Edit form as typed, which the page keeps Rust told of (issue 561, Q-3).
+    draft_buffer: Option<pill::DraftBuffer>,
+    /// A draft whose Edit form was open when a command's card took its place (issue 561, Q-3):
+    /// its step and card, back in its Edit form once the panel is free.
+    parked_draft: Option<(crate::voice_commands::Step, pill::CommandView)>,
 }
 
 type State = Mutex<Shared>;
@@ -291,6 +299,9 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         ask_cursor: false,
         dictation_target: crate::sheet_panel::Target::App,
         box_mic: false,
+        card_message: None,
+        draft_buffer: None,
+        parked_draft: None,
     }));
     settle(app);
     // Home shows the history even before the keys are in, or when one cannot be read.
@@ -877,6 +888,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let pending = {
                 let mut shared = lock(&app);
                 shared.question_card = false;
+                shared.card_message = None;
                 shared.command_pending.take()
             };
             if let Some((step, _)) = pending {
@@ -965,7 +977,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         // the box keeps the sheet; the box (or the Edit form) says how it goes and its words arrive
         // through `to_field`.
         let hyper_shown = crate::native_bubble::mac::draws_dictation();
-        let (change, target, kind_is_sheet, released) = {
+        let (change, target, kind_is_sheet, released, line) = {
             use crate::sheet_panel::{Target, latch};
             let mut shared = lock(&app);
             let kind = shared.view.as_ref().map(|v| v.kind);
@@ -974,8 +986,20 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             }
             let target = idle_box.unwrap_or(shared.dictation_target);
             let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
-            let change =
-                pill::dictation_panel(&status, kind, target == Target::AskBox, hyper_shown);
+            let change = pill::dictation_panel(&status, kind, hyper_shown);
+            // Q-1 (owner, "Keep it open"): the message of a state with words goes under the
+            // sheet's ask box, or waits for the card on the panel to close.
+            let line = (kind_is_sheet && change == Change::Keep)
+                .then(|| {
+                    crate::sheet_panel::sheet_line(&status, target == Target::AskBox, hyper_shown)
+                })
+                .flatten();
+            if kind == Some("card")
+                && change == Change::Keep
+                && let Some(message) = pill::dictation_message(&status)
+            {
+                shared.card_message = Some(message);
+            }
             // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
             // reaches only the engine and cancels the dictation, and a ↵ typed in the user's app
             // afterwards never acts on the card (spec 27 R-13). Clicks still work.
@@ -986,16 +1010,16 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                 shared.sheet_keys.let_go();
                 card || sheet
             };
-            (change, target, kind_is_sheet, released)
+            (change, target, kind_is_sheet, released, line)
         };
         if released {
             let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
         }
         if target == crate::sheet_panel::Target::AskBox && kind_is_sheet {
             touch_sheet(&app);
-            if let Some(line) = crate::sheet_panel::ask_status(&status) {
-                let _ = events::AskStatus(line).emit_to(&app, PILL);
-            }
+        }
+        if let Some(line) = line {
+            let _ = events::AskStatus(line).emit_to(&app, PILL);
         }
         if target != crate::sheet_panel::Target::App {
             // The box's microphone and ↵, and the Edit form's Esc and ⌘↵, wait while words are
@@ -1419,14 +1443,18 @@ fn show_card_as(
         } else {
             pill::answer_replaced(shared.card.card(), &card)
         };
-        shared.card.show(card.clone(), update);
         // Another kind of card in a command card's place: the command's step goes with its card
-        // (review of PR 355), so its timer can never hide the new one.
+        // (review of PR 355), so its timer can never hide the new one. A draft being edited is
+        // parked instead (issue 561, Q-3), read before the card is replaced.
         let dropped = if matches!(card, pill::Card::Command(_)) {
             None
         } else {
-            shared.command.take()
+            match shared.command.take() {
+                Some(step) => park_draft(&mut shared, step),
+                None => None,
+            }
         };
+        shared.card.show(card.clone(), update);
         let keyboard_back = had_key && !panel_may_become_key();
         (
             shared.generation,
@@ -1910,9 +1938,19 @@ fn arm_command_card(
             }
             return;
         }
+        // A draft being edited is parked, not dropped (issue 561, Q-3); read before `arm`
+        // changes the current command.
+        let parked = pill::parked_draft(
+            shared.card.card(),
+            shared.command.current(),
+            shared.draft_buffer.as_ref(),
+        );
         let (serial, replaced) = shared.command.arm(step);
         view.serial = serial;
-        replaced
+        match (replaced, parked) {
+            (Some(step), Some(draft)) => park(&mut shared, step, draft),
+            (replaced, _) => replaced,
+        }
     };
     if let Some(step) = replaced {
         crate::voice_commands::dropped(app, step);
@@ -2112,6 +2150,24 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
     });
 }
 
+/// The draft's Edit form as typed (issue 561, Q-3): kept so the draft can be parked with it when
+/// a "Hyper, …" command's card takes its place. Only for the draft on screen; nothing leaves the
+/// Mac.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_draft_typed(app: AppHandle, serial: u64, to: String, subject: String, text: String) {
+    let mut shared = lock(&app);
+    if shared.command.current() != Some(serial) {
+        return;
+    }
+    shared.draft_buffer = Some(pill::DraftBuffer {
+        serial,
+        to,
+        subject,
+        text,
+    });
+}
+
 /// Leaves the Edit form: the card shows again (a view change, so the pill gives focus back),
 /// and holds its keys again.
 fn end_edit(app: &AppHandle, view: pill::CommandView) {
@@ -2241,6 +2297,9 @@ fn shadow(app: &AppHandle, on: bool) {
 /// After a state: the bead when "Show while idle" is on, otherwise hidden. With the native bubble
 /// (spec 391) the pill's panel is ordered out at rest: the bubble draws itself.
 fn settle(app: &AppHandle) {
+    if after_kept_panel(app) {
+        return;
+    }
     let show_while_idle = lock(app).show_while_idle;
     match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
         Change::Show(view) => show(app, view),
@@ -2324,9 +2383,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if sheet_ended {
         rise_held(app);
     }
-    // Issue 561: a fallback notice that waited for the sheet or a card rises once the panel is
+    // Issue 561: what waited for a card a dictation left on screen (its message, a parked
+    // draft), then a fallback notice that waited for the sheet or a card, rise once the panel is
     // empty for good, with no dictation running.
-    if !replaced {
+    if !replaced && !after_kept_panel(app) {
         let notice = {
             let mut shared = lock(app);
             let kind = shared.view.as_ref().map(|v| v.kind);
@@ -2341,6 +2401,65 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         }
     }
     true
+}
+
+/// The panel is free again after a card a dictation left on screen (issue 561): the dictation's
+/// message shows first (Q-1), then a draft parked by a command's card comes back in its Edit
+/// form (Q-3). Nothing while a dictation runs or something is on the panel. Returns whether
+/// something showed.
+fn after_kept_panel(app: &AppHandle) -> bool {
+    let (message, parked) = {
+        let mut shared = lock(app);
+        let kind = shared.view.as_ref().map(|v| v.kind);
+        if shared.busy || matches!(kind, Some("sheet" | "card")) {
+            return false;
+        }
+        match shared.card_message.take() {
+            Some(message) => (Some(message), None),
+            None => (None, shared.parked_draft.take()),
+        }
+    };
+    if let Some(view) = message {
+        show(app, view);
+        return true;
+    }
+    let Some((step, view)) = parked else {
+        return false;
+    };
+    arm_command_card(app, step, view);
+    let serial = lock(app).command.current();
+    if let Some(serial) = serial {
+        card_draft_edit(app.clone(), serial);
+    }
+    true
+}
+
+/// A draft's card is about to leave the panel for another card (issue 561, Q-3): while its Edit
+/// form is open, it is parked with what was typed, and its step with it, instead of being
+/// dropped. Called under the lock, before the card is replaced; returns the step to drop, if
+/// any (one not parked, or an older parked draft).
+fn park_draft(
+    shared: &mut Shared,
+    step: crate::voice_commands::Step,
+) -> Option<crate::voice_commands::Step> {
+    let current = shared.command.current();
+    match pill::parked_draft(shared.card.card(), current, shared.draft_buffer.as_ref()) {
+        Some(view) => park(shared, step, view),
+        None => Some(step),
+    }
+}
+
+/// Parks a draft's step and card; an older parked draft is returned to be dropped.
+fn park(
+    shared: &mut Shared,
+    step: crate::voice_commands::Step,
+    view: pill::CommandView,
+) -> Option<crate::voice_commands::Step> {
+    shared.draft_buffer = None;
+    shared
+        .parked_draft
+        .replace((step, view))
+        .map(|(older, _)| older)
 }
 
 /// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and

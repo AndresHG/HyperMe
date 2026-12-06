@@ -43,6 +43,14 @@
     field.dispatchEvent(new Event('input', { bubbles: true }));
     field.focus();
   }
+  // Issue 561, Q-3: Rust keeps the form as typed, so a "Hyper, …" command's card that takes the
+  // draft's place parks it with these edits instead of losing them. Local only.
+  $effect(() => {
+    // Read first, so the effect follows every field even while no form is open.
+    const [to, subject, text] = [editTo, editSubject, editText];
+    if (editFor === -1) return;
+    commands.cardDraftTyped(editFor, to, subject, text);
+  });
   onMount(() => {
     const offText = on('edit-text', (text) => {
       if (editFor !== -1) insertDictated(text);

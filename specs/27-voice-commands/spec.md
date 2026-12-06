@@ -130,7 +130,7 @@ EARS form. "The app" is HyperMe on macOS.
     and when keys cannot be held, the preview is confirmed by click (docs/UX.md, rule 2). A ↵
     typed in the user's app never runs a preview.
     *Amended 6 December 2026 (owner, issue 561; spec 391 R-26):* a dictation while a command card
-    is open leaves the card on screen and its step armed, while Hyper is on screen; the card's keys
+    is open leaves the card on screen and its step armed; the card's keys
     let go when the dictation starts, so it is then confirmed by click. A dictation that is itself
     a command, question or edit shows its own card in its place, which drops the old step.
   - **Read:** only reads. In 0.2 every read is a question: "what's on today?" and any other question

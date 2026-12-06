@@ -237,6 +237,12 @@ export const commands = {
 	 *  (`card_draft_edit_cancel`).
 	 */
 	cardDraftEdit: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit", { serial }, options),
+	/**
+	 *  The draft's Edit form as typed (issue 561, Q-3): kept so the draft can be parked with it when
+	 *  a "Hyper, …" command's card takes its place. Only for the draft on screen; nothing leaves the
+	 *  Mac.
+	 */
+	cardDraftTyped: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_typed", { serial, to, subject, text }, options),
 	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
 	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
 	/**
