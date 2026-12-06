@@ -533,8 +533,8 @@ async fn a_not_found_with_an_empty_search_keeps_the_todo() {
 }
 
 /// Issue #608, AC-4: any other failure of the read (network, an approval held back, a missing
-/// scope, a server error such as the quota) and any answer it cannot place (another thread, or
-/// messages without labels) leave the to-do as it was, and the pull still succeeds.
+/// scope, a server error such as the quota) and any answer it cannot place (another thread, no
+/// thread id, or messages without labels) leave the to-do as it was, and the pull still succeeds.
 #[tokio::test]
 async fn a_failed_or_unclear_read_leaves_the_todo_alone() {
     let gmail = FakeGmail::default();
@@ -549,6 +549,9 @@ async fn a_failed_or_unclear_read_leaves_the_todo_alone() {
             "get_thread answered with an error".to_owned(),
         )),
         Ok(thread("another", "Other", &["TRASH"], &["TRASH"])),
+        Ok(json!({ "messages": [
+            { "subject": "No id", "internalDate": "1795700000000", "labelIds": ["TRASH"] },
+        ]})),
         Ok(json!({ "messages": [
             { "subject": "No labels", "internalDate": "1795700000000" },
             { "subject": "Re: No labels", "internalDate": "1795716000000" },
@@ -643,6 +646,40 @@ async fn each_row_is_read_once_a_round() {
     let mut reads = gmail.reads();
     reads.sort();
     assert_eq!(reads, ids);
+}
+
+/// Issue #608, AC-1 to AC-3: a user present only 4 hours a day, at the same hours, still has
+/// every row read within a few weeks, because the slots do not divide a day.
+#[tokio::test]
+async fn a_part_day_user_still_reaches_every_row() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let ids: Vec<String> = (0..sync::MAIL_RECHECK_SLOTS)
+        .map(|slot| {
+            (0..)
+                .map(|i| format!("w{i}"))
+                .find(|id| sync::recheck_slot(id) == slot)
+                .unwrap()
+        })
+        .collect();
+    for id in &ids {
+        mirrored(&tasks, id, "Reply: (no subject)").await;
+        gmail.answer(id, Err(SyncError::Failed("busy".to_owned())));
+    }
+
+    for day in 0..sync::MAIL_RECHECK_SLOTS {
+        for half_hour in 0..8 {
+            pull_at(&gmail, &store, &tasks, day * 48 + half_hour)
+                .await
+                .unwrap();
+        }
+    }
+
+    let reads = gmail.reads();
+    for id in &ids {
+        assert!(reads.contains(id), "{id} never read: {reads:?}");
+    }
 }
 
 /// Issue #608, AC-5: the pull in the next slot reads that slot's rows, and rows past the cap in

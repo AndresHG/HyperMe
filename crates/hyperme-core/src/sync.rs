@@ -903,7 +903,7 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 
         // Issue #608: open tasks whose thread the search did not return keep whatever title
         // they were saved with. Each is read in one slot out of MAIL_RECHECK_SLOTS (about once
-        // every 8 hours), at most MAIL_RECHECKS per pull, never one the search returned.
+        // every 8.5 hours), at most MAIL_RECHECKS per pull, never one the search returned.
         if let (Some(inbox), Some(tool), Some(read)) =
             (&pull.inbox_label, &pull.body_tool, &pull.thread)
         {
@@ -1011,9 +1011,11 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 /// The most threads one mail pull reads that its search did not return (issue #608, AC-5).
 pub const MAIL_RECHECKS: usize = 5;
 
-/// A missing thread is read in one sync slot out of this many: 16 half hours, about once every
-/// 8 hours while the user is present (issue #608).
-pub const MAIL_RECHECK_SLOTS: usize = 16;
+/// A missing thread is read in one sync slot out of this many: 17 half hours, about once every
+/// 8.5 hours while the user is present (issue #608). 17 shares no factor with the 48 half hours
+/// of a day, so a row's slot moves through the day and a user present only part of each day
+/// still reaches every row within a few days.
+pub const MAIL_RECHECK_SLOTS: usize = 17;
 
 /// The slot, `0..MAIL_RECHECK_SLOTS`, in which a missing thread is read: a stable hash of its
 /// id (FNV-1a), so rows spread over the slots and each keeps its own.
@@ -1043,8 +1045,8 @@ enum Missing {
 }
 
 /// Reads a missing thread's answer with the preset's thread read, leaving out the messages with
-/// a skipped label (an unsent draft). Unclear when the answer names another thread or no
-/// message carries labels.
+/// a skipped label (an unsent draft). Unclear when the answer does not name this thread (another
+/// id, or none) or no message carries labels.
 fn read_missing(
     answer: &Value,
     pull: &Pull,
@@ -1052,7 +1054,7 @@ fn read_missing(
     inbox: &str,
     reference: &str,
 ) -> Missing {
-    if text_at(answer, &pull.fields, "id").is_some_and(|id| id != reference) {
+    if text_at(answer, &pull.fields, "id").as_deref() != Some(reference) {
         return Missing::Unclear;
     }
     let Some(list) = lookup(answer, &read.list).and_then(Value::as_array) else {
