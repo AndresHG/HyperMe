@@ -151,6 +151,8 @@ Terra's drafts are a median of 23 to 24 output tokens, mostly a greeting and the
 starting point to fill in rather than a reply. At ten drafts a day, Sonnet is about 0.75 US
 dollars a month, Haiku about 5 cents.
 
+**Decision: deferred to the native-layer rerun** (owner, 6 December 2026). There is no separate drafts model for now: one answers model serves Chat, summaries and drafts, which keeps Settings simple, and the current answers model stays. When the answers role reaches Claude through the native Messages API, Haiku is measured again at a couple of thinking levels. If it stops inventing, one model stays for everything. Sonnet remains the comparison point (its numbers are above). Heavy project drafts will often go to deep runs (#507) anyway.
+
 ## Phase 2: hand checks on the owner's Mac (AC-21 idle, AC-22)
 
 On the installed HyperMe with the 0.3 switch on, in one screen turn. Nothing is sent: Drafts are
