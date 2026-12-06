@@ -311,8 +311,8 @@ never to `docs/results/`: copy the numbers there by hand. `cargo test` never run
 
 `--stage2` asks only stage 2, the step that decides "command or dictation, and which kind", and
 scores each classifier. The cases that count are those stage 1 leaves to stage 2 (the only ones
-the app asks about): 75 of them, 37 in English and 38 in Spanish, asked in every run and split by
-language. They are the 17 such cases of `commands.json` and the 58 of `routing.json`, written for
+the app asks about): 74 of them, 36 in English and 38 in Spanish, asked in every run and split by
+language. They are the 16 such cases of `commands.json` and the 58 of `routing.json`, written for
 this bench (never anyone's words): commands phrased without keywords, the 5 December misses,
 long and messy sentences, Spanish with English words, calendar events, and dictation that starts
 with the name. A test checks that each one reaches stage 2. All 113 cases are asked in the first
@@ -377,7 +377,7 @@ CARGO_INCREMENTAL=0 cargo build --release
 ```
 
 The third row checks OpenAI's claim that Decisions is up to ten times faster than the same model
-through its other APIs (their claim, not checked). 263 cases asked (113, then 75 twice), three
+through its other APIs (their claim, not checked). 261 cases asked (113, then 74 twice), three
 classifiers: about 790 small requests, about USD 0.02 on the OpenAI key, about 95,000 Groq
 tokens (half of the free plan's 200,000 a day, which dictation's cleanup shares), and about 20
 minutes; the 3.5 s pause keeps Groq under 30 requests and 8,000 tokens a minute. The report goes

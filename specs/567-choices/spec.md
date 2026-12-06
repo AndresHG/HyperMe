@@ -289,8 +289,11 @@ later, as new question kinds behind the same trait, not new traits.
   variants of the 5 December misses; long and messy sentences; Spanish with English words; calendar
   events; and dictation that starts with the name. They
   are written for the bench, never taken from anyone's words; their mix may follow the counts of
-  the owner's traces (kinds and numbers only, never text). *Today: 75 routed cases, 37 English
-  and 38 Spanish (`commands.json` and `routing.json`), checked by a test.*
+  the owner's traces (kinds and numbers only, never text). *Today: 74 routed cases, 36 English
+  and 38 Spanish (`commands.json` and `routing.json`), checked by a test. The owner's run of
+  6 December used the 75 of that morning; the task keywords added on master the same day (issue
+  550) took five `routing.json` cases and `en-add-13` of `commands.json` into stage 1, and the five were
+  replaced by variants of the same kind.*
 - R-31. After a switch, the first week on the owner's copy shall be checked from his traces, as
   numbers only in `docs/results/`: the `classifier` bar's p50 and p90 against the bench's; how
   many routed commands found the route host's connection cold because the name was heard late;

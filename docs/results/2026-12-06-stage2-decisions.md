@@ -61,6 +61,17 @@ Groq 103, Decisions 110, Luna in words 110.
 Mean 0.72 on right answers, 0.64 on misses. Every answer at 0.7 or above was right, but with 3
 misses in all this is a direction, not a threshold (spec 567, R-12).
 
+### The case set after this run
+
+The task keywords added on master later on 6 December (issue 550: "don't let me forget", "que no
+se me olvide", "como hecho", "off my list", "olvídate de lo de" and others) now decide six of the
+cases above in stage 1: `en-r-2`, `en-r-11`, `es-r-2`, `es-r-10`, `es-r-13`, and `en-add-13` of
+`commands.json` (now caught by "on my list"). In the app those commands no longer reach stage 2 at all. The five
+`routing.json` cases were replaced by variants of the same kind, so the bench now has 74 routed
+cases (36 English, 38 Spanish). The numbers in this file are from the 75 of the run, not rerun.
+None of these six was missed by any classifier in the run (each was right on all its answers), so
+the change touches neither side's misses.
+
 ## Verdict by R-30 (rule fixed before the run)
 
 | Condition | Groq | Decisions | Met |
