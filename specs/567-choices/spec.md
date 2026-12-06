@@ -271,13 +271,16 @@ later, as new question kinds behind the same trait, not new traits.
 
 - R-30. Stage 2 shall move to another way only on the owner's copy, only after his yes to Q-1, and
   only if `flowbench --stage2` (3 runs, the routed cases asked in every run, **at least 30 routed
-  cases in each language**, in the rows his setup offers) shows the candidate, on the routed
-  cases: no more commands routed to dictation than today's Groq step; right answers
-  no fewer than Groq's, in English and in Spanish; and a p50 no more than 50 ms slower and a p90 no
-  more than 100 ms slower. It **wins** (and is recommended) only if, beyond that, it is faster at
-  the median by more than 50 ms or right on more cases than the spread between runs. The shipped
-  default stays on the cleanup provider whatever the result: new users have only a Groq key. The
-  numbers go to `docs/results/`. *This rule was written before the run.*
+  cases in each language**, in the rows his setup offers) shows the candidate, on the routed cases
+  that every classifier answered, scored by what the app would do (no single name is dictation;
+  past the deadline is too long): no more commands routed to dictation than today's Groq step; no
+  more dictation routed to commands than Groq; right answers no fewer than Groq's, in English and
+  in Spanish; and a p50 no more than 50 ms slower and a p90 no more than 100 ms slower. It
+  **wins** (and is recommended) only if, beyond that, it is faster at the median by more than
+  50 ms, or right on more cases than the largest spread between runs of either classifier. Rate
+  limits and failures that remain after the retries are reported as availability, not accuracy.
+  The shipped default stays on the cleanup provider whatever the result: new users have only a
+  Groq key. The numbers go to `docs/results/`. *This rule was written before the run.*
 - R-30a. The routed cases shall include, in each language: commands phrased without keywords;
   variants of the 5 December misses; long and messy sentences; Spanish with English words; calendar
   events; and dictation that starts with the name. They
@@ -523,6 +526,24 @@ It passed, with four points before the bench run and before the owner is asked.
 | Point | Answer |
 | --- | --- |
 | 1. 17 routed cases cannot tell a real difference from luck; at least 30 per language, with his kinds of command, the 5 December misses, long and messy sentences, Spanish with English words | R-30 (30 per language minimum) and R-30a; `routing.json` adds 58 cases written for the bench, for 75 routed (37 English, 38 Spanish), each checked by a test to reach stage 2. His traces were read for counts only (design notes). No top model was used to draft or label |
-| 2. One clean-context review of the bench code before its numbers count | Done on `spikes/flowbench/src/stage2.rs`; its findings and fixes are in the pull request |
+| 2. One clean-context review of the bench code before its numbers count | Done on `spikes/flowbench/src/stage2.rs`: FIX FIRST, 13 findings, all fixed (below) |
+
+### Answers to the bench review
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| B1 | An answer with no single name was a miss of its own; the app treats it as dictation | Scored as dictation (right on a dictation case, a command as dictation otherwise), and still counted apart; test |
+| B2 | Rate limits dropped per classifier, so each was scored on different cases; other failures counted as wrong | 429, 5xx, timeouts and network failures asked again after 5 s and 15 s for all; accuracy on the pairs every classifier answered; what still fails is availability; tests |
+| B3 | No per-run figures, so R-30's spread could not be applied | A run-by-run table with right answers by language, both kinds of dictation miss, and the spread |
+| B4 | Miss columns over a mixed set; dictation routed to commands not in R-30 | Columns on the routed pairs; all-cases figure from run 1 apart; R-30 now also requires no more dictation routed to commands than Groq |
+| B5 | Ambiguous labels: moves that may be events, statements that read as dictation | Moves accept `update_task` or `create_event`; five statements reworded so the wish to act is plain |
+| B6 | Fixed order of classifiers | Who goes first turns with each case |
+| B7 | Uneven warm-up | One real question to every classifier before the run |
+| B8 | No deadline; a stalled words request could hang the run | Every try is held to the app's deadline; past it is "too long" |
+| B9 | Structured row sent `include_reasoning` and the words row did not | Dropped; the two Groq rows differ only in the schema |
+| B10 | Missing usage or confidence would quietly show zeros | The first question stops the run if either is missing; test |
+| B11 | A missing key ran without the baseline; keys left exported after Ctrl-C | Any missing key stops the run; README runs in a subshell |
+| B12 | `named` copied from the app | Comment pins it to the app's until R-7 moves it to core |
+| B13 | Warm times favour a classifier on another host | Said in the report and the README; R-31 checks the real cold connections after a switch |
 | 3. Q-1: the retention clause, and what goes where today on his copy | Q-1 rewritten: OpenAI's pages don't say how long requests are kept without zero data retention; today his command details go to Anthropic (Claude Haiku) and the routing words to Groq |
 | 4. Check the first week after a switch from his traces; say how to go back | R-31 and AC-21; the way back is removing `[models.route]` |

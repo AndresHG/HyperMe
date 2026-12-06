@@ -432,16 +432,12 @@ async fn stage2_run(args: &Args) -> Result<()> {
         ],
     };
     let fixtures = stage2::cases(&world, &files)?;
-    let (candidates, skipped) = stage2::candidates(&args.stage2, &http_client()?)?;
-    for line in &skipped {
-        println!("Not run: {line}");
-    }
+    let candidates = stage2::candidates(&args.stage2, &http_client()?)?;
     let prices = commands::load_prices(&crate_dir().join("prices.json"))?;
     let body = stage2::run(stage2::Options {
         world: &world,
         fixtures: &fixtures,
         candidates: &candidates,
-        skipped: &skipped,
         prices: &prices,
         runs: args.runs,
         pace: Duration::from_millis(args.pace_ms),

@@ -319,10 +319,14 @@ with the name. A test checks that each one reaches stage 2. All 113 cases are as
 run only, as a secondary check. The rows offered are those of the owner's setup: the 0.3 preview
 on, GitHub connected and a calendar that may add events.
 
-An answer is right when it names a row whose tools hold the case's expected tool, or
-`dictation` for a dictation case. A command routed to dictation is counted on its own (the worst
-miss), and a rate limit is counted on its own and left out of accuracy, since it measures the
-bench's pace, not the classifier.
+An answer is right when it names a row whose tools hold the case's expected tool (a move that may
+be a calendar event accepts either row), or `dictation` for a dictation case. Answers are scored
+by what the app would do: an answer with no single name is dictation, and one later than the
+app's 4 s deadline is "too long". A rate limit, a 5xx, a timeout or a network failure is asked
+again after 5 s and then 15 s, for every classifier alike; what still fails is availability,
+counted apart, and accuracy compares only the (case, run) pairs that every classifier answered.
+Classifiers take turns going first. The report gives each run apart and the spread between runs,
+which spec 567's R-30 needs.
 
 Classifiers, one per way spec 567 answers a choice question:
 
@@ -334,28 +338,35 @@ Classifiers, one per way spec 567 answers a choice question:
 | `groq-structured:openai/gpt-oss-20b:low` | Structured output | The same prompt as words, with a strict JSON schema whose one field is an enum of the values |
 
 A test checks that spec 567's pinned template rebuilds the app's prompt byte for byte. Before the
-run, each classifier is asked once (Decisions and structured) or warmed (words), so a key without
-Decisions access stops the run before it spends anything. The report gives right answers (cases
+run, each classifier is asked one real question, so every connection is open alike; a key
+without Decisions access, an answer without token counts, or a Decisions answer without a
+confidence stops the run before it spends more. A missing key for any classifier stops it too:
+a report without the Groq baseline cannot answer the question. Times are on warm connections;
+in the app only the cleanup host (Groq) is reliably warm, so they favour a classifier on another
+host, and the report says so. The report gives right answers (cases
 to stage 2, by language, and all cases), misses by kind, p50 / p90 of the request on a connection
 opened before the run, tokens and USD per 1,000, and for Decisions how many answers on the cases
 to stage 2 sit above each confidence level and how many of those are right. Prices: the app's
 catalogue, else `prices.json` (Decisions charges input tokens only).
 
-The paid run that counts, in your own terminal. Build first, so no build script sees the keys;
-when macOS asks for the keychain, click **Allow**, not Always Allow (Always Allow would let
-`security` read every key without asking again). Nothing is printed:
+The paid run that counts, in your own terminal, from this folder. Build first, so no build script
+sees the keys; when macOS asks for the keychain, click **Allow**, not Always Allow (Always Allow
+would let `security` read every key without asking again). The keys live only inside the
+parentheses, so they are gone when the run ends, even after Ctrl-C. Nothing is printed:
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release
-keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w)
-export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty')
-export OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty')
-unset keys
-target/release/flowbench --stage2 groq:openai/gpt-oss-20b:low \
-  --stage2 openai-decisions:gpt-6-luna \
-  --stage2 openai:gpt-6-luna:none \
-  --runs 3 --pace-ms 3500
-unset GROQ_API_KEY OPENAI_API_KEY
+```
+
+```bash
+( keys=$(security find-generic-password -s HyperMe -a "HyperMe keys" -w) && \
+  export GROQ_API_KEY=$(printf %s "$keys" | jq -r '.groq // empty') \
+         OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty') && \
+  unset keys && \
+  target/release/flowbench --stage2 groq:openai/gpt-oss-20b:low \
+    --stage2 openai-decisions:gpt-6-luna \
+    --stage2 openai:gpt-6-luna:none \
+    --runs 3 --pace-ms 3500 )
 ```
 
 The third row checks OpenAI's claim that Decisions is up to ten times faster than the same model
