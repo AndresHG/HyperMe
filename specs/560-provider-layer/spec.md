@@ -124,6 +124,10 @@ APIs properly."
 - R-7. HyperMe shall build one HTTP client per provider and endpoint, with no redirects, and set
   each protocol's auth header per request, so that every client for that provider and endpoint
   shares the connection cleanup warms on key-down (spec 27, R-34), whatever protocol it speaks.
+  *Built in slice 3, with cleanup, so slices 1b and 2 do not touch the client cleanup warms. Until
+  then, a task on cleanup's provider and endpoint over `openai-chat` keeps sharing cleanup's host
+  as today (`ChatModel::on`), and a task on a native protocol gets its own host, as PR 548's
+  clients do.*
 - R-8. No error message, log line or trace shall carry a key; the body of a 401 or 403 shall never
   be read (spec 96, R-21; `ChatHost::failure` today).
 - R-9. When a request carries a reasoning level or a feature the chosen catalogue model does not
@@ -259,7 +263,8 @@ APIs properly."
   `[models.commands]` with `anthropic`, `claude-haiku-5-5`, `off`. After his answer to Q-6 ("Light
   thinking"), the 0.2 coordinator reports setting his `reasoning_effort` to `low` on 6 December
   2026 (a backup beside the file), which gives `[models.commands]` with `low`. Both shapes are
-  tested.
+  tested. His chat and email stay on the default (Groq) after the migration; which model he
+  wants for them is Q-7, asked when slice 1b lands, so he can try Claude there first.
 - R-33. The migration shall edit `config.toml` as text, the way Settings saves (`config/edit.rs`),
   so comments and order stay; keep the old file beside it as `config.toml.before-models`; and write
   one line to the log naming the keys it moved.
@@ -384,12 +389,17 @@ cites its AC. AC-24 and AC-33 are measurements the owner runs on his Mac, not te
 - AC-19. A request with a level the catalogue model does not list fails before it is sent, naming
   the provider, the model and the level. No error message from any client shows a key, for 401,
   403, 404 and 500 answers from each fake server. (R-8, R-9)
-- AC-20. A Messages client and a cleanup client on the same provider and endpoint share one HTTP
-  client. (R-7)
+- AC-20. `AnyCleanup`, `ChatCleanup` and the HTTP client cleanup warms on key-down are unchanged
+  by this slice (the diff does not touch them), and a chat task on cleanup's provider and endpoint
+  over `openai-chat` still shares cleanup's host. (R-7, R-24)
+- AC-20a. Each client's `check` against a fake server succeeds with a good key and a known model,
+  and fails naming the provider for a 401 and naming the model for an unknown model. (R-2)
+- AC-20b. The model menu of `openai`, an `openai-responses` entry, lists the fake server's
+  `GET /models` after the catalogue's models; without a key it lists the catalogue's alone. (R-53)
 - AC-21. The trace of a Chat answer and of a mail draft names the task, provider, model and level.
   (R-62)
 
-### Slice 2: commands on the layer
+### Slice 2: commands on the layer (two reviews: command path)
 
 - AC-22. Stage 3 on each protocol, over the layer, passes `tests/commands.rs` and
   `tests/reasoning_commands.rs` with the same behaviour; their expected version header and effort
@@ -407,8 +417,9 @@ cites its AC. AC-24 and AC-33 are measurements the owner runs on his Mac, not te
   fallback and edit tests; `[cleanup]`'s effort moves to the shared words with the same wire
   request, through the same migration rules. (R-24, R-32)
 - AC-31. Nothing posts to `/chat/completions` on `openai` or `anthropic`. (R-35)
-- AC-32. The cleanup client on the same host as the commands and chat clients keeps the warm-up's
-  connection. (R-7)
+- AC-32. A Messages client and a cleanup client on the same provider and endpoint share one HTTP
+  client, with no redirects; the cleanup client keeps the warm-up's connection. `AnyCleanup` gives
+  way to the task wrapper of D-2. (R-7, D-2)
 - AC-33 (measurement, owner). flowbench before and after, on the owner's Mac, same clips,
   provider and model: key release to cleaned text under 800 ms at the median and no more than 5%
   slower; idle memory, CPU and binary size before and after, in `docs/results/`. (R-70, R-72)
@@ -563,7 +574,9 @@ the one key onboarding asks for. A later bench with Groq in it informs any chang
 - Prompt caching, batch requests, provider-side conversation state, files, images, and JSON-schema
   output for tasks. The request type leaves room for them; none is built here.
 - Changing the shipped default model (Q-3), or anyone's configured models, through code.
-- OpenAI's Decisions API and choices among fixed answers: their own spec (Q-5).
+- OpenAI's Decisions API and choices among fixed answers: specified separately, in their own
+  thread (Q-5). Moving stage 2 to the Decisions API would send the words of each utterance that
+  stage 2 sees to OpenAI; that spec asks the owner before it does.
 - New providers beyond today's catalogue (Gemini's native API, Mistral and others). The trait
   leaves room; each is a later pull request.
 - Deep runs through the user's Claude Code or Codex (0.4): they do not go through this layer.
@@ -609,7 +622,9 @@ the one key onboarding asks for. A later bench with Groq in it informs any chang
   seams and its fakes' targets; each gets one implementation over `LanguageModel` (for example a
   `Cleaner<M>` that holds the prompts and the dictionary line), so `Fallback<Cleaner<AnyModel>>`
   leaves the engine unchanged. The classifier gets cleanup's warm host through an accessor on that
-  wrapper, replacing today's `let AnyCleanup::Chat(..)`. Rejected: a transport per task (today's
+  wrapper, replacing today's `let AnyCleanup::Chat(..)`. The cleanup half of this (the wrapper
+  and the end of `AnyCleanup`) lands in slice 3, so slices 1b and 2 stay off the dictation path.
+  Rejected: a transport per task (today's
   three copies of each protocol); trait objects (spec 96 D-8).
 - D-3. **One entry per provider; the protocol is a property of the entry.** Owner, 6 December 2026.
   Rejected: an entry per protocol (PR 548's shape).
@@ -677,6 +692,7 @@ coordinator relayed them on 6 December 2026:
 | Q-4 | "Email model" | R-23, R-26 |
 | Q-5 | Test it, in a separate thread, built properly (quoted under R-41) | R-40, R-41; non-goals |
 | Q-6 | "Light thinking" (low); the coordinator set his copy | R-32a |
+| Q-7 | Asked when slice 1b lands | R-32a |
 
 The questions as asked:
 
@@ -708,15 +724,18 @@ The questions as asked:
   at about 180 ms more at the median (1,479 against 1,301 ms) and USD 0.23 against 0.20 per 1,000
   commands. Switch your copy to low? Recommended: yes (one run of 55 cases; a direction, not a
   verdict).
+- Q-7. **Your own Chat and email model** (asked when slice 1b lands). After the update your Chat
+  and email use the default, Groq, as today. Do you want Claude (which model, and how much
+  thinking) for Chat, for email drafts, or for both?
 
 ## Slices
 
 | # | Slice | Proves | Size | Reviews |
 | --- | --- | --- | --- | --- |
 | 1a | The merged catalogue, roles, the `[models]` section and the migration; cleanup frozen | AC-1 to AC-5 | M | Two (it edits the owner's file) |
-| 1b | The layer, three clients, the opaque reasoning loop, and the chat and email tasks on it | AC-10 to AC-21 | L | One |
-| 2 | Commands on the layer; the Commands row edits the override; the bench rerun | AC-22 to AC-24 | M | One |
-| 3 | Cleanup and voice edits on the layer; `[cleanup]` effort words; the measurement | AC-30 to AC-33 | M | Two (dictation path) |
+| 1b | The layer, three clients, the opaque reasoning loop, and the chat and email tasks on it; cleanup and its host untouched | AC-10 to AC-21 | L | One (off the dictation path: AC-20) |
+| 2 | Commands on the layer; the Commands row edits the override; the bench rerun | AC-22 to AC-24 | M | Two (the command path counts as dictation-path code) |
+| 3 | Cleanup and voice edits on the layer; the shared host (R-7); `[cleanup]` effort words; the measurement | AC-30 to AC-33 | M | Two (dictation path) |
 
 Slice 1a and 1b may be built in parallel; 1b merges after 1a. Slice 1b unblocks spec 381's mail
 drafts with reasoning on Claude.
