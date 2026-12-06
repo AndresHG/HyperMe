@@ -882,6 +882,60 @@ test('controls-primary-parity', async ({ page }) => {
   expect(states.svelte.pressed.bg).toBe(await token(page, '--color-accent-strong'));
 });
 
+// Issue 525, AC-1 (docs/DESIGN.md, "Behaviour"): onboarding's disabled primary button looks like
+// its disabled default button: label in --color-label-tertiary, no accent fill, and no change on
+// hover or press.
+test('onboarding-disabled-primary', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockOverrides = { onboarding_can_continue: false }; });
+  await open(page, 'onboarding.html#welcome', { width: 640, height: 620 });
+  const next = page.locator('#next');
+  await expect(next).toBeDisabled();
+  await page.evaluate(() => {
+    const off = document.createElement('button');
+    off.id = 'plain-off';
+    off.disabled = true;
+    off.textContent = 'Off';
+    document.querySelector('footer').prepend(off);
+  });
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderColor, color: s.color, opacity: s.opacity }; };
+  const plain = await page.locator('#plain-off').evaluate(look);
+  const rest = await next.evaluate(look);
+  expect(rest).toEqual(plain);
+  expect(rest.bg).not.toBe(await token(page, '--color-accent'));
+  expect(rest.color).toBe(await token(page, '--color-label-tertiary'));
+  await next.hover();
+  expect(await next.evaluate(look)).toEqual(rest);
+  const box = await next.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await next.evaluate(look)).toEqual(rest);
+  await page.mouse.up();
+});
+
+// Issue 525, AC-2: the pill card's disabled main button (Copy while an answer is still coming)
+// has no accent fill and looks like the card's other disabled button (Paste): the pill's button
+// fill, its label in --color-pill-label-tertiary, unchanged when pressed.
+test('pill-disabled-main', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'answer', thread: 7, title: 'Trip?', text: 'Thinking…', done: false, failed: null }));
+  const copy = page.locator('#card button.main', { hasText: 'Copy' });
+  const paste = page.locator('#card button', { hasText: 'Paste' });
+  await expect(copy).toBeDisabled();
+  await expect(paste).toBeDisabled();
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color, opacity: s.opacity }; };
+  const off = await copy.evaluate(look);
+  expect(off).toEqual(await paste.evaluate(look));
+  expect(off.bg).not.toBe(await token(page, '--color-accent'));
+  expect(off.bg).toBe(await token(page, '--color-pill-hover'));
+  expect(off.color).toBe(await token(page, '--color-pill-label-tertiary'));
+  expect(off.opacity).toBe('1');
+  const box = await copy.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await copy.evaluate(look)).toEqual(off);
+  await page.mouse.up();
+});
+
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
 // the preview. Threads by day, newest first; search ignores case and accents; an answer is
 // plain text, never HTML; a full thread asks for a new question; Keep chats off says so.
