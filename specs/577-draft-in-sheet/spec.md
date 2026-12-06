@@ -1,6 +1,7 @@
 # Mail Draft in the quick-sheet panel beside Hyper
 
-**Status:** draft. Not approved. No production code until it is.
+**Status:** approved by the owner on 6 December 2026, in his words: "Spec 577 approved". The look
+questions in section 8 still go to the style coordinator before the slices that draw the sheet.
 **Issue:** [#577](https://github.com/AndresHG/hyperme/issues/577). **Size:** L by process: it changes
 the pill panel's views and keys (an interface), moves a surface spec 507 builds on, and needs more
 than one pull request. **Version:** 0.3, behind the 0.3 switch, like the Draft itself.
@@ -421,8 +422,8 @@ the ones he wants to change. Line 4 is his own answer of 6 December and is not a
 **The owner's answer (6 December 2026):** "All as proposed", chosen by button in the 0.3
 coordination session after he was shown the seven lines above word for word. So Q-1 to Q-7 take
 their proposals: Q-1 (a), Q-2 close the panel, Q-3 (a) with (d), Q-4 moves with Hyper, Q-5 the
-waiting mark, Q-6 stays until saved or dropped, Q-7 brings back the open one. This answers the
-questions; it is not yet his approval of the spec, which he gives in his own words.
+waiting mark, Q-6 stays until saved or dropped, Q-7 brings back the open one. He then approved
+the spec the same day, typing in the spec session: "Spec 577 approved".
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -558,9 +559,9 @@ A5 and B-new closed; N1 to N3 handled. Three non-blocking gaps, worded in:
 | W3 | The cancel mark must belong to its request, or a new request resets it and a closed write reappears beside the new Draft; a close after R-7c parked the result must drop that parked Draft | R-15c's second sentence; section 7: a mark per request, and a close drops a parked result |
 
 The architect pass is closed. The owner answered section 12 on 6 December 2026 ("All as
-proposed"). The spec is still a draft until he approves it in his own words and the style
-coordinator answers the look questions.
+proposed"). He approved the spec on the same day, in his words: "Spec 577 approved". The
+look questions in section 8 still wait for the style coordinator.
 
 **After the answers:** both passes' findings are answered above. Q-1 to Q-7 take their proposals
-(section 12). The spec is still a draft: it waits for the owner's approval in his own words, and the
-look questions for the style coordinator.
+(section 12). The owner approved the spec on 6 December 2026 ("Spec 577 approved"); the look questions
+wait for the style coordinator.
