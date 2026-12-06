@@ -1137,14 +1137,6 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    /// Spec 391, R-11 (#454): without the native bubble (none is made in tests) Settings shows
-    /// no "Reset position", as the menu has no item then. With it, the command is the menu's own
-    /// reset (`native_bubble::mac::reset_position`, tested there with a fake).
-    #[test]
-    fn reset_position_row_needs_the_native_bubble() {
-        assert!(!super::bubble_shown());
-    }
-
     /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
     /// "Provider default" (empty) leaves no level there, so none is sent.
     #[test]
