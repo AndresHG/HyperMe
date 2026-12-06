@@ -4,7 +4,8 @@
 **Issue:** [#577](https://github.com/AndresHG/hyperme/issues/577). **Size:** L by process: it changes
 the pill panel's views and keys (an interface), moves a surface spec 507 builds on, and needs more
 than one pull request. **Version:** 0.3, behind the 0.3 switch, like the Draft itself.
-**Written against:** `master` at 37afd1e (PR 568, issue #561, merged).
+**Written against:** `master` at 65b8a9b (PR 568 for #561, PR 578 for #545 and PR 584 for #536, all
+merged); first drafted on 37afd1e.
 **Traces to:** the owner, 6 December 2026: "the email draft should be open the same as the panel that
 is opened when I click on the avatar"; his answers the same day, relayed by the 0.3 coordinator
 (section 2). **Amends:** spec 381 R-18 (where the Draft shows), spec 391 R-24 and R-26 (who takes the
@@ -146,6 +147,15 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-20.** The move shall add no new store of Draft text: the typed text stays in memory, and logs,
   traces and the command log hold no Draft text beyond spec 381 slice 6.
 
+### Budgets
+
+- **R-21.** The move shall add no always-on work: no job, thread, timer or process lives while no
+  Draft is shown or parked. The only new timer is the 60 s key window's, armed while a Draft shows
+  and dropped when it ends or is parked.
+- **R-22.** With the 0.3 switch on and no Draft open, idle memory and CPU shall be unchanged within
+  noise (1 MB, near 0%).
+- **R-23.** Each slice's pull request shall report the change in the app's binary size.
+
 ## 5. Acceptance criteria
 
 *(pure)*: a Rust unit test of a pure function named in section 7. *(fake)*: a Rust test with the
@@ -197,6 +207,9 @@ the mock. *(live)*: the owner's check on the installed app.
   beside Hyper at the sheet's size; a dictation with the form open writes into the draft, one with
   it closed pastes into the app in front; "Hyper, add a task …" parks the draft and brings it back
   with its edits; Save by click saves in Gmail. Steps and yes/no only to `docs/results/`.
+- **AC-19** *(manual, each slice)* Idle memory and CPU with the 0.3 switch on and no Draft open,
+  against master before the slice, within 1 MB and near 0%; the binary size change in the pull
+  request. (R-21, R-22, R-23)
 
 ## 6. Prior art and reuse
 
@@ -210,8 +223,8 @@ the mock. *(live)*: the owner's check on the installed app.
 | Cards that rise on their own | The hold while the sheet is open, `rise_held` | Held also while a Draft shows |
 | Keys | `Card::keys`, `card_keys`, `KeyHolder::EditForm` | `typed` and the 60 s key window on `DraftView` |
 | Linger | `CARD_LINGER_MS`, its exemption for an open form | No linger for a `sheet_frame` view |
-| Serials | `CommandSlot::take_for(serial)`, #545 | `card_dismiss` and `card_draft_edit_cancel` take the serial |
-| Waiting mark | `waiting_mark` (spec 391 R-31) | A parked Draft reports under the key `draft:<thread id>` |
+| Serials | #545 (PR 578): every card key carries its card's serial and acts only while `CardSlot::answers` holds; the Draft's buttons (`card_command_main`, `card_draft_edit`, `card_draft_apply`, `card_draft_edit_cancel` and the rest) already pass the command serial to `CommandSlot::take_for` or `step_for_mut` | Only the Drop click still calls the serial-less `card_dismiss`; the draft panel's Drop passes the command serial instead. A restored Draft is a new card show, so `CardSlot::show` makes every key read before the park stale |
+| Waiting mark | `waiting_mark` (spec 391 R-31), with Home's sidebar dot following the whole mark (#536, PR 584) | A parked Draft reports under the key `draft:<thread id>`, so it lights Home's dot too |
 | Page | `Card.svelte`'s draft markup and Edit form | The draft branch moves into `DraftPanel.svelte`, rendered by `Card.svelte` for a `sheet_frame` view |
 
 No library is involved: this moves an existing surface to another size and fixes the paths that
@@ -231,14 +244,18 @@ lose a Draft.
   time.
 - `DraftView` gains `typed: bool` and `keys_until: Option<Instant>`-equivalent in milliseconds since
   shown (set when shown or restored); `Card::keys` returns none for a Draft view once `typed` or past
-  60 s. `parked_draft` carries both.
+  60 s. `parked_draft` carries both. A one-shot timer, armed when the Draft is shown or restored and
+  dropped when it is parked or ends, declares the card's keys again at 60 s, so the tap is released
+  then and not at the next key press (R-12, R-21).
 - `sheet_panel::on_click` gains `Click::ParkAndOpenSheet` for a Draft view.
 - `holds_rising(view)` is true for the sheet and for a `sheet_frame` card.
 - The linger starts only for views without `sheet_frame`.
 - `switch_changed` also clears `Shared.parked_draft` when `closes_on_switch_off` holds.
 - The waiting mark gets a parked Draft under the key `draft:<thread id>` and the kind of a card
   left without an answer.
-- `card_dismiss` and `card_draft_edit_cancel` take the serial (#545).
+- Serials (re-read on 65b8a9b, after PR 578): key answers already carry their card's serial, and
+  every Draft button but Drop already passes the command serial. The draft panel's Drop calls a
+  serial-taking dismiss (as `dismiss_card(app, Some(serial))` does for Esc) instead of `card_dismiss`.
 - The rule "the form is on a card, never on the sheet" (`pill.rs` `KeyHolder`) stays true.
 
 ## 8. Look questions for the style coordinator
@@ -296,7 +313,7 @@ It is three months later and this failed. Why?
 | # | Slice | Proves | Reviews |
 | --- | --- | --- | --- |
 | 1 | Pure rules: `card_frame`, `sheet_frame` on the views, `draft_request`, `parked_draft` for preview Drafts, `on_click`'s park, `holds_rising`, keys with `typed` and the 60 s window, the linger rule, the waiting-mark key, one holder through park and restore | AC-1, AC-3 to AC-11, AC-14 to AC-16 | Two (keys and dictation) |
-| 2 | Wiring in `runtime.rs` and `mail_draft::card_view`: show, park on every path, restore at the sheet frame, the switch-off rule, save by click, serials on every key answer. **Blocked until #545 merges** | AC-12, AC-13, AC-17 | Two (keys and dictation) |
+| 2 | Wiring in `runtime.rs` and `mail_draft::card_view`: show, park on every path, restore at the sheet frame, the switch-off rule, save by click, Drop by its serial (key answers carry theirs since PR 578) | AC-12, AC-13, AC-17 | Two (keys and dictation) |
 | 3 | Page: `DraftPanel.svelte` from `Card.svelte`'s draft markup, the style coordinator's look, page tests moved | AC-2 | One |
 | 4 | Live check on the owner's Mac, through the screen queue | AC-18 | — |
 
@@ -304,6 +321,25 @@ Slices 1 and 2 stay out of the draft generation code (`mail_draft::write`, the r
 provider calls), which spec 560 slice 1b changes.
 
 ## 12. Decisions and open questions
+
+### How the owner is asked
+
+First, how a draft behaves if every proposal below is taken:
+
+1. A draft opens beside Hyper, in the same panel as the quick panel and at its size.
+2. It stays until you save it or drop it: it never closes on its own or on a click elsewhere.
+3. For its first minute on screen, Enter saves and Esc drops; after that, or once you have typed
+   in it, you use the buttons.
+4. Dictating while you edit it writes into the draft; otherwise your words go to the app in front.
+5. A "Hyper, …" request or a click on Hyper sets the draft aside, with Hyper's waiting mark, and
+   brings it back with your edits when that is done.
+6. Dragging Hyper moves the draft with it.
+7. Asking for a second draft brings back the open one and says so; saving or dropping closes the
+   panel.
+
+Then one question: **all as proposed, or change some?** The alternatives below are shown only for
+the ones he wants to change. Line 4 is his own answer of 6 December and is not asked again. Lines
+2, 3, 5, 6 and 7 are Q-6, Q-3, Q-1 with Q-5, Q-4, and Q-7 with Q-2.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -318,7 +354,9 @@ provider calls), which spec 560 slice 1b changes.
   mark, without opening the quick panel; (c) do nothing.
 - **Q-2.** After a draft is saved or dropped: close the panel (proposed), or go back to the quick
   panel if it was open before?
-- **Q-3.** "After typing in its own form, the card stays click-only for now" can mean:
+- **Q-3.** Proposed: for the first minute Enter saves and Esc drops; after that, or once you have
+  typed in it, you use the buttons. "After typing in its own form, the card stays click-only for
+  now" can mean:
   - (a) once you have typed in the draft, Enter, ⌘K and Esc stop acting on it until it ends; you
     click Save, Edit, More and Drop (proposed, with (d));
   - (b) only that the form gets the keyboard back by a click, never by itself; Enter and Esc still
@@ -354,12 +392,12 @@ No rule misread; the reading of R-53 matches how command cards work. Each note a
 
 | # | Note | Answer |
 | --- | --- | --- |
-| 1 | Issue #545 (key answers carry the serial they were read under, `take_for(serial)`) lands first; a "Hyper, …" card can take the panel between a key and its action | R-8c and AC-6c; slice 2 is built on top of #545 |
+| 1 | Issue #545 (key answers carry the serial they were read under, `take_for(serial)`) lands first; a "Hyper, …" card can take the panel between a key and its action | R-13a and AC-13. #545 merged in PR 578 (on 65b8a9b): keys carry their card's serial and the Draft's buttons the command serial; slice 2 adds only Drop's (section 7) |
 | 2 | PR 572 (R-50 docs) is open on `specs/391-dot-quick-sheet/spec.md`; this spec's amendments to R-24 and R-26 touch the same file | Text only. The amendments are written into spec 391 when slice 1 lands, on whatever master holds then; this spec does not edit spec 391 now |
-| 3 | Parking must release the key holder before the sheet or command card takes it, and restoring must never take it back; add a pure test | R-8a and AC-6a (park, sheet, restore leaves one holder) |
-| 4 | Slice 3b (#494: a sheet opened already slid jumps on the first grip move) is not in progress; reusing the frame inherits that bug and its fix | Known issue, not a dependency: the draft panel is not resizable until slice 3b (R-4), and #494's fix applies to both through the shared frame |
+| 3 | Parking must release the key holder before the sheet or command card takes it, and restoring must never take it back; add a pure test | R-8b and R-8c, AC-8 (park, sheet, restore leaves one holder) |
+| 4 | Slice 3b (#494: a sheet opened already slid jumps on the first grip move) is not in progress; reusing the frame inherits that bug and its fix | Known issue, not a dependency: the draft panel is not resizable until slice 3b (R-4a), and #494's fix applies to both through the shared frame |
 | 5 | Spec 560 slice 1b moves the email role to native clients, likely in `mail_draft.rs`'s generation path | This spec's slices stay out of the generation code (`mail_draft::write`, the draft request builder, the provider calls). Slice 2 touches only `mail_draft::card_view`, the Draft's step flag (`typed`) and `runtime.rs`'s card wiring |
-| 6 | Does a parked Draft show Hyper's waiting mark (spec 391 R-31)? Today #561 parks silently | Proposed: yes (R-8b, AC-6b), asked as Q-5 |
+| 6 | Does a parked Draft show Hyper's waiting mark (spec 391 R-31)? Today #561 parks silently | Proposed: yes (R-8e, AC-9), asked as Q-5 |
 
 ### Architect pass (clean context, on a08fbcd): REVISE, BLOCK on findings 1 to 5
 
@@ -374,7 +412,7 @@ No rule misread; the reading of R-53 matches how command cards work. Each note a
 | 7 | Medium: the 0.3 switch off misses a parked Draft | R-15b, AC-14 |
 | 8 | Medium: a new view kind is not the smallest change (about ten `card` matches; `place_current` would shrink it after a drag) | D-1 revised: a Draft stays `card` with the sheet frame; `card_frame` used by `place_current`; AC-15 |
 | 9 | Low/medium: `typed` cannot live on the step; the buffer is cleared on apply and restore | `typed` on `DraftView`, carried by `parked_draft`; AC-11 |
-| 10 | Low: name the entry points without a serial | `card_dismiss` and `card_draft_edit_cancel` in section 7 and slice 2 |
+| 10 | Low: name the entry points without a serial | Re-read on 65b8a9b: only the Drop click lacks a serial (section 7, slice 2) |
 | 11 | Low: the waiting mark works by a card's key; a parked Draft has none | Key `draft:<thread id>` (section 7), AC-9 |
 | 12 | Low: a restart loses a shown or parked Draft | Section 13 |
 
@@ -394,7 +432,7 @@ No rule misread; the reading of R-53 matches how command cards work. Each note a
 | 10 | Low: "R-19" in the look questions meant spec 381's | Fixed |
 | 11 | Low: *(fake)* undefined | Defined in section 5 |
 | 12 | Low: Q-1 misses "set aside without opening the sheet" | Q-1 (b) |
-| 13 | Low: #545 still open | Slice 2 marked blocked until #545 merges |
+| 13 | Low: #545 still open | #545 merged in PR 578; sections 6, 7 and 11 re-read on 65b8a9b |
 
 **After the answers:** both passes' findings are answered above. The spec is still a draft: Q-1 to
 Q-7 wait for the owner, and the look questions for the style coordinator.
