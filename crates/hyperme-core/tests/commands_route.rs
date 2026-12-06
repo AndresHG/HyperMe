@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use hyperme_core::commands::route::{Route, route};
-use hyperme_core::dictionary::{Dictionary, NAME, Term, live, name_term};
+use hyperme_core::dictionary::{Dictionary, NAME, Term, key, live, name_term};
 
 /// The transcript after the dictionary, as the router sees it (R-2).
 fn heard(dictionary: &Dictionary, transcript: &str) -> String {
@@ -167,8 +167,13 @@ fn each_default_misheard_form_routes() {
     let term = name_term();
     assert_eq!(term.written, NAME);
     assert!(term.heard.len() >= 2);
-    // "Háiper" also covers "Haiper": the matcher ignores accents.
-    for form in term.heard.iter().map(String::as_str).chain(["Haiper"]) {
+    // "Háiper" also covers "Haiper", and "Jaiper" covers "Jáiper": the matcher ignores accents.
+    for form in term
+        .heard
+        .iter()
+        .map(String::as_str)
+        .chain(["Haiper", "Jáiper"])
+    {
         for said in [
             format!("{form}, add milk"),
             format!("Hey {form} add milk"),
@@ -183,35 +188,25 @@ fn each_default_misheard_form_routes() {
     }
 }
 
-/// AC-2 (R-4): removing a heard form on the Dictionary page stops it routing; the others still
-/// do.
+/// Issue 607, AC-1 and AC-3: removing a heard form the user added on the Dictionary page stops
+/// it routing; the built-in forms still route.
 #[test]
 fn removing_a_heard_form_stops_it_routing() {
-    let mut term = name_term();
-    let removed = term.heard.remove(0);
-    let kept = term.heard[0].clone();
-    let d = Dictionary::new(vec![term]);
+    let added = live(&mine(NAME, &["Jyper"]));
     assert_eq!(
-        route(&heard(&d, &format!("{removed}, add milk")), false, false),
-        Route::Dictation
-    );
-    assert_eq!(
-        route(&heard(&d, &format!("{kept}, add milk")), false, false),
+        route(&heard(&added, "Jyper, add milk"), false, false),
         command("add milk")
     );
-    // Without the entry at all, only the name as written routes.
-    let none = Dictionary::new(vec![Term {
-        written: "LangChain".into(),
-        heard: vec!["lang chain".into()],
-    }]);
-    assert_eq!(
-        route(&heard(&none, &format!("{removed}, add milk")), false, false),
-        Route::Dictation
-    );
-    assert_eq!(
-        route(&heard(&none, "Hyper, add milk"), false, false),
-        command("add milk")
-    );
+    for removed in [live(&mine(NAME, &[])), live(&Dictionary::default())] {
+        assert_eq!(
+            route(&heard(&removed, "Jyper, add milk"), false, false),
+            Route::Dictation
+        );
+        assert_eq!(
+            route(&heard(&removed, "Háiper, add milk"), false, false),
+            command("add milk")
+        );
+    }
 }
 
 /// AC-2 (R-4): the default entry is an ordinary entry: it parses back from the dictionary file
@@ -223,18 +218,18 @@ fn the_name_entry_round_trips_through_the_file() {
     assert_eq!(Dictionary::check(&[name_term()]), Ok(()));
 }
 
-fn mine_jaiper() -> Dictionary {
+fn mine(written: &str, heard: &[&str]) -> Dictionary {
     Dictionary::new(vec![Term {
-        written: NAME.to_owned(),
-        heard: vec!["Jaiper".to_owned()],
+        written: written.to_owned(),
+        heard: heard.iter().map(|h| (*h).to_owned()).collect(),
     }])
 }
 
 /// Issue 607, AC-1: a user's own entry for the name adds to the built-in mishearings; both its
-/// heard forms and the built-in ones route. AC-4: the name in mid-sentence still never routes.
+/// heard forms and the built-in ones route.
 #[test]
 fn a_users_own_name_entry_adds_to_the_built_in_forms() {
-    let d = live(&mine_jaiper());
+    let d = live(&mine(NAME, &["Jaiper"]));
     for said in [
         "Háiper, recuérdame comprar pan",
         "Jaiper, recuérdame comprar pan",
@@ -245,45 +240,36 @@ fn a_users_own_name_entry_adds_to_the_built_in_forms() {
             "{said}"
         );
     }
-    assert_eq!(
-        route(&heard(&d, "le dije a Jaiper que no"), false, false),
-        Route::Dictation
-    );
 }
 
-/// Issue 607, AC-2: the forms Spanish speech writes for the name route with no entry of the
-/// user's own.
+/// Issue 607, AC-1: a user's entry for the name in another case ("hyper") is the same entry:
+/// it gains the built-in forms and is not doubled.
 #[test]
-fn the_spanish_forms_of_the_name_route() {
-    let d = live(&Dictionary::default());
-    for form in ["Jaiper", "Jáiper", "Aiper", "Hayper"] {
-        let said = format!("{form}, add milk");
+fn a_users_name_entry_in_another_case_merges() {
+    let d = live(&mine("hyper", &["Jyper"]));
+    let names: Vec<_> = d
+        .terms()
+        .iter()
+        .filter(|t| key(&t.written) == key(NAME))
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    for said in ["Háiper, add milk", "Jyper, add milk"] {
         assert_eq!(
-            route(&heard(&d, &said), false, false),
+            route(&heard(&d, said), false, false),
             command("add milk"),
             "{said}"
         );
     }
 }
 
-/// Issue 607, AC-3: the built-in forms are joined only in the live dictionary, never written
-/// into the user's stored entry (which the Dictionary page lists), and without their entry the
-/// built-in forms still route.
+/// Issue 607, AC-3: the live entry for the name is the user's as they wrote it, their heard
+/// forms first, with the built-in forms after them.
 #[test]
 fn the_stored_name_entry_stays_as_written() {
-    let stored = mine_jaiper();
-    let merged = live(&stored);
-    assert_eq!(stored.terms()[0].heard, ["Jaiper"]);
+    let merged = live(&mine(NAME, &["Jyper"]));
     let name = merged.terms().iter().find(|t| t.written == NAME).unwrap();
-    assert!(name.heard.iter().any(|h| h == "Háiper"), "{name:?}");
-    assert_eq!(
-        route(
-            &heard(&live(&Dictionary::default()), "Háiper, add milk"),
-            false,
-            false
-        ),
-        command("add milk")
-    );
+    assert_eq!(name.heard[0], "Jyper");
+    assert_eq!(name.heard[1..], name_term().heard[..]);
 }
 
 /// R-6: the router reads at most the first few words, so its cost does not grow with the

@@ -68,8 +68,9 @@ pub struct Term {
 pub const NAME: &str = "Hyper";
 
 /// The default entry for the name with the ways speech engines mishear it (spec 27, R-4), so
-/// the dictionary turns them into [`NAME`] before the router runs and the Dictionary page can
-/// edit them. One matcher for the name and every other entry. This is the one list of the
+/// the dictionary turns them into [`NAME`] before the router runs. These built-in forms cannot
+/// be switched off from the Dictionary page; only forms the user added there can be removed
+/// (issue 607). One matcher for the name and every other entry. This is the one list of the
 /// forms (spec 27, R-4; issue 607 added the Spanish ones). The matcher ignores case and
 /// accents, so "Háiper" also covers "Haiper" and "HAIPER", and "Jaiper" covers "Jáiper": a form
 /// that differs only by an accent or case is not listed. "Piper", also heard in the research,
@@ -94,7 +95,7 @@ pub fn name_term() -> Term {
 pub fn live(stored: &Dictionary) -> Dictionary {
     let builtin = name_term();
     let mut terms = stored.terms().to_vec();
-    match terms.iter_mut().find(|t| t.written == NAME) {
+    match terms.iter_mut().find(|t| key(&t.written) == key(NAME)) {
         Some(mine) => {
             for form in builtin.heard {
                 if !mine.heard.iter().any(|h| key(h) == key(&form)) {

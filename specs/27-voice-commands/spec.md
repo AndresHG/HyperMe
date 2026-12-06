@@ -52,7 +52,8 @@ EARS form. "The app" is HyperMe on macOS.
   ignores case and accents, so these also cover "Haiper" and "Jáiper") shall be a default
   dictionary entry with heard forms (spec 93). A user's own entry for the name on the Dictionary
   page adds its heard forms to these and never replaces them; the page shows that entry as the
-  user wrote it (issue 607). This replaces the prefix list of spec 151 (R-5); there is one matcher
+  user wrote it (issue 607). The built-in forms cannot be switched off from the Dictionary page
+  (issue 607). This replaces the prefix list of spec 151 (R-5); there is one matcher
   for both.
 - R-5. When a command transcript has a selection (spec 151, R-1) and the pre-filter (R-8) reads it
   as an edit, the app shall run the voice edit of spec 151. Otherwise the selection goes to the
