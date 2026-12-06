@@ -126,12 +126,15 @@
   }
   const save = (change: (entries: DictionaryEntry[]) => DictionaryEntry[]) =>
     inTurn(async () => {
+      let stored: DictionaryView | undefined;
       for (let tries = 0; tries < 3; tries++) {
-        const stored = await commands.dictionaryView();
+        stored = await commands.dictionaryView();
         if (stored.error) throw new Error(stored.error);
         const saved = await commands.dictionarySave(stored.entries, change(group(stored.entries)));
         if (saved) return saved;
       }
+      // The rows show the store as last read, without the change.
+      if (stored) show(stored);
       throw new Error('The dictionary changed meanwhile. Try again.');
     });
 

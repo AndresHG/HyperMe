@@ -2703,7 +2703,7 @@ test('insights-reset', async ({ page }) => {
 // changes the stored list behind the page's back (a word learned, or fixed from History),
 // `slowSave` makes each save take a while, to race two changes, and `learnAfterRead` stores a list
 // just after the page's next read, before its save (#373). A save whose base is no longer the
-// stored list is refused, as the store does.
+// stored list is refused, as the store does; `refuseSaves` refuses every save.
 async function openDictionary(page, view = {}, overrides = {}) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
@@ -2730,7 +2730,7 @@ async function openDictionary(page, view = {}, overrides = {}) {
       },
       dictionary_save: async ({ base, entries }) => {
         if (overrides.slowSave) await wait(300);
-        if (JSON.stringify(base) !== JSON.stringify(current.entries)) return null;
+        if (overrides.refuseSaves || JSON.stringify(base) !== JSON.stringify(current.entries)) return null;
         if (failures > 0) {
           failures--;
           throw 'The dictionary could not be saved.';
@@ -2968,6 +2968,20 @@ test('dictionary-keeps-a-word-learned-mid-save', async ({ page }) => {
     { written: 'Ruiz', heard: [] },
   ]);
   await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix', 'Quorbit', 'Ruiz']);
+});
+
+// #373: when every try is refused, the page says so and shows the list as last read.
+test('dictionary-every-try-refused', async ({ page }) => {
+  await openDictionary(page, {}, { refuseSaves: true });
+  await page.evaluate(() => window.__dictStore([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').length)).toBe(3);
+  await expect(page.locator('#dict-error')).toHaveText('The dictionary changed meanwhile. Try again.');
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix']);
+  for (const h of ['zen trix', 'sun trix', 'sentrix']) await expect(misspelling(page, 'Zentrix', h)).toBeVisible();
 });
 
 // Review of #371: two quick changes both land; the second starts from the first one's result.
