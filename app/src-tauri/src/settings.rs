@@ -406,6 +406,22 @@ fn toml_string(s: &str) -> String {
     out
 }
 
+/// The Commands row's level (spec 560, R-51): a shared word, or empty for "Provider default",
+/// which writes no `reasoning` in `[models.commands]` (R-11c).
+fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
+    if !level.is_empty() {
+        return config::set_task_reasoning(text, Task::Commands, level);
+    }
+    let current = Config::parse(text, std::path::Path::new("config.toml"))?.task(Task::Commands);
+    config::choose_task_model(
+        text,
+        Task::Commands,
+        &current.provider,
+        &current.model,
+        None,
+    )
+}
+
 /// Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
 /// provider-settings, R-8); other changes take effect after a restart, which the page offers.
 #[tauri::command(async)]
@@ -435,9 +451,7 @@ pub fn settings_set(
     // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
     if section == "commands" && key == "reasoning_effort" {
         let level = value.as_str().ok_or("the level must be a word")?.to_owned();
-        rewrite_config(&app, |text| {
-            config::set_task_reasoning(text, Task::Commands, &level)
-        })?;
+        rewrite_config(&app, |text| commands_level(text, &level))?;
         use_new_providers(&app);
         return Ok(());
     }
@@ -1091,6 +1105,27 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
+    /// "Provider default" (empty) leaves no level there, so none is sent.
+    #[test]
+    fn the_commands_level_is_set_and_cleared() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};
+        let parse = |t: &str| Config::parse(t, std::path::Path::new("config.toml")).unwrap();
+        let on_haiku = format!(
+            "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
+        );
+        let high = super::commands_level(&on_haiku, "high").unwrap();
+        assert_eq!(
+            parse(&high).task(Task::Commands).reasoning.as_deref(),
+            Some("high")
+        );
+        let cleared = super::commands_level(&high, "").unwrap();
+        let task = parse(&cleared).task(Task::Commands);
+        assert_eq!(
+            (task.model.as_str(), task.reasoning),
+            ("claude-haiku-5-5", None)
+        );
+    }
 
     /// #221, AC-2, AC-3: the user's order comes first, a remembered microphone that is not
     /// connected stays in it, and the other connected ones follow; no order is the default.

@@ -845,6 +845,9 @@ export type ChatInfo = {
 	/**  The chat task's provider and model, for Switch model. */
 	provider: string,
 	model: string,
+	/**  The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4). */
+	email_provider: string,
+	email_model: string,
 };
 
 /**  An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far. */

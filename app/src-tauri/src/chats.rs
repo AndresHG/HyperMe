@@ -875,18 +875,30 @@ pub struct InfoView {
     /// The chat task's provider and model, for Switch model.
     pub provider: String,
     pub model: String,
+    /// The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4).
+    pub email_provider: String,
+    pub email_model: String,
+}
+
+/// The Chat page's facts from the config: the chat and email tasks' models (R-26).
+fn info_view(config: &hyperme_core::config::Config) -> InfoView {
+    use hyperme_core::config::Task;
+    let chat = config.task(Task::Chat);
+    let email = config.task(Task::Email);
+    InfoView {
+        keep_chats: config.history.keep_chats,
+        provider: chat.provider,
+        model: chat.model,
+        email_provider: email.provider,
+        email_model: email.model,
+    }
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
     let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-    let chat = config.task(hyperme_core::config::Task::Chat);
-    Ok(InfoView {
-        keep_chats: config.history.keep_chats,
-        provider: chat.provider,
-        model: chat.model,
-    })
+    Ok(info_view(&config))
 }
 
 /// The refusal of a turn past [`MAX_TURNS`] (R-11), or none.
@@ -1217,6 +1229,31 @@ mod tests {
     use tokio::sync::mpsc::UnboundedSender;
 
     use super::{Setup, Threads, run_question};
+
+    /// Spec 560, R-26 (Q-4): Switch model in a mail thread offers the email task's provider and
+    /// models, in Chat the chat task's.
+    #[test]
+    fn switch_model_names_the_email_model_for_mail() {
+        use hyperme_core::config::{Task, TaskModel};
+        let mut config = Config::default();
+        config.models.insert(
+            Task::Email.key().to_owned(),
+            TaskModel {
+                provider: Some("anthropic".to_owned()),
+                model: Some("claude-haiku-5-5".to_owned()),
+                ..TaskModel::default()
+            },
+        );
+        let info = super::info_view(&config);
+        assert_eq!(
+            (info.email_provider.as_str(), info.email_model.as_str()),
+            ("anthropic", "claude-haiku-5-5")
+        );
+        assert_eq!(
+            (info.provider.as_str(), info.model.as_str()),
+            ("groq", "openai/gpt-oss-20b")
+        );
+    }
 
     impl Threads for Mutex<SqliteHistory> {
         fn ask(
