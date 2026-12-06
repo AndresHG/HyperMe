@@ -1,7 +1,9 @@
 # Provider layer: every provider on its own API, reasoning per model, a default model for tasks
 
-- **Status:** draft, revised after the architect and critic passes, 6 December 2026. Not approved:
-  no production code until the owner approves it in his own words.
+- **Status:** draft, revised after the architect and critic passes, 6 December 2026, with the
+  owner's answers to Q-1 to Q-6 folded in as the 0.2 coordinator relayed them. The coordinator
+  reports that he approved it in its session; this file is marked approved once he confirms in his
+  own words.
 - **Issue:** [#560](https://github.com/AndresHG/HyperMe/issues/560). **Size:** L.
 - **Owner of delivery:** the 0.2 coordinator. The 0.3 coordinator waits on slice 1 for mail
   drafts with reasoning on Claude (spec 381, slice 7).
@@ -38,7 +40,8 @@ One provider layer in which:
 4. Speech and Cleanup stay as they are; every other task uses one default model with a reasoning
    level, and a task may override it;
 5. provider-specific features have room, first OpenAI's Decisions API for a fast, cheap choice
-   among fixed answers (slice 4, if the owner says yes).
+   among fixed answers. Its own spec, in a separate thread, builds it (Q-5); this one only keeps
+   room for it.
 
 The owner, relayed on 6 December 2026: "OpenAI and Claude first, but we also have Groq for a lot
 of things and we will have more providers… open source… different reasoning efforts… call the
@@ -58,7 +61,7 @@ APIs properly."
   provider (R-10, Q-2).
 - **Task**: a job that asks a language model something: commands (stage 3, the tool call that
   fills a command's fields), chat (Chat, the quick sheet's ask box, spoken questions), email
-  (mail drafts, and summaries of mail if Q-4 says so). Speech and cleanup are not tasks.
+  (mail drafts and summaries of mail; Q-4). Speech and cleanup are not tasks.
 - **Default model**: the provider, model and reasoning level every task uses unless overridden.
 - **Override**: a task's own provider, model and reasoning level.
 
@@ -92,7 +95,7 @@ APIs properly."
   tokens, and whether to stream.
 - R-1a. The messages shall be user text, assistant text, tool calls, tool results, and an opaque
   reasoning item (R-14).
-- R-1b. The output wanted shall be an enum. This spec builds one variant, text; slice 4 may add
+- R-1b. The output wanted shall be an enum. This spec builds one variant, text; the Decisions spec may add
   "one of these choices" (R-40). JSON-schema output is not built until something calls it.
 - R-1c. The answer shall reach the caller through a callback (`&mut (dyn FnMut(Event) + Send)`),
   as `CleanupProvider::clean` does today, so the fallback wrapper's "before the first piece" rule
@@ -114,7 +117,7 @@ APIs properly."
   shall not.
 - R-5. HyperMe shall call Anthropic's models only through the Messages API, and OpenAI's own
   models only through the Responses API, with two named exceptions: cleanup and voice edits on
-  these providers until slice 3 (R-35), and OpenAI's Decisions API if slice 4 is built (R-41).
+  these providers until slice 3 (R-35), and OpenAI's Decisions API if its own spec builds it (Q-5).
   *Amends spec 96: the catalogue's `anthropic` entry stops using the compatibility layer.*
 - R-6. When HyperMe needs a model name, endpoint, price or reasoning level, it shall read it from
   the catalogue or `config.toml`, never from code (CLAUDE.md).
@@ -205,7 +208,7 @@ APIs properly."
   | --- | --- | --- | --- |
   | commands | Stage 3, the tool call that fills a command's fields | The cleanup fallback, as today (spec 27, R-21), built on whichever protocol it speaks (R-24a) | `commands.deadline_ms` |
   | chat | Chat, the quick sheet's ask box, spoken questions that go to answers, Regenerate and Switch model | None, as today | `answers.deadline_ms` |
-  | email | Mail drafts, and summaries of mail if Q-4 says so | None: mail never goes to a fallback (spec 381, R-28) | The one mail drafts use today (spec 381) |
+  | email | Mail drafts and summaries of mail (Q-4) | None: mail never goes to a fallback (spec 381, R-28) | The one mail drafts use today (spec 381) |
 
 - R-24. Speech and Cleanup shall keep their sections, settings, keys, fallbacks and wire requests
   exactly as they are until slice 3, and their sections and settings after it. Voice edits stay on
@@ -217,7 +220,7 @@ APIs properly."
 - R-25. The deadlines and the rest of `[commands]` (keywords, day rows, tools turned off) shall
   stay where they are.
 - R-26. When the user picks Switch model in Chat, HyperMe shall offer the models of the task's
-  provider (chat, or email for a mail summary if Q-4 says so); the new model keeps the current
+  provider (chat, or email for a mail summary: Q-4); the new model keeps the current
   level if it lists it, else takes its first listed level.
 - R-27. When a task's provider has no key, the task shall fail with "No <provider> key yet", as
   Commands does today. It shall not use the default model instead.
@@ -253,8 +256,10 @@ APIs properly."
 - R-32a. The owner's file today: `[commands]` on `anthropic-messages`, `claude-haiku-5-5`,
   `reasoning_effort = "off"`, and no `[answers]` section. After the migration: no
   `[models.default]` (the default file's Groq `openai/gpt-oss-20b` at `low` keeps applying), and
-  `[models.commands]` with `anthropic`, `claude-haiku-5-5`, `off`. Whether he wants `low` instead
-  is Q-6.
+  `[models.commands]` with `anthropic`, `claude-haiku-5-5`, `off`. After his answer to Q-6 ("Light
+  thinking"), the 0.2 coordinator reports setting his `reasoning_effort` to `low` on 6 December
+  2026 (a backup beside the file), which gives `[models.commands]` with `low`. Both shapes are
+  tested.
 - R-33. The migration shall edit `config.toml` as text, the way Settings saves (`config/edit.rs`),
   so comments and order stay; keep the old file beside it as `config.toml.before-models`; and write
   one line to the log naming the keys it moved.
@@ -272,28 +277,22 @@ APIs properly."
   `{endpoint}/chat/completions`, with exactly today's request (both providers serve it at the same
   base URL as their native API). Slice 3 removes this requirement.
 
-### Choosing among fixed answers (slice 4, only after a yes to Q-5)
+### Room for choosing among fixed answers (built by its own spec)
 
-- R-40. When a caller asks for "one of these choices", the layer shall return exactly one of the
-  caller's labels, or an invalid answer.
-- R-41. When the model is marked `decisions = true` (today only OpenAI's `gpt-6-luna`), the
-  `openai-responses` client shall send one `choice` question to `POST /v1/decisions` and return its
-  `choice`, keeping its `confidence` for the trace.
-- R-41a. When the model is marked `structured = true`, the client shall use the provider's
-  structured output (OpenAI `text.format` strict JSON schema; Anthropic `output_config.format`;
-  a strict `json_schema` response format on a compatible host that takes it), with the labels as
-  an enum.
-- R-41b. On any other model, the client shall ask in words and accept only an answer that is
-  exactly one label.
-- R-42. An answer that is not one of the labels, or a refusal, shall be invalid, asked again once,
-  then handed to the caller as invalid.
-- R-43. Stage 2 shall move to this output only if the bench shows it no slower at the median
-  (within 50 ms) and at least as accurate as today's prompt on the same cases; the result goes to
-  `docs/results/`.
-- R-44. When the owner says yes to Q-5 and the bench of R-43 favours it, stage 2 may get its own
-  model, `[models.classify]`. Unlike the tasks, a missing `[models.classify]` means the cleanup
-  provider, as today (R-24, D-6). When it is on another host than cleanup, key-down shall warm that
-  host too.
+- R-40. The request's output (R-1b) shall stay an enum, so that "one of these choices" can be added
+  as a variant without changing the other variants or their callers.
+- R-41. The config check shall accept catalogue model flags it does not yet use, so a later
+  `decisions = true` or `structured = true` needs no migration.
+
+His answer to Q-5, as relayed: "Yes, test it but open it in a different thread and also tell the
+coordinator and the general coordinator, as I want them to be aware of this and handle this
+research. And so on properly and following the practices that we established, because I think
+this is a very like a clean feature that will be later used in many other places. So I want this
+to be done and built properly." OpenAI's Decisions API, structured output for choices, and whether
+stage 2 moves to them are therefore a separate spec, by the build path. The first draft's design
+(the Decisions endpoint for `gpt-6-luna`, structured output elsewhere, words as the last resort, a
+bench before stage 2 moves, `[models.classify]` defaulting to the cleanup provider) is input for
+that spec, not a decision here.
 
 ### Settings until the Settings page is designed
 
@@ -414,15 +413,6 @@ cites its AC. AC-24 and AC-33 are measurements the owner runs on his Mac, not te
   provider and model: key release to cleaned text under 800 ms at the median and no more than 5%
   slower; idle memory, CPU and binary size before and after, in `docs/results/`. (R-70, R-72)
 
-### Slice 4: choices and the Decisions API (only after a yes to Q-5; two reviews if stage 2 changes)
-
-- AC-40. On a fake server: a model marked `decisions` sends one `choice` question to `/decisions`
-  and returns its choice; a model marked `structured` sends the provider's structured output; any
-  other is asked in words; a label outside the list or a refusal is invalid, asked again once.
-  (R-40 to R-42)
-- AC-41 (measurement, owner). Stage 2 on the Decisions API against stage 2 on the cleanup
-  provider, same cases: median time and accuracy. (R-43, R-44)
-
 ## Prior art and reuse
 
 ### In this repository, first
@@ -476,7 +466,7 @@ for now**, and names when to revisit:
   Gemini's compatibility endpoint, Ollama, LM Studio and most new hosts speak it, so one client
   covers every provider in the catalogue that is not Anthropic or OpenAI.
 - Our clients exist and are tested (PR 548, two clean-context reviews), and they already do what
-  `genai` lacks: the Decisions API (slice 4), `between_tools`, the key-safety rules, and sharing the
+  `genai` lacks: the Decisions API (its own spec), `between_tools`, the key-safety rules, and sharing the
   connection cleanup warms on key-down, which the 800 ms budget depends on.
 - Each library adds about 40 to 50 crates beyond what HyperMe already builds, licences `deny.toml`
   would have to rule on, and a 0.x API that changes often, for three request shapes we already
@@ -559,8 +549,8 @@ reasoning = ["off", "low", "medium", "high", "xhigh", "max"]
 reasoning_off = "between_tools"
 ```
 
-The shipped default stays Groq's `openai/gpt-oss-20b` at `low` until the owner decides (Q-3): it
-is the one key onboarding asks for.
+The shipped default stays Groq's `openai/gpt-oss-20b` at `low` (Q-3: "Keep Groq for now"): it is
+the one key onboarding asks for. A later bench with Groq in it informs any change.
 
 ## Non-goals
 
@@ -572,7 +562,8 @@ is the one key onboarding asks for.
   and commands.
 - Prompt caching, batch requests, provider-side conversation state, files, images, and JSON-schema
   output for tasks. The request type leaves room for them; none is built here.
-- Changing the shipped default model (Q-3), or the owner's own models (Q-6), without his word.
+- Changing the shipped default model (Q-3), or anyone's configured models, through code.
+- OpenAI's Decisions API and choices among fixed answers: their own spec (Q-5).
 - New providers beyond today's catalogue (Gemini's native API, Mistral and others). The trait
   leaves room; each is a later pull request.
 - Deep runs through the user's Claude Code or Codex (0.4): they do not go through this layer.
@@ -609,7 +600,7 @@ is the one key onboarding asks for.
 
 ## Decisions
 
-- D-1. **Own clients, one per protocol, no library for the transport** (pending Q-1). Rejected for
+- D-1. **Own clients, one per protocol, no library for the transport** (Q-1: "Keep our own"). Rejected for
   now: `genai` for everything or for the long tail (no provider needs it yet); `rig-core` and the
   other frameworks (CLAUDE.md); OpenAI-only and Anthropic-only crates. Revisit at the first
   provider none of the three protocols reaches.
@@ -623,10 +614,10 @@ is the one key onboarding asks for.
 - D-3. **One entry per provider; the protocol is a property of the entry.** Owner, 6 December 2026.
   Rejected: an entry per protocol (PR 548's shape).
 - D-4. **One set of reasoning words, the providers' own, with `off` for every way of not thinking**
-  (pending Q-2). Rejected: each provider's raw words in the menu (`none`, `between-tools`).
+  (Q-2: "Yes, one menu"). Rejected: each provider's raw words in the menu (`none`, `between-tools`).
 - D-5. **`[models.default]` plus optional overrides per task.** Owner, relayed 6 December 2026.
   Rejected: a full model block per task, which is today's `[commands]` and `[answers]`.
-- D-6. **Stage 2 stays on the cleanup provider** unless slice 4 shows the Decisions API is better.
+- D-6. **Stage 2 stays on the cleanup provider** in this spec; the Decisions spec may move it.
   It needs the connection warmed on key-down (spec 27, C-8).
 - D-7. **Migration at launch, as a text edit, with a copy kept and the old keys commented out.**
   Rejected: migrating only in memory, which keeps the old names in the file and makes Settings
@@ -649,7 +640,7 @@ is the one key onboarding asks for.
 | A7 | Switch model and levels; mail summaries | R-26; AC-18 |
 | A8 | `chat_endpoint` not needed | Dropped: R-35 posts to `{endpoint}/chat/completions` |
 | A9 | Interfaces not listed (model menu, Settings, traces, keychain) | "What exists today" table; R-51, R-53, R-54, R-62 |
-| A10 | Choices, Decisions and `[models.classify]` are speculative | Moved to slice 4, after a yes to Q-5; R-1b keeps the output an enum with text only |
+| A10 | Choices, Decisions and `[models.classify]` are speculative | Out of this spec (Q-5: its own thread); R-1b and R-40 keep room |
 | A11 | Downgrade, deadlines, endpoint inheritance | Old keys commented out (R-32); deadlines in R-23; R-21c |
 | A12 | Callback, not a channel | R-1c |
 | — | Land the migration as its own pull request with two reviews | Slice 1a |
@@ -665,17 +656,29 @@ is the one key onboarding asks for.
 | C5 | Overrides ambiguous | R-21b, R-21c, R-26; AC-16, AC-18 |
 | C6 | Questions not in plain words; Q-2 hides choices | Questions rewritten; Q-2 says what "Off" merges and that Extra high and Max appear where a model has them |
 | C7 | R-5 contradicts R-35 and R-41 | Exceptions named in R-5 |
-| C8 | Stage 2 changes need two reviews | Slice 4 heading |
-| C9 | Choices on every protocol before Q-5 | Slice 4, after Q-5 |
+| C8 | Stage 2 changes need two reviews | Out of this spec; the Decisions spec decides |
+| C9 | Choices on every protocol before Q-5 | Out of this spec (Q-5) |
 | C10 | EARS form | Requirements split and rephrased (R-1a to R-1d, R-11a to R-11c, R-21a to R-21c, R-33a to R-33c) |
 | C11 | Requirements without an AC | AC-2, AC-4, AC-18, AC-19, AC-21 added; R-6 and R-22 are checked in review |
-| C12 | Owner-run measurements are not tests | AC-24, AC-33 and AC-41 labelled as measurements |
+| C12 | Owner-run measurements are not tests | AC-24 and AC-33 labelled as measurements |
 | C13 | Pre-mortem not honest | Items 1, 2 and 7 corrected; items 5 and 6 added |
 | C14 | "Probably avoids" licences | Kept out of Q-1 |
 
-## Questions for the owner
+## Questions for the owner, and his answers
 
-Sent through the 0.2 coordinator, one decision each, in plain words.
+Sent through the 0.2 coordinator, one decision each, in plain words. His answers, as the
+coordinator relayed them on 6 December 2026:
+
+| Q | His answer | Where it lands |
+| --- | --- | --- |
+| Q-1 | "Keep our own" | D-1 |
+| Q-2 | "Yes, one menu" | R-10, D-4 |
+| Q-3 | "Keep Groq for now" | Config shape |
+| Q-4 | "Email model" | R-23, R-26 |
+| Q-5 | Test it, in a separate thread, built properly (quoted under R-41) | R-40, R-41; non-goals |
+| Q-6 | "Light thinking" (low); the coordinator set his copy | R-32a |
+
+The questions as asked:
 
 - Q-1. **Outside code library.** There is no official Rust package from Anthropic or OpenAI. The
   best general package would add a large amount of outside code and still could not use OpenAI's
@@ -714,7 +717,6 @@ Sent through the 0.2 coordinator, one decision each, in plain words.
 | 1b | The layer, three clients, the opaque reasoning loop, and the chat and email tasks on it | AC-10 to AC-21 | L | One |
 | 2 | Commands on the layer; the Commands row edits the override; the bench rerun | AC-22 to AC-24 | M | One |
 | 3 | Cleanup and voice edits on the layer; `[cleanup]` effort words; the measurement | AC-30 to AC-33 | M | Two (dictation path) |
-| 4 | Choices and the Decisions API, only after a yes to Q-5 | AC-40, AC-41 | M | Two if stage 2 changes |
 
 Slice 1a and 1b may be built in parallel; 1b merges after 1a. Slice 1b unblocks spec 381's mail
 drafts with reasoning on Claude.
