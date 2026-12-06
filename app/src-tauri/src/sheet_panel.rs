@@ -69,18 +69,30 @@ pub fn box_may_take_cursor(view: Option<&str>) -> bool {
     view == Some(KIND)
 }
 
-/// R-23, R-26: a dictation while the box has the cursor puts its words in the box and leaves
-/// the sheet on screen; without the cursor the recording pill takes the sheet's place.
-pub fn dictation_keeps_sheet(view: Option<&str>, box_has_cursor: bool) -> bool {
-    box_has_cursor && view == Some(KIND)
+/// Where a dictation's words are meant to go, fixed at its first status (R-23, issue 561): the
+/// field on the pill's panel that holds the keyboard then, or else the app in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Target {
+    /// The app in front, pasted as always.
+    #[default]
+    App,
+    /// The sheet's ask box.
+    AskBox,
+    /// A mail draft's open Edit form (spec 381 R-18).
+    EditForm,
 }
 
-/// Whether a dictation starting now is the box's (R-23), latched at its first status: the box
-/// has the cursor on the open sheet, or the box's microphone started it (`from_mic`), which holds
-/// whatever happened before the first status (the cursor left, the sheet went; review of the
-/// microphone), so its words are never pasted into the app in front (`words_go`).
-pub fn box_latch(view: Option<&str>, box_has_cursor: bool, from_mic: bool) -> bool {
-    from_mic || dictation_keeps_sheet(view, box_has_cursor)
+/// The target of a dictation starting now: `held` is the field holding the keyboard (`App` for
+/// none). The box counts only on the open sheet; the box's microphone (`from_mic`) makes it the
+/// box's whatever happened before the first status (the cursor left, the sheet went; review of
+/// the microphone), so its words are never pasted into the app in front (`words_go`).
+pub fn latch(view: Option<&str>, held: Target, from_mic: bool) -> Target {
+    match held {
+        _ if from_mic => Target::AskBox,
+        Target::AskBox if view == Some(KIND) => Target::AskBox,
+        Target::EditForm => Target::EditForm,
+        _ => Target::App,
+    }
 }
 
 /// What a click on the ask box's microphone does (R-16, R-23).
@@ -152,26 +164,32 @@ pub fn box_phase(status: &hyperme_core::dictation::Status) -> BoxPhase {
     }
 }
 
-/// Where a dictation's words go (R-23).
+/// Where a dictation's words go (R-23, issue 561).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Words {
     /// Into the ask box.
     Box,
-    /// It was meant for the box, but the sheet is gone: kept on the clipboard, never pasted into
-    /// whatever is in front now (review of PR 461).
+    /// Into the draft's Edit form, at its cursor.
+    Form,
+    /// Kept on the clipboard only: the field they were meant for is gone, or a field of
+    /// HyperMe's panel holds the keyboard now, so a paste would land there (review of PR 461,
+    /// issue 561).
     Clipboard,
     /// Pasted into the app in front, as always.
     Paste,
 }
 
-/// `latched`: the dictation started while the box had the cursor; `box_has_cursor`: it has it
-/// now. Words meant for the box go there while the sheet shows, even when the box lost the
-/// cursor during the dictation (a click on a row); with the sheet gone, to the clipboard.
-pub fn words_go(latched: bool, box_has_cursor: bool, sheet_shown: bool) -> Words {
-    match (latched || box_has_cursor, sheet_shown) {
-        (false, _) => Words::Paste,
-        (true, true) => Words::Box,
-        (true, false) => Words::Clipboard,
+/// `latched`: the dictation's target; `held_now`: the field holding the keyboard now;
+/// `field_shown`: the latched field is still on screen (ignored for the app); `panel_key`: the
+/// pill's panel is the key window now. The latch wins: a field that took the keyboard during the
+/// dictation never gets its words, and words for the app are pasted only while nothing of
+/// HyperMe's has the keyboard.
+pub fn words_go(latched: Target, held_now: Target, field_shown: bool, panel_key: bool) -> Words {
+    match latched {
+        Target::AskBox if field_shown => Words::Box,
+        Target::EditForm if field_shown => Words::Form,
+        Target::App if held_now == Target::App && !panel_key => Words::Paste,
+        _ => Words::Clipboard,
     }
 }
 
@@ -191,8 +209,9 @@ pub fn ask_status(status: &hyperme_core::dictation::Status) -> Option<String> {
     })
 }
 
-/// Why the sheet closed (R-26). Holding the dictation hotkey needs no cause of its own: the
-/// recording pill takes the panel, which ends the sheet like any other view.
+/// Why the sheet closed (R-26). A dictation is no cause: with Hyper on screen the sheet stays
+/// (issue 561); without it the recording pill takes the panel, which ends the sheet like any
+/// other view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Close {
     Escape,
@@ -570,27 +589,38 @@ mod tests {
         }
     }
 
-    /// R-23, R-26, AC-9: holding the dictation key while the box has the cursor keeps the sheet
-    /// (the words go into the box); without the cursor the recording pill takes its place.
+    /// Issue 561, AC-3: the target is fixed at the first status: the box when it has the cursor
+    /// on the open sheet or its microphone started the dictation, the draft's Edit form when it
+    /// holds the keyboard, else the app in front.
     #[test]
-    fn a_dictation_keeps_the_sheet_only_while_the_box_has_the_cursor() {
-        assert!(dictation_keeps_sheet(Some("sheet"), true));
-        assert!(!dictation_keeps_sheet(Some("sheet"), false));
-        assert!(!dictation_keeps_sheet(Some("card"), true));
-        assert!(!dictation_keeps_sheet(None, true));
+    fn the_target_is_the_field_holding_the_keyboard_at_the_first_status() {
+        assert_eq!(latch(Some(KIND), Target::AskBox, false), Target::AskBox);
+        assert_eq!(latch(Some(KIND), Target::App, true), Target::AskBox);
+        assert_eq!(
+            latch(Some("card"), Target::EditForm, false),
+            Target::EditForm
+        );
+        assert_eq!(latch(Some(KIND), Target::App, false), Target::App);
+        assert_eq!(latch(Some("card"), Target::App, false), Target::App);
+        // A box cursor without the sheet on screen is stale: the app in front.
+        assert_eq!(latch(None, Target::AskBox, false), Target::App);
     }
 
-    /// Review of PR 461, R-23: a dictation started in the box lands there while the sheet
-    /// shows, even if a click took the cursor meanwhile; with the sheet gone it is only copied,
-    /// never pasted into the app in front; without the box it is pasted as always.
+    /// Issue 561, AC-2, AC-3, AC-12 (R-23): words go to the latched field while it shows, are
+    /// only copied once it is gone, and words for the app in front are pasted only when no field
+    /// holds the keyboard and the panel is not key, so a ⌘V never lands in HyperMe's own page;
+    /// a field that took the keyboard during the dictation never gets them.
     #[test]
-    fn words_meant_for_the_box_never_land_elsewhere() {
-        assert_eq!(words_go(true, true, true), Words::Box);
-        assert_eq!(words_go(true, false, true), Words::Box);
-        assert_eq!(words_go(false, true, true), Words::Box);
-        assert_eq!(words_go(true, false, false), Words::Clipboard);
-        assert_eq!(words_go(false, false, true), Words::Paste);
-        assert_eq!(words_go(false, false, false), Words::Paste);
+    fn words_go_to_the_latched_target_and_never_into_the_panel() {
+        use Target::*;
+        assert_eq!(words_go(AskBox, App, true, false), Words::Box);
+        assert_eq!(words_go(AskBox, App, false, false), Words::Clipboard);
+        assert_eq!(words_go(EditForm, EditForm, true, true), Words::Form);
+        assert_eq!(words_go(EditForm, App, false, false), Words::Clipboard);
+        assert_eq!(words_go(App, App, false, false), Words::Paste);
+        assert_eq!(words_go(App, AskBox, true, true), Words::Clipboard);
+        assert_eq!(words_go(App, EditForm, true, true), Words::Clipboard);
+        assert_eq!(words_go(App, App, false, true), Words::Clipboard);
     }
 
     /// R-16, R-23: a click on the box's microphone starts a dictation into the box on the open
@@ -617,17 +647,12 @@ mod tests {
     /// the sheet is gone, and are never pasted into the app in front.
     #[test]
     fn a_dictation_from_the_microphone_is_never_pasted_elsewhere() {
-        assert!(box_latch(Some(KIND), false, true));
-        assert!(box_latch(Some(KIND), true, false));
-        assert!(!box_latch(Some(KIND), false, false));
-        assert!(!box_latch(Some("card"), true, false));
-        assert!(!box_latch(None, true, false));
-        let latched = box_latch(Some(KIND), false, true);
-        assert_eq!(words_go(latched, false, true), Words::Box);
+        let latched = latch(Some(KIND), Target::App, true);
+        assert_eq!(words_go(latched, Target::App, true, false), Words::Box);
         // The sheet went before the first status (review of the microphone): only copied.
-        let gone = box_latch(None, false, true);
-        assert!(gone);
-        assert_eq!(words_go(gone, false, false), Words::Clipboard);
+        let gone = latch(None, Target::App, true);
+        assert_eq!(gone, Target::AskBox);
+        assert_eq!(words_go(gone, Target::App, false, false), Words::Clipboard);
     }
 
     /// The microphone takes the recording colour only while the box's dictation listens, and

@@ -3,7 +3,8 @@
   // (docs/UX.md, "Alerts") or an answer (spec 271, R-1 to R-4; docs/ux/chat.svg). Heights match
   // pill.rs (CARD_*), so the panel fits it exactly. It never takes focus, so it is answered with
   // a click; the keys each button names come with the card keys.
-  import { commands, type Card } from '../lib/ipc';
+  import { onMount } from 'svelte';
+  import { commands, on, type Card } from '../lib/ipc';
 
   // `keys` (card keys, owner 29 November 2026): `held` while the card answers to ↵ and Esc,
   // `click` once the user typed in their app (or the card rose mid-typing), `unavailable` when
@@ -21,7 +22,37 @@
   let editError = $state('');
   let editFor = -1;
   let toInput = $state<HTMLInputElement>();
+  let subjectInput = $state<HTMLInputElement>();
   let textInput = $state<HTMLTextAreaElement>();
+  // Issue 561: a dictation started while the form had the keyboard puts its words at the cursor
+  // of the field that has it (replacing a selection), or at the end of Text when none does. While
+  // its words are on their way, Esc cancels the dictation (in Rust) and leaves the form alone, and
+  // ⌘↵ waits, as the ask box does (spec 391, R-23).
+  let dictating = $state(false);
+  function insertDictated(text: string) {
+    const fields = [toInput, subjectInput, textInput];
+    const focused = fields.find((f) => f && f === document.activeElement);
+    const field = focused ?? textInput;
+    if (!field) return;
+    const start = focused ? (field.selectionStart ?? field.value.length) : field.value.length;
+    const end = focused ? (field.selectionEnd ?? start) : start;
+    const before = field.value.slice(0, start);
+    const spaced = before && !/\s$/.test(before) ? ` ${text}` : text;
+    field.setRangeText(spaced, start, end, 'end');
+    // `bind:value` follows the field's input event.
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.focus();
+  }
+  onMount(() => {
+    const offText = on('edit-text', (text) => {
+      if (editFor !== -1) insertDictated(text);
+    });
+    const offPhase = on('ask-phase', (phase) => (dictating = phase !== 'idle'));
+    return () => {
+      offText.then((off) => off());
+      offPhase.then((off) => off());
+    };
+  });
   $effect(() => {
     const d = card?.kind === 'command' ? card.draft : null;
     if (!d?.editing || card?.kind !== 'command') {
@@ -52,7 +83,9 @@
     }
   }
   function editKey(e: KeyboardEvent, serial: number) {
-    if (e.key === 'Enter' && e.metaKey) {
+    if (dictating && (e.key === 'Escape' || (e.key === 'Enter' && e.metaKey))) {
+      e.preventDefault();
+    } else if (e.key === 'Enter' && e.metaKey) {
       e.preventDefault();
       applyEdit(serial);
     } else if (e.key === 'Escape') {
@@ -119,7 +152,7 @@
       <div class="edit-form" bind:this={editForm} onkeydown={(e) => editKey(e, serial)}>
         <div class="line">{card.draft.account}</div>
         <label class="edit-row"><span class="label">To</span><input bind:this={toInput} bind:value={editTo} aria-label="To" placeholder="name@example.com" /></label>
-        <label class="edit-row"><span class="label">Subject</span><input bind:value={editSubject} aria-label="Subject" /></label>
+        <label class="edit-row"><span class="label">Subject</span><input bind:this={subjectInput} bind:value={editSubject} aria-label="Subject" /></label>
         <textarea bind:this={textInput} bind:value={editText} aria-label="Text"></textarea>
         <div class="line attention">{editError}</div>
       </div>

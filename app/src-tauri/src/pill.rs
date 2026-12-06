@@ -164,6 +164,34 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
+/// The pill for a dictation's status with `kind` on the panel (issue 561): the sheet or a card
+/// stays while Hyper draws the dictation, and the sheet stays for a dictation into its box
+/// (`boxed`, R-23); otherwise [`change_with`]. A dictation's own result (a command's, question's
+/// or edit's card) takes the panel through its card, not through this.
+pub fn dictation_panel(
+    status: &Status,
+    kind: Option<&str>,
+    boxed: bool,
+    hyper_shown: bool,
+) -> Change {
+    let kept = match kind {
+        Some("sheet") => boxed || hyper_shown,
+        Some("card") => hyper_shown,
+        _ => false,
+    };
+    if kept {
+        Change::Keep
+    } else {
+        change_with(status, hyper_shown)
+    }
+}
+
+/// Whether the provider fallback notice (spec 96, R-28) waits instead of showing: during a
+/// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561).
+pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
+    busy || matches!(kind, Some("sheet" | "card"))
+}
+
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
 /// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
 pub fn page_wants_level(hyper_shown: bool) -> bool {
@@ -278,6 +306,22 @@ pub fn answer_leaves(card: Option<&Card>, replaced: bool) -> Option<AnswerLeaves
     } else {
         AnswerLeaves::Closed { thread }
     })
+}
+
+/// An answer card `old` leaves because card `new` takes its place on the panel (issue 561: a
+/// dictation no longer empties the panel first, so the card under it is replaced directly). Its
+/// thread closes (R-20) unless `new` is that thread's own answer (a follow-up, R-5); its stream is
+/// cancelled only when `new` is no answer, since a new answer's stream has replaced it already
+/// (`chats::Slot`). `None` when `old` is no answer or stays.
+pub fn answer_replaced(old: Option<&Card>, new: &Card) -> Option<(i64, bool)> {
+    let Some(Card::Answer(old)) = old else {
+        return None;
+    };
+    match new {
+        Card::Answer(new) if new.thread == old.thread => None,
+        Card::Answer(_) => Some((old.thread, false)),
+        _ => Some((old.thread, true)),
+    }
 }
 
 /// What the pill's panel does, from what is on it when the main thread gets to it (review of
@@ -1671,6 +1715,47 @@ mod tests {
         }
     }
 
+    /// Issue 561, AC-1: with the sheet or a card on the panel and Hyper shown, no status of a
+    /// dictation changes the panel: Hyper draws the dictation and the sheet or card stays. A
+    /// dictation into the box keeps the sheet whether or not Hyper shows (R-23). Anywhere else
+    /// (rest, a pill state, Hyper hidden), as before.
+    #[test]
+    fn a_dictation_leaves_the_sheet_or_a_card_on_the_panel() {
+        for status in every_status() {
+            for kind in ["sheet", "card"] {
+                assert_eq!(
+                    dictation_panel(&status, Some(kind), false, true),
+                    Change::Keep,
+                    "{kind} {status:?}"
+                );
+            }
+            assert_eq!(
+                dictation_panel(&status, Some("sheet"), true, false),
+                Change::Keep,
+                "box {status:?}"
+            );
+            for kind in [None, Some("idle"), Some("recording"), Some("done")] {
+                assert_eq!(
+                    dictation_panel(&status, kind, false, true),
+                    change_with(&status, true),
+                    "{kind:?} {status:?}"
+                );
+            }
+        }
+    }
+
+    /// Issue 561, AC-14: the fallback notice waits during a dictation and while the sheet or a
+    /// card is up; it shows at rest or over a pill state.
+    #[test]
+    fn the_fallback_notice_never_opens_over_the_sheet_or_a_card() {
+        assert!(notice_waits(true, None));
+        assert!(notice_waits(false, Some("sheet")));
+        assert!(notice_waits(false, Some("card")));
+        assert!(!notice_waits(false, None));
+        assert!(!notice_waits(false, Some("idle")));
+        assert!(!notice_waits(false, Some("done")));
+    }
+
     /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
     /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
     /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
@@ -1736,6 +1821,34 @@ mod tests {
             copy: None,
         });
         assert_eq!(answer_leaves(Some(&alert), true), None);
+    }
+
+    /// Issue 561, AC-5: a card that replaces an answer card closes its thread and stops its
+    /// stream; another thread's answer closes it without stopping the new stream; the same
+    /// thread's answer (a follow-up) leaves it alone.
+    #[test]
+    fn a_card_in_an_answer_cards_place_closes_its_thread() {
+        let alert = Card::Alert(AlertView {
+            title: "t".into(),
+            detail: "d".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert_eq!(
+            answer_replaced(Some(&answer(7, false)), &alert),
+            Some((7, true))
+        );
+        assert_eq!(
+            answer_replaced(Some(&answer(7, true)), &answer(8, false)),
+            Some((7, false))
+        );
+        assert_eq!(
+            answer_replaced(Some(&answer(7, true)), &answer(7, false)),
+            None
+        );
+        assert_eq!(answer_replaced(Some(&alert), &answer(7, false)), None);
+        assert_eq!(answer_replaced(None, &alert), None);
     }
 
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an

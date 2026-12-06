@@ -197,6 +197,7 @@ pub fn events<R: tauri::Runtime>() -> Builder<R> {
             crate::events::ConnectorApprovalClosed,
             crate::events::SheetKey,
             crate::events::AskText,
+            crate::events::EditText,
             crate::events::AskStatus,
             crate::events::AskPhase,
         ])

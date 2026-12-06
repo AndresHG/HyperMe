@@ -4,7 +4,8 @@
 //! app in front is never activated. Typed text goes through the voice-command router as if it
 //! had been said after the name: a command shows its card from the sheet, with its usual preview;
 //! a question, or plain words, opens or continues a thread on the Chat tab. A dictation while the
-//! box has the cursor puts its words in the box ([`AskBoxInserter`]). Esc in the box, a command's
+//! box has the cursor puts its words in the box, and one while a draft's Edit form has it puts them
+//! in the form ([`FieldInserter`], issue 561). Esc in the box, a command's
 //! card or the sheet closing gives the keyboard back to the app that had it.
 
 use std::sync::Arc;
@@ -25,36 +26,45 @@ pub enum SheetAsked {
     Card,
 }
 
-/// The dictation's inserter, with the ask box in front of it: `to_box` says where the words go
-/// (`sheet_panel::words_go`). Into the box, they are pasted nowhere; meant for a box that has
-/// gone, they are only copied; otherwise pasted as always (R-23).
-pub struct AskBoxInserter<I> {
+/// The dictation's inserter, with the fields of the pill's panel in front of it: `to_field` says
+/// where the words go (`sheet_panel::words_go`). Into the ask box or a draft's Edit form, they are
+/// pasted nowhere; meant for a field that has gone, or for the app while a field holds the
+/// keyboard, they are only copied; otherwise pasted as always (R-23, issue 561). `pasting` is on
+/// from before that decision until the paste is over, so the panel cannot become key in between
+/// and catch the ⌘V.
+pub struct FieldInserter<I> {
     inner: I,
-    to_box: Arc<dyn Fn(&str) -> Words + Send + Sync>,
-    has_cursor: fn() -> bool,
+    to_field: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+    field_has_keyboard: fn() -> bool,
+    pasting: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
-impl<I> AskBoxInserter<I> {
+impl<I> FieldInserter<I> {
     pub fn new(
         inner: I,
-        to_box: Arc<dyn Fn(&str) -> Words + Send + Sync>,
-        has_cursor: fn() -> bool,
+        to_field: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+        field_has_keyboard: fn() -> bool,
+        pasting: Arc<dyn Fn(bool) + Send + Sync>,
     ) -> Self {
-        AskBoxInserter {
+        FieldInserter {
             inner,
-            to_box,
-            has_cursor,
+            to_field,
+            field_has_keyboard,
+            pasting,
         }
     }
 }
 
-impl<I: Inserter + Send> Inserter for AskBoxInserter<I> {
+impl<I: Inserter + Send> Inserter for FieldInserter<I> {
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
-        match (self.to_box)(text) {
-            Words::Box => Ok(()),
+        (self.pasting)(true);
+        let result = match (self.to_field)(text) {
+            Words::Box | Words::Form => Ok(()),
             Words::Clipboard => self.inner.copy(text).await,
             Words::Paste => self.inner.paste(text).await,
-        }
+        };
+        (self.pasting)(false);
+        result
     }
 
     async fn copy(&mut self, text: &str) -> Result<(), Error> {
@@ -62,9 +72,10 @@ impl<I: Inserter + Send> Inserter for AskBoxInserter<I> {
     }
 
     async fn copy_selection(&mut self, wait: std::time::Duration) -> Option<String> {
-        // While the box has the cursor the panel is key, so a copy would read HyperMe's own
-        // page, not the app in front (review of PR 461): there is no selection to edit.
-        if (self.has_cursor)() {
+        // While a field of the panel holds the keyboard the panel is key, so a copy would read
+        // HyperMe's own page, not the app in front (review of PR 461, issue 561): there is no
+        // selection to edit.
+        if (self.field_has_keyboard)() {
             return None;
         }
         self.inner.copy_selection(wait).await
@@ -155,12 +166,17 @@ mod tests {
         let done = Arc::new(Mutex::new(Vec::new()));
         let go = Arc::new(Mutex::new(Words::Box));
         let next = go.clone();
-        let mut inserter = AskBoxInserter::new(
+        let mut inserter = FieldInserter::new(
             Pasted(done.clone()),
             Arc::new(move |_: &str| *next.lock().unwrap()),
             || false,
+            Arc::new(|_| {}),
         );
         inserter.paste("when is the dentist").await.unwrap();
+        assert!(done.lock().unwrap().is_empty());
+        // Issue 561, AC-2: words for the draft's Edit form are pasted nowhere either.
+        *go.lock().unwrap() = Words::Form;
+        inserter.paste("see you at noon").await.unwrap();
         assert!(done.lock().unwrap().is_empty());
         *go.lock().unwrap() = Words::Clipboard;
         inserter.paste("call the bank").await.unwrap();
@@ -169,6 +185,28 @@ mod tests {
         assert_eq!(
             *done.lock().unwrap(),
             ["copied call the bank", "pasted hello there"]
+        );
+    }
+
+    /// Issue 561, AC-12: the paste guard is on from before the decision until the paste is over,
+    /// so the panel cannot become key between the check and the ⌘V.
+    #[tokio::test]
+    async fn the_paste_guard_spans_the_decision_and_the_paste() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (decide, guard) = (log.clone(), log.clone());
+        let mut inserter = FieldInserter::new(
+            Pasted(log.clone()),
+            Arc::new(move |_: &str| {
+                decide.lock().unwrap().push("decide".to_owned());
+                Words::Paste
+            }),
+            || false,
+            Arc::new(move |on| guard.lock().unwrap().push(format!("guard {on}"))),
+        );
+        inserter.paste("hello").await.unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["guard true", "decide", "pasted hello", "guard false"]
         );
     }
 
@@ -186,14 +224,25 @@ mod tests {
         }
     }
 
-    /// Review of PR 461: while the box has the cursor HyperMe's panel is key, so no selection is
-    /// copied (it would be the page's own); without it the app in front's selection is read.
+    /// Review of PR 461, issue 561 AC-10: while a field of the panel (the box, a draft's Edit form)
+    /// holds the keyboard HyperMe's panel is key, so no selection is copied (it would be the
+    /// page's own); without one the app in front's selection is read.
     #[tokio::test]
     async fn no_selection_is_copied_while_the_box_has_the_cursor() {
         let wait = std::time::Duration::from_millis(1);
-        let mut boxed = AskBoxInserter::new(Selected, Arc::new(|_: &str| Words::Paste), || true);
+        let mut boxed = FieldInserter::new(
+            Selected,
+            Arc::new(|_: &str| Words::Paste),
+            || true,
+            Arc::new(|_| {}),
+        );
         assert_eq!(boxed.copy_selection(wait).await, None);
-        let mut free = AskBoxInserter::new(Selected, Arc::new(|_: &str| Words::Paste), || false);
+        let mut free = FieldInserter::new(
+            Selected,
+            Arc::new(|_: &str| Words::Paste),
+            || false,
+            Arc::new(|_| {}),
+        );
         assert_eq!(
             free.copy_selection(wait).await.as_deref(),
             Some("the selection")

@@ -114,9 +114,10 @@ struct Shared {
     /// The sheet's ask box has the cursor (spec 391, R-24): the pill's panel is key. Cleared
     /// when the sheet ends (`set_view`).
     ask_cursor: bool,
-    /// The dictation running started while the box had the cursor: its words and statuses stay
-    /// with the box until it is idle (review of PR 461).
-    box_dictation: bool,
+    /// Where the running dictation's words go, fixed at its first status (R-23, issue 561): the
+    /// ask box or a draft's Edit form when one held the keyboard then, else the app in front.
+    /// Until it is idle (review of PR 461).
+    dictation_target: crate::sheet_panel::Target,
     /// The ask box's microphone sent the dictation's key-down (spec 391, R-16): a second click
     /// sends its key-up. Until the engine is idle again.
     box_mic: bool,
@@ -288,7 +289,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         sheet_keys: CardKeys::new(MacCardKeyTap),
         sheet_touched: Instant::now(),
         ask_cursor: false,
-        box_dictation: false,
+        dictation_target: crate::sheet_panel::Target::App,
         box_mic: false,
     }));
     settle(app);
@@ -431,14 +432,16 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     let parts = Parts {
         mic: Muting::new(mic, SystemOutputMute::default(), mute, mute_delay),
         providers,
-        // Spec 391, R-23: while the quick sheet's ask box has the cursor, the words go there.
-        inserter: crate::ask_box::AskBoxInserter::new(
+        // Spec 391, R-23, issue 561: while the ask box or a draft's Edit form holds the keyboard,
+        // the words go there.
+        inserter: crate::ask_box::FieldInserter::new(
             ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER),
             {
                 let app = app.clone();
-                Arc::new(move |text: &str| to_ask_box(&app, text))
+                Arc::new(move |text: &str| to_field(&app, text))
             },
-            ask_has_cursor,
+            field_has_keyboard,
+            Arc::new(pasting),
         ),
         focus: MacFocus,
         history: SharedHistory(history),
@@ -855,7 +858,7 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let mut shared = lock(&app);
             shared.busy = false;
             shared.box_mic = false;
-            std::mem::take(&mut shared.box_dictation)
+            std::mem::take(&mut shared.dictation_target)
         });
         if idle_box.is_some() {
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
@@ -867,12 +870,16 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             // engine sends Recording once the recorder has started. Nothing without
             // HYPERME_PERF_LOG.
             hyperme_platform::perf_marks::mark("recording");
-            // Spec 27 (review of PR 355): a new dictation disarms any command card.
-            let (held, pending) = {
+            // Spec 27 (review of PR 355): a new dictation disarms a command not yet on screen. One
+            // on screen stays armed while its card stays (issue 561); a card that replaces it
+            // drops its step (`show_card_as`, `show_when`, `hide_as`). An old answer card's flag
+            // goes, so this dictation's own failure is never skipped as the answer's.
+            let pending = {
                 let mut shared = lock(&app);
-                (shared.command.take(), shared.command_pending.take())
+                shared.question_card = false;
+                shared.command_pending.take()
             };
-            for step in held.into_iter().chain(pending.map(|(step, _)| step)) {
+            if let Some((step, _)) = pending {
                 crate::voice_commands::dropped(&app, step);
             }
             hyperme_core::traits::FieldWatcher::stop(field_watcher());
@@ -915,9 +922,18 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(Duration::from_millis(1600)).await;
-                        if lock(&app).busy {
-                            lock(&app).fallback_notice.get_or_insert(card);
-                        } else {
+                        // Issue 561: nor does it open over the sheet or a card a dictation left
+                        // on screen; it rises once the panel empties (`hide_as`).
+                        let waits = {
+                            let mut shared = lock(&app);
+                            let kind = shared.view.as_ref().map(|v| v.kind);
+                            let waits = pill::notice_waits(shared.busy, kind);
+                            if waits {
+                                shared.fallback_notice.get_or_insert(card.clone());
+                            }
+                            waits
+                        };
+                        if !waits {
                             show_card(&app, card, false);
                         }
                     });
@@ -943,32 +959,51 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         if pill::closing_pill_skipped(question_card, &status) {
             continue;
         }
-        // Spec 391, R-23, R-26: a dictation into the ask box leaves the sheet on screen; the box
-        // says how it goes and its words arrive through `to_ask_box`.
-        // Latched at Recording, so a click elsewhere on the sheet during the dictation does not
-        // send it to the app in front (review of PR 461).
-        let keeps_sheet = {
+        // Spec 391, R-23, R-26, issue 561: the dictation's target is latched at Recording, so a
+        // click elsewhere during the dictation never moves its words (review of PR 461). The
+        // sheet or a card on the panel stays while Hyper draws the dictation, and a dictation into
+        // the box keeps the sheet; the box (or the Edit form) says how it goes and its words arrive
+        // through `to_field`.
+        let hyper_shown = crate::native_bubble::mac::draws_dictation();
+        let (change, target, kind_is_sheet, released) = {
+            use crate::sheet_panel::{Target, latch};
             let mut shared = lock(&app);
             let kind = shared.view.as_ref().map(|v| v.kind);
             if status == Status::Recording {
-                shared.box_dictation =
-                    crate::sheet_panel::box_latch(kind, shared.ask_cursor, shared.box_mic);
+                shared.dictation_target = latch(kind, held_field(), shared.box_mic);
             }
-            let boxed = idle_box.unwrap_or(shared.box_dictation);
-            crate::sheet_panel::dictation_keeps_sheet(kind, boxed)
+            let target = idle_box.unwrap_or(shared.dictation_target);
+            let kind_is_sheet = kind == Some(crate::sheet_panel::KIND);
+            let change =
+                pill::dictation_panel(&status, kind, target == Target::AskBox, hyper_shown);
+            // Issue 561: the sheet or card stays, so the keys it holds let go at Recording: Esc
+            // reaches only the engine and cancels the dictation, and a ↵ typed in the user's app
+            // afterwards never acts on the card (spec 27 R-13). Clicks still work.
+            let released = status == Status::Recording && change == Change::Keep && {
+                let card = shared.card.keys().holding();
+                let sheet = shared.sheet_keys.holding();
+                shared.card.keys().let_go();
+                shared.sheet_keys.let_go();
+                card || sheet
+            };
+            (change, target, kind_is_sheet, released)
         };
-        if keeps_sheet {
+        if released {
+            let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
+        }
+        if target == crate::sheet_panel::Target::AskBox && kind_is_sheet {
             touch_sheet(&app);
             if let Some(line) = crate::sheet_panel::ask_status(&status) {
                 let _ = events::AskStatus(line).emit_to(&app, PILL);
             }
+        }
+        if target != crate::sheet_panel::Target::App {
+            // The box's microphone and ↵, and the Edit form's Esc and ⌘↵, wait while words are
+            // on their way into them (R-23, issue 561).
             let phase = crate::sheet_panel::box_phase(&status);
             let _ = events::AskPhase(phase).emit_to(&app, PILL);
-            continue;
         }
-        // Spec 391, R-48: while Hyper shows, it is the only recording, hands-free and working look.
-        let hyper_shown = crate::native_bubble::mac::draws_dictation();
-        match pill::change_with(&status, hyper_shown) {
+        match change {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
             Change::Keep => {}
@@ -1378,6 +1413,12 @@ fn show_card_as(
         if sheet_ended {
             shared.held.clear();
         }
+        // Issue 561: an answer card a dictation left on screen, replaced now by another card.
+        let answer_gone = if update {
+            None
+        } else {
+            pill::answer_replaced(shared.card.card(), &card)
+        };
         shared.card.show(card.clone(), update);
         // Another kind of card in a command card's place: the command's step goes with its card
         // (review of PR 355), so its timer can never hide the new one.
@@ -1393,9 +1434,19 @@ fn show_card_as(
             sheet_ended,
             keyboard_back,
             replaced_own,
+            answer_gone,
         )
     };
-    let (generation, dropped, sheet_ended, keyboard_back, replaced_own) = generation;
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone) = generation;
+    // Spec 271, R-20, R-23: with Keep chats off its thread goes with the card; a stream still
+    // running for it stops.
+    if let Some((thread, cancel)) = answer_gone {
+        if cancel {
+            crate::chats::cancel_answer();
+        }
+        let _ = with_history_mut(app, |h| h.card_closed(thread));
+        crate::mail_summary::prune(app);
+    }
     own_left(app, replaced_own.as_ref());
     if sheet_ended {
         crate::native_bubble::mac::sync_sheet(app);
@@ -1443,13 +1494,34 @@ fn show_card_as(
     let app = app.clone();
     let linger = card.linger_ms();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(linger)).await;
-        if lock(&app).generation == generation {
-            settle(&app);
+        // Issue 561: a dictation leaves the card on screen, and its linger waits for it, starting
+        // again once it is over, so the card never goes in the middle of it.
+        let full = Duration::from_millis(linger);
+        let (mut wait, mut waited) = (full, false);
+        loop {
+            tokio::time::sleep(wait).await;
+            let (current, busy) = {
+                let shared = lock(&app);
+                (shared.generation == generation, shared.busy)
+            };
+            if !current {
+                return;
+            }
+            match (busy, waited) {
+                (true, _) => (wait, waited) = (BUSY_POLL, true),
+                (false, true) => (wait, waited) = (full, false),
+                (false, false) => {
+                    settle(&app);
+                    return;
+                }
+            }
         }
     });
     CardFate::Shown
 }
+
+/// How often a card's linger looks whether the dictation it waits for is over (issue 561).
+const BUSY_POLL: Duration = Duration::from_millis(250);
 
 /// The card holds its keys when it rises, unless the user is typing, secure input is on, or the
 /// tap cannot be made; the page shows which (card keys, owner, 29 November 2026).
@@ -2025,7 +2097,8 @@ pub fn card_draft_edit(app: AppHandle, serial: u64) {
     hold_card_keys(&app, &card);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if key_holder() != pill::KeyHolder::EditForm {
+        // Not while a paste into the app in front is on its way (issue 561).
+        if key_holder() != pill::KeyHolder::EditForm || PASTING.load(Ordering::SeqCst) {
             return;
         }
         if let Ok(panel) = handle.get_webview_panel(PILL) {
@@ -2251,6 +2324,22 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     if sheet_ended {
         rise_held(app);
     }
+    // Issue 561: a fallback notice that waited for the sheet or a card rises once the panel is
+    // empty for good, with no dictation running.
+    if !replaced {
+        let notice = {
+            let mut shared = lock(app);
+            let kind = shared.view.as_ref().map(|v| v.kind);
+            if pill::notice_waits(shared.busy, kind) {
+                None
+            } else {
+                shared.fallback_notice.take()
+            }
+        };
+        if let Some(card) = notice {
+            show_card(app, card, false);
+        }
+    }
     true
 }
 
@@ -2323,7 +2412,7 @@ fn update_key_holder(change: impl FnOnce(pill::KeyHolder) -> pill::KeyHolder) {
 }
 
 /// The pill panel's `canBecomeKeyWindow` (`main.rs`).
-pub(crate) fn panel_may_become_key() -> bool {
+fn panel_may_become_key() -> bool {
     key_holder() != pill::KeyHolder::Nobody
 }
 
@@ -2353,8 +2442,9 @@ pub fn ask_take_cursor(app: &AppHandle) -> Result<(), String> {
         shared.sheet_keys.let_go();
     }
     on_panel(app, |panel| {
-        // Checked again on the main thread: the sheet may have gone since.
-        if panel_may_become_key() {
+        // Checked again on the main thread: the sheet may have gone since, or a paste into the
+        // app in front may be on its way (issue 561).
+        if panel_may_take_key() {
             panel.make_key_window();
         }
     });
@@ -2370,7 +2460,7 @@ pub fn ask_mic(app: &AppHandle, cancel: bool) -> Result<bool, String> {
     use crate::sheet_panel::{Mic, mic_click};
     let (mic, ours, events) = {
         let shared = lock(app);
-        let ours = shared.box_mic || shared.box_dictation;
+        let ours = shared.box_mic || shared.dictation_target == crate::sheet_panel::Target::AskBox;
         (
             mic_click(shared.view.as_ref().map(|v| v.kind), shared.busy, ours),
             ours,
@@ -2462,27 +2552,111 @@ fn give_keyboard_back(app: &AppHandle) {
     });
 }
 
-/// Whether the sheet's ask box has the cursor now (a draft's Edit form never counts: dictated
-/// words never go to the ask box for it).
-pub fn ask_has_cursor() -> bool {
-    key_holder() == pill::KeyHolder::AskBox
+/// Whether a field of the pill's panel (the ask box, a draft's Edit form) holds the keyboard
+/// now: the panel is key, so a copy of the selection would read HyperMe's own page.
+pub fn field_has_keyboard() -> bool {
+    key_holder() != pill::KeyHolder::Nobody
 }
 
-/// Where a dictation's words go (R-23): into the ask box (sent to the page) when the dictation
-/// was meant for it and the sheet shows, to the clipboard when the sheet went meanwhile, else
-/// pasted as usual.
-pub fn to_ask_box(app: &AppHandle, text: &str) -> crate::sheet_panel::Words {
-    use crate::sheet_panel::{Words, words_go};
-    let words = {
+/// The field on the pill's panel that holds the keyboard now, as a dictation's target (`App` for
+/// none).
+fn held_field() -> crate::sheet_panel::Target {
+    use crate::sheet_panel::Target;
+    match key_holder() {
+        pill::KeyHolder::AskBox => Target::AskBox,
+        pill::KeyHolder::EditForm => Target::EditForm,
+        pill::KeyHolder::Nobody => Target::App,
+    }
+}
+
+/// Set while a dictation's words are being pasted into the app in front: the pill's panel may not
+/// become key then, so a click on the ask box or Edit in that moment never catches the ⌘V
+/// (issue 561). Read by the panel's class on the main thread.
+static PASTING: AtomicBool = AtomicBool::new(false);
+
+/// The pill panel's `canBecomeKeyWindow` (`main.rs`) and the guard before making it key: a field
+/// holds the keyboard and no paste is on its way to the app in front.
+pub(crate) fn panel_may_take_key() -> bool {
+    panel_may_become_key() && !PASTING.load(Ordering::SeqCst)
+}
+
+/// Counts the pastes, so the guard of an older one never ends a newer one's.
+static PASTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How long the guard outlasts the paste: the ⌘V is posted, not yet delivered, when the paste
+/// returns.
+const PASTE_SETTLE: Duration = Duration::from_millis(150);
+
+/// Marks a paste into the app in front as running or over (`FieldInserter`). The end takes
+/// effect after [`PASTE_SETTLE`], unless another paste began meanwhile.
+pub fn pasting(on: bool) {
+    let count = PASTES.fetch_add(1, Ordering::SeqCst) + 1;
+    if on {
+        PASTING.store(true, Ordering::SeqCst);
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PASTE_SETTLE).await;
+        if PASTES.load(Ordering::SeqCst) == count {
+            PASTING.store(false, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Whether the pill's panel is the key window now, asked on the main thread. Not knowing (the
+/// main thread did not answer in time) counts as key, so the words are only copied.
+fn panel_is_key(app: &AppHandle) -> bool {
+    use tauri_nspanel::NSWindow;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let asked = app.run_on_main_thread(move || {
+        let key = handle
+            .get_webview_panel(PILL)
+            .map(|panel| {
+                let window: &NSWindow = panel.as_panel();
+                window.isKeyWindow()
+            })
+            .unwrap_or(false);
+        let _ = tx.send(key);
+    });
+    asked.is_err() || rx.recv_timeout(PANEL_KEY_WAIT).unwrap_or(true)
+}
+
+/// How long a paste waits for the main thread to say whether the panel is key.
+const PANEL_KEY_WAIT: Duration = Duration::from_millis(250);
+
+/// Where a dictation's words go (R-23, issue 561): into the ask box or the draft's Edit form
+/// (sent to the page) when the dictation was latched to it and it still shows, to the clipboard
+/// when it went meanwhile or when a field of the panel holds the keyboard now, else pasted as
+/// usual. Called with [`PASTING`] set, so the panel cannot become key between this check and the
+/// paste.
+pub fn to_field(app: &AppHandle, text: &str) -> crate::sheet_panel::Words {
+    use crate::sheet_panel::{Target, Words, words_go};
+    let (latched, field_shown) = {
         let shared = lock(app);
-        words_go(
-            shared.box_dictation,
-            shared.ask_cursor,
-            crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)),
-        )
+        let latched = shared.dictation_target;
+        let shown = match latched {
+            Target::AskBox => crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind)),
+            Target::EditForm => {
+                key_holder() == pill::KeyHolder::EditForm
+                    && pill::focus_after(shared.view.as_ref(), shared.card.card())
+            }
+            Target::App => false,
+        };
+        (latched, shown)
     };
-    if words == Words::Box {
-        let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
+    let held = held_field();
+    // Asked only when the words would be pasted: the main thread says whether the panel is key.
+    let panel_key = latched == Target::App && held == Target::App && panel_is_key(app);
+    let words = words_go(latched, held, field_shown, panel_key);
+    match words {
+        Words::Box => {
+            let _ = events::AskText(text.to_owned()).emit_to(app, PILL);
+        }
+        Words::Form => {
+            let _ = events::EditText(text.to_owned()).emit_to(app, PILL);
+        }
+        Words::Clipboard | Words::Paste => {}
     }
     words
 }
@@ -2808,8 +2982,9 @@ fn watch_sheet_idle(app: &AppHandle, generation: u64) {
             };
             // Keys typed in the box and a dictation into it count as touches (review of PR 461);
             // a box left idle still closes after two quiet minutes (R-26).
-            // A dictation into the box keeps it open, however long it runs (review of PR 461).
-            let dictating = lock(&app).box_dictation;
+            // A dictation keeps it open, however long it runs, into the box (review of PR 461)
+            // or not (issue 561); the two minutes count from its end.
+            let dictating = lock(&app).busy;
             match idle(quiet, dictating || pointer_over_pill(&app)) {
                 Idle::Wait(next) => wait = next,
                 Idle::Touched(next) => {

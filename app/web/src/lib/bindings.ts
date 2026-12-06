@@ -599,6 +599,7 @@ export const events = {
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
 	dictationPasted: makeEvent<DictationPasted, DictationPasted>("dictation-pasted"),
+	editText: makeEvent<EditText, EditText>("edit-text"),
 	homeAttention: makeEvent<HomeAttention, HomeAttention>("home://attention"),
 	homeBlockViewed: makeEvent<HomeBlockViewed, HomeBlockViewed>("home://block-viewed"),
 	homeChanged: makeEvent<HomeChanged, HomeChanged>("home://changed"),
@@ -1662,6 +1663,12 @@ export type DraftMark = {
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
 };
+
+/**
+ *  A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
+ *  inserts them at the cursor of the focused field.
+ */
+export type EditText = string;
 
 /**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
