@@ -1107,7 +1107,7 @@ pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(
         return Err("The answer is still coming".to_owned());
     }
     inserter().copy(&view.text).await.map_err(|e| e.message)?;
-    crate::runtime::dismiss_card(&app, serial);
+    let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }
 
@@ -1138,6 +1138,11 @@ pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if !paste_allowed(target, front, secure) {
         inserter().copy(&text).await.map_err(|e| e.message)?;
+        // Only onto the card the answer came from: after the copy's wait, a key's card may have
+        // been replaced (#545).
+        if crate::runtime::card_for(&app, serial).is_none() {
+            return Ok(());
+        }
         let note = if secure {
             "Copied, not pasted: a password field has focus"
         } else {
@@ -1146,7 +1151,10 @@ pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<
         crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
         return Ok(());
     }
-    crate::runtime::dismiss_card(&app, serial);
+    // A key whose card has gone pastes nothing (#545).
+    if !crate::runtime::dismiss_card(&app, serial) {
+        return Ok(());
+    }
     // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
     inserter().paste(&text).await.map_err(|e| e.message)
 }

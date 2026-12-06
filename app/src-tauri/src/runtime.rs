@@ -1662,7 +1662,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 Some(pill::CardAnswer::Copy | pill::CardAnswer::Action) => {
                     act_on_card(app, Some(serial))
                 }
-                Some(pill::CardAnswer::Dismiss) => dismiss_card(app, Some(serial)),
+                Some(pill::CardAnswer::Dismiss) => {
+                    let _ = dismiss_card(app, Some(serial));
+                }
                 // Spec 271, R-3: ↵ copies, ⌘↵ pastes, ⌘O opens Chat.
                 Some(pill::CardAnswer::CopyAnswer) => {
                     let app = app.clone();
@@ -1912,29 +1914,28 @@ fn act_on_card(app: &AppHandle, serial: Option<u64>) {
 #[tauri::command]
 #[specta::specta]
 pub fn card_dismiss(app: AppHandle) {
-    dismiss_card(&app, None);
+    let _ = dismiss_card(&app, None);
 }
 
 /// "Later" or Esc on the card `serial` (a key), or on the one on screen (`None`, a click).
-pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) {
+/// Returns whether it acted: `false` when the key's card is no longer on screen (#545).
+pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
     // "Later" answers a card that rose on its own: it leaves no mark (spec 391, R-31).
     if !own_answered(app, serial) {
-        return;
+        return false;
     }
     // Esc on a command's card drops it: nothing more is written (R-19). Never a command whose
     // card came after the key's (#545).
     let dropped = {
         let mut shared = lock(app);
-        if shared.card.answers(serial) {
-            shared.command.take()
-        } else {
-            None
-        }
+        let shared = &mut *shared;
+        pill::command_dismissed(&shared.card, &mut shared.command, serial)
     };
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
     }
     settle_for(app, serial);
+    true
 }
 
 /// "Open in Chat" (spec 391, R-29; review of PR 398): the answer card leaves the screen, but its
@@ -1960,7 +1961,9 @@ pub fn answer_to_home(app: &AppHandle, serial: Option<u64>) -> Option<i64> {
             _ => 0,
         }
     };
-    settle(app);
+    // Only while no card has risen since this one was taken off: a command card shown in
+    // between keeps its command (#545).
+    settle_when(app, |shared| shared.card.card().is_none());
     Some(thread)
 }
 
@@ -2407,8 +2410,13 @@ fn settle(app: &AppHandle) {
 /// Settles only while the card `serial` (a key's) is still on screen, checked under the lock
 /// that changes the panel (#545); `None` settles whatever is on it.
 fn settle_for(app: &AppHandle, serial: Option<u64>) {
+    settle_when(app, |shared| shared.card.answers(serial));
+}
+
+/// Settles only when `may` holds for what is on the panel, checked under the lock that changes
+/// it.
+fn settle_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) {
     let show_while_idle = lock(app).show_while_idle;
-    let may = |shared: &Shared| shared.card.answers(serial);
     match pill::rest_for(show_while_idle, crate::native_bubble::mac::active()) {
         // At rest on the bead (no native bubble), what waited rises over it (second review of
         // PR 568); emptying the panel lets it rise in `hide_as`.
