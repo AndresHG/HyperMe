@@ -49,22 +49,34 @@ pub fn streamed(pieces: &[&str]) -> Answer {
 /// Serves every connection on loopback: `GET /v1/models` gets `models`, anything else `chat`.
 /// Returns the base URL and the raw requests seen.
 pub async fn serve(models: Answer, chat: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_in_turn(models, vec![chat]).await
+}
+
+/// As [`serve`], but the requests other than `GET /v1/models` get `chats` in turn, the last one
+/// again once they run out: a tool loop's rounds.
+pub async fn serve_in_turn(
+    models: Answer,
+    chats: Vec<Answer>,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = requests.clone();
+    let turn = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
-            let (models, chat, seen) = (models.clone(), chat.clone(), seen.clone());
+            let (models, chats, seen, turn) =
+                (models.clone(), chats.clone(), seen.clone(), turn.clone());
             tokio::spawn(async move {
                 let request = read_request(&mut stream).await;
                 let reply = if request.starts_with("GET /v1/models") {
                     models
                 } else {
-                    chat
+                    let at = turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    chats[at.min(chats.len() - 1)].clone()
                 };
                 seen.lock().unwrap().push(request);
                 tokio::time::sleep(reply.delay).await;

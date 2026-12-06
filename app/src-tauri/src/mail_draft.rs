@@ -197,9 +197,19 @@ pub fn draft_root() -> tracing::Span {
         hyperme_core::trace::DRAFT,
         outcome = tracing::field::Empty,
         error_kind = tracing::field::Empty,
-        answers_provider = tracing::field::Empty,
-        answers_model = tracing::field::Empty,
+        task = tracing::field::Empty,
+        task_provider = tracing::field::Empty,
+        task_model = tracing::field::Empty,
+        task_reasoning = tracing::field::Empty,
     )
+}
+
+/// Records the email task on a Draft's root span (spec 560, R-62): `draft::prepare` adds the
+/// model. No level set sends no reasoning field, so the provider decides (R-11c).
+pub fn record_task(root: &tracing::Span, provider: &str, reasoning: Option<&str>) {
+    root.record("task", hyperme_core::config::Task::Email.key());
+    root.record("task_provider", provider);
+    root.record("task_reasoning", reasoning.unwrap_or("provider default"));
 }
 
 /// The account's label from its id: `personal` from `google:personal`.
@@ -588,7 +598,11 @@ mod app {
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;
-        tracing::Span::current().record("answers_provider", task.provider.as_str());
+        record_task(
+            &tracing::Span::current(),
+            &task.provider,
+            task.reasoning.as_deref(),
+        );
         let cached = crate::tasks::shared_store(app)
             .and_then(|store| store.all(Some(&target.account)).ok())
             .unwrap_or_default();
