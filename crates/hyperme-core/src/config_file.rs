@@ -143,6 +143,69 @@ impl ConfigFile {
     }
 }
 
+/// What starting with a config file did about spec 560's `[models]` (R-32 to R-33c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Migrated {
+    /// Nothing to move, or a file that cannot be read or parsed (its error comes when it loads).
+    Nothing,
+    /// The keys moved, now commented out in the file.
+    Moved(Vec<String>),
+    /// The new file could not be written: the models apply in memory this run (`Config::parse`
+    /// derives them the same way), and the next start tries again.
+    NotWritten(String),
+}
+
+/// Moves an older `config.toml`'s models from `[commands]` and `[answers]` to `[models]`, once,
+/// at start (spec 560, R-32, R-33): the old text is kept beside it as
+/// `config.toml.before-models` and the new text replaces it. [`Migrated::log`] writes the one
+/// line naming the keys moved.
+pub fn migrate_models_at(path: &Path) -> Migrated {
+    migrate_models_with(path, &|path, text| {
+        let temp = path.with_extension("toml.new");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, path)
+    })
+}
+
+/// [`migrate_models_at`] with the writer given, so a test can make the write fail.
+pub fn migrate_models_with(
+    path: &Path,
+    write: &dyn Fn(&Path, &str) -> std::io::Result<()>,
+) -> Migrated {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Migrated::Nothing;
+    };
+    let migration = match crate::config::migrate_models(&text) {
+        Ok(Some(migration)) => migration,
+        // R-33c: a file that cannot be parsed is not touched; its error comes when it loads.
+        Ok(None) | Err(_) => return Migrated::Nothing,
+    };
+    let backup = path.with_extension("toml.before-models");
+    match write(&backup, &text).and_then(|()| write(path, &migration.text)) {
+        Ok(()) => Migrated::Moved(migration.moved),
+        Err(error) => Migrated::NotWritten(format!(
+            "config.toml: could not write the move of {} to [models] ({error}); using it in \
+             memory this run, and trying again at the next start",
+            migration.moved.join(", ")
+        )),
+    }
+}
+
+impl Migrated {
+    /// The one log line (R-33), once the app's log is installed.
+    pub fn log(&self) {
+        match self {
+            Migrated::Nothing => {}
+            Migrated::Moved(keys) => tracing::info!(
+                "config.toml: moved {} to [models] (spec 560); the old file is kept as \
+                 config.toml.before-models",
+                keys.join(", ")
+            ),
+            Migrated::NotWritten(why) => tracing::warn!("{why}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +302,61 @@ mod tests {
         assert_eq!(
             (config.cleanup.model.as_str(), config.speech.model.as_str()),
             ("a", "b")
+        );
+    }
+
+    /// Spec 560, AC-1 (R-33): an older file is moved to `[models]` once at start, the old text
+    /// kept beside it as `config.toml.before-models`; a second start changes nothing.
+    #[test]
+    fn ac1_an_older_file_is_moved_once_and_the_old_one_kept() {
+        let path = temp("migrate");
+        let before = include_str!("../tests/fixtures/config-before-560.toml");
+        std::fs::write(&path, before).unwrap();
+        let Migrated::Moved(keys) = migrate_models_at(&path) else {
+            panic!("nothing moved")
+        };
+        assert!(keys.contains(&"commands.provider".to_owned()), "{keys:?}");
+        let backup = path.with_extension("toml.before-models");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), before);
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("[models.default]"), "{after}");
+        assert_eq!(migrate_models_at(&path), Migrated::Nothing);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+    }
+
+    /// Spec 560, AC-2 (R-33c): a file that cannot be written keeps its text, the log line says
+    /// so, and the models apply in memory: the old file reads as the migrated one would.
+    #[test]
+    fn ac2_an_unwritable_file_is_migrated_in_memory() {
+        let path = temp("unwritable");
+        let before = include_str!("../tests/fixtures/config-before-560.toml").replacen(
+            "provider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n# Optional: another endpoint for this provider.\n# endpoint = \"https://api.groq.com/openai/v1\"\n# Sent as reasoning_effort; \"off\" leaves the field out of the request.\nreasoning_effort = \"low\"\n# From key release to the card",
+            "provider = \"anthropic-messages\"\nmodel = \"claude-haiku-5-5\"\nreasoning_effort = \"low\"\n# From key release to the card",
+            1,
+        );
+        assert!(before.contains("anthropic-messages"));
+        std::fs::write(&path, &before).unwrap();
+        let refused = |_: &Path, _: &str| -> std::io::Result<()> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        };
+        let Migrated::NotWritten(why) = migrate_models_with(&path, &refused) else {
+            panic!("the write did not fail")
+        };
+        assert!(
+            why.contains("could not write") && why.contains("in memory"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let in_memory = ConfigFile::new(&path).load().unwrap();
+        let migrated = config::migrate_models(&before).unwrap().unwrap();
+        let written = Config::parse(&migrated.text, &path).unwrap();
+        for task in config::Task::ALL {
+            assert_eq!(in_memory.task(task), written.task(task), "{task:?}");
+        }
+        let commands = in_memory.task(config::Task::Commands);
+        assert_eq!(
+            (commands.provider.as_str(), commands.reasoning.as_deref()),
+            ("anthropic", Some("low"))
         );
     }
 }

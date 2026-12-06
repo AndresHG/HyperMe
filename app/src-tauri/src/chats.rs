@@ -240,25 +240,30 @@ pub(crate) struct Setup<M> {
     pub idle: std::time::Duration,
 }
 
-/// The app's setup: the config, the answers model on the warm cleanup host when they share a
-/// provider, the dictionary line and the Mac's date and time zone.
+/// The app's setup: the config, `task`'s model (chat, or email for a mail summary: spec 560,
+/// R-23, Q-4) on the warm cleanup host when they share a provider, the dictionary line and the
+/// Mac's date and time zone.
 pub(crate) fn setup(
     app: &AppHandle,
+    task: hyperme_core::config::Task,
     model: Option<&str>,
 ) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
 
-    let mut config = (*crate::runtime::config(app).map_err(|e| e.to_string())?).clone();
-    // Switch model (R-12): the same provider with another of its models, for this answer only.
-    if let Some(model) = model {
-        model.clone_into(&mut config.answers.model);
-    }
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    // Switch model (R-12; spec 560, R-26): the same provider with another of its models, for
+    // this answer only, at the current level if it takes it, else its first.
+    let resolved = match model {
+        Some(model) => config.task_with_model(task, model),
+        None => config.task(task),
+    };
     let live = crate::runtime::live_providers(app)
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
-    let model = hyperme_providers::any::answers_model(
+    let model = hyperme_providers::any::task_model(
         &config,
+        &resolved,
         &crate::settings::provider_keychain(),
         &live.cleanup,
     )
@@ -268,7 +273,7 @@ pub(crate) fn setup(
     let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
     Ok(Setup {
         model,
-        provider: config.answers.provider.clone(),
+        provider: resolved.provider,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
@@ -336,7 +341,7 @@ async fn answer_any(
     let tools = AppTools(app.clone());
     run_question(
         app,
-        || setup(app, model),
+        || setup(app, hyperme_core::config::Task::Chat, model),
         thread,
         except,
         question,
@@ -867,7 +872,7 @@ pub const MAX_TURNS: usize = 20;
 pub struct InfoView {
     /// Keep chats is on; off, the page says chats are not kept (R-20).
     pub keep_chats: bool,
-    /// The answers provider and model, for Switch model.
+    /// The chat task's provider and model, for Switch model.
     pub provider: String,
     pub model: String,
 }
@@ -876,10 +881,11 @@ pub struct InfoView {
 #[specta::specta]
 pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
     let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+    let chat = config.task(hyperme_core::config::Task::Chat);
     Ok(InfoView {
         keep_chats: config.history.keep_chats,
-        provider: config.answers.provider.clone(),
-        model: config.answers.model.clone(),
+        provider: chat.provider,
+        model: chat.model,
     })
 }
 

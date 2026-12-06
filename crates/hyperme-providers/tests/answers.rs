@@ -181,7 +181,7 @@ async fn failures_name_the_provider_and_never_the_key() {
 /// provider it gets its own host.
 #[test]
 fn the_default_answers_model_shares_the_cleanup_host() {
-    use hyperme_core::config::Config;
+    use hyperme_core::config::{Config, Task};
     use hyperme_core::secrets::{MemorySecretStore, SecretStore};
     use hyperme_providers::any;
     let config = Config::default();
@@ -189,14 +189,18 @@ fn the_default_answers_model_shares_the_cleanup_host() {
     keys.set("groq", KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
     let any::AnyCleanup::Chat(chat) = cleanup.main();
-    let answers = any::answers_model(&config, &keys, &cleanup).unwrap();
-    assert_eq!(answers.model(), config.answers.model);
+    let chat_task = config.task(Task::Chat);
+    let answers = any::task_model(&config, &chat_task, &keys, &cleanup).unwrap();
+    assert_eq!(answers.model(), chat_task.model);
     assert!(answers.host().shares_connections_with(chat.host()));
 
-    let mut other = config.clone();
-    other.answers.provider = "openai".to_owned();
-    other.answers.endpoint = "https://api.openai.com/v1".to_owned();
+    let other = config.task_with_model(Task::Chat, "gpt-6-luna");
+    let other = hyperme_core::config::ResolvedTask {
+        provider: "openai".to_owned(),
+        endpoint: "https://api.openai.com/v1".to_owned(),
+        ..other
+    };
     keys.set("openai", KEY).unwrap();
-    let answers = any::answers_model(&other, &keys, &cleanup).unwrap();
+    let answers = any::task_model(&config, &other, &keys, &cleanup).unwrap();
     assert!(!answers.host().shares_connections_with(chat.host()));
 }

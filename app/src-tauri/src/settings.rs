@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role};
+use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role, Task};
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
 use hyperme_platform::keychain::KeychainStore;
@@ -270,6 +270,7 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
     ]
     .into_iter()
     .map(|(role, label)| {
+        let commands = config.task(Task::Commands);
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
             Role::Cleanup => (
@@ -277,10 +278,11 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                 &config.cleanup.model,
                 Some(config.cleanup.reasoning_effort.clone()),
             ),
+            // Spec 560, R-51: the commands task's model and level.
             Role::Commands => (
-                &config.commands.provider,
-                &config.commands.model,
-                Some(config.commands.reasoning_effort.clone()),
+                &commands.provider,
+                &commands.model,
+                commands.reasoning.clone(),
             ),
         };
         let recommended = Config::recommended(role).0;
@@ -322,8 +324,12 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                         .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
-                            // The whole menu, `off` included where the protocol takes it (#547).
-                            reasoning_effort: entry.protocol.efforts(&m.reasoning_effort),
+                            // The whole menu: cleanup's efforts over chat completions, or the
+                            // levels a task may ask of the model (spec 560, R-10, D-9).
+                            reasoning_effort: match role {
+                                Role::Commands => m.reasoning.clone(),
+                                _ => m.cleanup_efforts(),
+                            },
                         })
                         .collect(),
                 })
@@ -425,6 +431,15 @@ pub fn settings_set(
             .as_bool()
             .ok_or("preview.v0_3 must be true or false")?;
         return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
+    }
+    // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
+    if section == "commands" && key == "reasoning_effort" {
+        let level = value.as_str().ok_or("the level must be a word")?.to_owned();
+        rewrite_config(&app, |text| {
+            config::set_task_reasoning(text, Task::Commands, &level)
+        })?;
+        use_new_providers(&app);
+        return Ok(());
     }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
@@ -849,7 +864,7 @@ fn provider_for(app: &AppHandle, role: &str) -> Result<(Config, String), String>
     let provider = match role {
         "speech" => config.speech.provider.clone(),
         "cleanup" => config.cleanup.provider.clone(),
-        "commands" => config.commands.provider.clone(),
+        "commands" => config.task(Task::Commands).provider,
         other => return Err(format!("{other} is not a provider role")),
     };
     Ok((config, provider))

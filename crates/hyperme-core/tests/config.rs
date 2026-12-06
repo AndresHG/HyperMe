@@ -435,17 +435,18 @@ fn chats_have_their_own_retention() {
     assert!(msg.contains("history.chats_retention_days"), "{msg}");
 }
 
-/// Spec 271, R-14 and R-24 (PRD 7.2, Q-11): the answers model has its own setting, a cheap
-/// and fast hosted model by default, with a 6 s deadline to the first word; a file written
-/// before it takes the defaults; a bad deadline is refused.
+/// Spec 271, R-14 and R-24 (PRD 7.2, Q-11), as amended by spec 560 (R-23): the answers model
+/// is the chat task's, a cheap and fast hosted model by default, with a 6 s deadline to the
+/// first word; a file written before it takes the defaults; a bad deadline is refused.
 #[test]
 fn answers_have_their_own_model() {
     let config = parse(DEFAULT_CONFIG).unwrap();
-    assert_eq!(config.answers.provider, "groq");
-    assert!(!config.answers.model.is_empty());
+    let chat = config.task(hyperme_core::config::Task::Chat);
+    assert_eq!(chat.provider, "groq");
+    assert!(!chat.model.is_empty());
     assert_eq!(config.answers.deadline_ms, 6000);
     assert!(
-        config.answers.endpoint.starts_with("https://"),
+        chat.endpoint.starts_with("https://"),
         "filled from the catalogue"
     );
 
