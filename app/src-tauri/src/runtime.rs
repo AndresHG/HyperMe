@@ -1324,7 +1324,7 @@ fn place_current(app: &AppHandle) {
 /// R-18) replaces only a card still on screen. A dictation in progress is never interrupted;
 /// the day stays in Home's Today. Unanswered, it shrinks back into the dot.
 pub fn show_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, false, None);
+    show_card_as(app, card, update, false, None, |_| true);
 }
 
 /// A card that rises on its own (spec 391, R-30): held while the sheet is open, ringing the
@@ -1334,7 +1334,7 @@ pub fn rise_on_its_own(app: &AppHandle, card: pill::Card, own: pill::OwnCard) {
     let mark = own.clone();
     // Held (the sheet is open) or refused (a dictation records): it waits as its mark. The
     // decision and `Shared::own` are taken under the lock that shows the card (review of PR 535).
-    if show_card_as(app, card, false, false, Some(own)) != CardFate::Shown {
+    if show_card_as(app, card, false, false, Some(own), |_| true) != CardFate::Shown {
         own_left(app, Some(&mark));
     }
 }
@@ -1399,20 +1399,33 @@ fn rise_held(app: &AppHandle) {
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
-    show_card_as(app, card, update, true, None);
+    show_card_as(app, card, update, true, None, |_| true);
+}
+
+/// A question's new card in place of the card `serial` (a key's, #582): shown only while that
+/// card is still the one on screen, checked under the lock that shows it; with `None` (a click,
+/// a new question) as `show_question_card` shows it. Returns whether it showed.
+pub fn show_question_card_for(app: &AppHandle, card: pill::Card, serial: Option<u64>) -> bool {
+    show_card_as(app, card, false, true, None, |s| s.card.answers(serial)) == CardFate::Shown
 }
 
 /// Shows a card. `own`: it rose on its own (spec 391, R-30), so while the sheet is open it is
 /// held instead (R-53), and once shown it is the card that leaves a mark if not answered.
+/// `may`: shown only when it holds for what is on the panel, checked under the lock that shows
+/// it, as for `show_when` (#582).
 fn show_card_as(
     app: &AppHandle,
     card: pill::Card,
     update: bool,
     question: bool,
     own: Option<pill::OwnCard>,
+    may: impl FnOnce(&Shared) -> bool,
 ) -> CardFate {
     let generation = {
         let mut shared = lock(app);
+        if !may(&shared) {
+            return CardFate::Refused;
+        }
         let sheet_open = crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind));
         if let Some(own) = own.as_ref().filter(|_| sheet_open) {
             shared.held.push((card, own.clone()));
@@ -2553,7 +2566,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             // Refused after all (a key-down came in between): parked again, edits kept (second
             // review of PR 568).
             if matches!(
-                show_card_as(app, card, false, false, None),
+                show_card_as(app, card, false, false, None, |_| true),
                 CardFate::Refused
             ) {
                 let mut shared = lock(app);
