@@ -1,12 +1,12 @@
 # Deep runs: the trial (deep reply drafts in the user's own Claude Code)
 
-**Status:** draft, ready for approval. The 0.3 coordinator relayed the owner's "Approve the plan"
-(6 December 2026, after the terms sentence of section 12); it is marked approved once he confirms
-it in his own words. The owner answered the first plan's questions on 6 December 2026 (section 12)
-and asked for the strongest process: "a very important
-feature that we will be using in a lot of places". Two rounds of architect and critic passes in
-clean contexts (section 14). No code before approval, and none scheduled: the trial is built after
-0.3's work, when the owner says so (section 11).
+**Status:** approved by the owner, 6 December 2026: "Approve the plan" (relayed by the 0.3
+coordinator), then "Approve the spec" in his own words in this session, after reading the terms
+sentence of section 12, which he acknowledged. He asked for the strongest process: "a very
+important feature that we will be using in a lot of places". Two rounds of architect and critic
+passes in clean contexts and the General Coordinator's build-path check (section 14). **No date
+and no build yet:** it is built after 0.3's own work and #561, and the trial day waits for his word
+(section 11).
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L by process (the
 owner's request): an outside agent with the user's folders, a card that answers it, and more than
 one pull request. **Version:** a trial between 0.3 and 0.4, behind a switch of its own.
@@ -604,7 +604,7 @@ coordinator:
 - **Q-3. Card limits:** as written.
 - **Q-4. The card's words:** as written.
 
-**Terms, in one sentence, asked with the approval:** starting your own, unmodified Claude Code on your own
+**Terms, in one sentence, read and acknowledged with the approval:** starting your own, unmodified Claude Code on your own
 login reads as fitting Anthropic's terms, but no page says so outright, and that risk is yours.
 
 ## 13. Non-goals
