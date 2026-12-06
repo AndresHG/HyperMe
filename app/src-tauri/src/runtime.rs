@@ -2815,20 +2815,76 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     hold_sheet_keys(app, generation);
 }
 
-/// Gives the keyboard back to the app in front: the panel is ordered out and, while something
-/// shows on it, straight back in, now unable to become key. The app was never activated, so the
-/// window server hands key status back to its window, with its selection and cursor as they were.
+/// Gives the keyboard back to the app in front: the key window, now unable to become key again,
+/// is ordered out. The app was never activated, so the window server hands key status back to its
+/// window, with its selection and cursor as they were. While something shows, that window is an
+/// unseen one that took key status from the panel, so the sheet never flashes (issue 606).
 fn give_keyboard_back(app: &AppHandle) {
     on_panel(app, |panel| {
-        if panel_may_become_key() {
-            return;
-        }
-        panel.hide();
-        // Back in as `sync_panel` would leave it (the empty panel stays beside the native
-        // bubble, R-52), so the outcome does not depend on a sync queued after this one.
+        let window: &tauri_nspanel::NSWindow = panel.as_panel();
         let showing = PANEL_SHOWING.load(Ordering::SeqCst);
-        let native = crate::native_bubble::mac::active();
-        pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+        match pill::key_back(panel_may_become_key(), window.isKeyWindow(), showing) {
+            pill::KeyBack::Nothing => {}
+            pill::KeyBack::PassOn => pass_key_on(),
+            pill::KeyBack::Reorder => {
+                panel.hide();
+                // Back in as `sync_panel` would leave it (the empty panel stays beside the
+                // native bubble, R-52), so the outcome does not depend on a sync queued after
+                // this one.
+                let native = crate::native_bubble::mac::active();
+                pill::apply_sync(&PillPanel(panel), pill::panel_sync(showing, native));
+            }
+        }
+    });
+}
+
+thread_local! {
+    /// The unseen window `pass_key_on` uses, made once on the main thread.
+    static KEY_CATCHER: std::cell::OnceCell<
+        tauri_nspanel::objc2::rc::Retained<tauri_nspanel::NSPanel>,
+    > = const { std::cell::OnceCell::new() };
+}
+
+/// Main thread only (AppKit). An invisible non-activating panel takes key status from the pill's
+/// panel and is ordered out at once, so the window server hands it on to the app in front, as it
+/// does when the pill's own panel is ordered out, without the pill's panel leaving the screen.
+fn pass_key_on() {
+    use tauri_nspanel::objc2::{MainThreadMarker, MainThreadOnly};
+    use tauri_nspanel::objc2_app_kit::{
+        NSBackingStoreType, NSWindowCollectionBehavior, NSWindowStyleMask,
+    };
+    use tauri_nspanel::{NSPanel, NSPoint, NSRect, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    KEY_CATCHER.with(|cell| {
+        let catcher = cell.get_or_init(|| {
+            let catcher = NSPanel::initWithContentRect_styleMask_backing_defer(
+                NSPanel::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
+                // Titled, so it may become key; non-activating, so HyperMe stays inactive.
+                NSWindowStyleMask::Titled | NSWindowStyleMask::NonactivatingPanel,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            catcher.setAlphaValue(0.0);
+            catcher.setIgnoresMouseEvents(true);
+            catcher.setHasShadow(false);
+            catcher.setHidesOnDeactivate(false);
+            catcher.setExcludedFromWindowsMenu(true);
+            // As the pill's panel: on the current Space and over full-screen apps, so ordering
+            // it in never switches Spaces.
+            catcher.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            catcher
+        });
+        catcher.orderFrontRegardless();
+        catcher.makeKeyWindow();
+        catcher.orderOut(None);
     });
 }
 

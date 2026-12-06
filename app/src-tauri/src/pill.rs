@@ -357,6 +357,28 @@ pub fn panel_sync(showing: bool, native_bubble: bool) -> PanelSync {
     }
 }
 
+/// How the pill's panel gives the keyboard back to the app in front (spec 391, R-24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyBack {
+    /// A field still holds the keys, or the panel is not key (the user went to another app).
+    Nothing,
+    /// Nothing shows: the panel is ordered out and synced back in, unseen.
+    Reorder,
+    /// A sheet, pill or card shows: an unseen window takes key status and is ordered out, so
+    /// the panel never leaves the screen (issue 606: ordering it out flashed the sheet).
+    PassOn,
+}
+
+pub fn key_back(field_holds: bool, panel_is_key: bool, showing: bool) -> KeyBack {
+    if field_holds || !panel_is_key {
+        KeyBack::Nothing
+    } else if showing {
+        KeyBack::PassOn
+    } else {
+        KeyBack::Reorder
+    }
+}
+
 /// The few panel calls `apply_sync` makes, so a test can stand in for the panel.
 pub trait PanelOps {
     fn order(&self, ordered_in: bool);
@@ -2031,6 +2053,17 @@ mod tests {
                 ignores_mouse: None
             }
         );
+    }
+
+    /// Issue 606 (spec 391, R-24, R-26): Esc in the ask box gives the keyboard back while the
+    /// sheet stays open, so the panel the sheet is drawn in is never ordered out. Only an empty
+    /// panel is, and a panel that is no longer key is left alone.
+    #[test]
+    fn giving_the_keyboard_back_never_orders_out_what_shows() {
+        assert_eq!(key_back(false, true, true), KeyBack::PassOn);
+        assert_eq!(key_back(false, true, false), KeyBack::Reorder);
+        // ⌘Tab away blurs the box: the keyboard is already gone, the sheet stays as it is.
+        assert_eq!(key_back(false, false, true), KeyBack::Nothing);
     }
 
     #[derive(Default)]
