@@ -130,10 +130,13 @@ body_tool = "get_thread"
 body_arg = "threadId"
 body_path = "messages.-1.plaintextBody"
 # Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
-# is read once with get_thread, a few per pull: still in the inbox, it takes the real subject;
-# archived, trashed or not found, it closes; any other failure leaves it for the next pull.
+# is read with get_thread and the thread read below, about once every 8 hours, a few per pull.
+# Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every
+# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Anything
+# unclear or failed leaves it for a later pull.
 inbox_label = "INBOX"
 gone_labels = ["TRASH"]
+skip_labels = ["DRAFT"]
 mirror = true
 into = "mail"
 

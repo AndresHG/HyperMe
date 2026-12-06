@@ -345,19 +345,36 @@ async fn mirrored(tasks: &MemoryTaskStore, id: &str, title: &str) {
         .unwrap();
 }
 
-/// One pull of `google:work` with the preset's mail pull.
-async fn pull(gmail: &FakeGmail, store: &MemoryMail, tasks: &MemoryTaskStore) {
+/// The pull `k` sync slots (half hours) after `now()`.
+async fn pull_at(
+    gmail: &FakeGmail,
+    store: &MemoryMail,
+    tasks: &MemoryTaskStore,
+    k: usize,
+) -> Result<sync::MailReport, SyncError> {
     sync::pull_mail(
         gmail,
         store,
         tasks,
         "google:work",
         &mail_pull(),
-        now(),
+        now() + Duration::minutes(30 * k as i64),
         &Plus1,
     )
     .await
-    .unwrap();
+}
+
+/// How many slots after `now()` the pull reads the rows of `slot`.
+fn slots_until(slot: usize) -> usize {
+    let run = (now().unix_timestamp() / 1800) as usize;
+    (slot + sync::MAIL_RECHECK_SLOTS - run % sync::MAIL_RECHECK_SLOTS) % sync::MAIL_RECHECK_SLOTS
+}
+
+/// Every slot of one round, so each missing thread has had its read.
+async fn pull_round(gmail: &FakeGmail, store: &MemoryMail, tasks: &MemoryTaskStore) {
+    for k in 0..sync::MAIL_RECHECK_SLOTS {
+        pull_at(gmail, store, tasks, k).await.unwrap();
+    }
 }
 
 /// The to-do mirroring thread `id`.
@@ -371,9 +388,14 @@ async fn task_of(tasks: &MemoryTaskStore, id: &str) -> hyperme_core::tasks::Task
         .unwrap()
 }
 
+/// One thread the search keeps returning, so a pull's not-found is trusted (AC-3).
+fn listed_thread() -> Vec<Value> {
+    vec![thread("listed", "Listed", &["INBOX"], &["INBOX"])]
+}
+
 /// Issue #608, AC-1: an open Reply to-do whose thread the search no longer returns, still in the
-/// inbox, is read once with the preset's body tool, which the sync job may call; its title and
-/// cache row take the real subject, and it stays open.
+/// inbox, is read with the preset's body tool and thread read, which the sync job may call; its
+/// title and cache row take the real subject, and it stays open.
 #[tokio::test]
 async fn a_stale_title_still_in_the_inbox_is_rewritten() {
     assert!(mail_pull().tools().contains(&"get_thread".to_owned()));
@@ -387,9 +409,15 @@ async fn a_stale_title_still_in_the_inbox_is_rewritten() {
         Ok(thread("t1", "Quarterly numbers", &["INBOX"], &["INBOX"])),
     );
 
-    pull(&gmail, &store, &tasks).await;
+    pull_round(&gmail, &store, &tasks).await;
 
     assert_eq!(gmail.reads(), ["t1"]);
+    let calls = gmail.calls.lock().unwrap().clone();
+    let read = calls.iter().find(|(tool, _)| tool == "get_thread").unwrap();
+    assert_eq!(
+        read.1["messageFormat"], "PLAIN_TEXT",
+        "the thread read's format"
+    );
     let task = task_of(&tasks, "t1").await;
     assert_eq!(task.title, "Reply: Quarterly numbers");
     assert_eq!(task.status, Status::Open);
@@ -399,8 +427,63 @@ async fn a_stale_title_still_in_the_inbox_is_rewritten() {
     assert!(row.to_answer);
 }
 
-/// Issue #608, AC-2: a thread archived since (no INBOX label on its last message) closes its
-/// to-do.
+/// Issue #608, AC-1: a thread is in the inbox when any message is, and an unsent draft is not
+/// its last message: [inbox, draft] stays open, and so does [inbox, trashed] with its subject
+/// fixed.
+#[tokio::test]
+async fn any_message_in_the_inbox_keeps_it_open() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    mirrored(&tasks, "d1", "Reply: (no subject)").await;
+    mirrored(&tasks, "t1", "Reply: (no subject)").await;
+    gmail.answer(
+        "d1",
+        Ok(json!({ "id": "d1", "messages": [
+            { "subject": "Plan", "sender": "a@example.test", "internalDate": "1795700000000",
+              "labelIds": ["INBOX"] },
+            { "subject": "Re: Plan", "internalDate": "1795716000000", "labelIds": ["DRAFT"] },
+        ]})),
+    );
+    gmail.answer("t1", Ok(thread("t1", "Budget", &["INBOX"], &["TRASH"])));
+
+    pull_round(&gmail, &store, &tasks).await;
+
+    let draft = task_of(&tasks, "d1").await;
+    assert_eq!(draft.status, Status::Open);
+    assert_eq!(draft.title, "Reply: Plan");
+    let trashed_last = task_of(&tasks, "t1").await;
+    assert_eq!(trashed_last.status, Status::Open);
+    assert_eq!(trashed_last.title, "Reply: Budget");
+}
+
+/// Issue #608, AC-1: an inbox thread that got a category label since stays open; only the
+/// account writing last would mark it done (R-27).
+#[tokio::test]
+async fn a_category_does_not_close_an_inbox_thread() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    mirrored(&tasks, "t1", "Reply: (no subject)").await;
+    gmail.answer(
+        "t1",
+        Ok(thread(
+            "t1",
+            "Release notes",
+            &["INBOX", "CATEGORY_UPDATES"],
+            &["INBOX"],
+        )),
+    );
+
+    pull_round(&gmail, &store, &tasks).await;
+
+    let task = task_of(&tasks, "t1").await;
+    assert_eq!(task.status, Status::Open);
+    assert_eq!(task.title, "Reply: Release notes");
+}
+
+/// Issue #608, AC-2: a thread archived since (no message in the inbox) closes its to-do.
 #[tokio::test]
 async fn an_archived_thread_closes_its_todo() {
     let gmail = FakeGmail::default();
@@ -409,64 +492,112 @@ async fn an_archived_thread_closes_its_todo() {
     mirrored(&tasks, "t1", "Reply: (no subject)").await;
     gmail.answer("t1", Ok(thread("t1", "Old news", &[], &["IMPORTANT"])));
 
-    pull(&gmail, &store, &tasks).await;
+    pull_round(&gmail, &store, &tasks).await;
 
     assert_ne!(task_of(&tasks, "t1").await.status, Status::Open);
 }
 
-/// Issue #608, AC-3: a thread deleted (not found) or in the trash closes its to-do.
+/// Issue #608, AC-3: a thread not found, while the search found this account's threads, or with
+/// every message in the trash, closes its to-do.
 #[tokio::test]
 async fn a_deleted_or_trashed_thread_closes_its_todo() {
     let gmail = FakeGmail::default();
     let store = MemoryMail::default();
     let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
     mirrored(&tasks, "t1", "Reply: (no subject)").await;
     mirrored(&tasks, "t2", "Reply: (no subject)").await;
     gmail.answer("t1", Err(SyncError::NotFound));
-    gmail.answer("t2", Ok(thread("t2", "Gone", &["INBOX"], &["TRASH"])));
+    gmail.answer("t2", Ok(thread("t2", "Gone", &["TRASH"], &["TRASH"])));
 
-    pull(&gmail, &store, &tasks).await;
+    pull_round(&gmail, &store, &tasks).await;
 
     assert_ne!(task_of(&tasks, "t1").await.status, Status::Open);
     assert_ne!(task_of(&tasks, "t2").await.status, Status::Open);
 }
 
-/// Issue #608, AC-4: any other failure of the read (network, sign-in, an approval held back, a
-/// missing scope, a server error such as the quota, an answer it cannot read) leaves the to-do
-/// as it was, and the pull still succeeds.
+/// Issue #608, AC-3 and AC-4: a not-found when this pull's search found nothing for the account
+/// may mean the token lost the mailbox, so the to-do stays open.
 #[tokio::test]
-async fn a_failed_read_leaves_the_todo_alone() {
+async fn a_not_found_with_an_empty_search_keeps_the_todo() {
     let gmail = FakeGmail::default();
     let store = MemoryMail::default();
     let tasks = MemoryTaskStore::default();
-    let failures = [
-        SyncError::Failed("connection reset".to_owned()),
-        SyncError::SignInAgain,
-        SyncError::NeedsUser(ServerState::NeedsOk),
-        SyncError::ScopeMissing("insufficient scope".to_owned()),
-        SyncError::Failed("get_thread answered with an error".to_owned()),
+    mirrored(&tasks, "t1", "Reply: (no subject)").await;
+    gmail.answer("t1", Err(SyncError::NotFound));
+
+    pull_round(&gmail, &store, &tasks).await;
+
+    assert_eq!(gmail.reads(), ["t1"]);
+    assert_eq!(task_of(&tasks, "t1").await.status, Status::Open);
+}
+
+/// Issue #608, AC-4: any other failure of the read (network, an approval held back, a missing
+/// scope, a server error such as the quota) and any answer it cannot place (another thread, or
+/// messages without labels) leave the to-do as it was, and the pull still succeeds.
+#[tokio::test]
+async fn a_failed_or_unclear_read_leaves_the_todo_alone() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    gmail.set(listed_thread());
+    let answers = [
+        Err(SyncError::Failed("connection reset".to_owned())),
+        Err(SyncError::NeedsUser(ServerState::NeedsOk)),
+        Err(SyncError::ScopeMissing("insufficient scope".to_owned())),
+        Err(SyncError::Failed(
+            "get_thread answered with an error".to_owned(),
+        )),
+        Ok(thread("another", "Other", &["TRASH"], &["TRASH"])),
+        Ok(json!({ "messages": [
+            { "subject": "No labels", "internalDate": "1795700000000" },
+            { "subject": "Re: No labels", "internalDate": "1795716000000" },
+        ]})),
     ];
-    for (n, failure) in failures.iter().enumerate() {
+    for (n, answer) in answers.iter().enumerate() {
         let id = format!("t{n}");
         mirrored(&tasks, &id, "Reply: (no subject)").await;
-        gmail.answer(&id, Err(failure.clone()));
+        gmail.answer(&id, answer.clone());
     }
 
-    pull(&gmail, &store, &tasks).await;
+    pull_round(&gmail, &store, &tasks).await;
 
-    assert_eq!(gmail.reads().len(), failures.len());
-    for (n, failure) in failures.iter().enumerate() {
+    assert_eq!(gmail.reads().len(), answers.len());
+    for (n, answer) in answers.iter().enumerate() {
         let task = task_of(&tasks, &format!("t{n}")).await;
-        assert_eq!(task.status, Status::Open, "{failure:?}");
-        assert_eq!(task.title, "Reply: (no subject)", "{failure:?}");
+        assert_eq!(task.status, Status::Open, "{answer:?}");
+        assert_eq!(task.title, "Reply: (no subject)", "{answer:?}");
     }
+}
 
-    // An answer that does not show the thread's last message is not read as archived.
+/// Issue #608, AC-4: a refused sign-in stops the reads and fails the pull, as the issues pull
+/// does; the to-do is unchanged.
+#[tokio::test]
+async fn a_refused_sign_in_stops_the_pull() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
     let tasks = MemoryTaskStore::default();
-    mirrored(&tasks, "odd", "Reply: (no subject)").await;
-    gmail.answer("odd", Ok(json!({ "id": "odd" })));
-    pull(&gmail, &store, &tasks).await;
-    assert_eq!(task_of(&tasks, "odd").await.status, Status::Open);
+    mirrored(&tasks, "t1", "Reply: (no subject)").await;
+    gmail.answer("t1", Err(SyncError::SignInAgain));
+
+    let k = slots_until(sync::recheck_slot("t1"));
+    let error = pull_at(&gmail, &store, &tasks, k).await.unwrap_err();
+
+    assert_eq!(error, SyncError::SignInAgain);
+    let task = task_of(&tasks, "t1").await;
+    assert_eq!(task.status, Status::Open);
+    assert_eq!(task.title, "Reply: (no subject)");
+}
+
+/// `n` thread ids that share one slot, and that slot.
+fn same_slot(n: usize) -> (usize, Vec<String>) {
+    let slot = sync::recheck_slot("s0");
+    let ids = (0..)
+        .map(|i| format!("s{i}"))
+        .filter(|id| sync::recheck_slot(id) == slot)
+        .take(n)
+        .collect();
+    (slot, ids)
 }
 
 /// Issue #608, AC-5: one pull reads at most `MAIL_RECHECKS` threads, a small constant, and never
@@ -477,17 +608,75 @@ async fn the_extra_reads_are_bounded() {
     let gmail = FakeGmail::default();
     let store = MemoryMail::default();
     let tasks = MemoryTaskStore::default();
+    let (slot, ids) = same_slot(12);
     mirrored(&tasks, "listed", "Reply: (no subject)").await;
-    gmail.set(vec![thread("listed", "Listed", &["INBOX"], &["INBOX"])]);
-    for n in 0..12 {
-        let id = format!("s{n}");
-        mirrored(&tasks, &id, "Reply: (no subject)").await;
-        gmail.answer(&id, Ok(thread(&id, "Found", &["INBOX"], &["INBOX"])));
+    gmail.set(listed_thread());
+    for id in &ids {
+        mirrored(&tasks, id, "Reply: (no subject)").await;
+        gmail.answer(id, Ok(thread(id, "Found", &["INBOX"], &["INBOX"])));
     }
 
-    pull(&gmail, &store, &tasks).await;
+    pull_at(&gmail, &store, &tasks, slots_until(slot))
+        .await
+        .unwrap();
 
     let reads = gmail.reads();
     assert_eq!(reads.len(), sync::MAIL_RECHECKS);
     assert!(!reads.contains(&"listed".to_owned()), "{reads:?}");
+}
+
+/// Issue #608, AC-5: a row is read once per round of slots, not on every pull, even after its
+/// title was fixed.
+#[tokio::test]
+async fn each_row_is_read_once_a_round() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let ids = ["a1", "b2", "c3", "d4", "e5", "f6"];
+    for id in ids {
+        mirrored(&tasks, id, "Reply: (no subject)").await;
+        gmail.answer(id, Ok(thread(id, "Found", &["INBOX"], &["INBOX"])));
+    }
+
+    pull_round(&gmail, &store, &tasks).await;
+
+    let mut reads = gmail.reads();
+    reads.sort();
+    assert_eq!(reads, ids);
+}
+
+/// Issue #608, AC-5: the pull in the next slot reads that slot's rows, and rows past the cap in
+/// one slot are read in the next round.
+#[tokio::test]
+async fn the_next_slot_reads_the_next_rows() {
+    let gmail = FakeGmail::default();
+    let store = MemoryMail::default();
+    let tasks = MemoryTaskStore::default();
+    let (slot, crowded) = same_slot(sync::MAIL_RECHECKS + 2);
+    let next = (slot + 1) % sync::MAIL_RECHECK_SLOTS;
+    let neighbour = (0..)
+        .map(|i| format!("n{i}"))
+        .find(|id| sync::recheck_slot(id) == next)
+        .unwrap();
+    for id in crowded.iter().chain([&neighbour]) {
+        mirrored(&tasks, id, "Reply: (no subject)").await;
+        gmail.answer(id, Err(SyncError::Failed("busy".to_owned())));
+    }
+
+    let k = slots_until(slot);
+    pull_at(&gmail, &store, &tasks, k).await.unwrap();
+    let first = gmail.reads();
+    assert_eq!(first.len(), sync::MAIL_RECHECKS);
+    pull_at(&gmail, &store, &tasks, k + 1).await.unwrap();
+    assert_eq!(gmail.reads()[first.len()..], [neighbour]);
+
+    pull_at(&gmail, &store, &tasks, k + sync::MAIL_RECHECK_SLOTS)
+        .await
+        .unwrap();
+    let mut seen = gmail.reads();
+    seen.sort();
+    seen.dedup();
+    for id in &crowded {
+        assert!(seen.contains(id), "{id} waits for good: {seen:?}");
+    }
 }
