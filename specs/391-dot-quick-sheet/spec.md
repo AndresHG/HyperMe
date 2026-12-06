@@ -294,10 +294,30 @@ proposal yet). 0.3 adds mail drafts.
   ⌘Z to undo), ⌘↵ its second, ⌘1 to ⌘4 switch tabs, ⌘↑ pops out, Esc closes. Space and letters
   are never sheet keys: they count as typing for the app in front. The first key typed into the app in
   front releases them; the sheet then answers clicks and says "Click to choose".
-- R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, holding the
-  dictation hotkey while the ask box does not have the cursor (the pill takes its place), popping
+- R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, popping
   out, the start of a drag of the bubble, a command card from the ask box (R-53), or 2 minutes with neither a key, a resize nor the pointer
   over it. It shrinks back into the bubble.
+  *Amended 6 December 2026 (owner, "Yes, build it", issue 561):* a dictation no longer closes the
+  sheet or a card. "Nothing closes, and your words go where your cursor is (the task edit box, or
+  the ask box), otherwise to the app in front, with nothing opening on its own." The sheet or card
+  stays from key-down to the end; Hyper draws the dictation, and with "Show while idle" off the
+  sheet says "Listening…" and "Writing…" under its ask box while a card shows nothing (owner, Q-2,
+  "Sheet stays"). A state with words (copied, raw text, nothing heard, a failure, an edit's
+  messages) shows Hyper's error or done look; its message goes under the sheet's ask box, or shows
+  as its pill once a card closes (owner, Q-1, "Keep it open"). "Any message starting with Hyper
+  should always be a command" (owner, Q-3), even while a draft is being edited: its card takes the
+  draft's place, and the draft, parked with its edits as typed, comes back in its Edit form once
+  the panel is free. The
+  dictation's target is fixed at its first status: the ask box when it has the cursor (R-23), a
+  draft's Edit form when it holds the keyboard (spec 381 R-18; its words go in at the cursor of the
+  focused field), else the app in front. Words meant for a field that has gone are only copied, and
+  words for the app in front are only copied while a field of HyperMe's panel holds the keyboard,
+  so they never land in HyperMe's own page. At the first status the sheet's and card's held keys
+  let go: Esc reaches only the dictation and cancels it, and the sheet and card answer clicks
+  afterwards ("Click to choose"). The sheet's two quiet minutes and a card's own timer wait while
+  a dictation runs. A dictation's own result (a command's, a question's or an edit's card) takes the
+  panel as before, as R-53 does for the ask box. The sheet's Today rows have no edit box (R-24);
+  "the task edit box" is Home's rename field, where a paste already lands.
 - R-27. **Open in HyperMe ⌘↑** shall open the Home window on the matching place: Today → the Home
   page, Waiting → the Home page, Chat → the thread shown, Dictations → History (Home's targets,
   spec 98 R-6), and close the sheet.
@@ -600,7 +620,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   ⌘4 and ⌘↑; Space or a letter releases them and is not taken; while the ask box has the cursor no
   sheet key is taken. (R-24, R-25)
 - AC-11 *(fake)*: Each close cause of R-26 closes the sheet once and settles the bubble; holding
-  the hotkey with the sheet open (cursor not in the box) shows the recording pill; while recording
+  the hotkey with the sheet open (cursor not in the box) leaves the sheet on screen (issue 561,
+  AC-1 there); while recording
   or working, hover, click, drag and the shortcut do nothing; a resize resets the 2-minute timer; a
   click event from the native bubble while the sheet is open closes it. (R-7, R-26, R-43)
 - AC-17 *(fake)*: The shortcut opens the sheet with the cursor in the ask box, closes it when

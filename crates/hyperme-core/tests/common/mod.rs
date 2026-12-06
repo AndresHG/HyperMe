@@ -281,9 +281,15 @@ pub struct FakeInserter {
     pub copies: Option<String>,
     /// Every paste fails, as when the paste shortcut cannot be sent.
     pub paste_fails: bool,
+    /// Every paste only copies, as when the field it was meant for is gone (issue 561).
+    pub only_copies: bool,
 }
 
 impl Inserter for FakeInserter {
+    fn only_copied(&mut self) -> bool {
+        self.only_copies
+    }
+
     async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
         self.log.push("copy selection");
         if self.copies.is_none() {
@@ -619,6 +625,8 @@ pub struct FakeEdits {
     pub copies: Option<String>,
     /// Every paste fails.
     pub paste_fails: bool,
+    /// Every paste only copies (issue 561).
+    pub only_copies: bool,
     /// A question handler (spec 27, spec 271), answering every question with this.
     pub questions: Option<FakeQuestions>,
     /// A command handler (spec 27, slice 6), answering every command with this.
@@ -635,6 +643,7 @@ impl FakeEdits {
             selection,
             copies: None,
             paste_fails: false,
+            only_copies: false,
             questions: None,
             commands: None,
             v0_3: false,
@@ -959,6 +968,7 @@ impl Harness {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
                 paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
+                only_copies: edits.as_ref().is_some_and(|e| e.only_copies),
             },
             focus,
             history,

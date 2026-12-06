@@ -1021,16 +1021,30 @@ where
             return Flow::Ended;
         }
         trace.inserted();
-        trace.end(Outcome::Pasted);
-        tell(pasted.as_ref(), &text, app, samples);
+        // Issue 561: words the inserter only copied (their field went, or a paste would have
+        // landed in HyperMe's own panel) end as copied, so the user is told and no paste is
+        // watched.
+        let copied = inserter.only_copied();
+        trace.end(if copied {
+            Outcome::Copied
+        } else {
+            Outcome::Pasted
+        });
+        if !copied {
+            tell(pasted.as_ref(), &text, app, samples);
+        }
         if let Some(id) = id {
             let _ = trace.history_write(|| {
                 history.done(id, &text.text, &text.heard, text.language.as_deref())
             });
         }
-        emit(Status::Done {
-            raw: text.raw,
-            via: text.via,
+        emit(if copied {
+            Status::Copied { raw: text.raw }
+        } else {
+            Status::Done {
+                raw: text.raw,
+                via: text.via,
+            }
         });
         Flow::Ended
     }
@@ -1189,6 +1203,8 @@ where
             return Flow::Ended;
         }
         trace.inserted();
+        // Issue 561: a paste the inserter only copied counts as copied (review of PR 568).
+        let same_app = same_app && !inserter.only_copied();
         trace.end(if same_app {
             Outcome::Pasted
         } else {
@@ -1956,6 +1972,13 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     // card with Copy, as when focus moved.
     if inserter.paste(&text).await.is_err() {
         trace.fail("paste");
+        emit(Status::Edited { text: text.clone() });
+        return (Flow::Ended, EditEnd::Shown(text));
+    }
+    // Issue 561 (review of PR 568): an edit the inserter only copied replaced nothing: it goes
+    // to the card with Copy, as when focus moved.
+    if inserter.only_copied() {
+        trace.end(Outcome::Copied);
         emit(Status::Edited { text: text.clone() });
         return (Flow::Ended, EditEnd::Shown(text));
     }

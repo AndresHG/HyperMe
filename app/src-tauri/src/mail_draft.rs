@@ -281,6 +281,7 @@ pub fn card_view(
         more: false,
         all: false,
         editing: false,
+        form: None,
         text,
     };
     CommandView {

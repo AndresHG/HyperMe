@@ -42,6 +42,7 @@ const channels = {
   'card-keys': events.cardKeys,
   'sheet-key': events.sheetKey,
   'ask-text': events.askText,
+  'edit-text': events.editText,
   'ask-status': events.askStatus,
   'ask-phase': events.askPhase,
   'chat://progress': events.chatProgress,

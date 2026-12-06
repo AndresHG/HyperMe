@@ -463,8 +463,9 @@ fn pill(app: &AppHandle) -> tauri::Result<()> {
             config: {
                 // R-23: never main, and key only while the quick sheet's ask box has the cursor
                 // (spec 391, R-24) or a draft's Edit form is open (spec 381 R-18, owner,
-                // 4 December 2026), so typing otherwise stays in the app in front.
-                can_become_key_window: crate::runtime::panel_may_become_key(),
+                // 4 December 2026), so typing otherwise stays in the app in front; never while a
+                // dictation's words are pasted into that app (issue 561).
+                can_become_key_window: crate::runtime::panel_may_take_key(),
                 can_become_main_window: false,
                 is_floating_panel: true
             }
@@ -574,9 +575,9 @@ mod tests {
         // Key only while the ask box has the cursor (spec 391, R-24) or a draft's Edit form is
         // open (spec 381, owner, 4 December 2026): one holder, read when AppKit asks, and nobody
         // until the box is clicked or Edit opens.
-        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_become_key()"));
+        assert!(pill.contains("can_become_key_window: crate::runtime::panel_may_take_key()"));
         #[cfg(target_os = "macos")]
-        assert!(!crate::runtime::panel_may_become_key());
+        assert!(!crate::runtime::panel_may_take_key());
         // Review of PR 461 and PR 470: every path that changes the view hands the keyboard back
         // when the ask box or an Edit form had it: a pill or card in its place, and a close (the
         // panel stays ordered in beside the native bubble, so hiding the view is not enough).
@@ -599,8 +600,16 @@ mod tests {
             set_view[..set_view.find("\n}\n").unwrap()]
                 .contains("update_key_holder(|holder| holder.after_view_change())")
         );
-        // The Edit form's leave is given in one place, and only with its form on screen.
-        assert_eq!(runtime.matches("KeyHolder::EditForm)").count(), 1);
+        // The Edit form's leave is given in one place, and only with its form on screen; it may
+        // be released elsewhere (its blur, a paste, a stale holder; issue 561).
+        assert_eq!(runtime.matches("|_| pill::KeyHolder::EditForm)").count(), 1);
+        assert_eq!(
+            runtime.matches("KeyHolder::EditForm)").count(),
+            runtime
+                .matches("holder.released(pill::KeyHolder::EditForm)")
+                .count()
+                + 1
+        );
         let edit = &runtime[runtime
             .find("pub fn card_draft_edit(")
             .expect("the Edit command")..];
