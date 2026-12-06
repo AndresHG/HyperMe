@@ -152,7 +152,7 @@ words = [
   "crea un recordatorio", "que no se me olvide", "apunta", "añade", "anota", "en mi lista",
   "tarea", "pendiente", "terminé", "termine", "he terminado", "como hecha", "como hecho",
   "como terminada", "como terminado", "como completada", "como completado",
-  "ya esta hecho lo de", "ya esta hecho lo del", "tacha lo de", "tacha lo del", "mueve",
+  "ya esta hecho lo de", "ya esta hecho lo del", "mueve",
   "cambia", "cambiale el nombre a lo de", "cambiale el nombre a lo del", "renombra", "quita",
   "olvidate de lo de", "olvidate de lo del",
 ]
