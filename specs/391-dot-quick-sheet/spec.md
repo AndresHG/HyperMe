@@ -98,8 +98,9 @@ One rule: **talk with Fn, glance and pick up with a click, settle in Home.**
 - When something new needs the owner, the bubble's violet halo breathes three times and stays as
   a still ring (U-13) until he looks (on Hyper, the amber mark, D-16). Cards rise on their own only for the few things that cannot
   wait (R-30).
-- The owner can drag the bubble anywhere; it snaps to the nearest edge, stays there, and the pill,
-  cards and sheet grow from wherever it is (QS-3). It starts at the bottom centre.
+- The owner can drag the bubble anywhere; it stays where he lets it go (kept inside the screen;
+  #590, it no longer snaps to the nearest edge), and the pill, cards and sheet grow from wherever
+  it is (QS-3). It starts at the bottom centre.
 - On the Mac the bubble is a small native piece: the HyperMe logo pill, bigger than today, with
   short effects (QS-11). It stays on screen while you dictate and shows it is listening, and the
   pill and its cards open beside it (QS-12). The pill, cards and sheet stay as built (D-8).
@@ -161,19 +162,29 @@ question (2 December 2026).
 
 - R-8. When the user drags the bubble, it shall follow the pointer anywhere on any screen, with no
   lag behind the pointer, and a press shorter than 4 pt of movement counts as a click, not a drag.
-- R-9. When the user lets go, the bubble shall glide (180 ms) to the nearest edge of the usable
-  area of the screen under its centre (or of the nearest screen, if it was let go off every
-  screen), 12 pt in from that edge and at least 12 pt in from the edges beside it, and the app shall
-  remember that place and its edge (bottom, top, left or right) for that screen arrangement and use
-  it after a restart. In a corner it snaps to the nearer of the two edges (bottom on a tie with a
-  side, top on a tie with a side). With that screen gone, the bubble goes back to the main screen's
-  bottom centre. Distances to the bubble in this spec are to its panel cell: the bubble plus the
+- R-9. When the user lets go, the bubble shall stay where it was let go, on the screen under its
+  centre (or the nearest screen, if it was let go off every screen), kept inside that screen's
+  usable area: at least 12 pt in from every edge of it, so clear of the menu bar and the Dock. A
+  bubble let go partly outside, or closer than 12 pt to an edge, glides (180 ms) the shortest way to
+  the nearest place 12 pt in, keeping where it was let go along that edge; it is never pulled to an
+  edge. A bubble let go fully inside gets one place command at the frame it was let go at, so
+  nothing visibly moves. The app shall remember that place for that screen arrangement and use it
+  after a restart. What opens from the bubble (R-10, R-48) takes its direction from the edge of the
+  usable area nearest the bubble's centre (bottom on a tie with any other, then top, then left; so
+  the dead centre of a landscape screen counts as the bottom, and on a portrait screen the nearest
+  edge can be a side). With that screen gone, the bubble goes back to the main screen's bottom
+  centre. *Amended 6 December 2026, #590 (owner, 5 December: "when I move Hyper, it automatically
+  goes to the closest edge of the screen. I don't like that ... I would like to be able to put Hyper
+  in the middle of the screen"; 6 December: "Stay where dropped"). It replaced: "glide (180 ms) to
+  the nearest edge ... 12 pt in from that edge ... In a corner it snaps to the nearer of the two
+  edges (bottom on a tie with a side, top on a tie with a side)".* Distances to the bubble in this spec are to its panel cell: the bubble plus the
   room its ring needs (`geometry::CELL`). The cell was 22 pt square around today's 14 pt bead; it
   is 96 pt since 4 December 2026 for the native bubble, which alone uses it (D-15, the owner: "Yes,
   96 pt"; 60 pt from 3 December), and the figures in R-39 and AC-18 are computed from it in
   `geometry`'s tests. A bubble wider than it is tall
   stays horizontal on every edge, and the 12 pt margins are measured to its cell's nearest side.
-- R-10. The pill and every card shall grow from the bubble, away from the edge it is on:
+- R-10. The pill and every card shall grow from the bubble, away from the edge it is on (since
+  #590, the edge of the usable area nearest it, R-9):
   up from the bottom edge, down from the top edge, right from the left edge, left from the right
   edge; centred on the bubble along that edge and slid along it only as far as needed to stay 12 pt
   inside the usable area. The pill and cards take the bubble's place with the 0.1 bead, as today;
@@ -408,13 +419,13 @@ its answers.
   the bubble's frame and screen, screens changed) and takes commands from Rust (show or hide, place
   at a frame with or without the 180 ms glide, the label's text or none, the ring on or off with or
   without its breaths, what waits (the kind of R-12, D-16), the sheet open or closed with the side it lies on (R-10), the activity: idle, listening or working). What a click does, where the
-  bubble snaps (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
+  bubble lands (`hyperme_core::geometry`, R-9), the label's words and the ring's state stay in Rust.
   The hover effect starts when Rust sends a label, not on the pointer's entry, so it shares the
   400 ms of R-3. A press that
   moves less than 4 pt is a click; past it the window server drags the bubble, so it moves with
   the cursor in the same frame (amended 3 December 2026, after the owner found Swift's own loop slow
   to follow); every drag gives exactly one drag started and one drag ended (design.md says how).
-  A drag end snaps (R-9, slice 6). Commands that arrive during a drag are applied when it ends,
+  A drag end is placed by Rust (R-9, slice 6). Commands that arrive during a drag are applied when it ends,
   except the activity and the voice level, which are applied at once. *Approved by the owner,
   4 December 2026 ("Yes, those timings", asked by the 0.2 coordinator):* the activity also has done (briefly after a pasted or copied dictation, held
   900 ms) and error (after a failed one, held 1500 ms), each followed by idle; and the voice
@@ -422,7 +433,8 @@ its answers.
 - R-48. While the native bubble is shown, the bubble shall stay on screen when the pill's panel
   shows a pill state or a card (a dictation's pill, its done, error or retry states, or any card,
   including those that rise on their own, R-30). The pill or card opens beside the bubble, 8 pt
-  from its cell, never over it: on a side edge, away from the edge; on the bottom or top edge, to
+  from its cell, never over it (the edge here is the one nearest the bubble, R-9): on a side
+  edge, away from the edge; on the bottom or top edge, to
   the side of the bubble with more room along that edge (to the right on a tie), so in a corner it
   goes toward the screen; at the exact bottom centre it goes straight up, centred above the
   bubble (owner, 5 December 2026, "Straight up", D-20; until slice 6b every pill and card on the
@@ -604,7 +616,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   TextEdit at the same place. (R-2, R-24, R-25, R-42)
 - AC-4 *(fake)*: Placement, on usable areas of 1512 by 913 and 1920 by 1050 pt: for bubbles let
   go in each corner, on each edge, at the centre, between two screens and off every screen, the
-  snapped place and edge follow R-9 (the corner and tie rules included); the sheet opens toward
+  place and edge follow R-9 as amended for #590 (a drop inside stays exactly there, one near an
+  edge, in a corner or off-screen is clamped 12 pt inside, never snapped; the nearest-edge tie rule); the sheet opens toward
   the screen's middle as R-10 says, and the pill and every card size open beside the bubble as R-48 says
   (away from a side edge; on the bottom and top edges toward the side with more room, right on a
   tie; at the exact bottom centre the sheet and every card straight up, centred on the bubble; slid across to stay 12 pt inside; shrunk when the room is short), never over the bubble and
@@ -716,8 +729,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   on each reports cancel or finish (bytes 9 and 10; hands-free is activity byte 5), which the Rust
   side turns into `pill_hands_free(false)` and `pill_hands_free(true)`.
 - AC-21 *(fake)*: With a fake bubble, the Rust side turns each event into the right action (a click
-  opens or closes the sheet, a right-click shows the menu at the reported point, a drag end snaps
-  through `hyperme_core::geometry` and sends one place command with the glide, a screen change
+  opens or closes the sheet, a right-click shows the menu at the reported point, a drag end is
+  placed through `hyperme_core::geometry` (R-9) and sends one place command with the glide, a screen change
   places it again) and sends only the commands of R-47; the event callback returns without taking
   a lock or running an effect (effects run after it returns). (R-4, R-5, R-9, R-47)
 - AC-22 *(fake)*: With the native bubble shown, a dictation's pill and a card shown by `show_card`
@@ -767,7 +780,7 @@ It is three months later and this failed. Why?
 | The bubble pulsed all day and the owner turned it off | Hyper does breathe and blink all day, by the owner's choice after seeing both alive and still in a test copy (D-13); Reduce motion stills it; the ring still breathes only three times, only for things that wait for him (R-12, R-30) |
 | Every task and proposal popped a card over his work | Cards rise only for what he just asked for, the morning card, two nudges and failures (R-30), AC-14 |
 | A resized sheet ended off-screen or over the bubble when the bubble moved, or on a smaller screen | The grip sits in the corner away from the bubble, the near edges stay put, and the size is fitted to each screen without losing the saved one (R-38 to R-41), AC-18 |
-| A dragged bubble ended half off-screen, or its cards opened off the edge | Snap to an edge, cards grow toward the screen, fallback when a screen goes (R-9, R-10), AC-4 |
+| A dragged bubble ended half off-screen, or its cards opened off the edge | Kept 12 pt inside the usable area (#590; it snapped to an edge before), cards grow toward the screen, fallback when a screen goes (R-9, R-10), AC-4 |
 | The bubble lagged behind the pointer while dragging | A native tracking loop in Swift, measured against R-33 before merge; the window-server drag is the fallback (design.md), AC-23 |
 | The bubble cost memory or CPU at rest | In HyperMe's own process; while waiting Hyper is alive only in Core Animation's render tree, with one one-shot timer for the small movements and nothing at all while hidden (R-34 to R-36, R-46, D-13), AC-23 |
 | The answer he wanted to read again was gone | Open in Chat on every card, the Chat tab (R-20, R-29), AC-13 |
@@ -810,7 +823,7 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-2 | *Replaced by D-8.* Was: the bubble and sheet stay in the existing pill panel and page, with native code only for panel hooks; a native bubble stays open until the owner has used it. The sheet, its grip and its resize loop stay in the pill's panel and page as D-2 said | Owner, 2 December 2026; design.md |
 | D-3 | Every new surface behind the 0.2 preview switch; preview off is 0.1 exactly | Owner, 29 November 2026 (0.2 plan) |
 | D-4 | The reference picture is an idea of how to interact, not a look to copy; HyperMe's own look stays, and nothing in the repository shows or names the reference app | Owner, 2 December 2026, relayed by the 0.2 coordinator; U-8 |
-| D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
+| D-5 | The bubble can be dragged anywhere, snaps to the nearest edge and starts at the bottom centre; this changes U-8's "bottom centre", and UX.md's U-8 row records it (QS-3). *Amended 6 December 2026 (#590, owner: "Stay where dropped"): it no longer snaps; it stays where it is let go, kept inside (R-9)* | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-6 | The sheet starts at 420 by 520 pt and the user resizes it freely from a corner grip; the size is remembered (QS-2) | Owner, 2 December 2026, relayed by the 0.2 coordinator |
 | D-8 | On the Mac the bubble is a native Swift piece: an `NSPanel` of its own in HyperMe's process, floating, draggable, a little bigger, the HyperMe logo with effects. Everything else stays in Rust and the current interface: the pill, cards and the sheet (built from Home's pieces, D-7), every decision, and the geometry in `hyperme-core`. Linux and Windows keep today's fixed bubble, which opens the full app. Memory and smoothness are measured before it merges. Replaces D-2 and QS-8's earlier outcome | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "Whenever it's built on Swift, it's super nice... The majority of the users and myself, for a while, will be just macOS... I like that it's floating, that it's slightly bigger, maybe with a HyperMe logo or something, doing some effect... it's just a component, right, just a visual component. Ideally, everything else will remain in Rust and Tauri... Maybe in Windows, in the future, the first version is what we currently have right now: just the small static bubble below the middle of the screen, and you just open the Tauri UI." His choice: "Native Swift bubble (Recommended)" |
 | D-9 | *Replaced by D-12 for the look (Hyper replaces the logo pill); the rest stands.* The native bubble is the logo pill (look B). It stays on screen while you dictate and shows it is listening; the pill and its cards open beside it on the side with more room, not in its place (QS-11, QS-12) | Owner, 2 December 2026, relayed by the 0.2 coordinator, who quoted him: "B: the logo pill (Recommended)"; "I think the floating bubble should stay and we add the pill or something similar with a good look por positioning in the side" |

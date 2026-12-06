@@ -166,13 +166,14 @@ growing from the bubble wherever it is: the place is the user's, the "one place"
 
 | Option | For | Against |
 | --- | --- | --- |
-| **A. Drag anywhere, snap to the nearest edge, remembered** (chosen by the owner, 2 December 2026) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
+| **A. Drag anywhere, snap to the nearest edge, remembered** (chosen by the owner, 2 December 2026; since #590, 6 December 2026, it stays where it is dropped instead of snapping) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
 | B. Fixed bottom centre (U-8 as written) | Built; nothing to learn | Covers what sits there in some apps; not what the owner asked for |
 | C. Along the bottom edge only | Simple | Half of what he asked for |
 
 With the native bubble (D-8), the drag starts in Swift from its own mouse-down once the press
 moves more than 4 pt (R-8), and the window server carries it (amended 3 December 2026); a shorter
-press is a click. On drag end Swift reports the frame, Rust snaps it with `hyperme_core::geometry`
+press is a click. On drag end Swift reports the frame, Rust keeps it inside the usable area with
+`hyperme_core::geometry::drop_at` (#590; it snapped to an edge before)
 and sends the place back with the 180 ms glide (slice 6; until then a drag end outside the usable
 area is put back inside it).
 
@@ -515,7 +516,7 @@ These still hold and bind the native bubble and the sheet
  runtime.rs  view: hidden | idle | pill | card | sheet
    Bubble trait: native (macOS, preview on) | web bead (preview off, Linux, Windows)
    bubble decisions (PR 405's module): hover 400 ms → label; click → sheet; right-click → menu
-   drag_ended → geometry::snap → save per screen arrangement → place(glide 180 ms)
+   drag_ended → geometry::drop_at → save per screen arrangement → place(glide 180 ms)
    status Recording (after the recorder started) ─► pill beside the bubble (Growth::Alongside)
      and activity(listening); Transcribing ─► working; Done | Idle | error ─► idle
    open_sheet(tab): the tab's data through Home's existing reads, with a limit ► event "sheet" (R-28)
