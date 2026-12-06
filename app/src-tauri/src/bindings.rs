@@ -92,6 +92,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::settings::settings_set,
         crate::settings::microphones_list,
         crate::settings::microphones_set,
+        crate::settings::bubble_reset_position,
         crate::settings::key_set,
         crate::settings::key_test,
         crate::settings::provider_choose,

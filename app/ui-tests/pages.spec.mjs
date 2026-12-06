@@ -735,6 +735,30 @@ test('settings', async ({ page }) => {
   expect(layout).toEqual({ scrollTop: 0, mics: 2, inside: true });
 });
 
+// Spec 391, R-11 (#454): General has "Reset position", as the menu does, only with the native
+// bubble; its quiet button calls the same reset as the menu item.
+test('settings-general-reset-position-without-bubble', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: false }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await expect(page.locator('#general .row').first()).toBeVisible();
+  await expect(page.locator('#general .row[data-words^="reset position"]')).toHaveCount(0);
+});
+
+test('settings-general-reset-position', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: true }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const row = page.locator('#general .card-rows > .row[data-words^="reset position"]');
+  await expect(row.locator('.what')).toHaveText(/^Reset position\s*Put Hyper back at the bottom centre\.$/);
+  const button = row.getByRole('button', { name: 'Reset position', exact: true });
+  await expect(button).not.toHaveClass(/primary|main/);
+  await page.evaluate(() => { window.__mockCalls = []; });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('bubble_reset_position');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 // The AI models pages (spec 257, R-16 to R-20), after docs/ux/settings-models/.
 for (const name of ['speech', 'language']) {
   test(`settings-${name}`, async ({ page }) => {

@@ -106,6 +106,8 @@ pub struct View {
     destinations: Vec<config::Destination>,
     setup: SetupView,
     version: &'static str,
+    /// The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11).
+    bubble: bool,
 }
 
 /// One row of the providers table: a role, what it uses, and what it could use.
@@ -376,7 +378,26 @@ pub fn settings_view(app: AppHandle) -> View {
             host_app: permissions::host_app(),
         },
         version: env!("CARGO_PKG_VERSION"),
+        bubble: bubble_shown(),
     }
+}
+
+/// Spec 391, R-11: the native bubble exists, as for the menu's "Reset position".
+fn bubble_shown() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::native_bubble::mac::active();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn bubble_reset_position(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::native_bubble::mac::reset_position(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// A JSON value from the page as a TOML value: `true`, `2000` or a quoted string.
