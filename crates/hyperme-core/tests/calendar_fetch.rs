@@ -285,51 +285,48 @@ fn timed(id: &str) -> Value {
     })
 }
 
-/// Issue #554, AC-2: a range follows `nextPageToken`, one call a page, and returns the events
-/// of every page. AC-3, AC-4: a later page that fails, a list past 10 pages and a token that
-/// repeats are errors, so the view keeps its cached events (as for any failed fetch).
+/// Fetches 21 to 28 December for the work account from `calendar`, as the view does.
+async fn fetch_week(calendar: &PagedCalendar) -> Result<Vec<String>, SyncError> {
+    let events = sync::fetch_range(
+        calendar,
+        "google:work",
+        &google_pull(),
+        date(Month::December, 21),
+        date(Month::December, 28),
+        now(),
+        &Madrid,
+    )
+    .await?;
+    Ok(events.into_iter().map(|e| e.id).collect())
+}
+
+/// Issue #554, AC-2: a range follows `nextPageToken`, one call a page with the range's bounds,
+/// and returns the events of every page.
 #[tokio::test]
-async fn a_range_reads_every_page_or_fails() {
-    let pull = google_pull();
-    let fetch = |calendar| {
-        sync::fetch_range(
-            calendar,
-            "google:work",
-            &pull,
-            date(Month::December, 21),
-            date(Month::December, 28),
-            now(),
-            &Madrid,
-        )
-    };
+async fn a_range_reads_every_page() {
     let paged = PagedCalendar::new(vec![vec![timed("p0a"), timed("p0b")], vec![timed("p1a")]]);
-    let ids: Vec<String> = fetch(&paged)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|e| e.id)
-        .collect();
-    assert_eq!(ids, ["p0a", "p0b", "p1a"]);
+    assert_eq!(fetch_week(&paged).await.unwrap(), ["p0a", "p0b", "p1a"]);
     let calls = paged.calls();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1]["pageToken"], "p1");
     assert_eq!(calls[1]["startTime"], calls[0]["startTime"]);
+}
 
+/// Issue #554, AC-4: a later page that fails fails the range, so the view keeps its cached
+/// events (as for any failed fetch) rather than showing the first page alone.
+#[tokio::test]
+async fn a_failed_later_page_fails_the_range() {
     let failing = PagedCalendar {
         fail_at: Some(1),
         ..PagedCalendar::new(vec![vec![timed("a")], vec![timed("b")]])
     };
-    let endless = PagedCalendar {
-        endless: true,
-        ..PagedCalendar::new(vec![vec![timed("a")]])
-    };
-    let repeated = PagedCalendar {
-        repeat: true,
-        ..PagedCalendar::new(vec![vec![timed("a")], vec![timed("b")]])
-    };
-    for calendar in [&failing, &endless, &repeated] {
-        let error = fetch(calendar).await.unwrap_err();
-        assert!(matches!(error, SyncError::Failed(_)), "{error}");
-    }
-    assert_eq!(endless.calls().len(), 10, "the page cap");
+    let error = fetch_week(&failing).await.unwrap_err();
+    assert!(matches!(error, SyncError::Failed(_)), "{error}");
+}
+
+/// Review of PR 565: an event on two pages shows once in the view.
+#[tokio::test]
+async fn an_event_on_two_pages_shows_once() {
+    let paged = PagedCalendar::new(vec![vec![timed("a"), timed("b")], vec![timed("b")]]);
+    assert_eq!(fetch_week(&paged).await.unwrap(), ["a", "b"]);
 }

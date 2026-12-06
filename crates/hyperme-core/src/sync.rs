@@ -529,12 +529,14 @@ fn incomplete(pull: &Pull) -> SyncError {
     ))
 }
 
-/// The events among calendar items, and how many items lacked the fields an event needs.
+/// The events among calendar items, each id once (an event repeated across pages is kept as
+/// first seen; review of PR 565), and how many items lacked the fields an event needs.
 fn map_events(items: &[Value], pull: &Pull, account: &str, zone: &dyn Zone) -> (Vec<Event>, usize) {
     let mut events = Vec::new();
     let mut skipped = 0;
     for item in items {
         match map_event(item, pull, account, zone) {
+            Some(event) if events.iter().any(|e: &Event| e.id == event.id) => {}
             Some(event) => events.push(event),
             None => skipped += 1,
         }
@@ -1606,16 +1608,17 @@ async fn list_by_cursor<C: ToolCaller>(
 }
 
 /// Whether an answer says more pages follow: the `more` flag, or, for a cursor without one, a
-/// next cursor in the answer (Google's `nextPageToken`, issue #554). `None` when the flag is
-/// missing or not a flag.
+/// next cursor in the answer (Google's `nextPageToken`, issue #554): none or an empty one is
+/// the last page. `None` when the flag is missing or not a flag, or the next cursor is not text
+/// (review of PR 565): the listing is then partial, never taken as complete.
 pub(crate) fn more_follows(cursor: &crate::registry::Cursor, answer: &Value) -> Option<bool> {
     match &cursor.more {
         Some(more) => lookup(answer, more).and_then(Value::as_bool),
-        None => Some(
-            lookup(answer, &cursor.next)
-                .and_then(Value::as_str)
-                .is_some_and(|next| !next.is_empty()),
-        ),
+        None => match lookup(answer, &cursor.next) {
+            None => Some(false),
+            Some(Value::String(next)) => Some(!next.is_empty()),
+            Some(_) => None,
+        },
     }
 }
 

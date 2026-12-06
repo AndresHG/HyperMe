@@ -19,6 +19,8 @@ pub struct PagedCalendar {
     pub endless: bool,
     /// Every answer gives the same next token.
     pub repeat: bool,
+    /// The first answer's next token is a number, not text.
+    pub numeric_token: bool,
     /// The arguments of each call.
     pub calls: Mutex<Vec<Value>>,
 }
@@ -58,7 +60,11 @@ impl ToolCaller for PagedCalendar {
             None
         };
         if let Some(next) = next {
-            answer["nextPageToken"] = json!(format!("p{next}"));
+            answer["nextPageToken"] = if self.numeric_token {
+                json!(next)
+            } else {
+                json!(format!("p{next}"))
+            };
         }
         Ok(answer)
     }
