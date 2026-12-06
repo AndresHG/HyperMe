@@ -20,6 +20,17 @@ export function dayLabel(ms: number): string {
   return dayFormat.format(new Date(ms));
 }
 
+/** Items, newest first, in groups by `dayLabel` of `ms(item)`, keeping their order. */
+export function groupByDay<T>(list: T[], ms: (item: T) => number): { label: string; items: T[] }[] {
+  const groups: { label: string; items: T[] }[] = [];
+  for (const item of list) {
+    const label = dayLabel(ms(item));
+    if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
+    groups.at(-1)!.items.push(item);
+  }
+  return groups;
+}
+
 /** 45 s, 12 min, 1 h 5 min. */
 export function duration(seconds: number): string {
   if (seconds < 60) return seconds + ' s';
