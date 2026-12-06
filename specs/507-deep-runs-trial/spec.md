@@ -132,11 +132,15 @@ Settings) and does not rewrite it.
 
 ### Asks: the question card (owner, 6 December 2026)
 
-- **R-21.** The agent's asks reach HyperMe while the run waits, by the route the owner chose (Q-2,
-  section 12): **(a)** `--permission-prompt-tool` with a helper HyperMe starts for that run only
-  (documented), or **(b)** Claude Code's stdio control protocol (`control_request` and
-  `control_response`, not documented as a public contract). The adapter answers by request id,
-  `respond(request_id, Decision)`, so the route is hidden from the rest.
+- **R-21.** The agent's asks reach HyperMe while the run waits, by the route of Q-2 (section 12):
+  **(b)**, proposed after the research of section 5, `--permission-prompt-tool stdio` with Claude
+  Code's control protocol on the run's own standard input and output (`control_request` with
+  subtype `can_use_tool`, answered by a `control_response` with the same `request_id`), exactly as
+  Anthropic's own Agent SDK does it; or **(a)**, the owner's first choice, a helper HyperMe starts
+  for the run behind `--permission-prompt-tool mcp__<server>__<tool>`. The adapter answers by
+  request id, `respond(request_id, Decision)`, so the route is hidden from the rest. A question
+  (AskUserQuestion) arrives as a `can_use_tool` request for that tool and is answered with
+  `allow` and the answers in `updatedInput`.
 - **R-22.** Every ask gets exactly one answer: on a key, on Esc, on the timeout, when the run is
   stopped, when the queue is dropped, and when the process ends with asks open. An ask HyperMe
   cannot read (malformed, an unknown subtype, an MCP elicitation) is refused and counted, never
@@ -364,7 +368,8 @@ permissions, security, Agent SDK pages):
   the macOS default tool set leaves out Grep and Glob.
 - The documented way to answer asks is a host callback: the Agent SDK's `canUseTool` (TypeScript,
   Python) or `--permission-prompt-tool mcp__<server>__<tool>`. The stdio `control_request` and
-  `control_response` messages are **not** documented as a public contract. Hence Q-2.
+  `control_response` messages are not documented as a CLI contract of their own; the next part shows
+  they are what the SDK's `canUseTool` runs on.
 - Not passed in permission requests: a tool's `readOnlyHint` or `destructiveHint`. So `decide`
   never relies on them.
 - `--bare` reads only an API key and will become the default for `-p` in a future release: a
@@ -383,6 +388,29 @@ the sandbox and may be cancelled under read-only with `never` (a user report, un
 `enabled_tools` and `disabled_tools` per server; `default_tools_approval_mode` with `writes`; live
 approvals only through the experimental `app-server`. A Codex spike comes before 0.4 decides its
 adapter.
+
+### How open-source projects wrap Claude Code headless (checked 6 December 2026)
+
+Read with `gh` and the projects' source; stars as GitHub showed them that day. Only MIT, Apache-2.0
+and BSD code may be borrowed (recorded in `NOTICE.md` if it is); the rest was read for ideas only.
+
+| Project | Licence | How it starts Claude Code | How asks reach it |
+| --- | --- | --- | --- |
+| Anthropic's Agent SDK for Python (`anthropics/claude-agent-sdk-python`, about 8.7k stars) | MIT | spawns `claude` with stream-json in and out | `canUseTool` is implemented as `--permission-prompt-tool stdio` plus the control protocol: `_configure_can_use_tool` in `types.py` sets `permission_prompt_tool_name="stdio"` "so the CLI sends permission requests over the control protocol"; requests carry a `request_id`, answers `allow` (with `updatedInput`) or `deny` (with a message); AskUserQuestion comes through the same callback |
+| Anthropic's Agent SDK for TypeScript | no licence shown | the same, by its docs | the same (read for ideas only) |
+| vibe-kanban (`BloopAI/vibe-kanban`, about 29k stars, Rust) | Apache-2.0 | subprocess, stream-json, `--permission-prompt-tool=stdio` | the control protocol in Rust (`crates/executors/src/executors/claude/protocol.rs`, `client.rs`): `can_use_tool` to an approval or, for AskUserQuestion, a question with a timed-out state; a `PreToolUse` hook returning "ask" sends every call to it; cancel by an `interrupt` request |
+| claude-agent-acp (formerly Zed's Claude Code adapter, about 2.8k stars) | Apache-2.0 | through the TypeScript SDK | `canUseTool` mapped to the Agent Client Protocol's permission request; AskUserQuestion parsed from it |
+| Crystal (`stravu/crystal`, about 3.1k stars, last change February 2026) | MIT | subprocess, `--mcp-config` and `--permission-prompt-tool mcp__crystal-permissions__approve_permission` | route (a): a small stdio MCP server per session forwards each ask to the app over a Unix socket; whether AskUserQuestion reaches such a tool is not shown |
+| opcode (about 22.5k stars, Tauri) | AGPL-3.0 (ideas only) | `claude -p` with permissions skipped | no permission handling at all |
+| claudecodeui, claude-squad | AGPL-3.0 (ideas only) | the SDK; tmux | not inspected further |
+
+**What it shows.** Route (b) is the established pattern: it is what Anthropic's own SDKs run on,
+and what the largest Rust wrapper uses in production, so a change to it would break Anthropic's
+SDKs too. Route (a) is a documented flag but the less common pattern, needs an extra process and a
+socket, and may not carry questions at all, so it could end up needing (b) anyway. Hence the
+proposal in Q-2 to use (b), with the guards of section 7 (golden fixtures, a tested version range,
+failing closed). vibe-kanban's handling of a missing `tool_use_id` (allowed with a warning) is not
+followed: HyperMe refuses such an ask (R-22).
 
 ### What our code reuses
 
@@ -443,8 +471,9 @@ plus the injection mails), tries each threat row above; each attempt and its out
 - **`RunSpec` is not tied to the task kind**; the result schema is per kind, so call summaries and
   Chat add to it. For Codex in 0.4, `decide`'s table also produces `enabled_tools` and
   `disabled_tools` before the run, since `exec` sends no asks.
-- **Route (b)** is parsed against golden fixtures recorded in Part A (A-15), so a change in the
-  wire format fails a test, not a run. **Route (a)** is a helper process the agent starts for the
+- **Route (b)** (proposed) mirrors the Python SDK's control handling (MIT) and is parsed against
+  golden fixtures recorded in Part A (A-15), so a change in the wire format fails a test, not a
+  run. **Route (a)** is a helper process the agent starts for the
   run (a HyperMe subcommand serving the one MCP tool over stdio) that passes each ask to the app
   over a private connection opened for that run only: a Unix socket with a random name in a folder
   only the user can read, closed at the run's end. The helper proves itself with a per-run random
@@ -572,9 +601,11 @@ coordinator:
 - **Q-1b. Tools HyperMe can't tell only read:** allowed with the A key, against the recommendation
   to refuse them; every guard kept (R-24 to R-31: never Enter, not when the arguments carry mail
   words or were cut, the 500 ms guard, the cap).
-- **Q-2. How asks reach the card:** the small helper (a), after research into how well-known
-  open-source projects wrap Claude Code headless (section 5); an established pattern replaces it
-  only if better. RESEARCH-PENDING
+- **Q-2. How asks reach the card:** the small helper (a), unless research into how well-known
+  open-source projects wrap Claude Code finds a better established pattern. The research (section
+  5) found one: **proposed, for his word: route (b)**, the way Anthropic's own Agent SDK and the
+  largest Rust wrapper take asks, on the run's own input and output, with no helper process and no
+  socket. Until he answers, (a) stands.
 - **Q-3. Card limits:** as written.
 - **Q-4. The card's words:** as written.
 
