@@ -511,12 +511,19 @@ public final class BubbleController {
         state.origin = frame.origin
         let screen = (panel.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
             as? NSNumber)?.uint32Value ?? 0
+        // A place that came during the drag (a screen change's, say) is dropped: Rust answers
+        // the drag end with the bubble's place, decided after every command it sent before, and
+        // a queued one applied after that answer would pull the bubble back (#518). The rest
+        // waits until after the event, in order.
+        let queued = pending.filter {
+            if case .place = $0 { return false }
+            return true
+        }
+        pending = []
         emit(
             BubbleEvent(
                 kind: .dragEnded, x: frame.origin.x, y: frame.origin.y,
                 width: frame.size.width, height: frame.size.height, screen: screen))
-        let queued = pending
-        pending = []
         queued.forEach(apply)
         updateLabel()
     }
