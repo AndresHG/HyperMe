@@ -129,6 +129,11 @@ link = "https://mail.google.com/mail/#all/{id}"
 body_tool = "get_thread"
 body_arg = "threadId"
 body_path = "messages.-1.plaintextBody"
+# Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
+# is read once with get_thread, a few per pull: still in the inbox, it takes the real subject;
+# archived, trashed or not found, it closes; any other failure leaves it for the next pull.
+inbox_label = "INBOX"
+gone_labels = ["TRASH"]
 mirror = true
 into = "mail"
 

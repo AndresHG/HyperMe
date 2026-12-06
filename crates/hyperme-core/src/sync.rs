@@ -77,6 +77,9 @@ pub enum SyncError {
     /// other for the sync, with the transport's words, and the account is not marked (security
     /// review of PR 450); Home → Calendar gives it its own line.
     ScopeMissing(String),
+    /// The server says the item does not exist (a deleted thread; issue #608). Only a mail
+    /// pull's read of a missing thread acts on it; everywhere else it is a failure.
+    NotFound,
     Failed(String),
 }
 
@@ -86,6 +89,7 @@ impl std::fmt::Display for SyncError {
             SyncError::SignInAgain => write!(f, "the account needs a new sign-in"),
             SyncError::NeedsUser(state) => write!(f, "{}", state.words()),
             SyncError::ScopeMissing(reason) => write!(f, "could not reach the server: {reason}"),
+            SyncError::NotFound => write!(f, "the server found no such item"),
             SyncError::Failed(reason) => write!(f, "{reason}"),
         }
     }
@@ -850,30 +854,11 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
     };
     let mut threads = Vec::new();
     for item in items(&answer, pull)? {
-        let field = |name: &str| text_at(item, &pull.fields, name);
-        let Some(id) = field("id") else {
+        let Some(id) = text_at(item, &pull.fields, "id") else {
             report.skipped += 1;
             continue;
         };
-        let labels = list_at(item, &pull.fields, "labels");
-        let last = list_at(item, &pull.fields, "last_labels");
-        let excluded = labels.iter().any(|l| pull.exclude_labels.contains(l));
-        let answered = pull
-            .done_label
-            .as_ref()
-            .is_some_and(|done| last.contains(done));
-        threads.push(MailMeta {
-            account: account.to_owned(),
-            id,
-            subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
-            sender: field("sender")
-                .map(|header| Mailbox::parse(&header))
-                .unwrap_or_default(),
-            snippet: field("snippet").unwrap_or_default(),
-            received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
-            labels,
-            to_answer: !excluded && !answered,
-        });
+        threads.push(mail_meta(id, item, pull, account, now));
     }
     let before = store.all(Some(account))?;
     store.upsert(&threads)?;
@@ -883,39 +868,139 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
 
     if pull.mirror {
         let at_ms = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+        let reply = |thread: &MailMeta| NewTask {
+            title: format!("Reply: {}", thread.subject),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::Mirror {
+                name: pull.server.clone(),
+                account: Some(account.to_owned()),
+                reference: thread.id.clone(),
+                url: pull
+                    .link
+                    .as_ref()
+                    .map(|link| link.replace("{id}", &thread.id)),
+                untrusted: pull.untrusted,
+            },
+            blocked_by: Vec::new(),
+            created_at: at_ms,
+            arrived_day: local_day(now, zone),
+            check_date: false,
+        };
         for thread in &threads {
             let was_waiting = before.iter().any(|b| b.id == thread.id && b.to_answer);
             if !thread.to_answer && !was_waiting {
                 continue;
             }
-            let url = pull
-                .link
-                .as_ref()
-                .map(|link| link.replace("{id}", &thread.id));
-            let task = NewTask {
-                title: format!("Reply: {}", thread.subject),
-                notes: None,
-                day: None,
-                due: None,
-                source: Source::Mirror {
-                    name: pull.server.clone(),
-                    account: Some(account.to_owned()),
-                    reference: thread.id.clone(),
-                    url,
-                    untrusted: pull.untrusted,
-                },
-                blocked_by: Vec::new(),
-                created_at: at_ms,
-                arrived_day: local_day(now, zone),
-                check_date: false,
-            };
             tasks
-                .upsert_mirror(task, (!thread.to_answer).then_some(at_ms))
+                .upsert_mirror(reply(thread), (!thread.to_answer).then_some(at_ms))
                 .await
                 .map_err(|e| e.to_string())?;
         }
+
+        // Issue #608: open tasks whose thread the search did not return keep whatever title
+        // they were saved with. A few are read one at a time, never one the search returned;
+        // each run starts further along the list, so a thread that keeps failing does not hold
+        // the others back.
+        if let (Some(inbox), Some(tool)) = (&pull.inbox_label, &pull.body_tool) {
+            let missing: Vec<(crate::tasks::TaskId, String)> = tasks
+                .open()
+                .await
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter_map(|task| match task.source {
+                    Source::Mirror {
+                        name,
+                        account: owner,
+                        reference,
+                        ..
+                    } if name == pull.server
+                        && owner.as_deref() == Some(account)
+                        && !threads.iter().any(|t| t.id == reference) =>
+                    {
+                        Some((task.id, reference))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let run = at_ms / (i64::from(SYNC_EVERY_MINUTES) * 60_000);
+            let start = usize::try_from(run)
+                .unwrap_or(0)
+                .wrapping_mul(MAIL_RECHECKS);
+            let arg = pull.body_arg.as_deref().unwrap_or("id");
+            for (task_id, reference) in missing
+                .iter()
+                .cycle()
+                .skip(start % missing.len().max(1))
+                .take(missing.len().min(MAIL_RECHECKS))
+            {
+                let mut args = Map::new();
+                args.insert(arg.to_owned(), Value::String(reference.clone()));
+                let finish = match caller.call(&pull.server, tool, Value::Object(args)).await {
+                    Ok(answer) => {
+                        // Only an answer about this thread, with its last message, counts:
+                        // anything else is left for the next pull, never closed (AC-4).
+                        let names = text_at(&answer, &pull.fields, "id").as_ref()
+                            == Some(reference)
+                            && text_at(&answer, &pull.fields, "date").is_some();
+                        if !names {
+                            continue;
+                        }
+                        let last = list_at(&answer, &pull.fields, "last_labels");
+                        if last.iter().any(|l| pull.gone_labels.contains(l)) {
+                            crate::tasks::Finish::Dropped
+                        } else if !last.contains(inbox) {
+                            crate::tasks::Finish::Done
+                        } else {
+                            let thread = mail_meta(reference.clone(), &answer, pull, account, now);
+                            store.upsert(std::slice::from_ref(&thread))?;
+                            tasks
+                                .upsert_mirror(reply(&thread), (!thread.to_answer).then_some(at_ms))
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            continue;
+                        }
+                    }
+                    Err(SyncError::NotFound) => crate::tasks::Finish::Dropped,
+                    Err(_) => continue,
+                };
+                tasks
+                    .finish(*task_id, finish, at_ms)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
     }
     Ok(report)
+}
+
+/// The most threads one mail pull reads that its search did not return (issue #608, AC-5).
+pub const MAIL_RECHECKS: usize = 5;
+
+/// One thread of a mail answer as the cache keeps it (R-26): a search item, or a thread read
+/// with the body tool, which has the same shape.
+fn mail_meta(id: String, item: &Value, pull: &Pull, account: &str, now: UtcDateTime) -> MailMeta {
+    let field = |name: &str| text_at(item, &pull.fields, name);
+    let labels = list_at(item, &pull.fields, "labels");
+    let last = list_at(item, &pull.fields, "last_labels");
+    let excluded = labels.iter().any(|l| pull.exclude_labels.contains(l));
+    let answered = pull
+        .done_label
+        .as_ref()
+        .is_some_and(|done| last.contains(done));
+    MailMeta {
+        account: account.to_owned(),
+        id,
+        subject: field("subject").unwrap_or_else(|| "(no subject)".to_owned()),
+        sender: field("sender")
+            .map(|header| Mailbox::parse(&header))
+            .unwrap_or_default(),
+        snippet: field("snippet").unwrap_or_default(),
+        received_at: field("date").and_then(|d| mail_date(&d)).unwrap_or(now),
+        labels,
+        to_answer: !excluded && !answered,
+    }
 }
 
 /// The count of threads to answer for the morning card (R-26), from the cache only.
