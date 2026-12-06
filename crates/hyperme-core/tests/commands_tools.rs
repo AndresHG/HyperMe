@@ -2,8 +2,12 @@
 //! check of the model's tool call. Tests cite the slice's criteria on issue #278 (AC-4a to
 //! AC-4c, AC-5), cut from the spec's AC-4 and AC-5.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
 
+use hyperme_core::commands::handler::{Command, CommandHandler, Commands, Ran};
 use hyperme_core::commands::keywords::{Confidence, KeywordTable, Stage1};
 use hyperme_core::commands::tools::{
     ListedTool, Refusal, ToolCall, ToolClass, ToolRegistry, ToolSource, validate_call,
@@ -527,18 +531,27 @@ fn spanish_mark_as_done_reaches_the_tasks_row() {
 enum Expect {
     /// Stage 1 hits this row alone.
     Row(&'static str),
-    /// Said over a selection, it stays a voice edit (spec 151): no command row claims it, or
-    /// it opens with an edit verb.
+    /// Said over a selection, it stays a voice edit (spec 151), by the engine's rule: a command
+    /// only when [`Commands::is_command`] says so and it does not open with an edit verb.
     Edit,
     /// No keyword row pulls it: stage 1 hands it on with no rows, and plain dictation is left
     /// to the classifier.
     Dictation,
 }
 
+struct Nothing;
+
+impl CommandHandler for Nothing {
+    fn run(&self, _command: Command) -> Pin<Box<dyn Future<Output = Ran> + Send + '_>> {
+        Box::pin(async { Ran::Taken })
+    }
+}
+
 /// Issue 550, AC-4b (R-8): the everyday ways to ask for each 0.2 command, in Spanish and
-/// English, both genders and the forms with a pronoun ("márcala", "bórralo"), reach their row;
-/// voice edits over a selection stay edits; ordinary dictation with "marca" or "hecha" in it
-/// is not pulled to a row.
+/// English, both genders and the forms with a pronoun ("márcala"), reach their row; edits over
+/// a selection, including those that open with a word a task phrase also uses ("tacha",
+/// "cámbiale el nombre"), stay edits; ordinary sentences with the new words in them ("a todo
+/// el equipo", "avísame cuando llegues") are not pulled to a row.
 #[test]
 fn everyday_phrases_reach_their_route() {
     use Expect::{Dictation, Edit, Row};
@@ -548,10 +561,10 @@ fn everyday_phrases_reach_their_route() {
         ("anota llamar a Marta el lunes", Row("tasks")),
         ("añade una tarea: revisar el contrato", Row("tasks")),
         ("añade comprar leche a la lista", Row("tasks")),
-        ("pon comprar pilas en la lista", Row("tasks")),
+        ("pon comprar pilas en mi lista", Row("tasks")),
         ("add buy milk to my list", Row("tasks")),
         ("put call the plumber on my list", Row("tasks")),
-        ("write down renew the domain", Row("tasks")),
+        ("put renew the domain on my todo list", Row("tasks")),
         // Mark done.
         ("marca como hecha la llamada al fontanero", Row("tasks")),
         ("márcala como hecha", Row("tasks")),
@@ -559,21 +572,15 @@ fn everyday_phrases_reach_their_route() {
         ("marca lo del banco como terminado", Row("tasks")),
         ("marca la presentación como completada", Row("tasks")),
         ("ya está hecho lo del banco", Row("tasks")),
-        ("ya está hecha la compra", Row("tasks")),
-        ("he acabado el informe", Row("tasks")),
         ("tacha lo del regalo", Row("tasks")),
-        ("táchala", Row("tasks")),
+        ("tacha la tarea del gimnasio", Row("tasks")),
         ("mark the dentist as done", Row("tasks")),
-        ("check off the dentist", Row("tasks")),
-        ("cross off buy milk", Row("tasks")),
         ("I'm done with the report", Row("tasks")),
         // Drop or delete.
         (
             "quita lo del regalo, ya lo compró otra persona",
             Row("tasks"),
         ),
-        ("bórrala", Row("tasks")),
-        ("bórralo de la lista", Row("tasks")),
         ("borra la tarea del gimnasio", Row("tasks")),
         ("elimina la tarea del gimnasio", Row("tasks")),
         ("olvídate de lo del gimnasio", Row("tasks")),
@@ -585,7 +592,6 @@ fn everyday_phrases_reach_their_route() {
             Row("tasks"),
         ),
         ("renombra la tarea de la presentación", Row("tasks")),
-        ("ponle de nombre informe trimestral", Row("tasks")),
         ("rename the dentist to dentist at ten", Row("tasks")),
         // Remind.
         (
@@ -593,7 +599,6 @@ fn everyday_phrases_reach_their_route() {
             Row("tasks"),
         ),
         ("recuerdame llamar al banco", Row("tasks")),
-        ("avísame mañana de llamar al banco", Row("tasks")),
         (
             "pon un recordatorio para el viernes: renovar el dominio",
             Row("tasks"),
@@ -625,6 +630,20 @@ fn everyday_phrases_reach_their_route() {
         ("make this shorter", Edit),
         ("fix the grammar", Edit),
         ("rewrite it more politely", Edit),
+        ("cámbiale el nombre a la empresa por Acme", Edit),
+        ("tacha la segunda línea", Edit),
+        ("táchalo", Edit),
+        ("bórralo", Edit),
+        ("borra lo de la segunda línea", Edit),
+        ("olvídate de la última frase y acórtalo", Edit),
+        ("ponle el nombre de la empresa", Edit),
+        ("ponle de título Resumen", Edit),
+        ("pon los nombres en la lista de abajo", Edit),
+        ("avísame si hay faltas", Edit),
+        ("cross off the second item", Edit),
+        ("check off the first item", Edit),
+        ("write down the steps as a numbered list", Edit),
+        ("note down the key points", Edit),
         // Dictation.
         ("la marca del coche no me convence", Dictation),
         ("esta camisa está hecha a mano", Dictation),
@@ -640,10 +659,25 @@ fn everyday_phrases_reach_their_route() {
             "the demo went great today and everyone liked the new design",
             Dictation,
         ),
+        (
+            "escríbele a todo el equipo que mañana no hay reunión",
+            Dictation,
+        ),
+        ("gracias a todo el mundo por venir", Dictation),
+        ("acabé el informe anoche y te lo mando luego", Dictation),
+        ("he acabado la presentación, te la paso", Dictation),
+        ("ya está hecho, mañana lo revisamos", Dictation),
+        ("avísame cuando llegues a la oficina", Dictation),
+        (
+            "escribe un recordatorio para el equipo sobre la reunión del viernes",
+            Dictation,
+        ),
+        ("write a reminder email to the team about Friday", Dictation),
     ];
     let config = config();
     let table = KeywordTable::new(&config.commands.keywords);
     let registry = registry(&config);
+    let commands = Commands::from_config(&config, Arc::new(Nothing));
     let mut wrong = Vec::new();
     for &(said, expect) in cases {
         let ok = match expect {
@@ -651,14 +685,9 @@ fn everyday_phrases_reach_their_route() {
                 table.stage1(&registry, said),
                 Stage1::Hit { ref command, .. } if command == row
             ),
-            // The engine's rule over a selection (dictation.rs): a command only when a
-            // command row names it and it does not open with an edit verb.
             Edit => {
                 hyperme_core::edit::reads_as_edit(said, &config.edit.verbs)
-                    || table
-                        .rows_said(said)
-                        .iter()
-                        .all(|row| *row == "question" || *row == "draft_reply")
+                    || !commands.is_command(said)
             }
             Dictation => table.stage1(&registry, said) == Stage1::Miss { rows: Vec::new() },
         };

@@ -138,21 +138,23 @@ deadline_ms = 4000
 [[commands.keywords]]
 command = "tasks"
 description = "add a task or reminder, or change one: done, dropped, moved, renamed, what it waits for"
-# Spanish "todo" means "all", so the English word is only taken as "a todo" or "todo list".
-# "Mark as done" in Spanish is "como hecha" and its forms, never "marca" alone ("la marca del
-# coche"); the same for "tacha", "bórrala" and "cámbiale el nombre" (issue 550).
+# Spanish "todo" means "all" ("a todo el equipo"), so the English word is only taken as
+# "todo list", "add a todo" or "to my todo". "Mark as done" in Spanish is "como hecha" and its
+# forms, never "marca" alone ("la marca del coche"). A word that could also open a voice edit
+# of selected text ("tacha la segunda línea", "cámbiale el nombre a la empresa") or a plain
+# sentence ("avísame cuando llegues") is taken only with a task after it: "lo de", "lo del"
+# or "tarea" (issue 550).
 words = [
-  "remind", "reminder", "don't let me forget", "add", "task", "a todo", "todo list",
-  "put … on my list", "put … on the list", "write down", "note down", "done with", "finished",
-  "mark", "check off", "tick off", "cross off", "move", "rename", "drop", "from my list",
-  "off my list",
-  "recuérdame", "recuerdame", "avisame", "recordatorio", "que no se me olvide", "apunta",
-  "añade", "anota", "pon … en la lista", "pon … en mi lista", "tarea", "pendiente",
-  "terminé", "termine", "he terminado", "he acabado", "acabé", "como hecha", "como hecho",
-  "como terminada", "como terminado", "como completada", "como completado", "ya esta hecha",
-  "ya esta hecho", "tacha", "tachala", "tachalo", "mueve", "cambia", "cambiale el nombre",
-  "ponle de nombre", "ponle el nombre", "renombra", "quita", "borrala", "borralo",
-  "borra la tarea", "borra lo de", "olvidate de",
+  "remind", "set a reminder", "create a reminder", "don't let me forget", "add", "task",
+  "todo list", "add a todo", "to my todo", "on my list", "done with", "finished", "mark", "move",
+  "rename", "drop", "from my list", "off my list",
+  "recuérdame", "recuerdame", "pon un recordatorio", "ponme un recordatorio",
+  "crea un recordatorio", "que no se me olvide", "apunta", "añade", "anota", "en mi lista",
+  "tarea", "pendiente", "terminé", "termine", "he terminado", "como hecha", "como hecho",
+  "como terminada", "como terminado", "como completada", "como completado",
+  "ya esta hecho lo de", "ya esta hecho lo del", "tacha lo de", "tacha lo del", "mueve",
+  "cambia", "cambiale el nombre a lo de", "cambiale el nombre a lo del", "renombra", "quita",
+  "olvidate de lo de", "olvidate de lo del",
 ]
 tools = ["add_tasks", "update_task", "finish_task"]
 
