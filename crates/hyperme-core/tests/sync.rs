@@ -112,7 +112,8 @@ fn sync_jobs_come_from_the_presets_with_accounts() {
     let jobs = sync::sync_jobs(&registry, &connectors);
     let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
     assert_eq!(names, ["sync:google-calendar", "sync:google-gmail"]);
-    assert_eq!(jobs[1].allowlist, ["search_threads"]);
+    // Issue #608, AC-1: the mail job also reads a thread its search no longer returns.
+    assert_eq!(jobs[1].allowlist, ["search_threads", "get_thread"]);
     assert_eq!(jobs[0].kind, JobKind::Sync("google-calendar".to_owned()));
     assert_eq!(
         jobs[0].schedule,

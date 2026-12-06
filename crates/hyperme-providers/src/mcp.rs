@@ -1118,6 +1118,9 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
                 other => other.to_string().into(),
             })?;
         if result.is_error == Some(true) {
+            if not_found(&result) {
+                return Err(SyncError::NotFound);
+            }
             return Err(format!("{tool} answered with an error").into());
         }
         if let Some(structured) = result.structured_content {
@@ -1131,6 +1134,21 @@ impl hyperme_core::sync::ToolCaller for McpCaller {
         serde_json::from_str(&text)
             .map_err(|_| format!("{tool} answered text that is not JSON").into())
     }
+}
+
+/// Whether an error result says the item does not exist: Google's error `_meta`, the one that
+/// also names an admin block (R-16), with code 404 or status `NOT_FOUND` (issue #608). Any
+/// other error result stays an ordinary failure.
+fn not_found(result: &CallToolResult) -> bool {
+    let Some(error) = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.0.get("google.com/error"))
+    else {
+        return false;
+    };
+    error.get("code").and_then(|c| c.as_u64()) == Some(404)
+        || error.get("status").and_then(|s| s.as_str()) == Some("NOT_FOUND")
 }
 
 /// An MCP tool as voice commands take it: its name, description and input schema.

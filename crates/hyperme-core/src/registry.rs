@@ -155,6 +155,18 @@ pub struct Pull {
     /// Mail: how the body tool reads a whole thread for a draft or a summary (spec 381 R-14),
     /// as data: the extra arguments, where the messages are and which fields are read.
     pub thread: Option<ThreadRead>,
+    /// Mail: an open mirrored task whose thread the search did not return is read now and then
+    /// with the body tool and the thread read (issue #608): kept open with its real subject
+    /// while any message has this label, closed otherwise. Without it, such tasks are left alone.
+    pub inbox_label: Option<String>,
+    /// Mail: labels that mean a message was deleted; a thread is gone when all of its messages
+    /// have one (issue #608).
+    #[serde(default)]
+    pub gone_labels: Vec<String>,
+    /// Mail: messages with any of these labels are left out when a missing thread is read, such
+    /// as an unsent draft (issue #608).
+    #[serde(default)]
+    pub skip_labels: Vec<String>,
     /// Issues: the "ask before" tool that closes an item at its source when its task is ticked
     /// done, and the arguments always sent with it (spec 92 slice 11, D-5).
     pub close_tool: Option<String>,
@@ -601,10 +613,12 @@ fn default_created_url() -> String {
 
 impl Pull {
     /// The tools a pull may call, each a read tool the registry checked: the list, the check of
-    /// one missing issue, and the read of who the account is (spec 382 R-21).
+    /// one missing issue, the read of a missing thread (issue #608), and the read of who the
+    /// account is (spec 382 R-21).
     pub fn tools(&self) -> Vec<String> {
         std::iter::once(self.tool.clone())
             .chain(self.check_tool.clone())
+            .chain(self.inbox_label.as_ref().and(self.body_tool.clone()))
             .chain(self.me.as_ref().map(|me| me.tool.clone()))
             .collect()
     }
@@ -1268,6 +1282,9 @@ fn parse_preset(text: &str, source: &str, builtin: bool) -> Result<Connector, Re
             && access(&me.tool) != ToolAccess::Read
         {
             return Err(fail(format!("me.tool {} is not a read tool", me.tool)));
+        }
+        if pull.inbox_label.is_some() && pull.thread.is_none() {
+            return Err(fail("inbox_label needs a thread read".to_owned()));
         }
         if pull.check_id.is_some() && pull.check_tool.is_none() {
             return Err(fail("check_id needs check_tool".to_owned()));
