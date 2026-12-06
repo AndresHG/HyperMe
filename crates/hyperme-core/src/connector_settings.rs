@@ -835,7 +835,7 @@ pub async fn destination_choices(
             }
         }
         let Some(cursor) = &list.cursor else { break };
-        if answer[cursor.more.as_str()] != serde_json::Value::Bool(true) {
+        if crate::sync::more_follows(cursor, &answer) != Some(true) {
             break;
         }
         match answer[cursor.next.as_str()]

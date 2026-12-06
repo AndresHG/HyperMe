@@ -229,12 +229,15 @@ pub struct Over {
 }
 
 /// Cursor paging: the argument sent, and the answer's paths of the next cursor and of "more".
+/// Without `more`, a next cursor in the answer is what says more pages follow (Google's
+/// `nextPageToken`, left out on the last page; issue #554).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
     pub arg: String,
     pub next: String,
-    pub more: String,
+    #[serde(default)]
+    pub more: Option<String>,
 }
 
 /// The read tool that names the account's own user, and the path of its id in the answer.

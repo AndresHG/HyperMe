@@ -334,9 +334,9 @@ fn pull_keys_default_to_github() {
         (
             cursor.arg.as_str(),
             cursor.next.as_str(),
-            cursor.more.as_str()
+            cursor.more.as_deref()
         ),
-        ("cursor", "cursor", "hasNextPage")
+        ("cursor", "cursor", Some("hasNextPage"))
     );
     assert_eq!(pull.fields["id"], "uuid");
     assert_eq!(pull.fields["identifier"], "id");
