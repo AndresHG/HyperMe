@@ -293,6 +293,8 @@ export const commands = {
 	 *  The next dictation uses it, without a restart.
 	 */
 	microphonesSet: (names: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("microphones_set", { names }, options),
+	/**  Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's. */
+	bubbleResetPosition: (options?: InvokeOptions) => __TAURI_INVOKE<void>("bubble_reset_position", undefined, options),
 	/**
 	 *  R-25: the key goes straight to the keychain; it is never returned, logged or stored
 	 *  elsewhere. `provider` is the one being picked in the providers table, when it is not yet
@@ -2696,6 +2698,8 @@ export type SettingsView_Deserialize = {
 	destinations: Destination_Deserialize[],
 	setup: SetupView_Deserialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  What the page shows. Never holds a key: only whether one is set. */
@@ -2716,6 +2720,8 @@ export type SettingsView_Serialize = {
 	destinations: Destination_Serialize[],
 	setup: SetupView_Serialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  The setup sheet for one OAuth preset. */
