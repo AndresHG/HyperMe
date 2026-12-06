@@ -74,6 +74,17 @@ The last line is read as R-12 below and confirmed with him as Q-3.
   parked with what was typed, and shall come back in the draft panel, in its Edit form if it was
   open, once the panel is free (#561's `parked_draft` and `after_kept_panel`), at the sheet frame.
 
+- **R-8a.** Parking a Draft shall release the key holder (`KEY_HOLDER`, `KeyHolder::EditForm`)
+  before the sheet or the command card takes the panel, and restoring a Draft shall never take the
+  key holder back: the Edit form holds the keyboard again only after a click on it (#561's restore
+  rule). At every moment at most one field holds the keyboard.
+- **R-8b.** While a Draft is parked, Hyper shall show its waiting mark (spec 391 R-31, "a card left
+  without an answer") until the Draft comes back or ends (Q-5; today #561 parks silently).
+- **R-8c.** Every key answer and click on the draft panel (Esc, Edit, Save, Drop, More, ⌘K) shall
+  carry the serial of the Draft it was read under and act only if that Draft is still the current
+  card (issue #545's `take_for(serial)` rule), so a "Hyper, …" card that takes the panel between
+  the key and its action is never acted on in the Draft's place.
+
 ### Keys and focus
 
 - **R-9.** The Edit form in the draft panel shall be the only field of the draft panel that takes
@@ -131,6 +142,14 @@ test with the mock; *(live)* the owner's check on the installed app.
 - **AC-6** *(pure)* A command card arriving while the draft panel shows parks the Draft with its
   typed text; freeing the panel shows `draft` again at the sheet frame, the form open and refilled.
   (R-8)
+- **AC-6a** *(pure)* Park a Draft whose Edit form holds the keyboard, open the sheet and give
+  the ask box the cursor, close the sheet, restore the Draft: exactly one holder at each step
+  (EditForm, then Nobody, then AskBox, then Nobody), never EditForm and AskBox together, and the
+  restored Draft's holder is Nobody until a click. (R-8a)
+- **AC-6b** *(pure)* While a Draft is parked, the waiting-mark rule reports a waiting card; once it
+  is restored or ended, it does not. (R-8b)
+- **AC-6c** *(pure)* A key answer read under a Draft's serial, arriving after a command card took
+  the panel, does nothing: no save, no drop, no Edit on the command card. (R-8c)
 - **AC-7** *(pure)* Keys on the draft panel: the preview with To set holds ↵, ⌘K and Esc; with To
   empty no ↵; with the form open none; after a typed buffer was recorded in this Draft, none.
   (R-10, R-11, R-12)
@@ -234,8 +253,8 @@ It is three months later and this failed. Why?
 
 | # | Slice | Proves | Reviews |
 | --- | --- | --- | --- |
-| 1 | Pure rules: the `draft` view kind in `sheet_panel` and `pill` (frame, click, idle, close causes, drag, `focus_after`, `dictation_panel`, keys with `typed`) | AC-1, AC-3, AC-4, AC-5, AC-7, AC-9, AC-10, AC-11 | Two (keys and dictation) |
-| 2 | Wiring in `runtime.rs`: show, park and restore at the sheet frame, the click-only flag, save by click | AC-6, AC-12, AC-13 | Two (keys and dictation) |
+| 1 | Pure rules: the `draft` view kind in `sheet_panel` and `pill` (frame, click, idle, close causes, drag, `focus_after`, `dictation_panel`, keys with `typed`, one key holder through park and restore, the waiting mark) | AC-1, AC-3, AC-4, AC-5, AC-6a, AC-6b, AC-7, AC-9, AC-10, AC-11 | Two (keys and dictation) |
+| 2 | Wiring in `runtime.rs`, on top of #545: show, park and restore at the sheet frame, the click-only flag, save by click, every key answer by serial | AC-6, AC-6c, AC-12, AC-13 | Two (keys and dictation) |
 | 3 | Page: `DraftPanel.svelte` from `Card.svelte`'s draft markup, the style coordinator's look, page tests moved | AC-2, AC-8 | One |
 | 4 | Live check on the owner's Mac, through the screen queue | AC-14 | — |
 
@@ -258,6 +277,8 @@ It is three months later and this failed. Why?
   clicked. Right?
 - **Q-4.** Dragging Hyper while a draft shows: the draft moves with Hyper (proposed, R-17), or
   closes like the sheet?
+- **Q-5.** While a draft is set aside for a "Hyper, …" card, should Hyper show its waiting mark
+  (proposed, R-8b), or stay quiet as it does today?
 
 ## 13. Non-goals
 
@@ -269,5 +290,23 @@ It is three months later and this failed. Why?
 
 ## 14. Design review
 
-*(To be filled: the 0.2 coordinator's collision check, then the architect and critic passes in clean
-contexts, each finding answered.)*
+### The 0.2 coordinator's collision check (on 0bffbb4)
+
+No rule misread; the reading of R-53 matches how command cards work. Each note and its answer:
+
+| # | Note | Answer |
+| --- | --- | --- |
+| 1 | Issue #545 (key answers carry the serial they were read under, `take_for(serial)`) lands first; a "Hyper, …" card can take the panel between a key and its action | R-8c and AC-6c; slice 2 is built on top of #545 |
+| 2 | PR 572 (R-50 docs) is open on `specs/391-dot-quick-sheet/spec.md`; this spec's amendments to R-24 and R-26 touch the same file | Text only. The amendments are written into spec 391 when slice 1 lands, on whatever master holds then; this spec does not edit spec 391 now |
+| 3 | Parking must release the key holder before the sheet or command card takes it, and restoring must never take it back; add a pure test | R-8a and AC-6a (park, sheet, restore leaves one holder) |
+| 4 | Slice 3b (#494: a sheet opened already slid jumps on the first grip move) is not in progress; reusing the frame inherits that bug and its fix | Known issue, not a dependency: the draft panel is not resizable until slice 3b (R-4), and #494's fix applies to both through the shared frame |
+| 5 | Spec 560 slice 1b moves the email role to native clients, likely in `mail_draft.rs`'s generation path | This spec's slices stay out of the generation code (`mail_draft::write`, the draft request builder, the provider calls). Slice 2 touches only `mail_draft::card_view`, the Draft's step flag (`typed`) and `runtime.rs`'s card wiring |
+| 6 | Does a parked Draft show Hyper's waiting mark (spec 391 R-31)? Today #561 parks silently | Proposed: yes (R-8b, AC-6b), asked as Q-5 |
+
+### Architect pass
+
+*(To be filled.)*
+
+### Critic pass
+
+*(To be filled.)*
