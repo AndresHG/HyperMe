@@ -2064,6 +2064,8 @@ mod tests {
         assert_eq!(key_back(false, true, false), KeyBack::Reorder);
         // ⌘Tab away blurs the box: the keyboard is already gone, the sheet stays as it is.
         assert_eq!(key_back(false, false, true), KeyBack::Nothing);
+        // The box or an Edit form still holds the keys: they stay with it.
+        assert_eq!(key_back(true, true, true), KeyBack::Nothing);
     }
 
     #[derive(Default)]

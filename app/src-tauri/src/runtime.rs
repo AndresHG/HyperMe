@@ -2862,8 +2862,11 @@ fn pass_key_on() {
             let catcher = NSPanel::initWithContentRect_styleMask_backing_defer(
                 NSPanel::alloc(mtm),
                 NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
-                // Titled, so it may become key; non-activating, so HyperMe stays inactive.
-                NSWindowStyleMask::Titled | NSWindowStyleMask::NonactivatingPanel,
+                // Titled, so it may become key; non-activating, so HyperMe stays inactive; a
+                // utility panel, so Stage Manager does not count it as one of HyperMe's windows.
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::NonactivatingPanel
+                    | NSWindowStyleMask::UtilityWindow,
                 NSBackingStoreType::Buffered,
                 false,
             );
