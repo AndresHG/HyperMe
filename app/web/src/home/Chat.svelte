@@ -235,8 +235,11 @@
     if (!info) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menuAt = { x: rect.left, y: rect.bottom + 4 };
-    const menu = await commands.modelsList(info.provider).catch(() => null);
-    models = (menu?.models ?? []).map((m) => ({ id: m, label: m === info?.model ? `${m} (default)` : m }));
+    // A mail thread asks the email model, Chat the chat model (spec 560, R-26).
+    const provider = mail ? info.email_provider : info.provider;
+    const current = mail ? info.email_model : info.model;
+    const menu = await commands.modelsList(provider).catch(() => null);
+    models = (menu?.models ?? []).map((m) => ({ id: m, label: m === current ? `${m} (default)` : m }));
     menuOpen = models.length > 0;
   }
 

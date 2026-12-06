@@ -565,7 +565,8 @@ These still hold and bind the native bubble and the sheet
   `ring(on, breathe)` and to Home's dot, set by today's Today signal
   (`tasks/mod.rs:329`) and by new emitters for each waiting source (connector state change to
   "Needs your OK", new dictionary suggestions, a task reaching the roll-over limit), and cleared as
-  R-13 says. `home::set_attention` (`home.rs:580`) reads from it, so Home's dot and the ring agree.
+  R-13 says. Home's dot is sent from the same change-only sends (`waiting_mark::send` calls
+  `home::show_dot` when the ring turns on or off; issue 536), so Home's dot and the ring agree.
 - **Home targets.** Chat gains a target with a thread id (`chats.rs:905` opens `chat`, which shows
   the newest thread).
 - **Preview off.** The native bubble is never created; the pill's page draws the 0.1 bead;
@@ -591,7 +592,7 @@ by the window server. With the preview off, the 0.1 bead as before.
 | A screen is unplugged while the bubble is on it | The bubble goes to the main screen's bottom centre (R-9) |
 | The saved size does not fit the room on the bubble's side | The sheet opens at the largest size that fits; the saved size is kept (R-41) |
 | The page reflows slower than the frame (slice 1: up to 30 Hz while inactive) | Live reflow as measured; the owner chose it over a stretch fallback (2 December 2026) |
-| The hotkey goes down while the sheet is open and the box has no cursor | The sheet closes and the pill records (R-26) |
+| The hotkey goes down while the sheet is open and the box has no cursor | The sheet stays, its keys let go, Hyper records (without Hyper, the sheet says "Listening…"), and the words are pasted into the app in front (R-26 as amended, issue 561) |
 | The native bubble's panel activates the app or becomes key | A slice 1 blocker: its flags are wrong; AC-2 and AC-23 catch it before merge |
 | The Swift package fails to build on a contributor's Mac (no Swift toolchain) | `build.rs` fails with a message naming Xcode or the Command Line Tools; Linux builds never need Swift |
 | Xcode 27 keeps the `@_cdecl` symbols internal and `llvm-tools` is missing | `build.rs` fails with a message naming `rustup component add llvm-tools`, instead of `swift-rs`'s warning and a link error later |

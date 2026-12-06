@@ -424,10 +424,12 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     }
 
     /// A card on screen in place of any other: the other's tap goes with it. An update of the
-    /// same card keeps its tap (`keep_keys`).
+    /// same card keeps its tap (`keep_keys`). Another card makes every earlier serial stale at
+    /// once, before it holds keys of its own (#545).
     pub fn show(&mut self, card: C, keep_keys: bool) {
         if !keep_keys {
             self.keys.card_gone();
+            self.keys.serial += 1;
         }
         self.card = Some(card);
     }
@@ -446,6 +448,12 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     /// An event with `serial` is from the card on screen; with no card, none is.
     pub fn is_current(&self, serial: u64) -> bool {
         self.card.is_some() && self.keys.is_current(serial)
+    }
+
+    /// An answer may act on the card on screen: a key's (`Some`, its card's serial) only while
+    /// that card is still the one on screen (#545); a click from the page (`None`) always.
+    pub fn answers(&self, serial: Option<u64>) -> bool {
+        serial.is_none_or(|serial| self.is_current(serial))
     }
 }
 
@@ -633,6 +641,23 @@ mod tests {
         keys.card_shown(&ANSWER, false, false, sink());
         assert!(!keys.is_current(first));
         assert!(keys.is_current(second));
+    }
+
+    /// #545: a key read from one card never answers the card that replaced it, even before the
+    /// new card holds its own keys; an update of the same card keeps the key's serial.
+    #[test]
+    fn a_key_never_answers_the_card_that_replaced_its_own() {
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(FakeTap::default());
+        slot.show("alert", false);
+        let alert = slot.keys().next_serial();
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        slot.show("alert, updated", true);
+        assert!(slot.answers(Some(alert)), "an update is the same card");
+        slot.show("command", false);
+        assert!(!slot.answers(Some(alert)), "the key's card was replaced");
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        assert!(!slot.answers(Some(alert)));
+        assert!(slot.answers(None), "a click answers the card on screen");
     }
 
     /// A card that appears while the user is typing starts released; a card with no keys too.

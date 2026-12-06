@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role};
+use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role, Task};
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
 use hyperme_platform::keychain::KeychainStore;
@@ -106,6 +106,8 @@ pub struct View {
     destinations: Vec<config::Destination>,
     setup: SetupView,
     version: &'static str,
+    /// The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11).
+    bubble: bool,
 }
 
 /// One row of the providers table: a role, what it uses, and what it could use.
@@ -270,6 +272,7 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
     ]
     .into_iter()
     .map(|(role, label)| {
+        let commands = config.task(Task::Commands);
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
             Role::Cleanup => (
@@ -277,10 +280,11 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                 &config.cleanup.model,
                 Some(config.cleanup.reasoning_effort.clone()),
             ),
+            // Spec 560, R-51: the commands task's model and level.
             Role::Commands => (
-                &config.commands.provider,
-                &config.commands.model,
-                Some(config.commands.reasoning_effort.clone()),
+                &commands.provider,
+                &commands.model,
+                commands.reasoning.clone(),
             ),
         };
         let recommended = Config::recommended(role).0;
@@ -322,8 +326,12 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                         .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
-                            // The whole menu, `off` included where the protocol takes it (#547).
-                            reasoning_effort: entry.protocol.efforts(&m.reasoning_effort),
+                            // The whole menu: cleanup's efforts over chat completions, or the
+                            // levels a task may ask of the model (spec 560, R-10, D-9).
+                            reasoning_effort: match role {
+                                Role::Commands => m.reasoning.clone(),
+                                _ => m.cleanup_efforts(),
+                            },
                         })
                         .collect(),
                 })
@@ -370,7 +378,26 @@ pub fn settings_view(app: AppHandle) -> View {
             host_app: permissions::host_app(),
         },
         version: env!("CARGO_PKG_VERSION"),
+        bubble: bubble_shown(),
     }
+}
+
+/// Spec 391, R-11: the native bubble exists, as for the menu's "Reset position".
+fn bubble_shown() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::native_bubble::mac::active();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn bubble_reset_position(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::native_bubble::mac::reset_position(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// A JSON value from the page as a TOML value: `true`, `2000` or a quoted string.
@@ -400,6 +427,32 @@ fn toml_string(s: &str) -> String {
     out
 }
 
+/// The config text a Test builds its candidate from: moved to `[models]` first when the start-up
+/// move could not be written, as a saved edit is (spec 560, R-33c), so Test and the saved
+/// choice agree.
+fn moved_text(text: &str) -> String {
+    match config::migrate_models(text) {
+        Ok(Some(migration)) => migration.text,
+        _ => text.to_owned(),
+    }
+}
+
+/// The Commands row's level (spec 560, R-51): a shared word, or empty for "Provider default",
+/// which writes no `reasoning` in `[models.commands]` (R-11c).
+fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
+    if !level.is_empty() {
+        return config::set_task_reasoning(text, Task::Commands, level);
+    }
+    let current = Config::parse(text, std::path::Path::new("config.toml"))?.task(Task::Commands);
+    config::choose_task_model(
+        text,
+        Task::Commands,
+        &current.provider,
+        &current.model,
+        None,
+    )
+}
+
 /// Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
 /// provider-settings, R-8); other changes take effect after a restart, which the page offers.
 #[tauri::command(async)]
@@ -425,6 +478,13 @@ pub fn settings_set(
             .as_bool()
             .ok_or("preview.v0_3 must be true or false")?;
         return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
+    }
+    // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
+    if section == "commands" && key == "reasoning_effort" {
+        let level = value.as_str().ok_or("the level must be a word")?.to_owned();
+        rewrite_config(&app, |text| commands_level(text, &level))?;
+        use_new_providers(&app);
+        return Ok(());
     }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
@@ -590,8 +650,8 @@ pub async fn fallback_set(
     let (text, _) = crate::runtime::config_file(&app)
         .load_with_text()
         .map_err(|e| e.to_string())?;
-    let candidate =
-        config::set_fallback(&text, role, Some((&provider, &model))).map_err(|e| e.to_string())?;
+    let candidate = config::set_fallback(&moved_text(&text), role, Some((&provider, &model)))
+        .map_err(|e| e.to_string())?;
     let config = Config::parse(&candidate, &path).map_err(|e| e.to_string())?;
     let keys = provider_keychain();
     let start = Instant::now();
@@ -849,7 +909,7 @@ fn provider_for(app: &AppHandle, role: &str) -> Result<(Config, String), String>
     let provider = match role {
         "speech" => config.speech.provider.clone(),
         "cleanup" => config.cleanup.provider.clone(),
-        "commands" => config.commands.provider.clone(),
+        "commands" => config.task(Task::Commands).provider,
         other => return Err(format!("{other} is not a provider role")),
     };
     Ok((config, provider))
@@ -934,8 +994,9 @@ pub async fn key_test(
             .load_with_text()
             .map_err(|e| e.to_string())?;
         let model = model.unwrap_or_default();
-        let candidate = config::choose_provider(&text, role_named(&role)?, &provider, &model)
-            .map_err(|e| e.to_string())?;
+        let candidate =
+            config::choose_provider(&moved_text(&text), role_named(&role)?, &provider, &model)
+                .map_err(|e| e.to_string())?;
         config = Config::parse(&candidate, &config_path(&app)).map_err(|e| e.to_string())?;
     }
     let keys = provider_keychain();
@@ -1076,6 +1137,52 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
+    /// "Provider default" (empty) leaves no level there, so none is sent.
+    #[test]
+    fn a_test_candidate_comes_from_the_moved_text() {
+        use hyperme_core::config::{Config, Role, Task, choose_provider};
+        // Spec 560, AC-2 (R-33c): an older file whose move was not written, with its own
+        // answers model; Test of a new Commands model keeps that model for Chat.
+        let old =
+            include_str!("../../../crates/hyperme-core/tests/fixtures/config-before-560.toml")
+                .replacen(
+                    "[answers]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"",
+                    "[answers]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"",
+                    1,
+                );
+        assert!(old.contains("gpt-6-luna"));
+        let candidate = choose_provider(
+            &super::moved_text(&old),
+            Role::Commands,
+            "anthropic",
+            "claude-haiku-5-5",
+        )
+        .unwrap();
+        let config = Config::parse(&candidate, std::path::Path::new("config.toml")).unwrap();
+        assert_eq!(config.task(Task::Chat).model, "gpt-6-luna");
+        assert_eq!(config.task(Task::Commands).provider, "anthropic");
+    }
+
+    #[test]
+    fn the_commands_level_is_set_and_cleared() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};
+        let parse = |t: &str| Config::parse(t, std::path::Path::new("config.toml")).unwrap();
+        let on_haiku = format!(
+            "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
+        );
+        let high = super::commands_level(&on_haiku, "high").unwrap();
+        assert_eq!(
+            parse(&high).task(Task::Commands).reasoning.as_deref(),
+            Some("high")
+        );
+        let cleared = super::commands_level(&high, "").unwrap();
+        let task = parse(&cleared).task(Task::Commands);
+        assert_eq!(
+            (task.model.as_str(), task.reasoning),
+            ("claude-haiku-5-5", None)
+        );
+    }
 
     /// #221, AC-2, AC-3: the user's order comes first, a remembered microphone that is not
     /// connected stays in it, and the other connected ones follow; no order is the default.

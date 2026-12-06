@@ -42,6 +42,8 @@ enum Thinking {
     BetweenTools,
     /// Adaptive thinking at this effort.
     Effort(String),
+    /// No `thinking` field: the model's own default (spec 560, R-11c).
+    Unset,
 }
 
 /// A Claude model behind the Messages API.
@@ -84,6 +86,13 @@ impl MessagesModel {
         })
     }
 
+    /// Sends no `thinking` field, so the model's own default applies: a task with no level set
+    /// (spec 560, R-11c).
+    pub fn leave_thinking_to_provider(mut self) -> Self {
+        self.thinking = Thinking::Unset;
+        self
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -110,6 +119,7 @@ impl MessagesModel {
                 body["thinking"] = json!({"type": "adaptive"});
                 body["output_config"] = json!({ "effort": effort });
             }
+            Thinking::Unset => {}
         }
         body
     }

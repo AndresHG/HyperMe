@@ -240,25 +240,30 @@ pub(crate) struct Setup<M> {
     pub idle: std::time::Duration,
 }
 
-/// The app's setup: the config, the answers model on the warm cleanup host when they share a
-/// provider, the dictionary line and the Mac's date and time zone.
+/// The app's setup: the config, `task`'s model (chat, or email for a mail summary: spec 560,
+/// R-23, Q-4) on the warm cleanup host when they share a provider, the dictionary line and the
+/// Mac's date and time zone.
 pub(crate) fn setup(
     app: &AppHandle,
+    task: hyperme_core::config::Task,
     model: Option<&str>,
 ) -> Result<Setup<hyperme_providers::commands::ChatModel>, String> {
     use hyperme_core::schedule::Zone;
     use hyperme_core::scheduler::Clock;
     use hyperme_platform::presence::MacClock;
 
-    let mut config = (*crate::runtime::config(app).map_err(|e| e.to_string())?).clone();
-    // Switch model (R-12): the same provider with another of its models, for this answer only.
-    if let Some(model) = model {
-        model.clone_into(&mut config.answers.model);
-    }
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    // Switch model (R-12; spec 560, R-26): the same provider with another of its models, for
+    // this answer only, at the current level if it takes it, else its first.
+    let resolved = match model {
+        Some(model) => config.task_with_model(task, model),
+        None => config.task(task),
+    };
     let live = crate::runtime::live_providers(app)
         .ok_or("Questions need the speech and cleanup keys; add them in Settings")?;
-    let model = hyperme_providers::any::answers_model(
+    let model = hyperme_providers::any::task_model(
         &config,
+        &resolved,
         &crate::settings::provider_keychain(),
         &live.cleanup,
     )
@@ -268,7 +273,7 @@ pub(crate) fn setup(
     let deadline = std::time::Duration::from_millis(config.answers.deadline_ms);
     Ok(Setup {
         model,
-        provider: config.answers.provider.clone(),
+        provider: resolved.provider,
         rows: hyperme_core::commands::day::DayRows::new(&config.commands.day),
         context: hyperme_core::commands::stages::Context {
             now: time::PrimitiveDateTime::new(local.date(), local.time()),
@@ -336,7 +341,7 @@ async fn answer_any(
     let tools = AppTools(app.clone());
     run_question(
         app,
-        || setup(app, model),
+        || setup(app, hyperme_core::config::Task::Chat, model),
         thread,
         except,
         question,
@@ -867,20 +872,33 @@ pub const MAX_TURNS: usize = 20;
 pub struct InfoView {
     /// Keep chats is on; off, the page says chats are not kept (R-20).
     pub keep_chats: bool,
-    /// The answers provider and model, for Switch model.
+    /// The chat task's provider and model, for Switch model.
     pub provider: String,
     pub model: String,
+    /// The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4).
+    pub email_provider: String,
+    pub email_model: String,
+}
+
+/// The Chat page's facts from the config: the chat and email tasks' models (R-26).
+fn info_view(config: &hyperme_core::config::Config) -> InfoView {
+    use hyperme_core::config::Task;
+    let chat = config.task(Task::Chat);
+    let email = config.task(Task::Email);
+    InfoView {
+        keep_chats: config.history.keep_chats,
+        provider: chat.provider,
+        model: chat.model,
+        email_provider: email.provider,
+        email_model: email.model,
+    }
 }
 
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_info(app: AppHandle) -> Result<InfoView, String> {
     let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-    Ok(InfoView {
-        keep_chats: config.history.keep_chats,
-        provider: config.answers.provider.clone(),
-        model: config.answers.model.clone(),
-    })
+    Ok(info_view(&config))
 }
 
 /// The refusal of a turn past [`MAX_TURNS`] (R-11), or none.
@@ -1068,9 +1086,13 @@ pub fn chat_close(app: AppHandle, thread: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// The answer card on screen.
-fn answer_on_screen(app: &AppHandle) -> Result<crate::pill::AnswerView, String> {
-    match crate::runtime::pill_card(app.clone()) {
+/// The answer card on screen; with a key's `serial`, only while that card is still the one on
+/// screen (#545).
+fn answer_on_screen(
+    app: &AppHandle,
+    serial: Option<u64>,
+) -> Result<crate::pill::AnswerView, String> {
+    match crate::runtime::card_for(app, serial) {
         Some(crate::pill::Card::Answer(view)) => Ok(view),
         _ => Err("No answer is showing".to_owned()),
     }
@@ -1092,13 +1114,18 @@ fn inserter() -> hyperme_platform::paste::ClipboardInserter<
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
+    copy_answer(app, None).await
+}
+
+/// ↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn copy_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     if !view.done {
         return Err("The answer is still coming".to_owned());
     }
     inserter().copy(&view.text).await.map_err(|e| e.message)?;
-    crate::runtime::card_dismiss(app);
+    let _ = crate::runtime::dismiss_card(&app, serial);
     Ok(())
 }
 
@@ -1108,8 +1135,13 @@ pub async fn answer_copy(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
+    paste_answer(app, None).await
+}
+
+/// ⌘↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     use hyperme_core::traits::Inserter;
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, serial)?;
     let text = match (&view.failed, view.done) {
         (Some(_), _) => view.title.clone(),
         (None, true) => view.text.clone(),
@@ -1124,6 +1156,11 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
     let secure = hyperme_platform::card_keys::macos::secure_input_on();
     if !paste_allowed(target, front, secure) {
         inserter().copy(&text).await.map_err(|e| e.message)?;
+        // Only onto the card the answer came from: after the copy's wait, a key's card may have
+        // been replaced (#545).
+        if crate::runtime::card_for(&app, serial).is_none() {
+            return Ok(());
+        }
         let note = if secure {
             "Copied, not pasted: a password field has focus"
         } else {
@@ -1132,7 +1169,10 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
         crate::runtime::show_question_card(&app, crate::pill::with_note(&view, note), true);
         return Ok(());
     }
-    crate::runtime::card_dismiss(app);
+    // A key whose card has gone pastes nothing (#545).
+    if !crate::runtime::dismiss_card(&app, serial) {
+        return Ok(());
+    }
     // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
     inserter().paste(&text).await.map_err(|e| e.message)
 }
@@ -1143,11 +1183,17 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn answer_open(app: AppHandle) {
+    open_answer(&app, None);
+}
+
+/// ⌘O on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) fn open_answer(app: &AppHandle, serial: Option<u64>) {
     // Handed to Home, not closed: not cancelled, not deleted with Keep chats off (review of PR
     // 398). 0 (no answer on screen, or its thread not known yet) opens Chat at its newest
-    // thread, as before: intended.
-    let thread = crate::runtime::answer_to_home(&app);
-    crate::home::open_thread(&app, thread);
+    // thread, as before: intended. A key whose card has gone opens nothing (#545).
+    if let Some(thread) = crate::runtime::answer_to_home(app, serial) {
+        crate::home::open_thread(app, thread);
+    }
 }
 
 /// Retry on a failure card (R-24): the same question again, in the same thread, holding the
@@ -1155,7 +1201,7 @@ pub fn answer_open(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
-    let view = answer_on_screen(&app)?;
+    let view = answer_on_screen(&app, None)?;
     let thread = (view.thread != 0).then_some(view.thread);
     stream_into_card(
         &app,
@@ -1176,7 +1222,12 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
-    let view = answer_on_screen(&app)?;
+    regenerate_answer(app, None).await
+}
+
+/// ⌘R on the answer card `serial` (a key), or a click on the one on screen (`None`).
+pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
+    let view = answer_on_screen(&app, serial)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
     let spoken = stream_into_card(
@@ -1211,6 +1262,31 @@ mod tests {
     use tokio::sync::mpsc::UnboundedSender;
 
     use super::{Setup, Threads, run_question};
+
+    /// Spec 560, R-26 (Q-4): Switch model in a mail thread offers the email task's provider and
+    /// models, in Chat the chat task's.
+    #[test]
+    fn switch_model_names_the_email_model_for_mail() {
+        use hyperme_core::config::{Task, TaskModel};
+        let mut config = Config::default();
+        config.models.insert(
+            Task::Email.key().to_owned(),
+            TaskModel {
+                provider: Some("anthropic".to_owned()),
+                model: Some("claude-haiku-5-5".to_owned()),
+                ..TaskModel::default()
+            },
+        );
+        let info = super::info_view(&config);
+        assert_eq!(
+            (info.email_provider.as_str(), info.email_model.as_str()),
+            ("anthropic", "claude-haiku-5-5")
+        );
+        assert_eq!(
+            (info.provider.as_str(), info.model.as_str()),
+            ("groq", "openai/gpt-oss-20b")
+        );
+    }
 
     impl Threads for Mutex<SqliteHistory> {
         fn ask(
