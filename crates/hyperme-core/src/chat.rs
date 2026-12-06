@@ -81,6 +81,19 @@ pub trait AnswerModel {
         tools: &[&Tool],
         events: UnboundedSender<AnswerEvent>,
     ) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// The last round of a tool loop: `tools` are those of earlier rounds, which a model whose
+    /// API needs them defined beside their calls may send with a choice of none (spec 560,
+    /// R-14a). By default it offers no tool at all.
+    fn stream_last(
+        &self,
+        messages: &[Message],
+        tools: &[&Tool],
+        events: UnboundedSender<AnswerEvent>,
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        let _ = tools;
+        self.stream(messages, &[], events)
+    }
 }
 
 /// Runs the read tools the model may call: `day_context` and the search connector's (R-15,
@@ -226,11 +239,19 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
         let (mut text, mut day_called) = (String::new(), false);
         let (mut tokens_in, mut tokens_out) = (0, 0);
         for round in 0..MAX_ROUNDS {
-            // The last round offers no tool, so the model must answer.
-            let offered: &[&Tool] = if round + 1 == MAX_ROUNDS { &[] } else { tools };
+            // The last round lets the model call no tool, so it must answer.
+            let last = round + 1 == MAX_ROUNDS;
+            let offered: &[&Tool] = if last { &[] } else { tools };
+            let round_start = text.len();
             let (sender, mut events) = mpsc::unbounded_channel();
             let (produced, calls, reasoning) = {
-                let produce = self.model.stream(&messages, offered, sender);
+                let produce = async {
+                    if last {
+                        self.model.stream_last(&messages, tools, sender).await
+                    } else {
+                        self.model.stream(&messages, offered, sender).await
+                    }
+                };
                 tokio::pin!(produce);
                 let mut produced: Option<Result<(), Error>> = None;
                 let mut calls = Vec::new();
@@ -294,6 +315,10 @@ impl<M: AnswerModel + Sync> Answers<'_, M> {
             // The round goes back as one turn: its thinking first, then its calls, then their
             // results, so a client can group them as its API needs (spec 560, R-14, R-14a).
             messages.extend(reasoning.into_iter().map(Message::Reasoning));
+            // What the model wrote before its calls belongs to the same turn.
+            if text.len() > round_start {
+                messages.push(Message::Assistant(text[round_start..].to_owned()));
+            }
             let mut results = Vec::new();
             for (id, name, arguments) in calls {
                 let Some(tool) = offered.iter().find(|t| t.name == name) else {

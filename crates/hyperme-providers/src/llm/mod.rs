@@ -59,9 +59,14 @@ async fn whole(host: &ChatHost, response: reqwest::Response) -> Result<Value, Er
 }
 
 /// Reads a server-sent event stream, handing each `data:` payload, parsed, to `each`, until the
-/// stream ends, `[DONE]` arrives, or `each` says it is done (`Ok(true)`).
+/// stream ends, `[DONE]` arrives, or `each` says it is done (`Ok(true)`). With `last_event`, a
+/// protocol whose stream always ends with an event of its own (Anthropic's `message_stop`,
+/// Responses' `response.completed`), a stream that closes before `each` says it is done was cut
+/// off: an error naming the provider and `model` (R-1d).
 async fn read_events(
     host: &ChatHost,
+    model: &str,
+    last_event: bool,
     mut response: reqwest::Response,
     mut each: impl FnMut(Value) -> Result<bool, Error>,
 ) -> Result<(), Error> {
@@ -82,15 +87,29 @@ async fn read_events(
             }
         }
     }
+    if last_event {
+        return Err(stopped(host, model, "the answer ended early"));
+    }
     Ok(())
+}
+
+/// The error for an answer the output cap cut off (R-1d).
+fn cut_off(host: &ChatHost, model: &str) -> Error {
+    stopped(host, model, "the answer was cut off at the token limit")
 }
 
 /// The error for a provider's error reported after the answer started (R-1d): it names the
 /// provider (through the host) and the model.
 fn stopped(host: &ChatHost, model: &str, what: &str) -> Error {
-    host.error(
-        ErrorKind::Other,
-        format!("{model} stopped with an error: {}", host.redact(what)),
+    host.error(ErrorKind::Other, format!("{model}: {}", host.redact(what)))
+}
+
+/// The error for a provider's own error event after the answer started (R-1d).
+fn reported(host: &ChatHost, model: &str, what: &str) -> Error {
+    stopped(
+        host,
+        model,
+        &format!("the stream reported an error: {what}"),
     )
 }
 
@@ -130,7 +149,7 @@ pub fn check_level(
     let (Some(entry), Some(level)) = (listed, level) else {
         return Ok(());
     };
-    if entry.reasoning.iter().any(|l| l == level) {
+    if entry.takes(level) {
         return Ok(());
     }
     let takes = if entry.reasoning.is_empty() {
@@ -287,12 +306,34 @@ impl AnswerModel for AnswersModel {
         tools: &[&Tool],
         events: UnboundedSender<AnswerEvent>,
     ) -> Result<(), Error> {
+        self.ask(messages, tools, ToolChoice::Auto, events).await
+    }
+
+    async fn stream_last(
+        &self,
+        messages: &[chat::Message],
+        tools: &[&Tool],
+        events: UnboundedSender<AnswerEvent>,
+    ) -> Result<(), Error> {
+        // The tools stay defined beside earlier rounds' calls; the model may call none (R-14a).
+        self.ask(messages, tools, ToolChoice::None, events).await
+    }
+}
+
+impl AnswersModel {
+    async fn ask(
+        &self,
+        messages: &[chat::Message],
+        tools: &[&Tool],
+        tool_choice: ToolChoice,
+        events: UnboundedSender<AnswerEvent>,
+    ) -> Result<(), Error> {
         let (system, messages) = from_thread(messages);
         let request = Request {
             system,
             messages,
             tools,
-            tool_choice: ToolChoice::Auto,
+            tool_choice,
             output: Output::Text,
             reasoning: self.reasoning.clone(),
             max_output_tokens: None,

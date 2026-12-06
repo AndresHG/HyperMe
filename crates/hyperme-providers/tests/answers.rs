@@ -247,13 +247,9 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
 
 /// One Chat question with a day word, so `day_context` is offered, run by the app's loop inside
 /// a question span; the outcome, every request, and what the trace and log saw.
-async fn tool_round(
-    task: String,
-    first: Answer,
-    second: Answer,
-) -> (AnswerOutcome, Vec<Value>, String) {
+async fn tool_round(task: String, rounds: Vec<Answer>) -> (AnswerOutcome, Vec<Value>, String) {
     use tracing_subscriber::layer::SubscriberExt;
-    let (base, seen) = serve_in_turn(models(), vec![first, second]).await;
+    let (base, seen) = serve_in_turn(models(), rounds).await;
     let config = config(&task.replace("BASE", &base));
     let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
     let model = task_model(&config, &config.task(Task::Chat), &keys(), &cleanup).unwrap();
@@ -310,8 +306,7 @@ async fn ac15_messages_passes_the_thinking_back_and_keeps_none() {
     ]);
     let (outcome, bodies, logged) = tool_round(
         on("chat", "anthropic", "claude-haiku-5-5", "BASE", Some("low")),
-        first,
-        messages_text("Nothing today."),
+        vec![first, messages_text("Nothing today.")],
     )
     .await;
     let AnswerOutcome::Answered {
@@ -358,8 +353,7 @@ async fn ac15_responses_passes_the_reasoning_back_and_keeps_none() {
     ]);
     let (outcome, bodies, logged) = tool_round(
         on("chat", "openai", "gpt-6-luna", "BASE", Some("low")),
-        first,
-        responses_text("Nothing today."),
+        vec![first, responses_text("Nothing today.")],
     )
     .await;
     assert!(
@@ -371,12 +365,154 @@ async fn ac15_responses_passes_the_reasoning_back_and_keeps_none() {
     assert_eq!(input[1], reasoning);
     assert_eq!(input[2]["type"], "function_call");
     assert_eq!(input[2]["call_id"], "call_1");
+    // Replayed as returned, its own id kept (the conversation-state guide: "preserve every item
+    // in the response's `output` array").
+    assert_eq!(input[2]["id"], "fc_1");
+    assert_eq!(input.len(), 4, "{input:?}");
     assert_eq!(input[3]["type"], "function_call_output");
     assert_eq!(input[3]["call_id"], "call_1");
     assert_eq!(bodies[1]["include"], json!(["reasoning.encrypted_content"]));
     assert_eq!(bodies[1]["store"], false);
     assert!(!format!("{outcome:?}").contains(THINKING));
     assert!(!logged.contains(THINKING), "{logged}");
+}
+
+/// The three protocols, each on its provider in the catalogue, for a Chat task at `BASE`.
+const PROTOCOLS: [(&str, &str); 3] = [
+    ("anthropic", "claude-haiku-5-5"),
+    ("openai", "gpt-6-luna"),
+    ("groq", "openai/gpt-oss-20b"),
+];
+
+/// A round that may say `text`, then calls `day_context`, on `provider`'s protocol.
+fn call_round(provider: &str, text: Option<&str>, call: &str) -> Answer {
+    let args = "{\"range\":\"today\"}";
+    match provider {
+        "anthropic" => {
+            let mut events =
+                vec![json!({"type": "message_start", "message": {"usage": {"input_tokens": 40}}})];
+            if let Some(text) = text {
+                events.push(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}));
+                events.push(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}));
+                events.push(json!({"type": "content_block_stop", "index": 0}));
+            }
+            events.extend([
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call, "name": "day_context", "input": {}}}),
+                json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": args}}),
+                json!({"type": "content_block_stop", "index": 1}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}}),
+                json!({"type": "message_stop"}),
+            ]);
+            sse(&events)
+        }
+        "openai" => {
+            let mut events = Vec::new();
+            if let Some(text) = text {
+                events.push(json!({"type": "response.output_text.delta", "delta": text}));
+            }
+            events.extend([
+                json!({"type": "response.output_item.done", "item": {"type": "function_call", "id": format!("fc_{call}"), "call_id": call, "name": "day_context", "arguments": args}}),
+                json!({"type": "response.completed", "response": {"status": "completed", "usage": {"input_tokens": 40, "output_tokens": 30}}}),
+            ]);
+            sse(&events)
+        }
+        _ => {
+            let mut body = String::new();
+            if let Some(text) = text {
+                let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+                body.push_str(&format!("data: {chunk}\n\n"));
+            }
+            let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": call, "type": "function", "function": {"name": "day_context", "arguments": args}}]}, "finish_reason": "tool_calls"}]});
+            body.push_str(&format!("data: {chunk}\n\ndata: [DONE]\n\n"));
+            answer("200 OK", "text/event-stream", &body)
+        }
+    }
+}
+
+fn text_round(provider: &str, text: &str) -> Answer {
+    match provider {
+        "anthropic" => messages_text(text),
+        "openai" => responses_text(text),
+        _ => streamed(&[text]),
+    }
+}
+
+/// AC-15 (R-14a): Chat's last round still defines the tools, since earlier rounds' calls are in
+/// the request, and tells the model not to call one: `tool_choice` none on each protocol.
+#[tokio::test]
+async fn ac15_the_last_round_defines_the_tools_and_allows_none() {
+    for (provider, model) in PROTOCOLS {
+        let (outcome, bodies, _) = tool_round(
+            on("chat", provider, model, "BASE", Some("low")),
+            vec![
+                call_round(provider, None, "call_1"),
+                call_round(provider, None, "call_2"),
+                text_round(provider, "Nothing today."),
+            ],
+        )
+        .await;
+        assert!(
+            matches!(&outcome, AnswerOutcome::Answered { text, .. } if text == "Nothing today."),
+            "{provider}: {outcome:?}"
+        );
+        assert_eq!(bodies.len(), 3, "{provider}");
+        assert!(
+            bodies[0].get("tool_choice").is_none(),
+            "{provider}: {}",
+            bodies[0]
+        );
+        assert!(bodies[2]["tools"].is_array(), "{provider}: {}", bodies[2]);
+        let none = if provider == "anthropic" {
+            json!({"type": "none"})
+        } else {
+            json!("none")
+        };
+        assert_eq!(bodies[2]["tool_choice"], none, "{provider}");
+    }
+}
+
+/// AC-15 (R-14, R-14a): what the model wrote in a tool round, before its calls, goes back with
+/// them: in Anthropic's assistant turn, as Responses' assistant message before the call, and as
+/// the content of the chat completions message that holds the calls.
+#[tokio::test]
+async fn ac15_a_rounds_text_goes_back_with_its_calls() {
+    for (provider, model) in PROTOCOLS {
+        let (_, bodies, _) = tool_round(
+            on("chat", provider, model, "BASE", Some("low")),
+            vec![
+                call_round(provider, Some("Let me check."), "call_1"),
+                text_round(provider, "Nothing today."),
+            ],
+        )
+        .await;
+        let second = &bodies[1];
+        match provider {
+            "anthropic" => {
+                let turn = &second["messages"][1];
+                assert_eq!(turn["role"], "assistant");
+                assert_eq!(
+                    turn["content"][0],
+                    json!({"type": "text", "text": "Let me check."})
+                );
+                assert_eq!(turn["content"][1]["type"], "tool_use");
+            }
+            "openai" => {
+                let input = second["input"].as_array().unwrap();
+                assert_eq!(
+                    input[1],
+                    json!({"role": "assistant", "content": "Let me check."})
+                );
+                assert_eq!(input[2]["type"], "function_call");
+            }
+            _ => {
+                let message = &second["messages"][2];
+                assert_eq!(message["role"], "assistant");
+                assert_eq!(message["content"], "Let me check.");
+                assert_eq!(message["tool_calls"][0]["id"], "call_1");
+                assert_eq!(second["messages"][3]["role"], "tool");
+            }
+        }
+    }
 }
 
 /// A config whose cleanup has a fallback, `spare`, at `spare`, plus `extra`.

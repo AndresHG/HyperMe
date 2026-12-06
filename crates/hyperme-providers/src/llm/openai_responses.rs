@@ -16,7 +16,15 @@
 //!   accepts and no longer requires. The guide: "pass back the reasoning items returned with the
 //!   function calls along with the tool outputs", so a reasoning item goes back in `input` as it
 //!   came, before its function calls.
-//! - Streamed events (each `data:` payload names its `type`): `response.output_text.delta`
+//! - The conversation-state guide (checked 6 December 2026): "For stateless reasoning-model
+//!   requests, preserve every item in the response's `output` array", and its `store: false`
+//!   example replays `response.output` whole. The SDK's function-call input type makes `id`
+//!   optional and `call_id` required, and some of the function-calling guide's examples replay a
+//!   call without its `id`; none says that is safe with `store: false`. So a call goes back as it
+//!   was returned, with its own `id` (`fc_…`): the client hands its item back opaque beside the
+//!   call, and the next request takes the `id` from it.
+//! - Streamed events (each `data:` payload names its `type`; a stream that closes before
+//!   `response.completed` was cut off, an error): `response.output_text.delta`
 //!   (`delta`); `response.output_item.done` (`item`: a `function_call` with `call_id`, `name`
 //!   and the whole `arguments` string, or a `reasoning` item with `id`, `summary` and
 //!   `encrypted_content`); `response.completed` (`response.usage` with `input_tokens` and
@@ -34,7 +42,7 @@ use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, Too
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
-use super::{arguments, read_events, send, stopped, test_request, unsendable, whole};
+use super::{arguments, read_events, reported, send, stopped, test_request, unsendable, whole};
 use crate::chat::ChatHost;
 
 /// A model behind the Responses API.
@@ -71,22 +79,44 @@ impl OpenAiResponses {
     }
 
     fn body(&self, request: &Request<'_>) -> Result<Value, Error> {
+        // A call's own item came back opaque beside its call: it lends the call its `id`, so the
+        // call is replayed as it was returned, and is not sent twice.
+        let item_ids: Vec<(&Value, &Value)> = request
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Reasoning(item) if item.wire()["type"] == "function_call" => {
+                    Some((&item.wire()["call_id"], &item.wire()["id"]))
+                }
+                _ => None,
+            })
+            .collect();
         let input: Vec<Value> = request
             .messages
             .iter()
-            .map(|m| match m {
-                Message::User(text) => json!({"role": "user", "content": text}),
-                Message::Assistant(text) => json!({"role": "assistant", "content": text}),
+            .filter_map(|m| match m {
+                Message::User(text) => Some(json!({"role": "user", "content": text})),
+                Message::Assistant(text) => Some(json!({"role": "assistant", "content": text})),
                 Message::ToolCall {
                     id,
                     name,
                     arguments,
-                } => json!({"type": "function_call", "call_id": id, "name": name,
-                    "arguments": arguments.to_string()}),
-                Message::ToolResult { id, content } => {
-                    json!({"type": "function_call_output", "call_id": id, "output": content})
+                } => {
+                    let mut call = json!({"type": "function_call", "call_id": id, "name": name,
+                        "arguments": arguments.to_string()});
+                    if let Some((_, item_id)) = item_ids
+                        .iter()
+                        .find(|(call_id, item_id)| *call_id == id && item_id.is_string())
+                    {
+                        call["id"] = (*item_id).clone();
+                    }
+                    Some(call)
                 }
-                Message::Reasoning(item) => item.wire().clone(),
+                Message::ToolResult { id, content } => {
+                    Some(json!({"type": "function_call_output", "call_id": id, "output": content}))
+                }
+                Message::Reasoning(item) if item.wire()["type"] == "function_call" => None,
+                Message::Reasoning(item) => Some(item.wire().clone()),
             })
             .collect();
         let mut body = json!({
@@ -119,8 +149,10 @@ impl OpenAiResponses {
                     })
                 })
                 .collect();
-            if request.tool_choice == ToolChoice::Required {
-                body["tool_choice"] = json!("required");
+            match request.tool_choice {
+                ToolChoice::Auto => {}
+                ToolChoice::Required => body["tool_choice"] = json!("required"),
+                ToolChoice::None => body["tool_choice"] = json!("none"),
             }
         }
         if let Some(cap) = request.max_output_tokens {
@@ -133,6 +165,8 @@ impl OpenAiResponses {
     fn item(item: &Value, on_event: &mut (dyn FnMut(Event) + Send)) -> bool {
         match item["type"].as_str() {
             Some("function_call") => {
+                // Its own item, with its `id`, so the next request replays it as returned.
+                on_event(Event::Reasoning(Opaque::new(item.clone())));
                 on_event(Event::ToolCall {
                     id: item["call_id"].as_str().unwrap_or_default().to_owned(),
                     name: item["name"].as_str().unwrap_or_default().to_owned(),
@@ -153,7 +187,7 @@ impl OpenAiResponses {
         match response["status"].as_str() {
             Some("failed") => {
                 let what = response["error"]["message"].as_str().unwrap_or("it failed");
-                Some(stopped(&self.host, &self.model, what))
+                Some(reported(&self.host, &self.model, what))
             }
             Some("incomplete") => {
                 let why = response["incomplete_details"]["reason"]
@@ -219,7 +253,7 @@ impl LanguageModel for OpenAiResponses {
             return Ok(());
         }
         let mut called = false;
-        read_events(&self.host, response, |event| {
+        read_events(&self.host, &self.model, true, response, |event| {
             match event["type"].as_str().unwrap_or_default() {
                 "response.output_text.delta" => {
                     if let Some(text) = event["delta"].as_str().filter(|t| !t.is_empty()) {
@@ -239,7 +273,7 @@ impl LanguageModel for OpenAiResponses {
                 }
                 "error" => {
                     let what = event["message"].as_str().unwrap_or("an error");
-                    return Err(stopped(&self.host, &self.model, what));
+                    return Err(reported(&self.host, &self.model, what));
                 }
                 _ => {}
             }

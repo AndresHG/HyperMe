@@ -6,13 +6,15 @@
 //! 2026:
 //! - `POST /chat/completions` with `model`, `messages` (`system`, `user`, `assistant` with
 //!   `tool_calls`, `tool` with `tool_call_id`), `tools` as `{type: "function", function: {name,
-//!   description, parameters}}`, `tool_choice: "required"`, `reasoning_effort`, `max_tokens`.
+//!   description, parameters}}`, `tool_choice` (`"required"`, `"none"`), `reasoning_effort`,
+//!   `max_tokens`; the calls of one turn in one assistant message, with its text as `content`.
 //! - Streamed: `stream: true` with `stream_options.include_usage`; each `data:` chunk carries
 //!   `choices[0].delta.content` (text), `delta.reasoning` (thinking, skipped: these APIs never
 //!   ask for it back), `delta.tool_calls[]` with arguments in pieces by `index`, and
-//!   `choices[0].finish_reason`; a last chunk holds `usage` (`prompt_tokens`,
-//!   `completion_tokens`, thinking included); `data: [DONE]` ends it. A chunk with `error` is an
-//!   error after the answer started (R-1d).
+//!   `choices[0].finish_reason` (`length`: the output cap cut it off, an error); a last chunk
+//!   holds `usage` (`prompt_tokens`, `completion_tokens`, thinking included); `data: [DONE]` ends
+//!   it, and a stream without it ends as it always did. A chunk with `error` is an error after
+//!   the answer started (R-1d).
 //! - Not streamed: `choices[0].message.content`, `.tool_calls`, `.finish_reason`, and `usage`.
 
 use std::fmt;
@@ -22,7 +24,9 @@ use hyperme_core::llm::{End, Event, LanguageModel, Message, Request, ToolChoice}
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
-use super::{Calls, arguments, read_events, send, stopped, test_request, unsendable, whole};
+use super::{
+    Calls, arguments, cut_off, read_events, reported, send, test_request, unsendable, whole,
+};
 use crate::chat::ChatHost;
 
 /// A model behind chat completions.
@@ -82,14 +86,15 @@ impl OpenAiChat {
                 } => {
                     let call = json!({"id": id, "type": "function",
                         "function": {"name": name, "arguments": arguments.to_string()}});
-                    // The calls of one turn go in one assistant message.
+                    // The calls of one turn go in one assistant message, with what the model wrote
+                    // before them as its content. An assistant text right before a call is always
+                    // that turn's: an earlier turn's answer is followed by a question.
                     match messages.last_mut() {
-                        Some(last)
-                            if last["role"] == "assistant" && last["tool_calls"].is_array() =>
-                        {
-                            last["tool_calls"].as_array_mut().into_iter().for_each(|c| {
-                                c.push(call.clone());
-                            });
+                        Some(last) if last["role"] == "assistant" => {
+                            match last["tool_calls"].as_array_mut() {
+                                Some(calls) => calls.push(call),
+                                None => last["tool_calls"] = json!([call]),
+                            }
                         }
                         _ => messages.push(
                             json!({"role": "assistant", "content": null, "tool_calls": [call]}),
@@ -125,8 +130,10 @@ impl OpenAiChat {
                     }})
                 })
                 .collect();
-            if request.tool_choice == ToolChoice::Required {
-                body["tool_choice"] = json!("required");
+            match request.tool_choice {
+                ToolChoice::Auto => {}
+                ToolChoice::Required => body["tool_choice"] = json!("required"),
+                ToolChoice::None => body["tool_choice"] = json!("none"),
             }
         }
         if let Some(cap) = request.max_output_tokens {
@@ -136,12 +143,13 @@ impl OpenAiChat {
     }
 }
 
-fn end(reason: &str) -> End {
+/// Why the answer ended, or `None` when the output cap cut it off.
+fn end(reason: &str) -> Option<End> {
     match reason {
-        "stop" => End::Stop,
-        "tool_calls" => End::ToolUse,
-        "length" => End::MaxTokens,
-        other => End::Other(other.to_owned()),
+        "stop" => Some(End::Stop),
+        "tool_calls" => Some(End::ToolUse),
+        "length" => None,
+        other => Some(End::Other(other.to_owned())),
     }
 }
 
@@ -186,16 +194,18 @@ impl LanguageModel for OpenAiChat {
                 on_event(usage(&answer["usage"]));
             }
             if let Some(reason) = answer["choices"][0]["finish_reason"].as_str() {
-                on_event(Event::End(end(reason)));
+                let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
+                on_event(Event::End(end));
             }
             return Ok(());
         }
         let mut calls = Calls::new();
         let mut finished = None;
-        read_events(&self.host, response, |chunk| {
+        // A stream without `[DONE]` ends as it did before the layer.
+        read_events(&self.host, &self.model, false, response, |chunk| {
             if let Some(error) = chunk.get("error") {
                 let what = error["message"].as_str().unwrap_or("an error");
-                return Err(stopped(&self.host, &self.model, what));
+                return Err(reported(&self.host, &self.model, what));
             }
             let choice = &chunk["choices"][0];
             let delta = &choice["delta"];
@@ -217,7 +227,7 @@ impl LanguageModel for OpenAiChat {
                 }
             }
             if let Some(reason) = choice["finish_reason"].as_str() {
-                finished = Some(end(reason));
+                finished = Some(end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?);
             }
             if chunk["usage"].is_object() {
                 on_event(usage(&chunk["usage"]));

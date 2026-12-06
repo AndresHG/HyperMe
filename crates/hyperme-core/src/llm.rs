@@ -66,6 +66,9 @@ pub enum ToolChoice {
     Auto,
     /// The model must call one.
     Required,
+    /// The model may call none: the tools stay defined because earlier rounds' calls are in
+    /// the request (Chat's last round).
+    None,
 }
 
 /// The output wanted (R-1b, R-40): text alone today. The Decisions spec may add "one of these
@@ -99,8 +102,6 @@ pub enum End {
     Stop,
     /// The model called tools and waits for their results.
     ToolUse,
-    /// The output cap cut it off.
-    MaxTokens,
     /// Another reason, in the provider's words.
     Other(String),
 }
@@ -115,7 +116,8 @@ pub enum Event {
         name: String,
         arguments: Value,
     },
-    /// Thinking to pass back in a tool loop (R-14).
+    /// An item to pass back in a tool loop: thinking (R-14), or on Responses a call's own item,
+    /// replayed as it came.
     Reasoning(Opaque),
     /// Tokens, thinking counted as output.
     Usage {
@@ -126,7 +128,8 @@ pub enum Event {
 }
 
 /// A language model on one provider's protocol (R-1 to R-2). An error the provider reports after
-/// the answer has started ends the request with an error naming the provider and the model
+/// the answer has started, a stream that closes before the protocol's last event, and an answer
+/// the output cap cut off each end the request with an error naming the provider and the model
 /// (R-1d).
 pub trait LanguageModel {
     /// The provider's id from the config.

@@ -173,7 +173,13 @@ async fn ac13_each_client_reads_its_stream_into_the_same_events() {
             .iter()
             .filter(|e| matches!(e, Event::Reasoning(_)))
             .count();
-        let expected = if matches!(kind, Kind::Chat) { 0 } else { 1 };
+        // Messages: the thinking block. Responses: the reasoning item, and the call's own item,
+        // replayed as returned with its id. Chat completions: nothing to pass back.
+        let expected = match kind {
+            Kind::Chat => 0,
+            Kind::Responses => 2,
+            Kind::Messages => 1,
+        };
         assert_eq!(reasoning, expected, "{kind:?}");
     }
 }
@@ -226,6 +232,91 @@ async fn ac14_an_error_after_the_first_piece_names_the_provider_and_model() {
         let error = result.unwrap_err();
         assert!(
             error.message.contains(model.provider()) && error.message.contains(model.model()),
+            "{kind:?}: {}",
+            error.message
+        );
+    }
+}
+
+/// AC-14 (R-1d): a stream that closes before Anthropic's `message_stop` or Responses'
+/// `response.completed` is an answer cut off, so it ends with an error naming the provider and
+/// the model; a chat completions stream without `[DONE]` stays as it was.
+#[tokio::test]
+async fn ac14_a_stream_that_ends_early_is_an_error() {
+    let streams = [
+        (
+            Kind::Messages,
+            sse(&[
+                json!({"type": "message_start", "message": {"usage": {"input_tokens": 5}}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Li"}}),
+            ]),
+        ),
+        (
+            Kind::Responses,
+            sse(&[json!({"type": "response.output_text.delta", "delta": "Li"})]),
+        ),
+    ];
+    for (kind, stream) in streams {
+        let (base, _) = serve(models(), stream).await;
+        let model = client(kind, &base);
+        let (_, result) = run(&model).await;
+        let error = result.unwrap_err();
+        assert!(
+            error.message.contains(model.provider())
+                && error.message.contains(model.model())
+                && error.message.contains("ended early"),
+            "{kind:?}: {}",
+            error.message
+        );
+    }
+    let no_done = answer(
+        "200 OK",
+        "text/event-stream",
+        &format!(
+            "data: {}\n\n",
+            json!({"choices": [{"index": 0, "delta": {"content": "Li"}}]})
+        ),
+    );
+    let (base, _) = serve(models(), no_done).await;
+    let (events, result) = run(&client(Kind::Chat, &base)).await;
+    result.unwrap();
+    assert_eq!(events, [Event::Text("Li".to_owned())]);
+}
+
+/// AC-14 (R-1d): an answer the output cap cut off ends with an error naming the provider and
+/// the model, as Responses' `response.incomplete` does.
+#[tokio::test]
+async fn ac14_an_answer_cut_at_the_token_limit_is_an_error() {
+    let streams = [
+        (
+            Kind::Chat,
+            chat_sse(&[
+                json!({"choices": [{"index": 0, "delta": {"content": "Li"}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}),
+            ]),
+        ),
+        (
+            Kind::Messages,
+            sse(&[
+                json!({"type": "message_start", "message": {"usage": {"input_tokens": 5}}}),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Li"}}),
+                json!({"type": "content_block_stop", "index": 0}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}, "usage": {"output_tokens": 8192}}),
+                json!({"type": "message_stop"}),
+            ]),
+        ),
+    ];
+    for (kind, stream) in streams {
+        let (base, _) = serve(models(), stream).await;
+        let model = client(kind, &base);
+        let (_, result) = run(&model).await;
+        let error = result.unwrap_err();
+        assert!(
+            error.message.contains(model.provider())
+                && error.message.contains(model.model())
+                && error.message.contains("token limit"),
             "{kind:?}: {}",
             error.message
         );

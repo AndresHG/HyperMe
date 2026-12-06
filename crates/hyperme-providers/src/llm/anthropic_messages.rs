@@ -10,14 +10,18 @@
 //!   `output_config.effort`, `{type: "disabled"}`, or Sonnet 5.5's `{type: "between_tools"}`).
 //! - A tool loop sends the assistant turn back whole: its thinking blocks (with their
 //!   `signature`; `redacted_thinking` with its `data`) first, then its `tool_use` blocks, and the
-//!   results as `tool_result` blocks in the next user turn (R-14a).
+//!   results as `tool_result` blocks in the next user turn (R-14a). What the model wrote before
+//!   its calls goes back in that turn too. A later request keeps the tools defined beside those
+//!   calls and may say `tool_choice: {type: "none"}` (the tool-use guide: `none` "prevents Claude
+//!   from using any tools", and works on every model).
 //! - Streamed events (`event:` name, and the same `type` in the `data:` payload):
 //!   `message_start` (`message.usage.input_tokens`); `content_block_start` (`index`,
 //!   `content_block` of type `text`, `tool_use` with `id` and `name`, `thinking`, or
 //!   `redacted_thinking`, which arrives whole); `content_block_delta` (`text_delta.text`,
 //!   `input_json_delta.partial_json`, `thinking_delta.thinking`, `signature_delta.signature`);
 //!   `content_block_stop`; `message_delta` (`delta.stop_reason`, and `usage.output_tokens`,
-//!   cumulative, thinking included); `message_stop`; `ping`; and `error`
+//!   cumulative, thinking included; `stop_reason: "max_tokens"` is an answer cut off, an error);
+//!   `message_stop` (a stream that closes before it was cut off, an error); `ping`; and `error`
 //!   (`error.type`, `error.message`), which may come after the answer started.
 //! - Not streamed: `content` blocks of those types, `stop_reason` and `usage`.
 
@@ -29,7 +33,7 @@ use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Request, Too
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
-use super::{arguments, read_events, send, stopped, test_request, unsendable, whole};
+use super::{arguments, cut_off, read_events, reported, send, test_request, unsendable, whole};
 use crate::chat::{ANTHROPIC_LAYER_VERSION, ChatHost};
 
 /// The output cap when a request sets none (the API requires one): room for thinking and a short
@@ -154,10 +158,13 @@ impl AnthropicMessages {
                 .collect();
             // A forced tool skips or refuses thinking, so only a request that does not think
             // forces one (spec 27, R-10; R-15).
-            if request.tool_choice == ToolChoice::Required
-                && request.reasoning == ReasoningWire::Disabled
-            {
-                body["tool_choice"] = json!({"type": "any"});
+            match request.tool_choice {
+                ToolChoice::Required if request.reasoning == ReasoningWire::Disabled => {
+                    body["tool_choice"] = json!({"type": "any"});
+                }
+                ToolChoice::Required | ToolChoice::Auto => {}
+                // The tools stay defined beside earlier calls; the model may call none.
+                ToolChoice::None => body["tool_choice"] = json!({"type": "none"}),
             }
         }
         Ok(body)
@@ -188,12 +195,13 @@ impl AnthropicMessages {
     }
 }
 
-fn end(reason: &str) -> End {
+/// Why the answer ended, or `None` when the output cap cut it off.
+fn end(reason: &str) -> Option<End> {
     match reason {
-        "end_turn" | "stop_sequence" => End::Stop,
-        "tool_use" => End::ToolUse,
-        "max_tokens" => End::MaxTokens,
-        other => End::Other(other.to_owned()),
+        "end_turn" | "stop_sequence" => Some(End::Stop),
+        "tool_use" => Some(End::ToolUse),
+        "max_tokens" => None,
+        other => Some(End::Other(other.to_owned())),
     }
 }
 
@@ -223,14 +231,15 @@ impl LanguageModel for AnthropicMessages {
                 output: answer["usage"]["output_tokens"].as_u64().unwrap_or(0),
             });
             if let Some(reason) = answer["stop_reason"].as_str() {
-                on_event(Event::End(end(reason)));
+                let end = end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?;
+                on_event(Event::End(end));
             }
             return Ok(());
         }
         let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
         let (mut input, mut output) = (0, 0);
         let mut finished = None;
-        read_events(&self.host, response, |event| {
+        read_events(&self.host, &self.model, true, response, |event| {
             let index = event["index"].as_u64().unwrap_or(0);
             match event["type"].as_str().unwrap_or_default() {
                 "message_start" => {
@@ -294,7 +303,8 @@ impl LanguageModel for AnthropicMessages {
                 },
                 "message_delta" => {
                     if let Some(reason) = event["delta"]["stop_reason"].as_str() {
-                        finished = Some(end(reason));
+                        finished =
+                            Some(end(reason).ok_or_else(|| cut_off(&self.host, &self.model))?);
                     }
                     // Cumulative, so the last one counts.
                     let usage = &event["usage"];
@@ -310,7 +320,7 @@ impl LanguageModel for AnthropicMessages {
                 }
                 "error" => {
                     let what = event["error"]["message"].as_str().unwrap_or("an error");
-                    return Err(stopped(&self.host, &self.model, what));
+                    return Err(reported(&self.host, &self.model, what));
                 }
                 _ => {}
             }
