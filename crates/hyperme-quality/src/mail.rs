@@ -779,7 +779,6 @@ pub fn markdown(runs: &[Run], price: Option<(f64, f64)>, heading: &str) -> Strin
         .filter(|r| r.injection.is_some())
         .map(|r| r.thread.as_str())
         .collect();
-    ids.dedup();
     ids.sort_unstable();
     ids.dedup();
     for id in ids {
