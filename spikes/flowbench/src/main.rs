@@ -202,7 +202,8 @@ struct Args {
     fields: Vec<String>,
 
     /// Score stage 2 alone (issue #567): every case through each classifier, as
-    /// provider:model[:effort] (the app's prompt) or openai-decisions:gpt-6-luna (OpenAI's
+    /// provider:model[:effort] (words, the app's prompt), groq-structured:model[:effort] (strict
+    /// enum) or openai-decisions:gpt-6-luna (OpenAI's
     /// Decisions API); repeat to compare. Real paid calls
     #[arg(long, value_name = "MODEL")]
     stage2: Vec<String>,
