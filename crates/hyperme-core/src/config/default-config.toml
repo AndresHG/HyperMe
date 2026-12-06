@@ -138,10 +138,21 @@ deadline_ms = 4000
 [[commands.keywords]]
 command = "tasks"
 description = "add a task or reminder, or change one: done, dropped, moved, renamed, what it waits for"
+# Spanish "todo" means "all", so the English word is only taken as "a todo" or "todo list".
+# "Mark as done" in Spanish is "como hecha" and its forms, never "marca" alone ("la marca del
+# coche"); the same for "tacha", "bórrala" and "cámbiale el nombre" (issue 550).
 words = [
-  "remind", "add", "task", "todo", "done with", "finished", "mark", "move", "rename",
-  "drop", "recuérdame", "recuerdame", "apunta", "añade", "anota", "tarea", "pendiente",
-  "terminé", "termine", "he terminado", "mueve", "cambia", "renombra", "quita",
+  "remind", "reminder", "don't let me forget", "add", "task", "a todo", "todo list",
+  "put … on my list", "put … on the list", "write down", "note down", "done with", "finished",
+  "mark", "check off", "tick off", "cross off", "move", "rename", "drop", "from my list",
+  "off my list",
+  "recuérdame", "recuerdame", "avisame", "recordatorio", "que no se me olvide", "apunta",
+  "añade", "anota", "pon … en la lista", "pon … en mi lista", "tarea", "pendiente",
+  "terminé", "termine", "he terminado", "he acabado", "acabé", "como hecha", "como hecho",
+  "como terminada", "como terminado", "como completada", "como completado", "ya esta hecha",
+  "ya esta hecho", "tacha", "tachala", "tachalo", "mueve", "cambia", "cambiale el nombre",
+  "ponle de nombre", "ponle el nombre", "renombra", "quita", "borrala", "borralo",
+  "borra la tarea", "borra lo de", "olvidate de",
 ]
 tools = ["add_tasks", "update_task", "finish_task"]
 

@@ -568,7 +568,10 @@ fn everyday_phrases_reach_their_route() {
         ("cross off buy milk", Row("tasks")),
         ("I'm done with the report", Row("tasks")),
         // Drop or delete.
-        ("quita lo del regalo, ya lo compró otra persona", Row("tasks")),
+        (
+            "quita lo del regalo, ya lo compró otra persona",
+            Row("tasks"),
+        ),
         ("bórrala", Row("tasks")),
         ("bórralo de la lista", Row("tasks")),
         ("borra la tarea del gimnasio", Row("tasks")),
@@ -577,15 +580,24 @@ fn everyday_phrases_reach_their_route() {
         ("drop the gym", Row("tasks")),
         ("remove the gym from my list", Row("tasks")),
         // Rename.
-        ("cámbiale el nombre a lo del informe: informe trimestral", Row("tasks")),
+        (
+            "cámbiale el nombre a lo del informe: informe trimestral",
+            Row("tasks"),
+        ),
         ("renombra la tarea de la presentación", Row("tasks")),
         ("ponle de nombre informe trimestral", Row("tasks")),
         ("rename the dentist to dentist at ten", Row("tasks")),
         // Remind.
-        ("recuérdame llamar al fontanero mañana a las nueve", Row("tasks")),
+        (
+            "recuérdame llamar al fontanero mañana a las nueve",
+            Row("tasks"),
+        ),
         ("recuerdame llamar al banco", Row("tasks")),
         ("avísame mañana de llamar al banco", Row("tasks")),
-        ("pon un recordatorio para el viernes: renovar el dominio", Row("tasks")),
+        (
+            "pon un recordatorio para el viernes: renovar el dominio",
+            Row("tasks"),
+        ),
         ("que no se me olvide pagar la luz", Row("tasks")),
         ("remind me to stretch at five", Row("tasks")),
         ("set a reminder to call mum", Row("tasks")),
@@ -593,8 +605,14 @@ fn everyday_phrases_reach_their_route() {
         // The ticket command.
         ("crea un ticket en GitHub con esto", Row("ticket")),
         ("crea un issue para esto", Row("ticket")),
-        ("abre una incidencia porque el historial no guarda el audio", Row("ticket")),
-        ("crea una incidencia: el atajo deja de funcionar", Row("ticket")),
+        (
+            "abre una incidencia porque el historial no guarda el audio",
+            Row("ticket"),
+        ),
+        (
+            "crea una incidencia: el atajo deja de funcionar",
+            Row("ticket"),
+        ),
         ("create a ticket for this in GitHub", Row("ticket")),
         ("file a bug: the pill stays on screen", Row("ticket")),
         ("open an issue for this", Row("ticket")),
@@ -610,9 +628,18 @@ fn everyday_phrases_reach_their_route() {
         // Dictation.
         ("la marca del coche no me convence", Dictation),
         ("esta camisa está hecha a mano", Dictation),
-        ("vale, nos vemos luego en la oficina y lo hablamos con calma", Dictation),
-        ("hoy ha salido todo bien en la demo y al cliente le gustó", Dictation),
-        ("the demo went great today and everyone liked the new design", Dictation),
+        (
+            "vale, nos vemos luego en la oficina y lo hablamos con calma",
+            Dictation,
+        ),
+        (
+            "hoy ha salido todo bien en la demo y al cliente le gustó",
+            Dictation,
+        ),
+        (
+            "the demo went great today and everyone liked the new design",
+            Dictation,
+        ),
     ];
     let config = config();
     let table = KeywordTable::new(&config.commands.keywords);
