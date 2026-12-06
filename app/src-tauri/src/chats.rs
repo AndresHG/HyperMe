@@ -699,6 +699,24 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Holds the one answer slot for an answer whose first card `show` puts on screen, and only once
+/// it has shown (#582): a card refused because a key's card was replaced cancels no answer in
+/// flight, the newer card's own among them. `show` runs outside the slot's lock, since a card
+/// shown may cancel the answer it replaces.
+fn take_once_shown(
+    slot: &std::sync::Mutex<Slot>,
+    show: impl FnOnce() -> bool,
+) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+    if !show() {
+        return None;
+    }
+    Some(
+        slot.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    )
+}
+
 /// The answer card closed, or a dictation replaced it: an answer still streaming stops, kept
 /// as cancelled.
 pub fn cancel_answer() {
@@ -733,7 +751,7 @@ pub async fn ask_from_voice(
         }
         return answered.map(|_| Spoken::Answered);
     }
-    stream_into_card(app, open, None, question, from, kept, None).await
+    stream_into_card(app, open, None, question, from, kept, None, None).await
 }
 
 /// A summary on the answer card (spec 381, R-22): a new Chat thread tied to its mail thread,
@@ -753,6 +771,7 @@ pub async fn summary_into_card(
         from,
         &Default::default(),
         Some(asked),
+        None,
     )
     .await
 }
@@ -782,7 +801,9 @@ impl Drop for CloseIfDropped<'_> {
 
 /// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
 /// one answer slot (review of PR 338). `except` is a turn the model does not see (⌘R's old
-/// answer, still in the thread until the new one has come).
+/// answer, still in the thread until the new one has come). `serial`: a key's card (⌘R), which
+/// must still be on screen when the Thinking card takes its place (#582); `None` otherwise.
+#[allow(clippy::too_many_arguments)]
 async fn stream_into_card(
     app: &AppHandle,
     thread: Option<i64>,
@@ -791,19 +812,25 @@ async fn stream_into_card(
     from: Option<hyperme_core::traits::DictationId>,
     kept: &hyperme_core::commands::questions::Kept,
     summary: Option<crate::mail_summary::Asked>,
+    serial: Option<u64>,
 ) -> Result<Spoken, String> {
     use crate::pill::{AnswerState, answer_card};
     use hyperme_core::chat::AnswerOutcome;
     use std::sync::atomic::{AtomicI64, Ordering};
 
+    let shown = AtomicI64::new(thread.unwrap_or(0));
+    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
+    // The key's card is checked under the lock that shows the Thinking card, and the answer in
+    // flight is cancelled only once it has shown (#582): a refused ⌘R changes nothing.
+    let Some(cancel) = take_once_shown(&IN_FLIGHT, || {
+        crate::runtime::show_question_card_for(app, card(AnswerState::Thinking), serial)
+    }) else {
+        return Err("No answer is showing".to_owned());
+    };
     *PASTE_TARGET
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
-    let shown = AtomicI64::new(thread.unwrap_or(0));
-    let card = |state| answer_card(shown.load(Ordering::Relaxed), question, state);
-    let cancel = slot().take();
-    crate::runtime::show_question_card(app, card(AnswerState::Thinking), false);
     let mut guard = CloseIfDropped { app, armed: true };
     let mut text = String::new();
     let answering = answer_any(
@@ -1211,6 +1238,7 @@ pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
         None,
         &Default::default(),
         None,
+        None,
     )
     .await
     .map(|_| ())
@@ -1238,6 +1266,7 @@ pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Re
         None,
         &Default::default(),
         None,
+        serial,
     )
     .await?;
     regenerated(&app, last.id, spoken == Spoken::Answered)
@@ -1591,6 +1620,42 @@ mod tests {
                 .await
                 .is_ok(),
             "done(first) left the second's slot alone"
+        );
+    }
+
+    /// #582, AC-2: ⌘R whose answer card was replaced before its Thinking card could show (the
+    /// show is refused) cancels no answer in flight, the newer card's own among them; a card
+    /// that shows takes the slot from the answer before it, and only after it has shown.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_card_cancels_no_answer() {
+        let slot = Mutex::new(super::Slot::default());
+        let newer = slot.lock().unwrap().take();
+        let holds_newer = || {
+            slot.lock()
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|c| std::sync::Arc::ptr_eq(c, &newer))
+        };
+        assert!(super::take_once_shown(&slot, || false).is_none());
+        assert!(holds_newer(), "a refused card leaves the slot alone");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_err(),
+            "the newer answer streams on"
+        );
+        let mine = super::take_once_shown(&slot, || {
+            assert!(holds_newer(), "the card shows before the slot is taken");
+            true
+        });
+        assert!(mine.is_some());
+        assert!(!holds_newer());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), newer.notified())
+                .await
+                .is_ok(),
+            "the answer before it was cancelled"
         );
     }
 
