@@ -1203,6 +1203,8 @@ where
             return Flow::Ended;
         }
         trace.inserted();
+        // Issue 561: a paste the inserter only copied counts as copied (review of PR 568).
+        let same_app = same_app && !inserter.only_copied();
         trace.end(if same_app {
             Outcome::Pasted
         } else {
@@ -1970,6 +1972,13 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     // card with Copy, as when focus moved.
     if inserter.paste(&text).await.is_err() {
         trace.fail("paste");
+        emit(Status::Edited { text: text.clone() });
+        return (Flow::Ended, EditEnd::Shown(text));
+    }
+    // Issue 561 (review of PR 568): an edit the inserter only copied replaced nothing: it goes
+    // to the card with Copy, as when focus moved.
+    if inserter.only_copied() {
+        trace.end(Outcome::Copied);
         emit(Status::Edited { text: text.clone() });
         return (Flow::Ended, EditEnd::Shown(text));
     }

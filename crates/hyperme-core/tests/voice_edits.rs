@@ -1547,3 +1547,18 @@ async fn words_only_copied_end_as_copied() {
     dictate(&h).await;
     h.until(&Status::Copied { raw: false }).await;
 }
+
+/// Spec 391 issue 561 (review of PR 568): an edit the inserter only copied replaced nothing, so
+/// it ends on the card with Copy, never as "Replaced".
+#[tokio::test(start_paused = true)]
+async fn an_edit_only_copied_goes_to_the_card() {
+    let log = Log::new();
+    let mut edits = FakeEdits::on(FakeSelection::text(&log, SELECTED));
+    edits.only_copies = true;
+    let mut h = engine(&log, "Hyper, make this shorter", edits);
+    dictate(&h).await;
+    h.until(&Status::Edited {
+        text: "Edited.".to_owned(),
+    })
+    .await;
+}

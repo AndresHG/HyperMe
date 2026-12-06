@@ -126,6 +126,9 @@ struct Shared {
     card_message: Option<View>,
     /// The draft's Edit form as typed, which the page keeps Rust told of (issue 561, Q-3).
     draft_buffer: Option<pill::DraftBuffer>,
+    /// Esc in the box let go of it during a dictation, when the sheet takes no key: its keys come
+    /// back held once the dictation is over (second review of PR 568).
+    sheet_keys_after: bool,
     /// A draft whose Edit form was open when a command's card took its place (issue 561, Q-3):
     /// its step and card, back in its Edit form once the panel is free.
     parked_draft: Option<(crate::voice_commands::Step, pill::CommandView)>,
@@ -300,6 +303,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         dictation_target: crate::sheet_panel::Target::App,
         box_mic: false,
         card_message: None,
+        sheet_keys_after: false,
         draft_buffer: None,
         parked_draft: None,
     }));
@@ -873,11 +877,20 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             let mut shared = lock(&app);
             shared.busy = false;
             shared.box_mic = false;
-            std::mem::take(&mut shared.dictation_target)
+            let keys_back = std::mem::take(&mut shared.sheet_keys_after) && !shared.ask_cursor;
+            (
+                std::mem::take(&mut shared.dictation_target),
+                keys_back.then_some(shared.generation),
+            )
         });
-        if idle_box.is_some() {
+        let idle_box = idle_box.map(|(target, keys_back)| {
             let _ = events::AskPhase(crate::sheet_panel::BoxPhase::Idle).emit_to(&app, PILL);
-        }
+            // Esc in the box during its dictation: the sheet's keys come back now.
+            if let Some(generation) = keys_back {
+                hold_sheet_keys(&app, generation);
+            }
+            target
+        });
         follow_for_home(&app, &status);
         // Spec 93, R-20: the next dictation ends the watch of the last paste.
         if status == Status::Recording {
@@ -2460,7 +2473,19 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             if let Some(step) = replaced {
                 crate::voice_commands::dropped(app, step);
             }
-            show_card(app, pill::Card::Command(view), false);
+            let serial = view.serial;
+            let card = pill::Card::Command(view.clone());
+            // Refused after all (a key-down came in between): parked again, edits kept (second
+            // review of PR 568).
+            if matches!(
+                show_card_as(app, card, false, false, None),
+                CardFate::Refused
+            ) {
+                let mut shared = lock(app);
+                if let Some(step) = shared.command.take_for(serial) {
+                    shared.parked_draft.get_or_insert((step, view));
+                }
+            }
         }
         Rises::Notice(card) => show_card(app, card, false),
     }
@@ -2682,6 +2707,8 @@ pub fn ask_release(app: &AppHandle, escape: bool) {
     // keeps the typing guard, so the sheet never takes a key meant for another app.
     if escape {
         hyperme_platform::card_keys::forget_typing();
+        let mut shared = lock(app);
+        shared.sheet_keys_after = shared.busy;
     }
     give_keyboard_back(app);
     hold_sheet_keys(app, generation);
