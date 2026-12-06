@@ -122,16 +122,8 @@ v0_3 = false
 # written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
 # with * for connector tools, which are named <connector>__<tool>.
 [commands]
-# The Commands model fills a command's fields with one tool call (stage 3): a provider from the
-# catalogue that can clean, and one of its models. Groq's gpt-oss-20b is the default because it
-# brings the card within a second (docs/results/2026-11-29-command-stages.md; owner, 29 November
-# 2026); an invalid tool call is asked again once. Luna- and Haiku-class models work too.
-provider = "groq"
-model = "openai/gpt-oss-20b"
-# Optional: another endpoint for this provider.
-# endpoint = "https://api.groq.com/openai/v1"
-# Sent as reasoning_effort; "off" leaves the field out of the request.
-reasoning_effort = "low"
+# The model that fills a command's fields with one tool call (stage 3) is the commands task's:
+# see [models] below. An invalid tool call is asked again once.
 # From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
 deadline_ms = 4000
 
@@ -249,18 +241,33 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
   "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
   "mejora", "mejoralo"]
 
-# Questions to Hyper: the answers model, a provider from the catalogue with an
-# OpenAI-compatible chat endpoint, and one of its models. A cheap, fast hosted model by default
-# (PRD Q-11); change it in Settings or here.
+# Questions to Hyper. Their model is the chat task's: see [models] below.
 [answers]
-provider = "groq"
-model = "openai/gpt-oss-20b"
-# Optional: another endpoint for this provider.
-# endpoint = "https://api.groq.com/openai/v1"
-# Sent as reasoning_effort; "off" leaves the field out of the request.
-reasoning_effort = "low"
 # From key release to the answer's first word, in ms. After it, the card says what failed.
 deadline_ms = 6000
+
+# The model every task uses: commands, Chat and questions, email. Speech and cleanup have their
+# own sections. A provider from the catalogue, one of its models, and how much it thinks:
+# "off", "minimal", "low", "medium", "high", "xhigh" or "max", where the model takes it
+# (default-providers.toml lists each model's levels). Leave reasoning out to let the provider
+# decide. Groq's gpt-oss-20b is the default because it brings a command's card within a second
+# (docs/results/2026-11-29-command-stages.md; owner, 29 November 2026) and its key is the one
+# setup asks for.
+[models.default]
+provider = "groq"
+model = "openai/gpt-oss-20b"
+reasoning = "low"
+# Optional: another endpoint for this provider.
+# endpoint = "https://api.groq.com/openai/v1"
+
+# Optional: a task's own model. Leave a task out to use the default. A task's own model without
+# reasoning sends none, so the provider decides.
+# [models.commands]
+# provider = "anthropic"
+# model = "claude-haiku-5-5"
+# reasoning = "low"
+# [models.chat]
+# [models.email]
 
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.

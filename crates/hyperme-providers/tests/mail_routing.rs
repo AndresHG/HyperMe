@@ -9,11 +9,11 @@ use std::path::Path;
 
 use chat_server::*;
 use hyperme_core::chat::Message;
-use hyperme_core::config::{self, Config, DEFAULT_CONFIG, Role};
+use hyperme_core::config::{self, Config, DEFAULT_CONFIG, Role, Task};
 use hyperme_core::mail::{self, MailParts};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::sync::ThreadMessage;
-use hyperme_providers::any::{answers_model, cleanup_with_fallback};
+use hyperme_providers::any::{cleanup_with_fallback, task_model};
 
 const KEY: &str = "not-a-real-key-for-tests";
 const MARKER: &str = "zephyr-marker-1042";
@@ -75,7 +75,7 @@ async fn ac18_a_mail_request_reaches_only_the_answers_provider() {
     let (spare, spare_seen) = serve(models(), streamed(&["never"])).await;
     let config = config(&main, &spare);
     let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
-    let model = answers_model(&config, &keys(), &cleanup).unwrap();
+    let model = task_model(&config, &config.task(Task::Email), &keys(), &cleanup).unwrap();
     let text = mail::ask(&model, &request()).await.unwrap();
     assert_eq!(text, "Alex asks for a date.");
     let sent = chat_requests(&main_seen);
@@ -107,7 +107,7 @@ async fn ac18_a_failed_answers_provider_never_falls_back() {
     let config = config(&main, &spare);
     let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
     assert!(cleanup.fallback().is_some(), "a fallback is set");
-    let model = answers_model(&config, &keys(), &cleanup).unwrap();
+    let model = task_model(&config, &config.task(Task::Email), &keys(), &cleanup).unwrap();
     let error = mail::ask(&model, &request()).await.unwrap_err();
     assert!(
         error.message.contains("no other provider was tried"),

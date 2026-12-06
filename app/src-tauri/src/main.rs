@@ -186,13 +186,14 @@ fn main() {
             #[cfg(target_os = "macos")]
             specta.mount_events(app);
             // One shared config.toml for every command (read once, reloaded when it changes).
+            // Spec 560 (R-32, R-33): an older file's models move to [models] first, once.
             #[cfg(target_os = "macos")]
-            tauri::Manager::manage(
-                app,
-                hyperme_core::config_file::ConfigFile::new(
-                    runtime::data_dir(app.handle()).join("config.toml"),
-                ),
-            );
+            let migrated = {
+                let config = runtime::data_dir(app.handle()).join("config.toml");
+                let migrated = hyperme_core::config_file::migrate_models_at(&config);
+                tauri::Manager::manage(app, hyperme_core::config_file::ConfigFile::new(config));
+                migrated
+            };
             // #480: Text Input Sources may only be asked on the main thread, which `setup` runs
             // on; card keys then read the remembered answer from any thread.
             #[cfg(target_os = "macos")]
@@ -239,6 +240,9 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
+            // After start, which installs the log.
+            #[cfg(target_os = "macos")]
+            migrated.log();
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
             // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
             #[cfg(all(target_os = "macos", debug_assertions))]

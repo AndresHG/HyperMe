@@ -855,9 +855,12 @@ export type Card_Serialize = PillCard_Serialize;
 export type ChatInfo = {
 	/**  Keep chats is on; off, the page says chats are not kept (R-20). */
 	keep_chats: boolean,
-	/**  The answers provider and model, for Switch model. */
+	/**  The chat task's provider and model, for Switch model. */
 	provider: string,
 	model: string,
+	/**  The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4). */
+	email_provider: string,
+	email_model: string,
 };
 
 /**  An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far. */
@@ -2607,12 +2610,13 @@ export type RetryEvent_Serialize = {
 	message: string | null,
 };
 
-/**  One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later. */
+/**  One job a model does (spec.md, "Requirements"). Meeting cleanup joins later. */
 export type Role = "speech" | "cleanup" | 
 /**
- *  Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
- *  tools. A provider lists it when its chat endpoint takes tools; its models that can are
- *  marked `tools`.
+ *  Every task (spec 560, R-18): voice commands' fields, Chat and questions, and email, each
+ *  a [`Task`]. The catalogue writes it `tasks`; `commands`, its older name, reads the same
+ *  ([`ProviderEntry::roles`]). Its models that call tools are marked `tools`
+ *  (specs/27-voice-commands, R-25).
  */
 "commands";
 
