@@ -18,10 +18,8 @@ impl Config {
                 // R-21a refuses one without the other; a hand-built config takes the default's.
                 let provider = o.provider.clone().unwrap_or(d_provider);
                 let model = o.model.clone().unwrap_or(d_model);
-                // R-21b: no level of its own takes the default's where the model has it.
-                let reasoning = o.reasoning.clone().or_else(|| {
-                    self.fitting_level(&provider, &model, default.reasoning.as_deref())
-                });
+                // R-21b: no level of its own sends none, so the provider decides (R-11c).
+                let reasoning = o.reasoning.clone();
                 ResolvedTask {
                     // R-21c: never the default's endpoint.
                     endpoint: self.endpoint_of(&provider, o.endpoint.as_deref()),
@@ -60,6 +58,19 @@ impl Config {
         }
     }
 
+    /// What `task` sends for reasoning on its provider's protocol (R-11 to R-11c).
+    pub fn task_wire(&self, task: Task) -> ReasoningWire {
+        let t = self.task(task);
+        let protocol = self
+            .provider(&t.provider)
+            .map_or(Protocol::OpenaiChat, |p| p.protocol);
+        reasoning_wire(
+            protocol,
+            self.listed_model(&t.provider, &t.model),
+            t.reasoning.as_deref(),
+        )
+    }
+
     /// The catalogue's entry for a model, when it lists the model.
     pub fn listed_model(&self, provider: &str, model: &str) -> Option<&ModelEntry> {
         self.provider(provider)?
@@ -69,7 +80,7 @@ impl Config {
     }
 
     /// `level` when the catalogue model takes it, else its first level, or none when it lists
-    /// none; a model the catalogue does not list keeps `level` (R-12, R-21b, R-26).
+    /// none; a model the catalogue does not list keeps `level` (R-12, R-26).
     pub(super) fn fitting_level(
         &self,
         provider: &str,
@@ -166,6 +177,8 @@ impl Legacy {
 struct Plan {
     default: Option<TaskModel>,
     commands: Option<TaskModel>,
+    /// Old efforts a model that takes no level cannot keep, as log lines (R-32).
+    dropped: Vec<String>,
 }
 
 /// The `[models]` of an older file that has none, in memory, by the migration's rules (R-33c):
@@ -191,7 +204,8 @@ pub(super) fn derive(config: &Config) -> BTreeMap<String, TaskModel> {
 /// file's, whose `[models.default]` holds what its `[commands]` and `[answers]` held.
 fn plan(own: &BTreeMap<String, ProviderEntry>, commands: &Legacy, answers: &Legacy) -> Plan {
     let base = &defaults().models[DEFAULT_MODEL];
-    let resolve = |old: &Legacy| {
+    let mut dropped = Vec::new();
+    let mut resolve = |section: &str, old: &Legacy| {
         let provider = old
             .provider
             .clone()
@@ -208,7 +222,15 @@ fn plan(own: &BTreeMap<String, ProviderEntry>, commands: &Legacy, answers: &Lega
             .or_else(|| base.reasoning.clone())
             .unwrap_or_else(|| "off".to_owned());
         let renamed = renamed(own, &provider);
-        let reasoning = reasoning_for(own, &provider, &renamed, &model, &effort);
+        let reasoning = match reasoning_for(own, &provider, &renamed, &model, &effort) {
+            Outcome::Level(level) => level,
+            Outcome::Dropped => {
+                dropped.push(format!(
+                    "{section}.reasoning_effort dropped: {model} takes no level"
+                ));
+                None
+            }
+        };
         let endpoint = old
             .endpoint
             .clone()
@@ -222,17 +244,23 @@ fn plan(own: &BTreeMap<String, ProviderEntry>, commands: &Legacy, answers: &Lega
         };
         (written, endpoint)
     };
-    let (a, a_endpoint) = resolve(answers);
-    let (c, c_endpoint) = resolve(commands);
+    let (a, a_endpoint) = resolve("answers", answers);
+    let (c, c_endpoint) = resolve("commands", commands);
     let same = c.provider == a.provider
         && c.model == a.model
         && c_endpoint.trim_end_matches('/') == a_endpoint.trim_end_matches('/')
         && c.reasoning == a.reasoning;
+    // A section the file does not set reports nothing it did not hold.
+    dropped.retain(|line| {
+        (line.starts_with("answers.") && answers.effort.is_some())
+            || (line.starts_with("commands.") && commands.effort.is_some() && !same)
+    });
     Plan {
         // Any answers key, not only provider or model: an answers effort or endpoint of its own
         // would otherwise be lost.
         default: answers.is_set().then_some(a),
         commands: (!same).then_some(c),
+        dropped,
     }
 }
 
@@ -256,77 +284,58 @@ fn renamed(own: &BTreeMap<String, ProviderEntry>, provider: &str) -> String {
         .to_owned()
 }
 
-/// What a request carried for reasoning, whatever the field is called, so an old request and a
-/// new one can be compared across a change of protocol (R-32: "where the level means the
-/// same").
-#[derive(Debug, PartialEq, Eq)]
-enum Wire {
-    /// No reasoning field: the provider's default.
-    Omit,
-    /// OpenAI's word, as `reasoning_effort` or `reasoning.effort`.
-    Effort(String),
-    /// Anthropic's `thinking: {type: "disabled"}`.
-    Disabled,
-    /// Anthropic's `thinking: {type: "between_tools"}`.
-    BetweenTools,
-    /// Anthropic's adaptive thinking at this effort.
-    Adaptive(String),
-    /// Anthropic's OpenAI compatibility layer, which ignored the effort: no thinking.
-    NoThinking,
-}
-
-/// The reasoning an older build sent for `effort` on `provider`, the provider's id then.
-fn old_wire(own: &BTreeMap<String, ProviderEntry>, provider: &str, effort: &str) -> Wire {
+/// The reasoning an older build sent for `effort` on `provider`, the provider's id then;
+/// `None` for Claude through Anthropic's compatibility layer, which ignored it and never
+/// thought.
+fn old_wire(
+    own: &BTreeMap<String, ProviderEntry>,
+    provider: &str,
+    effort: &str,
+) -> Option<ReasoningWire> {
     // The protocols of the built-in entries before spec 560; a user's own entry kept its own.
     let protocol = match own.get(provider) {
         Some(e) => Some(e.protocol),
         None => match provider {
             "anthropic-messages" => Some(Protocol::AnthropicMessages),
             "openai-responses" => Some(Protocol::OpenaiResponses),
-            "anthropic" => return Wire::NoThinking,
+            "anthropic" => return None,
             "openai" => Some(Protocol::OpenaiChat),
             other => built_in_providers().get(other).map(|e| e.protocol),
         },
     };
-    match (protocol, effort) {
-        (Some(Protocol::AnthropicMessages), "off") => Wire::Disabled,
-        (Some(Protocol::AnthropicMessages), "between-tools") => Wire::BetweenTools,
-        (Some(Protocol::AnthropicMessages), level) => Wire::Adaptive(level.to_owned()),
-        (_, "off") => Wire::Omit,
-        (_, word) => Wire::Effort(word.to_owned()),
-    }
+    Some(match (protocol, effort) {
+        (Some(Protocol::AnthropicMessages), "off") => ReasoningWire::Disabled,
+        (Some(Protocol::AnthropicMessages), "between-tools") => ReasoningWire::BetweenTools,
+        (Some(Protocol::AnthropicMessages), level) => ReasoningWire::Adaptive(level.to_owned()),
+        (_, "off") => ReasoningWire::Omit,
+        (_, word) => ReasoningWire::Effort(word.to_owned()),
+    })
 }
 
-/// What a task sends for the shared word `level` on `protocol` with this model (R-11 to
-/// R-11b).
-fn new_wire(protocol: Protocol, model: Option<&ModelEntry>, level: &str) -> Wire {
-    let off = model.and_then(|m| m.reasoning_off.as_deref());
-    match (protocol, level) {
-        (Protocol::AnthropicMessages, "off") if off == Some("between_tools") => Wire::BetweenTools,
-        (Protocol::AnthropicMessages, "off") => Wire::Disabled,
-        (Protocol::AnthropicMessages, level) => Wire::Adaptive(level.to_owned()),
-        (Protocol::OpenaiResponses, "off") if off == Some("none") => Wire::Effort("none".into()),
-        (Protocol::OpenaiResponses | Protocol::OpenaiChat, "off") => {
-            off.map_or(Wire::Omit, |v| Wire::Effort(v.to_owned()))
-        }
-        (Protocol::OpenaiResponses | Protocol::OpenaiChat, level) => Wire::Effort(level.to_owned()),
-        _ => Wire::Omit,
-    }
+/// What an old effort becomes.
+enum Outcome {
+    /// This level, or none.
+    Level(Option<String>),
+    /// The model takes no level, so the old effort goes (R-32, logged).
+    Dropped,
 }
 
 /// The shared word that sends what `effort` sent (R-32): the first level the model takes whose
-/// request is the same; none when the old request had no field (R-11c); `off` for Claude
-/// through the compatibility layer, which never thought; else the word kept, when the model
-/// takes it.
+/// request is the same ([`reasoning_wire`]); none when the old request had no field (R-11c);
+/// `off` for Claude through the compatibility layer, which never thought; dropped, and logged,
+/// on a catalogue model that takes no level; else the word kept, for the config check to accept
+/// or refuse by its old name.
 fn reasoning_for(
     own: &BTreeMap<String, ProviderEntry>,
     old_provider: &str,
     provider: &str,
     model: &str,
     effort: &str,
-) -> Option<String> {
+) -> Outcome {
     let old = old_wire(own, old_provider, effort);
-    let entry = entry(own, provider)?;
+    let Some(entry) = entry(own, provider) else {
+        return Outcome::Level(Some(effort.to_owned()));
+    };
     let listed = entry.models.iter().find(|m| m.id == model);
     let levels: Vec<&str> = match listed {
         Some(m) => m.reasoning.iter().map(String::as_str).collect(),
@@ -334,14 +343,15 @@ fn reasoning_for(
     };
     if let Some(level) = levels
         .iter()
-        .find(|level| new_wire(entry.protocol, listed, level) == old)
+        .find(|level| Some(reasoning_wire(entry.protocol, listed, Some(level))) == old)
     {
-        return Some((*level).to_owned());
+        return Outcome::Level(Some((*level).to_owned()));
     }
     match old {
-        Wire::Omit => None,
-        Wire::NoThinking => levels.contains(&"off").then(|| "off".to_owned()),
-        _ => levels.contains(&effort).then(|| effort.to_owned()),
+        Some(ReasoningWire::Omit) => Outcome::Level(None),
+        None => Outcome::Level(levels.contains(&"off").then(|| "off".to_owned())),
+        Some(_) if levels.is_empty() => Outcome::Dropped,
+        Some(_) => Outcome::Level(Some(effort.to_owned())),
     }
 }
 
@@ -381,6 +391,8 @@ pub fn migrate_models(text: &str) -> Result<Option<Migration>, ConfigError> {
         &Legacy::commands(&config.commands),
         &Legacy::answers(&config.answers),
     );
+    // The file's own line ending and trailing blank lines stay as they are.
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let notes = [
         (
@@ -418,17 +430,15 @@ pub fn migrate_models(text: &str) -> Result<Option<Migration>, ConfigError> {
             lines.insert(at, note.to_owned());
         }
     }
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
+    let mut added = Vec::new();
     for (key, model, from) in [
         (DEFAULT_MODEL, &plan.default, "[answers]"),
         (Task::Commands.key(), &plan.commands, "[commands]"),
     ] {
         let Some(model) = model else { continue };
-        lines.push(String::new());
-        lines.push(format!("# Moved here from {from} by HyperMe (spec 560)."));
-        lines.push(format!("[{MODELS}.{key}]"));
+        added.push(String::new());
+        added.push(format!("# Moved here from {from} by HyperMe (spec 560)."));
+        added.push(format!("[{MODELS}.{key}]"));
         for (name, value) in [
             ("provider", &model.provider),
             ("model", &model.model),
@@ -436,12 +446,22 @@ pub fn migrate_models(text: &str) -> Result<Option<Migration>, ConfigError> {
             ("reasoning", &model.reasoning),
         ] {
             if let Some(value) = value {
-                lines.push(format!("{name} = {}", quoted(value)));
+                added.push(format!("{name} = {}", quoted(value)));
             }
         }
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
+    if !added.is_empty() {
+        // After the last line with something on it, so trailing blank lines stay last.
+        let at = lines
+            .iter()
+            .rposition(|l| !l.trim().is_empty())
+            .map_or(0, |i| i + 1);
+        lines.splice(at..at, added);
+    }
+    let mut out = lines.join(eol);
+    out.push_str(eol);
+    let mut moved = moved;
+    moved.extend(plan.dropped);
     Config::parse(&out, path)?;
     Ok(Some(Migration { text: out, moved }))
 }

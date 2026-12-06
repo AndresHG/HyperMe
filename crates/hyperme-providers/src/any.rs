@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use hyperme_core::config::{self, Config, Protocol, ResolvedTask, Role, Task};
+use hyperme_core::config::{self, Config, Protocol, ReasoningWire, ResolvedTask, Role, Task};
 use hyperme_core::dictation::Providers;
 use hyperme_core::fallback::Fallback;
 use hyperme_core::secrets::SecretStore;
@@ -378,25 +378,31 @@ pub fn check_commands(
     })
 }
 
-/// The `reasoning_effort` a task sends over chat completions (R-11b, R-11c): a level as it is
-/// written, `off` as the model's `reasoning_off` or no field, and no field when the task sets no
-/// level. Anthropic's compatibility layer ignores the field, so Claude gets none, as before.
+/// What a task sends for reasoning on its provider's protocol: the one mapping the config's
+/// migration uses too ([`config::reasoning_wire`]; spec 560, R-11 to R-11c).
+fn task_wire(config: &Config, task: &ResolvedTask, protocol: Protocol) -> ReasoningWire {
+    config::reasoning_wire(
+        protocol,
+        config.listed_model(&task.provider, &task.model),
+        task.reasoning.as_deref(),
+    )
+}
+
+/// The `reasoning_effort` a task sends over chat completions: the OpenAI word of its wire, or
+/// `off` for none. Claude, asked at Anthropic's compatibility layer until slice 1b, gets none,
+/// as before: that layer ignores the field.
 fn chat_effort(config: &Config, task: &ResolvedTask) -> String {
-    if config.provider(&task.provider).map(|p| p.protocol) == Some(Protocol::AnthropicMessages) {
-        return "off".to_owned();
-    }
-    let off = config
-        .listed_model(&task.provider, &task.model)
-        .and_then(|m| m.reasoning_off.as_deref());
-    match task.reasoning.as_deref() {
-        Some("off") => off.unwrap_or("off").to_owned(),
-        Some(level) => level.to_owned(),
-        None => "off".to_owned(),
+    let protocol = config
+        .provider(&task.provider)
+        .map_or(Protocol::OpenaiChat, |p| p.protocol);
+    match task_wire(config, task, protocol) {
+        ReasoningWire::Effort(word) => word,
+        _ => "off".to_owned(),
     }
 }
 
-/// Stage 3's model on the protocol the task's provider speaks (issue #547), with its level in
-/// the words that client takes (R-11, R-11a; slice 1b's layer takes the shared words itself).
+/// Stage 3's model on the protocol the task's provider speaks (issue #547), its wire in the
+/// words each existing client takes (slice 1b's layer takes the wire itself).
 fn fields_model(
     config: &Config,
     task: &ResolvedTask,
@@ -404,32 +410,29 @@ fn fields_model(
 ) -> Result<FieldsModel, Error> {
     let (provider, endpoint, model) = (&task.provider, &task.endpoint, &task.model);
     let key = key_for(config, provider, keys)?;
-    let off = config
-        .listed_model(provider, model)
-        .and_then(|m| m.reasoning_off.as_deref());
-    let level = task.reasoning.as_deref();
-    match protocol(config, provider)? {
+    let protocol = protocol(config, provider)?;
+    let wire = task_wire(config, task, protocol);
+    match protocol {
         Protocol::OpenaiChat => {
             ChatModel::new(provider, endpoint, model, &chat_effort(config, task), &key)
                 .map(FieldsModel::Chat)
         }
         Protocol::OpenaiResponses => {
-            // `off` there leaves `reasoning` out; `none` is sent as written.
-            let effort = match level {
-                Some("off") if off == Some("none") => "none",
-                Some("off") | None => "off",
-                Some(level) => level,
+            // The client leaves `reasoning` out for `off`.
+            let effort = match &wire {
+                ReasoningWire::Effort(word) => word.as_str(),
+                _ => "off",
             };
             ResponsesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Responses)
         }
         Protocol::AnthropicMessages => {
-            let effort = match level {
-                Some("off") if off == Some("between_tools") => "between-tools",
-                Some(level) => level,
-                None => "off",
+            let effort = match &wire {
+                ReasoningWire::Disabled | ReasoningWire::Omit | ReasoningWire::Effort(_) => "off",
+                ReasoningWire::BetweenTools => "between-tools",
+                ReasoningWire::Adaptive(level) => level.as_str(),
             };
             let built = MessagesModel::new(provider, endpoint, model, effort, &key)?;
-            Ok(FieldsModel::Messages(if level.is_none() {
+            Ok(FieldsModel::Messages(if wire == ReasoningWire::Omit {
                 built.leave_thinking_to_provider()
             } else {
                 built

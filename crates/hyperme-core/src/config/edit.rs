@@ -46,7 +46,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     let header = format!("[{section}]");
     // A section added after the file was written (`[preview]`): it goes at the end, and the
     // parse below refuses a section that is not one at all.
-    if !lines.iter().any(|l| l.trim() == header) {
+    if !lines.iter().any(|l| is_header(l, section)) {
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
             lines.pop();
         }
@@ -54,7 +54,7 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
     }
     let start = lines
         .iter()
-        .position(|l| l.trim() == header)
+        .position(|l| is_header(l, section))
         .ok_or_else(|| unknown(format!("there is no [{section}] section")))?;
     let end = lines[start + 1..]
         .iter()
@@ -121,13 +121,19 @@ pub(super) fn quoted(value: &str) -> String {
 
 /// The body of `[section]`: the first line after the header and the line after the last.
 pub(super) fn section_body(lines: &[String], section: &str) -> Option<(usize, usize)> {
-    let header = format!("[{section}]");
-    let start = lines.iter().position(|l| l.trim() == header)? + 1;
+    let start = lines.iter().position(|l| is_header(l, section))? + 1;
     let end = lines[start..]
         .iter()
         .position(|l| l.trim_start().starts_with('['))
         .map_or(lines.len(), |i| start + i);
     Some((start, end))
+}
+
+/// Whether `line` is the `[section]` header, with any spaces and trailing comment
+/// (`[commands]  # mine`).
+fn is_header(line: &str, section: &str) -> bool {
+    let line = line.split_once('#').map_or(line, |(before, _)| before);
+    line.trim() == format!("[{section}]")
 }
 
 /// Whether `line` sets `key`, as `key = ...`.

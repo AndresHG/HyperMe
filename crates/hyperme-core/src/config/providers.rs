@@ -235,6 +235,55 @@ impl ModelEntry {
     }
 }
 
+/// What a request carries for reasoning, whatever the field is called, so the clients and the
+/// migration agree on one mapping (spec 560, R-11 to R-11c, R-32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReasoningWire {
+    /// No reasoning field: the provider's default.
+    Omit,
+    /// OpenAI's word, as `reasoning_effort` (chat completions) or `reasoning.effort` (Responses).
+    Effort(String),
+    /// Anthropic's `thinking: {type: "disabled"}`.
+    Disabled,
+    /// Anthropic's `thinking: {type: "between_tools"}`.
+    BetweenTools,
+    /// Anthropic's `thinking: {type: "adaptive"}` with `output_config.effort`.
+    Adaptive(String),
+}
+
+/// What a task at `level` (a shared word, or none) sends on `protocol` to this model (R-11 to
+/// R-11c): a level as the API's own word; `off` as the model's `reasoning_off`, else the
+/// protocol's usual way (no field on OpenAI's APIs, `disabled` on Anthropic's); no level, no
+/// field.
+pub fn reasoning_wire(
+    protocol: Protocol,
+    model: Option<&ModelEntry>,
+    level: Option<&str>,
+) -> ReasoningWire {
+    let off = model.and_then(|m| m.reasoning_off.as_deref());
+    let Some(level) = level else {
+        return ReasoningWire::Omit;
+    };
+    match (protocol, level) {
+        (Protocol::AnthropicMessages, "off") if off == Some("between_tools") => {
+            ReasoningWire::BetweenTools
+        }
+        (Protocol::AnthropicMessages, "off") => ReasoningWire::Disabled,
+        (Protocol::AnthropicMessages, level) => ReasoningWire::Adaptive(level.to_owned()),
+        (Protocol::OpenaiResponses, "off") => match off {
+            Some("none") => ReasoningWire::Effort("none".to_owned()),
+            _ => ReasoningWire::Omit,
+        },
+        (Protocol::OpenaiChat, "off") => {
+            off.map_or(ReasoningWire::Omit, |v| ReasoningWire::Effort(v.to_owned()))
+        }
+        (Protocol::OpenaiChat | Protocol::OpenaiResponses, level) => {
+            ReasoningWire::Effort(level.to_owned())
+        }
+        (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime, _) => ReasoningWire::Omit,
+    }
+}
+
 /// The reasoning levels every provider's tasks are set in, fastest first (spec 560, R-10, D-4).
 /// `off` stands for each provider's way of not thinking.
 pub const REASONING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

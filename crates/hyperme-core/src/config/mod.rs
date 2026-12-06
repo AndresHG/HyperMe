@@ -87,6 +87,10 @@ pub struct Config {
     /// Keys and sections this build does not know, kept in the file and ignored (#327).
     #[serde(skip)]
     unknown: Vec<UnknownKey>,
+    /// `models` was derived from an older file's `[commands]` and `[answers]` (spec 560, R-33c),
+    /// so the config check names those keys.
+    #[serde(skip)]
+    legacy_models: bool,
 }
 
 /// A key or section in `config.toml` that this build does not know (#327): written by a newer
@@ -370,6 +374,7 @@ impl Config {
             }
         } else if !legacy.is_empty() {
             config.models = models::derive(&config);
+            config.legacy_models = true;
         }
         for name in config.models.keys() {
             if name != DEFAULT_MODEL && !Task::ALL.iter().any(|t| t.key() == name) {

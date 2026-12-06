@@ -325,7 +325,7 @@ impl Config {
         let invalid = |key: String, message: String| {
             Err(ConfigError::Invalid {
                 path: path.to_owned(),
-                key,
+                key: self.key_in_file(key),
                 message,
             })
         };
@@ -437,6 +437,27 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// A `[models]` key as the user's file writes it: an older file's `[commands] provider`
+    /// when `models` was derived from it (spec 560, R-33c).
+    fn key_in_file(&self, key: String) -> String {
+        if !self.legacy_models {
+            return key;
+        }
+        let Some(rest) = key.strip_prefix(&format!("{MODELS}.")) else {
+            return key;
+        };
+        let (section, field) = rest.split_once('.').unwrap_or((rest, ""));
+        let section = match section {
+            DEFAULT_MODEL => "answers",
+            other => other,
+        };
+        let field = match field {
+            "reasoning" => "reasoning_effort",
+            other => other,
+        };
+        format!("[{section}] {field}")
     }
 
     /// The catalogue entry a role names, which must exist and fill that role (R-3, R-7).

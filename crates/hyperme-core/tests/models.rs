@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, Role, Task, migrate_models};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire, Role, Task, migrate_models};
 
 /// The default file as it was before spec 560: models under `[commands]` and `[answers]`.
 const BEFORE: &str = include_str!("fixtures/config-before-560.toml");
@@ -82,81 +82,147 @@ fn owners(effort: &str) -> String {
     without(&text, "answers")
 }
 
+/// One older file: what its requests carried before spec 560, read from the old file by the
+/// old build's rules (written out by hand here, not computed by the migration), and the
+/// sections the move should write.
 struct Case {
     name: &'static str,
     text: String,
+    /// The old request's reasoning for commands, and for questions and mail (one `[answers]`).
+    old_commands: ReasoningWire,
+    old_answers: ReasoningWire,
     /// `[models.default]` and `[models.commands]` written, as provider, model, level.
     default: Option<(&'static str, &'static str, Option<&'static str>)>,
     commands: Option<(&'static str, &'static str, Option<&'static str>)>,
+    /// A line the move records beyond the keys it moved (R-32: an effort a model cannot take).
+    note: Option<&'static str>,
+}
+
+/// Sets the old `[commands]` provider, model and effort.
+fn commands_on(text: &str, provider: &str, model: &str, effort: &str) -> String {
+    let text = set_in(text, "commands", "provider", &format!("\"{provider}\""));
+    let text = set_in(&text, "commands", "model", &format!("\"{model}\""));
+    set_in(
+        &text,
+        "commands",
+        "reasoning_effort",
+        &format!("\"{effort}\""),
+    )
+}
+
+fn effort(word: &str) -> ReasoningWire {
+    ReasoningWire::Effort(word.to_owned())
 }
 
 fn cases() -> Vec<Case> {
     let groq_low = Some(("groq", "openai/gpt-oss-20b", Some("low")));
+    // The default file before spec 560 sent gpt-oss `reasoning_effort: low` for both.
+    let low = || effort("low");
     vec![
-        // R-32a: Haiku "off" was `thinking: disabled` on Messages; "off" on Haiku sends the same.
+        // R-32a: Haiku "off" on the Messages API was `thinking: disabled`.
         Case {
             name: "the owner's file, off",
             text: owners("off"),
+            old_commands: ReasoningWire::Disabled,
+            old_answers: low(),
             default: None,
             commands: Some(("anthropic", "claude-haiku-5-5", Some("off"))),
+            note: None,
         },
-        // R-32a, after his answer to Q-6: adaptive thinking at low, the same in both.
+        // R-32a, after his answer to Q-6: adaptive thinking at low.
         Case {
             name: "the owner's file, low",
             text: owners("low"),
+            old_commands: ReasoningWire::Adaptive("low".to_owned()),
+            old_answers: low(),
             default: None,
             commands: Some(("anthropic", "claude-haiku-5-5", Some("low"))),
+            note: None,
         },
-        // The shipped default: the default model is what both sections held; no override.
         Case {
             name: "the shipped default",
             text: BEFORE.to_owned(),
+            old_commands: low(),
+            old_answers: low(),
             default: groq_low,
             commands: None,
+            note: None,
         },
-        // `reasoning.effort: none` on Responses; Luna's "off" sends `none` (its reasoning_off).
+        // Responses with `reasoning.effort: none`.
         Case {
             name: "commands on openai-responses, none",
-            text: set_in(
-                &set_in(
-                    &set_in(BEFORE, "commands", "provider", "\"openai-responses\""),
-                    "commands",
-                    "model",
-                    "\"gpt-6-luna\"",
-                ),
-                "commands",
-                "reasoning_effort",
-                "\"none\"",
-            ),
+            text: commands_on(BEFORE, "openai-responses", "gpt-6-luna", "none"),
+            old_commands: effort("none"),
+            old_answers: low(),
             default: groq_low,
             commands: Some(("openai", "gpt-6-luna", Some("off"))),
+            note: None,
         },
-        // `thinking: between_tools`; Sonnet's "off" sends the same (its reasoning_off).
+        // Messages with `thinking: between_tools`.
         Case {
             name: "Sonnet on between-tools",
-            text: set_in(
-                &set_in(
-                    &set_in(BEFORE, "commands", "provider", "\"anthropic-messages\""),
-                    "commands",
-                    "model",
-                    "\"claude-sonnet-5-5\"",
-                ),
-                "commands",
-                "reasoning_effort",
-                "\"between-tools\"",
+            text: commands_on(
+                BEFORE,
+                "anthropic-messages",
+                "claude-sonnet-5-5",
+                "between-tools",
             ),
+            old_commands: ReasoningWire::BetweenTools,
+            old_answers: low(),
             default: groq_low,
             commands: Some(("anthropic", "claude-sonnet-5-5", Some("off"))),
+            note: None,
         },
-        // R-11c: gpt-oss with "off" sent no field and cannot stop thinking: no level, so still
-        // no field. Commands kept the default file's low, so they get their own section.
+        // "off" on chat completions sent no field; gpt-oss takes no "off" (R-11c).
         Case {
-            name: "Groq gpt-oss with off",
+            name: "answers on gpt-oss with off",
             text: set_in(BEFORE, "answers", "reasoning_effort", "\"off\""),
+            old_commands: low(),
+            old_answers: ReasoningWire::Omit,
             default: Some(("groq", "openai/gpt-oss-20b", None)),
             commands: groq_low,
+            note: None,
         },
-        // `[answers]` set and `[commands]` equal to it: one default, no override.
+        Case {
+            name: "commands on gpt-oss with off, answers on low",
+            text: set_in(BEFORE, "commands", "reasoning_effort", "\"off\""),
+            old_commands: ReasoningWire::Omit,
+            old_answers: low(),
+            default: groq_low,
+            commands: Some(("groq", "openai/gpt-oss-20b", None)),
+            note: None,
+        },
+        Case {
+            name: "commands on gpt-oss with off, no answers",
+            text: without(
+                &set_in(BEFORE, "commands", "reasoning_effort", "\"off\""),
+                "answers",
+            ),
+            old_commands: ReasoningWire::Omit,
+            old_answers: low(),
+            default: None,
+            commands: Some(("groq", "openai/gpt-oss-20b", None)),
+            note: None,
+        },
+        // The old `openai` entry spoke chat completions: "off" sent no field.
+        Case {
+            name: "commands on the old openai chat entry, Luna off",
+            text: commands_on(BEFORE, "openai", "gpt-6-luna", "off"),
+            old_commands: ReasoningWire::Omit,
+            old_answers: low(),
+            default: groq_low,
+            commands: Some(("openai", "gpt-6-luna", None)),
+            note: None,
+        },
+        Case {
+            name: "commands on openrouter, Luna off",
+            text: commands_on(BEFORE, "openrouter", "openai/gpt-6-luna", "off"),
+            old_commands: ReasoningWire::Omit,
+            old_answers: low(),
+            default: groq_low,
+            commands: Some(("openrouter", "openai/gpt-6-luna", None)),
+            note: None,
+        },
         Case {
             name: "answers set, commands equal",
             text: ["commands", "answers"]
@@ -165,8 +231,21 @@ fn cases() -> Vec<Case> {
                     let t = set_in(&t, s, "provider", "\"openai\"");
                     set_in(&t, s, "model", "\"gpt-6-luna\"")
                 }),
+            old_commands: low(),
+            old_answers: low(),
             default: Some(("openai", "gpt-6-luna", Some("low"))),
             commands: None,
+            note: None,
+        },
+        // A header with a trailing comment is still found.
+        Case {
+            name: "a commented header",
+            text: owners("low").replacen("[commands]\n", "[commands]  # mine\n", 1),
+            old_commands: ReasoningWire::Adaptive("low".to_owned()),
+            old_answers: low(),
+            default: None,
+            commands: Some(("anthropic", "claude-haiku-5-5", Some("low"))),
+            note: None,
         },
     ]
 }
@@ -179,97 +258,141 @@ fn section(text: &str, key: &str) -> Option<(String, String, Option<String>)> {
     Some((s("provider")?, s("model")?, s("reasoning")))
 }
 
-/// AC-1 (R-32, R-32a, R-33): each older file becomes the expected one, its comments and other
-/// lines kept and the old keys commented out under a line saying where they went; every task
-/// and `[cleanup]` resolve to the same provider, model and level before and after, and the
-/// in-memory reading of the old file (R-33c) agrees with the written one.
+/// Moves `text` and checks what every move keeps: the sections written, the old keys commented
+/// out under a note and every other line kept, `[cleanup]` untouched, nothing left unknown, the
+/// in-memory reading of the old file (R-33c) sending what the written one sends, and a second
+/// move doing nothing (R-33a). Returns the moved config and the keys moved.
+fn moved(case: &Case) -> (Config, Vec<String>) {
+    let name = case.name;
+    let before = parse(&case.text).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let migration = migrate_models(&case.text)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .unwrap_or_else(|| panic!("{name}: nothing moved"));
+    let after = parse(&migration.text).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let expect = |m: Option<(&str, &str, Option<&str>)>| m.map(|(p, m, r)| owned(p, m, r));
+    assert_eq!(
+        section(&migration.text, "default"),
+        expect(case.default),
+        "{name}"
+    );
+    assert_eq!(
+        section(&migration.text, "commands"),
+        expect(case.commands),
+        "{name}"
+    );
+    for task in Task::ALL {
+        assert_eq!(
+            before.task_wire(task),
+            after.task_wire(task),
+            "{name}: {task:?}"
+        );
+        assert_eq!(
+            resolved(&before, task),
+            resolved(&after, task),
+            "{name}: {task:?}"
+        );
+    }
+    assert_eq!(before.cleanup, after.cleanup, "{name}: cleanup changed");
+    assert_eq!(
+        before.cleanup_fallback(),
+        after.cleanup_fallback(),
+        "{name}"
+    );
+    let lines: BTreeSet<&str> = migration.text.lines().collect();
+    for line in case.text.lines() {
+        let commented = format!("# {}", line.trim_start());
+        assert!(
+            lines.contains(line) || lines.contains(commented.as_str()),
+            "{name}: lost {line:?}"
+        );
+    }
+    assert!(migration.text.contains("by HyperMe (spec 560)."), "{name}");
+    assert!(
+        after.unknown_keys().is_empty(),
+        "{name}: {:?}",
+        after.unknown_keys()
+    );
+    assert_eq!(migrate_models(&migration.text).unwrap(), None, "{name}");
+    (after, migration.moved)
+}
+
+/// AC-1 (R-32, R-32a, R-33): each older file becomes the expected one, and every task sends the
+/// reasoning the old build sent for it, as the old file's rules give it: the same field, or
+/// across a change of protocol the same level (R-32).
 #[test]
 fn ac1_older_files_move_to_models_with_the_same_requests() {
     for case in cases() {
+        let (after, keys) = moved(&case);
         let name = case.name;
-        let before = parse(&case.text).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let migration = migrate_models(&case.text)
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
-            .unwrap_or_else(|| panic!("{name}: nothing moved"));
-        let after = parse(&migration.text).unwrap_or_else(|e| panic!("{name}: {e}"));
-
-        let expect = |m: Option<(&str, &str, Option<&str>)>| m.map(|(p, m, r)| owned(p, m, r));
-        assert_eq!(
-            section(&migration.text, "default"),
-            expect(case.default),
-            "{name}"
-        );
-        assert_eq!(
-            section(&migration.text, "commands"),
-            expect(case.commands),
-            "{name}"
-        );
-        for task in Task::ALL {
-            assert_eq!(
-                resolved(&before, task),
-                resolved(&after, task),
-                "{name}: {task:?}"
-            );
-            let want = match task {
-                Task::Commands => case.commands.or(case.default),
-                Task::Chat | Task::Email => case.default,
-            }
-            .map_or_else(
-                || owned("groq", "openai/gpt-oss-20b", Some("low")),
-                |(p, m, r)| owned(p, m, r),
-            );
-            assert_eq!(resolved(&after, task), want, "{name}: {task:?}");
-        }
-        assert_eq!(before.cleanup, after.cleanup, "{name}: cleanup changed");
-        assert_eq!(
-            before.cleanup_fallback(),
-            after.cleanup_fallback(),
-            "{name}"
-        );
-
-        // Every line stays, the old keys as comments; nothing old is left switched on.
-        let lines: BTreeSet<&str> = migration.text.lines().collect();
-        for line in case.text.lines() {
-            let moved = ["provider", "model", "endpoint", "reasoning_effort"]
-                .iter()
-                .any(|k| {
-                    line.split_once('=')
-                        .is_some_and(|(key, _)| key.trim() == *k)
-                })
-                && !line.trim_start().starts_with('#');
-            let kept = if moved {
-                format!("# {}", line.trim_start())
-            } else {
-                line.to_owned()
-            };
-            if moved {
-                // Only keys of [commands] and [answers] are moved; [speech] and [cleanup] keep
-                // theirs.
-                assert!(
-                    lines.contains(kept.as_str()) || lines.contains(line),
-                    "{name}: {line}"
-                );
-            } else {
-                assert!(lines.contains(kept.as_str()), "{name}: lost {line:?}");
-            }
-        }
+        assert_eq!(after.task_wire(Task::Commands), case.old_commands, "{name}");
+        assert_eq!(after.task_wire(Task::Chat), case.old_answers, "{name}");
+        assert_eq!(after.task_wire(Task::Email), case.old_answers, "{name}");
         assert!(
-            migration
-                .moved
-                .iter()
+            keys.iter()
                 .all(|k| k.starts_with("commands.") || k.starts_with("answers.")),
-            "{name}: {:?}",
-            migration.moved
+            "{name}: {keys:?}"
         );
-        assert!(migration.text.contains("by HyperMe (spec 560)."), "{name}");
-        assert!(
-            after.unknown_keys().is_empty(),
-            "{name}: {:?}",
-            after.unknown_keys()
-        );
-        // Once is enough (R-33a).
-        assert_eq!(migrate_models(&migration.text).unwrap(), None, "{name}");
+        if let Some(note) = case.note {
+            assert!(keys.iter().any(|k| k == note), "{name}: {keys:?}");
+        }
     }
+}
+
+/// AC-1 (R-32): an effort on a catalogue model that takes no level cannot be kept: it is
+/// dropped, and the keys moved say so, for the log line.
+#[test]
+fn ac1_an_effort_a_model_cannot_take_is_dropped_and_said() {
+    let case = Case {
+        name: "commands on gemini-3.5-flash-lite at low",
+        text: commands_on(BEFORE, "gemini", "gemini-3.5-flash-lite", "low"),
+        old_commands: effort("low"),
+        old_answers: effort("low"),
+        default: Some(("groq", "openai/gpt-oss-20b", Some("low"))),
+        commands: Some(("gemini", "gemini-3.5-flash-lite", None)),
+        note: Some("commands.reasoning_effort dropped: gemini-3.5-flash-lite takes no level"),
+    };
+    // `moved` compares the in-memory reading of the old file, which drops it the same way.
+    let (after, keys) = moved(&case);
+    assert!(
+        keys.iter().any(|k| Some(k.as_str()) == case.note),
+        "{keys:?}"
+    );
+    assert_eq!(after.task_wire(Task::Commands), ReasoningWire::Omit);
+    assert_ne!(after.task_wire(Task::Commands), case.old_commands);
+    assert_eq!(after.task_wire(Task::Chat), case.old_answers);
+}
+
+/// AC-1 (R-33): CRLF line endings and trailing blank lines stay as they were.
+#[test]
+fn ac1_line_endings_and_trailing_lines_stay() {
+    let text = format!("{}\n\n", owners("low")).replace('\n', "\r\n");
+    let migration = migrate_models(&text).unwrap().unwrap();
+    assert!(
+        !migration.text.replace("\r\n", "").contains('\n'),
+        "a bare LF"
+    );
+    assert!(
+        migration.text.ends_with("reasoning = \"low\"\r\n\r\n\r\n"),
+        "{:?}",
+        &migration.text[migration.text.len() - 60..]
+    );
+}
+
+/// AC-1 (R-33c), the config check: a model derived from an older file that the check refuses
+/// is named by the user's own key, and a bad old effort is reported, not dropped.
+#[test]
+fn ac1_a_bad_old_file_names_its_own_keys() {
+    let error = parse(&set_in(BEFORE, "commands", "provider", "\"speechmatics\"")).unwrap_err();
+    assert!(error.contains("[commands] provider"), "{error}");
+    let error = parse(&set_in(
+        BEFORE,
+        "commands",
+        "reasoning_effort",
+        "\"minimal\"",
+    ))
+    .unwrap_err();
+    assert!(error.contains("[commands] reasoning_effort"), "{error}");
+    assert!(error.contains("minimal"), "{error}");
 }
 
 /// AC-1 (R-32a), the owner's file to the letter: the old lines commented out under the note,
@@ -449,31 +572,31 @@ fn ac4_the_config_check_on_models() {
     assert_eq!(only_tasks.task(Task::Chat).provider, "mine");
 }
 
-/// R-21b, R-21c (AC-16's resolver, which this slice builds): an override without a level takes
-/// the default's where its model has it, else the model's first; it never takes the default's
-/// endpoint.
+/// R-21b, R-21c (AC-16's resolver, which this slice builds): an override without a level sends
+/// none, so the provider decides; it never takes the default's endpoint. Switch model (R-26)
+/// keeps a level the new model takes.
 #[test]
-fn an_override_takes_the_defaults_level_but_not_its_endpoint() {
+fn an_override_without_a_level_sends_none_and_not_the_defaults_endpoint() {
     let text = without(DEFAULT_CONFIG, "models.default");
     let config = parse(&format!(
         "{text}\n[models.default]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n\
          reasoning = \"medium\"\nendpoint = \"https://proxy.example.com/v1\"\n\
-         [models.chat]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n\
+         [models.chat]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\nreasoning = \"medium\"\n\
          [models.email]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n"
     ))
     .unwrap();
-    let chat = config.task(Task::Chat);
-    assert_eq!(chat.reasoning.as_deref(), Some("medium"));
-    assert_eq!(chat.endpoint, "https://api.anthropic.com/v1");
+    let email = config.task(Task::Email);
+    assert_eq!(email.reasoning, None);
+    assert_eq!(config.task_wire(Task::Email), ReasoningWire::Omit);
+    assert_eq!(email.endpoint, "https://api.groq.com/openai/v1");
     assert_eq!(
-        config.task(Task::Email).endpoint,
-        "https://api.groq.com/openai/v1"
+        config.task(Task::Chat).endpoint,
+        "https://api.anthropic.com/v1"
     );
     assert_eq!(
         config.task(Task::Commands).endpoint,
         "https://proxy.example.com/v1"
     );
-    // Switch model (R-26): Sonnet takes the current level, medium.
     assert_eq!(
         config
             .task_with_model(Task::Chat, "claude-sonnet-5-5")
