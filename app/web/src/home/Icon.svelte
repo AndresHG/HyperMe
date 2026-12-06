@@ -28,5 +28,8 @@
   {:else if name === 'pause'}<path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2" stroke-linecap="round" />
   {:else if name === 'pencil'}<path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
   {:else if name === 'trash'}<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9" />
+  {:else if name === 'chevron'}<path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === 'send'}<path d="M8 13V3.5M4 7.5l4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
+  {:else if name === 'compose'}<path d="M13 8.5v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4" /><path d="m7 9 .4-1.9 5-5a1 1 0 0 1 1.5 1.5l-5 5z" />
   {/if}
 </svg>

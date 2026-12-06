@@ -641,6 +641,7 @@ impl Syncer for McpSyncer {
                             }
                             if feeds.mail_link.is_none() {
                                 feeds.mail_link = pull.link.clone();
+                                feeds.mail_done = pull.done_label.clone();
                             }
                             &mut feeds.mail
                         }

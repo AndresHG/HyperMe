@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { commands, on, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
   import { Button, Segmented, Sheet } from '../lib/ui';
-  import { dayLabel, timeFormat } from '../lib/format';
+  import { groupByDay, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
 
   let { info }: { info: HomeInfo | null } = $props();
@@ -39,15 +39,7 @@
   let raw = $state(false);
   let loads = 0;
 
-  const days = $derived.by(() => {
-    const groups: { label: string; items: CommandRow[] }[] = [];
-    for (const r of rows) {
-      const label = dayLabel(r.started_ms);
-      if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
-      groups.at(-1)!.items.push(r);
-    }
-    return groups;
-  });
+  const days = $derived(groupByDay(rows, (r) => r.started_ms));
 
   async function load(append = false) {
     const mine = ++loads;

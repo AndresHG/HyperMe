@@ -1450,6 +1450,21 @@ fn mail_feeds() -> Feeds {
         mail: vec!["sync:google-gmail".into()],
         mail_mirrors: vec!["gmail".into()],
         mail_link: Some("https://mail.google.com/mail/#all/{id}".into()),
+        mail_done: Some("SENT".into()),
+    }
+}
+
+/// A thread the account answered last, from its own address (the pull's done label).
+fn sent_thread(account: &str, at: UtcDateTime) -> hyperme_core::sync::MailMeta {
+    hyperme_core::sync::MailMeta {
+        account: account.into(),
+        id: format!("sent-{account}"),
+        subject: "Invented answered thread".into(),
+        sender: hyperme_core::people::Mailbox::parse("Me <me@example.test>"),
+        snippet: "Invented".into(),
+        received_at: at - SignedDuration::hours(4),
+        labels: vec!["SENT".into()],
+        to_answer: false,
     }
 }
 
@@ -1535,6 +1550,28 @@ fn with_0_3_the_card_has_a_mail_part_newest_first() {
     assert_eq!(card.more, 3);
 }
 
+/// Spec 381 AC-3, R-5 (#452): Reply's link on the card names the thread's own account, from the
+/// address the account sends from, so the browser opens that account and not its default one.
+#[test]
+fn the_cards_reply_link_names_the_threads_account() {
+    use hyperme_core::sync::MailStore;
+    let at = local(FRI, 7, 40);
+    let store = mail_store("morning_mail_account", at);
+    store.upsert(&[sent_thread("google:personal", at)]).unwrap();
+    let mut s = setup(store, at, mail_feeds(), false);
+    s.runner.v0_3 = true;
+    block_on(s.runner.run(&job("morning", JobKind::Morning))).unwrap();
+    block_on(s.runner.run(&mail_sync_job())).unwrap();
+    let cards = s.ui.cards.lock().unwrap();
+    let Some(Part::Ready(items)) = &cards[1].0.mail else {
+        panic!("the mail part should be ready after the pull");
+    };
+    assert_eq!(
+        items[0].link.as_deref(),
+        Some("https://mail.google.com/mail/?authuser=me%40example.test#all/t1")
+    );
+}
+
 /// Spec 381 AC-1, R-1: with the 0.3 preview off the card is 0.2's, even with a mail feed and
 /// threads in the cache: no mail part, five to-dos.
 #[test]
@@ -1582,13 +1619,18 @@ fn reply_tasks_in_today_carry_reply_with_0_3_only() {
     assert!(off.lines.iter().all(|l| !l.reply));
 }
 
-/// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link;
-/// a task that mirrors something else has none.
+/// Spec 381 AC-3, R-5: a Reply task's link is its thread in Gmail from the mail pull's link, in
+/// the thread's own account once its address is known; a task that mirrors something else has
+/// none.
 #[test]
 fn a_reply_tasks_link_is_its_thread() {
+    use hyperme_core::sync::MailStore;
+    let at = local(FRI, 7, 40);
+    let store = store("reply_link_account");
     let pulls = vec![(
         "gmail".to_owned(),
         Some("https://mail.google.com/mail/#all/{id}".to_owned()),
+        Some("SENT".to_owned()),
     )];
     let mirror = |name: &str| hyperme_core::brief::MirrorRef {
         name: name.into(),
@@ -1596,11 +1638,18 @@ fn a_reply_tasks_link_is_its_thread() {
         reference: "18c2f0".into(),
         url: None,
     };
+    // The account's address not known yet: the browser's default account.
     assert_eq!(
-        reply_link(&mirror("gmail"), &pulls).as_deref(),
+        reply_link(&mirror("gmail"), &pulls, &*store).as_deref(),
         Some("https://mail.google.com/mail/#all/18c2f0")
     );
-    assert_eq!(reply_link(&mirror("github"), &pulls), None);
+    assert_eq!(reply_link(&mirror("github"), &pulls, &*store), None);
+    // AC-3 (#452): once the account has sent from its address, the link names it.
+    store.upsert(&[sent_thread("google:personal", at)]).unwrap();
+    assert_eq!(
+        reply_link(&mirror("gmail"), &pulls, &*store).as_deref(),
+        Some("https://mail.google.com/mail/?authuser=me%40example.test#all/18c2f0")
+    );
 }
 
 // --- Later (#531) ----------------------------------------------------------------------------
