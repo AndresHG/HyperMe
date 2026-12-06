@@ -236,7 +236,7 @@ pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, Strin
         tasks,
         &crate::tasks::needs_ok_now(&app),
         &crate::dictionary::suggestion_waits(&app),
-        crate::home::attention(&app),
+        crate::home::today_new(&app),
         *last(),
         crate::tasks::today_now(&app).ok(),
     );
