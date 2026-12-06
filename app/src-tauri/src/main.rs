@@ -235,14 +235,14 @@ fn main() {
                 });
             }
             #[cfg(target_os = "macos")]
-            if native_bubble::mac::active() {
-                add_reset_position(app.handle(), &menu.menu)?;
-            }
-            #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             migrated.log();
+            #[cfg(target_os = "macos")]
+            if native_bubble::mac::waiting() {
+                tracing::info!("no screen to place Hyper on yet: waiting for one (#602)");
+            }
             // Spec 391's slice 1 spike: the bead and its native hooks only, no dictation, jobs or
             // windows (`HYPERME_SPIKE_391=<log file>`, developer use).
             #[cfg(all(target_os = "macos", debug_assertions))]
