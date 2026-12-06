@@ -214,7 +214,7 @@ later, as new question kinds behind the same trait, not new traits.
   is accepted.
 - R-16. The trace of a choice shall keep spec 27's `classifier` span name for `route`, and record
   on it the use, the provider, the model, the way (Decisions, structured, words), the chosen index,
-  and the confidence. The chosen value is recorded only for a use that declares its values
+  the confidence, and whether the route host's connection was already open (R-19, R-31). The chosen value is recorded only for a use that declares its values
   app-defined (`route` does: its values are row names). Never the input. *Traces go into the Report
   a problem bundle (spec 200).*
 
@@ -270,13 +270,26 @@ later, as new question kinds behind the same trait, not new traits.
 ### The decision to move stage 2
 
 - R-30. Stage 2 shall move to another way only on the owner's copy, only after his yes to Q-1, and
-  only if `flowbench --stage2` (3 runs, the routed cases asked in every run) shows the candidate,
-  on the routed cases: no more commands routed to dictation than today's Groq step; right answers
+  only if `flowbench --stage2` (3 runs, the routed cases asked in every run, **at least 30 routed
+  cases in each language**, in the rows his setup offers) shows the candidate, on the routed
+  cases: no more commands routed to dictation than today's Groq step; right answers
   no fewer than Groq's, in English and in Spanish; and a p50 no more than 50 ms slower and a p90 no
   more than 100 ms slower. It **wins** (and is recommended) only if, beyond that, it is faster at
   the median by more than 50 ms or right on more cases than the spread between runs. The shipped
   default stays on the cleanup provider whatever the result: new users have only a Groq key. The
   numbers go to `docs/results/`. *This rule was written before the run.*
+- R-30a. The routed cases shall include, in each language: commands phrased without keywords;
+  variants of the 5 December misses; long and messy sentences; Spanish with English words; calendar
+  events; and dictation that starts with the name. They
+  are written for the bench, never taken from anyone's words; their mix may follow the counts of
+  the owner's traces (kinds and numbers only, never text). *Today: 75 routed cases, 37 English
+  and 38 Spanish (`commands.json` and `routing.json`), checked by a test.*
+- R-31. After a switch, the first week on the owner's copy shall be checked from his traces, as
+  numbers only in `docs/results/`: the `classifier` bar's p50 and p90 against the bench's; how
+  many routed commands found the route host's connection cold because the name was heard late;
+  and how many routed commands ended in "didn't understand", against the week before. When any of
+  them is worse than the bench showed, the 0.2 coordinator tells the owner, with the way back:
+  remove `[models.route]` from `config.toml`, and stage 2 is on Groq again at the next command.
 
 ## Acceptance criteria
 
@@ -322,12 +335,14 @@ cites its AC. AC-20 is a measurement the owner runs, not a test.
   the name opens it once; key-down to recording is unchanged (`tests/commands_overhead.rs`); a route
   host on the same provider and endpoint as cleanup shares its client. (R-19)
 - AC-12. The `classifier` span of a routed command records the use, provider, model, way, index,
-  value and confidence, and not the words. (R-16, R-25)
+  value, confidence and whether the connection was already open, and not the words. (R-16, R-25)
 - AC-20 (measurement, owner). `flowbench --stage2`, 3 runs, with today's Groq step, Decisions,
   structured output on Groq and Luna in words: on the routed cases, right answers by language,
   commands routed to dictation, p50 and p90; on all cases (first run), right answers; USD per
   1,000; and, for Decisions, right answers above each confidence level. Numbers in
-  `docs/results/`, judged by R-30. (R-12, R-30)
+  `docs/results/`, judged by R-30. (R-12, R-30, R-30a)
+- AC-21 (measurement, owner, after a switch). The first week's numbers of R-31 in
+  `docs/results/`. (R-31)
 
 ## Prior art and reuse
 
@@ -375,6 +390,11 @@ dependency. No new crate.
   every dictation happens, plain ones included, which spec 27 R-30 and R-34 rule out. The cost is
   that a command whose name is not heard in time may find the connection cold; the bench measures a
   warm one, and AC-11 the early connection.
+- **How often stage 2 runs for real.** The owner's traces (counts only, read 6 December 2026)
+  hold 14 voice commands: 13 decided by stage 1, 1 by stage 2; 9 ended in `add_tasks`, 2 in
+  `create_event`, 3 in no tool. So a faster stage 2 speeds up few of his commands today, and few of
+  his words would go to OpenAI; the bench's 75 routed cases are deliberately harder than his
+  usual mix. The recommendation weighs both.
 - **No threshold yet.** OpenAI does not define its confidence and says to set thresholds from
   labelled examples. The bench reports right answers above each level on the routed cases; 17 cases
   times 3 runs can show a direction, not set a threshold (R-12).
@@ -421,9 +441,12 @@ Sent through the 0.2 coordinator, one decision each, in plain words.
   "Hyper, …" and no keyword decides what you meant, a small model decides "command or dictation, and
   which kind"; today that is Groq. Switch your copy to OpenAI's new fast choosing service if the
   bench shows it as accurate in English and Spanish and no slower? **Your words for those commands
-  would then go to OpenAI instead of Groq**, under your key (your commands' details already go to
-  OpenAI or Claude today). Either way it costs well under a cent per 1,000 commands. New users keep
-  Groq. If you say no, nothing is built for now.
+  would then go to OpenAI instead of Groq**, under your key, and OpenAI's pages don't say how long
+  it keeps them unless an account has zero data retention. Today the details of your commands go
+  to Anthropic (Claude Haiku fills them in) and the routing step's words to Groq. Either way it
+  costs well under a cent per 1,000 commands. New users keep Groq. If you say no, nothing is built
+  for now; if you say yes and the first week looks worse, removing one line from your settings
+  puts it back.
 - Q-2. **When OpenAI fails.** If the routing step is on OpenAI and OpenAI does not answer or refuses
   your key, should HyperMe ask Groq the old way before giving up (about half a second slower on a bad
   day, but the command still works), or show the failure card, as today? Recommended: ask Groq. If
@@ -492,3 +515,14 @@ Sent through the 0.2 coordinator, one decision each, in plain words.
 | (c) Check against the current API reference, not only the launch post | The research table is read from the reference first, then the guide, pricing and model pages |
 | (d) The same cases as today's step, for time and accuracy, from his terminal; labelling with a top model only if asked | The 55 cases of the 5 December run; the routed 17 count; README 9b is his command. The cases are already labelled, so no labelling run is needed |
 | (e) Research and spec only until spec 560's slice 1b has merged; do not touch its files | No production code; the PR touches only this spec and `spikes/flowbench`. The slices wait for 560 slice 2 (later than 1b), since slice 2 here changes the same command code |
+
+## The General Coordinator's build-path check (relayed, 6 December 2026)
+
+It passed, with four points before the bench run and before the owner is asked.
+
+| Point | Answer |
+| --- | --- |
+| 1. 17 routed cases cannot tell a real difference from luck; at least 30 per language, with his kinds of command, the 5 December misses, long and messy sentences, Spanish with English words | R-30 (30 per language minimum) and R-30a; `routing.json` adds 58 cases written for the bench, for 75 routed (37 English, 38 Spanish), each checked by a test to reach stage 2. His traces were read for counts only (design notes). No top model was used to draft or label |
+| 2. One clean-context review of the bench code before its numbers count | Done on `spikes/flowbench/src/stage2.rs`; its findings and fixes are in the pull request |
+| 3. Q-1: the retention clause, and what goes where today on his copy | Q-1 rewritten: OpenAI's pages don't say how long requests are kept without zero data retention; today his command details go to Anthropic (Claude Haiku) and the routing words to Groq |
+| 4. Check the first week after a switch from his traces; say how to go back | R-31 and AC-21; the way back is removing `[models.route]` |

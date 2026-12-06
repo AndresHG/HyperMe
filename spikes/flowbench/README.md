@@ -310,12 +310,19 @@ never to `docs/results/`: copy the numbers there by hand. `cargo test` never run
 ## 9b. Score stage 2 alone: the three ways to choose (issue #567, spec 567)
 
 `--stage2` asks only stage 2, the step that decides "command or dictation, and which kind", and
-scores each classifier. The cases that count are the 17 that stage 1 leaves to stage 2 (the only
-ones the app asks about), asked in every run and split by language; all 55 cases are asked in the
-first run only, as a secondary check. An answer is right when it names a row whose tools hold the
-case's expected tool, or `dictation` for a dictation case. A command routed to dictation is
-counted on its own (the worst miss), and a rate limit is counted on its own and left out of
-accuracy, since it measures the bench's pace, not the classifier.
+scores each classifier. The cases that count are those stage 1 leaves to stage 2 (the only ones
+the app asks about): 75 of them, 37 in English and 38 in Spanish, asked in every run and split by
+language. They are the 17 such cases of `commands.json` and the 58 of `routing.json`, written for
+this bench (never anyone's words): commands phrased without keywords, the 5 December misses,
+long and messy sentences, Spanish with English words, calendar events, and dictation that starts
+with the name. A test checks that each one reaches stage 2. All 113 cases are asked in the first
+run only, as a secondary check. The rows offered are those of the owner's setup: the 0.3 preview
+on, GitHub connected and a calendar that may add events.
+
+An answer is right when it names a row whose tools hold the case's expected tool, or
+`dictation` for a dictation case. A command routed to dictation is counted on its own (the worst
+miss), and a rate limit is counted on its own and left out of accuracy, since it measures the
+bench's pace, not the classifier.
 
 Classifiers, one per way spec 567 answers a choice question:
 
@@ -323,8 +330,8 @@ Classifiers, one per way spec 567 answers a choice question:
 | --- | --- | --- |
 | `groq:openai/gpt-oss-20b:low` | Words (today's stage 2) | The app's `ChatModel` with the app's own prompt, captured from `Stages` |
 | `openai:gpt-6-luna:none` | Words | The same, on GPT-6 Luna through chat completions |
-| `groq-structured:openai/gpt-oss-20b:low` | Structured output | The same prompt, with a strict JSON schema whose one field is an enum of the values |
 | `openai-decisions:gpt-6-luna` | Decisions | One `choice` question to `POST /v1/decisions`, the rows as choices, spec 567's pinned instructions |
+| `groq-structured:openai/gpt-oss-20b:low` | Structured output | The same prompt as words, with a strict JSON schema whose one field is an enum of the values |
 
 A test checks that spec 567's pinned template rebuilds the app's prompt byte for byte. Before the
 run, each classifier is asked once (Decisions and structured) or warmed (words), so a key without
@@ -334,9 +341,9 @@ opened before the run, tokens and USD per 1,000, and for Decisions how many answ
 to stage 2 sit above each confidence level and how many of those are right. Prices: the app's
 catalogue, else `prices.json` (Decisions charges input tokens only).
 
-The paid run, in your own terminal. Build first, so no build script sees the keys; when macOS asks
-for the keychain, click **Allow**, not Always Allow (Always Allow would let `security` read every
-key without asking again). Nothing is printed:
+The paid run that counts, in your own terminal. Build first, so no build script sees the keys;
+when macOS asks for the keychain, click **Allow**, not Always Allow (Always Allow would let
+`security` read every key without asking again). Nothing is printed:
 
 ```bash
 CARGO_INCREMENTAL=0 cargo build --release
@@ -346,18 +353,22 @@ export OPENAI_API_KEY=$(printf %s "$keys" | jq -r '.openai // empty')
 unset keys
 target/release/flowbench --stage2 groq:openai/gpt-oss-20b:low \
   --stage2 openai-decisions:gpt-6-luna \
-  --stage2 groq-structured:openai/gpt-oss-20b:low \
   --stage2 openai:gpt-6-luna:none \
-  --runs 3 --pace-ms 6000
+  --runs 3 --pace-ms 3500
 unset GROQ_API_KEY OPENAI_API_KEY
 ```
 
-The fourth row checks OpenAI's claim that Decisions is up to ten times faster than the same model
-through its other APIs (their claim, not checked). 89 cases (55, then 17 twice) times four
-classifiers: about 360 small requests, under USD 0.01 on the OpenAI key, about 62,000 Groq tokens
-of the free plan's 200,000 a day that dictation's cleanup shares, and about 12 minutes; the 6 s
-pause keeps Groq, which gets two requests per case, under 30 requests and 8,000 tokens a minute.
-The report goes to `target/stage2-classifiers-*.md`, never to `docs/results/`.
+The third row checks OpenAI's claim that Decisions is up to ten times faster than the same model
+through its other APIs (their claim, not checked). 263 cases asked (113, then 75 twice), three
+classifiers: about 790 small requests, about USD 0.02 on the OpenAI key, about 95,000 Groq
+tokens (half of the free plan's 200,000 a day, which dictation's cleanup shares), and about 20
+minutes; the 3.5 s pause keeps Groq under 30 requests and 8,000 tokens a minute. The report goes
+to `target/stage2-classifiers*.md`, never to `docs/results/`.
+
+Structured output on Groq doubles the Groq requests, so it runs on its own, on another day,
+with one run unless the Groq plan is paid: `--stage2 groq-structured:openai/gpt-oss-20b:low
+--stage2 groq:openai/gpt-oss-20b:low --runs 1 --pace-ms 7000` (about 80,000 Groq tokens and 20
+minutes). It informs spec 567's structured chooser, not the switch to Decisions.
 
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
@@ -411,7 +422,7 @@ a few US cents per model. The numbers go to `target/mail-bench.md` and the answe
 | `--record NAME` | | Record one sample to `samples/NAME.wav` |
 | `[SAMPLES]...` | all | Sample names to run, such as `es-01 en-01` |
 | `--commands` | off | Score voice-command models through the app's stages (section 9) |
-| `--commands-file PATH` | `commands.json` | Command cases for `--commands` and `--stage2` |
+| `--commands-file PATH` | `commands.json` (`--stage2`: it and `routing.json`) | Command cases for `--commands` and `--stage2` |
 | `--stage2 MODEL` | none | Score stage 2 alone per classifier (section 9b); repeat to compare |
 | `--classifier SPEC` | `groq:openai/gpt-oss-20b:low` | Stage 2 model, `provider:model[:effort]` |
 | `--fields SPEC` | `openai:gpt-6-luna:none` | Stage 3 model; repeat to compare (also `openai-responses:` and `anthropic-messages:`) |
@@ -470,6 +481,7 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `src/net.rs` | TCP round trips, `--net` |
 | `src/commands.rs` | `--commands`: the cases through the app's stages, their scores and times |
 | `src/stage2.rs` | `--stage2`: stage 2 alone, today's classifier against Decisions and structured output |
+| `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |

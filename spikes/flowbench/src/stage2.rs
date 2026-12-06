@@ -23,9 +23,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use hyperme_core::commands::keywords::Stage1;
+use std::path::Path;
+
+use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages};
-use hyperme_core::commands::tools::Tool;
+use hyperme_core::commands::tools::{Tool, ToolRegistry};
+use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::traits::Error;
 use hyperme_providers::commands::{ChatModel, TokenUsage};
 use serde_json::{Value, json};
@@ -56,6 +59,36 @@ const RATE_LIMIT: &str = "rate limit (HTTP 429)";
 
 /// The confidence levels the report splits the Decisions answers at.
 const THRESHOLDS: [f64; 4] = [0.5, 0.7, 0.8, 0.9];
+
+/// A GitHub account and a Google account whose calendar may add events. Invented names.
+const ACCOUNTS: &str = "\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\n\
+default_repo = \"octo-org/rocket\"\n\n[[connectors.accounts]]\nconnector = \"google\"\n\
+label = \"personal\"\nfeatures = [\"calendar\", \"calendar.events_write\"]\ngranted_scopes = [\n\
+\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\",\n\
+\"https://www.googleapis.com/auth/calendar.events.readonly\",\n\
+\"https://www.googleapis.com/auth/calendar.events\",\n]\ndefault_events = true\n";
+
+/// The rows stage 2 chooses among on the owner's Mac: the default config with the 0.3 preview on,
+/// GitHub connected and a calendar that may add events, so the event and mail rows are offered as
+/// they are there (his traces hold calendar events). Built as the app builds its command tools
+/// (`voice_commands.rs`, `command_tools`), outside a mail thread.
+pub fn owner_world() -> Result<World> {
+    let text = format!("{DEFAULT_CONFIG}{ACCOUNTS}");
+    let mut config = Config::parse(&text, Path::new("config.toml"))?;
+    config.preview.v0_3 = true;
+    let connectors =
+        hyperme_core::connector_settings::registry(None, &config.connectors)?.with_v0_3(true);
+    Ok(World {
+        registry: ToolRegistry::built_in()
+            .with_tickets(&connectors, &config.connectors)
+            .with_events(&connectors, &config.connectors)
+            .with_mail(true)
+            .without(&config.commands.off),
+        table: KeywordTable::new(&config.commands.keywords),
+        rules: config.tasks.day_rules(),
+        deadline_ms: config.commands.deadline_ms,
+    })
+}
 
 /// The words template of spec 567 (R-6): instructions, the reply line, one `value: description`
 /// line per option, then the note.
@@ -445,6 +478,21 @@ impl Prompt {
         }
         Ok(format!("{}{words}{}", self.wrap.0, self.wrap.1))
     }
+}
+
+/// The cases of `files`, in order, with unique ids.
+pub fn cases(world: &World, files: &[std::path::PathBuf]) -> Result<Vec<Fixture>> {
+    let mut all = Vec::new();
+    for file in files {
+        all.extend(crate::commands::load(file, world)?);
+    }
+    let mut ids = std::collections::HashSet::new();
+    for f in &all {
+        if !ids.insert(f.id.clone()) {
+            bail!("case id {} appears twice", f.id);
+        }
+    }
+    Ok(all)
 }
 
 /// The choices: the rows the registry offers (as the app's prompt lists them) and dictation.
@@ -895,18 +943,20 @@ Failed | Rate limited | USD per 1,000 |\n\
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::load;
     use crate::testserver;
-    use std::path::Path;
 
     fn world() -> World {
-        World::new().unwrap()
+        owner_world().unwrap()
+    }
+
+    fn dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
     }
 
     fn fixtures() -> Vec<Fixture> {
-        load(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json"),
+        cases(
             &world(),
+            &[dir().join("commands.json"), dir().join("routing.json")],
         )
         .unwrap()
     }
@@ -959,17 +1009,21 @@ mod tests {
         }
     }
 
-    // #567: the cases that count (those stage 1 leaves to stage 2) hold commands and
-    // dictation in both languages, so the primary measure can be split by language.
+    // #567 (spec 567, R-30): the cases that count (those stage 1 leaves to stage 2) are at
+    // least 30 per language, with commands and dictation in each; every case of routing.json is
+    // one of them, so none was written in vain.
     #[test]
-    fn routed_cases_cover_both_languages() {
+    fn routed_cases_are_thirty_per_language() {
         let world = world();
-        let routed: Vec<Fixture> = fixtures()
-            .into_iter()
-            .filter(|f| routed(&world, f))
-            .collect();
+        let all = fixtures();
+        let added = cases(&world, &[dir().join("routing.json")]).unwrap();
+        for f in &added {
+            assert!(routed(&world, f), "{} is decided by stage 1", f.id);
+        }
+        let routed: Vec<&Fixture> = all.iter().filter(|f| routed(&world, f)).collect();
         for lang in ["en", "es"] {
-            let of: Vec<&Fixture> = routed.iter().filter(|f| f.lang == lang).collect();
+            let of: Vec<&&Fixture> = routed.iter().filter(|f| f.lang == lang).collect();
+            assert!(of.len() >= 30, "{lang}: {} routed cases", of.len());
             assert!(of.iter().any(|f| right_rows(&world, f) == [DICTATION]));
             assert!(of.iter().any(|f| right_rows(&world, f) != [DICTATION]));
         }

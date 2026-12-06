@@ -423,14 +423,15 @@ async fn commands_run(args: &Args) -> Result<()> {
 
 /// `--stage2`: stage 2 alone, per classifier; the report goes to target/.
 async fn stage2_run(args: &Args) -> Result<()> {
-    let world = commands::World::new()?;
-    let fixtures = commands::load(
-        &args
-            .commands_file
-            .clone()
-            .unwrap_or_else(|| crate_dir().join("commands.json")),
-        &world,
-    )?;
+    let world = stage2::owner_world()?;
+    let files = match &args.commands_file {
+        Some(file) => vec![file.clone()],
+        None => vec![
+            crate_dir().join("commands.json"),
+            crate_dir().join("routing.json"),
+        ],
+    };
+    let fixtures = stage2::cases(&world, &files)?;
     let (candidates, skipped) = stage2::candidates(&args.stage2, &http_client()?)?;
     for line in &skipped {
         println!("Not run: {line}");
