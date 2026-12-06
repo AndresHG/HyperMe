@@ -260,6 +260,20 @@ pub fn thread_link(template: &str, thread: &str, address: Option<&str>) -> Optio
     Some(out)
 }
 
+/// The address Reply's link names for `account` (R-5, #452): the one it sends from most, read
+/// from its cached threads with the pull's done label ([`draft::OwnAddresses`]). `None` while
+/// nothing it sent is cached, and the browser's default account opens. Never logged.
+pub fn account_address(
+    store: &dyn crate::sync::MailStore,
+    account: &str,
+    done_label: Option<&str>,
+) -> Option<String> {
+    let threads = store.all(Some(account)).ok()?;
+    draft::OwnAddresses::from_cache(&threads, done_label)
+        .main()
+        .map(str::to_owned)
+}
+
 /// Percent-encodes everything but the unreserved characters of RFC 3986.
 fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

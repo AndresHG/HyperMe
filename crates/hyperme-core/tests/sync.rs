@@ -3,6 +3,8 @@
 //! fake that answers with synthetic events; no network. Tests cite
 //! `specs/97-google-connectors/spec.md`.
 
+#[path = "common/pages.rs"]
+mod pages;
 #[path = "common/tasks.rs"]
 mod tasks_store;
 
@@ -19,6 +21,7 @@ use hyperme_core::schedule::{Schedule, Zone};
 use hyperme_core::scheduler::JobKind;
 use hyperme_core::sync::{self, EventStore, MemoryEvents, SyncError, ToolCaller};
 use hyperme_core::tasks::{Source, Status, TaskStore};
+use pages::PagedCalendar;
 use serde_json::{Value, json};
 use tasks_store::MemoryTaskStore;
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
@@ -682,4 +685,194 @@ fn retention_keeps_all_of_yesterday() {
         .map(|e| e.id)
         .collect();
     assert_eq!(left, ["morning", "today", "last"]);
+}
+
+/// The ids in the cache over the whole window, by start.
+fn cached_ids(store: &MemoryEvents) -> Vec<String> {
+    store
+        .between(
+            None,
+            utc(25, 0, 0),
+            utc(30, 0, 0) + time::Duration::days(10),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect()
+}
+
+/// `n` events on 27 November, one a minute from 10:00 local, with ids `{prefix}{i}`.
+fn many(prefix: &str, n: usize) -> Vec<Value> {
+    (0..n)
+        .map(|i| {
+            let at = |m: usize| format!("2026-11-27T{:02}:{:02}:00+01:00", 10 + m / 60, m % 60);
+            event(&format!("{prefix}{i}"), "Busy", &at(i), &at(i + 1))
+        })
+        .collect()
+}
+
+/// Issue #554, AC-1 and AC-5: the sync asks for 250 events a page and follows
+/// `nextPageToken` with `pageToken`, one call a page, the window's bounds on every page. The
+/// events of every page are in the cache and mirrored: one on page 2 is not closed as gone.
+#[tokio::test]
+async fn every_page_of_the_window_reaches_the_cache() {
+    let calendar = PagedCalendar::new(vec![many("a", 3), many("b", 2)]);
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    let mut pull = google_pull();
+    pull.mirror = true;
+    let report = sync::pull_events(
+        &calendar,
+        &store,
+        &tasks,
+        "google:work",
+        &pull,
+        utc(27, 8, 0),
+        &Plus1,
+    )
+    .await
+    .unwrap();
+
+    let calls = calendar.calls();
+    assert_eq!(calls.len(), 2, "one call a page: {calls:?}");
+    assert_eq!(calls[0]["pageSize"], 250);
+    assert!(calls[0].get("pageToken").is_none(), "{:?}", calls[0]);
+    assert_eq!(calls[1]["pageToken"], "p1");
+    assert_eq!(calls[1]["pageSize"], 250);
+    assert_eq!(calls[1]["startTime"], calls[0]["startTime"]);
+    assert_eq!(calls[1]["endTime"], calls[0]["endTime"]);
+
+    assert_eq!(report.events, 5);
+    let mut ids = cached_ids(&store);
+    ids.sort();
+    assert_eq!(ids, ["a0", "a1", "a2", "b0", "b1"]);
+    assert_eq!(report.mirrored, 5);
+    let open = tasks.snapshot(date(28), 0).await.unwrap();
+    assert!(open.iter().all(|t| t.status != Status::Done), "{open:?}");
+}
+
+/// Syncs `account` once from `calendar` into `store` and `tasks` with a mirroring pull.
+async fn mirrored_sync(
+    calendar: &PagedCalendar,
+    store: &MemoryEvents,
+    tasks: &MemoryTaskStore,
+) -> Result<sync::PullReport, SyncError> {
+    let mut pull = google_pull();
+    pull.mirror = true;
+    sync::pull_events(
+        calendar,
+        store,
+        tasks,
+        "google:work",
+        &pull,
+        utc(27, 8, 0),
+        &Plus1,
+    )
+    .await
+}
+
+/// A store and task list after one good sync of `k0` and `k1`, both mirrored and open.
+async fn synced_once() -> (MemoryEvents, MemoryTaskStore) {
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    mirrored_sync(&PagedCalendar::new(vec![many("k", 2)]), &store, &tasks)
+        .await
+        .unwrap();
+    (store, tasks)
+}
+
+/// The partial sync failed saying the list was incomplete, and the cache and the mirrored
+/// tasks are as `synced_once` left them.
+async fn changed_nothing(
+    result: Result<sync::PullReport, SyncError>,
+    store: &MemoryEvents,
+    tasks: &MemoryTaskStore,
+) {
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("incomplete"), "{error}");
+    assert_eq!(cached_ids(store), ["k0", "k1"]);
+    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().all(|t| t.status != Status::Done), "{all:?}");
+}
+
+/// Issue #554, AC-3: past 10 pages with a token still there, the list is partial: the sync
+/// fails saying so after 10 calls, and the cache and mirrored tasks stay as they were.
+#[tokio::test]
+async fn a_list_past_the_page_cap_changes_nothing() {
+    let (store, tasks) = synced_once().await;
+    let endless = PagedCalendar {
+        endless: true,
+        ..PagedCalendar::new(vec![many("n", 1)])
+    };
+    changed_nothing(
+        mirrored_sync(&endless, &store, &tasks).await,
+        &store,
+        &tasks,
+    )
+    .await;
+    assert_eq!(endless.calls().len(), 10);
+}
+
+/// Issue #554, AC-3: a next token that repeats the one just sent is partial, not a loop.
+#[tokio::test]
+async fn a_repeated_page_token_changes_nothing() {
+    let (store, tasks) = synced_once().await;
+    let repeated = PagedCalendar {
+        repeat: true,
+        ..PagedCalendar::new(vec![many("r", 1), many("s", 1)])
+    };
+    changed_nothing(
+        mirrored_sync(&repeated, &store, &tasks).await,
+        &store,
+        &tasks,
+    )
+    .await;
+    assert_eq!(repeated.calls().len(), 2);
+}
+
+/// Review of PR 565: a next token that is there but not text is partial, never the last page.
+#[tokio::test]
+async fn a_page_token_that_is_not_text_changes_nothing() {
+    let (store, tasks) = synced_once().await;
+    let numeric = PagedCalendar {
+        numeric_token: true,
+        ..PagedCalendar::new(vec![many("t", 1), many("u", 1)])
+    };
+    changed_nothing(
+        mirrored_sync(&numeric, &store, &tasks).await,
+        &store,
+        &tasks,
+    )
+    .await;
+    assert_eq!(numeric.calls().len(), 1);
+}
+
+/// Issue #554, AC-4: a later page that fails fails the sync; the first page's events are not
+/// written alone, the cache keeps what it had, and no mirrored task closes.
+#[tokio::test]
+async fn a_failed_later_page_changes_nothing() {
+    let (store, tasks) = synced_once().await;
+    let failing = PagedCalendar {
+        fail_at: Some(1),
+        ..PagedCalendar::new(vec![many("n", 1), many("m", 1)])
+    };
+    let error = mirrored_sync(&failing, &store, &tasks).await.unwrap_err();
+    assert!(matches!(error, SyncError::Failed(_)), "{error}");
+    assert_eq!(cached_ids(&store), ["k0", "k1"]);
+    let all = tasks.snapshot(date(28), 0).await.unwrap();
+    assert!(all.iter().all(|t| t.status != Status::Done), "{all:?}");
+}
+
+/// Review of PR 565: an event on two pages (Google's list moving between calls) is counted and
+/// cached once.
+#[tokio::test]
+async fn an_event_on_two_pages_is_kept_once() {
+    let store = MemoryEvents::default();
+    let tasks = MemoryTaskStore::default();
+    let first = many("a", 2);
+    let calendar = PagedCalendar::new(vec![first.clone(), vec![first[1].clone()]]);
+    let report = mirrored_sync(&calendar, &store, &tasks).await.unwrap();
+    assert_eq!(report.events, 2);
+    assert_eq!(cached_ids(&store), ["a0", "a1"]);
 }

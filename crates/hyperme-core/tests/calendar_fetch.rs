@@ -3,6 +3,9 @@
 //! R-14). The tool is a fake with invented events; no network. Tests cite
 //! `specs/232-calendar/spec.md`.
 
+#[path = "common/pages.rs"]
+mod pages;
+
 use std::sync::Mutex;
 
 use hyperme_core::calendar;
@@ -11,6 +14,7 @@ use hyperme_core::connector_settings as cs;
 use hyperme_core::registry::Pull;
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{self, SyncError, ToolCaller};
+use pages::PagedCalendar;
 use serde_json::{Value, json};
 use time::{Date, Month, Time, UtcDateTime, UtcOffset};
 
@@ -111,6 +115,7 @@ async fn a_range_is_fetched_with_its_own_bounds() {
         &json!({
             "startTime": "2026-12-21T00:00:00+01:00",
             "endTime": "2026-12-28T00:00:00+01:00",
+            "pageSize": 250,
         })
     );
 
@@ -158,6 +163,7 @@ async fn a_range_across_the_end_of_summer_time() {
         json!({
             "startTime": "2026-10-19T00:00:00+02:00",
             "endTime": "2026-10-26T00:00:00+01:00",
+            "pageSize": 250,
         })
     );
 }
@@ -244,7 +250,10 @@ async fn daylight_saving_sundays_and_all_day_events() {
         .await
         .unwrap();
         let args = calendar.calls.lock().unwrap()[0].2.clone();
-        assert_eq!(args, json!({ "startTime": start, "endTime": end }));
+        assert_eq!(
+            args,
+            json!({ "startTime": start, "endTime": end, "pageSize": 250 })
+        );
 
         let from = sunday - time::Duration::days(2);
         let to = sunday + time::Duration::days(2);
@@ -265,4 +274,59 @@ async fn daylight_saving_sundays_and_all_day_events() {
             "around {sunday}"
         );
     }
+}
+
+/// One timed event on 22 December, local time.
+fn timed(id: &str) -> Value {
+    json!({
+        "id": id, "summary": "Busy", "status": "confirmed",
+        "start": { "dateTime": "2026-12-22T09:00:00+01:00" },
+        "end": { "dateTime": "2026-12-22T09:30:00+01:00" },
+    })
+}
+
+/// Fetches 21 to 28 December for the work account from `calendar`, as the view does.
+async fn fetch_week(calendar: &PagedCalendar) -> Result<Vec<String>, SyncError> {
+    let events = sync::fetch_range(
+        calendar,
+        "google:work",
+        &google_pull(),
+        date(Month::December, 21),
+        date(Month::December, 28),
+        now(),
+        &Madrid,
+    )
+    .await?;
+    Ok(events.into_iter().map(|e| e.id).collect())
+}
+
+/// Issue #554, AC-2: a range follows `nextPageToken`, one call a page with the range's bounds,
+/// and returns the events of every page.
+#[tokio::test]
+async fn a_range_reads_every_page() {
+    let paged = PagedCalendar::new(vec![vec![timed("p0a"), timed("p0b")], vec![timed("p1a")]]);
+    assert_eq!(fetch_week(&paged).await.unwrap(), ["p0a", "p0b", "p1a"]);
+    let calls = paged.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["pageToken"], "p1");
+    assert_eq!(calls[1]["startTime"], calls[0]["startTime"]);
+}
+
+/// Issue #554, AC-4: a later page that fails fails the range, so the view keeps its cached
+/// events (as for any failed fetch) rather than showing the first page alone.
+#[tokio::test]
+async fn a_failed_later_page_fails_the_range() {
+    let failing = PagedCalendar {
+        fail_at: Some(1),
+        ..PagedCalendar::new(vec![vec![timed("a")], vec![timed("b")]])
+    };
+    let error = fetch_week(&failing).await.unwrap_err();
+    assert!(matches!(error, SyncError::Failed(_)), "{error}");
+}
+
+/// Review of PR 565: an event on two pages shows once in the view.
+#[tokio::test]
+async fn an_event_on_two_pages_shows_once() {
+    let paged = PagedCalendar::new(vec![vec![timed("a"), timed("b")], vec![timed("b")]]);
+    assert_eq!(fetch_week(&paged).await.unwrap(), ["a", "b"]);
 }

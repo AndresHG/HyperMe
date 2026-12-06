@@ -914,9 +914,20 @@ mod app {
             .into_iter()
             .flat_map(|c| c.pulls.iter())
             .find(|p| p.into == "mail")
-            .and_then(|p| p.link.as_deref())
-            .and_then(|template| {
-                hyperme_core::mail::thread_link(template, &card.target.thread, None)
+            .and_then(|p| {
+                // The thread's own account (R-5, #452), once its address is known.
+                let address = crate::tasks::shared_store(app).and_then(|store| {
+                    hyperme_core::mail::account_address(
+                        &*store,
+                        &card.target.account,
+                        p.done_label.as_deref(),
+                    )
+                });
+                hyperme_core::mail::thread_link(
+                    p.link.as_deref()?,
+                    &card.target.thread,
+                    address.as_deref(),
+                )
             })
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
             .ok_or("This thread has no Gmail link")?;
