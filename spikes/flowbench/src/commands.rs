@@ -192,11 +192,12 @@ pub fn candidate(spec: &str) -> Result<Candidate> {
     let effort = effort.unwrap_or("off");
     // An effort the model does not take would fail every case after the whole paced run.
     let config = Config::default();
+    // The bench sends its effort words as written, as chat completions take them.
     if let Some(entry) = config.provider(provider)
         && let Some(listed) = entry.models.iter().find(|m| m.id == model)
         && !listed.reasoning_effort.is_empty()
     {
-        let efforts = entry.protocol.efforts(&listed.reasoning_effort);
+        let efforts = listed.cleanup_efforts();
         if !efforts.iter().any(|e| e == effort) {
             bail!("{spec}: {model} takes {}", efforts.join(", "));
         }
@@ -237,8 +238,15 @@ impl Price {
 /// then `extra` (the bench's `prices.json`), keyed `provider:model`.
 pub fn price(provider: &str, model: &str, extra: &Value) -> Option<Price> {
     let config = Config::default();
+    // The bench's names for OpenAI's and Anthropic's own APIs are the app's `openai` and
+    // `anthropic` entries since spec 560 (R-30).
+    let entry = match provider {
+        "openai-responses" => "openai",
+        "anthropic-messages" => "anthropic",
+        other => other,
+    };
     let listed = config
-        .provider(provider)
+        .provider(entry)
         .and_then(|p| p.models.iter().find(|m| m.id == model));
     if let Some(m) = listed
         && let (Some(input), Some(output)) = (

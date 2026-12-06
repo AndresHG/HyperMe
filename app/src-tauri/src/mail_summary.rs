@@ -628,7 +628,7 @@ mod app {
         };
         crate::chats::run_turn(
             app,
-            || crate::chats::setup(app, model),
+            || crate::chats::setup(app, hyperme_core::config::Task::Email, model),
             thread,
             except,
             question,

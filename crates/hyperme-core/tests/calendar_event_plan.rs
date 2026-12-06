@@ -515,10 +515,17 @@ fn event_keywords_reach_create_event_with_0_3_on() {
     };
     assert_eq!(offered, strings(&[CREATE_EVENT, "just_dictation"]));
     // A task word outside the phrase leaves the choice to the classifier.
-    assert!(matches!(
-        table.stage1(&tools, "add milk to the list and put lunch on my calendar"),
-        Stage1::Miss { .. }
-    ));
+    // So does a list phrase beside the calendar phrase (issue 550).
+    for said in [
+        "add milk to the list and put lunch on my calendar",
+        "put lunch on my calendar and on my list",
+        "pon la cita en mi calendario y en mi lista",
+    ] {
+        assert!(
+            matches!(table.stage1(&tools, said), Stage1::Miss { .. }),
+            "{said}"
+        );
+    }
     // Questions about the calendar stay questions.
     assert_eq!(
         hit(table.stage1(&tools, "what's on my calendar tomorrow")).0,

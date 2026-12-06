@@ -236,45 +236,8 @@ impl Config {
         if let Err(message) = self.commands.day.check() {
             invalid("commands.day", message)?;
         }
+        self.validate_models(path)?;
         let m = &self.commands;
-        let fields = self.role_provider(Role::Commands, "commands.provider", &m.provider, path)?;
-        named("commands.model", &m.model)?;
-        // R-25: a model the catalogue lists as not calling tools cannot run commands. A model it
-        // does not list is the user's to test (Settings says so).
-        if let Some(model) = fields.models.iter().find(|x| x.id == m.model)
-            && !model.tools
-        {
-            invalid(
-                "commands.model",
-                format!(
-                    "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
-                    m.model
-                ),
-            )?;
-        }
-        if !m.endpoint.is_empty() {
-            scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;
-        }
-        named("commands.reasoning_effort", &m.reasoning_effort)?;
-        // Issue #547: on the Responses and Messages APIs an effort the catalogue does not list
-        // for the model is refused there, or means something else, so it is refused here.
-        if fields.protocol != Protocol::OpenaiChat
-            && let Some(model) = fields.models.iter().find(|x| x.id == m.model)
-            && !model.reasoning_effort.is_empty()
-        {
-            let efforts = fields.protocol.efforts(&model.reasoning_effort);
-            if !efforts.contains(&m.reasoning_effort) {
-                invalid(
-                    "commands.reasoning_effort",
-                    format!(
-                        "is {:?}, which {} does not take: pick one of {}",
-                        m.reasoning_effort,
-                        m.model,
-                        efforts.join(", ")
-                    ),
-                )?;
-            }
-        }
         range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
         // R-27: only a built-in tool can be switched off here, and never `just_dictation`, which
         // keeps every command one step from plain text (R-8a, R-23).
@@ -290,12 +253,6 @@ impl Config {
             }
         }
         let a = &self.answers;
-        let fields = self.role_provider(Role::Cleanup, "answers.provider", &a.provider, path)?;
-        named("answers.model", &a.model)?;
-        if !a.endpoint.is_empty() {
-            scheme("answers.endpoint", &a.endpoint, fields.protocol.schemes())?;
-        }
-        named("answers.reasoning_effort", &a.reasoning_effort)?;
         range("answers.deadline_ms", a.deadline_ms, 1000, 30_000)?;
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
@@ -361,6 +318,157 @@ impl Config {
 }
 
 impl Config {
+    /// `[models]` (spec 560): each section names a provider and model together (R-21a), and
+    /// each task's model is one that can do tasks (R-19), calls tools for commands (spec 27,
+    /// R-25), and takes the level asked (R-12, R-13).
+    fn validate_models(&self, path: &Path) -> Result<(), ConfigError> {
+        let invalid = |key: String, message: String| {
+            Err(ConfigError::Invalid {
+                path: path.to_owned(),
+                key: self.key_in_file(key),
+                message,
+            })
+        };
+        for (name, section) in &self.models {
+            let at = format!("{MODELS}.{name}");
+            match (&section.provider, &section.model) {
+                (Some(_), None) | (None, Some(_)) => invalid(
+                    at.clone(),
+                    "names a provider without a model or a model without a provider: name both, \
+                     or neither to use the default model"
+                        .to_owned(),
+                )?,
+                (None, None) if name == DEFAULT_MODEL => invalid(
+                    at.clone(),
+                    "needs a provider and a model: the model every task uses".to_owned(),
+                )?,
+                (None, None) if section.endpoint.is_some() => invalid(
+                    format!("{at}.endpoint"),
+                    "is set without a provider: name the provider and model it is for".to_owned(),
+                )?,
+                _ => {}
+            }
+            if let Some(reasoning) = &section.reasoning
+                && !REASONING_LEVELS.contains(&reasoning.as_str())
+            {
+                invalid(
+                    format!("{at}.reasoning"),
+                    format!(
+                        "is {reasoning:?}: write one of {}",
+                        REASONING_LEVELS.join(", ")
+                    ),
+                )?;
+            }
+        }
+        for task in Task::ALL {
+            let t = self.task(task);
+            let key = |field: &str| format!("{}.{field}", t.section);
+            // Commands call tools, so they need a provider that does tasks. Chat and email ask
+            // in words, as `[answers]` did on any cleanup provider (the server on this Mac, one
+            // added in Settings), so either role will do.
+            let fits = |entry: &ProviderEntry| {
+                entry.roles.contains(&Role::Commands)
+                    || (task != Task::Commands && entry.roles.contains(&Role::Cleanup))
+            };
+            let entry = match self.providers.get(&t.provider) {
+                Some(entry) if fits(entry) => entry,
+                found => {
+                    let fitting = self
+                        .providers
+                        .iter()
+                        .filter(|(_, e)| fits(e))
+                        .map(|(id, _)| id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let why = if found.is_some() {
+                        "which cannot do tasks"
+                    } else {
+                        "which is not in the catalogue"
+                    };
+                    return invalid(
+                        key("provider"),
+                        format!(
+                            "is {:?}, {why}: providers for tasks are {fitting}",
+                            t.provider
+                        ),
+                    );
+                }
+            };
+            if t.model.trim().is_empty() {
+                invalid(key("model"), "is empty".to_owned())?;
+            }
+            let schemes = entry.protocol.schemes();
+            if !schemes
+                .iter()
+                .any(|s| t.endpoint.starts_with(&format!("{s}://")))
+            {
+                invalid(
+                    key("endpoint"),
+                    format!(
+                        "is {:?}: it must start with {}://",
+                        t.endpoint,
+                        schemes.join(":// or ")
+                    ),
+                )?;
+            }
+            let listed = entry.models.iter().find(|m| m.id == t.model);
+            // R-25: a model the catalogue lists as not calling tools cannot run commands. A model
+            // it does not list is the user's to test (Settings says so).
+            if task == Task::Commands
+                && let Some(model) = listed
+                && !model.tools
+            {
+                invalid(
+                    key("model"),
+                    format!(
+                        "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
+                        t.model
+                    ),
+                )?;
+            }
+            // R-13: a catalogue model takes only the levels it lists; one it does not list takes
+            // any shared word (R-12).
+            if let (Some(reasoning), Some(model)) = (&t.reasoning, listed)
+                && !model.reasoning.contains(reasoning)
+            {
+                let takes = if model.reasoning.is_empty() {
+                    "takes no reasoning level: leave reasoning out".to_owned()
+                } else {
+                    format!("takes {}", model.reasoning.join(", "))
+                };
+                invalid(
+                    key("reasoning"),
+                    format!(
+                        "is {reasoning:?}, which {} does not take: it {takes}",
+                        t.model
+                    ),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A `[models]` key as the user's file writes it: an older file's `[commands] provider`
+    /// when `models` was derived from it (spec 560, R-33c).
+    fn key_in_file(&self, key: String) -> String {
+        if !self.legacy_models {
+            return key;
+        }
+        let Some(rest) = key.strip_prefix(&format!("{MODELS}.")) else {
+            return key;
+        };
+        let (section, field) = rest.split_once('.').unwrap_or((rest, ""));
+        let section = match section {
+            DEFAULT_MODEL => "answers",
+            other => other,
+        };
+        let field = match field {
+            "reasoning" => "reasoning_effort",
+            other => other,
+        };
+        format!("[{section}] {field}")
+    }
+
     /// The catalogue entry a role names, which must exist and fill that role (R-3, R-7).
     fn role_provider(
         &self,

@@ -265,17 +265,19 @@ pub struct Tasks {
     pub morning_latest: String,
 }
 
-/// `[answers]`: the answers model of Chat (specs/271-chat, R-14, R-24; PRD 7.2, Q-11).
+/// `[answers]`: Chat's deadline (specs/271-chat, R-24). Its model is the chat task's
+/// ([`Config::task`], spec 560).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Answers {
-    /// A provider in the catalogue with an OpenAI-compatible chat endpoint.
-    pub provider: String,
-    pub model: String,
-    /// Base URL, from the catalogue unless the file sets one.
+    /// An older file's answers model, read only to move it to `[models]` (spec 560, R-32).
     #[serde(default)]
-    pub endpoint: String,
-    /// Sent as `reasoning_effort`; `off` leaves the field out.
-    pub reasoning_effort: String,
+    pub(super) provider: Option<String>,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) endpoint: Option<String>,
+    #[serde(default)]
+    pub(super) reasoning_effort: Option<String>,
     /// From key release to the first word (R-24). 1000 to 30000.
     pub deadline_ms: u64,
 }
@@ -284,23 +286,92 @@ pub(super) fn default_answers() -> Answers {
     defaults().answers.clone()
 }
 
+/// A job that asks a language model something (spec 560, "Words used here"). Speech and
+/// cleanup are not tasks. A new task is one more variant here, and one more line in each
+/// `match` below: the config check, the resolver and Settings read this list (R-22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Task {
+    /// Stage 3 of a voice command: the tool call that fills its fields.
+    Commands,
+    /// Chat, the quick sheet's ask box and spoken questions.
+    Chat,
+    /// Mail drafts and summaries of mail (Q-4).
+    Email,
+}
+
+impl Task {
+    pub const ALL: [Task; 3] = [Task::Commands, Task::Chat, Task::Email];
+
+    /// Its override's name under `[models]`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Task::Commands => "commands",
+            Task::Chat => "chat",
+            Task::Email => "email",
+        }
+    }
+
+    /// The words Settings shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Task::Commands => "Voice commands",
+            Task::Chat => "Chat and questions",
+            Task::Email => "Email",
+        }
+    }
+
+    /// Its override's section, as `models.chat`.
+    pub fn section(self) -> String {
+        format!("{MODELS}.{}", self.key())
+    }
+}
+
+/// The `[models]` section, and the key of its default under it (spec 560, R-20).
+pub const MODELS: &str = "models";
+pub const DEFAULT_MODEL: &str = "default";
+
+/// `[models.default]` or a task's override (R-20, R-21). Every key is optional in the file, so
+/// the config check can name what is missing (R-21a).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TaskModel {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Another endpoint for this provider; the catalogue's when unset.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// A shared word ([`REASONING_LEVELS`]); unset sends no reasoning field (R-11c).
+    #[serde(default)]
+    pub reasoning: Option<String>,
+}
+
+/// The provider, model, endpoint and reasoning level a task uses (R-20 to R-21c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTask {
+    pub provider: String,
+    pub model: String,
+    /// The base URL: the section's own, else the provider's catalogue endpoint.
+    pub endpoint: String,
+    /// A shared word, or `None` for no reasoning field at all (R-11c).
+    pub reasoning: Option<String>,
+    /// The section it comes from, as `models.default`, for messages.
+    pub section: String,
+}
+
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Commands {
-    /// The Commands model (R-25, C-3): a provider in the catalogue that can do commands (an
-    /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3. Each
-    /// key is optional: a file that names only some of them (a `[commands]` section Settings
-    /// added to an older file) takes the default file's for the rest.
-    #[serde(default = "default_commands_provider")]
-    pub provider: String,
-    #[serde(default = "default_commands_model")]
-    pub model: String,
-    /// Base URL, from the catalogue unless the file sets one.
+    /// An older file's Commands model, read only to move it to `[models]` (spec 560, R-32).
+    /// Stage 3's model is the commands task's ([`Config::task`]).
     #[serde(default)]
-    pub endpoint: String,
-    /// Sent as `reasoning_effort`; `off` leaves the field out.
-    #[serde(default = "default_commands_effort")]
-    pub reasoning_effort: String,
+    pub(super) provider: Option<String>,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) endpoint: Option<String>,
+    #[serde(default)]
+    pub(super) reasoning_effort: Option<String>,
     /// From key release to the card (R-20). 500 to 20000.
     #[serde(default = "default_commands_deadline")]
     pub deadline_ms: u64,
@@ -318,18 +389,6 @@ pub struct Commands {
 
 fn default_day() -> DayConfig {
     defaults().commands.day.clone()
-}
-
-fn default_commands_provider() -> String {
-    defaults().commands.provider.clone()
-}
-
-fn default_commands_model() -> String {
-    defaults().commands.model.clone()
-}
-
-fn default_commands_effort() -> String {
-    defaults().commands.reasoning_effort.clone()
 }
 
 fn default_commands_deadline() -> u64 {

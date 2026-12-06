@@ -22,6 +22,8 @@ R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill 
 Amended on 5 December 2026 for the mark when something waits (D-16, R-12), for the owner's
 three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up),
 and when slice 5 agreed the waiting command (R-12, R-47).
+Amended on 6 December 2026 for R-50's first frame, measured on the frame that shows the
+dictation, Hyper's while Hyper draws it (D-21).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -493,7 +495,13 @@ its answers.
   empty panel stays on screen at rest with the native bubble, transparent, without its shadow and
   letting every click through, at the pill's size beside the bubble (amended 3 December 2026: with
   the panel ordered out the first frame took 158 ms against 112 ms for the bead, because WebKit is
-  slow to wake an ordered-out panel; kept on screen, 87 ms against 94 ms). They are measured on the owner's Mac before the native bubble
+  slow to wake an ordered-out panel; kept on screen, 87 ms against 94 ms). Amended 6 December 2026
+  (D-21): the first-frame criterion is measured on the first frame that shows the dictation on
+  screen: Hyper's first listening frame while Hyper draws the dictation (as built on 6 December
+  2026, where the web pill draws nothing, R-48), or the pill's first frame where the pill draws
+  it; either way key-down to that frame is no slower than the 0.1 pill's first frame, 87.0 ms
+  median as measured on 4 December 2026 (`docs/results/2026-12-04-hyper-gate-3.md`) (owner,
+  6 December 2026). They are measured on the owner's Mac before the native bubble
   merges (owner, 2 December 2026). The Swift part is built by `cargo build` on macOS, also in CI's
   macOS job, and needs no Apple Developer account: it is linked into the same binary and signed as
   today (`docs/RELEASING.md`).
@@ -817,3 +825,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
 | D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
 | D-20 | At the exact bottom centre the sheet and the pill's cards open straight up, centred above Hyper, instead of leaning left; every other edge place keeps leaning, always fully on screen (R-10, R-38, R-48, AC-4, AC-18) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Straight up" |
+| D-21 | R-50's first-frame criterion is measured on the first frame that shows the dictation: Hyper's first listening frame while Hyper draws the dictation, or the pill's first frame where the pill draws it, no slower than the 0.1 pill's first frame (87.0 ms median, 4 December 2026). Since PR 506 the web pill draws nothing while Hyper shows, so the rule as first written could not be measured (`docs/results/2026-12-05-hyper-gate-96.md`). The dictation look is under review by the owner (relayed, not decided), and the rule is written to hold either way (R-50) | Owner, 6 December 2026, said directly to the style coordinator by picking an option: asked whether the rule should now be about Hyper's first frame, he picked "Yes, measure Hyper" (the other options were a tighter 60 ms figure and dropping the rule) |

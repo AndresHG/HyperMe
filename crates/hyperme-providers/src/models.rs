@@ -17,8 +17,9 @@ pub struct ModelMenu {
 }
 
 /// The menu for `provider`. Asks the provider for its list only when its catalogue entry says
-/// it can list, its protocol is the chat protocol, and its key is there (or it needs none), so
-/// choosing never sends anything to a provider without a key (R-30).
+/// it can list, its protocol has OpenAI's `GET /models` (the chat protocol, and OpenAI's
+/// Responses API: spec 560, R-53), and its key is there (or it needs none), so choosing never
+/// sends anything to a provider without a key (R-30).
 pub async fn model_menu(
     config: &Config,
     provider: &str,
@@ -31,7 +32,11 @@ pub async fn model_menu(
         };
     };
     let mut models: Vec<String> = entry.models.iter().map(|m| m.id.clone()).collect();
-    let can_list = entry.list_models && entry.protocol == Protocol::OpenaiChat;
+    let can_list = entry.list_models
+        && matches!(
+            entry.protocol,
+            Protocol::OpenaiChat | Protocol::OpenaiResponses
+        );
     let key = match keys.get(config.key_account(provider)) {
         Ok(Some(key)) => Some(key),
         Ok(None) if !entry.key_required => Some(String::new()),

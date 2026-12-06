@@ -117,13 +117,13 @@ pub fn free_credit_line(config: &Config) -> Option<String> {
 /// the catalogue.
 pub fn other_key_notes(config: &Config, role: Role) -> Vec<String> {
     let in_use = match role {
-        Role::Speech => &config.speech.provider,
-        Role::Cleanup => &config.cleanup.provider,
-        Role::Commands => &config.commands.provider,
+        Role::Speech => config.speech.provider.clone(),
+        Role::Cleanup => config.cleanup.provider.clone(),
+        Role::Commands => config.task(crate::config::Task::Commands).provider,
     };
     config
         .providers_for(role)
-        .filter(|(id, _)| id != in_use)
+        .filter(|(id, _)| *id != in_use)
         .filter_map(|(_, entry)| {
             entry.key_note.as_ref().map(|note| {
                 format!(

@@ -7,7 +7,7 @@ use std::time::Duration;
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::ToolRegistry;
-use hyperme_core::config::Config;
+use hyperme_core::config::{Config, Task, TaskModel};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::ErrorKind;
 use hyperme_providers::any;
@@ -426,13 +426,19 @@ async fn failures_name_the_status_and_never_the_key() {
     assert!(!format!("{:?}", responses(&base, "off")).contains(KEY));
 }
 
-/// A config whose Commands model is on `provider` at `endpoint`.
-fn config_with(provider: &str, model: &str, effort: &str, endpoint: &str) -> Config {
+/// A config whose commands task is `provider`'s `model` at `level`, at `endpoint` (spec 560:
+/// `[models.commands]`).
+fn config_with(provider: &str, model: &str, level: &str, endpoint: &str) -> Config {
     let mut config = Config::default();
-    config.commands.provider = provider.to_owned();
-    config.commands.model = model.to_owned();
-    config.commands.reasoning_effort = effort.to_owned();
-    config.commands.endpoint = endpoint.to_owned();
+    config.models.insert(
+        "commands".to_owned(),
+        TaskModel {
+            provider: Some(provider.to_owned()),
+            model: Some(model.to_owned()),
+            endpoint: Some(endpoint.to_owned()),
+            reasoning: Some(level.to_owned()),
+        },
+    );
     config
 }
 
@@ -444,8 +450,8 @@ fn keys(config: &Config) -> MemorySecretStore {
     keys
 }
 
-/// AC-5 and AC-6: both entries are Commands providers on the OpenAI and Anthropic keys, and
-/// Settings' Test runs against each.
+/// AC-5 and AC-6, as amended by spec 560 (R-30): Claude's and OpenAI's own APIs are the
+/// `anthropic` and `openai` entries, on their keys, and Settings' Test runs against each.
 #[tokio::test]
 async fn settings_test_runs_on_both_protocols() {
     let (base, requests) = serve(
@@ -453,7 +459,7 @@ async fn settings_test_runs_on_both_protocols() {
         messages_call("just_dictation", json!({"text": "test"})),
     )
     .await;
-    let config = config_with("anthropic-messages", "claude-haiku-5-5", "off", &base);
+    let config = config_with("anthropic", "claude-haiku-5-5", "off", &base);
     any::check_commands(&config, &keys(&config))
         .unwrap()
         .await
@@ -465,7 +471,7 @@ async fn settings_test_runs_on_both_protocols() {
         responses_call("just_dictation", r#"{"text":"test"}"#),
     )
     .await;
-    let config = config_with("openai-responses", "gpt-6-luna", "low", &base);
+    let config = config_with("openai", "gpt-6-luna", "low", &base);
     any::check_commands(&config, &keys(&config))
         .unwrap()
         .await
@@ -473,60 +479,64 @@ async fn settings_test_runs_on_both_protocols() {
     assert!(requests.lock().unwrap()[0].starts_with("POST /v1/responses"));
 }
 
-/// The default config file with `section`'s provider and model replaced.
-fn with_provider(section: &str, provider: &str, model: &str) -> String {
-    let default = hyperme_core::config::DEFAULT_CONFIG;
-    let at = default.find(section).unwrap();
-    let (head, tail) = default.split_at(at);
-    let tail = tail
-        .replacen(
-            "provider = \"groq\"",
-            &format!("provider = \"{provider}\""),
-            1,
-        )
-        .replacen(
-            "model = \"openai/gpt-oss-20b\"",
-            &format!("model = \"{model}\""),
-            1,
-        );
-    format!("{head}{tail}")
-}
+/// Spec 560, R-11, R-11a and R-11c (slice 1a's mapping onto the existing clients): a task's
+/// shared level reaches each API its own way. `off` is `disabled` on Haiku, `between_tools` on
+/// Sonnet and `reasoning.effort: none` on Luna; a level is adaptive thinking or
+/// `reasoning.effort`; no level sends no thinking field.
+#[tokio::test]
+async fn shared_levels_reach_each_api_its_own_way() {
+    let sent = async |provider: &str, model: &str, level: &str, answer: Answer| {
+        let (base, requests) = serve(models(), answer).await;
+        let config = config_with(provider, model, level, &base);
+        any::check_commands(&config, &keys(&config))
+            .unwrap()
+            .await
+            .unwrap();
+        body(&requests.lock().unwrap()[0])
+    };
+    let claude = || messages_call("just_dictation", json!({"text": "test"}));
+    let luna = || responses_call("just_dictation", r#"{"text":"test"}"#);
 
-/// AC-5: the two entries share the OpenAI and Anthropic keys, and can only do commands.
-#[test]
-fn the_entries_are_for_commands_on_existing_keys() {
-    let config = Config::default();
-    assert_eq!(
-        config.key_account("openai-responses"),
-        config.key_account("openai")
+    let haiku_off = sent("anthropic", "claude-haiku-5-5", "off", claude()).await;
+    assert_eq!(haiku_off["thinking"], json!({"type": "disabled"}));
+    let sonnet_off = sent("anthropic", "claude-sonnet-5-5", "off", claude()).await;
+    assert_eq!(sonnet_off["thinking"], json!({"type": "between_tools"}));
+    let haiku_low = sent("anthropic", "claude-haiku-5-5", "low", claude()).await;
+    assert_eq!(haiku_low["thinking"], json!({"type": "adaptive"}));
+    assert_eq!(haiku_low["output_config"]["effort"], "low");
+    // No level at all: a default model without one, which no override changes (R-21b would
+    // give an override the model's first level).
+    let (base, requests) = serve(models(), claude()).await;
+    let mut config = Config::default();
+    config.models.insert(
+        "default".to_owned(),
+        TaskModel {
+            provider: Some("anthropic".to_owned()),
+            model: Some("claude-haiku-5-5".to_owned()),
+            endpoint: Some(base),
+            reasoning: None,
+        },
     );
-    assert_eq!(
-        config.key_account("anthropic-messages"),
-        config.key_account("anthropic")
-    );
-    for provider in ["openai-responses", "anthropic-messages"] {
-        let text = with_provider("[cleanup]", provider, "x");
-        let error = Config::parse(&text, std::path::Path::new("config.toml"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("cannot do cleanup"), "{error}");
-        assert!(
-            error.contains("groq"),
-            "names the providers that can: {error}"
-        );
-    }
-    let text = with_provider("[commands]", "anthropic-messages", "claude-haiku-5-5");
-    let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
-    assert_eq!(config.commands.provider, "anthropic-messages");
+    any::check_commands(&config, &keys(&config))
+        .unwrap()
+        .await
+        .unwrap();
+    let unset = body(&requests.lock().unwrap()[0]);
+    assert!(unset.get("thinking").is_none(), "{unset}");
+
+    let luna_off = sent("openai", "gpt-6-luna", "off", luna()).await;
+    assert_eq!(luna_off["reasoning"]["effort"], "none");
+    let luna_medium = sent("openai", "gpt-6-luna", "medium", luna()).await;
+    assert_eq!(luna_medium["reasoning"]["effort"], "medium");
 }
 
 /// AC-7: the default Commands model is unchanged.
 #[test]
 fn the_default_commands_model_is_unchanged() {
-    let config = Config::default();
-    assert_eq!(config.commands.provider, "groq");
-    assert_eq!(config.commands.model, "openai/gpt-oss-20b");
-    assert_eq!(config.commands.reasoning_effort, "low");
+    let task = Config::default().task(Task::Commands);
+    assert_eq!(task.provider, "groq");
+    assert_eq!(task.model, "openai/gpt-oss-20b");
+    assert_eq!(task.reasoning.as_deref(), Some("low"));
 }
 
 /// The app's wiring: a Commands provider on another protocol builds that model, with the
@@ -534,7 +544,7 @@ fn the_default_commands_model_is_unchanged() {
 #[test]
 fn command_models_builds_the_protocol_named() {
     let config = config_with(
-        "anthropic-messages",
+        "anthropic",
         "claude-haiku-5-5",
         "low",
         "https://api.anthropic.com/v1",
@@ -546,54 +556,41 @@ fn command_models_builds_the_protocol_named() {
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
 }
 
-/// Issue #547, review: Settings offers a model exactly the efforts its protocol takes, and the
-/// config refuses another, so Sonnet 5.5 never gets `off` and Responses never gets an `off`
-/// that would mean the model's default.
+/// Issue #547, review, as amended by spec 560 (R-10, R-13): each model lists the levels it
+/// takes in the shared words, and the config refuses another, naming the section, the model and
+/// its levels; Sonnet's and Luna's `off` are their own ways of not thinking.
 #[test]
-fn efforts_are_the_ones_the_model_takes() {
+fn levels_are_the_ones_the_model_takes() {
     let config = Config::default();
-    let efforts = |provider: &str, model: &str| {
-        let entry = config.provider(provider).unwrap();
-        let listed = &entry
-            .models
-            .iter()
-            .find(|m| m.id == model)
-            .unwrap()
-            .reasoning_effort;
-        entry.protocol.efforts(listed)
-    };
-    assert_eq!(
-        efforts("anthropic-messages", "claude-sonnet-5-5"),
-        ["between-tools", "low", "medium", "high"]
-    );
-    assert_eq!(
-        efforts("anthropic-messages", "claude-haiku-5-5"),
-        ["off", "low", "medium", "high"]
-    );
-    assert_eq!(
-        efforts("openai-responses", "gpt-6-luna"),
-        ["none", "low", "medium", "high"]
-    );
-    // The chat protocol keeps "off" first, as before.
-    assert_eq!(efforts("groq", "openai/gpt-oss-20b")[0], "off");
+    let model = |provider: &str, id: &str| config.listed_model(provider, id).unwrap().clone();
+    let sonnet = model("anthropic", "claude-sonnet-5-5");
+    assert_eq!(sonnet.reasoning, ["off", "low", "medium", "high"]);
+    assert_eq!(sonnet.reasoning_off.as_deref(), Some("between_tools"));
+    let luna = model("openai", "gpt-6-luna");
+    assert_eq!(luna.reasoning, ["off", "low", "medium", "high"]);
+    assert_eq!(luna.reasoning_off.as_deref(), Some("none"));
+    // gpt-oss cannot stop thinking; cleanup's menu keeps "off" first, as before.
+    let oss = model("groq", "openai/gpt-oss-20b");
+    assert_eq!(oss.reasoning, ["low", "medium", "high"]);
+    assert_eq!(oss.cleanup_efforts()[0], "off");
 
-    let with_effort = |provider: &str, model: &str, effort: &str| {
-        let text = with_provider("[commands]", provider, model).replacen(
-            "reasoning_effort = \"low\"\n# From key release to the card",
-            &format!("reasoning_effort = \"{effort}\"\n# From key release to the card"),
-            1,
-        );
-        Config::parse(&text, std::path::Path::new("config.toml"))
+    let with_level = |provider: &str, model: &str, level: &str| {
+        Config::parse(
+            &format!(
+                "{}\n[models.commands]\nprovider = \"{provider}\"\nmodel = \"{model}\"\n\
+                 reasoning = \"{level}\"\n",
+                hyperme_core::config::DEFAULT_CONFIG
+            ),
+            std::path::Path::new("config.toml"),
+        )
     };
-    let refused = with_effort("anthropic-messages", "claude-sonnet-5-5", "off")
+    let refused = with_level("anthropic", "claude-sonnet-5-5", "xhigh")
         .unwrap_err()
         .to_string();
-    assert!(refused.contains("commands.reasoning_effort"), "{refused}");
-    assert!(refused.contains("between-tools"), "{refused}");
-    assert!(with_effort("openai-responses", "gpt-6-luna", "off").is_err());
-    let ok = with_effort("anthropic-messages", "claude-haiku-5-5", "off").unwrap();
-    assert_eq!(ok.commands.reasoning_effort, "off");
-    assert!(with_effort("anthropic-messages", "claude-sonnet-5-5", "between-tools").is_ok());
+    assert!(refused.contains("models.commands.reasoning"), "{refused}");
+    assert!(refused.contains("off, low, medium, high"), "{refused}");
+    assert!(with_level("groq", "openai/gpt-oss-20b", "off").is_err());
+    assert!(with_level("anthropic", "claude-sonnet-5-5", "off").is_ok());
 }
 
 /// R-21 as amended (#547): beside a Commands model on the Messages API, the cleanup fallback is
@@ -611,7 +608,7 @@ async fn a_failing_messages_model_falls_back_to_chat() {
             "name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"Call the dentist\"}]}"}}]}}]}),
     );
     let (spare, spare_requests) = serve(models(), chat_answer).await;
-    let mut config = config_with("anthropic-messages", "claude-haiku-5-5", "off", &claude);
+    let mut config = config_with("anthropic", "claude-haiku-5-5", "off", &claude);
     config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
         provider: "openai".to_owned(),
         model: "gpt-6-luna".to_owned(),
