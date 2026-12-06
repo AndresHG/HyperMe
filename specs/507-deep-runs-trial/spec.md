@@ -1,8 +1,8 @@
 # Deep runs: the trial (deep reply drafts in the user's own Claude Code)
 
-**Status:** approved by the owner, 6 December 2026: "Approve the plan" (relayed by the 0.3
-coordinator), then "Approve the spec" in his own words in this session, after reading the terms
-sentence of section 12, which he acknowledged. He asked for the strongest process: "a very
+**Status:** approved by the owner, 6 December 2026: "Approve the plan" with his own button in the
+0.3 coordinator's session, and "Approve the spec" with his own button in the spec's session, each
+after reading the terms sentence of section 12, which he acknowledged. He asked for the strongest process: "a very
 important feature that we will be using in a lot of places". Two rounds of architect and critic
 passes in clean contexts and the General Coordinator's build-path check (section 14). **No date
 and no build yet:** it is built after 0.3's own work and #561, and the trial day waits for his word
@@ -594,13 +594,16 @@ coordinator:
   project of his may come later, on his word. Never named in the repository, issues or pull
   requests.
 - **Q-1a. The agent's questions on a card:** yes (decided earlier the same day).
-- **Q-1b. Tools HyperMe can't tell only read:** allowed with the A key, against the recommendation
-  to refuse them; every guard kept (R-24 to R-31: never Enter, not when the arguments carry mail
+- **Q-1b. Tools HyperMe can't tell only read:** allowed with the A key, his choice against the
+  safer default of refusing them; every guard of R-24 kept (R-24 to R-31: never Enter, not when the arguments carry mail
   words or were cut, the 500 ms guard, the cap).
 - **Q-2. How asks reach the card:** first the small helper (a), unless research found a better
-  established pattern. The research (section 5) found route (b), the way Anthropic's own Agent SDK
-  and the largest Rust wrapper take asks, and he chose it: the stdio permission prompt, with golden
-  fixtures, a tested version range, failing closed, and no helper or socket (R-21).
+  established pattern. The research (section 5) found route (b), and he chose it: HyperMe speaks
+  the stdio control messages to his own, unmodified `claude` binary, the same protocol Anthropic's
+  Agent SDK uses, and **never embeds or uses the Agent SDK itself** (with a plan login it would not
+  fit the terms, section 5). No helper, no socket. Its guards stay: the tested version range
+  (R-12), golden fixtures from Part A (A-15, in the gate), failing closed (section 7), and every ask
+  answered exactly once (R-22).
 - **Q-3. Card limits:** as written.
 - **Q-4. The card's words:** as written.
 
