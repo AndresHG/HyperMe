@@ -11,7 +11,8 @@ Builds from before 327 stop at launch with "unknown field". That includes the 0.
 | `[history]` | the lines `keep_chats = …`, `chats_retention_days = …` and `keep_usage = …` | changed Keep chats, how long chats are kept, or Keep usage stats (Settings → Privacy) |
 | `[preview]` | the whole section: the `[preview]` line, `v0_2 = …` and `v0_3 = …` | turned on the 0.2 preview (Settings → Advanced, until it was removed on 4 December 2026) or the 0.3 preview |
 | `[commands]` | the whole section, with every `[[commands.keywords]]` and `[commands.day]` block under it, including `off = …` | chose a Voice commands model or turned a tool off (Settings → AI models → Voice commands), or added command settings by hand |
-| `[providers.<name>]` | `"commands"` from a provider's `roles`, and the line `tools = …` from its models | gave a provider of your own the commands role by hand |
+| `[providers.<name>]` | `"commands"` or `"tasks"` from a provider's `roles`, and the lines `tools = …`, `reasoning = …` and `reasoning_off = …` from its models | gave a provider of your own the commands role by hand |
+| `[models]` | the whole section: every `[models.default]`, `[models.commands]`, `[models.chat]` and `[models.email]` block. A build from spec 560 on moved your Voice commands and Chat models there and left the old lines in `[commands]` and `[answers]` commented out under a line naming where they went: remove the `# ` before them, or put back `config.toml.before-models`, the copy it kept | updated to a build with spec 560 (it moves them once), or set a task's model |
 | `[edit]` | the whole section | added voice-edit settings by hand (no Settings row yet) |
 | `[answers]` | the whole section | added Chat answer settings by hand (no Settings row yet) |
 | `[[connectors.accounts]]` | the lines `default_repo = …` and `repos = …` | set a GitHub account's repositories (Settings → Connectors → GitHub) |

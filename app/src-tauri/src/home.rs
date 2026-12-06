@@ -414,8 +414,9 @@ mod window {
     /// Home's state while the app runs.
     #[derive(Default)]
     pub struct HomeState {
-        /// The violet dot on Home in the sidebar (R-22).
-        attention: bool,
+        /// Today holds something the owner has not seen (spec 92, R-21): Today's part of the mark
+        /// on Hyper. Home's sidebar dot shows the whole mark (spec 391, AC-12).
+        today_new: bool,
         /// The app in front before Home took focus, for Paste again (R-15).
         front_app: Option<FrontApp>,
         /// The personal dictionary, when the app holds one (R-21): the dictionary file (#93,
@@ -611,18 +612,24 @@ mod window {
         }
     }
 
-    /// Shows or hides the violet dot on Home in the sidebar (R-22). For other modules.
-    pub fn set_attention(app: &AppHandle, on: bool) {
-        state(app).attention = on;
-        let _ = events::HomeAttention(on).emit_to(app, HOME);
-        // Today's new items are part of the mark on Hyper (spec 391, R-12).
+    /// Records whether Today holds something new (spec 92, R-21). It is Today's part of the mark
+    /// on Hyper (spec 391, R-12), which then decides Home's dot. For other modules.
+    pub fn set_today_new(app: &AppHandle, on: bool) {
+        state(app).today_new = on;
         crate::waiting_mark::refresh(app);
     }
 
-    /// Whether the violet dot is on: something arrived that the owner has not seen. The quick
-    /// sheet's ring follows the same state (spec 391, R-13, R-14). For other modules.
-    pub fn attention(app: &AppHandle) -> bool {
-        state(app).attention
+    /// Whether Today holds something the owner has not seen: the mark reads it as Today's part,
+    /// and the quick sheet opens on it (spec 391, R-12, R-14). For other modules.
+    pub fn today_new(app: &AppHandle) -> bool {
+        state(app).today_new
+    }
+
+    /// Shows or hides the violet dot on Home in the sidebar (R-22). Only the mark on Hyper calls
+    /// this, so the dot follows the whole mark: Today's new items and unseen waiting items (spec
+    /// 391, R-13, AC-12).
+    pub fn show_dot(app: &AppHandle, on: bool) {
+        let _ = events::HomeAttention(on).emit_to(app, HOME);
     }
 
     /// Makes the open page reload a block or a section (R-22). For other modules.
@@ -644,15 +651,11 @@ mod window {
         blocks()
     }
 
-    /// Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-    /// load.
+    /// The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load.
     #[tauri::command]
     #[specta::specta]
-    pub fn home_attention(app: AppHandle, on: Option<bool>) -> bool {
-        if let Some(on) = on {
-            set_attention(&app, on);
-        }
-        state(&app).attention
+    pub fn home_attention() -> bool {
+        crate::waiting_mark::on()
     }
 
     #[tauri::command]
@@ -786,7 +789,7 @@ mod window {
     }
 
     /// What the page needs to know once (R-19, R-21).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename = "HomeInfo")]
     pub struct Info {
         /// History is on; while it is off, History lists only failed items with audio.
@@ -795,6 +798,9 @@ mod window {
         /// How many settings in config.toml this version does not know and ignores (#327),
         /// for the note at the top of Home; the Setup check lists them.
         pub unknown_settings: u32,
+        /// The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+        /// "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+        pub dictation_key: String,
     }
 
     /// The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
@@ -808,11 +814,12 @@ mod window {
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_info(app: AppHandle) -> Info {
+        let config = crate::runtime::config(&app).ok();
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
-            unknown_settings: crate::runtime::config(&app)
-                .map_or(0, |c| c.unknown_keys().len() as u32),
+            unknown_settings: config.as_ref().map_or(0, |c| c.unknown_keys().len() as u32),
+            dictation_key: crate::bubble::dictation_key(config.as_deref()),
         }
     }
 

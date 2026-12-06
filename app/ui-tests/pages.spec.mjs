@@ -735,6 +735,30 @@ test('settings', async ({ page }) => {
   expect(layout).toEqual({ scrollTop: 0, mics: 2, inside: true });
 });
 
+// Spec 391, R-11 (#454): General has "Reset position", as the menu does, only with the native
+// bubble; its quiet button calls the same reset as the menu item.
+test('settings-general-reset-position-without-bubble', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: false }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  await expect(page.locator('#general .row').first()).toBeVisible();
+  await expect(page.locator('#general .row[data-words^="reset position"]')).toHaveCount(0);
+});
+
+test('settings-general-reset-position', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockSettingsPatch = { bubble: true }; });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('general'));
+  const row = page.locator('#general .card-rows > .row[data-words^="reset position"]');
+  await expect(row.locator('.what')).toHaveText(/^Reset position\s*Put Hyper back at the bottom centre\.$/);
+  const button = row.getByRole('button', { name: 'Reset position', exact: true });
+  await expect(button).not.toHaveClass(/primary|main/);
+  await page.evaluate(() => { window.__mockCalls = []; });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => window.__mockCalls)).toContain('bubble_reset_position');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+});
+
 // The AI models pages (spec 257, R-16 to R-20), after docs/ux/settings-models/.
 for (const name of ['speech', 'language']) {
   test(`settings-${name}`, async ({ page }) => {
@@ -856,6 +880,83 @@ test('controls-primary-parity', async ({ page }) => {
   expect(states.css).toEqual(states.svelte);
   expect(states.svelte.disabledPressed).toEqual(states.svelte.disabled);
   expect(states.svelte.pressed.bg).toBe(await token(page, '--color-accent-strong'));
+});
+
+// Issue 525, AC-1 (docs/DESIGN.md, "Behaviour"): onboarding's disabled primary button looks like
+// its disabled default button: label in --color-label-tertiary, no accent fill, and no change on
+// hover or press.
+test('onboarding-disabled-primary', async ({ page }) => {
+  await page.addInitScript(() => { window.__mockOverrides = { onboarding_can_continue: false }; });
+  await open(page, 'onboarding.html#welcome', { width: 640, height: 620 });
+  const next = page.locator('#next');
+  await expect(next).toBeDisabled();
+  await page.evaluate(() => {
+    const off = document.createElement('button');
+    off.id = 'plain-off';
+    off.disabled = true;
+    off.textContent = 'Off';
+    document.querySelector('footer').prepend(off);
+  });
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderColor, color: s.color, opacity: s.opacity }; };
+  const plain = await page.locator('#plain-off').evaluate(look);
+  const rest = await next.evaluate(look);
+  expect(rest).toEqual(plain);
+  expect(rest.bg).not.toBe(await token(page, '--color-accent'));
+  expect(rest.color).toBe(await token(page, '--color-label-tertiary'));
+  await next.hover();
+  expect(await next.evaluate(look)).toEqual(rest);
+  const box = await next.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await next.evaluate(look)).toEqual(rest);
+  await page.mouse.up();
+});
+
+// Issue 525, AC-2: the pill card's disabled main button (Copy while an answer is still coming)
+// has no accent fill and looks like the card's other disabled button (Paste): the pill's button
+// fill, its label in --color-pill-label-tertiary, unchanged when pressed.
+test('pill-disabled-main', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'answer', thread: 7, title: 'Trip?', text: 'Thinking…', done: false, failed: null }));
+  const copy = page.locator('#card button.main', { hasText: 'Copy' });
+  const paste = page.locator('#card button', { hasText: 'Paste' });
+  await expect(copy).toBeDisabled();
+  await expect(paste).toBeDisabled();
+  const look = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color, opacity: s.opacity }; };
+  const off = await copy.evaluate(look);
+  expect(off).toEqual(await paste.evaluate(look));
+  expect(off.bg).not.toBe(await token(page, '--color-accent'));
+  expect(off.bg).toBe(await token(page, '--color-pill-hover'));
+  expect(off.color).toBe(await token(page, '--color-pill-label-tertiary'));
+  expect(off.opacity).toBe('1');
+  const box = await copy.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  expect(await copy.evaluate(look)).toEqual(off);
+  await page.mouse.up();
+});
+
+// Issue 516, AC-1 and AC-2: Home's sidebar hint and Chat's composer hint name the user's own
+// dictation key (here Right Option) as the bubble's label does (spec 391, R-3); Rust names it
+// (`bubble::key_name`). AC-3: a key changed in Settings shows once Settings closes.
+test('home-dictation-key', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+      ],
+      home_info: { history: true, dictionary: true, unknown_settings: 0, dictation_key: 'Right Option' },
+    };
+  });
+  await open(page, 'home.html#chat');
+  const sidebar = page.locator('nav .hint');
+  await expect(sidebar).toHaveText('Hold Right Option to dictate. Say "Hyper, …" for a command.');
+  await expect(page.locator('#chat .hint', { hasText: 'to dictate' })).toHaveText('↵ to send · ⇧↵ for a new line · hold Right Option to dictate');
+  await page.evaluate(() => window.openSettings('shortcuts'));
+  await page.evaluate(() => { window.__mockOverrides.home_info = { ...window.__mockOverrides.home_info, dictation_key: '⌃⌥Space' }; });
+  await page.evaluate(() => window.closeSettings());
+  await expect(sidebar).toHaveText('Hold ⌃⌥Space to dictate. Say "Hyper, …" for a command.');
 });
 
 // Spec 271, slice 5 (AC-5, AC-6, AC-9 render half, AC-10 page line): Chat in Home, second with
@@ -2700,8 +2801,10 @@ test('insights-reset', async ({ page }) => {
 
 // #369: the Dictionary page shows one row per word, its misspellings beside it. Saves echo what
 // the page sends, so each check reads the entries `dictionary_save` got. `window.__dictStore`
-// changes the stored list behind the page's back (a word learned, or fixed from History), and
-// `slowSave` makes each save take a while, to race two changes.
+// changes the stored list behind the page's back (a word learned, or fixed from History),
+// `slowSave` makes each save take a while, to race two changes, and `learnAfterRead` stores a list
+// just after the page's next read, before its save (#373). A save whose base is no longer the
+// stored list is refused, as the store does; `refuseSaves` refuses every save.
 async function openDictionary(page, view = {}, overrides = {}) {
   await page.addInitScript(({ view, overrides }) => {
     const base = {
@@ -2718,10 +2821,17 @@ async function openDictionary(page, view = {}, overrides = {}) {
     // The order saves and the other dictionary commands finish in.
     window.__dictLog = [];
     let failures = overrides.failSaves ?? 0;
+    window.__learnAfterRead = (entries) => (learnAfterRead = entries);
+    let learnAfterRead = null;
     window.__mockOverrides = {
-      dictionary_view: () => current,
-      dictionary_save: async ({ entries }) => {
+      dictionary_view: () => {
+        const read = current;
+        if (learnAfterRead) [current, learnAfterRead] = [{ ...current, entries: learnAfterRead }, null];
+        return read;
+      },
+      dictionary_save: async ({ base, entries }) => {
         if (overrides.slowSave) await wait(300);
+        if (overrides.refuseSaves || JSON.stringify(base) !== JSON.stringify(current.entries)) return null;
         if (failures > 0) {
           failures--;
           throw 'The dictionary could not be saved.';
@@ -2938,6 +3048,41 @@ test('dictionary-keeps-words-added-elsewhere', async ({ page }) => {
     { written: 'Quorbit', heard: ['corbit'] },
     { written: 'Ruiz', heard: [] },
   ]);
+});
+
+// #373: a word learned between the page's read and its save is not saved away: the store refuses
+// the save, and the page applies its change again to a fresh read.
+test('dictionary-keeps-a-word-learned-mid-save', async ({ page }) => {
+  await openDictionary(page);
+  await page.evaluate(() => window.__learnAfterRead([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__dictLog)).toEqual(['save']);
+  await expect.poll(() => saved(page)).toEqual([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sentrix'] },
+    { written: 'Quorbit', heard: ['corbit'] },
+    { written: 'Ruiz', heard: [] },
+  ]);
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix', 'Quorbit', 'Ruiz']);
+});
+
+// #373: when every try is refused, the page says so and shows the list as last read.
+test('dictionary-every-try-refused', async ({ page }) => {
+  await openDictionary(page, {}, { refuseSaves: true });
+  await page.evaluate(() => window.__dictStore([
+    { written: 'Vexor', heard: ['vex or'] },
+    { written: 'Zentrix', heard: ['zen trix', 'sun trix', 'sentrix'] },
+  ]));
+  await pick(page, 'Zentrix', 'sun trix', 'Remove');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'dictionary_save').length)).toBe(3);
+  await expect(page.locator('#dict-error')).toHaveText('The dictionary changed meanwhile. Try again.');
+  await expect(page.locator('.dict-rows .dict-word')).toHaveText(['Vexor', 'Zentrix']);
+  for (const h of ['zen trix', 'sun trix', 'sentrix']) await expect(misspelling(page, 'Zentrix', h)).toBeVisible();
 });
 
 // Review of #371: two quick changes both land; the second starts from the first one's result.

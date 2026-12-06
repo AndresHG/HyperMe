@@ -100,7 +100,8 @@ impl Rect {
     }
 }
 
-/// The edge of the usable area the bubble sits on (R-9).
+/// The edge of the usable area nearest the bubble, which sets which way the pill, the cards and
+/// the sheet open from it (R-9, R-10). Since #590 the bubble need not touch it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     Bottom,
@@ -118,7 +119,7 @@ pub enum Corner {
     BottomRight,
 }
 
-/// Where the bubble sits: its edge and the top-left of its cell.
+/// Where the bubble sits: the edge of the usable area nearest it and the top-left of its cell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub edge: Edge,
@@ -177,13 +178,17 @@ pub fn is_drag(dx: f64, dy: f64) -> bool {
     dx.hypot(dy) > CLICK_SLOP
 }
 
-/// Where the bubble goes when let go with its centre at `centre` (R-9). Returns the index of the
-/// screen it snapped to and its place there. `screens` are usable areas; `None` when empty.
+/// Where the bubble goes when let go with its centre at `centre` (R-9, amended for #590: it
+/// stays where it was let go). Returns the index of the screen it lands on and its place there.
+/// `screens` are usable areas; `None` when empty.
 ///
-/// The screen under the centre takes it, else the nearest screen. It goes to the nearest edge;
-/// ties go to the bottom, then the top, then the left (so a corner tie with a side goes to the
-/// bottom or top, and the exact centre to the bottom, where the bubble starts).
-pub fn snap(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
+/// The screen under the centre takes it, else the nearest screen. The cell stays where it was
+/// let go, moved only as far as needed to be `MARGIN` inside that usable area (never pulled to an
+/// edge). Its `edge` is the edge of the area nearest the cell's final centre, which sets which way
+/// things open from it; ties go to the bottom, then the top, then the left (so the exact centre of
+/// a landscape screen goes to the bottom, where the bubble starts). Taken from the final cell, so
+/// a place reloaded through this function keeps its edge.
+pub fn drop_at(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
     let i = screens
         .iter()
         .position(|a| a.contains(centre))
@@ -195,9 +200,20 @@ pub fn snap(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
             })
         })?;
     let a = screens[i];
+    let half = CELL / 2.0;
+    // `min` then `max`, never `f64::clamp`: on an area smaller than the cell the low margin wins
+    // instead of a panic.
+    let origin = Point {
+        x: (centre.x - half)
+            .min(a.right() - MARGIN - CELL)
+            .max(a.x + MARGIN),
+        y: (centre.y - half)
+            .min(a.bottom() - MARGIN - CELL)
+            .max(a.y + MARGIN),
+    };
     let c = Point {
-        x: centre.x.clamp(a.x, a.right()),
-        y: centre.y.clamp(a.y, a.bottom()),
+        x: origin.x + half,
+        y: origin.y + half,
     };
     let (left, right) = (c.x - a.x, a.right() - c.x);
     let (top, bottom) = (c.y - a.y, a.bottom() - c.y);
@@ -211,42 +227,12 @@ pub fn snap(centre: Point, screens: &[Rect]) -> Option<(usize, Place)> {
     } else {
         Edge::Right
     };
-    Some((i, place_on(a, edge, c)))
-}
-
-/// The bubble on `edge` of `area`, its centre as close to `c` along that edge as the margins allow.
-fn place_on(area: Rect, edge: Edge, c: Point) -> Place {
-    let half = CELL / 2.0;
-    let along_x =
-        c.x.min(area.right() - MARGIN - half)
-            .max(area.x + MARGIN + half);
-    let along_y =
-        c.y.min(area.bottom() - MARGIN - half)
-            .max(area.y + MARGIN + half);
-    let origin = match edge {
-        Edge::Bottom => Point {
-            x: along_x - half,
-            y: area.bottom() - MARGIN - CELL,
-        },
-        Edge::Top => Point {
-            x: along_x - half,
-            y: area.y + MARGIN,
-        },
-        Edge::Left => Point {
-            x: area.x + MARGIN,
-            y: along_y - half,
-        },
-        Edge::Right => Point {
-            x: area.right() - MARGIN - CELL,
-            y: along_y - half,
-        },
-    };
-    Place { edge, origin }
+    Some((i, Place { edge, origin }))
 }
 
 /// Puts a remembered place back on screen (R-9): on its own screen if that usable area is still
 /// there, else at the bottom centre of `screens[main]` (or the first screen if `main` is out of
-/// range). Returns the index of the screen with the place, as `snap` does, so the place is always
+/// range). Returns the index of the screen with the place, as `drop_at` does, so the place is always
 /// used with its own area. `None` when `screens` is empty.
 pub fn restore(
     saved: Place,
@@ -454,8 +440,12 @@ fn layout(place: Place, area: Rect) -> Layout {
                 return beside(corner_right, up);
             }
             // Straight up or down, leaning to the side with more room; centred above the
-            // bubble at the exact bottom centre.
-            let centred = up && (cc.x - ac.x).abs() < EPS;
+            // bubble at the exact bottom centre, the default place (D-20), only: a bubble higher
+            // on the same vertical line (#590) leans like any other.
+            let home = Place::bottom_centre(area).origin;
+            let centred = up
+                && (place.origin.x - home.x).abs() < EPS
+                && (place.origin.y - home.y).abs() < EPS;
             let lean_left = right_half;
             let x = if centred {
                 cc.x
@@ -587,9 +577,37 @@ pub fn sheet(place: Place, area: Rect, saved: Size) -> Sheet {
     }
 }
 
+/// Where the grip of a `size` sheet for a bubble at `place` would be if the sheet never slid
+/// (#494, slice 3b): the point `resize` measures the size from. At the grip press, the caller
+/// takes the pointer's offset from it (`grip_anchor - pointer`) and adds that offset to every
+/// pointer it passes to `resize`, so a sheet that opened already slid does not jump at the first
+/// move. For a sheet that did not slide it is the grip itself, and the offset is only where in
+/// the grip the press landed. `size` is the sheet's opened frame size (the saved size as
+/// `fitted` fits it, `sheet(..).frame.size()`), not the saved size itself.
+pub fn grip_anchor(place: Place, area: Rect, size: Size) -> Point {
+    let l = layout(place, area);
+    let f = frame_in(Layout { slides: false, ..l }, area, size);
+    match opposite(l.fixed) {
+        Corner::TopLeft => Point { x: f.x, y: f.y },
+        Corner::TopRight => Point {
+            x: f.right(),
+            y: f.y,
+        },
+        Corner::BottomLeft => Point {
+            x: f.x,
+            y: f.bottom(),
+        },
+        Corner::BottomRight => Point {
+            x: f.right(),
+            y: f.bottom(),
+        },
+    }
+}
+
 /// The sheet while its grip is dragged to `pointer` (R-38, R-39). Stateless: for a sheet that
 /// opened already slid (a saved size wider than its leaning side), the caller passes the pointer
-/// offset from the unslid grip, taken at the press (slice 3b), or the first move would narrow it. The corner beside the bubble
+/// plus its offset from [`grip_anchor`], taken at the press (slice 3b), or the first move would
+/// narrow it. The corner beside the bubble
 /// stays put and the grip's corner follows the pointer until a limit stops it; straight above
 /// or below, a sheet that reaches the margin on its leaning side slides the other way. A centred
 /// sheet (the bottom centre) keeps its middle above the bubble and grows evenly both ways.
@@ -672,30 +690,37 @@ mod tests {
         Size { width, height }
     }
 
-    fn snap_on(area: Rect, centre: Point) -> Place {
-        snap(centre, &[area]).expect("one screen").1
+    fn drop_on(area: Rect, centre: Point) -> Place {
+        drop_at(centre, &[area]).expect("one screen").1
     }
 
     fn assert_close(a: f64, b: f64, what: &str) {
         assert!((a - b).abs() < 1e-6, "{what}: {a} != {b}");
     }
 
-    /// Every snapped bubble is 12 pt in from its edge and at least 12 pt from the edges beside it.
-    fn assert_snapped(area: Rect, place: Place) {
+    /// #590 AC-2: a dropped bubble is 12 pt inside its usable area, and its centre is where it
+    /// was let go, clamped into that 12 pt inset on each axis on its own (never pulled to an
+    /// edge on the other axis).
+    fn assert_kept_inside(area: Rect, centre: Point, place: Place) {
         assert!(
             area.holds(&place.cell(), MARGIN),
             "{place:?} inside {area:?}"
         );
-        let c = place.cell();
-        match place.edge {
-            Edge::Bottom => assert_close(c.bottom(), area.bottom() - MARGIN, "bottom"),
-            Edge::Top => assert_close(c.y, area.y + MARGIN, "top"),
-            Edge::Left => assert_close(c.x, area.x + MARGIN, "left"),
-            Edge::Right => assert_close(c.right(), area.right() - MARGIN, "right"),
-        }
+        let half = CELL / 2.0;
+        let c = place.cell().centre();
+        let x = centre
+            .x
+            .min(area.right() - MARGIN - half)
+            .max(area.x + MARGIN + half);
+        let y = centre
+            .y
+            .min(area.bottom() - MARGIN - half)
+            .max(area.y + MARGIN + half);
+        assert_close(c.x, x, "x");
+        assert_close(c.y, y, "y");
     }
 
-    /// Places on every edge, in every corner and at the centre, for the given area.
+    /// Places on every edge, in every corner, at the centre and mid-screen, for the given area.
     fn places(area: Rect) -> Vec<Place> {
         let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
         let c = area.centre();
@@ -711,13 +736,17 @@ mod tests {
             pt(l + 300.0, b - 5.0),
             pt(r - 5.0, t + 200.0),
             c,
+            // Mid-screen, off every edge (#590).
+            pt(c.x - 300.0, c.y + 150.0),
+            pt(c.x + 250.0, c.y - 120.0),
+            pt(c.x + 40.0, c.y + 60.0),
         ]
         .into_iter()
-        .map(|p| snap_on(area, p))
+        .map(|p| drop_on(area, p))
         .collect()
     }
 
-    // ---- AC-4: snapping (R-8, R-9, R-11) ----
+    // ---- AC-4: dropping (R-8, R-9 as amended for #590, R-11) ----
 
     /// AC-4: a press of 4 pt or less is a click; past 4 pt it is a drag (R-8).
     #[test]
@@ -730,110 +759,237 @@ mod tests {
         assert!(is_drag(3.0, 3.0));
     }
 
-    /// AC-4: let go near the middle of each edge, the bubble snaps to that edge, 12 pt in.
+    /// #590 AC-1: let go anywhere at least 12 pt inside the usable area, mid-screen included,
+    /// the bubble stays exactly there, on that screen. At the centre of a landscape screen its
+    /// edge is the bottom (top and bottom tie), so things open upward.
     #[test]
-    fn the_bubble_snaps_to_the_nearest_edge() {
+    fn a_drop_in_the_middle_stays_exactly_there() {
+        for area in AC4_AREAS {
+            let c = area.centre();
+            assert_eq!(drop_on(area, c).edge, Edge::Bottom, "{area:?}");
+            for p in [
+                c,
+                pt(c.x - 300.0, c.y + 150.0),
+                pt(c.x + 250.0, c.y - 200.0),
+                pt(area.x + MARGIN + CELL / 2.0, area.y + MARGIN + CELL / 2.0),
+            ] {
+                let (i, place) = drop_at(p, &[area]).unwrap();
+                assert_eq!(i, 0);
+                assert_close(place.cell().centre().x, p.x, "x");
+                assert_close(place.cell().centre().y, p.y, "y");
+            }
+        }
+    }
+
+    /// #590 AC-2: let go near each edge, the bubble is clamped 12 pt inside and keeps where it
+    /// was let go along that edge; it is never snapped onto the edge from farther in.
+    #[test]
+    fn a_drop_near_an_edge_is_clamped_inside_not_snapped() {
         for area in AC4_AREAS {
             let c = area.centre();
             let cases = [
-                (pt(c.x + 40.0, area.bottom() - 60.0), Edge::Bottom),
-                (pt(c.x - 40.0, area.y + 60.0), Edge::Top),
-                (pt(area.x + 60.0, c.y + 30.0), Edge::Left),
-                (pt(area.right() - 60.0, c.y - 30.0), Edge::Right),
+                (pt(c.x + 40.0, area.bottom() - 20.0), Edge::Bottom),
+                (pt(c.x - 40.0, area.y + 20.0), Edge::Top),
+                (pt(area.x + 20.0, c.y + 30.0), Edge::Left),
+                (pt(area.right() - 20.0, c.y - 30.0), Edge::Right),
             ];
             for (p, edge) in cases {
-                let place = snap_on(area, p);
+                let place = drop_on(area, p);
                 assert_eq!(place.edge, edge, "{p:?} on {area:?}");
-                assert_snapped(area, place);
-                // Along the edge the bubble stays where it was let go.
-                let cc = place.cell().centre();
-                match edge {
-                    Edge::Bottom | Edge::Top => assert_close(cc.x, p.x, "along"),
-                    Edge::Left | Edge::Right => assert_close(cc.y, p.y, "along"),
-                }
+                assert_kept_inside(area, p, place);
             }
+            // 150 pt in from the bottom it stays 150 pt in: no pull to the edge.
+            let p = pt(c.x + 40.0, area.bottom() - 150.0);
+            let place = drop_on(area, p);
+            assert_eq!(place.edge, Edge::Bottom);
+            assert_close(place.cell().centre().y, p.y, "not pulled");
         }
     }
 
-    /// AC-4: in a corner the nearer edge wins; on a tie with a side, bottom or top wins (R-9).
+    /// #590 AC-2: let go in a corner or partly off-screen, the bubble is clamped into the corner
+    /// 12 pt in on both sides; its edge comes from the final cell (a corner cell is as far from
+    /// both edges, so the tie goes to the bottom or the top).
     #[test]
-    fn corners_snap_to_the_nearer_edge_and_ties_go_to_bottom_or_top() {
+    fn a_drop_in_a_corner_or_partly_off_screen_is_clamped_inside() {
         for area in AC4_AREAS {
             let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
             let cases = [
-                // Exact ties with a side.
-                (pt(l + 5.0, b - 5.0), Edge::Bottom),
-                (pt(r - 5.0, b - 5.0), Edge::Bottom),
-                (pt(l + 5.0, t + 5.0), Edge::Top),
-                (pt(r - 5.0, t + 5.0), Edge::Top),
-                // The nearer edge wins.
-                (pt(l + 3.0, b - 9.0), Edge::Left),
-                (pt(r - 3.0, b - 9.0), Edge::Right),
+                (pt(l + 3.0, b - 9.0), Edge::Bottom),
+                (pt(r - 3.0, b - 9.0), Edge::Bottom),
                 (pt(l + 9.0, t + 3.0), Edge::Top),
-                (pt(r - 3.0, t + 9.0), Edge::Right),
+                (pt(r - 3.0, t + 9.0), Edge::Top),
+                // Partly off-screen: the centre is still on this screen.
+                (pt(l + 10.0, (t + b) / 2.0 + 40.0), Edge::Left),
+                (pt((l + r) / 2.0 - 70.0, b - 2.0), Edge::Bottom),
             ];
             for (p, edge) in cases {
-                let place = snap_on(area, p);
+                let place = drop_on(area, p);
                 assert_eq!(place.edge, edge, "{p:?} on {area:?}");
-                assert_snapped(area, place);
+                assert_kept_inside(area, p, place);
             }
-            // In the corner it keeps 12 pt from the edge beside it too.
-            let corner = snap_on(area, pt(l + 1.0, b - 1.0)).cell();
-            assert_close(corner.x, l + MARGIN, "side margin");
         }
+        // On the laptop (0, 25, 1512 × 913): the bottom-left corner is 12 pt in from the left
+        // and from the bottom (938 - 12 - 96 = 830); half off the left edge at mid-height it is
+        // 12 pt in, its height where it was let go (521.5 - 48 = 473.5).
+        assert_eq!(drop_on(LAPTOP, pt(3.0, 929.0)).origin, pt(12.0, 830.0));
+        assert_eq!(drop_on(LAPTOP, pt(10.0, 521.5)).origin, pt(12.0, 473.5));
     }
 
-    /// AC-4: let go at the centre, the bubble goes to the bottom (a tie between top and bottom
-    /// goes to the bottom, where it started).
+    /// #590 AC-3, review finding C1: the edge comes from the final cell, so a dropped place fed
+    /// back in (as a saved place is on reload) is the same place with the same edge.
     #[test]
-    fn the_centre_snaps_to_the_bottom() {
+    fn a_dropped_place_dropped_again_is_the_same_place_and_edge() {
         for area in AC4_AREAS {
-            let place = snap_on(area, area.centre());
-            assert_eq!(place, Place::bottom_centre(area));
+            let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
+            let c = area.centre();
+            for p in [
+                pt(l + 5.0, b - 13.0),
+                pt(l + 5.0, b - 30.0),
+                pt(r - 2.0, t + 7.0),
+                pt(c.x, b - 1.0),
+                c,
+                pt(c.x - 400.0, c.y + 100.0),
+                pt(-9000.0, 9000.0),
+            ] {
+                let place = drop_on(area, p);
+                assert_eq!(drop_on(area, place.cell().centre()), place, "{p:?}");
+            }
         }
     }
 
-    /// AC-4: let go across two screens, the screen under the bubble's centre takes it.
+    /// #590 AC-5: from a bubble let go mid-screen the sheet still opens beside it toward the
+    /// screen's middle (#487): from the lower left up and right, from the upper middle straight
+    /// down, from the left at mid-height up and right, from the upper right down and left; and
+    /// the pill and cards open beside it away from its nearest edge, inside, never over it.
+    #[test]
+    fn a_mid_screen_bubble_opens_things_toward_the_middle() {
+        let c = LAPTOP.centre();
+        let cases = [
+            (
+                pt(c.x - 300.0, c.y + 150.0),
+                Edge::Bottom,
+                PanelSide::UpRight,
+            ),
+            (pt(c.x + 250.0, c.y - 120.0), Edge::Top, PanelSide::Below),
+            (pt(c.x - 500.0, c.y), Edge::Left, PanelSide::UpRight),
+            (
+                pt(c.x + 500.0, c.y - 100.0),
+                Edge::Right,
+                PanelSide::DownLeft,
+            ),
+        ];
+        for (p, edge, side) in cases {
+            let place = drop_on(LAPTOP, p);
+            assert_close(place.cell().centre().x, p.x, "stays");
+            assert_eq!(place.edge, edge, "{p:?}");
+            let cell = place.cell();
+            let s = sheet(place, LAPTOP, SHEET_DEFAULT);
+            assert_eq!(s.side, side, "{p:?}");
+            assert!(LAPTOP.holds(&s.frame, MARGIN - 1e-9), "{s:?}");
+            assert!(!s.frame.overlaps(&cell), "{s:?}");
+            assert_close(gap_between(s.frame, cell), GAP, "gap");
+            for size in CARDS {
+                let f = grow_from(place, LAPTOP, size, Growth::Beside);
+                assert!(LAPTOP.holds(&f, MARGIN - 1e-9), "{f:?}");
+                assert!(!f.overlaps(&cell), "{f:?}");
+            }
+        }
+    }
+
+    /// #590 review: the sheet is centred above the bubble only at the default place, the bottom
+    /// centre (D-20); a bubble higher on the same vertical centre line, the dead centre included,
+    /// gets the Above rule and leans left (the right half takes the centre line), its right side
+    /// lined up with the bubble's.
+    #[test]
+    fn only_the_bottom_centre_centres_the_sheet() {
+        for area in AC4_AREAS {
+            let c = area.centre();
+            let home = Place::bottom_centre(area);
+            let s = sheet(home, area, SHEET_DEFAULT);
+            assert_close(
+                s.frame.centre().x,
+                home.cell().centre().x,
+                "centred at home",
+            );
+            for y in [c.y, c.y + 150.0, area.bottom() - 200.0] {
+                let place = drop_on(area, pt(c.x, y));
+                assert_eq!(place.edge, Edge::Bottom, "{y}");
+                let s = sheet(place, area, SHEET_DEFAULT);
+                assert_eq!((s.side, s.grip), (PanelSide::Above, Corner::TopLeft), "{y}");
+                assert_close(s.frame.right(), place.cell().right(), "leans left");
+            }
+        }
+        // The dead centre of the laptop: half its height less the bubble's half, the gap and
+        // the margin (456.5 - 48 - 8 - 12), under the 400 pt minimum (Owner to confirm).
+        let s = sheet(drop_on(LAPTOP, LAPTOP.centre()), LAPTOP, SHEET_DEFAULT);
+        assert_eq!(s.frame.size(), size(420.0, 388.5));
+    }
+
+    /// #590 AC-2: a usable area smaller than the cell never panics; the cell sits at its
+    /// top-left margin.
+    #[test]
+    fn an_area_smaller_than_the_cell_gives_its_top_left_margin() {
+        let tiny = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 80.0,
+            height: 60.0,
+        };
+        let place = drop_on(tiny, pt(400.0, 400.0));
+        assert_eq!(place.origin, pt(10.0 + MARGIN, 20.0 + MARGIN));
+    }
+
+    /// AC-4: let go across two screens of different heights, the screen under the bubble's
+    /// centre takes it, clamped inside that screen.
     #[test]
     fn between_two_screens_the_screen_under_the_centre_wins() {
         let left_of_line = pt(LAPTOP.right() - 2.0, 400.0);
-        let (i, place) = snap(left_of_line, &AREAS).unwrap();
+        let (i, place) = drop_at(left_of_line, &AREAS).unwrap();
         assert_eq!((i, place.edge), (0, Edge::Right));
-        assert_snapped(LAPTOP, place);
+        assert_kept_inside(LAPTOP, left_of_line, place);
 
         let on_line = pt(DESK.x, 400.0);
-        let (i, place) = snap(on_line, &AREAS).unwrap();
+        let (i, place) = drop_at(on_line, &AREAS).unwrap();
         assert_eq!((i, place.edge), (1, Edge::Left));
-        assert_snapped(DESK, place);
+        assert_kept_inside(DESK, on_line, place);
+
+        // Low on the taller screen, beside the shorter one's bottom.
+        let low = pt(DESK.x + 30.0, 1000.0);
+        let (i, place) = drop_at(low, &AREAS).unwrap();
+        assert_eq!(i, 1);
+        assert_kept_inside(DESK, low, place);
     }
 
-    /// AC-4: let go off every screen, the nearest screen takes the bubble.
+    /// AC-4: let go off every screen, the nearest screen takes the bubble, clamped inside it.
     #[test]
     fn off_every_screen_the_nearest_screen_takes_it() {
         // Below the desk screen (which ends at y 1050) and right of the laptop.
-        let (i, place) = snap(pt(2000.0, 1070.0), &AREAS).unwrap();
+        let p = pt(2000.0, 1070.0);
+        let (i, place) = drop_at(p, &AREAS).unwrap();
         assert_eq!((i, place.edge), (1, Edge::Bottom));
-        assert_snapped(DESK, place);
+        assert_kept_inside(DESK, p, place);
         assert_close(place.cell().centre().x, 2000.0, "along");
 
         // Far left of the laptop.
-        let (i, place) = snap(pt(-300.0, 500.0), &AREAS).unwrap();
+        let p = pt(-300.0, 500.0);
+        let (i, place) = drop_at(p, &AREAS).unwrap();
         assert_eq!((i, place.edge), (0, Edge::Left));
-        assert_snapped(LAPTOP, place);
+        assert_kept_inside(LAPTOP, p, place);
 
         // Above the laptop's top-left corner: clamped into the corner, then the tie rule.
-        let (i, place) = snap(pt(-50.0, -50.0), &AREAS).unwrap();
+        let p = pt(-50.0, -50.0);
+        let (i, place) = drop_at(p, &AREAS).unwrap();
         assert_eq!((i, place.edge), (0, Edge::Top));
-        assert_snapped(LAPTOP, place);
+        assert_kept_inside(LAPTOP, p, place);
 
-        assert_eq!(snap(pt(0.0, 0.0), &[]), None);
+        assert_eq!(drop_at(pt(0.0, 0.0), &[]), None);
     }
 
     /// AC-4: a saved place comes back on its screen; with that screen gone it falls back to the
     /// main screen's bottom centre (R-9, R-11).
     #[test]
     fn a_saved_place_for_a_missing_screen_falls_back_to_the_bottom_centre() {
-        let saved = snap_on(DESK, pt(DESK.right() - 5.0, 300.0));
+        let saved = drop_on(DESK, pt(DESK.right() - 5.0, 300.0));
         assert_eq!(restore(saved, DESK, &AREAS, 0), Some((1, saved)));
         assert_eq!(
             restore(saved, DESK, &[LAPTOP], 0),
@@ -920,7 +1076,14 @@ mod tests {
                     fitted(SHEET_DEFAULT, place, area),
                     "{place:?} on {area:?}"
                 );
-                if matches!(place.edge, Edge::Bottom | Edge::Top) {
+                // On the bottom or top edge itself the whole default fits; a bubble mid-screen
+                // (#590) has only the room on its side.
+                let touches = match place.edge {
+                    Edge::Bottom => (cell.bottom() - (area.bottom() - MARGIN)).abs() < 1e-6,
+                    Edge::Top => (cell.y - (area.y + MARGIN)).abs() < 1e-6,
+                    Edge::Left | Edge::Right => false,
+                };
+                if touches {
                     assert_eq!(f.size(), SHEET_DEFAULT, "{place:?} on {area:?}");
                 }
                 assert!(area.holds(&f, MARGIN - 1e-9), "{f:?} in {area:?}");
@@ -996,7 +1159,7 @@ mod tests {
                 ),
             ];
             for (p, side, grip) in cases {
-                let place = snap_on(area, p);
+                let place = drop_on(area, p);
                 let s = sheet(place, area, SHEET_DEFAULT);
                 assert_eq!(
                     (s.side, s.grip),
@@ -1037,7 +1200,7 @@ mod tests {
                 height: 520.0
             }
         );
-        let corner = snap_on(LAPTOP, pt(LAPTOP.right() - 1.0, LAPTOP.bottom() - 1.0));
+        let corner = drop_on(LAPTOP, pt(LAPTOP.right() - 1.0, LAPTOP.bottom() - 1.0));
         let s = sheet(corner, LAPTOP, SHEET_DEFAULT).frame;
         // Cell at x 1404, bottom 926: the sheet's right side 8 pt left of it, bottoms level.
         assert_eq!(
@@ -1059,7 +1222,8 @@ mod tests {
         for area in AREAS {
             let c = area.centre();
             let (l, r, t, b) = (area.x, area.right(), area.y, area.bottom());
-            // Corner points tie with the side, so they snap to the bottom or top edge.
+            // Corner points tie with the side, so they open from the bottom or top edge; a cell
+            // clamped into a corner ties too (#590), whichever side it was let go nearer.
             let cases = [
                 (pt(c.x, b - 1.0), Edge::Bottom, Corner::TopLeft), // bottom centre
                 (pt(r - 1.0, b - 1.0), Edge::Bottom, Corner::TopLeft), // bottom-right corner
@@ -1067,19 +1231,19 @@ mod tests {
                 (pt(c.x, t + 1.0), Edge::Top, Corner::BottomLeft), // top centre
                 (pt(r - 1.0, t + 1.0), Edge::Top, Corner::BottomLeft), // top-right corner
                 (pt(l + 1.0, t + 1.0), Edge::Top, Corner::BottomRight), // top-left corner
-                (pt(l + 3.0, b - 9.0), Edge::Left, Corner::TopRight), // left edge, near bottom
+                (pt(l + 3.0, b - 9.0), Edge::Bottom, Corner::TopRight), // left, in the corner
                 (pt(l + 1.0, c.y), Edge::Left, Corner::TopRight),  // left edge, middle
                 (pt(l + 1.0, c.y + 100.0), Edge::Left, Corner::TopRight), // left edge, below
                 (pt(l + 1.0, c.y - 100.0), Edge::Left, Corner::BottomRight), // left edge, above
-                (pt(l + 3.0, t + 9.0), Edge::Left, Corner::BottomRight), // left edge, near top
-                (pt(r - 3.0, b - 9.0), Edge::Right, Corner::TopLeft), // right edge, near bottom
+                (pt(l + 3.0, t + 9.0), Edge::Top, Corner::BottomRight), // left, in the corner
+                (pt(r - 3.0, b - 9.0), Edge::Bottom, Corner::TopLeft), // right, in the corner
                 (pt(r - 1.0, c.y), Edge::Right, Corner::TopLeft),  // right edge, middle
                 (pt(r - 1.0, c.y + 100.0), Edge::Right, Corner::TopLeft), // right edge, below
                 (pt(r - 1.0, c.y - 100.0), Edge::Right, Corner::BottomLeft), // right edge, above
-                (pt(r - 3.0, t + 9.0), Edge::Right, Corner::BottomLeft), // right edge, near top
+                (pt(r - 3.0, t + 9.0), Edge::Top, Corner::BottomLeft), // right, in the corner
             ];
             for (p, edge, corner) in cases {
-                let place = snap_on(area, p);
+                let place = drop_on(area, p);
                 assert_eq!(place.edge, edge, "{p:?} on {area:?}");
                 assert_eq!(grip_corner(place, area), corner, "{p:?} -> {place:?}");
                 assert_eq!(sheet(place, area, SHEET_DEFAULT).grip, corner);
@@ -1122,6 +1286,7 @@ mod tests {
                 let g = grip_point(open);
                 let away = |v: f64, c: f64| (v - c).signum();
                 let cc = place.cell().centre();
+                // Centred above the bubble only at the bottom centre (D-20).
                 let centred = place == Place::bottom_centre(area);
                 for (dx, dy) in [(-30.0, -40.0), (-20.0, -60.0), (-50.0, -10.0)] {
                     // A centred sheet narrows by twice the move, so it widens here instead of
@@ -1140,7 +1305,15 @@ mod tests {
                     assert_close(a.y, b.y, "fixed y");
                     let gp = grip_point(s);
                     assert_close(gp.x, p.x, "grip x");
-                    assert_close(gp.y, p.y, "grip y");
+                    // A sheet that opened as short as the room allows (the dead centre of a
+                    // short screen, #590, where the minimum gives way to the room) cannot get
+                    // shorter: the grip stops at the minimum.
+                    let min = limits(place, area).min.height;
+                    if open.frame.height - dy.abs() >= min - 1e-9 {
+                        assert_close(gp.y, p.y, "grip y");
+                    } else {
+                        assert_close(s.frame.height, min, "at the minimum");
+                    }
                 }
             }
         }
@@ -1179,7 +1352,7 @@ mod tests {
     fn a_sheet_longer_than_its_side_slides_along_the_edge() {
         let area = LAPTOP;
         // In the middle third, right of centre: leaning left, grip top-left.
-        let place = snap_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
         assert_eq!(panel_side(place, area), PanelSide::Above);
         let s = resize(place, area, pt(-500.0, 300.0));
         assert_close(s.frame.x, area.x + MARGIN, "left side at the margin");
@@ -1187,7 +1360,7 @@ mod tests {
         assert_close(s.frame.y, 300.0, "grip height under the pointer");
         assert!(!s.frame.overlaps(&place.cell()));
         // Right edge, low: up and left, as tall as the room above the bubble's bottom, no more.
-        let place = snap_on(area, pt(area.right() - 1.0, area.bottom() - 120.0));
+        let place = drop_on(area, pt(area.right() - 1.0, area.bottom() - 120.0));
         assert_eq!(panel_side(place, area), PanelSide::UpLeft);
         let s = sheet(place, area, size(500.0, 880.0));
         assert_eq!(
@@ -1209,9 +1382,10 @@ mod tests {
                 let lim = limits(place, area);
                 let open = sheet(place, area, SHEET_DEFAULT);
                 let g = grip_point(open);
-                // Into the bubble: the minimum.
+                // Into the bubble: the minimum (which gives way to the room, R-39, as at the
+                // dead centre of a short screen, #590).
                 let small = resize(place, area, place.cell().centre());
-                assert_eq!(small.frame.size(), SHEET_MIN, "{place:?}");
+                assert_eq!(small.frame.size(), lim.min, "{place:?}");
                 // Far off screen beyond the grip: the maximum.
                 let far = pt(
                     g.x + 10_000.0 * (g.x - place.cell().centre().x).signum(),
@@ -1240,7 +1414,7 @@ mod tests {
         );
         // On the right edge above the middle the sheet drops from the bubble's top: the room
         // below it, 12 pt from the bottom.
-        let right = snap_on(LAPTOP, pt(LAPTOP.right() - 1.0, 400.0));
+        let right = drop_on(LAPTOP, pt(LAPTOP.right() - 1.0, 400.0));
         assert_eq!(
             limits(right, LAPTOP).max,
             size(
@@ -1278,7 +1452,7 @@ mod tests {
         for area in AREAS {
             let b = area.bottom() - 1.0;
             let third = area.width / 3.0;
-            let side_at = |x: f64| panel_side(snap_on(area, pt(x, b)), area);
+            let side_at = |x: f64| panel_side(drop_on(area, pt(x, b)), area);
             assert_eq!(side_at(area.x + third), PanelSide::Above);
             assert_eq!(side_at(area.x + third - 1.0), PanelSide::UpRight);
             assert_eq!(side_at(area.right() - third), PanelSide::Above);
@@ -1292,7 +1466,7 @@ mod tests {
     #[test]
     fn a_middle_sheet_slides_past_the_bubble_and_reopens_where_left() {
         let area = LAPTOP;
-        let place = snap_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
         let cell = place.cell();
         let lo = area.x + MARGIN;
         // Wider than the room left of the bubble's right side by 100 pt.
@@ -1307,7 +1481,7 @@ mod tests {
         assert_eq!(sheet(place, area, s.frame.size()), s);
 
         // Left of centre: leaning right, grip top-right, corner bottom-left beside the bubble.
-        let place = snap_on(area, pt(area.centre().x - 100.0, area.bottom() - 2.0));
+        let place = drop_on(area, pt(area.centre().x - 100.0, area.bottom() - 2.0));
         let open = sheet(place, area, SHEET_DEFAULT);
         assert_eq!((open.side, open.grip), (PanelSide::Above, Corner::TopRight));
         let g = grip_point(open);
@@ -1320,6 +1494,94 @@ mod tests {
             assert_close(grip_point(s).y, g.y + dy, "grip y");
             assert_eq!(sheet(place, area, s.frame.size()), s, "reopens where left");
         }
+    }
+
+    /// #494 (slice 3b): a sheet that opened already slid (a saved 1600 × 900 beside a bubble right
+    /// of the bottom centre of the 1512 pt laptop, wider than its leaning side) does not jump at
+    /// the first grip move. The press takes the pointer's offset from the unslid grip
+    /// (`grip_anchor`); a 1 pt move then changes the frame by 1 pt, and it reopens at that frame.
+    #[test]
+    fn a_sheet_opened_slid_moves_one_point_for_a_one_point_grip_move() {
+        let area = LAPTOP;
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let open = sheet(place, area, size(1600.0, 900.0));
+        assert_eq!(open.grip, Corner::TopLeft);
+        let press = grip_point(open);
+        assert_close(press.x, area.x + MARGIN, "opened slid to the margin");
+        let anchor = grip_anchor(place, area, open.frame.size());
+        assert!(
+            anchor.x < press.x,
+            "the unslid grip is off screen: {anchor:?}"
+        );
+        let offset = pt(anchor.x - press.x, anchor.y - press.y);
+        let at = |p: Point| resize(place, area, pt(p.x + offset.x, p.y + offset.y));
+
+        // Pressed and not moved: the same frame.
+        assert_eq!(at(press).frame, open.frame);
+        // 1 pt in and 1 pt down: the sheet is 1 pt narrower and 1 pt shorter, no jump.
+        let moved = at(pt(press.x + 1.0, press.y + 1.0));
+        assert_close(moved.frame.width, open.frame.width - 1.0, "width");
+        assert_close(moved.frame.height, open.frame.height - 1.0, "height");
+        assert_close(moved.frame.x, open.frame.x, "still at the margin");
+        assert_close(moved.frame.right(), open.frame.right() - 1.0, "far edge");
+        assert_close(
+            moved.frame.bottom(),
+            open.frame.bottom(),
+            "bottom beside the bubble",
+        );
+        assert_eq!(
+            sheet(place, area, moved.frame.size()),
+            moved,
+            "reopens where left"
+        );
+
+        // Without the offset the first move would narrow it by the slide (the bug).
+        let jumped = resize(place, area, pt(press.x + 1.0, press.y + 1.0));
+        assert!(open.frame.width - jumped.frame.width > 400.0, "{jumped:?}");
+    }
+
+    /// #494: an unslid sheet's grip is its anchor, so the offset is zero and nothing changes for
+    /// the sheets that never slide; a centred one (the bottom centre) keeps its middle.
+    #[test]
+    fn an_unslid_sheets_grip_anchor_is_its_grip() {
+        for area in AC4_AREAS {
+            for place in places(area) {
+                let open = sheet(place, area, SHEET_DEFAULT);
+                let anchor = grip_anchor(place, area, open.frame.size());
+                let g = grip_point(open);
+                assert_close(anchor.x, g.x, "x");
+                assert_close(anchor.y, g.y, "y");
+            }
+        }
+    }
+
+    /// #494: a grip dragged across the point where the sheet starts to slide, from `lo + 1` to
+    /// `lo - 1` in quarter points, moves the far edge continuously: a quarter point per step,
+    /// first by widening, then by sliding along the edge.
+    #[test]
+    fn the_far_edge_moves_continuously_as_the_sheet_starts_to_slide() {
+        let area = LAPTOP;
+        let place = drop_on(area, pt(area.centre().x + 150.0, area.bottom() - 2.0));
+        let lo = area.x + MARGIN;
+        let y = 300.0;
+        let mut last = resize(place, area, pt(lo + 1.0, y)).frame;
+        let mut x = lo + 1.0;
+        while x > lo - 1.0 {
+            x -= 0.25;
+            let f = resize(place, area, pt(x, y)).frame;
+            assert_close(f.width - last.width, 0.25, "widens a quarter point");
+            let far = f.right() - last.right();
+            let near = last.x - f.x;
+            assert_close(far + near, 0.25, "one edge moves a quarter point");
+            assert!(f.x >= lo - 1e-9, "{f:?}");
+            last = f;
+        }
+        assert_close(last.x, lo, "slid");
+        assert_close(
+            last.right(),
+            place.cell().right() + 1.0,
+            "far edge past the bubble",
+        );
     }
 
     /// AC-18: the size let go reopens at the same frame; the default is 420 by 520 (R-40).
@@ -1365,14 +1627,14 @@ mod tests {
             let bottom = Place::bottom_centre(area);
             assert_eq!(sheet(bottom, area, saved).grip, Corner::TopLeft);
 
-            let right = snap_on(area, pt(area.right() - 1.0, area.centre().y + 50.0));
+            let right = drop_on(area, pt(area.right() - 1.0, area.centre().y + 50.0));
             let s = sheet(right, area, saved);
             assert_eq!(s.grip, Corner::TopLeft);
             assert_close(s.frame.right(), right.cell().x - GAP, "left of the bubble");
             assert_eq!(s.frame.size(), fitted(saved, right, area));
             assert_eq!(s.side, PanelSide::UpLeft);
 
-            let high = snap_on(area, pt(area.right() - 1.0, area.y + 100.0));
+            let high = drop_on(area, pt(area.right() - 1.0, area.y + 100.0));
             assert_eq!(sheet(high, area, saved).grip, Corner::BottomLeft);
         }
     }
@@ -1394,7 +1656,7 @@ mod tests {
             assert!(small.holds(&s, MARGIN), "{s:?} for {place:?}");
             assert!(!s.overlaps(&place.cell()), "{s:?} for {place:?}");
         }
-        let right = snap_on(small, pt(419.0, 210.0));
+        let right = drop_on(small, pt(419.0, 210.0));
         let f = grow_from(right, small, card, Growth::InPlace);
         assert_eq!(f.size(), size(396.0, 360.0));
         assert_close(f.right(), right.cell().right(), "right");
@@ -1464,7 +1726,7 @@ mod tests {
         height: 1415.0,
     };
 
-    /// R-9, R-10: the bubble let go in each of the 9 thirds of a screen (3 across, 3 down) snaps
+    /// R-9, R-10: the bubble let go in each of the 9 thirds of a screen (3 across, 3 down) lands
     /// to that screen, even among screens at negative coordinates, and the sheet opens on the
     /// side the owner's rule gives, 8 pt from the bubble, never over it, 12 pt inside that
     /// screen. Top row: down and right, straight down, down and left; middle row: up and right
@@ -1487,7 +1749,7 @@ mod tests {
                         area.y + area.height * (2.0 * row as f64 + 1.0) / 6.0,
                     );
                     let what = format!("third ({column}, {row}) of {area:?}");
-                    let (on, place) = snap(centre, &screens).expect("a screen");
+                    let (on, place) = drop_at(centre, &screens).expect("a screen");
                     assert_eq!(on, index, "{what}");
                     assert!(area.holds(&place.cell(), MARGIN), "{what}");
                     let s = sheet(place, area, SHEET_DEFAULT);
@@ -1496,7 +1758,16 @@ mod tests {
                     // a short screen (R-39), never under the minimum on these screens.
                     assert_eq!(s.frame.width, SHEET_DEFAULT.width, "{what}");
                     assert!(s.frame.height <= SHEET_DEFAULT.height, "{what}");
-                    assert!(s.frame.height >= SHEET_MIN.height, "{what}");
+                    // At the dead centre (#590) the room above is half the screen less the
+                    // bubble's half, the gap and the margin: 442 - 68 = 374 on the built-in
+                    // screen (under the minimum; Owner to confirm), 525 - 68 = 457 on the one
+                    // left of it, the whole default on the tall one above.
+                    if (row, column) == (1, 1) {
+                        let height = [374.0, 457.0, SHEET_DEFAULT.height][index];
+                        assert_eq!(s.frame.height, height, "{what}");
+                    } else {
+                        assert!(s.frame.height >= SHEET_MIN.height, "{what}");
+                    }
                     assert!(area.holds(&s.frame, MARGIN), "{what}: {s:?}");
                     let cell = place.cell();
                     assert!(!s.frame.overlaps(&cell), "{what}");

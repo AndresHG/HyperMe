@@ -25,11 +25,8 @@ export const commands = {
 	homeSections: (options?: InvokeOptions) => __TAURI_INVOKE<Section[]>("home_sections", undefined, options),
 	/**  The Home page's blocks (R-9). */
 	homeBlocks: (options?: InvokeOptions) => __TAURI_INVOKE<Block[]>("home_blocks", undefined, options),
-	/**
-	 *  Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-	 *  load.
-	 */
-	homeAttention: (on: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", { on }, options),
+	/**  The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load. */
+	homeAttention: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", undefined, options),
 	homeRefresh: (target: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_refresh", { target }, options),
 	/**  The page's local time zone comes from the page, which knows it (R-7). */
 	homeStats: (utcOffsetMinutes: number, options?: InvokeOptions) => __TAURI_INVOKE<StatsView>("home_stats", { utcOffsetMinutes }, options),
@@ -296,6 +293,8 @@ export const commands = {
 	 *  The next dictation uses it, without a restart.
 	 */
 	microphonesSet: (names: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("microphones_set", { names }, options),
+	/**  Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's. */
+	bubbleResetPosition: (options?: InvokeOptions) => __TAURI_INVOKE<void>("bubble_reset_position", undefined, options),
 	/**
 	 *  R-25: the key goes straight to the keychain; it is never returned, logged or stored
 	 *  elsewhere. `provider` is the one being picked in the providers table, when it is not yet
@@ -363,8 +362,12 @@ export const commands = {
 	/**  Restarts HyperMe so saved settings take effect. */
 	appRestart: (options?: InvokeOptions) => __TAURI_INVOKE<void>("app_restart", undefined, options),
 	dictionaryView: (options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_view", undefined, options),
-	/**  Saves the list from the page (R-11, R-15). */
-	dictionarySave: (entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_save", { entries }, options),
+	/**
+	 *  Saves the list from the page (R-11, R-15), changed from `base`, the list the page read.
+	 *  `None` when the stored list is no longer `base` (#373): the page reads again and reapplies
+	 *  its change.
+	 */
+	dictionarySave: (base: DictionaryEntry[], entries: DictionaryEntry[], options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize | null>("dictionary_save", { base, entries }, options),
 	/**  Import (R-13): a text or CSV file the page read, merged into the list. */
 	dictionaryImport: (name: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<DictionaryView_Serialize>("dictionary_import", { name, text }, options),
 	/**  Export (R-13): writes the list to the Downloads folder and shows it in Finder. */
@@ -855,9 +858,12 @@ export type Card_Serialize = PillCard_Serialize;
 export type ChatInfo = {
 	/**  Keep chats is on; off, the page says chats are not kept (R-20). */
 	keep_chats: boolean,
-	/**  The answers provider and model, for Switch model. */
+	/**  The chat task's provider and model, for Switch model. */
 	provider: string,
 	model: string,
+	/**  The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4). */
+	email_provider: string,
+	email_model: string,
 };
 
 /**  An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far. */
@@ -1881,6 +1887,11 @@ export type HomeInfo = {
 	 *  for the note at the top of Home; the Setup check lists them.
 	 */
 	unknown_settings: number,
+	/**
+	 *  The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+	 *  "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+	 */
+	dictation_key: string,
 };
 
 /**  Home reloads a block or a section (R-22). */
@@ -2607,12 +2618,13 @@ export type RetryEvent_Serialize = {
 	message: string | null,
 };
 
-/**  One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later. */
+/**  One job a model does (spec.md, "Requirements"). Meeting cleanup joins later. */
 export type Role = "speech" | "cleanup" | 
 /**
- *  Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
- *  tools. A provider lists it when its chat endpoint takes tools; its models that can are
- *  marked `tools`.
+ *  Every task (spec 560, R-18): voice commands' fields, Chat and questions, and email, each
+ *  a [`Task`]. The catalogue writes it `tasks`; `commands`, its older name, reads the same
+ *  ([`ProviderEntry::roles`]). Its models that call tools are marked `tools`
+ *  (specs/27-voice-commands, R-25).
  */
 "commands";
 
@@ -2691,6 +2703,8 @@ export type SettingsView_Deserialize = {
 	destinations: Destination_Deserialize[],
 	setup: SetupView_Deserialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  What the page shows. Never holds a key: only whether one is set. */
@@ -2711,6 +2725,8 @@ export type SettingsView_Serialize = {
 	destinations: Destination_Serialize[],
 	setup: SetupView_Serialize,
 	version: string,
+	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
+	bubble: boolean,
 };
 
 /**  The setup sheet for one OAuth preset. */
@@ -3024,7 +3040,10 @@ export type TodayPage_Deserialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
@@ -3042,7 +3061,10 @@ export type TodayPage_Serialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the

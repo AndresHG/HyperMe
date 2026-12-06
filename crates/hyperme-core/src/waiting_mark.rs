@@ -154,6 +154,20 @@ impl Mark {
         self.sends()
     }
 
+    /// Whether the mark is on: anything unseen remains, Today's part or the waiting part, as
+    /// last sent (R-13). Home's sidebar dot shows the same state (AC-12, issue 536).
+    pub fn on(&self) -> bool {
+        self.sent_ring.0
+    }
+
+    /// The whole mark as last sent, for a bubble that missed the sends (#602).
+    pub fn current(&self) -> Sends {
+        Sends {
+            waiting: Some(self.sent_kind),
+            ring: Some(self.sent_ring),
+        }
+    }
+
     fn sends(&mut self) -> Sends {
         let kind = most_urgent(
             self.items

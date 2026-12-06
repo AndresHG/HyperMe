@@ -579,14 +579,16 @@ mod app {
         let live = crate::runtime::live_providers(app).ok_or_else(|| {
             Prepare::Not("Drafts need the speech and cleanup keys; add them in Settings".to_owned())
         })?;
-        // Mail goes to the answers provider alone, never a fallback (R-28).
-        let model = hyperme_providers::any::answers_model(
+        // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
+        let task = place.config.task(hyperme_core::config::Task::Email);
+        let model = hyperme_providers::any::task_model(
             &place.config,
+            &task,
             &crate::settings::provider_keychain(),
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;
-        tracing::Span::current().record("answers_provider", place.config.answers.provider.as_str());
+        tracing::Span::current().record("answers_provider", task.provider.as_str());
         let cached = crate::tasks::shared_store(app)
             .and_then(|store| store.all(Some(&target.account)).ok())
             .unwrap_or_default();

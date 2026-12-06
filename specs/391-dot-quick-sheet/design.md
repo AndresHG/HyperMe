@@ -166,13 +166,14 @@ growing from the bubble wherever it is: the place is the user's, the "one place"
 
 | Option | For | Against |
 | --- | --- | --- |
-| **A. Drag anywhere, snap to the nearest edge, remembered** (chosen by the owner, 2 December 2026) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
+| **A. Drag anywhere, snap to the nearest edge, remembered** (chosen by the owner, 2 December 2026; since #590, 6 December 2026, it stays where it is dropped instead of snapping) | What the owner wants to feel; snapping keeps it tidy and off content; cards follow it, so there is still one place to look | Placement rules for every card (R-10); per-screen memory |
 | B. Fixed bottom centre (U-8 as written) | Built; nothing to learn | Covers what sits there in some apps; not what the owner asked for |
 | C. Along the bottom edge only | Simple | Half of what he asked for |
 
 With the native bubble (D-8), the drag starts in Swift from its own mouse-down once the press
 moves more than 4 pt (R-8), and the window server carries it (amended 3 December 2026); a shorter
-press is a click. On drag end Swift reports the frame, Rust snaps it with `hyperme_core::geometry`
+press is a click. On drag end Swift reports the frame, Rust keeps it inside the usable area with
+`hyperme_core::geometry::drop_at` (#590; it snapped to an edge before)
 and sends the place back with the 180 ms glide (slice 6; until then a drag end outside the usable
 area is put back inside it).
 
@@ -404,8 +405,8 @@ a good look por positioning in the side". How it works
   edge, centred on the bubble, slid to stay inside. On the bottom and top edges it goes to the side
   of the bubble with more room along the edge (right on a tie), 8 pt from the cell, centred across
   on the bubble and slid to stay 12 pt inside, so on the bottom edge the bottoms line up and a card
-  grows upward (on the top edge the tops line up). A bubble in a corner has snapped to the nearer
-  edge (R-9); either way its pill goes toward the screen: away from a side edge, or toward the
+  grows upward (on the top edge the tops line up). A bubble in a corner faces the bottom or top
+  edge (the R-9 tie; since #590 it is clamped into the corner, not snapped); either way its pill goes toward the screen: away from a side edge, or toward the
   larger side along the bottom or top edge. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
 - **The pill's page** slides the pill out from the bubble's side rather than growing it from the
   bubble's place, and back in at the end. The pill's panel takes the pill's or card's frame from
@@ -515,7 +516,7 @@ These still hold and bind the native bubble and the sheet
  runtime.rs  view: hidden | idle | pill | card | sheet
    Bubble trait: native (macOS, preview on) | web bead (preview off, Linux, Windows)
    bubble decisions (PR 405's module): hover 400 ms → label; click → sheet; right-click → menu
-   drag_ended → geometry::snap → save per screen arrangement → place(glide 180 ms)
+   drag_ended → geometry::drop_at → save per screen arrangement → place(glide 180 ms)
    status Recording (after the recorder started) ─► pill beside the bubble (Growth::Alongside)
      and activity(listening); Transcribing ─► working; Done | Idle | error ─► idle
    open_sheet(tab): the tab's data through Home's existing reads, with a limit ► event "sheet" (R-28)
@@ -529,7 +530,7 @@ These still hold and bind the native bubble and the sheet
    ring state: today_new | waiting_new ─► ring(on, breathe) to the bubble; Home's dot
  core (hyperme-core)
    sheet view: which tab opens, counts, empty lines (pure, tested); rows come from Home's reads
-   geometry (PR 397): snap, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
+   geometry (PR 397): drop_at, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
              + Growth::Alongside for the pill and cards beside the native bubble (slice 6b)
 ```
 
@@ -565,7 +566,8 @@ These still hold and bind the native bubble and the sheet
   `ring(on, breathe)` and to Home's dot, set by today's Today signal
   (`tasks/mod.rs:329`) and by new emitters for each waiting source (connector state change to
   "Needs your OK", new dictionary suggestions, a task reaching the roll-over limit), and cleared as
-  R-13 says. `home::set_attention` (`home.rs:580`) reads from it, so Home's dot and the ring agree.
+  R-13 says. Home's dot is sent from the same change-only sends (`waiting_mark::send` calls
+  `home::show_dot` when the ring turns on or off; issue 536), so Home's dot and the ring agree.
 - **Home targets.** Chat gains a target with a thread id (`chats.rs:905` opens `chat`, which shows
   the newest thread).
 - **Preview off.** The native bubble is never created; the pill's page draws the 0.1 bead;
@@ -601,7 +603,7 @@ by the window server. With the preview off, the 0.1 bead as before.
 
 ## Test plan
 
-- `hyperme-core` or `geometry.rs`: snapping and growth sides (AC-4), the grip corner, anchored
+- `hyperme-core` or `geometry.rs`: placement (`drop_at`, #590) and growth sides (AC-4), the grip corner, anchored
   edges, limits and fitted size (AC-18), the sheet model and its timing (AC-5 to AC-7).
 - `app/src-tauri`: view transitions with the preview on and off (AC-1, AC-11), panel flags (AC-2),
   mark done (AC-8), the ask box through the router (AC-9), sheet keys (AC-10), ring (AC-12), answer

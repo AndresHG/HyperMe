@@ -122,26 +122,31 @@ v0_3 = false
 # written with accents needs them ("cuándo" asks, "cuando" does not). Tools are names or patterns
 # with * for connector tools, which are named <connector>__<tool>.
 [commands]
-# The Commands model fills a command's fields with one tool call (stage 3): a provider from the
-# catalogue that can clean, and one of its models. Groq's gpt-oss-20b is the default because it
-# brings the card within a second (docs/results/2026-11-29-command-stages.md; owner, 29 November
-# 2026); an invalid tool call is asked again once. Luna- and Haiku-class models work too.
-provider = "groq"
-model = "openai/gpt-oss-20b"
-# Optional: another endpoint for this provider.
-# endpoint = "https://api.groq.com/openai/v1"
-# Sent as reasoning_effort; "off" leaves the field out of the request.
-reasoning_effort = "low"
+# The model that fills a command's fields with one tool call (stage 3) is the commands task's:
+# see [models] below. An invalid tool call is asked again once.
 # From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
 deadline_ms = 4000
 
 [[commands.keywords]]
 command = "tasks"
 description = "add a task or reminder, or change one: done, dropped, moved, renamed, what it waits for"
+# Spanish "todo" means "all" ("a todo el equipo"), so the English word is only taken as
+# "todo list", "add a todo" or "to my todo". "Mark as done" in Spanish is "como hecha" and its
+# forms, never "marca" alone ("la marca del coche"). A word that could also open a voice edit
+# of selected text ("tacha la segunda línea", "cámbiale el nombre a la empresa") or a plain
+# sentence ("avísame cuando llegues") is taken only with a task after it: "lo de", "lo del"
+# or "tarea" (issue 550).
 words = [
-  "remind", "add", "task", "todo", "done with", "finished", "mark", "move", "rename",
-  "drop", "recuérdame", "recuerdame", "apunta", "añade", "anota", "tarea", "pendiente",
-  "terminé", "termine", "he terminado", "mueve", "cambia", "renombra", "quita",
+  "remind", "set a reminder", "create a reminder", "don't let me forget", "add", "task",
+  "todo list", "add a todo", "to my todo", "on my list", "done with", "finished", "mark", "move",
+  "rename", "drop", "from my list", "off my list",
+  "recuérdame", "recuerdame", "pon un recordatorio", "ponme un recordatorio",
+  "crea un recordatorio", "que no se me olvide", "apunta", "añade", "anota", "en mi lista",
+  "tarea", "pendiente", "terminé", "termine", "he terminado", "como hecha", "como hecho",
+  "como terminada", "como terminado", "como completada", "como completado",
+  "ya esta hecho lo de", "ya esta hecho lo del", "mueve",
+  "cambia", "cambiale el nombre a lo de", "cambiale el nombre a lo del", "renombra", "quita",
+  "olvidate de lo de", "olvidate de lo del",
 ]
 tools = ["add_tasks", "update_task", "finish_task"]
 
@@ -236,18 +241,33 @@ verbs = ["make", "rewrite", "shorten", "translate", "fix", "correct", "rephrase"
   "corrige", "corrigelo", "cambia", "convierte", "conviertelo", "pasalo", "ponlo", "simplifica",
   "mejora", "mejoralo"]
 
-# Questions to Hyper: the answers model, a provider from the catalogue with an
-# OpenAI-compatible chat endpoint, and one of its models. A cheap, fast hosted model by default
-# (PRD Q-11); change it in Settings or here.
+# Questions to Hyper. Their model is the chat task's: see [models] below.
 [answers]
-provider = "groq"
-model = "openai/gpt-oss-20b"
-# Optional: another endpoint for this provider.
-# endpoint = "https://api.groq.com/openai/v1"
-# Sent as reasoning_effort; "off" leaves the field out of the request.
-reasoning_effort = "low"
 # From key release to the answer's first word, in ms. After it, the card says what failed.
 deadline_ms = 6000
+
+# The model every task uses: commands, Chat and questions, email. Speech and cleanup have their
+# own sections. A provider from the catalogue, one of its models, and how much it thinks:
+# "off", "minimal", "low", "medium", "high", "xhigh" or "max", where the model takes it
+# (default-providers.toml lists each model's levels). Leave reasoning out to let the provider
+# decide. Groq's gpt-oss-20b is the default because it brings a command's card within a second
+# (docs/results/2026-11-29-command-stages.md; owner, 29 November 2026) and its key is the one
+# setup asks for.
+[models.default]
+provider = "groq"
+model = "openai/gpt-oss-20b"
+reasoning = "low"
+# Optional: another endpoint for this provider.
+# endpoint = "https://api.groq.com/openai/v1"
+
+# Optional: a task's own model. Leave a task out to use the default. A task's own model without
+# reasoning sends none, so the provider decides.
+# [models.commands]
+# provider = "anthropic"
+# model = "claude-haiku-5-5"
+# reasoning = "low"
+# [models.chat]
+# [models.email]
 
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.

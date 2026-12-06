@@ -31,7 +31,7 @@
     { from: 'stale_task', summary: 'Renew the passport', review: { kind: 'today', task: 9 } },
   ];
   const fixtures = {
-    home_info: { history: true, dictionary: true, unknown_settings: 0 },
+    home_info: { history: true, dictionary: true, unknown_settings: 0, dictation_key: 'Fn' },
     home_sections: [
       { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
       { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘2' },
@@ -258,7 +258,7 @@
           { id: 'openai', name: 'OpenAI', recommended: false, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'gpt-5-mini', reasoning_effort: ['low'] }] },
           { id: 'local', name: 'Local server', recommended: false, key_required: false, has_key: false, has_key_page: false, key_note: null, models: [] } ] },
       ],
-      setup: { accessibility: true, input_monitoring: true, host_app: null }, version: '0.1.0',
+      setup: { accessibility: true, input_monitoring: true, host_app: null }, version: '0.1.0', bubble: false,
     },
     connectors_view: { rows: [], setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }], privacy: null, pages: [], sheets: {} },
     diagnostics_view: { stages: [], warnings: '' },
