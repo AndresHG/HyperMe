@@ -1,0 +1,167 @@
+//! The provider layer (specs/560-provider-layer, R-1 to R-3): one trait for language models,
+//! [`LanguageModel`], taking one [`Request`], with one client per protocol in
+//! `hyperme-providers` (`openai-chat`, `openai-responses`, `anthropic-messages`). The task traits
+//! ([`crate::chat::AnswerModel`], [`crate::traits::CleanupProvider`], …) stay the engine's seams
+//! and are implemented over it (D-2).
+
+use std::fmt;
+use std::future::Future;
+
+use serde_json::Value;
+
+use crate::commands::tools::Tool;
+use crate::config::ReasoningWire;
+use crate::traits::Error;
+
+/// A model's thinking, as its provider needs it passed back in a tool loop: Anthropic's thinking
+/// block with its signature, or OpenAI's reasoning item with its encrypted content (R-14).
+///
+/// It is never shown, stored or logged: it implements no `Serialize`, and its `Debug` prints no
+/// content, so neither the thread store, the trace nor the log can hold it. Only a client puts it
+/// back in the next request, through [`Opaque::wire`].
+#[derive(Clone, PartialEq)]
+pub struct Opaque(Value);
+
+impl Opaque {
+    /// The item as the provider sent it.
+    pub fn new(item: Value) -> Self {
+        Opaque(item)
+    }
+
+    /// The item as the provider wants it back: for the clients alone.
+    pub fn wire(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Opaque {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Opaque(..)")
+    }
+}
+
+/// One message of a request, in the order sent (R-1a). The system text is the request's own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    User(String),
+    Assistant(String),
+    /// The model's tool call, sent back with its result.
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    ToolResult {
+        id: String,
+        content: String,
+    },
+    /// Thinking to pass back, before the tool calls of the same turn (R-14, R-14a).
+    Reasoning(Opaque),
+}
+
+/// Which tool the model may call when tools are offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolChoice {
+    /// The model decides; the field is left out (every API's default).
+    Auto,
+    /// The model must call one.
+    Required,
+}
+
+/// The output wanted (R-1b, R-40): text alone today. The Decisions spec may add "one of these
+/// choices" as a variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Text,
+}
+
+/// One request to a language model (R-1).
+#[derive(Debug, Clone)]
+pub struct Request<'a> {
+    pub system: String,
+    pub messages: Vec<Message>,
+    /// Offered to the model; empty offers none.
+    pub tools: &'a [&'a Tool],
+    pub tool_choice: ToolChoice,
+    pub output: Output,
+    /// What to send for reasoning on the model's protocol ([`crate::config::reasoning_wire`]).
+    pub reasoning: ReasoningWire,
+    /// A cap on output tokens; `None` sends the client's own (Anthropic requires one).
+    pub max_output_tokens: Option<u32>,
+    /// Streamed as server-sent events; else one answer, read whole.
+    pub stream: bool,
+}
+
+/// Why an answer ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// The model finished.
+    Stop,
+    /// The model called tools and waits for their results.
+    ToolUse,
+    /// The output cap cut it off.
+    MaxTokens,
+    /// Another reason, in the provider's words.
+    Other(String),
+}
+
+/// What a model answers, piece by piece (R-1c).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Text(String),
+    /// A whole tool call, its arguments parsed.
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    /// Thinking to pass back in a tool loop (R-14).
+    Reasoning(Opaque),
+    /// Tokens, thinking counted as output.
+    Usage {
+        input: u64,
+        output: u64,
+    },
+    End(End),
+}
+
+/// A language model on one provider's protocol (R-1 to R-2). An error the provider reports after
+/// the answer has started ends the request with an error naming the provider and the model
+/// (R-1d).
+pub trait LanguageModel {
+    /// The provider's id from the config.
+    fn provider(&self) -> &str;
+
+    /// The model's name from the config.
+    fn model(&self) -> &str;
+
+    /// One request: each event goes to `on_event` as it arrives.
+    fn stream(
+        &self,
+        request: &Request<'_>,
+        on_event: &mut (dyn FnMut(Event) + Send),
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Opens the connection ahead of time.
+    fn warm(&self) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Settings' Test: the key and the model together.
+    fn check(&self) -> impl Future<Output = Result<(), Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AC-15 (R-14): the thinking never shows in a `Debug` print, so a log line or a trace of a
+    /// message cannot hold it.
+    #[test]
+    fn opaque_reasoning_prints_no_content() {
+        let thinking = Message::Reasoning(Opaque::new(
+            serde_json::json!({"type": "thinking", "thinking": "secret plan", "signature": "sig"}),
+        ));
+        let shown = format!("{thinking:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(!shown.contains("sig"), "{shown}");
+    }
+}
