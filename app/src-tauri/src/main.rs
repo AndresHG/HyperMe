@@ -567,6 +567,30 @@ mod tests {
         }
     }
 
+    /// #545: a key's answer carries its card's serial, so it acts only on that card; the
+    /// serial-less commands (clicks from the page) act on whatever card is on screen when they
+    /// run, which may be one shown after the key was read.
+    #[test]
+    fn card_keys_answer_with_their_cards_serial() {
+        let runtime = include_str!("runtime.rs");
+        let keys = &runtime[runtime.find("fn card_key_event(").expect("card_key_event")..];
+        let keys = &keys[..keys.find("\n}\n").expect("end of fn")];
+        for click in [
+            "card_open_today(",
+            "card_action(",
+            "card_dismiss(",
+            "answer_copy(",
+            "answer_paste(",
+            "answer_open(",
+            "answer_regenerate(",
+        ] {
+            assert!(
+                !keys.contains(click),
+                "a key calls `{click}` without its serial"
+            );
+        }
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an

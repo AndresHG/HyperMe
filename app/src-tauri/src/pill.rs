@@ -1189,6 +1189,22 @@ impl<S> CommandSlot<S> {
     }
 }
 
+/// The command "Later" or Esc drops: the one held, but none when the key's card (`serial`) is no
+/// longer on screen, so a newer command card keeps its command (#545). `None`: a click, which
+/// answers the card on screen.
+#[cfg(target_os = "macos")]
+pub fn command_dismissed<S, C, T: hyperme_platform::card_keys::CardKeyTap>(
+    cards: &hyperme_platform::card_keys::CardSlot<C, T>,
+    command: &mut CommandSlot<S>,
+    serial: Option<u64>,
+) -> Option<S> {
+    if cards.answers(serial) {
+        command.take()
+    } else {
+        None
+    }
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2812,6 +2828,33 @@ mod command_slot_tests {
         assert_eq!(slot.current(), None);
         assert_eq!(slot.take_for(serial), None);
         assert_eq!(slot.take_for(serial + 1), None);
+    }
+
+    /// #545: Esc read from an alert, landing after a command's card took its place, leaves the
+    /// command card and its command alone; Esc from the command card drops it.
+    #[test]
+    fn a_stale_esc_leaves_a_newer_command_alone() {
+        use hyperme_platform::card_keys::{CardSlot, Sink, macos::MacCardKeyTap};
+        let sink: Sink = std::sync::Arc::new(|_| {});
+        let mut cards = CardSlot::new(MacCardKeyTap);
+        let mut command = CommandSlot::default();
+        cards.show("alert", false);
+        let alert = cards.keys().next_serial();
+        // No keys declared, so no tap is made.
+        cards.keys().card_shown(&[], false, false, sink.clone());
+        let (serial, _) = command.arm("ticket");
+        cards.show("command", false);
+        assert_eq!(
+            super::command_dismissed(&cards, &mut command, Some(alert)),
+            None
+        );
+        assert_eq!(command.current(), Some(serial), "the newer command is kept");
+        let shown = cards.keys().next_serial();
+        cards.keys().card_shown(&[], false, false, sink);
+        assert_eq!(
+            super::command_dismissed(&cards, &mut command, Some(shown)),
+            Some("ticket")
+        );
     }
 }
 
