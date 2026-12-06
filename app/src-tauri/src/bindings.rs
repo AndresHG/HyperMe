@@ -78,6 +78,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::runtime::card_draft_open_thread,
         crate::runtime::card_draft_edit,
         crate::runtime::card_draft_typed,
+        crate::runtime::card_draft_blur,
         crate::runtime::card_draft_edit_cancel,
         crate::runtime::card_draft_apply,
         crate::runtime::card_action,

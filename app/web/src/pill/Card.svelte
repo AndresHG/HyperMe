@@ -69,9 +69,10 @@
     }
     if (editFor === card.serial) return;
     editFor = card.serial;
-    editTo = d.to;
-    editSubject = d.subject;
-    editText = d.text;
+    // A draft parked by a command's card comes back with the form as typed (issue 561).
+    editTo = d.form?.to ?? d.to;
+    editSubject = d.form?.subject ?? d.subject;
+    editText = d.form?.text ?? d.text;
     editError = '';
     queueMicrotask(() => (d.to ? textInput : toInput)?.focus());
   });
@@ -118,7 +119,9 @@
   };
 </script>
 
-<svelte:window onfocus={panelKey} />
+<!-- Review of PR 568: the form lets go of the keyboard when another app takes it, so a dictation
+     goes there; a click back into the form asks for it again. -->
+<svelte:window onfocus={panelKey} onblur={() => editFor !== -1 && commands.cardDraftBlur(editFor)} />
 
 <div id="card" class="card" role="dialog" aria-label={card?.kind === 'answer' ? 'Answer' : 'Morning card'} hidden={!card}>
   {#if card?.kind === 'answer'}
@@ -157,7 +160,7 @@
     {#if card.draft?.editing}
       {@const serial = card.serial}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="edit-form" bind:this={editForm} onkeydown={(e) => editKey(e, serial)}>
+      <div class="edit-form" bind:this={editForm} onkeydown={(e) => editKey(e, serial)} onpointerdown={() => !document.hasFocus() && commands.cardDraftEdit(serial)}>
         <div class="line">{card.draft.account}</div>
         <label class="edit-row"><span class="label">To</span><input bind:this={toInput} bind:value={editTo} aria-label="To" placeholder="name@example.com" /></label>
         <label class="edit-row"><span class="label">Subject</span><input bind:this={subjectInput} bind:value={editSubject} aria-label="Subject" /></label>

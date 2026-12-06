@@ -1535,3 +1535,15 @@ async fn spec381_mail_rows_win_over_an_edit_with_nothing_selected() {
         );
     }
 }
+
+/// Spec 391 issue 561, AC-12: words the inserter only copied (their field went, or a paste would
+/// have landed in HyperMe's own panel) end as copied, not pasted, so the user is told.
+#[tokio::test(start_paused = true)]
+async fn words_only_copied_end_as_copied() {
+    let log = Log::new();
+    let mut edits = FakeEdits::on(FakeSelection::text(&log, SELECTED));
+    edits.only_copies = true;
+    let mut h = engine(&log, "see you at noon", edits);
+    dictate(&h).await;
+    h.until(&Status::Copied { raw: false }).await;
+}

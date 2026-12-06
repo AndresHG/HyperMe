@@ -34,23 +34,39 @@ pub enum SheetAsked {
 /// and catch the ⌘V.
 pub struct FieldInserter<I> {
     inner: I,
-    to_field: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+    to_field: ToField,
     field_has_keyboard: fn() -> bool,
     pasting: Arc<dyn Fn(bool) + Send + Sync>,
+    panel_key: PanelKey,
+    /// The last paste only copied ([`Inserter::only_copied`]).
+    copied: bool,
 }
+
+/// Where a dictation's words go, given whether the pill's panel is key now
+/// (`runtime::to_field`).
+pub type ToField = Arc<dyn Fn(&str, bool) -> Words + Send + Sync>;
+
+/// Asks whether the pill's panel is the key window now: `false` at once when nothing is on the
+/// panel, otherwise the main thread's answer (a timeout counts as key).
+pub type PanelKey = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync,
+>;
 
 impl<I> FieldInserter<I> {
     pub fn new(
         inner: I,
-        to_field: Arc<dyn Fn(&str) -> Words + Send + Sync>,
+        to_field: ToField,
         field_has_keyboard: fn() -> bool,
         pasting: Arc<dyn Fn(bool) + Send + Sync>,
+        panel_key: PanelKey,
     ) -> Self {
         FieldInserter {
             inner,
             to_field,
             field_has_keyboard,
             pasting,
+            panel_key,
+            copied: false,
         }
     }
 }
@@ -58,7 +74,10 @@ impl<I> FieldInserter<I> {
 impl<I: Inserter + Send> Inserter for FieldInserter<I> {
     async fn paste(&mut self, text: &str) -> Result<(), Error> {
         (self.pasting)(true);
-        let result = match (self.to_field)(text) {
+        let panel_key = (self.panel_key)().await;
+        let words = (self.to_field)(text, panel_key);
+        self.copied = words == Words::Clipboard;
+        let result = match words {
             Words::Box | Words::Form => Ok(()),
             Words::Clipboard => self.inner.copy(text).await,
             Words::Paste => self.inner.paste(text).await,
@@ -83,6 +102,10 @@ impl<I: Inserter + Send> Inserter for FieldInserter<I> {
 
     fn restore_clipboard(&mut self) {
         self.inner.restore_clipboard();
+    }
+
+    fn only_copied(&mut self) -> bool {
+        std::mem::take(&mut self.copied)
     }
 }
 
@@ -145,6 +168,10 @@ mod tests {
 
     use super::*;
 
+    fn not_key() -> PanelKey {
+        Arc::new(|| Box::pin(async { false }))
+    }
+
     #[derive(Default)]
     struct Pasted(Arc<Mutex<Vec<String>>>);
 
@@ -168,9 +195,10 @@ mod tests {
         let next = go.clone();
         let mut inserter = FieldInserter::new(
             Pasted(done.clone()),
-            Arc::new(move |_: &str| *next.lock().unwrap()),
+            Arc::new(move |_: &str, _| *next.lock().unwrap()),
             || false,
             Arc::new(|_| {}),
+            not_key(),
         );
         inserter.paste("when is the dentist").await.unwrap();
         assert!(done.lock().unwrap().is_empty());
@@ -180,6 +208,9 @@ mod tests {
         assert!(done.lock().unwrap().is_empty());
         *go.lock().unwrap() = Words::Clipboard;
         inserter.paste("call the bank").await.unwrap();
+        // Issue 561, AC-12: only copied, so the dictation ends as copied, once.
+        assert!(inserter.only_copied());
+        assert!(!inserter.only_copied());
         *go.lock().unwrap() = Words::Paste;
         inserter.paste("hello there").await.unwrap();
         assert_eq!(
@@ -196,12 +227,13 @@ mod tests {
         let (decide, guard) = (log.clone(), log.clone());
         let mut inserter = FieldInserter::new(
             Pasted(log.clone()),
-            Arc::new(move |_: &str| {
+            Arc::new(move |_: &str, _| {
                 decide.lock().unwrap().push("decide".to_owned());
                 Words::Paste
             }),
             || false,
             Arc::new(move |on| guard.lock().unwrap().push(format!("guard {on}"))),
+            not_key(),
         );
         inserter.paste("hello").await.unwrap();
         assert_eq!(
@@ -232,16 +264,18 @@ mod tests {
         let wait = std::time::Duration::from_millis(1);
         let mut boxed = FieldInserter::new(
             Selected,
-            Arc::new(|_: &str| Words::Paste),
+            Arc::new(|_: &str, _| Words::Paste),
             || true,
             Arc::new(|_| {}),
+            not_key(),
         );
         assert_eq!(boxed.copy_selection(wait).await, None);
         let mut free = FieldInserter::new(
             Selected,
-            Arc::new(|_: &str| Words::Paste),
+            Arc::new(|_: &str, _| Words::Paste),
             || false,
             Arc::new(|_| {}),
+            not_key(),
         );
         assert_eq!(
             free.copy_selection(wait).await.as_deref(),

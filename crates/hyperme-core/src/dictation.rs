@@ -1021,16 +1021,30 @@ where
             return Flow::Ended;
         }
         trace.inserted();
-        trace.end(Outcome::Pasted);
-        tell(pasted.as_ref(), &text, app, samples);
+        // Issue 561: words the inserter only copied (their field went, or a paste would have
+        // landed in HyperMe's own panel) end as copied, so the user is told and no paste is
+        // watched.
+        let copied = inserter.only_copied();
+        trace.end(if copied {
+            Outcome::Copied
+        } else {
+            Outcome::Pasted
+        });
+        if !copied {
+            tell(pasted.as_ref(), &text, app, samples);
+        }
         if let Some(id) = id {
             let _ = trace.history_write(|| {
                 history.done(id, &text.text, &text.heard, text.language.as_deref())
             });
         }
-        emit(Status::Done {
-            raw: text.raw,
-            via: text.via,
+        emit(if copied {
+            Status::Copied { raw: text.raw }
+        } else {
+            Status::Done {
+                raw: text.raw,
+                via: text.via,
+            }
         });
         Flow::Ended
     }

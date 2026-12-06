@@ -243,6 +243,12 @@ export const commands = {
 	 *  Mac.
 	 */
 	cardDraftTyped: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_typed", { serial, to, subject, text }, options),
+	/**
+	 *  The draft's Edit form lost the keyboard to another app (the page's window blur; review of
+	 *  PR 568): it lets go, so a dictation goes to that app. A click back into the form asks for
+	 *  it again (`card_draft_edit`).
+	 */
+	cardDraftBlur: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_blur", { serial }, options),
 	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
 	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
 	/**
@@ -995,7 +1001,7 @@ export type CommandCard_Deserialize = {
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note?: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
-	draft?: DraftCard | null,
+	draft?: DraftCard_Deserialize | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -1028,7 +1034,7 @@ export type CommandCard_Serialize = {
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
-	draft: DraftCard | null,
+	draft: DraftCard_Serialize | null,
 };
 
 /**  One row of the page. */
@@ -1634,7 +1640,14 @@ export type DictionaryView_Serialize = {
  *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
  *  address or subject (R-30).
  */
-export type DraftCard = {
+export type DraftCard = DraftCard_Serialize | DraftCard_Deserialize;
+
+/**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard_Deserialize = {
 	/**  "Google · personal". */
 	account: string,
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
@@ -1661,6 +1674,59 @@ export type DraftCard = {
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
 	 */
 	editing: boolean,
+	/**
+	 *  The Edit form as the user had typed it when a command's card parked the draft (issue
+	 *  561): it fills the form again when the draft comes back. The fields above stay what ↵
+	 *  sends until the form is applied.
+	 */
+	form?: DraftForm | null,
+};
+
+/**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard_Serialize = {
+	/**  "Google · personal". */
+	account: string,
+	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
+	to: string,
+	subject: string,
+	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	text: string,
+	/**  How many lines of the text the card shows, so the page and the panel agree. */
+	text_rows: number,
+	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
+	blanks: string[],
+	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
+	marks: DraftMark[],
+	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
+	warnings: string[],
+	/**  ↵ saves: To has someone (R-17). */
+	ready: boolean,
+	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	more: boolean,
+	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
+	all: boolean,
+	/**
+	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
+	 */
+	editing: boolean,
+	/**
+	 *  The Edit form as the user had typed it when a command's card parked the draft (issue
+	 *  561): it fills the form again when the draft comes back. The fields above stay what ↵
+	 *  sends until the form is applied.
+	 */
+	form: DraftForm | null,
+};
+
+/**  What a draft's Edit form holds (issue 561). */
+export type DraftForm = {
+	to: string,
+	subject: string,
+	text: string,
 };
 
 /**  One mark on a draft (R-19). */

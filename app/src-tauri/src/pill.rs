@@ -892,6 +892,29 @@ pub struct DraftView {
     /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
     /// amended, owner, 4 December 2026). The pill takes focus only while it is.
     pub editing: bool,
+    /// The Edit form as the user had typed it when a command's card parked the draft (issue
+    /// 561): it fills the form again when the draft comes back. The fields above stay what ↵
+    /// sends until the form is applied.
+    pub form: Option<DraftForm>,
+}
+
+/// What a draft's Edit form holds (issue 561).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftForm {
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+}
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for DraftForm {
+    /// No mail text, address or subject (spec 381 R-30).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftForm")
+            .field("text", &self.text.chars().count())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
@@ -1028,9 +1051,9 @@ pub struct DraftBuffer {
 
 /// A draft's card to park when another card takes its place (issue 561, Q-3: "any message
 /// starting with Hyper should always be a command", and its unsaved edits are kept): only the
-/// card on screen, held by the command `current`, with its Edit form open. Parked with the
-/// form's text as typed (`buffer`, when it is this card's) and the form closed; it comes back
-/// in its Edit form once the panel is free.
+/// card on screen, held by the command `current`, with its Edit form open. Its fields stay what
+/// ↵ sends; the form as typed (`buffer`, when it is this card's) rides along in `form`, so the
+/// draft comes back in its Edit form with the edits, and Esc there still shows what ↵ sends.
 #[cfg(target_os = "macos")]
 pub fn parked_draft(
     card: Option<&Card>,
@@ -1045,13 +1068,18 @@ pub fn parked_draft(
     }
     let mut view = view.clone();
     if let Some(draft) = view.draft.as_mut() {
-        if let Some(typed) = buffer.filter(|b| b.serial == view.serial) {
-            draft.to = typed.to.clone();
-            draft.subject = typed.subject.clone();
-            draft.text = typed.text.clone();
-            draft.text_rows = draft_text_rows(&draft.text, draft.all);
-        }
-        draft.editing = false;
+        draft.form = Some(match buffer.filter(|b| b.serial == view.serial) {
+            Some(typed) => DraftForm {
+                to: typed.to.clone(),
+                subject: typed.subject.clone(),
+                text: typed.text.clone(),
+            },
+            None => draft.form.clone().unwrap_or_else(|| DraftForm {
+                to: draft.to.clone(),
+                subject: draft.subject.clone(),
+                text: draft.text.clone(),
+            }),
+        });
         draft.more = false;
     }
     Some(view)
@@ -1062,6 +1090,7 @@ pub fn parked_draft(
 pub fn draft_edit_cancel(view: &mut CommandView) {
     if let Some(draft) = view.draft.as_mut() {
         draft.editing = false;
+        draft.form = None;
     }
 }
 
@@ -3043,13 +3072,15 @@ mod draft_card_tests {
                 more: false,
                 all: false,
                 editing: false,
+                form: None,
             })),
         })
     }
 
-    /// Issue 561, AC-18 (Q-3): a draft whose Edit form is open is parked with the form's text as
-    /// typed when another card takes its place; a draft not being edited, a card that is not the
-    /// current command's, and another card's typing are not.
+    /// Issue 561, AC-18 (Q-3; second review of PR 568): a draft whose Edit form is open is parked
+    /// with the form as typed beside the fields ↵ sends, which stay as they were, so Esc on the
+    /// form it comes back in shows what ↵ sends; a draft not being edited, a card that is not the
+    /// current command's, and another card's typing are not parked or used.
     #[test]
     fn an_edited_draft_is_parked_with_its_typed_text() {
         let mut editing = card(true, "Hi Alex,");
@@ -3062,18 +3093,26 @@ mod draft_card_tests {
             subject: "Re: Invoice 1042".into(),
             text: "Hi Sam,\nThursday works.".into(),
         };
-        let parked = parked_draft(Some(&editing), Some(4), Some(&typed)).expect("parked");
-        let draft = parked.draft.expect("draft");
-        assert_eq!(draft.to, "sam@example.test");
-        assert_eq!(draft.text, "Hi Sam,\nThursday works.");
-        assert!(!draft.editing);
-        // Another card's typing is not this draft's.
+        let mut parked = parked_draft(Some(&editing), Some(4), Some(&typed)).expect("parked");
+        let draft = parked.draft.as_ref().expect("draft");
+        assert!(draft.editing);
+        assert_eq!(draft.text, "Hi Alex,");
+        let form = draft.form.as_ref().expect("form");
+        assert_eq!(form.to, "sam@example.test");
+        assert_eq!(form.text, "Hi Sam,\nThursday works.");
+        draft_edit_cancel(&mut parked);
+        let shown = parked.draft.expect("draft");
+        assert_eq!((shown.text.as_str(), shown.form), ("Hi Alex,", None));
+        // Another card's typing is not this draft's: the form starts from the fields.
         let other = DraftBuffer {
             serial: 9,
             ..typed.clone()
         };
         let kept = parked_draft(Some(&editing), Some(4), Some(&other)).expect("parked");
-        assert_eq!(kept.draft.expect("draft").text, "Hi Alex,");
+        assert_eq!(
+            kept.draft.expect("draft").form.expect("form").text,
+            "Hi Alex,"
+        );
         assert_eq!(parked_draft(Some(&card(true, "Hi")), Some(4), None), None);
         assert_eq!(parked_draft(Some(&editing), Some(5), None), None);
         assert_eq!(parked_draft(None, Some(4), None), None);

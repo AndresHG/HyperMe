@@ -600,8 +600,16 @@ mod tests {
             set_view[..set_view.find("\n}\n").unwrap()]
                 .contains("update_key_holder(|holder| holder.after_view_change())")
         );
-        // The Edit form's leave is given in one place, and only with its form on screen.
-        assert_eq!(runtime.matches("KeyHolder::EditForm)").count(), 1);
+        // The Edit form's leave is given in one place, and only with its form on screen; it may
+        // be released elsewhere (its blur, a paste, a stale holder; issue 561).
+        assert_eq!(runtime.matches("|_| pill::KeyHolder::EditForm)").count(), 1);
+        assert_eq!(
+            runtime.matches("KeyHolder::EditForm)").count(),
+            runtime
+                .matches("holder.released(pill::KeyHolder::EditForm)")
+                .count()
+                + 1
+        );
         let edit = &runtime[runtime
             .find("pub fn card_draft_edit(")
             .expect("the Edit command")..];
