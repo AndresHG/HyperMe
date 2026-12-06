@@ -138,6 +138,8 @@ pub fn checked(answer: &str) -> Result<String, Error> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OwnAddresses {
     addresses: Vec<String>,
+    /// How often each address was seen, by its place in `addresses`.
+    uses: Vec<usize>,
     name: Option<String>,
 }
 
@@ -189,8 +191,16 @@ impl OwnAddresses {
         if self.name.is_none() {
             self.name.clone_from(&mailbox.name);
         }
-        if !self.contains(address) {
-            self.addresses.push(address.to_owned());
+        match self
+            .addresses
+            .iter()
+            .position(|a| a.eq_ignore_ascii_case(address.trim()))
+        {
+            Some(i) => self.uses[i] += 1,
+            None => {
+                self.addresses.push(address.to_owned());
+                self.uses.push(1);
+            }
         }
     }
 
@@ -210,6 +220,14 @@ impl OwnAddresses {
     /// The addresses, in the order first seen.
     pub fn addresses(&self) -> &[String] {
         &self.addresses
+    }
+
+    /// The address the account sends from most, the first seen on a tie: its sign-in address
+    /// rather than a "send as" alias used once. Reply's account link (R-5, #452).
+    pub fn main(&self) -> Option<&str> {
+        let most = *self.uses.iter().max()?;
+        let i = self.uses.iter().position(|&n| n == most)?;
+        self.addresses.get(i).map(String::as_str)
     }
 }
 

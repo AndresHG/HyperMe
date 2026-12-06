@@ -310,6 +310,27 @@ fn r17_own_addresses_come_from_what_the_account_sent() {
     assert!(!OwnAddresses::from_cache(&cache, None).contains("me@example.test"));
 }
 
+/// R-5, #452: the account's main address, for Reply's account link, is the one it sends from
+/// most (its sign-in address), not a "send as" alias used once; with nothing sent, none.
+#[test]
+fn r5_the_accounts_main_address_is_its_most_used() {
+    let cache = [
+        meta("Work alias <alias@example.test>", &["SENT"]),
+        meta("Alex <alex@example.test>", &["INBOX"]),
+        meta("Me Myself <me@example.test>", &["SENT", "INBOX"]),
+        meta("ME@example.test", &["SENT"]),
+    ];
+    let main = OwnAddresses::from_cache(&cache, Some(SENT));
+    assert!(
+        main.main()
+            .is_some_and(|a| a.eq_ignore_ascii_case("me@example.test"))
+    );
+    assert_eq!(
+        OwnAddresses::from_cache(&cache[1..2], Some(SENT)).main(),
+        None
+    );
+}
+
 fn ask_with<'a>(parts: MailParts<'a>, style: &'a str) -> DraftAsk<'a> {
     DraftAsk {
         parts,
