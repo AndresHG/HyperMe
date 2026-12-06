@@ -317,14 +317,17 @@ async fn a_missing_scope_means_sign_in_again() {
             .call("calendar", "create_event", serde_json::json!({}))
             .await
             .unwrap_err();
-        // A pull keeps master's mapping, also in 0.2: a failure, not "Sign in again"
-        // (security review of PR 450).
-        let SyncError::Failed(reason) = &error else {
+        // A pull keeps master's mapping, also in 0.2: a failure with the transport's words, not
+        // "Sign in again", and the account is not marked (security review of PR 450). Its own
+        // kind lets Home → Calendar give it its own line (owner's live check of AC-20).
+        let SyncError::ScopeMissing(_) = &error else {
             panic!("{error:?}");
         };
         assert!(
-            reason.starts_with("could not reach the server: "),
-            "{reason}"
+            error
+                .to_string()
+                .starts_with("could not reach the server: "),
+            "{error}"
         );
     }
 }

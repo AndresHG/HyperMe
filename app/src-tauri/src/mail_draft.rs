@@ -190,6 +190,18 @@ pub fn said(target: &Target) -> Said {
     }
 }
 
+/// A Draft's root span (spec 381 R-33): `draft::prepare` run inside it records the read, the
+/// answer's tokens, the outcome and the model; the app adds the provider. Numbers and names only.
+pub fn draft_root() -> tracing::Span {
+    tracing::info_span!(
+        hyperme_core::trace::DRAFT,
+        outcome = tracing::field::Empty,
+        error_kind = tracing::field::Empty,
+        answers_provider = tracing::field::Empty,
+        answers_model = tracing::field::Empty,
+    )
+}
+
 /// The account's label from its id: `personal` from `google:personal`.
 fn label_of(account: &str) -> &str {
     account.split_once(':').map_or(account, |(_, label)| label)
@@ -269,6 +281,7 @@ pub fn card_view(
         more: false,
         all: false,
         editing: false,
+        form: None,
         text,
     };
     CommandView {
@@ -446,16 +459,36 @@ mod app {
         target: Target,
         said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
+        use tracing::Instrument;
         crate::runtime::show_command_notice(app, writing());
         let cards = OpenCards::default();
-        let prepared =
-            hyperme_core::approval::within(DEADLINE, &cards, prepare(app, &target, &cards))
-                .await
-                .unwrap_or(Err(Prepare::TooLong));
+        // The Draft's trace (R-33): press to card, the read and the answer as its spans.
+        let root = draft_root();
+        let prepared = hyperme_core::approval::within(
+            DEADLINE,
+            &cards,
+            prepare(app, &target, &cards).instrument(root.clone()),
+        )
+        .await
+        .unwrap_or(Err(Prepare::TooLong));
+        match &prepared {
+            Err(Prepare::TooLong) => {
+                root.record("outcome", "failed");
+                root.record("error_kind", "deadline");
+            }
+            Err(Prepare::Not(_)) => {
+                root.record("outcome", "failed");
+                root.record("error_kind", "setup");
+            }
+            // `draft::prepare` recorded its own outcome and logged its failure by kind.
+            _ => {}
+        }
         // The switch went off meanwhile: the answer is not used (R-2).
         let place = match place(app, &target.account) {
             Ok(place) => place,
             Err(why) => {
+                // The switch went off: no card was shown.
+                root.record("outcome", "dropped");
                 return ended(
                     app,
                     said,
@@ -484,6 +517,8 @@ mod app {
                     thread: ready.thread,
                 };
                 let Ok(found) = place.connector() else {
+                    root.record("outcome", "failed");
+                    root.record("error_kind", "setup");
                     return ended(
                         app,
                         said,
@@ -503,8 +538,7 @@ mod app {
                 failed_view("No draft", &why, true),
             ),
             Err(Prepare::Error(error)) => {
-                // Logged by its kind only, never a body (R-30).
-                tracing::warn!("draft: {}", kind_of(&error));
+                // `draft::prepare` logged it by its kind only, never a body (R-30).
                 let line = error.words(&label);
                 if error.retry() {
                     (
@@ -520,16 +554,6 @@ mod app {
                     )
                 }
             }
-        }
-    }
-
-    /// The kind of a failure, for the log: no words of the server or the model.
-    fn kind_of(error: &PrepareError) -> &'static str {
-        match error {
-            PrepareError::NotApproved(_) => "not approved",
-            PrepareError::SignInAgain => "sign in again",
-            PrepareError::Read => "read failed",
-            PrepareError::Model(_) => "model failed",
         }
     }
 
@@ -555,13 +579,16 @@ mod app {
         let live = crate::runtime::live_providers(app).ok_or_else(|| {
             Prepare::Not("Drafts need the speech and cleanup keys; add them in Settings".to_owned())
         })?;
-        // Mail goes to the answers provider alone, never a fallback (R-28).
-        let model = hyperme_providers::any::answers_model(
+        // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
+        let task = place.config.task(hyperme_core::config::Task::Email);
+        let model = hyperme_providers::any::task_model(
             &place.config,
+            &task,
             &crate::settings::provider_keychain(),
             &live.cleanup,
         )
         .map_err(|e| Prepare::Not(e.message))?;
+        tracing::Span::current().record("answers_provider", task.provider.as_str());
         let cached = crate::tasks::shared_store(app)
             .and_then(|store| store.all(Some(&target.account)).ok())
             .unwrap_or_default();
@@ -673,9 +700,9 @@ mod app {
     async fn save(
         app: &AppHandle,
         card: DraftCard,
-        mut said: Said,
+        said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
-        use hyperme_providers::actions::{ActionError, DRAFT_WRITE_LIMIT, DraftEnd, run_draft};
+        use hyperme_providers::actions::{ActionError, DRAFT_WRITE_LIMIT, DraftEnd};
         let not_saved = |app: &AppHandle, said: Said, line: &str| {
             let mut said = said;
             said.steps.push("Not saved".to_owned());
@@ -714,23 +741,22 @@ mod app {
             app: app.clone(),
             who: format!("{} · {}", connector.name, place.entry.label),
         });
-        let end = run_draft(
+        let end = write_draft(
             &server,
             connector,
             &place.entry,
-            draft::arguments(&card.fields, &card.body),
+            &card,
             &hyperme_providers::actions::Pressed,
             approver,
             DRAFT_WRITE_LIMIT,
         )
         .await;
+        let (outcome, said) = said_after(said, &end);
         match end {
             Ok(DraftEnd::Saved { link }) => {
                 // The thread keeps the line, never the draft (R-24).
                 crate::mail_summary::saved(app, &card.target);
-                said.steps.push("Saved after ↵".to_owned());
-                said.link.clone_from(&link);
-                crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                crate::voice_commands::ended(app, outcome, &said, None);
                 let view = saved_view(&card.target.account, link.as_deref());
                 (
                     crate::voice_commands::Step::Mail {
@@ -747,19 +773,88 @@ mod app {
                 ended(
                     app,
                     said,
-                    End::Dropped,
+                    outcome,
                     notice("Nothing was saved", vec![], None),
                 )
             }
             Err(ActionError::TimedOut(line)) => {
-                said.steps.push("No answer in time".to_owned());
-                ended(app, said, End::Failed, failed_view("Draft", &line, false))
+                ended(app, said, outcome, failed_view("Draft", &line, false))
             }
-            Err(why) => {
-                tracing::warn!("draft write: {}", write_kind(&why));
-                not_saved(app, said, &why.to_string())
-            }
+            Err(why) => ended(
+                app,
+                said,
+                outcome,
+                failed_view("Draft not saved", &why.to_string(), false),
+            ),
         }
+    }
+
+    /// The one write after ↵ (R-20), under its own `draft_write` trace with its outcome and
+    /// kind (R-33); a failure is logged by its kind alone, never the server's words (R-30).
+    pub async fn write_draft<C: hyperme_providers::actions::Confirmer + Sync>(
+        server: &hyperme_providers::mcp::RemoteServer,
+        connector: &hyperme_core::registry::Connector,
+        account: &hyperme_core::connector_settings::AccountEntry,
+        card: &DraftCard,
+        confirmer: &C,
+        approver: Arc<dyn Approver>,
+        limit: Duration,
+    ) -> Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError> {
+        use hyperme_providers::actions::{DraftEnd, run_draft};
+        // The root times the write by its own life and has no child spans, so the write runs
+        // outside it: a connection the write opens keeps no handle on it, and the trace closes
+        // when the write ends, not when the server goes.
+        let root = tracing::info_span!(
+            hyperme_core::trace::DRAFT_WRITE,
+            outcome = tracing::field::Empty,
+            error_kind = tracing::field::Empty,
+        );
+        let end = run_draft(
+            server,
+            connector,
+            account,
+            draft::arguments(&card.fields, &card.body),
+            confirmer,
+            approver,
+            limit,
+        )
+        .await;
+        match &end {
+            Ok(DraftEnd::Saved { .. }) => root.record("outcome", "saved"),
+            Ok(DraftEnd::Dropped) => root.record("outcome", "dropped"),
+            Err(why) => {
+                tracing::warn!("draft write: {}", write_kind(why));
+                root.record("error_kind", write_kind(why));
+                root.record("outcome", "failed")
+            }
+        };
+        end
+    }
+
+    /// How a Draft's write ends in the command log (R-32): the outcome and the step it adds,
+    /// and the draft's link when saved; never the server's words or the draft.
+    pub fn said_after(
+        mut said: Said,
+        end: &Result<hyperme_providers::actions::DraftEnd, hyperme_providers::actions::ActionError>,
+    ) -> (End, Said) {
+        use hyperme_providers::actions::{ActionError, DraftEnd};
+        let outcome = match end {
+            Ok(DraftEnd::Saved { link }) => {
+                said.steps.push("Saved after ↵".to_owned());
+                said.link.clone_from(link);
+                End::Confirmed
+            }
+            Ok(DraftEnd::Dropped) => End::Dropped,
+            Err(ActionError::TimedOut(_)) => {
+                said.steps.push("No answer in time".to_owned());
+                End::Failed
+            }
+            Err(_) => {
+                said.steps.push("Not saved".to_owned());
+                End::Failed
+            }
+        };
+        (outcome, said)
     }
 
     /// The kind of a write's failure, for the log.
@@ -768,7 +863,7 @@ mod app {
         match error {
             ActionError::Refused(_) => "refused",
             ActionError::Connector(_) => "connector",
-            ActionError::TimedOut(_) => "timed out",
+            ActionError::TimedOut(_) => "timed_out",
         }
     }
 
@@ -821,9 +916,20 @@ mod app {
             .into_iter()
             .flat_map(|c| c.pulls.iter())
             .find(|p| p.into == "mail")
-            .and_then(|p| p.link.as_deref())
-            .and_then(|template| {
-                hyperme_core::mail::thread_link(template, &card.target.thread, None)
+            .and_then(|p| {
+                // The thread's own account (R-5, #452), once its address is known.
+                let address = crate::tasks::shared_store(app).and_then(|store| {
+                    hyperme_core::mail::account_address(
+                        &*store,
+                        &card.target.account,
+                        p.done_label.as_deref(),
+                    )
+                });
+                hyperme_core::mail::thread_link(
+                    p.link.as_deref()?,
+                    &card.target.thread,
+                    address.as_deref(),
+                )
             })
             .filter(|l| l.starts_with(crate::pill::GMAIL_WEB))
             .ok_or("This thread has no Gmail link")?;
@@ -844,6 +950,9 @@ mod app {
 pub(crate) use app::{Place, first, place, thread_caller};
 #[cfg(target_os = "macos")]
 pub use app::{main, open_thread, rebuilt, start, switch_changed};
+// The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use app::{said_after, write_draft};
 
 #[cfg(test)]
 mod tests {

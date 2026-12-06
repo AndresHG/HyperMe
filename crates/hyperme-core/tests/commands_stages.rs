@@ -539,9 +539,9 @@ fn bad_commands_config_is_refused() {
             "commands.deadline_ms",
         ),
         (
-            "provider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n# Optional: another endpoint for this provider.\n#",
-            "provider = \"speechmatics\"\nmodel = \"openai/gpt-oss-20b\"\n# Optional: another endpoint for this provider.\n#",
-            "commands.provider",
+            "[models.default]\nprovider = \"groq\"",
+            "[models.default]\nprovider = \"speechmatics\"",
+            "models.default.provider",
         ),
     ];
     for (from, to, key) in cases {

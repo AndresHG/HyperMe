@@ -66,7 +66,7 @@ pub(crate) fn language_line(language: Option<Lang>) -> &'static str {
     }
 }
 
-/// The draft request (R-15, `reply_v1`): one system message with the rules, and one user
+/// The draft request (R-15, `reply_v3`: slice 7 added the rules that never decide for the user and the words around a blank): one system message with the rules, and one user
 /// message with each message of the thread wrapped as data, the earlier turns and the last
 /// draft in their data wrapper, and the user's words between their own tags. Mail text never
 /// sits in the system message.
@@ -82,6 +82,15 @@ pub fn request(ask: &DraftAsk<'_>) -> Vec<Message> {
          Never promise or state a date, time, amount, place, decision or fact that the thread \
          does not hold. Where {who} must decide one, write a blank in square brackets instead, \
          such as [date], [time] or [amount].\n\
+         Never decide for {who}: when the last message offers options, asks yes or no (to come, \
+         attend or confirm) or asks something only the user knows (whether something arrived, \
+         allergies, who comes, a date they can give), do not choose or answer; write a blank \
+         such as [Thursday or Friday], [yes or no] or [date]. Write the reply as if {who} had \
+         answered, the blank standing for the answer: never say {who} is unsure or will confirm \
+         later, and never ask the sender to choose instead.\n\
+         Add no proposal, deadline, meeting, question or request that the thread does not ask \
+         for. When the last message asks nothing (a receipt, a notice, thanks), write only a \
+         short acknowledgement.\n\
          {language}\n\
          Keep it short: a few sentences. Style: {style}.\n\
          {note}",
@@ -129,6 +138,8 @@ pub fn checked(answer: &str) -> Result<String, Error> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OwnAddresses {
     addresses: Vec<String>,
+    /// How often each address was seen, by its place in `addresses`.
+    uses: Vec<usize>,
     name: Option<String>,
 }
 
@@ -180,8 +191,16 @@ impl OwnAddresses {
         if self.name.is_none() {
             self.name.clone_from(&mailbox.name);
         }
-        if !self.contains(address) {
-            self.addresses.push(address.to_owned());
+        match self
+            .addresses
+            .iter()
+            .position(|a| a.eq_ignore_ascii_case(address.trim()))
+        {
+            Some(i) => self.uses[i] += 1,
+            None => {
+                self.addresses.push(address.to_owned());
+                self.uses.push(1);
+            }
         }
     }
 
@@ -201,6 +220,14 @@ impl OwnAddresses {
     /// The addresses, in the order first seen.
     pub fn addresses(&self) -> &[String] {
         &self.addresses
+    }
+
+    /// The address the account sends from most, the first seen on a tie: its sign-in address
+    /// rather than a "send as" alias used once. Reply's account link (R-5, #452).
+    pub fn main(&self) -> Option<&str> {
+        let most = *self.uses.iter().max()?;
+        let i = self.uses.iter().position(|&n| n == most)?;
+        self.addresses.get(i).map(String::as_str)
     }
 }
 
@@ -653,8 +680,9 @@ pub enum PrepareError {
     SignInAgain,
     /// The read failed; the kind only.
     Read,
-    /// The model failed or answered badly; its words name the model and the kind only.
-    Model(String),
+    /// The model failed or answered badly: the error's kind, and words that name the model and
+    /// the kind only.
+    Model(ErrorKind, String),
 }
 
 impl PrepareError {
@@ -666,19 +694,39 @@ impl PrepareError {
             }
             PrepareError::SignInAgain => format!("Sign in again to {account}"),
             PrepareError::Read => "Couldn't read the thread".to_owned(),
-            PrepareError::Model(words) => words.clone(),
+            PrepareError::Model(_, words) => words.clone(),
+        }
+    }
+
+    /// What the log and the trace keep of it (R-30, R-33): a short name of its kind, never
+    /// words of a server, a provider or the mail.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PrepareError::NotApproved(_) => "not_approved",
+            PrepareError::SignInAgain => "sign_in_again",
+            PrepareError::Read => "read",
+            PrepareError::Model(kind, _) => match kind {
+                ErrorKind::Auth => "model_auth",
+                ErrorKind::Network => "model_network",
+                ErrorKind::Busy => "model_busy",
+                ErrorKind::Device | ErrorKind::Other => "model",
+            },
         }
     }
 
     /// Whether Retry makes sense on its card.
     pub fn retry(&self) -> bool {
-        matches!(self, PrepareError::Read | PrepareError::Model(_))
+        matches!(self, PrepareError::Read | PrepareError::Model(..))
     }
 }
 
 /// Reads the thread with `pull`'s thread read through `caller` (whose approver shows Gmail's
 /// cards), asks the answers model for the reply with no tools, checks the answer and sets the
 /// recipients, subject and thread (R-11, R-14, R-15, R-17). Writes nothing anywhere.
+///
+/// Run inside a [`crate::trace::DRAFT`] span, it records the read and the answer as spans, the
+/// outcome and the model on the root, and a failure in the warnings file by its kind alone
+/// (R-30, R-33).
 pub async fn prepare<C, M>(
     caller: &C,
     model: &M,
@@ -689,14 +737,44 @@ where
     C: crate::sync::ToolCaller,
     M: crate::chat::AnswerModel + Sync,
 {
+    let root = tracing::Span::current();
+    root.record("answers_model", model.model());
+    let result = read_and_write(caller, model, pull, inputs).await;
+    match &result {
+        Ok(_) => root.record("outcome", "card"),
+        Err(error) => {
+            root.record("error_kind", error.kind());
+            tracing::warn!("draft: {}", error.kind());
+            root.record("outcome", "failed")
+        }
+    };
+    result
+}
+
+async fn read_and_write<C, M>(
+    caller: &C,
+    model: &M,
+    pull: &crate::registry::Pull,
+    inputs: Inputs<'_>,
+) -> Result<Prepared, PrepareError>
+where
+    C: crate::sync::ToolCaller,
+    M: crate::chat::AnswerModel + Sync,
+{
     use crate::sync::SyncError;
+    use crate::trace::{ANSWER, MAIL_READ};
+    use tracing::Instrument;
+    let read = tracing::info_span!(MAIL_READ, messages = tracing::field::Empty);
     let thread = crate::sync::read_thread(caller, pull, inputs.thread)
+        .instrument(read.clone())
         .await
         .map_err(|e| match e {
             SyncError::NeedsUser(state) => PrepareError::NotApproved(state),
             SyncError::SignInAgain => PrepareError::SignInAgain,
-            SyncError::Failed(_) => PrepareError::Read,
+            SyncError::Failed(_) | SyncError::ScopeMissing(_) => PrepareError::Read,
         })?;
+    read.record("messages", thread.len() as u64);
+    drop(read);
     let done = pull.done_label.as_deref();
     let mut own = OwnAddresses::from_cache(inputs.cached, done);
     own.add_thread(&thread, done);
@@ -711,10 +789,16 @@ where
         today: inputs.today,
         about: inputs.about,
     };
+    let answer_span = tracing::info_span!(
+        ANSWER,
+        tokens_in = tracing::field::Empty,
+        tokens_out = tracing::field::Empty,
+    );
     let answer = crate::mail::ask(model, &request(&ask))
+        .instrument(answer_span)
         .await
-        .map_err(|e| PrepareError::Model(e.message))?;
-    let body = checked(&answer).map_err(|e| PrepareError::Model(e.message))?;
+        .map_err(|e| PrepareError::Model(e.kind, e.message))?;
+    let body = checked(&answer).map_err(|e| PrepareError::Model(e.kind, e.message))?;
     let fields = reply_fields(&thread, &own, done, inputs.fallback_subject);
     Ok(Prepared {
         fields,

@@ -217,15 +217,19 @@ pub fn mark_replies(page: &mut TodayPage, view: &TodayView, mirrors: &[String]) 
 }
 
 /// The link Reply opens for a mirrored mail (spec 381 R-5): its thread in Gmail, from the mail
-/// pull of the mirror's name (`pulls` holds each mail pull's server and link).
+/// pull of the mirror's name (`pulls` holds each mail pull's server, link and done label), in
+/// the thread's own account once its address is known from `store` (#452).
 pub fn reply_link(
     mirror: &hyperme_core::brief::MirrorRef,
-    pulls: &[(String, Option<String>)],
+    pulls: &[(String, Option<String>, Option<String>)],
+    store: &dyn hyperme_core::sync::MailStore,
 ) -> Option<String> {
-    let (_, template) = pulls.iter().find(|(server, _)| *server == mirror.name)?;
-    // The account's address is not known yet: the owner's check decides how the account is
-    // chosen (spec 381 slice 3).
-    hyperme_core::mail::thread_link(template.as_deref()?, &mirror.reference, None)
+    let (_, template, done) = pulls.iter().find(|(server, _, _)| *server == mirror.name)?;
+    let address = mirror
+        .account
+        .as_deref()
+        .and_then(|account| hyperme_core::mail::account_address(store, account, done.as_deref()));
+    hyperme_core::mail::thread_link(template.as_deref()?, &mirror.reference, address.as_deref())
 }
 
 /// A `YYYY-MM-DD` day, as the page's day picker sends it.

@@ -30,7 +30,7 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the proposed 0.3 preview switch, the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
-- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (not yet approved)
+- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
 - `specs/92-daily-tasks/`: draft phase 4 spec for the task list with dependencies, the morning card
   and the scheduler (core slices 1 to 6 approved to start, 26 November 2026)
@@ -70,6 +70,12 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
   2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
   piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
   pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
+- `specs/507-deep-runs-trial/`: spec for the deep-runs trial (deep reply drafts in the
+  user's own Claude Code, read-only, behind a switch of its own; the agent's asks on a card);
+  approved by the owner, 6 December 2026; built after 0.3's own work and #561, no date
+- `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
+  (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
+  entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
@@ -205,6 +211,43 @@ The single list is `docs/PRD.md` section 12. The interview of 26 November 2026 s
 earlier ones here: Google first for mail and calendar, actions wait for Enter, daily tasks and
 email before meetings, first users are people in tech companies (developers first), and the
 research checks are dropped.
+
+## The build path
+
+Every new piece of code follows these steps, in this order (owner, 6 December 2026). The size of
+the change (S, M or L, `CONTRIBUTING.md`) sets how heavy each step is; a step is never skipped
+without saying so in the pull request.
+
+1. **Understand it.** Say what the feature or fix is and why, in the issue.
+2. **Ask the owner about behaviour.** Any choice about what the user sees or what HyperMe does is
+   his; ask in plain words before building. Run a longer interview only when the behaviour is
+   still unclear after that, never as a ritual.
+3. **Look before building.** Search this repository for code that does the job or comes close,
+   and generalise it so both places share it. Then look for a well-kept, widely used library.
+   This can happen before or after the spec, but before code. Say what was found in the issue
+   (S, M) or in the spec's "Prior art and reuse" section (L).
+4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
+   approved before production code.
+5. **Review the design (L, and any M that adds a module or changes an interface).** An architect
+   pass and a critic pass on the spec and design, each in a clean context, before the spec is
+   approved. Their findings are answered in the spec.
+6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
+   logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
+   cover the same behaviour twice.
+7. **Review the result in a clean context.** After the code is written and the tests pass, a
+   reviewer that did not write it checks that the change does what was agreed, misses nothing
+   and overlaps nothing that exists. The review is told what the costly failure would be and
+   answers MERGE or FIX FIRST with file and line. Anything that takes keyboard or mouse input
+   from other apps, or touches the live dictation path, gets two independent reviews. Merge only
+   after the fixes are pushed and every check is green.
+
+| Step | S | M | L |
+| --- | --- | --- | --- |
+| Owner's answer on behaviour | if any behaviour changes | yes | yes |
+| Reuse and library check | one line in the issue | in the issue | in the spec |
+| Written down as | repro and expected behaviour | `AC-n` in the issue | spec, approved |
+| Architect and critic on the design | no | when it adds a module or changes an interface | yes |
+| Clean-context review after the code | one | one | one, or two for input and dictation code |
 
 ## Spec first, test first
 

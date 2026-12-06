@@ -310,6 +310,27 @@ fn r17_own_addresses_come_from_what_the_account_sent() {
     assert!(!OwnAddresses::from_cache(&cache, None).contains("me@example.test"));
 }
 
+/// R-5, #452: the account's main address, for Reply's account link, is the one it sends from
+/// most (its sign-in address), not a "send as" alias used once; with nothing sent, none.
+#[test]
+fn r5_the_accounts_main_address_is_its_most_used() {
+    let cache = [
+        meta("Work alias <alias@example.test>", &["SENT"]),
+        meta("Alex <alex@example.test>", &["INBOX"]),
+        meta("Me Myself <me@example.test>", &["SENT", "INBOX"]),
+        meta("ME@example.test", &["SENT"]),
+    ];
+    let main = OwnAddresses::from_cache(&cache, Some(SENT));
+    assert!(
+        main.main()
+            .is_some_and(|a| a.eq_ignore_ascii_case("me@example.test"))
+    );
+    assert_eq!(
+        OwnAddresses::from_cache(&cache[1..2], Some(SENT)).main(),
+        None
+    );
+}
+
 fn ask_with<'a>(parts: MailParts<'a>, style: &'a str) -> DraftAsk<'a> {
     DraftAsk {
         parts,
@@ -364,6 +385,29 @@ fn ac7_the_request_holds_blanks_style_and_no_words() {
         unreachable!()
     };
     assert!(!system.contains("payment date"));
+}
+
+/// R-12 (slice 7, AC-20): the draft request carries the rule that the model never decides for
+/// the user (`reply_v3`); what it does to drafts is measured, not asserted here
+/// (docs/results/2026-12-06-mail-quality.md).
+#[test]
+fn r12_the_request_never_decides_for_the_user() {
+    let thread = vec![from(
+        "Priya <priya@example.test>",
+        &["me@example.test"],
+        "Could we meet this week? I'm free Thursday after 2pm or Friday morning.",
+    )];
+    let request = draft::request(&ask_with(
+        MailParts {
+            messages: &thread,
+            ..MailParts::default()
+        },
+        "formal",
+    ));
+    let Message::System(system) = &request[0] else {
+        unreachable!()
+    };
+    assert!(system.contains("Never decide for Sam Example"), "{system}");
 }
 
 /// R-15, R-16: the user's words sit between their own tags and say the language when they
@@ -714,7 +758,7 @@ async fn r15_a_bad_answer_is_a_failure() {
     let error = draft::prepare(&gmail, &fake, &mail_pull(), inputs(&[]))
         .await
         .unwrap_err();
-    assert!(matches!(error, PrepareError::Model(_)), "{error:?}");
+    assert!(matches!(error, PrepareError::Model(..)), "{error:?}");
     assert!(error.retry());
 }
 

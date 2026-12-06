@@ -237,6 +237,18 @@ export const commands = {
 	 *  (`card_draft_edit_cancel`).
 	 */
 	cardDraftEdit: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit", { serial }, options),
+	/**
+	 *  The draft's Edit form as typed (issue 561, Q-3): kept so the draft can be parked with it when
+	 *  a "Hyper, …" command's card takes its place. Only for the draft on screen; nothing leaves the
+	 *  Mac.
+	 */
+	cardDraftTyped: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_typed", { serial, to, subject, text }, options),
+	/**
+	 *  The draft's Edit form lost the keyboard to another app (the page's window blur; review of
+	 *  PR 568): it lets go, so a dictation goes to that app. A click back into the form asks for
+	 *  it again (`card_draft_edit`).
+	 */
+	cardDraftBlur: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_blur", { serial }, options),
 	/**  Esc on a draft's Edit form: the card as it was, nothing changed. */
 	cardDraftEditCancel: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_edit_cancel", { serial }, options),
 	/**
@@ -590,7 +602,7 @@ export const commands = {
 
 /** Events */
 export const events = {
-	askListening: makeEvent<AskListening, AskListening>("ask-listening"),
+	askPhase: makeEvent<AskPhase, AskPhase>("ask-phase"),
 	askStatus: makeEvent<AskStatus, AskStatus>("ask-status"),
 	askText: makeEvent<AskText, AskText>("ask-text"),
 	card: makeEvent<Card_Serialize, Card_Deserialize>("card"),
@@ -599,6 +611,7 @@ export const events = {
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
 	dictationPasted: makeEvent<DictationPasted, DictationPasted>("dictation-pasted"),
+	editText: makeEvent<EditText, EditText>("edit-text"),
 	homeAttention: makeEvent<HomeAttention, HomeAttention>("home://attention"),
 	homeBlockViewed: makeEvent<HomeBlockViewed, HomeBlockViewed>("home://block-viewed"),
 	homeChanged: makeEvent<HomeChanged, HomeChanged>("home://changed"),
@@ -770,14 +783,14 @@ export type ApprovalLine_Serialize = {
 };
 
 /**
- *  The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
- *  colour; false once it stops listening.
+ *  Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
+ *  recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
  */
-export type AskListening = boolean;
+export type AskPhase = BoxPhase;
 
 /**
- *  How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
- *  message, or empty once it is over.
+ *  How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+ *  "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
  */
 export type AskStatus = string;
 
@@ -799,6 +812,20 @@ export type Block = {
 	id: string,
 	title: string,
 };
+
+/**
+ *  Where a dictation into the ask box is (R-16, R-23), sent to the page as `ask-phase`: the
+ *  microphone shows the recording colour while it listens, and ↵ ends it then; while its words
+ *  are written ↵ waits for them (owner, 5 December 2026, "Stop, words in box").
+ */
+export type BoxPhase = "listening" | "writing" | 
+/**
+ *  A "Hyper, …" question or command spoken into the box is still running (review of
+ *  PR 551): ↵ waits, so the old draft is never sent beside it.
+ */
+"working" | 
+/**  Nothing is recording, being written or running for the box. */
+"idle";
 
 /**  The morning card or an alert, shown in the pill's place. */
 export type Card = Card_Serialize | Card_Deserialize;
@@ -828,9 +855,12 @@ export type Card_Serialize = PillCard_Serialize;
 export type ChatInfo = {
 	/**  Keep chats is on; off, the page says chats are not kept (R-20). */
 	keep_chats: boolean,
-	/**  The answers provider and model, for Switch model. */
+	/**  The chat task's provider and model, for Switch model. */
 	provider: string,
 	model: string,
+	/**  The email task's, for Switch model in a mail thread (spec 560, R-26, Q-4). */
+	email_provider: string,
+	email_model: string,
 };
 
 /**  An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far. */
@@ -974,7 +1004,7 @@ export type CommandCard_Deserialize = {
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note?: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
-	draft?: DraftCard | null,
+	draft?: DraftCard_Deserialize | null,
 };
 
 /**  A voice command's card (spec 27, slice 6): what was understood, and what the keys do. */
@@ -1007,7 +1037,7 @@ export type CommandCard_Serialize = {
 	/**  A quiet line: "Could not check for similar issues" (R-29). */
 	note: string | null,
 	/**  A reply draft's preview (spec 381 R-18, R-19): drawn in place of `lines`. */
-	draft: DraftCard | null,
+	draft: DraftCard_Serialize | null,
 };
 
 /**  One row of the page. */
@@ -1345,7 +1375,7 @@ export type ConnectorsView_Deserialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Deserialize[],
 	sheets: SetupSheet_Deserialize[],
-	privacy: Privacy,
+	privacy: Privacy_Deserialize,
 	error?: string | null,
 };
 
@@ -1356,7 +1386,7 @@ export type ConnectorsView_Serialize = {
 	choices: ConnectorChoice[],
 	pages: ConnectorPage_Serialize[],
 	sheets: SetupSheet_Serialize[],
-	privacy: Privacy,
+	privacy: Privacy_Serialize,
 	error: string | null,
 };
 
@@ -1613,7 +1643,14 @@ export type DictionaryView_Serialize = {
  *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
  *  address or subject (R-30).
  */
-export type DraftCard = {
+export type DraftCard = DraftCard_Serialize | DraftCard_Deserialize;
+
+/**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard_Deserialize = {
 	/**  "Google · personal". */
 	account: string,
 	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
@@ -1640,6 +1677,59 @@ export type DraftCard = {
 	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
 	 */
 	editing: boolean,
+	/**
+	 *  The Edit form as the user had typed it when a command's card parked the draft (issue
+	 *  561): it fills the form again when the draft comes back. The fields above stay what ↵
+	 *  sends until the form is applied.
+	 */
+	form?: DraftForm | null,
+};
+
+/**
+ *  A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
+ *  sends, the blanks to highlight, the marks and the warnings. Its `Debug` holds no mail text,
+ *  address or subject (R-30).
+ */
+export type DraftCard_Serialize = {
+	/**  "Google · personal". */
+	account: string,
+	/**  The addresses ↵ sends to, joined; empty when the rules left nobody (R-17). */
+	to: string,
+	subject: string,
+	/**  The draft's text, whole: the card shows its first lines (`DRAFT_LINES`). */
+	text: string,
+	/**  How many lines of the text the card shows, so the page and the panel agree. */
+	text_rows: number,
+	/**  Each square-bracket blank, highlighted where it appears (R-12). They do not block ↵. */
+	blanks: string[],
+	/**  Links, addresses and phone numbers not in the user's words (R-19), each with its words. */
+	marks: DraftMark[],
+	/**  "Reply-To differs from the sender" and the like: warnings, not blocks. */
+	warnings: string[],
+	/**  ↵ saves: To has someone (R-17). */
+	ready: boolean,
+	/**  ⌘K's actions are open: Show all, Open in Gmail (R-18). */
+	more: boolean,
+	/**  The whole text shows, scrolling past [`DRAFT_ALL_LINES`] (Show all). */
+	all: boolean,
+	/**
+	 *  The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
+	 *  amended, owner, 4 December 2026). The pill takes focus only while it is.
+	 */
+	editing: boolean,
+	/**
+	 *  The Edit form as the user had typed it when a command's card parked the draft (issue
+	 *  561): it fills the form again when the draft comes back. The fields above stay what ↵
+	 *  sends until the form is applied.
+	 */
+	form: DraftForm | null,
+};
+
+/**  What a draft's Edit form holds (issue 561). */
+export type DraftForm = {
+	to: string,
+	subject: string,
+	text: string,
 };
 
 /**  One mark on a draft (R-19). */
@@ -1648,6 +1738,12 @@ export type DraftMark = {
 	/**  "from the mail" or "not from you or the mail". */
 	words: string,
 };
+
+/**
+ *  A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
+ *  inserts them at the cursor of the focused field.
+ */
+export type EditText = string;
 
 /**
  *  One event as the Day view draws it. Its link never reaches the page unless it is not a web
@@ -2354,11 +2450,7 @@ export type PlaceView_Deserialize = { kind: "home" } | { kind: "today"; task: nu
 export type PlaceView_Serialize = { kind: "home" } | { kind: "today"; task: number } | { kind: "account"; account: string } | { kind: "dictionary" } | { kind: "chat"; thread: number | null } | { kind: "history" };
 
 /**  Privacy → Connected accounts (R-24), in plain words. */
-export type Privacy = {
-	accounts: PrivacyAccount[],
-	where_it_goes: string,
-	kept: string,
-};
+export type Privacy = Privacy_Serialize | Privacy_Deserialize;
 
 /**  One connected account in the Privacy block. */
 export type PrivacyAccount = {
@@ -2372,6 +2464,30 @@ export type PrivacyAccount = {
 	approvals: string,
 	/**  What else it lets HyperMe do, in plain words (spec 232 R-35a). */
 	notes: string[],
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Deserialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests?: string | null,
+};
+
+/**  Privacy → Connected accounts (R-24), in plain words. */
+export type Privacy_Serialize = {
+	accounts: PrivacyAccount[],
+	where_it_goes: string,
+	kept: string,
+	/**
+	 *  With the 0.3 preview on, what a Draft, a summary or a follow-up about a mail sends
+	 *  (spec 381, R-34); `None` with it off.
+	 */
+	mail_requests: string | null,
 };
 
 /**  A provider in a role's menu. Never holds a key: only whether one is set. */
@@ -2428,6 +2544,8 @@ export type RangeView_Deserialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
@@ -2453,6 +2571,8 @@ export type RangeView_Serialize = {
 	sign_in: string[],
 	/**  Accounts whose fetch failed, by label (R-16). */
 	failed: string[],
+	/**  Accounts whose grant does not allow reading the calendar, by label: Sign in again. */
+	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
@@ -2490,12 +2610,13 @@ export type RetryEvent_Serialize = {
 	message: string | null,
 };
 
-/**  One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later. */
+/**  One job a model does (spec.md, "Requirements"). Meeting cleanup joins later. */
 export type Role = "speech" | "cleanup" | 
 /**
- *  Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
- *  tools. A provider lists it when its chat endpoint takes tools; its models that can are
- *  marked `tools`.
+ *  Every task (spec 560, R-18): voice commands' fields, Chat and questions, and email, each
+ *  a [`Task`]. The catalogue writes it `tasks`; `commands`, its older name, reads the same
+ *  ([`ProviderEntry::roles`]). Its models that call tools are marked `tools`
+ *  (specs/27-voice-commands, R-25).
  */
 "commands";
 
@@ -2953,6 +3074,11 @@ export type ToolRow = {
 	default: ToolAccess,
 	/**  The user set this tool's switch. */
 	changed: boolean,
+	/**
+	 *  Read is offered: false for a custom server's tool that sends or posts, which always
+	 *  shows its preview (#380).
+	 */
+	read_allowed: boolean,
 };
 
 /**

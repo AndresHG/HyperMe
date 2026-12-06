@@ -164,6 +164,47 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
+/// The pill for a dictation's status with `kind` on the panel (issue 561): the sheet or a card
+/// stays, whether or not Hyper is shown (owner, 6 December 2026, Q-2: "Sheet stays"); otherwise
+/// [`change_with`]. A dictation's own result (a command's, question's or edit's card) takes the
+/// panel through its card, not through this; its message goes to [`dictation_message`].
+pub fn dictation_panel(status: &Status, kind: Option<&str>, hyper_shown: bool) -> Change {
+    if matches!(kind, Some("sheet" | "card")) {
+        Change::Keep
+    } else {
+        change_with(status, hyper_shown)
+    }
+}
+
+/// The message a kept sheet or card gets for a status (issue 561, Q-1, owner: "Keep it open"):
+/// the pill of every state that carries words for the user, which the sheet says under its ask
+/// box and a card leaves to show once it closes. A plain paste, a cancel, "Still working" and a
+/// dictation's route have none: Hyper's look says it.
+pub fn dictation_message(status: &Status) -> Option<View> {
+    let says = matches!(
+        status,
+        Status::Done { raw: true, .. }
+            | Status::Copied { .. }
+            | Status::NothingHeard
+            | Status::SecureInput
+            | Status::Failed { .. }
+            | Status::Replaced { .. }
+            | Status::SelectTextFirst
+            | Status::NotAnEdit
+            | Status::SelectionTooLong { .. }
+    );
+    match change_for(status) {
+        Change::Show(view) if says => Some(view),
+        _ => None,
+    }
+}
+
+/// Whether the provider fallback notice (spec 96, R-28) waits instead of showing: during a
+/// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561).
+pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
+    busy || matches!(kind, Some("sheet" | "card"))
+}
+
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
 /// draws every set of bars, hands-free's included (spec 391, R-48, R-51).
 pub fn page_wants_level(hyper_shown: bool) -> bool {
@@ -278,6 +319,22 @@ pub fn answer_leaves(card: Option<&Card>, replaced: bool) -> Option<AnswerLeaves
     } else {
         AnswerLeaves::Closed { thread }
     })
+}
+
+/// An answer card `old` leaves because card `new` takes its place on the panel (issue 561: a
+/// dictation no longer empties the panel first, so the card under it is replaced directly). Its
+/// thread closes (R-20) unless `new` is that thread's own answer (a follow-up, R-5); its stream is
+/// cancelled only when `new` is no answer, since a new answer's stream has replaced it already
+/// (`chats::Slot`). `None` when `old` is no answer or stays.
+pub fn answer_replaced(old: Option<&Card>, new: &Card) -> Option<(i64, bool)> {
+    let Some(Card::Answer(old)) = old else {
+        return None;
+    };
+    match new {
+        Card::Answer(new) if new.thread == old.thread => None,
+        Card::Answer(_) => Some((old.thread, false)),
+        _ => Some((old.thread, true)),
+    }
 }
 
 /// What the pill's panel does, from what is on it when the main thread gets to it (review of
@@ -835,6 +892,29 @@ pub struct DraftView {
     /// The Edit form is open: To, Subject and Text, ⌘↵ applies, Esc leaves (R-17, R-18 as
     /// amended, owner, 4 December 2026). The pill takes focus only while it is.
     pub editing: bool,
+    /// The Edit form as the user had typed it when a command's card parked the draft (issue
+    /// 561): it fills the form again when the draft comes back. The fields above stay what ↵
+    /// sends until the form is applied.
+    pub form: Option<DraftForm>,
+}
+
+/// What a draft's Edit form holds (issue 561).
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct DraftForm {
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+}
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for DraftForm {
+    /// No mail text, address or subject (spec 381 R-30).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftForm")
+            .field("text", &self.text.chars().count())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Who may make the pill's panel key (R-23: otherwise typing stays in the app in front): nobody,
@@ -958,11 +1038,59 @@ pub fn draft_edit(view: &mut CommandView) {
     }
 }
 
+/// What the draft's Edit form holds as typed, which the page keeps Rust told of (issue 561):
+/// nothing leaves the Mac.
+#[cfg(target_os = "macos")]
+#[derive(Clone, PartialEq, Eq)]
+pub struct DraftBuffer {
+    pub serial: u64,
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+}
+
+/// A draft's card to park when another card takes its place (issue 561, Q-3: "any message
+/// starting with Hyper should always be a command", and its unsaved edits are kept): only the
+/// card on screen, held by the command `current`, with its Edit form open. Its fields stay what
+/// ↵ sends; the form as typed (`buffer`, when it is this card's) rides along in `form`, so the
+/// draft comes back in its Edit form with the edits, and Esc there still shows what ↵ sends.
+#[cfg(target_os = "macos")]
+pub fn parked_draft(
+    card: Option<&Card>,
+    current: Option<u64>,
+    buffer: Option<&DraftBuffer>,
+) -> Option<CommandView> {
+    let Some(Card::Command(view)) = card else {
+        return None;
+    };
+    if Some(view.serial) != current || !view.draft.as_ref().is_some_and(|d| d.editing) {
+        return None;
+    }
+    let mut view = view.clone();
+    if let Some(draft) = view.draft.as_mut() {
+        draft.form = Some(match buffer.filter(|b| b.serial == view.serial) {
+            Some(typed) => DraftForm {
+                to: typed.to.clone(),
+                subject: typed.subject.clone(),
+                text: typed.text.clone(),
+            },
+            None => draft.form.clone().unwrap_or_else(|| DraftForm {
+                to: draft.to.clone(),
+                subject: draft.subject.clone(),
+                text: draft.text.clone(),
+            }),
+        });
+        draft.more = false;
+    }
+    Some(view)
+}
+
 /// Esc on the Edit form: the card as it was.
 #[cfg(target_os = "macos")]
 pub fn draft_edit_cancel(view: &mut CommandView) {
     if let Some(draft) = view.draft.as_mut() {
         draft.editing = false;
+        draft.form = None;
     }
 }
 
@@ -1458,14 +1586,23 @@ pub fn fallback_notice(config: &Config, role: Role) -> Card {
             .map_or_else(|| id.to_owned(), |p| p.name.clone())
     };
     let (main, spare) = match role {
-        Role::Speech => (&config.speech.provider, config.speech.fallback.as_ref()),
-        Role::Cleanup => (&config.cleanup.provider, config.cleanup.fallback.as_ref()),
+        Role::Speech => (
+            config.speech.provider.clone(),
+            config.speech.fallback.as_ref(),
+        ),
+        Role::Cleanup => (
+            config.cleanup.provider.clone(),
+            config.cleanup.fallback.as_ref(),
+        ),
         // Commands fall back to cleanup's fallback (spec 27, R-21).
-        Role::Commands => (&config.commands.provider, config.cleanup.fallback.as_ref()),
+        Role::Commands => (
+            config.task(hyperme_core::config::Task::Commands).provider,
+            config.cleanup.fallback.as_ref(),
+        ),
     };
     let spare = spare.map_or_else(|| "the fallback".to_owned(), |f| name(&f.provider));
     Card::Alert(AlertView {
-        title: format!("{} keeps failing", name(main)),
+        title: format!("{} keeps failing", name(&main)),
         detail: format!(
             "{} {} in a row went to {spare}. Nothing was changed.",
             hyperme_core::fallback::STREAK,
@@ -1671,6 +1808,87 @@ mod tests {
         }
     }
 
+    /// Issue 561, AC-1 (Q-2: B, "Sheet stays"): with the sheet or a card on the panel, no status
+    /// of a dictation changes the panel, whether or not Hyper is shown. Anywhere else (rest, a pill
+    /// state), as before.
+    #[test]
+    fn a_dictation_leaves_the_sheet_or_a_card_on_the_panel() {
+        for status in every_status() {
+            for kind in ["sheet", "card"] {
+                for hyper in [true, false] {
+                    assert_eq!(
+                        dictation_panel(&status, Some(kind), hyper),
+                        Change::Keep,
+                        "{kind} {hyper} {status:?}"
+                    );
+                }
+            }
+            for kind in [None, Some("idle"), Some("recording"), Some("done")] {
+                for hyper in [true, false] {
+                    assert_eq!(
+                        dictation_panel(&status, kind, hyper),
+                        change_with(&status, hyper),
+                        "{kind:?} {status:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Issue 561, Q-1 (owner: "Keep it open"), AC-16, AC-17: with the sheet or a card kept, the
+    /// states that carry words for the user leave their pill as a message; a plain paste, a
+    /// cancel and a dictation's route show only Hyper's look.
+    #[test]
+    fn a_kept_panel_gets_the_message_of_each_state_with_words() {
+        let silent = [
+            Status::Idle,
+            Status::Recording,
+            Status::Locked,
+            Status::Transcribing,
+            Status::Cleaning,
+            Status::Pasting,
+            Status::Done {
+                raw: false,
+                via: None,
+            },
+            Status::Done {
+                raw: false,
+                via: Some("Groq".into()),
+            },
+            Status::Cancelled,
+            Status::StillWorking,
+            Status::Editing,
+            Status::Edited { text: "x".into() },
+            Status::Question,
+            Status::Answered,
+            Status::Action,
+            Status::Acted,
+        ];
+        for status in every_status() {
+            let message = dictation_message(&status);
+            if silent.contains(&status) {
+                assert_eq!(message, None, "{status:?}");
+                continue;
+            }
+            let Change::Show(view) = change_for(&status) else {
+                panic!("{status:?} has a pill");
+            };
+            assert_eq!(message, Some(view), "{status:?}");
+        }
+    }
+
+    /// Issue 561, AC-14: the fallback notice waits during a dictation and while the sheet or a
+    /// card is up; it shows at rest or over a pill state.
+    #[test]
+    fn the_fallback_notice_never_opens_over_the_sheet_or_a_card() {
+        assert!(notice_waits(true, None));
+        assert!(notice_waits(false, Some("sheet")));
+        assert!(notice_waits(false, Some("card")));
+        assert!(!notice_waits(false, None));
+        assert!(!notice_waits(false, Some("idle")));
+        assert!(!notice_waits(false, Some("done")));
+    }
+
     /// Spec 391, R-51, QS-12 (owner, 5 December 2026): with Hyper shown, Locked shows no web
     /// pill, since Hyper's own pill has the ✕ and ✓; with Hyper hidden (Linux, Windows, "Show
     /// while idle" off) the web pill keeps its hands-free bars and buttons, as in 0.1.
@@ -1736,6 +1954,34 @@ mod tests {
             copy: None,
         });
         assert_eq!(answer_leaves(Some(&alert), true), None);
+    }
+
+    /// Issue 561, AC-5: a card that replaces an answer card closes its thread and stops its
+    /// stream; another thread's answer closes it without stopping the new stream; the same
+    /// thread's answer (a follow-up) leaves it alone.
+    #[test]
+    fn a_card_in_an_answer_cards_place_closes_its_thread() {
+        let alert = Card::Alert(AlertView {
+            title: "t".into(),
+            detail: "d".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert_eq!(
+            answer_replaced(Some(&answer(7, false)), &alert),
+            Some((7, true))
+        );
+        assert_eq!(
+            answer_replaced(Some(&answer(7, true)), &answer(8, false)),
+            Some((7, false))
+        );
+        assert_eq!(
+            answer_replaced(Some(&answer(7, true)), &answer(7, false)),
+            None
+        );
+        assert_eq!(answer_replaced(Some(&alert), &answer(7, false)), None);
+        assert_eq!(answer_replaced(None, &alert), None);
     }
 
     /// Spec 391, R-52: the pill's first frame is no slower than 0.1's. WebKit stops drawing an
@@ -2835,8 +3081,50 @@ mod draft_card_tests {
                 more: false,
                 all: false,
                 editing: false,
+                form: None,
             })),
         })
+    }
+
+    /// Issue 561, AC-18 (Q-3; second review of PR 568): a draft whose Edit form is open is parked
+    /// with the form as typed beside the fields ↵ sends, which stay as they were, so Esc on the
+    /// form it comes back in shows what ↵ sends; a draft not being edited, a card that is not the
+    /// current command's, and another card's typing are not parked or used.
+    #[test]
+    fn an_edited_draft_is_parked_with_its_typed_text() {
+        let mut editing = card(true, "Hi Alex,");
+        if let Card::Command(view) = &mut editing {
+            draft_edit(view);
+        }
+        let typed = DraftBuffer {
+            serial: 4,
+            to: "sam@example.test".into(),
+            subject: "Re: Invoice 1042".into(),
+            text: "Hi Sam,\nThursday works.".into(),
+        };
+        let mut parked = parked_draft(Some(&editing), Some(4), Some(&typed)).expect("parked");
+        let draft = parked.draft.as_ref().expect("draft");
+        assert!(draft.editing);
+        assert_eq!(draft.text, "Hi Alex,");
+        let form = draft.form.as_ref().expect("form");
+        assert_eq!(form.to, "sam@example.test");
+        assert_eq!(form.text, "Hi Sam,\nThursday works.");
+        draft_edit_cancel(&mut parked);
+        let shown = parked.draft.expect("draft");
+        assert_eq!((shown.text.as_str(), shown.form), ("Hi Alex,", None));
+        // Another card's typing is not this draft's: the form starts from the fields.
+        let other = DraftBuffer {
+            serial: 9,
+            ..typed.clone()
+        };
+        let kept = parked_draft(Some(&editing), Some(4), Some(&other)).expect("parked");
+        assert_eq!(
+            kept.draft.expect("draft").form.expect("form").text,
+            "Hi Alex,"
+        );
+        assert_eq!(parked_draft(Some(&card(true, "Hi")), Some(4), None), None);
+        assert_eq!(parked_draft(Some(&editing), Some(5), None), None);
+        assert_eq!(parked_draft(None, Some(4), None), None);
     }
 
     /// AC-6, AC-9, R-17, R-18: ↵ saves only with someone in To; ⌘K is held on a draft's card

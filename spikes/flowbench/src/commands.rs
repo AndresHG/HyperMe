@@ -10,11 +10,19 @@
 //! tools, right days, wrong tools, commands pasted as dictation (the worst miss), invalid calls
 //! and failures, beside p50 and p90 times.
 //!
+//! Each row also has its price: the tokens stage 3's answers report, priced from the app's
+//! catalogue or `prices.json` (issue #547), as USD per 1,000 commands. Each miss names why
+//! (a rate limit, another HTTP status, a timeout, an invalid call) and in which stage, so a rate
+//! limit on a free plan stands out from a wrong answer. Stage 2 is asked once per case and run:
+//! every stage 3 model gets the same routing, and the classifier's host gets one request per
+//! case, not one per model.
+//!
 //! These are real paid calls. Nothing here runs without `--commands` and a key, so `cargo test`
 //! and CI never reach the network: the tests use the loopback test server. The report names
 //! cases by id only, never their words or the model's fields, so a private case file stays
 //! private.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -27,8 +35,10 @@ use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages,
 use hyperme_core::commands::tools::{Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::tasks::DayRules;
-use hyperme_core::traits::Error;
-use hyperme_providers::commands::ChatModel;
+use hyperme_core::traits::{Error, ErrorKind};
+use hyperme_providers::commands::{
+    ChatModel, FieldsModel, MessagesModel, ResponsesModel, TokenUsage,
+};
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time};
 use tokio::time::Instant;
@@ -119,26 +129,192 @@ fn preset(provider: &str) -> Result<(&'static str, &'static str)> {
         "openai" => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
         // Anthropic's OpenAI-compatible endpoint, for a Haiku-class candidate.
         "anthropic" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+        // Stage 3 only: the APIs that call tools while the model reasons (issue #547).
+        "openai-responses" => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+        "anthropic-messages" => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
         "cerebras" => ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
         // Google's OpenAI compatibility endpoint (beta), as in the app's provider catalogue.
         "gemini" => (
             "https://generativelanguage.googleapis.com/v1beta/openai",
             "GEMINI_API_KEY",
         ),
-        other => bail!("unknown provider {other}: groq, openai, anthropic, cerebras or gemini"),
+        other => bail!(
+            "unknown provider {other}: groq, openai, anthropic, cerebras, gemini, \
+openai-responses or anthropic-messages"
+        ),
     })
 }
 
-/// The app's command model for `provider:model[:effort]`, with its key from the provider's
-/// variable, and a label for the report. The model name comes from the command line only.
+/// The app's chat model for `provider:model[:effort]`, with its key from the provider's
+/// variable, and a label for the report. The model name comes from the command line only. Stage
+/// 2 is always a chat model: it runs on the cleanup provider (C-8).
 pub fn chat_model(spec: &str) -> Result<(String, ChatModel)> {
+    let candidate = candidate(spec)?;
+    match candidate.model {
+        FieldsModel::Chat(model) => Ok((candidate.label, model)),
+        _ => bail!("{spec}: stage 2 runs on a chat provider, as the app's cleanup does"),
+    }
+}
+
+/// A stage 3 model to compare: its label, its provider and model as on the command line (for
+/// the price), and the app's model on the provider's protocol.
+pub struct Candidate {
+    pub label: String,
+    pub provider: String,
+    pub model: FieldsModel,
+}
+
+/// The stage 3 models of `specs`, and a line for each one left out because its provider's key
+/// variable is not set, so a run without, say, an Anthropic key still scores the others.
+pub fn candidates(specs: &[String]) -> Result<(Vec<Candidate>, Vec<String>)> {
+    let mut built = Vec::new();
+    let mut skipped = Vec::new();
+    for spec in specs {
+        let (provider, _, _) = parse_spec(spec)?;
+        let (_, key_env) = preset(provider)?;
+        if key_from_env(key_env).is_err() {
+            skipped.push(format!("{spec}: skipped, {key_env} is not set"));
+            continue;
+        }
+        built.push(candidate(spec)?);
+    }
+    if built.is_empty() {
+        bail!("no stage 3 model has its key: {}", skipped.join("; "));
+    }
+    Ok((built, skipped))
+}
+
+/// The app's stage 3 model for `provider:model[:effort]`, on the provider's protocol.
+pub fn candidate(spec: &str) -> Result<Candidate> {
     let (provider, model, effort) = parse_spec(spec)?;
     let (base_url, key_env) = preset(provider)?;
     let key = key_from_env(key_env)?;
-    let label = format!("{provider} {model}, effort {}", effort.unwrap_or("off"));
-    let model = ChatModel::new(provider, base_url, model, effort.unwrap_or("off"), &key)
+    let effort = effort.unwrap_or("off");
+    // An effort the model does not take would fail every case after the whole paced run.
+    let config = Config::default();
+    // The bench sends its effort words as written, as chat completions take them.
+    if let Some(entry) = config.provider(provider)
+        && let Some(listed) = entry.models.iter().find(|m| m.id == model)
+        && !listed.reasoning_effort.is_empty()
+    {
+        let efforts = listed.cleanup_efforts();
+        if !efforts.iter().any(|e| e == effort) {
+            bail!("{spec}: {model} takes {}", efforts.join(", "));
+        }
+    }
+    let label = format!("{provider} {model}, effort {effort}");
+    let built =
+        match provider {
+            "openai-responses" => ResponsesModel::new(provider, base_url, model, effort, &key)
+                .map(FieldsModel::Responses),
+            "anthropic-messages" => MessagesModel::new(provider, base_url, model, effort, &key)
+                .map(FieldsModel::Messages),
+            _ => ChatModel::new(provider, base_url, model, effort, &key).map(FieldsModel::Chat),
+        }
         .map_err(|e| anyhow!("{spec}: {}", e.message))?;
-    Ok((label, model))
+    Ok(Candidate {
+        label,
+        provider: provider.to_owned(),
+        model: built,
+    })
+}
+
+/// USD per million tokens, and where the figures come from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    pub source: String,
+}
+
+impl Price {
+    /// What `tokens` cost, in USD.
+    pub fn of(&self, tokens: TokenUsage) -> f64 {
+        (tokens.input as f64 * self.input + tokens.output as f64 * self.output) / 1_000_000.0
+    }
+}
+
+/// The price of `model` on `provider`: the app's catalogue first, with the day it was checked,
+/// then `extra` (the bench's `prices.json`), keyed `provider:model`.
+pub fn price(provider: &str, model: &str, extra: &Value) -> Option<Price> {
+    let config = Config::default();
+    // The bench's names for OpenAI's and Anthropic's own APIs are the app's `openai` and
+    // `anthropic` entries since spec 560 (R-30).
+    let entry = match provider {
+        "openai-responses" => "openai",
+        "anthropic-messages" => "anthropic",
+        other => other,
+    };
+    let listed = config
+        .provider(entry)
+        .and_then(|p| p.models.iter().find(|m| m.id == model));
+    if let Some(m) = listed
+        && let (Some(input), Some(output)) = (
+            m.price_input_per_million_usd,
+            m.price_output_per_million_usd,
+        )
+    {
+        let checked = m.prices_checked.as_deref().unwrap_or("date not given");
+        return Some(Price {
+            input,
+            output,
+            source: format!("app catalogue, checked {checked}"),
+        });
+    }
+    let entry = &extra["models"][format!("{provider}:{model}")];
+    Some(Price {
+        input: entry["input_per_million_usd"].as_f64()?,
+        output: entry["output_per_million_usd"].as_f64()?,
+        source: format!(
+            "{}, checked {}",
+            entry["source"].as_str()?,
+            entry["checked"].as_str()?
+        ),
+    })
+}
+
+/// Reads the bench's price file; an empty table when there is none.
+pub fn load_prices(path: &Path) -> Result<Value> {
+    if !path.exists() {
+        return Ok(json!({}));
+    }
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&raw).with_context(|| format!("{} is not JSON", path.display()))
+}
+
+/// Why a provider failed, from the app's error: its HTTP status (a rate limit named), a
+/// rejected key, a timeout or another network failure. Never the body, which could hold words.
+pub fn failure_reason(error: &Error) -> String {
+    let message = &error.message;
+    if error.kind == ErrorKind::Auth {
+        return "key rejected".to_owned();
+    }
+    if let Some(at) = message.find("HTTP ") {
+        let code: String = message[at + 5..].chars().take(3).collect();
+        if code.len() == 3 && code.chars().all(|c| c.is_ascii_digit()) {
+            return match code.as_str() {
+                "429" => "rate limit (HTTP 429)".to_owned(),
+                "529" => "overloaded (HTTP 529)".to_owned(),
+                _ => format!("HTTP {code}"),
+            };
+        }
+    }
+    if message.contains("was not found") {
+        return "model not found".to_owned();
+    }
+    if error.kind == ErrorKind::Network {
+        let lower = message.to_lowercase();
+        return if lower.contains("timed out") || lower.contains("timeout") {
+            "timeout".to_owned()
+        } else {
+            "network".to_owned()
+        };
+    }
+    if message.contains("not the JSON expected") {
+        return "unreadable answer".to_owned();
+    }
+    "other error".to_owned()
 }
 
 /// The day an add or a change should land on, checked on its first task.
@@ -258,17 +434,31 @@ impl World {
     }
 }
 
-/// A command model that times each request it passes on.
-struct Timed<'a> {
-    model: &'a ChatModel,
+/// Stage 2's answer for a case, or its failure, and the time it took, shared by every stage 3
+/// model (see the module comment).
+type Routing = Mutex<HashMap<String, (Result<String, Error>, u64)>>;
+
+/// A command model that times each request it passes on and keeps why the last one failed.
+struct Timed<'a, M> {
+    model: &'a M,
     ms: Mutex<Vec<u64>>,
+    failed: Mutex<Option<String>>,
+    routing: Option<&'a Routing>,
+    /// Stage 2 was asked (set before the call, so a call cut off still counts).
+    asked: std::sync::atomic::AtomicBool,
+    /// Time of a shared stage 2 answer, which this model did not wait for but the app would.
+    borrowed_ms: Mutex<u64>,
 }
 
-impl<'a> Timed<'a> {
-    fn new(model: &'a ChatModel) -> Self {
+impl<'a, M> Timed<'a, M> {
+    fn new(model: &'a M) -> Self {
         Timed {
             model,
             ms: Mutex::new(Vec::new()),
+            failed: Mutex::new(None),
+            routing: None,
+            asked: std::sync::atomic::AtomicBool::new(false),
+            borrowed_ms: Mutex::new(0),
         }
     }
 
@@ -283,13 +473,36 @@ impl<'a> Timed<'a> {
         let ms = self.ms.lock().unwrap();
         (!ms.is_empty()).then(|| ms.iter().sum())
     }
+
+    fn note<T>(&self, answer: &Result<T, Error>) {
+        if let Err(error) = answer {
+            *self.failed.lock().unwrap() = Some(failure_reason(error));
+        }
+    }
 }
 
-impl CommandModel for Timed<'_> {
+impl<M: CommandModel + Sync> CommandModel for Timed<'_, M> {
     async fn classify(&self, system: &str, user: &str) -> Result<String, Error> {
+        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
+        let key = format!("{system}\n{user}");
+        if let Some((answer, ms)) = self
+            .routing
+            .and_then(|routing| routing.lock().unwrap().get(&key).cloned())
+        {
+            // Every row pays stage 2's time and gets its answer or its failure, as if asked.
+            self.ms.lock().unwrap().push(ms);
+            *self.borrowed_ms.lock().unwrap() += ms;
+            self.note(&answer);
+            return answer;
+        }
         let start = Instant::now();
         let answer = self.model.classify(system, user).await;
-        self.took(start);
+        let ms = start.elapsed().as_millis() as u64;
+        self.ms.lock().unwrap().push(ms);
+        self.note(&answer);
+        if let Some(routing) = self.routing {
+            routing.lock().unwrap().insert(key, (answer.clone(), ms));
+        }
         answer
     }
 
@@ -302,6 +515,7 @@ impl CommandModel for Timed<'_> {
         let start = Instant::now();
         let answer = self.model.call_tool(system, user, tools).await;
         self.took(start);
+        self.note(&answer);
         answer
     }
 }
@@ -461,10 +675,17 @@ pub fn parse_now(text: &str) -> Result<PrimitiveDateTime> {
 struct Outcome {
     lang: String,
     scored: Scored,
+    /// Why it missed, when the reason is not the answer itself: the stage and the provider's
+    /// failure, an invalid call, or the bench's own limit.
+    reason: Option<String>,
+    /// The tokens of stage 3's answers, its retry included.
+    tokens: TokenUsage,
     /// Stage 3's requests, a retry included; `None` when stage 3 was not asked.
     fields_ms: Option<u64>,
-    /// The classifier's time, when stage 1 left the case to it.
+    /// The classifier's time, when this model's run asked it.
     classifier_ms: Option<u64>,
+    /// Stage 1 left the case to the classifier.
+    by_classifier: bool,
     /// Stages 1 to 3, the whole of `understand`.
     total_ms: u64,
     checks_day: bool,
@@ -474,7 +695,11 @@ pub struct Options<'a> {
     pub world: &'a World,
     pub fixtures: &'a [Fixture],
     pub classifier: &'a (String, ChatModel),
-    pub fields: &'a [(String, ChatModel)],
+    pub fields: &'a [Candidate],
+    /// Rows left out for want of a key, named in the report.
+    pub skipped: &'a [String],
+    /// `prices.json`, for models the catalogue does not price.
+    pub prices: &'a Value,
     pub runs: u32,
     pub pace: Duration,
     /// The 0.1 speech times, release to final transcript, to add for release to card.
@@ -485,16 +710,20 @@ pub struct Options<'a> {
     pub dictionary: String,
 }
 
-/// Runs one case through the app's stages with one stage 3 model.
+/// Runs one case through the app's stages with one stage 3 model. `routing` holds stage 2's
+/// answer for this case once a model has had it.
 async fn one(
     world: &World,
     classifier: &ChatModel,
-    fields: &ChatModel,
+    fields: &FieldsModel,
     context: &Context,
     fixture: &Fixture,
+    routing: &Routing,
 ) -> Outcome {
-    let classifier = Timed::new(classifier);
+    let mut classifier = Timed::new(classifier);
+    classifier.routing = Some(routing);
     let fields = Timed::new(fields);
+    let before = fields.model.usage();
     let stages = Stages {
         registry: &world.registry,
         table: &world.table,
@@ -510,12 +739,33 @@ async fn one(
     let understood = stages
         .understand(&command_words(&fixture.text), &context)
         .await;
-    let total_ms = start.elapsed().as_millis() as u64;
+    let total_ms = start.elapsed().as_millis() as u64 + *classifier.borrowed_ms.lock().unwrap();
+    let after = fields.model.usage();
+    let reason = match &understood {
+        Understood::Failed(_) => {
+            let stage2 = classifier.failed.lock().unwrap().clone();
+            let stage3 = fields.failed.lock().unwrap().clone();
+            Some(match (stage2, stage3) {
+                (Some(why), None) => format!("stage 2: {why}"),
+                (_, Some(why)) => format!("stage 3: {why}"),
+                (None, None) => "failed".to_owned(),
+            })
+        }
+        Understood::Refused(_) => Some("stage 3: invalid call, twice".to_owned()),
+        Understood::TooLong => Some("over the bench's 60 s".to_owned()),
+        _ => None,
+    };
     Outcome {
         lang: fixture.lang.clone(),
         scored: score(fixture, &understood, context.today()),
+        reason,
+        tokens: TokenUsage {
+            input: after.input - before.input,
+            output: after.output - before.output,
+        },
         fields_ms: fields.total(),
         classifier_ms: classifier.total(),
+        by_classifier: classifier.asked.load(std::sync::atomic::Ordering::Relaxed),
         total_ms,
         checks_day: fixture.day.is_some(),
     }
@@ -528,11 +778,11 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
         .warm()
         .await
         .map_err(|e| anyhow!("warming the classifier: {}", e.message))?;
-    for (label, model) in opts.fields {
-        model
+    for c in opts.fields {
+        c.model
             .warm()
             .await
-            .map_err(|e| anyhow!("warming {label}: {}", e.message))?;
+            .map_err(|e| anyhow!("warming {}: {}", c.label, e.message))?;
     }
     let context = Context {
         now: opts.now,
@@ -546,15 +796,21 @@ pub async fn run(opts: Options<'_>) -> Result<String> {
         opts.fields.iter().map(|_| Vec::new()).collect();
     for run in 1..=opts.runs {
         for fixture in opts.fixtures {
-            for ((label, model), out) in opts.fields.iter().zip(outcomes.iter_mut()) {
-                let outcome = one(opts.world, classifier, model, &context, fixture).await;
-                // Ids, verdicts and times only: never the words or the fields.
+            let routing: Routing = Mutex::new(HashMap::new());
+            for (c, out) in opts.fields.iter().zip(outcomes.iter_mut()) {
+                let outcome = one(
+                    opts.world, classifier, &c.model, &context, fixture, &routing,
+                )
+                .await;
+                // Ids, verdicts, reasons and times only: never the words or the fields.
                 println!(
-                    "{:<12} run {run}  {label:<40} {:<20} {:<16} {:>5} ms",
+                    "{:<12} run {run}  {:<44} {:<20} {:<16} {:>5} ms  {}",
                     fixture.id,
+                    c.label,
                     outcome.scored.verdict.name(),
                     outcome.scored.tool,
-                    outcome.total_ms
+                    outcome.total_ms,
+                    outcome.reason.as_deref().unwrap_or("")
                 );
                 out.push((fixture.id.clone(), run, outcome));
             }
@@ -583,19 +839,23 @@ pub fn sums(a: &[u64], b: &[u64]) -> Vec<u64> {
 fn markdown(opts: &Options<'_>, outcomes: &[Vec<(String, u32, Outcome)>]) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "Cases: {}, runs: {}. Stage 2: {}. Times in ms, p50 / p90 by nearest rank. The app's \
-deadline from release to the card is {} ms.\n\n",
+        "Cases: {}, runs: {}. Stage 2: {}, asked once per case and run; every stage 3 model \
+gets its answer. Times in ms, p50 / p90 by nearest rank. The app's deadline from release to the \
+card is {} ms.\n\n",
         opts.fixtures.len(),
         opts.runs,
         opts.classifier.0,
         opts.world.deadline_ms
     ));
+    for line in opts.skipped {
+        out.push_str(&format!("Not run: {line}.\n\n"));
+    }
     out.push_str(
         "| Stage 3 model | n | Right | Right tool | Right day | Wrong tool | Pasted as dictation \
-| Invalid | Failed | Stage 3 | Stages 1 to 3 | Over deadline |\n\
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+| Invalid | Failed | Stage 3 | Stages 1 to 3 | Over deadline | USD per 1,000 commands |\n\
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
     );
-    for ((label, _), cases) in opts.fields.iter().zip(outcomes) {
+    for (c, cases) in opts.fields.iter().zip(outcomes) {
         let n = cases.len();
         let count = |f: &dyn Fn(&Outcome) -> bool| cases.iter().filter(|(_, _, o)| f(o)).count();
         let is = |v: Verdict| count(&|o| o.scored.verdict == v);
@@ -603,8 +863,10 @@ deadline from release to the card is {} ms.\n\n",
         let total_ms: Vec<u64> = cases.iter().map(|(_, _, o)| o.total_ms).collect();
         // A deadline counts from key release, so add the speech time when it is given.
         let speech = opts.stt_ms.iter().copied().max().unwrap_or(0);
+        let price = price(&c.provider, c.model.model(), opts.prices);
         out.push_str(&format!(
-            "| {label} | {n} | {} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {n} | {} | {} | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            c.label,
             is(Verdict::Right),
             count(&|o| o.scored.verdict.right_tool()),
             count(&|o| o.scored.day_right == Some(true)),
@@ -616,16 +878,52 @@ deadline from release to the card is {} ms.\n\n",
             p50_p90(&fields_ms),
             p50_p90(&total_ms),
             count(&|o| o.total_ms + speech > opts.world.deadline_ms),
+            per_thousand(cases, price.as_ref()),
         ));
     }
     out.push_str(
         "\nRight: the right tool, task count and day. Right day counts the cases that check a \
 day. Pasted as dictation: a real command the app would paste, the worst miss. Over deadline \
-adds the slowest speech time given with --stt-ms, if any.\n",
+adds the slowest speech time given with --stt-ms, if any. Stage 2's time counts in every row, \
+asked or shared. USD per 1,000 commands: stage 3's tokens on the cases it answered (a retry \
+included, stage 2 not), at the list prices below; an upper bound, since cached input tokens \
+cost less and are priced in full here.\n",
     );
 
+    out.push_str(
+        "\n| Stage 3 model | Answered | Tokens in / out per command | Failures by reason | Price per million in / out | Price source |\n\
+| --- | --- | --- | --- | --- | --- |\n",
+    );
+    for (c, cases) in opts.fields.iter().zip(outcomes) {
+        let answered = answered(cases);
+        let n = answered.len().max(1) as u64;
+        let input: u64 = answered.iter().map(|o| o.tokens.input).sum();
+        let output: u64 = answered.iter().map(|o| o.tokens.output).sum();
+        let price = price(&c.provider, c.model.model(), opts.prices);
+        let (rates, source) = match &price {
+            Some(p) => (format!("{} / {}", p.input, p.output), p.source.clone()),
+            None => (
+                "-".to_owned(),
+                format!(
+                    "none: add {}:{} to prices.json",
+                    c.provider,
+                    c.model.model()
+                ),
+            ),
+        };
+        out.push_str(&format!(
+            "| {} | {}/{} | {} / {} | {} | {rates} | {source} |\n",
+            c.label,
+            answered.len(),
+            cases.len(),
+            input / n,
+            output / n,
+            reasons(cases),
+        ));
+    }
+
     out.push_str("\n| Stage 3 model | Right in English | Right in Spanish | Stage 2 asked | Stage 2 |\n| --- | --- | --- | --- | --- |\n");
-    for ((label, _), cases) in opts.fields.iter().zip(outcomes) {
+    for (c, cases) in opts.fields.iter().zip(outcomes) {
         let lang = |l: &str| {
             let all = cases.iter().filter(|(_, _, o)| o.lang == l);
             let right = all
@@ -639,10 +937,11 @@ adds the slowest speech time given with --stt-ms, if any.\n",
             .filter_map(|(_, _, o)| o.classifier_ms)
             .collect();
         out.push_str(&format!(
-            "| {label} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} |\n",
+            c.label,
             lang("en"),
             lang("es"),
-            class.len(),
+            cases.iter().filter(|(_, _, o)| o.by_classifier).count(),
             p50_p90(&class)
         ));
     }
@@ -654,16 +953,17 @@ adds the slowest speech time given with --stt-ms, if any.\n",
             opts.stt_ms.len(),
             p50_p90(opts.stt_ms)
         ));
-        for ((label, _), cases) in opts.fields.iter().zip(outcomes) {
+        for (c, cases) in opts.fields.iter().zip(outcomes) {
             let total_ms: Vec<u64> = cases.iter().map(|(_, _, o)| o.total_ms).collect();
             out.push_str(&format!(
-                "| {label} | {} |\n",
+                "| {} | {} |\n",
+                c.label,
                 p50_p90(&sums(opts.stt_ms, &total_ms))
             ));
         }
     }
 
-    for ((label, _), cases) in opts.fields.iter().zip(outcomes) {
+    for (c, cases) in opts.fields.iter().zip(outcomes) {
         let misses: Vec<&(String, u32, Outcome)> = cases
             .iter()
             .filter(|(_, _, o)| o.scored.verdict != Verdict::Right)
@@ -671,21 +971,67 @@ adds the slowest speech time given with --stt-ms, if any.\n",
         if misses.is_empty() {
             continue;
         }
-        out.push_str(&format!("\nMisses of {label}:\n\n"));
+        out.push_str(&format!("\nMisses of {}:\n\n", c.label));
         for (id, run, o) in misses {
-            let by = if o.classifier_ms.is_some() {
+            let by = if o.by_classifier {
                 "classifier"
             } else {
                 "keywords"
             };
+            let why = o
+                .reason
+                .as_deref()
+                .map(|r| format!(", {r}"))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "- {id} (run {run}): {}, tool {}, routed by {by}\n",
+                "- {id} (run {run}): {}, tool {}, routed by {by}{why}\n",
                 o.scored.verdict.name(),
                 o.scored.tool
             ));
         }
     }
     out
+}
+
+/// The cases stage 3 answered: a failure that reported no tokens would make a rate-limited row
+/// look cheaper.
+fn answered(cases: &[(String, u32, Outcome)]) -> Vec<&Outcome> {
+    cases
+        .iter()
+        .map(|(_, _, o)| o)
+        .filter(|o| o.tokens != TokenUsage::default())
+        .collect()
+}
+
+/// USD per 1,000 commands over the answered cases, or a dash without a price or an answer.
+fn per_thousand(cases: &[(String, u32, Outcome)], price: Option<&Price>) -> String {
+    let answered = answered(cases);
+    match price {
+        Some(price) if !answered.is_empty() => {
+            let total: f64 = answered.iter().map(|o| price.of(o.tokens)).sum();
+            format!("{:.3}", total / answered.len() as f64 * 1000.0)
+        }
+        _ => "-".to_owned(),
+    }
+}
+
+/// The misses with a reason, counted by reason: "stage 2: rate limit (HTTP 429) ×4".
+fn reasons(cases: &[(String, u32, Outcome)]) -> String {
+    let mut counted: Vec<(&str, usize)> = Vec::new();
+    for reason in cases.iter().filter_map(|(_, _, o)| o.reason.as_deref()) {
+        match counted.iter_mut().find(|(r, _)| *r == reason) {
+            Some((_, n)) => *n += 1,
+            None => counted.push((reason, 1)),
+        }
+    }
+    if counted.is_empty() {
+        return "none".to_owned();
+    }
+    counted
+        .iter()
+        .map(|(r, n)| format!("{r} ×{n}"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The header of the results file: date, machine, network, commit.
@@ -858,8 +1204,13 @@ mod tests {
             text: text.to_owned(),
             selection: None,
         };
-        let outcome = one(&world(), &model, &model, &context(), &fixture).await;
+        let fields = FieldsModel::Chat(
+            ChatModel::new("openai", &base, "gpt-6-luna", "none", "test-key").unwrap(),
+        );
+        let routing: Routing = Mutex::new(HashMap::new());
+        let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing).await;
         assert!(outcome.classifier_ms.is_none(), "stage 1 decides");
+        assert!(!outcome.by_classifier);
         assert!(outcome.fields_ms.is_some());
         (outcome.scored, handle.await.unwrap())
     }
@@ -959,6 +1310,277 @@ mod tests {
         .await;
         assert_eq!(scored.verdict, Verdict::Invalid);
         assert_eq!(requests.len(), 2);
+    }
+
+    fn error(kind: ErrorKind, message: &str) -> Error {
+        Error {
+            kind,
+            message: message.to_owned(),
+        }
+    }
+
+    // Issue #547: a miss names why, so a free plan's rate limit stands out from a wrong answer.
+    #[test]
+    fn a_failure_names_its_reason_never_its_body() {
+        let reason = |kind, message| failure_reason(&error(kind, message));
+        assert_eq!(
+            reason(
+                ErrorKind::Other,
+                "Groq: HTTP 429 Too Many Requests: {\"error\":\"words\"}"
+            ),
+            "rate limit (HTTP 429)"
+        );
+        assert_eq!(
+            reason(
+                ErrorKind::Other,
+                "Anthropic: HTTP 529 <unknown status code>: x"
+            ),
+            "overloaded (HTTP 529)"
+        );
+        assert_eq!(
+            reason(ErrorKind::Other, "OpenAI: HTTP 400 Bad Request: the words"),
+            "HTTP 400"
+        );
+        assert_eq!(
+            reason(ErrorKind::Auth, "the key was rejected"),
+            "key rejected"
+        );
+        assert_eq!(
+            reason(
+                ErrorKind::Network,
+                "could not reach the commands host: operation timed out"
+            ),
+            "timeout"
+        );
+        assert_eq!(
+            reason(
+                ErrorKind::Network,
+                "could not reach the commands host: refused"
+            ),
+            "network"
+        );
+        assert_eq!(
+            reason(ErrorKind::Other, "the model x was not found. Pick another"),
+            "model not found"
+        );
+    }
+
+    fn usage_answer(name: &str, arguments: &str, input: u64, output: u64) -> String {
+        let body = json!({
+            "choices": [{"message": {"tool_calls": [
+                {"type": "function", "function": {"name": name, "arguments": arguments}}]}}],
+            "usage": {"prompt_tokens": input, "completion_tokens": output},
+        });
+        testserver::ok("application/json", &body.to_string())
+    }
+
+    fn fixture(text: &str) -> Fixture {
+        Fixture {
+            id: "t".to_owned(),
+            lang: "en".to_owned(),
+            expect: vec!["add_tasks".to_owned()],
+            tasks: Some(1),
+            day: None,
+            text: text.to_owned(),
+            selection: None,
+        }
+    }
+
+    fn chat(base: &str) -> ChatModel {
+        ChatModel::new("openai", base, "gpt-6-luna", "none", "test-key").unwrap()
+    }
+
+    // Issue #547: a rate limit in stage 3 is a failed case that says so, with no tokens.
+    #[tokio::test]
+    async fn a_rate_limit_is_a_failure_named_by_stage() {
+        let (base, handle) = testserver::serve(vec![testserver::response(
+            "429 Too Many Requests",
+            "application/json",
+            r#"{"error":{"message":"slow down"}}"#,
+        )])
+        .await;
+        let routing: Routing = Mutex::new(HashMap::new());
+        let outcome = one(
+            &world(),
+            &chat(&base),
+            &FieldsModel::Chat(chat(&base)),
+            &context(),
+            &fixture("Hyper, add a task to check the mark today"),
+            &routing,
+        )
+        .await;
+        assert_eq!(outcome.scored.verdict, Verdict::Failed);
+        assert_eq!(
+            outcome.reason.as_deref(),
+            Some("stage 3: rate limit (HTTP 429)")
+        );
+        assert_eq!(outcome.tokens, TokenUsage::default());
+        handle.await.unwrap();
+    }
+
+    // Issue #547: stage 3's tokens per case, priced per 1,000 commands.
+    #[tokio::test]
+    async fn each_case_counts_its_tokens_and_is_priced() {
+        let (base, handle) = testserver::serve(vec![usage_answer(
+            "add_tasks",
+            r#"{"tasks": [{"title": "check the mark"}]}"#,
+            800,
+            40,
+        )])
+        .await;
+        let routing: Routing = Mutex::new(HashMap::new());
+        let fields = FieldsModel::Chat(chat(&base));
+        let outcome = one(
+            &world(),
+            &chat(&base),
+            &fields,
+            &context(),
+            &fixture("Hyper, add a task to check the mark"),
+            &routing,
+        )
+        .await;
+        handle.await.unwrap();
+        assert_eq!(
+            outcome.tokens,
+            TokenUsage {
+                input: 800,
+                output: 40
+            }
+        );
+        let luna = price("openai", "gpt-6-luna", &json!({})).unwrap();
+        assert!(luna.source.starts_with("app catalogue, checked "));
+        // 800 × 0.10 + 40 × 0.50 = 100 micro-dollars a command: USD 0.100 per 1,000.
+        let cases = vec![("t".to_owned(), 1, outcome)];
+        assert_eq!(per_thousand(&cases, Some(&luna)), "0.100");
+        assert_eq!(per_thousand(&cases, None), "-");
+    }
+
+    // Issue #547: Claude through the Messages API is priced from the app's catalogue; a model
+    // the catalogue does not price comes from prices.json, with its source and date.
+    #[test]
+    fn prices_come_from_the_catalogue_then_the_file() {
+        let haiku = price("anthropic-messages", "claude-haiku-5-5", &json!({})).unwrap();
+        assert_eq!((haiku.input, haiku.output), (0.10, 0.50));
+        let file = load_prices(&Path::new(env!("CARGO_MANIFEST_DIR")).join("prices.json")).unwrap();
+        let big = price("groq", "openai/gpt-oss-120b", &file).unwrap();
+        assert!(big.source.contains("console.groq.com"), "{}", big.source);
+        assert!(big.source.contains("checked 2026-"), "{}", big.source);
+        assert!(price("groq", "no-such-model", &file).is_none());
+    }
+
+    // Stage 2 is asked once per case: the second model reuses its answer, and the case still
+    // counts as routed by the classifier.
+    #[tokio::test]
+    async fn stage_2_is_asked_once_per_case() {
+        let routed = json!({"choices": [{"message": {"content": "tasks"}}]});
+        let call = r#"{"tasks": [{"title": "renew my passport"}]}"#;
+        let (base, handle) = testserver::serve(vec![
+            testserver::ok("application/json", &routed.to_string()),
+            usage_answer("add_tasks", call, 1, 1),
+            usage_answer("add_tasks", call, 1, 1),
+        ])
+        .await;
+        let routing: Routing = Mutex::new(HashMap::new());
+        let classifier = chat(&base);
+        let case = fixture("I need to renew my passport sometime next month");
+        let first = one(
+            &world(),
+            &classifier,
+            &FieldsModel::Chat(chat(&base)),
+            &context(),
+            &case,
+            &routing,
+        )
+        .await;
+        let second = one(
+            &world(),
+            &classifier,
+            &FieldsModel::Chat(chat(&base)),
+            &context(),
+            &case,
+            &routing,
+        )
+        .await;
+        let requests = handle.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(first.by_classifier && second.by_classifier);
+        // The second row pays the first row's stage 2 time, so row order changes no latency.
+        assert_eq!(first.classifier_ms, second.classifier_ms);
+        assert!(second.total_ms >= second.classifier_ms.unwrap());
+        assert_eq!(second.scored.tool, "add_tasks");
+    }
+
+    // A stage 2 failure is shared too: the case fails the same way on every row.
+    #[tokio::test]
+    async fn a_stage_2_failure_fails_every_row() {
+        let (base, handle) = testserver::serve(vec![testserver::response(
+            "429 Too Many Requests",
+            "application/json",
+            "{}",
+        )])
+        .await;
+        let routing: Routing = Mutex::new(HashMap::new());
+        let classifier = chat(&base);
+        let case = fixture("I need to renew my passport sometime next month");
+        for _ in 0..2 {
+            let outcome = one(
+                &world(),
+                &classifier,
+                &FieldsModel::Chat(chat(&base)),
+                &context(),
+                &case,
+                &routing,
+            )
+            .await;
+            assert_eq!(outcome.scored.verdict, Verdict::Failed);
+            assert_eq!(
+                outcome.reason.as_deref(),
+                Some("stage 2: rate limit (HTTP 429)")
+            );
+            assert!(outcome.by_classifier);
+        }
+        assert_eq!(handle.await.unwrap().len(), 1);
+    }
+
+    // A failed case without tokens does not make a row look cheaper.
+    #[test]
+    fn the_price_counts_only_answered_cases() {
+        let outcome = |input, output, verdict| Outcome {
+            lang: "en".to_owned(),
+            scored: Scored {
+                verdict,
+                tool: "-".to_owned(),
+                day_right: None,
+            },
+            reason: None,
+            tokens: TokenUsage { input, output },
+            fields_ms: None,
+            classifier_ms: None,
+            by_classifier: false,
+            total_ms: 0,
+            checks_day: false,
+        };
+        let cases = vec![
+            ("a".to_owned(), 1, outcome(800, 40, Verdict::Right)),
+            ("b".to_owned(), 1, outcome(0, 0, Verdict::Failed)),
+        ];
+        let luna = price("openai", "gpt-6-luna", &json!({})).unwrap();
+        assert_eq!(per_thousand(&cases, Some(&luna)), "0.100");
+    }
+
+    // A row whose key is not set is left out with a line, and the others still run.
+    #[test]
+    fn a_row_without_its_key_is_skipped() {
+        // A variable no test sets, so the test does not race others over the environment.
+        let spec = "cerebras:some-model:off".to_owned();
+        if std::env::var("CEREBRAS_API_KEY").is_ok() {
+            return;
+        }
+        let error = candidates(std::slice::from_ref(&spec)).err().unwrap();
+        assert!(
+            error.to_string().contains("CEREBRAS_API_KEY is not set"),
+            "{error}"
+        );
     }
 
     #[test]

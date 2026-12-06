@@ -9,7 +9,7 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
     let view = load_today(&store, &MacClock, &rules, now).await?;
     let meetings = sync::meetings_on(&*store, view.date, &MacClock)?;
     let mut page = today_page(&view, &meetings, now, &MacClock);
-    let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _)| s).collect();
+    let mirrors: Vec<String> = mail_pulls(app).into_iter().map(|(s, _, _)| s).collect();
     mark_replies(&mut page, &view, &mirrors);
     page.later = load_later(&store, &MacClock, &rules, now).await?;
     Ok(page)
@@ -17,7 +17,7 @@ pub(super) async fn page_now(app: &tauri::AppHandle) -> Result<TodayPage, String
 
 /// Each mail pull that mirrors Reply tasks, by server, with its link: only with the 0.3
 /// preview on (spec 381 R-1), and empty otherwise.
-fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>)> {
+fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>, Option<String>)> {
     if !mail_on(app) {
         return Vec::new();
     }
@@ -29,7 +29,7 @@ fn mail_pulls(app: &tauri::AppHandle) -> Vec<(String, Option<String>)> {
         .iter()
         .flat_map(|c| c.pulls.iter())
         .filter(|p| p.into == "mail" && p.mirror)
-        .map(|p| (p.server.clone(), p.link.clone()))
+        .map(|p| (p.server.clone(), p.link.clone(), p.done_label.clone()))
         .collect()
 }
 
@@ -50,7 +50,7 @@ pub async fn tasks_reply(app: tauri::AppHandle, id: TaskId) -> Result<(), String
         .iter()
         .find(|l| l.id == id)
         .and_then(|l| l.mirror.as_ref())
-        .and_then(|m| reply_link(m, &pulls))
+        .and_then(|m| reply_link(m, &pulls, &*store))
         .ok_or("This task has no mail to reply to")?;
     if !link.starts_with(crate::pill::GMAIL_WEB) {
         return Err("Reply opens Gmail only".to_owned());
@@ -76,7 +76,7 @@ pub async fn tasks_draft(app: tauri::AppHandle, id: TaskId) -> Result<(), String
         .iter()
         .find(|l| l.id == id)
         .and_then(|l| l.mirror.as_ref())
-        .filter(|m| pulls.iter().any(|(server, _)| *server == m.name))
+        .filter(|m| pulls.iter().any(|(server, _, _)| *server == m.name))
         .ok_or("This task has no mail to reply to")?;
     let account = mirror
         .account

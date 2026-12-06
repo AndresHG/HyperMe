@@ -591,7 +591,7 @@ by the window server. With the preview off, the 0.1 bead as before.
 | A screen is unplugged while the bubble is on it | The bubble goes to the main screen's bottom centre (R-9) |
 | The saved size does not fit the room on the bubble's side | The sheet opens at the largest size that fits; the saved size is kept (R-41) |
 | The page reflows slower than the frame (slice 1: up to 30 Hz while inactive) | Live reflow as measured; the owner chose it over a stretch fallback (2 December 2026) |
-| The hotkey goes down while the sheet is open and the box has no cursor | The sheet closes and the pill records (R-26) |
+| The hotkey goes down while the sheet is open and the box has no cursor | The sheet stays, its keys let go, Hyper records (without Hyper, the sheet says "Listening…"), and the words are pasted into the app in front (R-26 as amended, issue 561) |
 | The native bubble's panel activates the app or becomes key | A slice 1 blocker: its flags are wrong; AC-2 and AC-23 catch it before merge |
 | The Swift package fails to build on a contributor's Mac (no Swift toolchain) | `build.rs` fails with a message naming Xcode or the Command Line Tools; Linux builds never need Swift |
 | Xcode 27 keeps the `@_cdecl` symbols internal and `llvm-tools` is missing | `build.rs` fails with a message naming `rustup component add llvm-tools`, instead of `swift-rs`'s warning and a link error later |

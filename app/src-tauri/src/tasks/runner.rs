@@ -14,6 +14,9 @@ pub struct Feeds {
     pub mail_mirrors: Vec<String>,
     /// The mail pull's link to a thread, with `{id}` (spec 381 R-5).
     pub mail_link: Option<String>,
+    /// The mail pull's done label (`SENT`): what marks the account's own addresses, for the
+    /// account part of Reply's link (spec 381 R-5, R-17).
+    pub mail_done: Option<String>,
 }
 
 /// What the runner shows.
@@ -176,6 +179,8 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
         let mail = if self.v0_3 && !feeds.mail.is_empty() {
             let waiting = if ready(&feeds.mail) {
                 let zone = &self.clock;
+                let mut addresses: std::collections::HashMap<String, Option<String>> =
+                    std::collections::HashMap::new();
                 Part::Ready(
                     sync::waiting(&*self.store, now)?
                         .into_iter()
@@ -183,9 +188,20 @@ impl<C: Clock + Sync, Y: Syncer, U: Ui> DailyRunner<C, Y, U> {
                             let local = m.received_at.to_offset(zone.offset_at(m.received_at));
                             brief::MailLine {
                                 link: feeds.mail_link.as_deref().and_then(|template| {
-                                    // The account's address is not known yet: the owner's
-                                    // check decides how the account is chosen (slice 3).
-                                    hyperme_core::mail::thread_link(template, &m.id, None)
+                                    // The thread's own account (R-5, #452), once known.
+                                    let address =
+                                        addresses.entry(m.account.clone()).or_insert_with(|| {
+                                            hyperme_core::mail::account_address(
+                                                &*self.store,
+                                                &m.account,
+                                                feeds.mail_done.as_deref(),
+                                            )
+                                        });
+                                    hyperme_core::mail::thread_link(
+                                        template,
+                                        &m.id,
+                                        address.as_deref(),
+                                    )
                                 }),
                                 sender: m
                                     .sender

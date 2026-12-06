@@ -435,6 +435,9 @@ pub struct ToolRow {
     pub default: ToolAccess,
     /// The user set this tool's switch.
     pub changed: bool,
+    /// Read is offered: false for a custom server's tool that sends or posts, which always
+    /// shows its preview (#380).
+    pub read_allowed: bool,
 }
 
 /// The tools a connector names (its lists without patterns, then the user's), with their
@@ -456,6 +459,7 @@ pub fn tool_rows(connector: &Connector) -> Vec<ToolRow> {
             access: connector.access(name),
             default: connector.default_access(name),
             changed: connector.user_access(name).is_some(),
+            read_allowed: connector.read_allowed(name),
         })
         .collect()
 }
@@ -472,15 +476,20 @@ pub fn set_tool(
     let known = registry(None, connectors)
         .map_err(|e| e.to_string())?
         .with_v0_3(v0_3);
-    if known.get(connector).is_none() {
+    let Some(found) = known.get(connector) else {
         return Err(format!("{connector} is not a connector"));
-    }
+    };
     let valid_tool = !tool.is_empty()
         && tool
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
     if !valid_tool {
         return Err(format!("{tool:?} is not a tool name"));
+    }
+    if access == ToolAccess::Read && !found.read_allowed(tool) {
+        return Err(format!(
+            "{tool} sends or posts, so it asks before every call and cannot be set to read"
+        ));
     }
     let lists = connectors.tools.entry(connector.to_owned()).or_default();
     for list in [&mut lists.read, &mut lists.ask, &mut lists.off] {
@@ -835,7 +844,7 @@ pub async fn destination_choices(
             }
         }
         let Some(cursor) = &list.cursor else { break };
-        if answer[cursor.more.as_str()] != serde_json::Value::Bool(true) {
+        if crate::sync::more_follows(cursor, &answer) != Some(true) {
             break;
         }
         match answer[cursor.next.as_str()]

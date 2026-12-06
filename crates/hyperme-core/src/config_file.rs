@@ -106,6 +106,24 @@ impl ConfigFile {
         // Held from the read to the write, so two rewrites never lose each other's change.
         let mut cache = self.lock();
         let (text, _) = self.load_locked(&mut cache)?;
+        // Spec 560 (R-33c): a file the start-up move could not write is moved now, so the edit
+        // lands on `[models]` and the default derived from `[answers]` stays.
+        let text: Arc<str> = match crate::config::migrate_models(&text) {
+            Ok(Some(migration)) => {
+                // As at start-up: no move, and so no edit, without the original kept.
+                let backup = self.path.with_extension("toml.before-models");
+                keep_original(&self.path, &text).map_err(|source| ConfigError::Io {
+                    path: backup,
+                    source,
+                })?;
+                tracing::info!(
+                    "config.toml: moved {} to [models] (spec 560)",
+                    migration.moved.join(", ")
+                );
+                migration.text.into()
+            }
+            _ => text,
+        };
         let updated = change(&text)?;
         let config = Arc::new(Config::parse(&updated, &self.path)?);
         warn_unknown_once(&config);
@@ -139,6 +157,85 @@ impl ConfigFile {
         ConfigError::Io {
             path: self.path.clone(),
             source,
+        }
+    }
+}
+
+/// What starting with a config file did about spec 560's `[models]` (R-32 to R-33c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Migrated {
+    /// Nothing to move, or a file that cannot be read or parsed (its error comes when it loads).
+    Nothing,
+    /// The keys moved, now commented out in the file.
+    Moved(Vec<String>),
+    /// The new file could not be written: the models apply in memory this run (`Config::parse`
+    /// derives them the same way), and the next start tries again.
+    NotWritten(String),
+}
+
+/// Moves an older `config.toml`'s models from `[commands]` and `[answers]` to `[models]`, once,
+/// at start (spec 560, R-32, R-33): the old text is kept beside it as
+/// `config.toml.before-models` and the new text replaces it. [`Migrated::log`] writes the one
+/// line naming the keys moved.
+pub fn migrate_models_at(path: &Path) -> Migrated {
+    migrate_models_with(path, &|path, text| {
+        let temp = path.with_extension("toml.new");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, path)
+    })
+}
+
+/// [`migrate_models_at`] with the writer of the new `config.toml` given, so a test can make the
+/// write fail.
+pub fn migrate_models_with(
+    path: &Path,
+    write: &dyn Fn(&Path, &str) -> std::io::Result<()>,
+) -> Migrated {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Migrated::Nothing;
+    };
+    let migration = match crate::config::migrate_models(&text) {
+        Ok(Some(migration)) => migration,
+        // R-33c: a file that cannot be parsed is not touched; its error comes when it loads.
+        Ok(None) | Err(_) => return Migrated::Nothing,
+    };
+    match keep_original(path, &text).and_then(|()| write(path, &migration.text)) {
+        Ok(()) => Migrated::Moved(migration.moved),
+        Err(error) => Migrated::NotWritten(format!(
+            "config.toml: could not write the move of {} to [models] ({error}); using it in \
+             memory this run, and trying again at the next start",
+            migration.moved.join(", ")
+        )),
+    }
+}
+
+/// Keeps the file as it was before `[models]` beside it, as `config.toml.before-models`, only
+/// when there is no such copy yet: a later run never replaces the original (spec 560, R-33).
+fn keep_original(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let backup = path.with_extension("toml.before-models");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&backup)
+    {
+        Ok(mut file) => file.write_all(text.as_bytes()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+impl Migrated {
+    /// The one log line (R-33), once the app's log is installed.
+    pub fn log(&self) {
+        match self {
+            Migrated::Nothing => {}
+            Migrated::Moved(keys) => tracing::info!(
+                "config.toml: moved {} to [models] (spec 560); the old file is kept as \
+                 config.toml.before-models",
+                keys.join(", ")
+            ),
+            Migrated::NotWritten(why) => tracing::warn!("{why}"),
         }
     }
 }
@@ -240,5 +337,129 @@ mod tests {
             (config.cleanup.model.as_str(), config.speech.model.as_str()),
             ("a", "b")
         );
+    }
+
+    /// Spec 560, AC-1 (R-33): an older file is moved to `[models]` once at start, the old text
+    /// kept beside it as `config.toml.before-models`; a second start changes nothing.
+    #[test]
+    fn ac1_an_older_file_is_moved_once_and_the_old_one_kept() {
+        let path = temp("migrate");
+        let before = include_str!("../tests/fixtures/config-before-560.toml");
+        std::fs::write(&path, before).unwrap();
+        let Migrated::Moved(keys) = migrate_models_at(&path) else {
+            panic!("nothing moved")
+        };
+        assert!(keys.contains(&"commands.provider".to_owned()), "{keys:?}");
+        let backup = path.with_extension("toml.before-models");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), before);
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("[models.default]"), "{after}");
+        assert_eq!(migrate_models_at(&path), Migrated::Nothing);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+    }
+
+    /// Spec 560, AC-2 (R-33c): a file that cannot be written keeps its text, the log line says
+    /// so, and the models apply in memory: the old file reads as the migrated one would.
+    #[test]
+    fn ac2_an_unwritable_file_is_migrated_in_memory() {
+        let path = temp("unwritable");
+        let before = include_str!("../tests/fixtures/config-before-560.toml").replacen(
+            "provider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\n# Optional: another endpoint for this provider.\n# endpoint = \"https://api.groq.com/openai/v1\"\n# Sent as reasoning_effort; \"off\" leaves the field out of the request.\nreasoning_effort = \"low\"\n# From key release to the card",
+            "provider = \"anthropic-messages\"\nmodel = \"claude-haiku-5-5\"\nreasoning_effort = \"low\"\n# From key release to the card",
+            1,
+        );
+        assert!(before.contains("anthropic-messages"));
+        std::fs::write(&path, &before).unwrap();
+        let refused = |_: &Path, _: &str| -> std::io::Result<()> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        };
+        let Migrated::NotWritten(why) = migrate_models_with(&path, &refused) else {
+            panic!("the write did not fail")
+        };
+        assert!(
+            why.contains("could not write") && why.contains("in memory"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let in_memory = ConfigFile::new(&path).load().unwrap();
+        let migrated = config::migrate_models(&before).unwrap().unwrap();
+        let written = Config::parse(&migrated.text, &path).unwrap();
+        for task in config::Task::ALL {
+            assert_eq!(in_memory.task(task), written.task(task), "{task:?}");
+        }
+        let commands = in_memory.task(config::Task::Commands);
+        assert_eq!(
+            (commands.provider.as_str(), commands.reasoning.as_deref()),
+            ("anthropic", Some("low"))
+        );
+    }
+
+    /// Spec 560, AC-1 (R-33): a copy already beside the file is the original, and is never
+    /// replaced.
+    #[test]
+    fn ac1_an_existing_backup_is_never_replaced() {
+        let path = temp("backup-kept");
+        let before = include_str!("../tests/fixtures/config-before-560.toml");
+        std::fs::write(&path, before).unwrap();
+        let backup = path.with_extension("toml.before-models");
+        std::fs::write(&backup, "the original").unwrap();
+        assert!(matches!(migrate_models_at(&path), Migrated::Moved(_)));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "the original");
+    }
+
+    /// Spec 560, AC-2 (R-33c): when the start-up move could not be written, a Settings edit
+    /// moves the file first and lands on `[models]`, so `[answers]`'s model stays the default.
+    #[test]
+    fn ac2_an_edit_moves_an_unmoved_file_first() {
+        let path = temp("edit-moves");
+        let before = include_str!("../tests/fixtures/config-before-560.toml").replacen(
+            "[answers]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"",
+            "[answers]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"",
+            1,
+        );
+        assert!(before.contains("gpt-6-luna"));
+        std::fs::write(&path, &before).unwrap();
+        let file = ConfigFile::new(&path);
+        let saved = file
+            .rewrite(|text| {
+                config::choose_task_model(
+                    text,
+                    config::Task::Commands,
+                    "anthropic",
+                    "claude-haiku-5-5",
+                    Some("low"),
+                )
+            })
+            .unwrap();
+        assert_eq!(saved.task(config::Task::Chat).model, "gpt-6-luna");
+        assert_eq!(saved.task(config::Task::Commands).provider, "anthropic");
+        assert!(
+            saved.unknown_keys().is_empty(),
+            "{:?}",
+            saved.unknown_keys()
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("toml.before-models")).unwrap(),
+            before
+        );
+    }
+
+    /// Spec 560, AC-2 (R-33): a Settings edit that would move the file but cannot keep its
+    /// original copy is refused, as at start-up, and the file stays as it was.
+    #[test]
+    fn ac2_an_edit_that_cannot_keep_the_original_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("no-backup");
+        let before = include_str!("../tests/fixtures/config-before-560.toml");
+        std::fs::write(&path, before).unwrap();
+        let file = ConfigFile::new(&path);
+        file.load().unwrap();
+        let dir = path.parent().unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = file.rewrite(|text| config::set_value(text, "cleanup", "model", "\"x\""));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("before-models"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 }

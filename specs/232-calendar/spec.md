@@ -173,6 +173,14 @@ below (D-10).
   in**, which opens that account's row in Settings → Connectors. Outside the cache, that account's
   events are not fetched and the banner says so. Empty days stay empty in both views, as in Google
   Calendar.
+- R-21a. A fetch Google refuses for the account's sign-in shall show R-21's banner. A fetch the
+  account's grant does not allow (insufficient scope) shall show its cached events as they are and
+  one line, "Google doesn't allow Hyper to read this account's calendar (work)", with **Sign in
+  again**, which opens that account's row in Settings → Connectors. Neither shows "Could not
+  reach". The warning a failed fetch logs names its kind (sign-in, approval, scope, timeout,
+  offline, server error, unreadable answer, transport, other), never the error's words (R-14).
+  The sync still counts a pull without its scope as a failure and never marks the account for a
+  new sign-in. (Owner's live check of AC-20, 5 December 2026.)
 
 #### Keyboard
 
@@ -375,6 +383,11 @@ as steps and timings only, with no event titles.
   (R-3d, R-22a)
 - AC-24 *(fake)*: In a page 480 pt tall the window shows as many whole hours as fit at 24 pt, at
   least 4, and on today at 23:30 and at 01:00 it still shows the now line. (R-3b)
+- AC-25 *(fake)*: A range fetch refused for the sign-in shows "Google asked you to sign in again
+  (work)"; one refused for insufficient scope shows "Google doesn't allow Hyper to read this
+  account's calendar (work)" with Sign in again; neither shows "Could not reach". Each failure's
+  warning holds its kind and none of the error's words. A sync pull refused for scope is one job
+  failure, and the account is not marked for sign-in. (R-21a)
 
 ## Non-goals
 

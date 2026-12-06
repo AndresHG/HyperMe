@@ -22,6 +22,8 @@ R-51, the new R-54 and AC-20). Hyper, the companion, replaces QS-11's logo pill 
 Amended on 5 December 2026 for the mark when something waits (D-16, R-12), for the owner's
 three picks after his hands-on checks of that day (D-18 to D-20: one pill, the ✕, straight up),
 and when slice 5 agreed the waiting command (R-12, R-47).
+Amended on 6 December 2026 for R-50's first frame, measured on the frame that shows the
+dictation, Hyper's while Hyper draws it (D-21).
 **Issue:** [#391](https://github.com/AndresHG/hyperme/issues/391). **Size:** L (a new surface,
 new pointer and keyboard behaviour, a change to what a click on the dot does, and a change to
 where the dot lives). **Version:** 0.2 ([RELEASES.md](../../docs/RELEASES.md)), behind
@@ -278,6 +280,14 @@ proposal yet). 0.3 adds mail drafts.
   after the name (spec 27): a question opens or continues a thread on the Chat tab; a command shows
   its card from the sheet; holding Fn while the box has the cursor puts the dictated words in the
   box instead of pasting them elsewhere (spec 271, R-10).
+  ↵ while a dictation into the box is listening (started by the microphone or held with the key)
+  ends it, as a second click on the microphone does: its words land in the box when they are
+  written, and nothing is sent. ↵ while they are being written ("Writing…"), while a question or
+  command spoken into the box still runs, or between a microphone click and the start of
+  listening, waits and sends nothing; a held ↵ counts once. Once the words are in the box, ↵
+  sends the box as usual. The rule covers the whole sheet: while the box's dictation runs, the
+  sheet's ↵ and ⌘↵ (R-25) never act on the selected row. Esc while it listens cancels it, and
+  nothing lands in the box (owner, 5 December 2026, picked "Stop, words in box").
 - R-24. Only the ask box shall take keyboard focus, and only when the user clicks into it or opens
   the sheet with the shortcut (R-6); the app is not activated and keeps its place in the window
   order. Esc in the box, or closing the sheet, gives the keyboard back to the app that had it.
@@ -286,10 +296,30 @@ proposal yet). 0.3 adds mail drafts.
   ⌘Z to undo), ⌘↵ its second, ⌘1 to ⌘4 switch tabs, ⌘↑ pops out, Esc closes. Space and letters
   are never sheet keys: they count as typing for the app in front. The first key typed into the app in
   front releases them; the sheet then answers clicks and says "Click to choose".
-- R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, holding the
-  dictation hotkey while the ask box does not have the cursor (the pill takes its place), popping
+- R-26. The sheet shall close on Esc, a click on the bubble, a click outside it, popping
   out, the start of a drag of the bubble, a command card from the ask box (R-53), or 2 minutes with neither a key, a resize nor the pointer
   over it. It shrinks back into the bubble.
+  *Amended 6 December 2026 (owner, "Yes, build it", issue 561):* a dictation no longer closes the
+  sheet or a card. "Nothing closes, and your words go where your cursor is (the task edit box, or
+  the ask box), otherwise to the app in front, with nothing opening on its own." The sheet or card
+  stays from key-down to the end; Hyper draws the dictation, and with "Show while idle" off the
+  sheet says "Listening…" and "Writing…" under its ask box while a card shows nothing (owner, Q-2,
+  "Sheet stays"). A state with words (copied, raw text, nothing heard, a failure, an edit's
+  messages) shows Hyper's error or done look; its message goes under the sheet's ask box, or shows
+  as its pill once a card closes (owner, Q-1, "Keep it open"). "Any message starting with Hyper
+  should always be a command" (owner, Q-3), even while a draft is being edited: its card takes the
+  draft's place, and the draft, parked with its edits as typed, comes back in its Edit form once
+  the panel is free. The
+  dictation's target is fixed at its first status: the ask box when it has the cursor (R-23), a
+  draft's Edit form when it holds the keyboard (spec 381 R-18; its words go in at the cursor of the
+  focused field), else the app in front. Words meant for a field that has gone are only copied, and
+  words for the app in front are only copied while a field of HyperMe's panel holds the keyboard,
+  so they never land in HyperMe's own page. At the first status the sheet's and card's held keys
+  let go: Esc reaches only the dictation and cancels it, and the sheet and card answer clicks
+  afterwards ("Click to choose"). The sheet's two quiet minutes and a card's own timer wait while
+  a dictation runs. A dictation's own result (a command's, a question's or an edit's card) takes the
+  panel as before, as R-53 does for the ask box. The sheet's Today rows have no edit box (R-24);
+  "the task edit box" is Home's rename field, where a paste already lands.
 - R-27. **Open in HyperMe ⌘↑** shall open the Home window on the matching place: Today → the Home
   page, Waiting → the Home page, Chat → the thread shown, Dictations → History (Home's targets,
   spec 98 R-6), and close the sheet.
@@ -465,7 +495,13 @@ its answers.
   empty panel stays on screen at rest with the native bubble, transparent, without its shadow and
   letting every click through, at the pill's size beside the bubble (amended 3 December 2026: with
   the panel ordered out the first frame took 158 ms against 112 ms for the bead, because WebKit is
-  slow to wake an ordered-out panel; kept on screen, 87 ms against 94 ms). They are measured on the owner's Mac before the native bubble
+  slow to wake an ordered-out panel; kept on screen, 87 ms against 94 ms). Amended 6 December 2026
+  (D-21): the first-frame criterion is measured on the first frame that shows the dictation on
+  screen: Hyper's first listening frame while Hyper draws the dictation (as built on 6 December
+  2026, where the web pill draws nothing, R-48), or the pill's first frame where the pill draws
+  it; either way key-down to that frame is no slower than the 0.1 pill's first frame, 87.0 ms
+  median as measured on 4 December 2026 (`docs/results/2026-12-04-hyper-gate-3.md`) (owner,
+  6 December 2026). They are measured on the owner's Mac before the native bubble
   merges (owner, 2 December 2026). The Swift part is built by `cargo build` on macOS, also in CI's
   macOS job, and needs no Apple Developer account: it is linked into the same binary and signed as
   today (`docs/RELEASING.md`).
@@ -592,7 +628,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   ⌘4 and ⌘↑; Space or a letter releases them and is not taken; while the ask box has the cursor no
   sheet key is taken. (R-24, R-25)
 - AC-11 *(fake)*: Each close cause of R-26 closes the sheet once and settles the bubble; holding
-  the hotkey with the sheet open (cursor not in the box) shows the recording pill; while recording
+  the hotkey with the sheet open (cursor not in the box) leaves the sheet on screen (issue 561,
+  AC-1 there); while recording
   or working, hover, click, drag and the shortcut do nothing; a resize resets the 2-minute timer; a
   click event from the native bubble while the sheet is open closes it. (R-7, R-26, R-43)
 - AC-17 *(fake)*: The shortcut opens the sheet with the cursor in the ask box, closes it when
@@ -788,3 +825,4 @@ The picture the coordinator first lacked was received the same day (described ab
 | D-18 | One pill while dictating: with Hyper shown, only Hyper's pill shows; the pill's panel shows no recording, hands-free or plain working pill (R-48, AC-22) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Yes, one pill" |
 | D-19 | Hands-free on Hyper shows the ✕ in place of the red dot, the ✓ mirroring it (R-51) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Keep ✕" |
 | D-20 | At the exact bottom centre the sheet and the pill's cards open straight up, centred above Hyper, instead of leaning left; every other edge place keeps leaning, always fully on screen (R-10, R-38, R-48, AC-4, AC-18) | Owner, 5 December 2026, chosen from options after his hands-on checks of build 8ce53d9 (all five checks passed), relayed by the 0.2 coordinator: "Straight up" |
+| D-21 | R-50's first-frame criterion is measured on the first frame that shows the dictation: Hyper's first listening frame while Hyper draws the dictation, or the pill's first frame where the pill draws it, no slower than the 0.1 pill's first frame (87.0 ms median, 4 December 2026). Since PR 506 the web pill draws nothing while Hyper shows, so the rule as first written could not be measured (`docs/results/2026-12-05-hyper-gate-96.md`). The dictation look is under review by the owner (relayed, not decided), and the rule is written to hold either way (R-50) | Owner, 6 December 2026, said directly to the style coordinator by picking an option: asked whether the rule should now be about Hyper's first frame, he picked "Yes, measure Hyper" (the other options were a tighter 60 ms figure and dropping the rule) |

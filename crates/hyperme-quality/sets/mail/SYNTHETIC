@@ -1,4 +1,4 @@
 These mail threads were written by hand for the mail bench (spec 381, slice 1; AC-20 in slice 7).
-Every person, company, address, amount and link in them is invented; addresses use example.com,
-example.org and example.net only. None is real mail, so this set may live in the repository. Add
+Every person, company, address, amount and link in them is invented; addresses and links use the
+reserved example.test domain only. None is real mail, so this set may live in the repository. Add
 only invented threads here; never paste real mail, even with names changed.

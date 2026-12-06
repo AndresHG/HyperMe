@@ -24,11 +24,6 @@ use crate::tasks::{NewTask, Source, TaskStore};
 /// How often a sync job runs while the user is present (R-16).
 pub const SYNC_EVERY_MINUTES: u32 = 30;
 
-/// The cache keeps events this long after they end (R-19)...
-pub const KEEP_BEHIND: Duration = Duration::days(1);
-/// ...and this far ahead of now (today and the next 7 days).
-pub const KEEP_AHEAD: Duration = Duration::days(8);
-
 /// The sync jobs (R-16): one per connector server with a pull, named
 /// `sync:<connector>-<server>`, every 30 minutes while present, for connectors with at least
 /// one account. Each may call only its pulls' tools, which the registry checked are read tools.
@@ -78,6 +73,10 @@ pub enum SyncError {
     /// The server waits for the user: an approval nobody gave, a refusal, or an admin block
     /// (specs/166). Not a failure: it never counts toward the job-failed alert (R-16b).
     NeedsUser(crate::health::ServerState),
+    /// The account's grant does not allow the read (insufficient scope). A failure like any
+    /// other for the sync, with the transport's words, and the account is not marked (security
+    /// review of PR 450); Home → Calendar gives it its own line.
+    ScopeMissing(String),
     Failed(String),
 }
 
@@ -86,6 +85,7 @@ impl std::fmt::Display for SyncError {
         match self {
             SyncError::SignInAgain => write!(f, "the account needs a new sign-in"),
             SyncError::NeedsUser(state) => write!(f, "{}", state.words()),
+            SyncError::ScopeMissing(reason) => write!(f, "could not reach the server: {reason}"),
             SyncError::Failed(reason) => write!(f, "{reason}"),
         }
     }
@@ -158,14 +158,14 @@ pub trait EventStore: Send + Sync {
         from: UtcDateTime,
         to: UtcDateTime,
     ) -> Result<Vec<Event>, String>;
-    /// Deletes events that ended more than a day ago or start more than 8 days from `now`;
-    /// returns how many (R-19).
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String>;
+    /// Deletes events that end before `from` or start at or after `to`, the bounds of
+    /// [`cache_window`]; returns how many (R-19).
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String>;
 }
 
-/// Whether an event is outside the window the cache keeps around `now`.
-pub fn outside_retention(event: &Event, now: UtcDateTime) -> bool {
-    event.end < now - KEEP_BEHIND || event.start >= now + KEEP_AHEAD
+/// Whether an event is outside the cache's window `[from, to)` ([`cache_window`]).
+pub fn outside_retention(event: &Event, from: UtcDateTime, to: UtcDateTime) -> bool {
+    event.end < from || event.start >= to
 }
 
 /// An in-memory [`EventStore`] for tests.
@@ -210,10 +210,10 @@ impl EventStore for MemoryEvents {
         Ok(found)
     }
 
-    fn retain(&self, now: UtcDateTime) -> Result<usize, String> {
+    fn retain(&self, from: UtcDateTime, to: UtcDateTime) -> Result<usize, String> {
         let mut all = self.events();
         let before = all.len();
-        all.retain(|e| !outside_retention(e, now));
+        all.retain(|e| !outside_retention(e, from, to));
         Ok(before - all.len())
     }
 }
@@ -247,25 +247,39 @@ pub(crate) fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
     at.to_offset(zone.offset_at(at)).date()
 }
 
-/// The window a calendar pull asks for: from this morning's local midnight to the end of the
-/// 7th day after.
+/// The window a calendar pull asks for and replaces in the cache: from yesterday's local
+/// midnight to the end of the 7th day after today. The cache keeps yesterday (spec 97 R-16,
+/// R-19), so the sync refreshes it too, and an event deleted from yesterday leaves.
 fn window(now: UtcDateTime, zone: &dyn Zone) -> (OffsetDateTime, OffsetDateTime) {
     let today = local_day(now, zone);
+    let first = today.checked_sub(Duration::days(1)).unwrap_or(today);
     let end_day = today.checked_add(Duration::days(8)).unwrap_or(today);
-    (local_midnight(today, zone), local_midnight(end_day, zone))
+    (local_midnight(first, zone), local_midnight(end_day, zone))
 }
 
-/// The pull's arguments with `{today_start}`, `{today_plus_7}` and `{now}` filled in.
+/// The days the events cache keeps (spec 97 R-16, R-19), in UTC: from yesterday's local
+/// midnight to the end of the 7th day after today. The sync asks for and replaces these days,
+/// and retention keeps them, so all of yesterday stays as Home → Calendar reads it.
+pub fn cache_window(now: UtcDateTime, zone: &dyn Zone) -> (UtcDateTime, UtcDateTime) {
+    let (from, to) = window(now, zone);
+    (from.to_utc(), to.to_utc())
+}
+
+/// The pull's arguments with `{yesterday_start}`, `{today_start}`, `{today_plus_7}` and
+/// `{now}` filled in.
 pub fn expand_args(args: &BTreeMap<String, Value>, now: UtcDateTime, zone: &dyn Zone) -> Value {
-    let (start, end) = window(now, zone);
-    fill_args(args, start, end, now, zone)
+    let (first, end) = window(now, zone);
+    let today = local_midnight(local_day(now, zone), zone);
+    fill_args(args, first, today, end, now, zone)
 }
 
-/// The pull's arguments with `{today_start}` and `{today_plus_7}` replaced by `start` and `end`
-/// in every string, nested ones too; numbers, booleans and the rest pass as they are.
+/// The pull's arguments with `{yesterday_start}` replaced by `first`, `{today_start}` by
+/// `today` and `{today_plus_7}` by `end` in every string, nested ones too; numbers, booleans
+/// and the rest pass as they are.
 fn fill_args(
     args: &BTreeMap<String, Value>,
-    start: OffsetDateTime,
+    first: OffsetDateTime,
+    today: OffsetDateTime,
     end: OffsetDateTime,
     now: UtcDateTime,
     zone: &dyn Zone,
@@ -274,7 +288,8 @@ fn fill_args(
     let now_text = text(now.to_offset(zone.offset_at(now)));
     let fill = |value: &str| {
         value
-            .replace("{today_start}", &text(start))
+            .replace("{yesterday_start}", &text(first))
+            .replace("{today_start}", &text(today))
             .replace("{today_plus_7}", &text(end))
             .replace("{now}", &now_text)
     };
@@ -426,16 +441,14 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     now: UtcDateTime,
     zone: &(dyn Zone + Sync),
 ) -> Result<PullReport, SyncError> {
-    let args = expand_args(&pull.args, now, zone);
-    let answer = caller.call(&pull.server, &pull.tool, args).await?;
+    let items = event_items(caller, pull, expand_args(&pull.args, now, zone)).await?;
     let mut report = PullReport::default();
-    let (events, skipped) = map_events(&answer, pull, account, zone)?;
+    let (events, skipped) = map_events(&items, pull, account, zone);
     report.skipped = skipped;
-    let (from, to) = window(now, zone);
-    let (from, to) = (from.to_utc(), to.to_utc());
+    let (from, to) = cache_window(now, zone);
     let before = store.between(Some(account), from, to)?;
     store.replace(account, from, to, &events)?;
-    store.retain(now)?;
+    store.retain(from, to)?;
     report.events = events.len();
 
     if pull.mirror {
@@ -477,22 +490,58 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
     Ok(report)
 }
 
-/// The events in a calendar answer, and how many items lacked the fields an event needs.
-fn map_events(
-    answer: &Value,
+/// The items of every page of a calendar pull (issue #554): the pages Google's
+/// `nextPageToken` leads to, within MAX_PAGES. A partial list is an error, so nothing is
+/// replaced or closed from it; so is a page that fails or has the wrong shape.
+async fn event_items<C: ToolCaller>(
+    caller: &C,
     pull: &Pull,
-    account: &str,
-    zone: &dyn Zone,
-) -> Result<(Vec<Event>, usize), String> {
+    args: Value,
+) -> Result<Vec<Value>, SyncError> {
+    let read = |answer: &Value| {
+        items(answer, pull)
+            .map(|page| Some(page.to_vec()))
+            .map_err(SyncError::Failed)
+    };
+    let listed = match &pull.cursor {
+        Some(cursor) => cursor_pages(caller, pull, cursor, args, read).await?,
+        None => {
+            let answer = caller.call(&pull.server, &pull.tool, args).await?;
+            Listed {
+                items: read(&answer)?.unwrap_or_default(),
+                whole: true,
+                total: None,
+            }
+        }
+    };
+    if !listed.whole {
+        return Err(incomplete(pull));
+    }
+    Ok(listed.items)
+}
+
+/// What a pull whose list was partial fails with: nothing changed.
+fn incomplete(pull: &Pull) -> SyncError {
+    SyncError::Failed(format!(
+        "{}: the list was incomplete (more than {MAX_PAGES} pages, or an answer HyperMe \
+         does not read), so nothing changed",
+        pull.tool
+    ))
+}
+
+/// The events among calendar items, each id once (an event repeated across pages is kept as
+/// first seen; review of PR 565), and how many items lacked the fields an event needs.
+fn map_events(items: &[Value], pull: &Pull, account: &str, zone: &dyn Zone) -> (Vec<Event>, usize) {
     let mut events = Vec::new();
     let mut skipped = 0;
-    for item in items(answer, pull)? {
+    for item in items {
         match map_event(item, pull, account, zone) {
+            Some(event) if events.iter().any(|e: &Event| e.id == event.id) => {}
             Some(event) => events.push(event),
             None => skipped += 1,
         }
     }
-    Ok((events, skipped))
+    (events, skipped)
 }
 
 /// One calendar item as an event, with the pull's fields; `None` without the fields an event
@@ -531,7 +580,8 @@ pub fn put_made(
     let Some(made) = map_event(event, pull, account, zone) else {
         return Ok(false);
     };
-    if outside_retention(&made, now) {
+    let (from, to) = cache_window(now, zone);
+    if outside_retention(&made, from, to) {
         return Ok(false);
     }
     let same_start = store.between(Some(account), made.start, made.start + Duration::SECOND)?;
@@ -544,8 +594,8 @@ pub fn put_made(
 }
 
 /// Fetches one account's events for the local days `[from, to)` (specs/232-calendar, R-13):
-/// the calendar pull's tool and mapping, with the range's local midnights in place of
-/// `{today_start}` and `{today_plus_7}`. The events are only returned: nothing is written to
+/// the calendar pull's tool and mapping, with the range's first local midnight in place of
+/// `{yesterday_start}` and `{today_start}`, and its last in place of `{today_plus_7}`. The events are only returned: nothing is written to
 /// the cache, the task store, a file, a log or a trace (R-14).
 pub async fn fetch_range<C: ToolCaller>(
     caller: &C,
@@ -562,15 +612,17 @@ pub async fn fetch_range<C: ToolCaller>(
             pull.tool
         )));
     }
+    let first = local_midnight(from, zone);
     let args = fill_args(
         &pull.args,
-        local_midnight(from, zone),
+        first,
+        first,
         local_midnight(to, zone),
         now,
         zone,
     );
-    let answer = caller.call(&pull.server, &pull.tool, args).await?;
-    let (events, _) = map_events(&answer, pull, account, zone)?;
+    let items = event_items(caller, pull, args).await?;
+    let (events, _) = map_events(&items, pull, account, zone);
     Ok(events)
 }
 
@@ -1200,8 +1252,8 @@ pub async fn read_thread<C: ToolCaller>(
         .collect())
 }
 
-/// The most pages an issues pull reads: 1,000 issues at GitHub's 100 a page. Past that the
-/// answer is partial and nothing is closed.
+/// The most pages a pull reads: 1,000 issues at GitHub's 100 a page, 2,500 events at Google's
+/// 250 (issue #554). Past that the answer is partial and nothing is closed or replaced.
 const MAX_PAGES: u32 = 10;
 
 /// What one issues pull did (spec 92 slice 11).
@@ -1293,11 +1345,7 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
     // nothing quietly (more than MAX_PAGES pages, or an answer in another shape). GitHub's page
     // path keeps its 0.2 behaviour.
     if pull.cursor.is_some() && !listed.whole {
-        return Err(SyncError::Failed(format!(
-            "{}: the list was incomplete (more than {MAX_PAGES} pages, or an answer HyperMe \
-             does not read), so nothing changed",
-            pull.tool
-        )));
+        return Err(incomplete(pull));
     }
 
     let mut seen: Vec<String> = Vec::new();
@@ -1514,9 +1562,8 @@ async fn list_by_page<C: ToolCaller>(
 }
 
 /// Cursor paging (spec 382 R-22, R-23): the pages of each `over` value in turn (Linear's
-/// `unstarted`, then `started`), each page sending back the cursor the last one gave. Whole only
-/// when every value's last page said there is no more, within MAX_PAGES each; an answer without
-/// its list, without "more", or with more but no cursor stops the listing, and it is partial.
+/// `unstarted`, then `started`). Whole only when every value's pages are; an answer without its
+/// list stops the listing, and it is partial.
 async fn list_by_cursor<C: ToolCaller>(
     caller: &C,
     pull: &Pull,
@@ -1532,50 +1579,20 @@ async fn list_by_cursor<C: ToolCaller>(
             .collect(),
         None => vec![None],
     };
+    let read = |answer: &Value| {
+        Ok(lookup(answer, &pull.list)
+            .and_then(Value::as_array)
+            .cloned())
+    };
     let mut items: Vec<Value> = Vec::new();
     for value in values {
-        let mut next: Option<Value> = None;
-        let mut last = false;
-        for _ in 0..MAX_PAGES {
-            let mut args = expand_args(&pull.args, now, zone);
-            if let Some(map) = args.as_object_mut() {
-                for (name, size) in &pull.page_size {
-                    map.insert(name.clone(), Value::from(*size));
-                }
-                if let Some((arg, value)) = value {
-                    map.insert(arg.to_owned(), Value::String(value.to_owned()));
-                }
-                if let Some(next) = &next {
-                    map.insert(cursor.arg.clone(), next.clone());
-                }
-            }
-            let answer = caller.call(&pull.server, &pull.tool, args).await?;
-            let Some(page) = lookup(&answer, &pull.list).and_then(Value::as_array) else {
-                return Ok(Listed {
-                    items,
-                    whole: false,
-                    total: None,
-                });
-            };
-            items.extend(page.iter().cloned());
-            match lookup(&answer, &cursor.more).and_then(Value::as_bool) {
-                Some(false) => {
-                    last = true;
-                    break;
-                }
-                // More, with a new cursor; a missing, empty or repeated one is partial.
-                Some(true) => match lookup(&answer, &cursor.next) {
-                    Some(Value::String(s))
-                        if !s.is_empty() && next.as_ref().and_then(Value::as_str) != Some(s) =>
-                    {
-                        next = Some(Value::String(s.clone()));
-                    }
-                    _ => break,
-                },
-                None => break,
-            }
+        let mut args = expand_args(&pull.args, now, zone);
+        if let (Some(map), Some((arg, value))) = (args.as_object_mut(), value) {
+            map.insert(arg.to_owned(), Value::String(value.to_owned()));
         }
-        if !last {
+        let listed = cursor_pages(caller, pull, cursor, args, read).await?;
+        items.extend(listed.items);
+        if !listed.whole {
             return Ok(Listed {
                 items,
                 whole: false,
@@ -1586,6 +1603,73 @@ async fn list_by_cursor<C: ToolCaller>(
     Ok(Listed {
         items,
         whole: true,
+        total: None,
+    })
+}
+
+/// Whether an answer says more pages follow: the `more` flag, or, for a cursor without one, a
+/// next cursor in the answer (Google's `nextPageToken`, issue #554): none or an empty one is
+/// the last page. `None` when the flag is missing or not a flag, or the next cursor is not text
+/// (review of PR 565): the listing is then partial, never taken as complete.
+pub(crate) fn more_follows(cursor: &crate::registry::Cursor, answer: &Value) -> Option<bool> {
+    match &cursor.more {
+        Some(more) => lookup(answer, more).and_then(Value::as_bool),
+        None => match lookup(answer, &cursor.next) {
+            None => Some(false),
+            Some(Value::String(next)) => Some(!next.is_empty()),
+            Some(_) => None,
+        },
+    }
+}
+
+/// The pages of one listing, each sending back the cursor the last one gave, with the pull's
+/// page size. `read` takes a page's items from its answer (`None`: the answer lacks its list).
+/// Whole only when the last page said there is no more, within MAX_PAGES; an answer without
+/// its list, without "more", or with more but a missing, empty or repeated cursor stops the
+/// listing, and it is partial. A call that fails fails the listing.
+async fn cursor_pages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    cursor: &crate::registry::Cursor,
+    mut args: Value,
+    read: impl Fn(&Value) -> Result<Option<Vec<Value>>, SyncError>,
+) -> Result<Listed, SyncError> {
+    if let Some(map) = args.as_object_mut() {
+        for (name, size) in &pull.page_size {
+            map.insert(name.clone(), Value::from(*size));
+        }
+    }
+    let mut items: Vec<Value> = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let mut page_args = args.clone();
+        if let (Some(map), Some(next)) = (page_args.as_object_mut(), &next) {
+            map.insert(cursor.arg.clone(), Value::String(next.clone()));
+        }
+        let answer = caller.call(&pull.server, &pull.tool, page_args).await?;
+        let Some(page) = read(&answer)? else { break };
+        items.extend(page);
+        match more_follows(cursor, &answer) {
+            Some(false) => {
+                return Ok(Listed {
+                    items,
+                    whole: true,
+                    total: None,
+                });
+            }
+            // More, with a new cursor; a missing, empty or repeated one is partial.
+            Some(true) => match lookup(&answer, &cursor.next) {
+                Some(Value::String(s)) if !s.is_empty() && next.as_deref() != Some(s) => {
+                    next = Some(s.clone());
+                }
+                _ => break,
+            },
+            None => break,
+        }
+    }
+    Ok(Listed {
+        items,
+        whole: false,
         total: None,
     })
 }

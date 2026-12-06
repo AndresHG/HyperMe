@@ -81,12 +81,19 @@ fn local_day(at: UtcDateTime, zone: &dyn Zone) -> Date {
 
 // --- The fetched-range slot (design.md, "Data"; R-14, R-15) ---------------------------------
 
-/// What one fetch of a range brought: the events of the accounts that answered, and the
-/// labels of those that did not.
+/// What one fetch of a range brought: the events of the accounts that answered, the ids of
+/// those accounts, and the labels of those that did not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fetched {
     pub events: Vec<Event>,
+    /// The accounts that answered (their ids): their answer replaces the cache's events for the
+    /// range, so an event deleted or cancelled in Google is gone at once.
+    pub answered: Vec<String>,
     pub failed: Vec<String>,
+    /// Accounts whose fetch Google refused for their sign-in, by label (R-21).
+    pub sign_in: Vec<String>,
+    /// Accounts whose grant does not allow the read (insufficient scope), by label.
+    pub scope_missing: Vec<String>,
     pub offline: bool,
 }
 
@@ -272,6 +279,8 @@ pub struct RangeView {
     pub sign_in: Vec<String>,
     /// Accounts whose fetch failed, by label (R-16).
     pub failed: Vec<String>,
+    /// Accounts whose grant does not allow reading the calendar, by label: Sign in again.
+    pub scope_missing: Vec<String>,
     /// Offline outside the cache (R-18).
     pub offline: bool,
     /// "Updated 9:41", "Updating…" or "Calendar may be out of date".
@@ -465,6 +474,29 @@ pub trait Source: Sync {
     ) -> impl Future<Output = Result<Vec<Event>, SyncError>> + Send;
 }
 
+/// What a fetch that ran past [`FETCH_LIMIT`] fails with.
+pub const TOOK_TOO_LONG: &str = "took too long";
+
+/// The kind of a failed fetch, for its warning: never the error's words, which may quote what
+/// the server answered (R-14).
+pub fn error_kind(error: &SyncError) -> &'static str {
+    match error {
+        SyncError::SignInAgain => "sign-in",
+        SyncError::NeedsUser(_) => "approval",
+        SyncError::ScopeMissing(_) => "scope",
+        SyncError::Failed(reason) if reason == TOOK_TOO_LONG => "timeout",
+        error if looks_offline(error) => "offline",
+        SyncError::Failed(reason) if reason.ends_with("answered with an error") => "server error",
+        SyncError::Failed(reason) if reason.contains("expected a list of items") => {
+            "unreadable answer"
+        }
+        SyncError::Failed(reason) if reason.starts_with("could not reach the server") => {
+            "transport"
+        }
+        SyncError::Failed(_) => "other",
+    }
+}
+
 /// Whether a failed fetch looks like no connection at all rather than an answer from Google.
 pub fn looks_offline(error: &SyncError) -> bool {
     let SyncError::Failed(reason) = error else {
@@ -531,13 +563,12 @@ pub async fn read_range<S: Source>(
         for account in &fetchable {
             let answer = tokio::time::timeout(FETCH_LIMIT, source.fetch(&account.id, from, to))
                 .await
-                .unwrap_or_else(|_| Err(SyncError::Failed("took too long".to_owned())));
+                .unwrap_or_else(|_| Err(SyncError::Failed(TOOK_TOO_LONG.to_owned())));
             match answer {
                 Ok(list) => {
                     offline = false;
                     // Range, label, count and timing only: never a title, place or link (R-14).
                     tracing::info!(
-                        target: "calendar",
                         from = %from,
                         to = %to,
                         account = %account.label,
@@ -546,17 +577,24 @@ pub async fn read_range<S: Source>(
                         "range fetched"
                     );
                     fetched.events.extend(list);
+                    fetched.answered.push(account.id.clone());
                 }
                 Err(error) => {
                     offline &= looks_offline(&error);
+                    // The kind only: the error's words may quote the server (R-14).
                     tracing::warn!(
-                        target: "calendar",
                         from = %from,
                         to = %to,
                         account = %account.label,
+                        error = error_kind(&error),
                         "range fetch failed"
                     );
-                    fetched.failed.push(account.label.clone());
+                    let label = account.label.clone();
+                    match error {
+                        SyncError::SignInAgain => fetched.sign_in.push(label),
+                        SyncError::ScopeMissing(_) => fetched.scope_missing.push(label),
+                        _ => fetched.failed.push(label),
+                    }
                 }
             }
         }
@@ -571,12 +609,17 @@ pub async fn read_range<S: Source>(
 
     let held = lock().fetched(from, to).cloned();
     let fetched = !outside || fetchable.is_empty() || held.is_some();
-    let (failed, offline) = match held {
+    let (failed, offline, refused, scope_missing) = match held {
         Some(h) => {
+            // Google's answer replaces the cache's copy for each account that answered: the
+            // cache is refreshed only by the sync, and the layout keeps the first copy of an
+            // event, so a cached copy would bring back one deleted or cancelled since (owner's
+            // live check of AC-20). An account that failed keeps the cache's events.
+            events.retain(|e| !h.answered.contains(&e.account));
             events.extend(h.events);
-            (h.failed, h.offline)
+            (h.failed, h.offline, h.sign_in, h.scope_missing)
         }
-        None => (Vec::new(), false),
+        None => (Vec::new(), false, Vec::new(), Vec::new()),
     };
     let labels: HashMap<String, String> = accounts
         .iter()
@@ -596,8 +639,10 @@ pub async fn read_range<S: Source>(
             .iter()
             .filter(|a| a.sign_in)
             .map(|a| a.label.clone())
+            .chain(refused)
             .collect(),
         failed,
+        scope_missing,
         offline,
         freshness,
     })
@@ -998,6 +1043,8 @@ mod tests {
         calls: AtomicUsize,
         ranges: Mutex<Vec<(String, Date, Date)>>,
         fail: Option<&'static str>,
+        /// A failure other than [`SyncError::Failed`], when set.
+        error: Option<SyncError>,
         wait_ms: u64,
     }
 
@@ -1034,6 +1081,9 @@ mod tests {
             }
             if let Some(reason) = self.fail {
                 return Err(SyncError::Failed(reason.to_owned()));
+            }
+            if let Some(error) = &self.error {
+                return Err(error.clone());
             }
             Ok(self
                 .remote
@@ -1475,6 +1525,267 @@ mod tests {
         assert!(view.offline);
         assert!(view.failed.is_empty());
         assert_eq!(view.days[0].tasks.len(), 1);
+    }
+
+    /// The view of one day outside the cache for the account `work`, whose fetch ends in `error`.
+    async fn fetch_ending_in(error: SyncError) -> RangeView {
+        let fake = Fake {
+            error: Some(error),
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let day = date!(2026 - 12 - 22);
+        read(
+            &slot,
+            &fake,
+            &accounts(&["work"]),
+            day,
+            day + Duration::days(1),
+            true,
+        )
+        .await
+    }
+
+    // AC-25, R-21a (owner's live check of AC-20, 5 December 2026): a fetch Google refuses for the
+    // account's sign-in shows the sign-in line with Sign in, not "Could not reach".
+    #[tokio::test]
+    async fn a_refused_sign_in_shows_the_sign_in_line() {
+        let view = fetch_ending_in(SyncError::SignInAgain).await;
+        assert_eq!(view.sign_in, vec!["work".to_owned()]);
+        assert!(view.failed.is_empty() && view.scope_missing.is_empty() && !view.offline);
+    }
+
+    // AC-25, R-21a: a fetch the account's grant does not allow (insufficient scope) has a line of its own,
+    // not "Could not reach".
+    #[tokio::test]
+    async fn a_missing_scope_has_its_own_line() {
+        let view = fetch_ending_in(SyncError::ScopeMissing("insufficient scope".to_owned())).await;
+        assert_eq!(view.scope_missing, vec!["work".to_owned()]);
+        assert!(view.failed.is_empty() && view.sign_in.is_empty() && !view.offline);
+    }
+
+    // AC-25, R-21a, R-14: a failed fetch's warning names the kind of error, never its words, which may quote
+    // what the server answered.
+    #[tokio::test]
+    async fn a_failed_fetch_logs_the_kind_of_error_only() {
+        use tracing::instrument::WithSubscriber;
+        let cases: [(SyncError, &str); 9] = [
+            (SyncError::SignInAgain, "sign-in"),
+            (
+                SyncError::NeedsUser(hyperme_core::health::ServerState::NeedsOk),
+                "approval",
+            ),
+            (SyncError::ScopeMissing("Dentist".to_owned()), "scope"),
+            (SyncError::Failed(TOOK_TOO_LONG.to_owned()), "timeout"),
+            (
+                SyncError::Failed("list_events answered with an error".to_owned()),
+                "server error",
+            ),
+            (
+                SyncError::Failed("list_events: expected a list of items at \"events\"".to_owned()),
+                "unreadable answer",
+            ),
+            (
+                SyncError::Failed("could not reach the server: Dentist at noon".to_owned()),
+                "transport",
+            ),
+            (
+                SyncError::Failed("error sending request for url: Dentist".to_owned()),
+                "offline",
+            ),
+            (
+                SyncError::Failed("Dentist answered 503".to_owned()),
+                "other",
+            ),
+        ];
+        register_fetch_logs();
+        for (error, kind) in cases {
+            let fake = Fake {
+                error: Some(error),
+                ..Fake::default()
+            };
+            let slot = Mutex::new(Slot::default());
+            let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+            let dispatch = tracing::Dispatch::new(Capture(lines.clone()));
+            let day = date!(2026 - 12 - 22);
+            read(
+                &slot,
+                &fake,
+                &accounts(&["work"]),
+                day,
+                day + Duration::days(1),
+                true,
+            )
+            .with_subscriber(dispatch)
+            .await;
+            let text = lines.lock().unwrap().join("\n");
+            assert!(text.contains(&format!("error={kind:?}")), "{kind}: {text}");
+            assert!(!text.contains("Dentist"), "{text}");
+        }
+    }
+
+    /// The owner's retest after PR 555: a failed fetch's warning reaches the warnings file
+    /// (`~/Library/Logs/HyperMe/warnings.log`) through the app's own subscriber, which keeps
+    /// only HyperMe's targets: a line with the kind, never the error's words.
+    #[tokio::test]
+    async fn a_failed_fetch_reaches_the_warnings_file() {
+        use hyperme_core::warnings::{LineSink, WarningsLayer};
+        use tracing::instrument::WithSubscriber;
+        struct File(Arc<Mutex<Vec<String>>>);
+        impl LineSink for File {
+            fn write_line(&self, line: &str) {
+                self.0.lock().unwrap().push(line.to_owned());
+            }
+        }
+        register_fetch_logs();
+        let file = Arc::new(Mutex::new(Vec::<String>::new()));
+        let warnings = WarningsLayer::new(Arc::new(File(file.clone())), None);
+        let dispatch = hyperme_core::trace::subscriber_layers(Vec::new(), warnings, Vec::new());
+        let fake = Fake {
+            error: Some(SyncError::Failed(TOOK_TOO_LONG.to_owned())),
+            ..Fake::default()
+        };
+        let day = date!(2026 - 12 - 22);
+        read(
+            &Mutex::new(Slot::default()),
+            &fake,
+            &accounts(&["personal"]),
+            day,
+            day + Duration::days(1),
+            true,
+        )
+        .with_subscriber(dispatch)
+        .await;
+        let lines = file.lock().unwrap().join("\n");
+        assert!(lines.contains("range fetch failed"), "{lines}");
+        assert!(lines.contains("account=personal"), "{lines}");
+        assert!(lines.contains("error=timeout"), "{lines}");
+    }
+
+    /// The timed events shown in `view`, by title.
+    fn shown(view: &RangeView) -> Vec<String> {
+        view.days
+            .iter()
+            .flat_map(|d| {
+                d.timed
+                    .iter()
+                    .filter_map(|t| t.event.as_ref().map(|e| e.title.clone()))
+            })
+            .collect()
+    }
+
+    /// The week 7 to 14 December reaches outside the cache (which ends on the 8th) but holds
+    /// two of its days; `cached` is in the cache on the 8th.
+    fn week_past_the_cache(cached: Event, remote: Vec<Event>, fail: Option<&'static str>) -> Fake {
+        Fake {
+            cache: vec![cached],
+            remote,
+            fail,
+            ..Fake::default()
+        }
+    }
+
+    fn standup(status: Option<&str>) -> Event {
+        let mut e = event(
+            "google:work",
+            "standup",
+            "Standup",
+            utc_datetime!(2026-12-08 09:00),
+            utc_datetime!(2026-12-08 09:15),
+        );
+        e.status = status.map(str::to_owned);
+        e
+    }
+
+    // R-13, R-16 (owner's live check of AC-20, 5 December 2026): an event deleted in Google
+    // is gone from a fetched range at once, even on a day the cache still holds it (the
+    // cache is refreshed only by the sync, every 30 minutes).
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_deleted_in_google() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(view.outside && view.fetched && view.failed.is_empty());
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // The same when Google answers it as cancelled: the fetched copy wins over the cache's.
+    #[tokio::test]
+    async fn a_fetched_range_drops_an_event_cancelled_in_google() {
+        let fake = week_past_the_cache(standup(None), vec![standup(Some("cancelled"))], None);
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert!(shown(&view).is_empty(), "{:?}", shown(&view));
+    }
+
+    // A fetch that failed keeps the cache's events for that account, with the failed line.
+    #[tokio::test]
+    async fn a_failed_fetch_keeps_the_cached_events() {
+        let fake = week_past_the_cache(standup(None), Vec::new(), Some("Google answered 503"));
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read(&slot, &fake, &a, from, to, true).await;
+        assert_eq!(view.failed, vec!["work".to_owned()]);
+        assert_eq!(shown(&view), vec!["Standup".to_owned()]);
+    }
+
+    // Per account (review of PR 553): `work` answers without its deleted event, `personal` fails
+    // and keeps its cached event, with its line.
+    #[tokio::test]
+    async fn each_account_that_answers_replaces_only_its_own_cached_events() {
+        struct OneFails(Fake);
+        impl Source for OneFails {
+            fn cached(&self, from: UtcDateTime, to: UtcDateTime) -> Result<Vec<Event>, String> {
+                self.0.cached(from, to)
+            }
+            fn tasks(&self, from: Date, to: Date) -> Result<Vec<Task>, String> {
+                self.0.tasks(from, to)
+            }
+            async fn fetch(
+                &self,
+                account: &str,
+                from: Date,
+                to: Date,
+            ) -> Result<Vec<Event>, SyncError> {
+                if account == "google:personal" {
+                    return Err(SyncError::Failed("Google answered 503".to_owned()));
+                }
+                self.0.fetch(account, from, to).await
+            }
+        }
+        let mut lunch = standup(None);
+        lunch.account = "google:personal".to_owned();
+        lunch.id = "lunch".to_owned();
+        lunch.title = "Lunch".to_owned();
+        let source = OneFails(Fake {
+            cache: vec![standup(None), lunch],
+            ..Fake::default()
+        });
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["personal", "work"]);
+        let (from, to) = (date!(2026 - 12 - 07), date!(2026 - 12 - 14));
+        let view = read_range(
+            &slot,
+            &source,
+            Ask {
+                from,
+                to,
+                fetch: true,
+                now: NOW,
+                zone: &Plus1,
+                accounts: &a,
+                freshness: String::new(),
+            },
+        )
+        .await
+        .expect("range");
+        assert_eq!(view.failed, vec!["personal".to_owned()]);
+        assert_eq!(shown(&view), vec!["Lunch".to_owned()]);
     }
 
     // AC-8: no account shows the connect state and the tasks; an account that needs a new

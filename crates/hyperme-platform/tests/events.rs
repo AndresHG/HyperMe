@@ -109,8 +109,8 @@ fn events_round_trip_and_replace_by_window() {
     );
 }
 
-/// R-19, AC-9: retention deletes what ended more than a day ago and what starts more than 8
-/// days ahead.
+/// R-19, AC-9: retention deletes what ended before the cache's window (yesterday's local
+/// midnight, here the 26th at 00:00) and what starts at or after its end.
 #[test]
 fn retention_deletes_outside_the_window() {
     let store = SqliteTaskStore::open(&temp_db("retention")).unwrap();
@@ -129,7 +129,10 @@ fn retention_deletes_outside_the_window() {
             ],
         )
         .unwrap();
-    assert_eq!(store.retain(now).unwrap(), 2);
+    assert_eq!(
+        store.retain(utc(26, 0), now + Duration::days(8)).unwrap(),
+        2
+    );
     let ids: Vec<String> = store
         .between(None, utc(1, 0), far + Duration::days(1))
         .unwrap()
@@ -210,7 +213,12 @@ fn attendees_live_and_go_with_their_event() {
         )
         .unwrap();
     assert_eq!(people_rows(&path), 9);
-    assert_eq!(store.retain(utc(27, 12)).unwrap(), 1);
+    assert_eq!(
+        store
+            .retain(utc(26, 0), utc(27, 12) + Duration::days(8))
+            .unwrap(),
+        1
+    );
     assert_eq!(
         people_rows(&path),
         5,

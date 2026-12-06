@@ -91,11 +91,17 @@ off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "c
 # organizer {email, displayName, self} and attendees [{email, displayName, resource, ...}]
 # (Google's list_events reference, read 1 December 2026). Organiser and attendees are kept with
 # address and name apart for the people index after 1.0 (#353); they never go to a model.
-# {today_start} is this morning at 00:00 local time; {today_plus_7} the end of the 7th day after.
+# {yesterday_start} is yesterday at 00:00 local time, since the cache keeps yesterday (spec 97
+# R-16, R-19) and the sync must refresh it too; {today_plus_7} is the end of the 7th day after
+# today. Pages (issue #554): pageSize is 100 by default and 250 at most, and nextPageToken is
+# left out on the last page (Google's list_events reference, read 6 December 2026); every page
+# is read, up to 10, or nothing changes.
 [[pull]]
 server = "calendar"
 tool = "list_events"
-args = { startTime = "{today_start}", endTime = "{today_plus_7}" }
+args = { startTime = "{yesterday_start}", endTime = "{today_plus_7}" }
+cursor = { arg = "pageToken", next = "nextPageToken" }
+page_size = { pageSize = 250 }
 keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email",
         "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource"]
 list = "events"

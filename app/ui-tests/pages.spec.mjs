@@ -893,9 +893,16 @@ test('home-chat', async ({ page, baseURL }) => {
   });
   await open(page, 'home.html#chat');
   await expect(page.locator('nav a[data-id="chat"]')).toContainText('Chat');
-  const list = page.locator('#chat nav.threads');
+  // Layout amendment of 5 December 2026 (L-1, L-2): no list of chats beside Home's sidebar; it
+  // opens from the Chats button.
+  await expect(page.locator('#chat [role="listbox"]')).toHaveCount(0);
+  await page.locator('#chat-list-button').click();
+  const list = page.locator('#chat [role="listbox"]');
   await expect(list.locator('h2').first()).toHaveText(/Today/);
   await expect(list.locator('.thread').first()).toContainText('¿Cuándo es el dentista?');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat-list-button')).toBeFocused();
   // Plain text, never HTML: the tag shows as text and nothing runs; the link is a link.
   const answer = page.locator('#chat .answer').first();
   await expect(answer).toContainText('<img src=x onerror=');
@@ -907,15 +914,47 @@ test('home-chat', async ({ page, baseURL }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_open_link').map((c) => c.args.url))).toEqual(['https://example.com/cita']);
   await expect(page.locator('#chat-not-kept')).toContainText('Chats are not kept');
   // Search folds case and accents.
+  await page.locator('#chat-list-button').click();
   await page.locator('#chat-search input').fill('DENTISTA manana');
   await expect(list.locator('.thread')).toHaveCount(1);
   await page.locator('#chat-search input').fill('');
-  // A thread of 20 turns takes no more.
-  await list.locator('.thread', { hasText: 'Peru' }).click();
+  await expect(list.locator('.thread')).toHaveCount(2);
+  // The list with its search, over the page (L-2).
+  await expect(page).toHaveScreenshot('home-chat-list.png');
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  // Arrows and ↵ open a chat from the search field; the list closes (L-2).
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  // A thread of 20 turns takes no more; the newest turn is in view (L-3).
   await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
   await expect(page.locator('#chat textarea')).toHaveCount(0);
+  await expect(page.locator('#chat .answer', { hasText: 'Answer 20' })).toBeInViewport();
   await expect(page).toHaveScreenshot('home-chat.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // The conversation has most of the width: at 900 points its column is the whole content area,
+  // and at 1400 it stays a readable 720 points, centred (L-3).
+  const column = () => page.locator('#chat .column').boundingBox();
+  expect((await column()).width).toBeGreaterThan(600);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect.poll(async () => (await column()).width).toBe(720);
+  const main = await page.locator('#main').boundingBox();
+  const c = await column();
+  expect(Math.abs(c.x + c.width / 2 - (main.x + main.width / 2))).toBeLessThan(12);
+  await expect(page).toHaveScreenshot('home-chat-wide.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // New question: the page offers the recent chats and the field (L-4).
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(2);
+  // By day, like the Chats list: each row the name and the time (owner, 6 December 2026).
+  await expect(page.locator('#chat .landing .recent h2')).toHaveText(['Today', 'Yesterday']);
+  await expect(page.locator('#chat .landing .recent .thread .time').first()).toHaveText('10:29');
+  await expect(page.locator('#chat textarea')).toHaveAttribute('placeholder', 'Ask a question');
+  await expect(page).toHaveScreenshot('home-chat-new.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('#chat .landing .recent .thread', { hasText: 'Peru' }).click();
+  await expect(page.locator('#chat .ask .note')).toHaveText('Start a new question to keep going');
+  await page.setViewportSize({ width: 900, height: 600 });
   expect(outside).toEqual([]);
   // Leaving the page lets go of the open thread (with Keep chats off it goes, R-20).
   await page.locator('nav a[data-id="history"]').click();
@@ -951,9 +990,13 @@ test('home-chat-mail', async ({ page }) => {
     };
   });
   await open(page, 'home.html#chat/5');
-  const list = page.locator('#chat nav.threads');
+  // The list of chats is the Chats pop-up (spec 271, L-2).
+  await page.locator('#chat-list-button').click();
+  const list = page.locator('#chat [role="listbox"]');
   await expect(list.locator('.thread').first()).toContainText('Alex Rivera · Invoice 1042');
   await expect(list.locator('.thread.on')).toContainText('Alex Rivera · Invoice 1042');
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
   const answer = page.locator('#chat .answer').first();
   await expect(answer).toContainText('<b>Pay here</b>: [portal](https://pay.example.test/1042)');
   await expect(answer.locator('a, b')).toHaveCount(0);
@@ -964,6 +1007,7 @@ test('home-chat-mail', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   // A search that leaves the open mail thread out of the list changes nothing in it: still no
   // live link and no Regenerate (the flag comes from the thread's own turns).
+  await page.locator('#chat-list-button').click();
   await page.locator('#chat-search input').fill('Peru');
   await expect(list.locator('.thread')).toHaveCount(1);
   await expect(answer.locator('a, b')).toHaveCount(0);
@@ -992,6 +1036,82 @@ test('pill-mail-choose', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'card_command_pick').map((i) => i.args))).toEqual([{ serial: 9, n: 1 }]);
 });
 
+// L-3, L-4, review of PR 511: a new question asked with no thread open keeps its streaming answer
+// in view once its thread is known; the landing never comes back mid-answer.
+test('home-chat-new-question-streams', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const old = [{ id: 1, started_ms: now - 3600000, updated_ms: now - 3600000, question: 'Capital of Peru?', turns: 1 }];
+    const asked = { id: 2, started_ms: now, updated_ms: now, question: 'When is the offsite?', turns: 1 };
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: () => (window.__answered ? [asked, ...old] : old),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: thread === 2 ? asked.question : 'Capital of Peru?', answer: thread === 2 ? 'At the lake, Friday' : 'Lima', state: 'answered', message: null, model: 'fake', has_audio: false }],
+      chat_ask: () => new Promise((resolve) => { window.__finish = () => { window.__answered = true; resolve(2); }; }),
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Lima');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing')).toBeVisible();
+  await page.locator('#chat textarea').fill('When is the offsite?');
+  await page.locator('#chat textarea').press('Enter');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.locator('#chat .turns')).toContainText('When is the offsite?');
+  // The first progress names the new thread: the answer keeps streaming in view.
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake');
+  await page.evaluate(() => window.__mockEmit('chat://progress', [2, 'At the lake, Fri']));
+  await expect(page.locator('#chat .turns .answer').last()).toHaveText('At the lake, Fri');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeEnabled();
+  // Done: the thread opens with its saved answer.
+  await page.evaluate(() => window.__finish());
+  await expect(page.locator('#chat .turns .answer')).toHaveText('At the lake, Friday');
+  await expect(page.locator('#chat .landing')).toHaveCount(0);
+});
+
+// L-2, L-4, review of PR 511: ↵ right after a search was sent, before it answers, opens a row of
+// that search, not of the list before it; New question's recent chats stay unfiltered meanwhile.
+test('home-chat-list-enter-waits-for-search', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      // The search answers only when the test lets it.
+      chat_search: ({ query }) => new Promise((resolve) => {
+        window.__answerSearch = () => resolve(threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())));
+      }),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat', { width: 900, height: 600 });
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+  await page.keyboard.press('Meta+n');
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await page.locator('#chat .landing .all').click();
+  await page.locator('#chat-search input').pressSequentially('piano');
+  // The search is sent and has not answered.
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // The recent chats behind a search keep every chat.
+  await page.keyboard.press('Meta+n');
+  await page.locator('#chat-list-button').click();
+  await page.locator('#chat-search input').pressSequentially('garden');
+  await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((i) => i.cmd === 'chat_search').length)).toBeGreaterThan(1);
+  await page.evaluate(() => window.__answerSearch());
+  await expect(page.locator('#chat [role="listbox"] [role="option"]')).toHaveCount(1);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  await expect(page.locator('#chat .landing .recent .thread').first()).toContainText('About the dentist');
+});
+
 // Spec 391, AC-13 (R-29), review of PR 398: ⌘O on an answer card opens Home at that thread by
 // its id (`#chat/1`) even when a newer typed thread exists; opens it afresh when the address
 // already names it; an id no longer listed opens the newest; a card answer that finished after
@@ -1017,7 +1137,10 @@ test('home-chat-thread', async ({ page }) => {
   });
   const turnsAsked = (id) => page.evaluate((id) => window.__mockInvokes.filter((c) => c.cmd === 'chat_turns' && c.args.thread === id).length, id);
   await open(page, 'home.html#chat/1');
-  const list = page.locator('#chat nav.threads');
+  const list = page.locator('#chat [role="listbox"]');
+  // The list of chats opens from the Chats button (layout amendment, L-2).
+  const showList = () => page.locator('#chat-list-button').click();
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
   await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
   // The user goes to the newer thread; a later card of thread 1 opens it again, with the same
@@ -1025,6 +1148,7 @@ test('home-chat-thread', async ({ page }) => {
   await list.locator('.thread', { hasText: 'Typed later' }).click();
   await expect(page.locator('#chat .answer').first()).toHaveText('Newer.');
   await page.evaluate(() => window.openAt('chat/1'));
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Capital of Peru?');
   await expect(page.locator('#chat .answer').first()).toHaveText('Lima.');
   await expect.poll(() => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'chat_close').map((c) => c.args.thread))).toContain(2);
@@ -1035,8 +1159,118 @@ test('home-chat-thread', async ({ page }) => {
   await expect.poll(() => turnsAsked(1)).toBe(before + 1);
   // An id no longer listed opens the newest thread.
   await page.evaluate(() => window.openAt('chat/99'));
+  await showList();
   await expect(list.locator('.thread.on')).toContainText('Typed later');
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  await page.keyboard.press('Escape');
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
+// question offers All chats…; the list is a combobox over a listbox; Tab or a click outside closes
+// it, ↑ wraps, ↵ right after typing opens a row of what was typed, ⌘N closes it; the field grows to
+// six lines, no more; and at 720 by 480 nothing runs out of its box.
+test('home-chat-list-keys', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    const words = ['dentist', 'Peru', 'invoice', 'flight', 'standup', 'garden', 'piano'];
+    const threads = words.map((w, i) => ({ id: i + 1, started_ms: now - i * 3600000, updated_ms: now - i * 3600000, question: `About the ${w}`, turns: 1 }));
+    window.__mockOverrides = {
+      home_sections: [
+        { id: 'home', title: 'Home', page: 'home.html', shortcut: '⌘1' },
+        { id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' },
+        { id: 'history', title: 'History', page: 'home.html', shortcut: '⌘3' },
+      ],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: threads,
+      chat_search: ({ query }) => threads.filter((t) => t.question.toLowerCase().includes(query.trim().toLowerCase())),
+      chat_turns: ({ thread }) => [{ id: thread * 10, asked_ms: now, question: threads[thread - 1].question, answer: `Answer ${thread}`, state: 'answered', message: null, model: 'fake', has_audio: false }],
+    };
+  });
+  await open(page, 'home.html#chat');
+  const button = page.locator('#chat-list-button');
+  const list = page.locator('#chat [role="listbox"]');
+  const search = page.locator('#chat-search input');
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 1');
+
+  // A combobox over a listbox, the active row named by aria-activedescendant.
+  await button.click();
+  await expect(search).toHaveAttribute('role', 'combobox');
+  await expect(search).toHaveAttribute('aria-controls', 'chat-options');
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  await expect(list.locator('#chat-option-0')).toHaveAttribute('aria-selected', 'true');
+  // ↑ from the first row wraps to the last.
+  await page.keyboard.press('ArrowUp');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-6');
+  await page.keyboard.press('ArrowDown');
+  await expect(search).toHaveAttribute('aria-activedescendant', 'chat-option-0');
+  // A click on a day label keeps the list; a click outside closes it.
+  await list.locator('h2').first().click();
+  await expect(list).toHaveCount(1);
+  await page.locator('#chat h1').click();
+  await expect(list).toHaveCount(0);
+  // Tab out of the search closes the list too, so Esc never meets a list left open.
+  await button.click();
+  await page.keyboard.press('Tab');
+  await expect(list).toHaveCount(0);
+  // ↵ right after typing waits for the search: it opens the chat typed, not the old first row.
+  await button.click();
+  await search.pressSequentially('piano');
+  await page.keyboard.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .answer')).toHaveText('Answer 7');
+  // ⌘N closes an open list and starts a new question; more than five chats offer All chats….
+  await button.click();
+  await page.keyboard.press('Meta+n');
+  await expect(list).toHaveCount(0);
+  await expect(page.locator('#chat .landing .recent .thread')).toHaveCount(5);
+  // Already in a new question: its button rests; the send button is the page's one violet action.
+  await expect(page.getByRole('button', { name: 'New question (⌘N)' })).toBeDisabled();
+  await page.locator('#chat .landing .all').click();
+  await expect(list.locator('[role="option"]')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+
+  // The field grows line by line up to six lines, then scrolls.
+  const textarea = page.locator('#chat textarea');
+  const one = (await textarea.boundingBox()).height;
+  await textarea.fill('1\n2\n3');
+  await textarea.dispatchEvent('input');
+  const three = (await textarea.boundingBox()).height;
+  expect(three).toBeGreaterThan(one);
+  await textarea.fill(Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n'));
+  await textarea.dispatchEvent('input');
+  const six = await textarea.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return 6 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom);
+  });
+  await expect.poll(async () => Math.round((await textarea.boundingBox()).height)).toBe(Math.round(six));
+
+  // Home's minimum window: nothing runs out of its box, the list stays inside the window.
+  await textarea.fill('');
+  await textarea.dispatchEvent('input');
+  await page.setViewportSize({ width: 720, height: 480 });
+  await page.locator('#chat .landing .recent .thread').first().click();
+  expect(await layoutProblems(page)).toEqual([]);
+  await button.click();
+  const box = await page.locator('#chat .popover').boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual(480);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(await layoutProblems(page, '#chat .popover')).toEqual([]);
+  await expect(page).toHaveScreenshot('home-chat-narrow.png');
+  // At every size the list's right edge lines up with the Chats button's, and it opens below the
+  // header's buttons, never over them (style coordinator, PR 511).
+  for (const size of [{ width: 720, height: 480 }, { width: 900, height: 600 }, { width: 1400, height: 800 }]) {
+    await page.setViewportSize(size);
+    const b = await button.boundingBox();
+    const pop = await page.locator('#chat .popover').boundingBox();
+    expect(Math.abs(pop.x + pop.width - (b.x + b.width))).toBeLessThan(1);
+    for (const control of await page.locator('#chat header .tools > *').all()) {
+      const c = await control.boundingBox();
+      if (c) expect(pop.y).toBeGreaterThanOrEqual(c.y + c.height);
+    }
+  }
 });
 
 // The Commands page (#231, docs/ux/commands-page.md), with the 0.2 preview: AC-1 rows by day with
@@ -1906,7 +2140,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_focus')).toHaveLength(0);
   // Listening: the recording colour.
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await expect(mic).toHaveAttribute('aria-label', 'Dictate');
@@ -1919,25 +2153,26 @@ test('sheet-ask-microphone', async ({ page }) => {
   expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_release')).toHaveLength(0);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
   await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
   await expect(mic).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(colour).toBe(await tokenIn('--color-label-secondary'));
   // The words land in the box and wait for Enter.
   await page.evaluate(() => window.__mockEmit('ask-text', 'when is the dentist?'));
   await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   await expect(box).toHaveValue('when is the dentist?');
   expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
   await box.press('Enter');
   expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'when is the dentist?' }]);
   // Esc while it listens cancels the box's dictation and gives the keyboard back.
   await mic.click();
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await box.press('Escape');
   expect((await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: true });
   await expect(box).not.toBeFocused();
   await expect.poll(() => invokes(page, 'sheet_ask_release')).toEqual([{ escape: true }]);
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   // Not in the Tab order: Tab would take the cursor out of the box.
   await expect(mic).toHaveAttribute('tabindex', '-1');
   // A fast double click is one click while the first is on its way.
@@ -1953,7 +2188,7 @@ test('sheet-ask-microphone', async ({ page }) => {
   // A dictation held with the key while the box had the cursor: the microphone shows it and a
   // click ends it (Rust sends the key-up and the stop), with no error and the cursor kept.
   await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await expect(mic).toHaveAttribute('aria-pressed', 'true');
   await mic.click();
   await expect(sheet.locator('footer .note')).toHaveText('');
@@ -1962,13 +2197,154 @@ test('sheet-ask-microphone', async ({ page }) => {
   await page.evaluate(() => {
     window.__mockOverrides.sheet_ask_dictate = () => { throw new Error('Hyper is still busy with a dictation'); };
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', false));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
   const released = (await invokes(page, 'sheet_ask_release')).length;
   await mic.click();
   await expect(sheet.locator('footer .note')).toContainText('Hyper is still busy');
   await expect(box).toBeFocused();
   expect(await invokes(page, 'sheet_ask_release')).toHaveLength(released);
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+// R-16, R-23 (owner, 5 December 2026, picked "Stop, words in box"): Enter while the box's
+// dictation listens ends it, as a second click on the microphone would, and sends nothing, not
+// even words already in the box. While its words are being written ("Writing…") Enter waits.
+// Once they land, Enter sends the box as usual. A dictation held with the key into the box
+// ends the same way; Esc while it listens cancels it with nothing inserted.
+test('sheet-ask-microphone-enter', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    let running = false;
+    window.__mockOverrides.sheet_ask = () => ({ kind: 'thread', thread: 2 });
+    window.__mockOverrides.sheet_ask_dictate = ({ cancel }) => {
+      if (cancel) { running = false; return false; }
+      running = !running;
+      return running;
+    };
+  });
+  const sheet = page.locator('#sheet');
+  const box = askBox(page);
+  const mic = sheet.locator('.field button.mic');
+  await box.click();
+  await box.fill('call the');
+  await mic.click();
+  expect(await invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  await expect(box).toBeFocused();
+  // Started, but Rust's first phase has not come yet: Enter sends nothing and stops nothing.
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  await expect(box).toHaveValue('call the');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Listening…'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'true');
+  // Enter stops listening, as the second click would; the old words stay and nothing is sent.
+  await box.press('Enter');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }, { cancel: false }]);
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('call the');
+  // Enter while the words are being written neither sends a partial box nor stops anything.
+  // The guard is the phase Rust sends, not the box's line: no "Writing…" text is sent here.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
+  // Nor does a "Writing…" line by itself hold Enter back once the phase is idle (below).
+  await page.evaluate(() => window.__mockEmit('ask-status', 'Writing…'));
+  // The words land and the phase goes idle; a second Enter sends the box, the line still saying
+  // "Writing…".
+  await page.evaluate(() => window.__mockEmit('ask-text', 'bank'));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await expect(box).toHaveValue('call the bank');
+  await box.press('Enter');
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  expect(await invokes(page, 'sheet_ask')).toEqual([{ thread: null, text: 'call the bank' }]);
+  // A dictation held with the key while the box has the cursor: Enter ends it the same way.
+  await page.evaluate(() => { window.__mockOverrides.sheet_ask_dictate = () => false; });
+  await box.fill('more');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await box.press('Enter');
+  await expect.poll(async () => (await invokes(page, 'sheet_ask_dictate')).at(-1)).toEqual({ cancel: false });
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  // Esc while it listens cancels it: nothing lands, nothing is sent.
+  const dictated = (await invokes(page, 'sheet_ask_dictate')).length;
+  await box.press('Escape');
+  expect((await invokes(page, 'sheet_ask_dictate')).slice(dictated)).toEqual([{ cancel: true }]);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await page.evaluate(() => window.__mockEmit('ask-status', ''));
+  await expect(box).toHaveValue('more');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  // A "Hyper, …" question or command spoken into the box is still working (review of PR 551):
+  // Enter waits rather than sending the old draft beside it.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'working'));
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  // A held Enter's repeats do nothing: the press that stopped listening never sends the words
+  // once they land (review of PR 551).
+  const repeat = () => box.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  const before = (await invokes(page, 'sheet_ask_dictate')).length;
+  await repeat();
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(before);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await repeat();
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(1);
+});
+
+// R-23 (owner, 5 December 2026, "Stop, words in box"): with the box let go while its dictation
+// listens, the sheet's Enter ends it too, instead of acting on the selected row.
+test('sheet-enter-stops-the-microphone', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => false;
+  });
+  // A row is selected, so without the dictation Enter would mark it done.
+  await sheetKey(page, 'down');
+  await expect(page.locator('#sheet .content .sel')).toHaveCount(1);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await sheetKey(page, 'enter');
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: false }]);
+  expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  // While its words are written, or a question spoken into it works, neither ↵ nor ⌘↵ acts on
+  // the selected row (review of PR 551).
+  for (const phase of ['writing', 'working']) {
+    await page.evaluate((p) => window.__mockEmit('ask-phase', p), phase);
+    await sheetKey(page, 'enter');
+  }
+  expect(await invokes(page, 'tasks_act')).toHaveLength(0);
+  expect(await invokes(page, 'sheet_ask_dictate')).toHaveLength(1);
+  // ⌘↵ on Dictations pastes the selected one again, except while the box's dictation runs.
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'tab-4');
+  await sheetKey(page, 'down');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
+  await sheetKey(page, 'cmd-enter');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'writing'));
+  await sheetKey(page, 'cmd-enter');
+  expect(await invokes(page, 'home_paste')).toHaveLength(0);
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  await sheetKey(page, 'cmd-enter');
+  await expect.poll(() => invokes(page, 'home_paste')).toHaveLength(1);
+});
+
+// Review of PR 551: a started dictation waits for Rust's first phase, but a second click while
+// it waits still reaches Rust (the click is no longer on its way), so it can be stopped; a fast
+// double click while the first is on its way is still one click.
+test('sheet-microphone-click-waits-only-for-its-own-call', async ({ page }) => {
+  await openSheet(page, undefined, {}, () => {
+    window.__mockOverrides.sheet_ask_dictate = () => true;
+  });
+  const box = askBox(page);
+  const mic = page.locator('#sheet .field button.mic');
+  await mic.click();
+  await expect(box).toBeFocused();
+  await mic.click();
+  await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toHaveLength(2);
+  // Enter still waits for the phase.
+  await box.fill('old');
+  await box.press('Enter');
+  expect(await invokes(page, 'sheet_ask')).toHaveLength(0);
 });
 
 // R-25 (review of the microphone): Esc from the sheet's keys while the box's dictation listens
@@ -1979,7 +2355,7 @@ test('sheet-esc-cancels-the-microphone', async ({ page }) => {
   await openSheet(page, undefined, {}, () => {
     window.__mockOverrides.sheet_ask_dictate = () => new Promise((done) => { window.__cancelDone = done; });
   });
-  await page.evaluate(() => window.__mockEmit('ask-listening', true));
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'listening'));
   await sheetKey(page, 'escape');
   await expect.poll(() => invokes(page, 'sheet_ask_dictate')).toEqual([{ cancel: true }]);
   expect(await invokes(page, 'sheet_close')).toHaveLength(0);
@@ -2803,13 +3179,15 @@ test('calendar-states', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], offline: true }),
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true }),
     };
   }, withCalendar);
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   await expect(page.locator('#calendar-connect')).toContainText('Connect Google to see your calendar here');
   await expect(page.locator('#calendar-sign-in')).toContainText('Google asked you to sign in again (work)');
   await expect(page.locator('#calendar-failed')).toContainText('Could not reach Google Calendar (personal)');
+  // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
+  await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();
@@ -2985,12 +3363,14 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   const line = page.locator('.column[data-day="2026-11-27"] .now');
   await expect(page.locator('.now')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  // Polled: right after a shift or a change of view the grid can be drawn before the line's
+  // offset follows its new height, so one read may land in between (12.13 h after D, under load).
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted two hours earlier (06:00 to 16:00): still in the window, at the same time.
   await page.keyboard.press('Shift+ArrowUp');
   await page.keyboard.press('Shift+ArrowUp');
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   // Shifted until 11:20 is above the window (12:00 to 22:00): no line, as for any hidden item.
   for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowDown');
   expect((await hourWindow(page)).start).toBe(12);
@@ -3001,10 +3381,10 @@ test('calendar-hour-window-now-line', async ({ page }) => {
   await page.keyboard.press('d');
   await expect(page.locator('.column')).toHaveCount(1);
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
   await page.getByRole('button', { name: 'Earlier hours' }).click();
   await expect(line).toBeVisible();
-  expect(await nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
+  await expect.poll(() => nowAt(page)).toBeCloseTo(11 + 20 / 60, 2);
 });
 
 // AC-22 (R-3c): Earlier, Later, ⇧↑, ⇧↓ and a scroll of one hour each shift the window an hour;
@@ -3425,6 +3805,38 @@ test('calendar-stale-fetch-keeps-the-running-one', async ({ page }) => {
   expect(await fetched()).toBe(2);
 });
 
+// R-19 (review of PR 553): a sync that ends while a fetched range outside the cache is shown
+// fetches it again, so Google's newer answer (an event added by voice, one changed in Google)
+// replaces the one held, never the cache's older copy.
+test('calendar-sync-end-refetches-the-shown-range', async ({ page }) => {
+  await page.addInitScript((sections) => {
+    let fetches = 0;
+    window.__mockOverrides = {
+      home_sections: sections,
+      calendar_range: (args) => {
+        if (!args.fetch) return window.__fixtureCalendar(args);
+        fetches += 1;
+        return { ...window.__fixtureCalendar(args), freshness: fetches === 1 ? 'Updated 09:12' : 'Updated 09:45' };
+      },
+    };
+  }, withCalendar);
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#calendar-range')).toHaveText('Monday 7 December 2026');
+  const fetched = () => calendarCalls(page).then((c) => c.filter((a) => a.fetch).length);
+  await expect.poll(fetched).toBe(1);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:12');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await expect.poll(fetched).toBe(2);
+  await expect(page.locator('#calendar-status')).toContainText('Updated 09:45');
+  // A range inside the cache is read again from the cache alone.
+  await page.keyboard.press('t');
+  await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'calendar'));
+  await page.waitForTimeout(600);
+  expect(await fetched()).toBe(2);
+});
+
 // R-14, R-22: leaving Calendar before Rust has said which view to open starts nothing after:
 // no read, no fetch, no timer.
 test('calendar-quick-leave-starts-nothing', async ({ page }) => {
@@ -3737,6 +4149,28 @@ for (const on of [true, false]) {
     const account = page.locator('#privacy .row[data-words^="connected account"]');
     if (on) await expect(account).toContainText(EVENTS_NOTE);
     else await expect(account).not.toContainText('add events');
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+// Spec 381 slice 6 (AC-18, R-34): with the 0.3 preview on, Privacy says that the last messages
+// of one thread go to the answers model provider only on a draft, a summary or a follow-up; with
+// it off, Rust sends no line and the page shows none. Invented account.
+const MAIL_REQUESTS =
+  'With the 0.3 preview on, HyperMe sends the last messages of one mail thread to your answers model provider, and only when you ask for a draft, a summary or a follow-up about that thread. Nothing else is sent to sort or list your mail.';
+for (const on of [true, false]) {
+  test(`privacy-mail-requests-${on ? 'on' : 'off'}`, async ({ page }) => {
+    const view = googleView(false);
+    view.privacy.mail_requests = on ? MAIL_REQUESTS : null;
+    await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
+    await open(page, 'home.html#home');
+    await page.evaluate(() => window.openSettings('privacy'));
+    const row = page.locator('#privacy .row[data-words^="mail draft summary"]');
+    if (on) {
+      await expect(row).toContainText('Mail drafts and summaries');
+      await expect(row).toContainText(MAIL_REQUESTS);
+    } else {
+      await expect(row).toHaveCount(0);
+    }
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
 }

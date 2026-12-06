@@ -7,11 +7,12 @@
 # protocol   how HyperMe talks to it: "speechmatics-rt", "openai-realtime", "soniox-rt" or
 #            "assemblyai-rt" (streaming speech), "openai-transcribe" (an OpenAI-compatible
 #            /audio/transcriptions upload sent on key release, for speech), "openai-chat" (an
-#            OpenAI-compatible chat completions API, for cleanup), or, for voice commands only,
-#            "openai-responses" (OpenAI's Responses API) and "anthropic-messages" (Anthropic's
-#            Messages API), the APIs that call tools while the model reasons
-# roles      the jobs it can do: "speech", "cleanup", "commands" (a model that calls tools,
-#            for voice commands' fields)
+#            OpenAI-compatible chat completions API), "openai-responses" (OpenAI's Responses
+#            API) or "anthropic-messages" (Anthropic's Messages API). Cleanup reaches the last
+#            two through the same host's chat completions until the provider layer moves it
+#            (specs/560-provider-layer)
+# roles      the jobs it can do: "speech", "cleanup", "tasks" (a model for voice commands'
+#            fields, Chat and questions, and email; "commands" is read the same)
 # key_url    where "Get a key" goes
 # key_note   one line shown beside the key field while there is no key
 # key_required = false for a server that needs no key, such as one on this Mac
@@ -23,11 +24,17 @@
 #
 # Each model: its prices with the date they were checked against the provider's page, and the
 # latency this project measured, with the result it comes from. Check prices before each release.
-# `tools = true` marks a model that calls tools through the chat API, so the Commands row offers
-# it: Groq's gpt-oss and OpenAI's models were measured calling tools
-# (docs/results/2026-11-29-command-stages.md); OpenRouter, Gemini's OpenAI-compatible API and
-# Anthropic's OpenAI SDK compatibility pass `tools` through by their docs (not measured here). A
-# server on this Mac varies with its model, so it is not marked.
+# `reasoning_effort` lists the values cleanup sends as reasoning_effort over chat completions.
+# `reasoning` lists the levels a task may ask of the model, fastest first, in words every
+# provider shares: "off", "minimal", "low", "medium", "high", "xhigh", "max"; "off" is each
+# provider's way of not thinking, and a model that cannot stop thinking does not list it. A
+# model with no list takes none. `reasoning_off` is the wire value for "off" when it is not the
+# protocol's usual one (OpenAI's "none"; "between_tools" on Claude Sonnet 5.5).
+# `tools = true` marks a model that calls tools, so the Commands row offers it: Groq's gpt-oss
+# and OpenAI's models were measured calling tools (docs/results/2026-11-29-command-stages.md),
+# Claude through the Messages API in issue #547; OpenRouter and Gemini's OpenAI-compatible API
+# pass `tools` through by their docs (not measured here). A server on this Mac varies with its
+# model, so it is not marked.
 
 [providers.speechmatics]
 name = "Speechmatics"
@@ -134,7 +141,7 @@ order = 10
 protocol = "openai-chat"
 endpoint = "https://api.groq.com/openai/v1"
 key_url = "https://console.groq.com/keys"
-roles = ["cleanup", "commands"]
+roles = ["cleanup", "tasks"]
 list_models = true
 hide_models = ["whisper", "guard", "tts", "orpheus", "playai", "distil"]
 
@@ -147,6 +154,8 @@ price_input_per_million_usd = 0.075
 price_output_per_million_usd = 0.30
 prices_checked = "2026-11-26"
 reasoning_effort = ["low", "medium", "high"]
+# Groq's reasoning docs: gpt-oss always thinks, so it has no "off".
+reasoning = ["low", "medium", "high"]
 measured = { release_to_text_ms = 426, p90_ms = 587, source = "docs/results/2026-11-25-eu-speech.md" }
 
 # The providers below were checked against each provider's own docs and pricing pages on
@@ -154,15 +163,19 @@ measured = { release_to_text_ms = 426, p90_ms = 587, source = "docs/results/2026
 # model's page names, fastest first; a model with none listed never gets the field. None of them
 # is measured yet, so Settings shows "Speed not measured".
 
-# OpenAI: the PRD's first extra provider (D-4).
-# developers.openai.com/api/reference: base URL, Bearer auth, GET /models, streaming.
+# OpenAI: the PRD's first extra provider (D-4), on its own Responses API (spec 560, R-5).
+# developers.openai.com/api/reference: base URL, Bearer auth, GET /models, streaming. OpenAI's
+# Chat Completions calls tools with Luna only at reasoning_effort "none"
+# (developers.openai.com/api/docs/models/gpt-6-luna, checked 2026-12-05); the Responses API
+# calls them at every effort (guides/function-calling and guides/reasoning: POST /responses,
+# function tools, tool_choice "required", reasoning.effort).
 [providers.openai]
 name = "OpenAI"
 order = 20
-protocol = "openai-chat"
+protocol = "openai-responses"
 endpoint = "https://api.openai.com/v1"
 key_url = "https://platform.openai.com/settings/organization/api-keys"
-roles = ["cleanup", "commands"]
+roles = ["cleanup", "tasks"]
 list_models = true
 hide_models = ["embedding", "whisper", "tts", "transcribe", "audio", "realtime", "image", "dall-e", "moderation", "sora", "search"]
 
@@ -172,8 +185,10 @@ id = "gpt-6-luna"
 tools = true
 price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
-prices_checked = "2026-11-26"
+prices_checked = "2026-12-05"
 reasoning_effort = ["none", "low", "medium", "high"]
+reasoning = ["off", "low", "medium", "high"]
+reasoning_off = "none"
 
 # developers.openai.com/api/docs/models/gpt-6.1-terra: standard tier.
 [[providers.openai.models]]
@@ -181,8 +196,10 @@ id = "gpt-6.1-terra"
 tools = true
 price_input_per_million_usd = 1.00
 price_output_per_million_usd = 5.00
-prices_checked = "2026-11-26"
+prices_checked = "2026-12-05"
 reasoning_effort = ["none", "low", "medium", "high"]
+reasoning = ["off", "low", "medium", "high"]
+reasoning_off = "none"
 
 # OpenRouter: one key, many models. openrouter.ai/docs/quickstart and api-reference/parameters;
 # a parameter a model does not take is ignored, not refused.
@@ -192,7 +209,7 @@ order = 30
 protocol = "openai-chat"
 endpoint = "https://openrouter.ai/api/v1"
 key_url = "https://openrouter.ai/keys"
-roles = ["cleanup", "commands"]
+roles = ["cleanup", "tasks"]
 list_models = true
 
 # openrouter.ai/openai/gpt-6-luna
@@ -203,6 +220,8 @@ price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-11-26"
 reasoning_effort = ["none", "low", "medium", "high"]
+reasoning = ["off", "low", "medium", "high"]
+reasoning_off = "none"
 
 # openrouter.ai/google/gemini-3.5-flash-lite
 [[providers.openrouter.models]]
@@ -221,7 +240,7 @@ order = 40
 protocol = "openai-chat"
 endpoint = "https://generativelanguage.googleapis.com/v1beta/openai"
 key_url = "https://aistudio.google.com/apikey"
-roles = ["cleanup", "commands"]
+roles = ["cleanup", "tasks"]
 list_models = true
 hide_models = ["embedding", "imagen", "veo", "tts", "aqa", "image", "live"]
 
@@ -239,101 +258,43 @@ price_input_per_million_usd = 0.25
 price_output_per_million_usd = 1.50
 prices_checked = "2026-11-26"
 
-# Anthropic through its OpenAI SDK compatibility layer:
-# platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk. It ignores
-# reasoning_effort, and its model list is not OpenAI-shaped, so the menu uses these models.
+# Claude through Anthropic's own Messages API, which carries thinking (spec 560, R-5). Its
+# model list is not OpenAI-shaped, so the menu uses these models. Checked 2026-12-05 against
+# platform.claude.com/docs: Haiku 5.5 and Sonnet 5.5 refuse a thinking budget, so the level sets
+# how much adaptive thinking runs (output_config.effort). Haiku 5.5 turns thinking off with
+# "disabled"; Sonnet 5.5 refuses that and turns it off "between_tools". Cleanup posts to the
+# OpenAI SDK compatibility layer at the same address until slice 3
+# (platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk), which ignores
+# reasoning_effort, so no reasoning_effort is listed.
 [providers.anthropic]
 name = "Anthropic"
 order = 50
-protocol = "openai-chat"
+protocol = "anthropic-messages"
 endpoint = "https://api.anthropic.com/v1"
 key_url = "https://platform.claude.com/settings/keys"
 # support.claude.com/en/articles/17154008, checked 2026-11-27: Max, Ultra and Team plans include
 # monthly API credits on one linked Console organisation (docs/research/2026-11-27-paid-accounts-and-agent-sessions.md).
 key_note = "Have Claude Max, Ultra or Team? Your plan includes monthly API credits: link a Console organisation under Billing on claude.ai, then make the key there."
-roles = ["cleanup", "commands"]
-
-# platform.claude.com/docs/en/about-claude/pricing
-[[providers.anthropic.models]]
-id = "claude-haiku-5-5"
-tools = true
-price_input_per_million_usd = 0.10
-price_output_per_million_usd = 0.50
-prices_checked = "2026-11-26"
-
-[[providers.anthropic.models]]
-id = "claude-sonnet-5-5"
-tools = true
-price_input_per_million_usd = 2.00
-price_output_per_million_usd = 10.00
-prices_checked = "2026-11-26"
-
-# Voice commands with reasoning (issue #547). OpenAI's Chat Completions calls tools with Luna
-# only at reasoning_effort "none" (developers.openai.com/api/docs/models/gpt-6-luna, checked
-# 2026-12-05); the Responses API calls them at every effort. Same key as OpenAI.
-# developers.openai.com/api/docs/guides/function-calling and guides/reasoning: POST /responses,
-# function tools, tool_choice "required", reasoning.effort.
-[providers.openai-responses]
-name = "OpenAI, with reasoning"
-order = 25
-protocol = "openai-responses"
-endpoint = "https://api.openai.com/v1"
-key_url = "https://platform.openai.com/settings/organization/api-keys"
-key_from = "openai"
-roles = ["commands"]
-
-# developers.openai.com/api/docs/models/gpt-6-luna: standard tier.
-[[providers.openai-responses.models]]
-id = "gpt-6-luna"
-tools = true
-price_input_per_million_usd = 0.10
-price_output_per_million_usd = 0.50
-prices_checked = "2026-12-05"
-reasoning_effort = ["none", "low", "medium", "high"]
-
-# developers.openai.com/api/docs/models/gpt-6.1-terra: standard tier.
-[[providers.openai-responses.models]]
-id = "gpt-6.1-terra"
-tools = true
-price_input_per_million_usd = 1.00
-price_output_per_million_usd = 5.00
-prices_checked = "2026-12-05"
-reasoning_effort = ["none", "low", "medium", "high"]
-
-# Claude through Anthropic's own Messages API, which carries thinking; the OpenAI compatibility
-# layer above ignores reasoning_effort. Same key as Anthropic, so a Claude plan's monthly API
-# credits pay for it. Checked 2026-12-05 against platform.claude.com/docs: Haiku 5.5 and
-# Sonnet 5.5 refuse a thinking budget, so the effort sets how much adaptive thinking runs
-# (output_config.effort). "off" turns thinking off and forces the tool, which Haiku 5.5 takes;
-# Sonnet 5.5 refuses both, so it turns thinking off with "between-tools" instead. On this
-# protocol and the Responses one, Settings offers exactly the efforts listed here, and the
-# config refuses any other.
-[providers.anthropic-messages]
-name = "Anthropic, with thinking"
-order = 55
-protocol = "anthropic-messages"
-endpoint = "https://api.anthropic.com/v1"
-key_url = "https://platform.claude.com/settings/keys"
-key_note = "Have Claude Max, Ultra or Team? Your plan includes monthly API credits: link a Console organisation under Billing on claude.ai, then make the key there."
-key_from = "anthropic"
-roles = ["commands"]
+roles = ["cleanup", "tasks"]
 
 # platform.claude.com/docs/en/about-claude/pricing: prompts up to 100,000 tokens.
-[[providers.anthropic-messages.models]]
+[[providers.anthropic.models]]
 id = "claude-haiku-5-5"
 tools = true
 price_input_per_million_usd = 0.10
 price_output_per_million_usd = 0.50
 prices_checked = "2026-12-05"
-reasoning_effort = ["off", "low", "medium", "high"]
+reasoning = ["off", "low", "medium", "high"]
 
-[[providers.anthropic-messages.models]]
+[[providers.anthropic.models]]
 id = "claude-sonnet-5-5"
 tools = true
 price_input_per_million_usd = 2.00
 price_output_per_million_usd = 10.00
 prices_checked = "2026-12-05"
-reasoning_effort = ["between-tools", "low", "medium", "high"]
+reasoning = ["off", "low", "medium", "high"]
+# Sonnet 5.5 refuses thinking "disabled"; it turns thinking off this way.
+reasoning_off = "between_tools"
 
 # A cleanup server on this Mac (R-21): any OpenAI-compatible one, with no key. Ollama listens on
 # 11434, LM Studio on 1234 and mlx_lm.server on 8080; Settings looks on these ports when it is

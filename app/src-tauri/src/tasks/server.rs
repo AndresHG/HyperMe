@@ -364,7 +364,9 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
             pulled
                 .failures
                 .push(format!("{account} needs a new sign-in"));
-        } else if let Err(e @ sync::SyncError::Failed(_)) = &result {
+        } else if let Err(e @ (sync::SyncError::Failed(_) | sync::SyncError::ScopeMissing(_))) =
+            &result
+        {
             pulled.failures.push(format!("{account}: {e}"));
         }
         // "Needs your OK" and the like wait for the user (specs/166): never a failure for the
@@ -639,6 +641,7 @@ impl Syncer for McpSyncer {
                             }
                             if feeds.mail_link.is_none() {
                                 feeds.mail_link = pull.link.clone();
+                                feeds.mail_done = pull.done_label.clone();
                             }
                             &mut feeds.mail
                         }

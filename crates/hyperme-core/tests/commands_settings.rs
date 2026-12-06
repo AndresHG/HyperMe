@@ -1,11 +1,13 @@
 //! Slice 5a of specs/27-voice-commands (#280): the Commands row in AI models. Tests cite AC-12
 //! (R-25): it offers only providers and models that call tools, defaults to the cleanup pair
 //! (Groq `openai/gpt-oss-20b`, the owner's choice of 29 November 2026), and a choice writes the
-//! `[commands]` section the next command reads.
+//! commands task's `[models.commands]` the next command reads (spec 560, R-51).
 
 use std::path::Path;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, Role, choose_provider, reset_to_recommended};
+use hyperme_core::config::{
+    Config, DEFAULT_CONFIG, Role, Task, choose_provider, reset_to_recommended,
+};
 
 fn parse(text: &str) -> Config {
     Config::parse(text, Path::new("config.toml")).unwrap()
@@ -56,30 +58,29 @@ fn ac12_the_default_is_the_cleanup_pair() {
         Config::recommended(Role::Commands),
         ("groq", "openai/gpt-oss-20b")
     );
-    let config = Config::default();
+    let task = Config::default().task(Task::Commands);
     assert_eq!(
-        (
-            config.commands.provider.as_str(),
-            config.commands.model.as_str()
-        ),
+        (task.provider.as_str(), task.model.as_str()),
         ("groq", "openai/gpt-oss-20b")
     );
 }
 
-/// AC-12: a choice writes `[commands]` (provider, model, an effort the model takes) and leaves
-/// `[cleanup]` alone; the next command reads it. Reset puts the recommended pair back.
+/// AC-12, as amended by spec 560 (R-51): a choice writes `[models.commands]` (provider, model, a
+/// level the model takes) and leaves `[cleanup]` and the other tasks alone; the next command
+/// reads it. Reset puts the recommended pair back.
 #[test]
 fn ac12_a_choice_writes_the_commands_section() {
     let out = choose_provider(DEFAULT_CONFIG, Role::Commands, "openai", "gpt-6-luna").unwrap();
     let config = parse(&out);
+    let task = config.task(Task::Commands);
     assert_eq!(
-        (
-            config.commands.provider.as_str(),
-            config.commands.model.as_str()
-        ),
+        (task.provider.as_str(), task.model.as_str()),
         ("openai", "gpt-6-luna")
     );
-    assert_eq!(config.commands.endpoint, "https://api.openai.com/v1");
+    assert_eq!(task.endpoint, "https://api.openai.com/v1");
+    // Spec 560 (R-51): the current level, low, which Luna takes.
+    assert_eq!(task.reasoning.as_deref(), Some("low"));
+    assert_eq!(config.task(Task::Chat).provider, "groq");
     assert_eq!(
         (
             config.cleanup.provider.as_str(),
@@ -93,12 +94,9 @@ fn ac12_a_choice_writes_the_commands_section() {
         Config::default().commands.keywords
     );
 
-    let back = parse(&reset_to_recommended(&out).unwrap());
+    let back = parse(&reset_to_recommended(&out).unwrap()).task(Task::Commands);
     assert_eq!(
-        (
-            back.commands.provider.as_str(),
-            back.commands.model.as_str()
-        ),
+        (back.provider.as_str(), back.model.as_str()),
         ("groq", "openai/gpt-oss-20b")
     );
 }
@@ -109,7 +107,7 @@ fn a_provider_without_tools_is_refused_for_commands() {
     let error = choose_provider(DEFAULT_CONFIG, Role::Commands, "local", "llama3")
         .unwrap_err()
         .to_string();
-    assert!(error.contains("commands.provider"), "{error}");
+    assert!(error.contains("models.commands.provider"), "{error}");
 }
 
 /// R-30 (Privacy): the Commands provider is listed where data goes.
@@ -132,7 +130,7 @@ fn ac12_an_older_file_gains_the_section() {
     assert!(!older.lines().any(|l| l.trim() == "[commands]"));
     let out = choose_provider(older, Role::Commands, "openai", "gpt-6-luna").unwrap();
     let config = parse(&out);
-    assert_eq!(config.commands.model, "gpt-6-luna");
+    assert_eq!(config.task(Task::Commands).model, "gpt-6-luna");
     assert_eq!(
         config.commands.deadline_ms,
         Config::default().commands.deadline_ms
@@ -154,7 +152,7 @@ fn a_catalogue_model_without_tools_is_refused() {
 name = "Plain"
 protocol = "openai-chat"
 endpoint = "https://plain.example.com/v1"
-roles = ["cleanup", "commands"]
+roles = ["cleanup", "tasks"]
 
 [[providers.plain.models]]
 id = "words-only"
@@ -165,11 +163,11 @@ prices_checked = "2026-11-29"
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("commands.model") && error.contains("does not call tools"),
+        error.contains("models.commands.model") && error.contains("does not call tools"),
         "{error}"
     );
     let by_hand = choose_provider(&text, Role::Commands, "openai", "gpt-unlisted-1").unwrap();
-    assert_eq!(parse(&by_hand).commands.model, "gpt-unlisted-1");
+    assert_eq!(parse(&by_hand).task(Task::Commands).model, "gpt-unlisted-1");
 }
 
 /// R-26 (5b): the optional command key is set and turned off again; turning it off comments the
@@ -263,4 +261,33 @@ fn a_command_key_that_clashes_is_refused() {
     ] {
         assert!(with_keys(hotkey, command).is_ok(), "{hotkey} / {command}");
     }
+}
+
+/// Spec 560 (R-51, R-11c): picking a model keeps "Provider default" (no level) when that is the
+/// current one, keeps a level the new model takes, and otherwise takes the model's first.
+#[test]
+fn a_model_choice_keeps_no_level_or_a_level_the_model_takes() {
+    let none = format!(
+        "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
+    );
+    let out = choose_provider(&none, Role::Commands, "openai", "gpt-6-luna").unwrap();
+    assert_eq!(parse(&out).task(Task::Commands).reasoning, None);
+
+    let high = format!("{none}reasoning = \"high\"\n");
+    let out = choose_provider(&high, Role::Commands, "anthropic", "claude-sonnet-5-5").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("high")
+    );
+    let out = choose_provider(&high, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("high")
+    );
+    let lows = format!("{none}reasoning = \"off\"\n");
+    let out = choose_provider(&lows, Role::Commands, "groq", "openai/gpt-oss-20b").unwrap();
+    assert_eq!(
+        parse(&out).task(Task::Commands).reasoning.as_deref(),
+        Some("low")
+    );
 }

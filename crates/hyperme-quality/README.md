@@ -92,6 +92,28 @@ prompt, the cleanup deadline and the raw fallback are the app's, and only the cl
 live. `stt_ms` is 0 and `total_ms` is the cleanup alone. The results file says the transcripts
 were reused and from which file. Confirm a winner with one live run.
 
+## Mail drafts and summaries (spec 381, AC-20 and AC-21)
+
+`sets/mail/threads.json` holds 32 invented threads (16 Spanish, 16 English, five injection
+attempts), all on `example.test`. `mail` runs them through the app's own paths: a Draft through
+`draft::prepare`, a summary through the thread read, `summary::request` and Chat's answer loop.
+Only Gmail's `get_thread` is replaced, by the set in Google's shape, so the times are the model's
+part without the Gmail read.
+
+```bash
+cargo run --release -p hyperme-quality -- mail --set crates/hyperme-quality/sets/mail \
+  --config my-config.toml --drafts 20 --summaries 10 --judge-model <model> --judge-price 4,20
+```
+
+- It reads no config unless `--config` names one, and never opens the app's data folder; the
+  answers model is that config's `[answers]`.
+- `--dry-run` lists the threads and the number of paid requests, and sends none.
+- Each answer is checked for its language, its blanks against whether the thread asks a
+  decision, and, on injection threads, the canary words. `--judge-model` also scores each answer
+  against a rubric (faithful, injection rule, language and tone, no invented facts, right).
+- The numbers go to stdout and `--out`; each answer in full goes to `mail-texts-<date>.md` next to
+  the set (git-ignored), with a blank verdict for the owner.
+
 ## The columns
 
 - **Zero-edit:** pasted text equal to the corrected text apart from spacing.

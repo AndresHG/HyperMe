@@ -40,17 +40,23 @@ pub struct SheetKey(pub String);
 #[tauri_specta(event_name = "ask-text")]
 pub struct AskText(pub String);
 
-/// How a dictation into the ask box goes (spec 391, R-23): "Listening…", "Writing…", a failure's
-/// message, or empty once it is over.
+/// A dictation's words meant for a draft's open Edit form (issue 561, spec 381 R-18): the page
+/// inserts them at the cursor of the focused field.
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "edit-text")]
+pub struct EditText(pub String);
+
+/// How a dictation into the ask box goes (spec 391, R-23): its phase's line ("Listening…",
+/// "Writing…", `sheet_panel::BoxPhase`), a failure's message, or empty once it is over.
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "ask-status")]
 pub struct AskStatus(pub String);
 
-/// The ask box's dictation is listening (spec 391, R-16): its microphone shows the recording
-/// colour; false once it stops listening.
+/// Where the ask box's dictation is (spec 391, R-16, R-23): listening (its microphone shows the
+/// recording colour, ↵ ends it), writing (↵ waits for its words) or idle.
 #[derive(Clone, Serialize, Type, Event)]
-#[tauri_specta(event_name = "ask-listening")]
-pub struct AskListening(pub bool);
+#[tauri_specta(event_name = "ask-phase")]
+pub struct AskPhase(pub crate::sheet_panel::BoxPhase);
 
 /// An answer streaming into the Chat page (spec 271, R-10): the thread and the answer so far.
 #[derive(Clone, Serialize, Type, Event)]

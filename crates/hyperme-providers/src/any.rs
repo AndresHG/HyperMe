@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use hyperme_core::config::{self, Config, Protocol, Role};
+use hyperme_core::config::{self, Config, Protocol, ReasoningWire, ResolvedTask, Role, Task};
 use hyperme_core::dictation::Providers;
 use hyperme_core::fallback::Fallback;
 use hyperme_core::secrets::SecretStore;
@@ -283,17 +283,22 @@ fn cleanup_for(
 ) -> Result<AnyCleanup, Error> {
     let key = key_for(config, &c.provider, keys)?;
     match protocol(config, &c.provider)? {
-        Protocol::OpenaiChat => ChatCleanup::new(c, &key)
-            .map(|p| AnyCleanup::Chat(p.with_edit_prompt(&config.edit.prompt))),
+        // Spec 560, R-35: on OpenAI's and Anthropic's own APIs cleanup keeps posting today's
+        // request to the same host's `/chat/completions` until slice 3.
+        Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+            ChatCleanup::new(c, &key)
+                .map(|p| AnyCleanup::Chat(p.with_edit_prompt(&config.edit.prompt)))
+        }
         other => Err(wrong_role(&c.provider, other, "cleanup")),
     }
 }
 
 /// The models of a voice command (specs/27-voice-commands): stage 2 on the cleanup provider
-/// itself, sharing its warm host (C-8); stage 3 on the Commands role's provider, on whichever
-/// protocol it speaks (issue #547), sharing cleanup's host too when it is the same provider and
-/// endpoint; and the cleanup fallback for stage 3 (R-21), skipped when it cannot be built so it
-/// never blocks a command. `cleanup` is the live cleanup provider, the one warmed on key-down.
+/// itself, sharing its warm host (C-8); stage 3 on the commands task's model (spec 560, R-23),
+/// on whichever protocol it speaks (issue #547), sharing cleanup's host too when it is the same
+/// provider and endpoint over chat completions; and the cleanup fallback for stage 3 (R-21),
+/// skipped when it cannot be built so it never blocks a command. `cleanup` is the live cleanup
+/// provider, the one warmed on key-down.
 #[derive(Debug)]
 pub struct CommandModels {
     pub classifier: ChatModel,
@@ -307,20 +312,17 @@ pub fn command_models(
     cleanup: &Cleanup,
 ) -> Result<CommandModels, Error> {
     let AnyCleanup::Chat(cleanup) = cleanup.main();
-    let m = &config.commands;
+    let task = config.task(Task::Commands);
     let host = cleanup.host();
     let fields =
-        if m.provider == host.provider() && m.endpoint.trim_end_matches('/') == host.endpoint() {
-            FieldsModel::Chat(ChatModel::on(host.clone(), &m.model, &m.reasoning_effort))
+        if protocol(config, &task.provider)? == Protocol::OpenaiChat && on_host(&task, host) {
+            FieldsModel::Chat(ChatModel::on(
+                host.clone(),
+                &task.model,
+                &chat_effort(config, &task),
+            ))
         } else {
-            fields_model(
-                config,
-                &m.provider,
-                &m.endpoint,
-                &m.model,
-                &m.reasoning_effort,
-                keys,
-            )?
+            fields_model(config, &task, keys)?
         };
     let fallback = config.cleanup_fallback().and_then(|f| {
         chat_model(
@@ -341,33 +343,43 @@ pub fn command_models(
     })
 }
 
-/// Chat's answers model (specs/271-chat, R-14; PRD 7.2), from `[answers]`. On the cleanup
-/// provider and endpoint it shares the live cleanup host, so it finds the connection the
-/// key-down warm-up opened; elsewhere it gets its own.
-pub fn answers_model(
+/// Whether a task runs on cleanup's provider and endpoint, so it can share its warm host.
+fn on_host(task: &ResolvedTask, host: &crate::chat::ChatHost) -> bool {
+    task.provider == host.provider() && task.endpoint.trim_end_matches('/') == host.endpoint()
+}
+
+/// A task's model for Chat and questions or for email (spec 560, R-23; specs/271-chat, R-14;
+/// spec 381, R-28): `task` is [`Config::task`], or [`Config::task_with_model`] for Switch
+/// model. Until slice 1b it asks over chat completions on every protocol, as Chat always did
+/// (Anthropic's at its compatibility layer). On the cleanup provider and endpoint it shares the
+/// live cleanup host, so it finds the connection the key-down warm-up opened; elsewhere it gets
+/// its own. A provider without a key fails: a task never falls back to another model (R-27).
+pub fn task_model(
     config: &Config,
+    task: &ResolvedTask,
     keys: &dyn SecretStore,
     cleanup: &Cleanup,
 ) -> Result<ChatModel, Error> {
     let AnyCleanup::Chat(cleanup) = cleanup.main();
-    let a = &config.answers;
     let host = cleanup.host();
-    if a.provider == host.provider() && a.endpoint.trim_end_matches('/') == host.endpoint() {
-        return Ok(ChatModel::on(host.clone(), &a.model, &a.reasoning_effort));
+    let effort = chat_effort(config, task);
+    if on_host(task, host) {
+        return Ok(ChatModel::on(host.clone(), &task.model, &effort));
     }
     chat_model(
         config,
-        &a.provider,
-        &a.endpoint,
-        &a.model,
-        &a.reasoning_effort,
+        &task.provider,
+        &task.endpoint,
+        &task.model,
+        &effort,
         keys,
     )
 }
 
-/// Settings' Test for the Commands row (specs/27-voice-commands, R-25): one tool-calling
-/// request to the chosen model, which must call the tool it is offered. A model that answers in
-/// words, or a host that refuses tools, fails here instead of on the next command.
+/// Settings' Test for the Commands row (specs/27-voice-commands, R-25; spec 560, R-54): one
+/// tool-calling request to the commands task's model, which must call the tool it is offered. A
+/// model that answers in words, or a host that refuses tools, fails here instead of on the next
+/// command.
 ///
 /// The key is read when this is called; the request runs when the future is awaited.
 pub fn check_commands(
@@ -376,15 +388,8 @@ pub fn check_commands(
 ) -> Result<impl std::future::Future<Output = Result<(), Error>> + Send + use<>, Error> {
     use hyperme_core::commands::stages::{CommandModel, ModelAnswer};
     use hyperme_core::commands::tools::ToolRegistry;
-    let m = config.commands.clone();
-    let model = fields_model(
-        config,
-        &m.provider,
-        &m.endpoint,
-        &m.model,
-        &m.reasoning_effort,
-        keys,
-    )?;
+    let task = config.task(Task::Commands);
+    let model = fields_model(config, &task, keys)?;
     Ok(async move {
         let registry = ToolRegistry::built_in();
         let tools: Vec<_> = registry.get("just_dictation").into_iter().collect();
@@ -397,38 +402,80 @@ pub fn check_commands(
                 kind: ErrorKind::Other,
                 message: format!(
                     "{}: {} did not call a tool; pick a model that can",
-                    m.provider, m.model
+                    task.provider, task.model
                 ),
             }),
         }
     })
 }
 
-/// Stage 3's model on the protocol `provider` speaks (issue #547).
+/// What a task sends for reasoning on its provider's protocol: the one mapping the config's
+/// migration uses too ([`config::reasoning_wire`]; spec 560, R-11 to R-11c).
+fn task_wire(config: &Config, task: &ResolvedTask, protocol: Protocol) -> ReasoningWire {
+    config::reasoning_wire(
+        protocol,
+        config.listed_model(&task.provider, &task.model),
+        task.reasoning.as_deref(),
+    )
+}
+
+/// The `reasoning_effort` a task sends over chat completions: the OpenAI word of its wire, or
+/// `off` for none. Claude, asked at Anthropic's compatibility layer until slice 1b, gets none,
+/// as before: that layer ignores the field.
+fn chat_effort(config: &Config, task: &ResolvedTask) -> String {
+    let protocol = config
+        .provider(&task.provider)
+        .map_or(Protocol::OpenaiChat, |p| p.protocol);
+    match task_wire(config, task, protocol) {
+        ReasoningWire::Effort(word) => word,
+        _ => "off".to_owned(),
+    }
+}
+
+/// Stage 3's model on the protocol the task's provider speaks (issue #547), its wire in the
+/// words each existing client takes (slice 1b's layer takes the wire itself).
 fn fields_model(
     config: &Config,
-    provider: &str,
-    endpoint: &str,
-    model: &str,
-    reasoning_effort: &str,
+    task: &ResolvedTask,
     keys: &dyn SecretStore,
 ) -> Result<FieldsModel, Error> {
+    let (provider, endpoint, model) = (&task.provider, &task.endpoint, &task.model);
     let key = key_for(config, provider, keys)?;
-    let effort = reasoning_effort;
-    match protocol(config, provider)? {
+    let protocol = protocol(config, provider)?;
+    let wire = task_wire(config, task, protocol);
+    match protocol {
         Protocol::OpenaiChat => {
-            ChatModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Chat)
+            ChatModel::new(provider, endpoint, model, &chat_effort(config, task), &key)
+                .map(FieldsModel::Chat)
         }
         Protocol::OpenaiResponses => {
+            // The client leaves `reasoning` out for `off`.
+            let effort = match &wire {
+                ReasoningWire::Effort(word) => word.as_str(),
+                _ => "off",
+            };
             ResponsesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Responses)
         }
         Protocol::AnthropicMessages => {
-            MessagesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Messages)
+            let effort = match &wire {
+                ReasoningWire::Disabled | ReasoningWire::Omit | ReasoningWire::Effort(_) => "off",
+                ReasoningWire::BetweenTools => "between-tools",
+                ReasoningWire::Adaptive(level) => level.as_str(),
+            };
+            let built = MessagesModel::new(provider, endpoint, model, effort, &key)?;
+            Ok(FieldsModel::Messages(if wire == ReasoningWire::Omit {
+                built.leave_thinking_to_provider()
+            } else {
+                built
+            }))
         }
         other => Err(wrong_role(provider, other, "commands")),
     }
 }
 
+/// A model over chat completions, as cleanup's fallback and the chat and email tasks ask until
+/// spec 560's slices 1b and 2: on OpenAI's and Anthropic's hosts too, which serve it at the
+/// same base URL (R-35). `reasoning_effort` is sent as written; `off` leaves it out.
 fn chat_model(
     config: &Config,
     provider: &str,
@@ -439,8 +486,10 @@ fn chat_model(
 ) -> Result<ChatModel, Error> {
     let key = key_for(config, provider, keys)?;
     match protocol(config, provider)? {
-        Protocol::OpenaiChat => ChatModel::new(provider, endpoint, model, reasoning_effort, &key),
-        other => Err(wrong_role(provider, other, "commands")),
+        Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+            ChatModel::new(provider, endpoint, model, reasoning_effort, &key)
+        }
+        other => Err(wrong_role(provider, other, "tasks")),
     }
 }
 

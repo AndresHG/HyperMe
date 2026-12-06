@@ -139,6 +139,12 @@
     <div class="what">Timing log<small>One line of stage timings per dictation, numbers only.</small></div>
     <Setting section="timing" key="log" field="timing_log" />
   </div>
+  {#if privacy?.mail_requests}
+    <!-- Spec 381, R-34: with the 0.3 preview on, what a draft, a summary or a follow-up sends. -->
+    <div class="row" data-words="mail draft summary answers provider preview">
+      <div class="what">Mail drafts and summaries<small>{privacy.mail_requests}</small></div>
+    </div>
+  {/if}
   <div class:hidden={!privacy?.accounts.length} data-words="connected accounts google calendar mail privacy">
     <p class="lead" style="margin:var(--space-4) 0 var(--space-1)">Connected accounts</p>
     <div>

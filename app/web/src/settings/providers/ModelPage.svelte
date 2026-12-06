@@ -89,8 +89,13 @@
 
   // A catalogue model's menu comes whole from the app, with "off" only where its protocol takes
   // it (#547: Claude Sonnet 5.5 refuses "off"); a model typed by hand gets "off" and its own.
+  // Voice commands (spec 560): a model with no levels shows no menu; otherwise the first choice
+  // is "Provider default", which is no level at all (''), so a saved level can be cleared.
   const efforts = $derived.by(() => {
     const info = shown?.models.find((m) => m.id === activeModel);
+    if (info && role === 'commands' && info.reasoning_effort.length > 0) {
+      return ['', ...info.reasoning_effort];
+    }
     if (info) return info.reasoning_effort;
     return r?.reasoning_effort && r.reasoning_effort !== 'off' ? ['off', r.reasoning_effort] : ['off'];
   });
@@ -305,11 +310,11 @@
               >{/if}{hint.mine ? ' · ' + hint.mine : ''}
           </p>
         {/if}
-        {#if (role === 'cleanup' || role === 'commands') && !pending}
+        {#if (role === 'cleanup' || role === 'commands') && !pending && efforts.length > 0}
           <div class="effort" data-search data-words="reasoning effort thinking">
             Reasoning effort
-            <select aria-label="Reasoning effort" value={r.reasoning_effort} onchange={(e) => s.save(role, 'reasoning_effort', e.currentTarget.value).then(() => s.refresh())}>
-              {#each efforts as e (e)}<option value={e}>{e}</option>{/each}
+            <select aria-label="Reasoning effort" value={r.reasoning_effort ?? ''} onchange={(e) => s.save(role, 'reasoning_effort', e.currentTarget.value).then(() => s.refresh())}>
+              {#each efforts as e (e)}<option value={e}>{e === '' ? 'Provider default' : e}</option>{/each}
             </select>
           </div>
         {/if}
