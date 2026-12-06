@@ -26,8 +26,8 @@ export const commands = {
 	/**  The Home page's blocks (R-9). */
 	homeBlocks: (options?: InvokeOptions) => __TAURI_INVOKE<Block[]>("home_blocks", undefined, options),
 	/**
-	 *  Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-	 *  load.
+	 *  Sets whether Today holds something new when `on` is given; returns the sidebar dot either
+	 *  way (the whole mark, spec 391 AC-12), so the page can ask on load.
 	 */
 	homeAttention: (on: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("home_attention", { on }, options),
 	homeRefresh: (target: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("home_refresh", { target }, options),
@@ -3032,7 +3032,10 @@ export type TodayPage_Deserialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
@@ -3050,7 +3053,10 @@ export type TodayPage_Serialize = {
 	lines: LineRow[],
 	waiting: WaitingRow[],
 	done_today: number,
-	/**  Something arrived that the user has not seen (R-21): the attention dot. */
+	/**
+	 *  Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+	 *  dot shows.
+	 */
 	has_new: boolean,
 	/**
 	 *  The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the

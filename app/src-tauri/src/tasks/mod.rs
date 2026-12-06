@@ -355,8 +355,8 @@ pub(crate) fn command_rules(
 }
 
 /// Today was shown, in Home's Home page or the quick sheet's Today tab (R-21; spec 391, R-13):
-/// what arrived until now is no longer "new", Home's dot goes, and Today's part of the mark on
-/// Hyper clears.
+/// what arrived until now is no longer "new", and Today's part of the mark on Hyper clears;
+/// Home's dot follows the mark, so it stays while a waiting item is unseen (AC-12).
 pub(crate) fn today_seen(app: &tauri::AppHandle) {
     use hyperme_platform::presence::MacClock;
     {
@@ -367,7 +367,7 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
             let now = UtcDateTime::now();
             let (today, _) = today_of(&MacClock, &rules, now);
             let _ = store.mark_seen(today, ms(now));
-            crate::home::set_attention(app, false);
+            crate::home::set_today_new(app, false);
         }
     }
     // Missed cards clear even with daily tasks off (review of PR 535).
@@ -395,9 +395,9 @@ fn dot_after(has_new: Result<bool, String>, began: u64, ended: u64) -> Option<bo
 }
 
 /// Today's tasks changed outside Home's page (a scheduler job, a voice command or its undo):
-/// Home reloads, the nudges are planned again, and Home's dot follows whether Today holds
-/// something new (R-21; [`dot_after`]). The dot's change refreshes the mark on Hyper, which reads
-/// it as Today's part; without one the mark is still read, since a rolled-over task or a
+/// Home reloads, the nudges are planned again, and Today's part of the mark follows whether Today
+/// holds something new (R-21; [`dot_after`]). Its change refreshes the mark on Hyper, which
+/// decides Home's dot; without one the mark is still read, since a rolled-over task or a
 /// connector's OK may have begun or ended (spec 391, slice 5, R-12).
 pub(crate) fn today_changed(app: &tauri::AppHandle) {
     crate::home::refresh(app, "home");
@@ -408,7 +408,7 @@ pub(crate) fn today_changed(app: &tauri::AppHandle) {
         let has_new = page_now(&app).await.map(|page| page.has_new);
         let looks = lock_looks();
         match dot_after(has_new, began, *looks) {
-            Some(on) => crate::home::set_attention(&app, on),
+            Some(on) => crate::home::set_today_new(&app, on),
             None => crate::waiting_mark::refresh(&app),
         }
     });

@@ -1,10 +1,10 @@
 //! The mark on Hyper when something waits (spec 391, slice 5; R-12, R-13, R-31, D-16): reads
 //! what waits from the stores the sheet already reads, keeps what the owner has seen
 //! ([`Mark`]), and sends the native bubble the single most urgent kind and the ring, only when
-//! they change.
+//! they change. Home's sidebar dot shows the same mark (AC-12, issue 536).
 //!
 //! Nothing polls: [`refresh`] runs when something that waits may have changed (Today's tasks,
-//! the attention dot, a connector's state, the dictionary's suggestions, a card that rose on its
+//! Today's new items, a connector's state, the dictionary's suggestions, a card that rose on its
 //! own and went unanswered), and [`look`] when the owner looks at Today or Waiting.
 
 use std::sync::Mutex;
@@ -89,7 +89,7 @@ fn read_then(app: &AppHandle, looked: Option<Group>) {
                 if let Some(group) = looked {
                     let mut mark = lock(&MARK);
                     let sends = mark.look(group);
-                    crate::native_bubble::mac::send_mark(&app, sends);
+                    send(&app, sends);
                 }
                 return;
             }
@@ -99,7 +99,7 @@ fn read_then(app: &AppHandle, looked: Option<Group>) {
             &crate::tasks::needs_ok_now(&app),
             &stale,
             &crate::dictionary::suggestion_waits(&app),
-            crate::home::attention(&app),
+            crate::home::today_new(&app),
             &lock(&MISSED),
         );
         // Queued for the main thread while the mark is still locked, so sends reach the bubble
@@ -113,8 +113,23 @@ fn read_then(app: &AppHandle, looked: Option<Group>) {
                 ring: after.ring.or(sends.ring),
             };
         }
-        crate::native_bubble::mac::send_mark(&app, sends);
+        send(&app, sends);
     });
+}
+
+/// Sends the bubble what the mark changed, and Home's sidebar dot when the mark turns on or off:
+/// the dot follows the whole mark (spec 391, R-13, AC-12). The bubble's send only queues, so the
+/// caller may hold the mark's lock.
+fn send(app: &AppHandle, sends: Sends) {
+    if let Some((on, _)) = sends.ring {
+        crate::home::show_dot(app, on);
+    }
+    crate::native_bubble::mac::send_mark(app, sends);
+}
+
+/// Whether the mark is on, which Home's sidebar dot shows (AC-12): anything unseen remains.
+pub fn on() -> bool {
+    lock(&MARK).on()
 }
 
 /// The owner looked at `group` (R-13): the sheet's Today or Waiting tab, or Home's Home page

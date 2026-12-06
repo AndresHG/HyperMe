@@ -233,8 +233,9 @@ question (2 December 2026).
   does, spec 92 R-21), waiting items when the Waiting tab or Home's Home page is shown. Home's
   sidebar dot follows the same state.
   *Note (slice 5, review of PR 535):* until Home's Home page lists waiting items, showing it
-  clears only Today's part, so a connector's OK is never cleared unseen; Home's sidebar dot still
-  follows Today's new items only (issue 536).
+  clears only Today's part, so a connector's OK is never cleared unseen. Since issue 536, Home's
+  sidebar dot follows the whole mark: it stays on while a waiting item is unseen, until the
+  Waiting tab is shown.
 
 *Note:* while a meeting is recorded (0.4), the ring will be red and steady whatever else waits
 (UX.md safety rule). Nothing in 0.2 sets it.
@@ -639,8 +640,8 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   Today's part and its "new" marks, the Waiting tab clears the waiting part, Home's Home page clears
   both, and Home's sidebar dot follows; the native bubble (a fake) receives `ring(on, breathe)` with
   the breaths only for something not seen before, and on Hyper `set_waiting(kind)` once per change.
-  (R-12, R-13) *Slice 5 delivers all but Home's part: Home's Home page clears Today's part only and
-  the dot follows Today's new items only, until Home lists waiting items (issue 536).*
+  (R-12, R-13) *Slice 5 delivers all but Home's part; issue 536 makes Home's sidebar dot follow
+  the whole mark. Home's Home page still clears Today's part only, until Home lists waiting items.*
 - AC-13 *(fake)*: An answer card of one line shows "Open in Chat ⌘O", and ⌘O opens Home at that
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;

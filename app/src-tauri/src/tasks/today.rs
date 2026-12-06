@@ -66,7 +66,8 @@ pub struct TodayPage {
     pub lines: Vec<LineRow>,
     pub waiting: Vec<WaitingRow>,
     pub done_today: usize,
-    /// Something arrived that the user has not seen (R-21): the attention dot.
+    /// Something arrived that the user has not seen (R-21): Today's part of the mark, which Home's
+    /// dot shows.
     pub has_new: bool,
     /// The open tasks dated after today, by day (#531). Home fills it ([`later_days`]); the
     /// quick sheet leaves it empty for now.
