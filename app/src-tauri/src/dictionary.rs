@@ -205,11 +205,39 @@ pub fn dictionary_view(app: AppHandle) -> View {
     }
 }
 
-/// Saves the list from the page (R-11, R-15).
+/// Saves `entries` only when the store still holds `base`, the list the page read and changed
+/// (#373): `None` when learning or Fix a word saved in between, so nothing of theirs is lost.
+fn save_over(
+    store: &mut DictionaryStore,
+    base: Vec<Entry>,
+    entries: Vec<Entry>,
+) -> Result<Option<Dictionary>, String> {
+    if store.dictionary()?.terms() != terms(base).as_slice() {
+        return Ok(None);
+    }
+    store.save(terms(entries), Source::Manual).map(Some)
+}
+
+/// Saves the list from the page (R-11, R-15), changed from `base`, the list the page read.
+/// `None` when the stored list is no longer `base` (#373): the page reads again and reapplies
+/// its change.
 #[tauri::command(async)]
 #[specta::specta]
-pub fn dictionary_save(app: AppHandle, entries: Vec<Entry>) -> Result<View, String> {
-    saved(&app, |store| store.save(terms(entries), Source::Manual))
+pub fn dictionary_save(
+    app: AppHandle,
+    base: Vec<Entry>,
+    entries: Vec<Entry>,
+) -> Result<Option<View>, String> {
+    let saved = with_store(&app, |store, path| {
+        Ok(save_over(store, base, entries)?.map(|dictionary| {
+            let shown = view_of(store, path, &dictionary);
+            (dictionary, shown)
+        }))
+    })?;
+    Ok(saved.map(|(dictionary, shown)| {
+        crate::runtime::update_dictionary(&app, dictionary);
+        shown
+    }))
 }
 
 /// The add dialog's warning (R-17): a common misspelling would be replaced everywhere.
@@ -537,6 +565,49 @@ mod tests {
         let before = store.dictionary().unwrap();
         assert!(correct(&mut store, &fix("x", "a:b", false)).is_err());
         assert_eq!(store.dictionary().unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn entry(written: &str, heard: &[&str]) -> Entry {
+        Entry {
+            written: written.to_owned(),
+            heard: heard.iter().map(|h| (*h).to_owned()).collect(),
+        }
+    }
+
+    /// #373: the page reads the list, a second writer (History's Fix a word, or background
+    /// learning) saves, then the page saves its change to the list it read. The page's save is
+    /// refused and the other writer's word survives; read again, the page's change saves.
+    #[test]
+    fn a_save_from_a_stale_list_never_overwrites_a_word_saved_meanwhile() {
+        let dir = temp_dir("stale");
+        let mut store = DictionaryStore::open(&dir.join("dictionary.sqlite")).unwrap();
+        store
+            .save(terms(vec![entry("Zentrix", &["zen trix"])]), Source::Manual)
+            .unwrap();
+
+        // The page reads the list and adds a word to it.
+        let base = view(Path::new(""), &store.dictionary().unwrap(), None).entries;
+        let mut changed = base.clone();
+        changed.push(entry("LangChain", &[]));
+
+        // Fix a word saves in between.
+        correct(&mut store, &fix("cloud", "Claude", false))
+            .unwrap()
+            .unwrap();
+        let fixed = store.dictionary().unwrap();
+
+        assert_eq!(save_over(&mut store, base, changed), Ok(None));
+        assert_eq!(store.dictionary().unwrap(), fixed);
+
+        // The page reads again and applies its change to what is stored now.
+        let base = view(Path::new(""), &fixed, None).entries;
+        let mut changed = base.clone();
+        changed.push(entry("LangChain", &[]));
+        let saved = save_over(&mut store, base, changed).unwrap().unwrap();
+        assert_eq!(store.dictionary().unwrap(), saved);
+        assert_eq!(saved.apply("ask cloud").0, "ask Claude");
+        assert!(saved.terms().iter().any(|t| t.written == "LangChain"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

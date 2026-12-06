@@ -107,7 +107,9 @@
   // Each change is applied to the list as it is stored now, not as the page last showed it, so
   // a word learned or fixed from History while the page is open is never saved away; and the
   // changes run one after another, so a quick second one starts from the first one's result.
-  // Suggestions and imports wait in the same line.
+  // Suggestions and imports wait in the same line. The store refuses a save when its list is no
+  // longer the one read (#373), as when learning saves in between; the change is then applied
+  // again to a fresh read.
   let pending: Promise<boolean> = Promise.resolve(true);
   function inTurn(step: () => Promise<DictionaryView>) {
     pending = pending.then(async () => {
@@ -124,9 +126,13 @@
   }
   const save = (change: (entries: DictionaryEntry[]) => DictionaryEntry[]) =>
     inTurn(async () => {
-      const stored = await commands.dictionaryView();
-      if (stored.error) throw new Error(stored.error);
-      return commands.dictionarySave(change(group(stored.entries)));
+      for (let tries = 0; tries < 3; tries++) {
+        const stored = await commands.dictionaryView();
+        if (stored.error) throw new Error(stored.error);
+        const saved = await commands.dictionarySave(stored.entries, change(group(stored.entries)));
+        if (saved) return saved;
+      }
+      throw new Error('The dictionary changed meanwhile. Try again.');
     });
 
   async function submit(e: SubmitEvent) {
