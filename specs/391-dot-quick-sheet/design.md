@@ -405,8 +405,8 @@ a good look por positioning in the side". How it works
   edge, centred on the bubble, slid to stay inside. On the bottom and top edges it goes to the side
   of the bubble with more room along the edge (right on a tie), 8 pt from the cell, centred across
   on the bubble and slid to stay 12 pt inside, so on the bottom edge the bottoms line up and a card
-  grows upward (on the top edge the tops line up). A bubble in a corner has snapped to the nearer
-  edge (R-9); either way its pill goes toward the screen: away from a side edge, or toward the
+  grows upward (on the top edge the tops line up). A bubble in a corner faces the bottom or top
+  edge (the R-9 tie; since #590 it is clamped into the corner, not snapped); either way its pill goes toward the screen: away from a side edge, or toward the
   larger side along the bottom or top edge. `Growth::InPlace` stays for the 0.1 bead; the sheet keeps `Beside`.
 - **The pill's page** slides the pill out from the bubble's side rather than growing it from the
   bubble's place, and back in at the end. The pill's panel takes the pill's or card's frame from
@@ -530,7 +530,7 @@ These still hold and bind the native bubble and the sheet
    ring state: today_new | waiting_new ─► ring(on, breathe) to the bubble; Home's dot
  core (hyperme-core)
    sheet view: which tab opens, counts, empty lines (pure, tested); rows come from Home's reads
-   geometry (PR 397): snap, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
+   geometry (PR 397): drop_at, grow_from -> frame + grip corner, resize, limits, fitted   pure, tested
              + Growth::Alongside for the pill and cards beside the native bubble (slice 6b)
 ```
 
@@ -603,7 +603,7 @@ by the window server. With the preview off, the 0.1 bead as before.
 
 ## Test plan
 
-- `hyperme-core` or `geometry.rs`: snapping and growth sides (AC-4), the grip corner, anchored
+- `hyperme-core` or `geometry.rs`: placement (`drop_at`, #590) and growth sides (AC-4), the grip corner, anchored
   edges, limits and fitted size (AC-18), the sheet model and its timing (AC-5 to AC-7).
 - `app/src-tauri`: view transitions with the preview on and off (AC-1, AC-11), panel flags (AC-2),
   mark done (AC-8), the ask box through the router (AC-9), sheet keys (AC-10), ring (AC-12), answer

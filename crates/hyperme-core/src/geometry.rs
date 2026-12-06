@@ -440,8 +440,12 @@ fn layout(place: Place, area: Rect) -> Layout {
                 return beside(corner_right, up);
             }
             // Straight up or down, leaning to the side with more room; centred above the
-            // bubble at the exact bottom centre.
-            let centred = up && (cc.x - ac.x).abs() < EPS;
+            // bubble at the exact bottom centre, the default place (D-20), only: a bubble higher
+            // on the same vertical line (#590) leans like any other.
+            let home = Place::bottom_centre(area).origin;
+            let centred = up
+                && (place.origin.x - home.x).abs() < EPS
+                && (place.origin.y - home.y).abs() < EPS;
             let lean_left = right_half;
             let x = if centred {
                 cc.x
@@ -728,11 +732,13 @@ mod tests {
     }
 
     /// #590 AC-1: let go anywhere at least 12 pt inside the usable area, mid-screen included,
-    /// the bubble stays exactly there, on that screen.
+    /// the bubble stays exactly there, on that screen. At the centre of a landscape screen its
+    /// edge is the bottom (top and bottom tie), so things open upward.
     #[test]
     fn a_drop_in_the_middle_stays_exactly_there() {
         for area in AC4_AREAS {
             let c = area.centre();
+            assert_eq!(drop_on(area, c).edge, Edge::Bottom, "{area:?}");
             for p in [
                 c,
                 pt(c.x - 300.0, c.y + 150.0),
@@ -794,6 +800,11 @@ mod tests {
                 assert_kept_inside(area, p, place);
             }
         }
+        // On the laptop (0, 25, 1512 × 913): the bottom-left corner is 12 pt in from the left
+        // and from the bottom (938 - 12 - 96 = 830); half off the left edge at mid-height it is
+        // 12 pt in, its height where it was let go (521.5 - 48 = 473.5).
+        assert_eq!(drop_on(LAPTOP, pt(3.0, 929.0)).origin, pt(12.0, 830.0));
+        assert_eq!(drop_on(LAPTOP, pt(10.0, 521.5)).origin, pt(12.0, 473.5));
     }
 
     /// #590 AC-3, review finding C1: the edge comes from the final cell, so a dropped place fed
@@ -815,17 +826,6 @@ mod tests {
                 let place = drop_on(area, p);
                 assert_eq!(drop_on(area, place.cell().centre()), place, "{p:?}");
             }
-        }
-    }
-
-    /// #590 AC-1, the existing tie rule: let go at the centre of a landscape screen, the bubble
-    /// stays there and its edge is the bottom (top and bottom tie), so things open upward.
-    #[test]
-    fn the_centre_stays_at_the_centre_facing_the_bottom() {
-        for area in AC4_AREAS {
-            let place = drop_on(area, area.centre());
-            assert_eq!(place.edge, Edge::Bottom);
-            assert_eq!(place.cell().centre(), area.centre());
         }
     }
 
@@ -866,6 +866,35 @@ mod tests {
                 assert!(!f.overlaps(&cell), "{f:?}");
             }
         }
+    }
+
+    /// #590 review: the sheet is centred above the bubble only at the default place, the bottom
+    /// centre (D-20); a bubble higher on the same vertical centre line, the dead centre included,
+    /// gets the Above rule and leans left (the right half takes the centre line), its right side
+    /// lined up with the bubble's.
+    #[test]
+    fn only_the_bottom_centre_centres_the_sheet() {
+        for area in AC4_AREAS {
+            let c = area.centre();
+            let home = Place::bottom_centre(area);
+            let s = sheet(home, area, SHEET_DEFAULT);
+            assert_close(
+                s.frame.centre().x,
+                home.cell().centre().x,
+                "centred at home",
+            );
+            for y in [c.y, c.y + 150.0, area.bottom() - 200.0] {
+                let place = drop_on(area, pt(c.x, y));
+                assert_eq!(place.edge, Edge::Bottom, "{y}");
+                let s = sheet(place, area, SHEET_DEFAULT);
+                assert_eq!((s.side, s.grip), (PanelSide::Above, Corner::TopLeft), "{y}");
+                assert_close(s.frame.right(), place.cell().right(), "leans left");
+            }
+        }
+        // The dead centre of the laptop: half its height less the bubble's half, the gap and
+        // the margin (456.5 - 48 - 8 - 12), under the 400 pt minimum (Owner to confirm).
+        let s = sheet(drop_on(LAPTOP, LAPTOP.centre()), LAPTOP, SHEET_DEFAULT);
+        assert_eq!(s.frame.size(), size(420.0, 388.5));
     }
 
     /// #590 AC-2: a usable area smaller than the cell never panics; the cell sits at its
@@ -1229,8 +1258,8 @@ mod tests {
                 let g = grip_point(open);
                 let away = |v: f64, c: f64| (v - c).signum();
                 let cc = place.cell().centre();
-                // Centred above the bubble: the bottom centre, or the dead centre (#590).
-                let centred = place.edge == Edge::Bottom && (cc.x - area.centre().x).abs() < 1e-6;
+                // Centred above the bubble only at the bottom centre (D-20).
+                let centred = place == Place::bottom_centre(area);
                 for (dx, dy) in [(-30.0, -40.0), (-20.0, -60.0), (-50.0, -10.0)] {
                     // A centred sheet narrows by twice the move, so it widens here instead of
                     // stopping at the minimum.
@@ -1614,9 +1643,12 @@ mod tests {
                     assert_eq!(s.frame.width, SHEET_DEFAULT.width, "{what}");
                     assert!(s.frame.height <= SHEET_DEFAULT.height, "{what}");
                     // At the dead centre (#590) the room above is half the screen less the
-                    // bubble: under the minimum on the built-in screen (Owner to confirm).
+                    // bubble's half, the gap and the margin: 442 - 68 = 374 on the built-in
+                    // screen (under the minimum; Owner to confirm), 525 - 68 = 457 on the one
+                    // left of it, the whole default on the tall one above.
                     if (row, column) == (1, 1) {
-                        assert_eq!(s.frame.size(), fitted(SHEET_DEFAULT, place, area), "{what}");
+                        let height = [374.0, 457.0, SHEET_DEFAULT.height][index];
+                        assert_eq!(s.frame.height, height, "{what}");
                     } else {
                         assert!(s.frame.height >= SHEET_MIN.height, "{what}");
                     }

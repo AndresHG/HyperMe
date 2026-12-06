@@ -169,10 +169,12 @@ question (2 December 2026).
   the nearest place 12 pt in, keeping where it was let go along that edge; it is never pulled to an
   edge. A bubble let go fully inside gets one place command at the frame it was let go at, so
   nothing visibly moves. The app shall remember that place for that screen arrangement and use it
-  after a restart. What opens from the bubble (R-10, R-48) takes its direction from the edge of the
-  usable area nearest the bubble's centre (bottom on a tie with any other, then top, then left; so
-  the dead centre of a landscape screen counts as the bottom, and on a portrait screen the nearest
-  edge can be a side). With that screen gone, the bubble goes back to the main screen's bottom
+  after a restart. *Proposed, the coordinator's reading, not the owner's words, until he answers
+  (#590 PR, "Owner to confirm"):* what opens from the bubble (R-10, R-48) takes its direction from
+  the edge of the usable area nearest the bubble's centre (bottom on a tie with any other, then
+  top, then left; so the dead centre of a landscape screen counts as the bottom, and on a portrait
+  screen the nearest edge can be a side); the sheet is centred above the bubble only at the
+  default bottom-centre place (D-20). With that screen gone, the bubble goes back to the main screen's bottom
   centre. *Amended 6 December 2026, #590 (owner, 5 December: "when I move Hyper, it automatically
   goes to the closest edge of the screen. I don't like that ... I would like to be able to put Hyper
   in the middle of the screen"; 6 December: "Stay where dropped"). It replaced: "glide (180 ms) to
@@ -802,7 +804,7 @@ choice of a native Swift bubble; QS-11 and QS-12 came with it, and he answered b
 | --- | --- | --- | --- |
 | QS-1 | A box to type to Hyper, at the bottom of the sheet | A: yes, on every tab, as in your picture; it takes the keyboard only when you click into it or use the shortcut. B: no box; hold Fn to ask, type only in Home | Decided by the owner, 2 December 2026: A |
 | QS-2 | How big the sheet is | A: medium, about a third of a laptop screen's width and half its height, with tabs (420 by 520 pt). B: small, one page with no tabs, as planned on 26 November. C: large, most of the screen, as in your picture | Decided by the owner, 2 December 2026: A, and resizable: "the idea of the scenario is that we can resize… You can change the size to whatever you prefer every time." Medium is the starting size; R-38 to R-42 |
-| QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds |
+| QS-3 | Where the bubble lives | A: you can drag it anywhere; it snaps to the nearest edge and stays; everything grows from it; bottom centre to start. B: fixed at the bottom centre (as decided on 26 November, U-8). C: draggable along the bottom edge only | Decided by the owner, 2 December 2026: A, starting at the bottom centre. This changes U-8's "bottom centre"; its "one shape, one place to look" holds. *Amended 6 December 2026 (#590, owner: "Stay where dropped"): it no longer snaps to the nearest edge; it stays where it is let go, kept inside (R-9)* |
 | QS-4 | The keyboard shortcut that opens the sheet with the cursor in the box | A: ⌃⌥Space, changeable. B: ⌥Space (often taken by launchers; unverified for any one app). C: none by default | Decided by the owner, 2 December 2026: A. Changed by the owner, 4 December 2026, "⌥Space instead (Recommended)" (relayed by the 0.2 coordinator), because ⌃⌥Space is macOS's "Select next source in Input menu" with two keyboard layouts, so both would fire: ⌥Space by default, HyperMe warns of a clash, changeable in Settings, with a None choice |
 | QS-5 | What pops up from the bubble without being asked | A: only the morning card, the two nudges (meeting soon, task due) and failures; the rest rings the bubble. B: also a card for each new thing that needs you. C: nothing; everything rings | Decided by the owner, 2 December 2026: A |
 | QS-6 | The alert mark on the bubble | A: the violet ring, no number on the bubble; the count shows on the Waiting tab and when you hover. B: a small red number on the bubble, as in your picture | Decided by the owner, 2 December 2026: A. Changed on 5 December 2026 by D-16: an amber mark with an icon, still no number |
