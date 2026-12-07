@@ -113,7 +113,8 @@ impl SpeechProvider for DeepgramSpeech {
 
     async fn open_live(&self, _label: &str) -> Result<DeepgramLive> {
         let url = listen_url(&self.url, &self.model, &self.languages);
-        let (sink, stream) = ws::connect(&url, &format!("Token {}", self.key)).await?;
+        let (sink, stream) =
+            ws::connect(&url, "Authorization", &format!("Token {}", self.key)).await?;
         let mut collector = Collector {
             stop_at_finalize: !self.wait_for_close,
             ..Collector::default()

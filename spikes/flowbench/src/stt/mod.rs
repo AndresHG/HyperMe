@@ -1,7 +1,9 @@
 //! Speech-to-text behind one trait, so providers can be compared and swapped.
 
 pub mod deepgram;
+pub mod gemini;
 pub mod openai;
+pub mod soniox;
 pub mod speechmatics;
 pub mod ws;
 
