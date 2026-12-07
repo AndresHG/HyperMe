@@ -485,6 +485,9 @@ pub async fn pull_events<C: ToolCaller, T: TaskStore>(
 
     if pull.mirror {
         let closed_at = (now - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
+        // An event that moved onto a refused day is missing from the answer and gone from the
+        // cache, so its task closes like any gone event's: what a refused day shows is what
+        // HyperMe already had there (review of PR 616).
         let gone = before
             .iter()
             .filter(|old| !events.iter().any(|new| new.id == old.id));

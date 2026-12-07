@@ -671,6 +671,9 @@ pub async fn read_range<S: Source>(
             };
             events.retain(kept);
             events.extend(h.events);
+            // This fetch covered the whole range: its answer replaces the last sync's days for
+            // the accounts that answered (review of PR 616).
+            withheld.retain(|(a, _)| !h.answered.contains(a));
             withheld.extend(h.withheld);
             (h.failed, h.offline, h.sign_in, h.scope_missing)
         }
@@ -1850,6 +1853,28 @@ mod tests {
         )
         .await;
         assert_eq!(view.withheld, vec!["Wed 2 Dec".to_owned()]);
+    }
+
+    // Review of PR 616: a range fetch that answered replaces the last sync's withheld days for
+    // that account, so the line never names a day Google answered this time.
+    #[tokio::test]
+    async fn a_fresh_answer_replaces_the_last_syncs_days() {
+        let fake = Fake {
+            marks: vec![("google:work".to_owned(), date!(2026 - 12 - 08))],
+            ..Fake::default()
+        };
+        let slot = Mutex::new(Slot::default());
+        let a = accounts(&["work"]);
+        let view = read(
+            &slot,
+            &fake,
+            &a,
+            date!(2026 - 12 - 07),
+            date!(2026 - 12 - 14),
+            true,
+        )
+        .await;
+        assert!(view.withheld.is_empty(), "{:?}", view.withheld);
     }
 
     // A fetch that failed keeps the cache's events for that account, with the failed line.
