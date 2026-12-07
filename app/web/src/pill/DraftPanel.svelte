@@ -259,7 +259,7 @@
       {:else if card.main}
         <Button variant={card.tone === 'quiet' ? 'default' : 'primary'} onclick={() => commands.cardCommandMain(card.serial)}>{card.main}</Button>
       {/if}
-      <span class="end"><Button onclick={() => commands.cardDismiss()}>Close</Button></span>
+      <span class="end"><Button onclick={() => commands.cardDraftClose(card.serial)}>Close</Button></span>
     {/if}
   </div>
 </div>

@@ -4922,11 +4922,13 @@ test('pill-draft-panel-states', async ({ page }) => {
     expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
     expect(await layoutProblems(page), view.title).toEqual([]);
   }
-  // Writing and Saving: the bar is there, disabled, and Close ends the Draft.
+  // Writing and Saving: the bar is there, disabled, and Close ends the Draft. R-13a: Close sends
+  // the state's serial, so it closes only that state, never a card that took the panel since.
   await page.evaluate((c) => window.__mockEmit('card', c), states[0]);
   for (const name of ['Save', 'Edit', 'More']) await expect(panel.getByRole('button', { name, exact: true })).toBeDisabled();
   await panel.getByRole('button', { name: 'Close' }).click();
-  expect(await page.evaluate(() => window.__mockCalls)).toContain('card_dismiss');
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 10 }]);
+  expect(await page.evaluate(() => window.__mockCalls)).not.toContain('card_dismiss');
   // Drafts off: its button is a plain one.
   await page.evaluate((c) => window.__mockEmit('card', c), states[4]);
   await expect(panel.getByRole('button', { name: 'Open' })).not.toHaveClass(/primary/);

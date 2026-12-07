@@ -256,6 +256,12 @@ export const commands = {
 	 */
 	cardDraftDrop: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_drop", { serial }, options),
 	/**
+	 *  Close on a Draft's state (spec 577 R-13a, R-15c): closes only the state whose command serial
+	 *  the page sends, while it is on the panel, cancelling a running write as Esc does; once
+	 *  another card has taken the panel it does nothing.
+	 */
+	cardDraftClose: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_close", { serial }, options),
+	/**
 	 *  The draft's Edit form lost the keyboard to another app (the page's window blur; review of
 	 *  PR 568): it lets go, so a dictation goes to that app. A click back into the form asks for
 	 *  it again (`card_draft_edit`).

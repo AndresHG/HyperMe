@@ -1538,6 +1538,13 @@ pub fn command_dismissed<S, C, T: hyperme_platform::card_keys::CardKeyTap>(
     }
 }
 
+/// Whether `card`, on the panel, is the command card with `serial`: a click read under another
+/// card acts on nothing (spec 577 R-13a, #545).
+#[cfg(target_os = "macos")]
+pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
+    matches!(card, Some(Card::Command(view)) if view.serial == serial)
+}
+
 /// What a key on a card does.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3739,6 +3746,24 @@ mod draft_card_tests {
         view.sheet_frame = false;
         view.title = "New issue in GitHub · demo/app".into();
         Card::Command(view)
+    }
+
+    /// Spec 577 AC-13 (R-13a, R-15c): Close on a Draft's state acts only while that state's card
+    /// is on the panel: under a ticket card that took its place, another serial or an empty
+    /// panel, it does nothing.
+    #[test]
+    fn ac13_577_close_acts_only_on_its_own_state() {
+        let writing = Card::Command(crate::mail_draft::writing());
+        let Card::Command(view) = &writing else {
+            unreachable!()
+        };
+        let serial = view.serial;
+        assert!(shows_command(Some(&writing), serial));
+        assert!(!shows_command(Some(&writing), serial + 1));
+        let mut ticket = view_of(ticket());
+        ticket.serial = serial + 1;
+        assert!(!shows_command(Some(&Card::Command(ticket)), serial));
+        assert!(!shows_command(None, serial));
     }
 
     /// Spec 577 AC-1 (R-1, R-1a, R-4, R-19): a Draft at every state, "Writing…" and "Saving…"

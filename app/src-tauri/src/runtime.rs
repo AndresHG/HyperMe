@@ -2151,6 +2151,19 @@ pub fn card_dismiss(app: AppHandle) {
 /// "Later" or Esc on the card `serial` (a key), or on the one on screen (`None`, a click).
 /// Returns whether it acted: `false` when the key's card is no longer on screen (#545).
 pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
+    dismiss_card_when(app, serial, |_| true)
+}
+
+/// [`dismiss_card`], acting only while `shown` holds for what is on the panel, checked under
+/// each lock that acts.
+fn dismiss_card_when(
+    app: &AppHandle,
+    serial: Option<u64>,
+    shown: impl Fn(&Shared) -> bool,
+) -> bool {
+    if !shown(&lock(app)) {
+        return false;
+    }
     // "Later" answers a card that rose on its own: it leaves no mark (spec 391, R-31).
     if !own_answered(app, serial) {
         return false;
@@ -2160,6 +2173,9 @@ pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
     let (dropped, parked) = {
         let mut shared = lock(app);
         let shared = &mut *shared;
+        if !shown(shared) {
+            return false;
+        }
         // Spec 577 R-15c: closing "Writing a draft…" ends that Draft: its write's result is
         // dropped when it comes, and one already parked behind the state goes now (W3).
         let parked =
@@ -2179,8 +2195,19 @@ pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
     for step in [dropped, parked].into_iter().flatten() {
         crate::voice_commands::dropped(app, step);
     }
-    settle_for(app, serial);
+    settle_when(app, |shared| shown(shared) && shared.card.answers(serial));
     true
+}
+
+/// Close on a Draft's state (spec 577 R-13a, R-15c): closes only the state whose command serial
+/// the page sends, while it is on the panel, cancelling a running write as Esc does; once
+/// another card has taken the panel it does nothing.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_draft_close(app: AppHandle, serial: u64) {
+    let _ = dismiss_card_when(&app, None, |shared| {
+        pill::shows_command(shared.card.card(), serial)
+    });
 }
 
 /// Drop on a Draft (spec 577 R-15a, R-13a): only the Draft whose command serial the page sends,
