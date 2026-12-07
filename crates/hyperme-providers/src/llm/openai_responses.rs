@@ -63,13 +63,18 @@ impl fmt::Debug for OpenAiResponses {
 }
 
 impl OpenAiResponses {
-    /// A model on its own host (R-7: a native protocol does not share cleanup's until slice 3).
-    /// `key` comes from the keychain.
+    /// A model on its own host (R-7). `key` comes from the keychain.
     pub fn new(provider: &str, endpoint: &str, model: &str, key: &str) -> Result<Self, Error> {
-        Ok(OpenAiResponses {
-            host: ChatHost::new(provider, endpoint, key)?,
+        Ok(Self::on(ChatHost::new(provider, endpoint, key)?, model))
+    }
+
+    /// A model on an existing host, sharing its connections: cleanup's, when the task is on the
+    /// same provider and endpoint (R-7, AC-32).
+    pub fn on(host: ChatHost, model: &str) -> Self {
+        OpenAiResponses {
+            host,
             model: model.to_owned(),
-        })
+        }
     }
 
     pub fn host(&self) -> &ChatHost {
@@ -234,9 +239,9 @@ impl LanguageModel for OpenAiResponses {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.body(request)?;
-        let response = send(&self.host, "responses", &body, &self.model).await?;
+        let response = send(&self.host, request.role, "responses", &body, &self.model).await?;
         if !request.stream {
-            let answer = whole(&self.host, response).await?;
+            let answer = whole(&self.host, request.role, response).await?;
             if let Some(error) = self.unfinished(&answer) {
                 return Err(error);
             }
@@ -261,7 +266,8 @@ impl LanguageModel for OpenAiResponses {
             return Ok(());
         }
         let mut called = false;
-        read_events(&self.host, &self.model, true, response, |event| {
+        let (host, role, model) = (&self.host, request.role, self.model.as_str());
+        read_events(host, role, model, true, response, |event| {
             match event["type"].as_str().unwrap_or_default() {
                 "response.output_text.delta" => {
                     if let Some(text) = event["delta"].as_str().filter(|t| !t.is_empty()) {

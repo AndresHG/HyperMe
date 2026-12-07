@@ -313,7 +313,7 @@ fn the_default_models_share_the_cleanup_host() {
     keys.set("groq", KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
     let models = any::command_models(&config, &keys, &cleanup).unwrap();
-    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    let chat = cleanup.main();
     assert_eq!(models.fields.model(), "openai/gpt-oss-20b");
     assert_eq!(models.classifier.model(), config.cleanup.model);
     assert!(
@@ -345,7 +345,7 @@ async fn another_provider_gets_its_own_host_and_warms_it() {
     keys.set("openai", KEY).unwrap();
     let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
     let models = any::command_models(&config, &keys, &cleanup).unwrap();
-    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    let chat = cleanup.main();
     assert!(!models.fields.host().shares_connections_with(chat.host()));
     models.fields.warm().await.unwrap();
     assert!(requests.lock().unwrap()[0].starts_with("GET /v1/models"));

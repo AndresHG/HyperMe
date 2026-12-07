@@ -28,7 +28,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::{
-    Calls, REFUSED_CALL, ROLE, arguments, checked, cut_off, read_events, reported, test_request,
+    Calls, REFUSED_CALL, arguments, checked, cut_off, read_events, reported, test_request,
     unsendable, whole,
 };
 use crate::chat::ChatHost;
@@ -56,7 +56,7 @@ impl OpenAiChat {
     }
 
     /// A model on an existing host, sharing its connections: cleanup's, when the task is on the
-    /// same provider and endpoint (R-7, AC-20).
+    /// same provider and endpoint (R-7, AC-32).
     pub fn on(host: ChatHost, model: &str) -> Self {
         OpenAiChat {
             host,
@@ -115,7 +115,9 @@ impl OpenAiChat {
         let mut body = json!({"model": self.model, "messages": messages});
         if request.stream {
             body["stream"] = json!(true);
-            body["stream_options"] = json!({"include_usage": true});
+            if request.usage {
+                body["stream_options"] = json!({"include_usage": true});
+            }
         }
         match &request.reasoning {
             ReasoningWire::Omit => {}
@@ -179,7 +181,10 @@ impl LanguageModel for OpenAiChat {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.body(request)?;
-        let response = self.host.post(ROLE, "chat/completions", &body).await?;
+        let response = self
+            .host
+            .post(request.role, "chat/completions", &body)
+            .await?;
         // Groq checks a required call against the schema and refuses a bad one this way: an
         // answer with no call to read (spec 27, AC-4f), not a failure.
         let forced = request.tool_choice == ToolChoice::Required && !request.tools.is_empty();
@@ -196,7 +201,7 @@ impl LanguageModel for OpenAiChat {
         }
         let response = checked(&self.host, response, &self.model).await?;
         if !request.stream {
-            let answer = whole(&self.host, response).await?;
+            let answer = whole(&self.host, request.role, response).await?;
             let message = &answer["choices"][0]["message"];
             if let Some(text) = message["content"].as_str().filter(|t| !t.is_empty()) {
                 on_event(Event::Text(text.to_owned()));
@@ -221,7 +226,8 @@ impl LanguageModel for OpenAiChat {
         let mut calls = Calls::new();
         let mut finished = None;
         // A stream without `[DONE]` ends as it did before the layer.
-        read_events(&self.host, &self.model, false, response, |chunk| {
+        let (host, role, model) = (&self.host, request.role, self.model.as_str());
+        read_events(host, role, model, false, response, |chunk| {
             if let Some(error) = chunk.get("error") {
                 let what = error["message"].as_str().unwrap_or("an error");
                 return Err(reported(&self.host, &self.model, what));

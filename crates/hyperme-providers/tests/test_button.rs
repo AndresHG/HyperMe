@@ -5,16 +5,20 @@ mod chat_server;
 
 use chat_server::*;
 use hyperme_core::config::Config;
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::{Error, ErrorKind};
-use hyperme_providers::cleanup::ChatCleanup;
+use hyperme_providers::any;
+use hyperme_providers::cleanup::Cleaner;
 
 const KEY: &str = "sk-not-a-real-key-for-tests";
 
-fn cleanup(base: &str, model: &str) -> ChatCleanup {
-    let mut config = Config::default().cleanup;
-    config.endpoint = base.to_owned();
-    config.model = model.to_owned();
-    ChatCleanup::new(&config, KEY).unwrap()
+fn cleanup(base: &str, model: &str) -> Cleaner {
+    let mut config = Config::default();
+    config.cleanup.endpoint = base.to_owned();
+    config.cleanup.model = model.to_owned();
+    let keys = MemorySecretStore::default();
+    keys.set("groq", KEY).unwrap();
+    any::cleanup(&config, &keys).unwrap()
 }
 
 fn assert_no_key(error: &Error) {
