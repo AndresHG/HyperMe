@@ -69,6 +69,9 @@ pub fn most_urgent(kinds: impl IntoIterator<Item = WaitingKind>) -> WaitingKind 
 pub enum Group {
     Today,
     Waiting,
+    /// A parked Draft (spec 577 R-8e): no look clears it; it goes when the Draft comes back or
+    /// ends.
+    Parked,
 }
 
 /// One thing that may be unseen: a stable key (the same thing keeps its key across reads), its
@@ -103,6 +106,8 @@ pub struct Mark {
     /// Keys that arrived after the first read and are not seen yet: while any is, the ring
     /// breathes (R-12). Forgotten when seen or gone.
     arrived: BTreeSet<String>,
+    /// Keys the read that holds them takes in without breathing ([`Mark::arrive_quietly`]).
+    quiet: BTreeSet<String>,
     sent_kind: WaitingKind,
     sent_ring: (bool, bool),
 }
@@ -121,6 +126,7 @@ impl Mark {
             seen: BTreeSet::new(),
             started: false,
             arrived: BTreeSet::new(),
+            quiet: BTreeSet::new(),
             sent_kind: WaitingKind::None,
             sent_ring: (false, false),
         }
@@ -132,7 +138,11 @@ impl Mark {
         if self.started {
             let new: Vec<String> = items
                 .iter()
-                .filter(|i| !before.contains(i.key.as_str()) && !self.seen.contains(&i.key))
+                .filter(|i| {
+                    !before.contains(i.key.as_str())
+                        && !self.seen.contains(&i.key)
+                        && !self.quiet.contains(&i.key)
+                })
                 .map(|i| i.key.clone())
                 .collect();
             self.arrived.extend(new);
@@ -140,13 +150,26 @@ impl Mark {
         self.started = true;
         self.items = items.to_vec();
         let now: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
+        // A quiet key goes once a read has taken it in, never to a read in flight without it.
+        self.quiet.retain(|k| !now.contains(k.as_str()));
         self.seen.retain(|k| now.contains(k.as_str()));
         self.arrived.retain(|k| now.contains(k.as_str()));
         self.sends()
     }
 
+    /// The [`Mark::update`] that first holds `key` takes it in as waiting and unseen, but not as an arrival, so
+    /// the ring does not breathe and the moment does not play for it: a Draft the owner set aside
+    /// himself (spec 577 R-8e, Q-5; the style coordinator's answer 5). It lasts until a read
+    /// holds the key, so a read already in flight without it does not use it up.
+    pub fn arrive_quietly(&mut self, key: &str) {
+        self.quiet.insert(key.to_owned());
+    }
+
     /// The owner looked at `group` (R-13): everything in it now is seen.
     pub fn look(&mut self, group: Group) -> Sends {
+        if group == Group::Parked {
+            return self.sends();
+        }
         for item in self.items.iter().filter(|i| i.group == group) {
             self.seen.insert(item.key.clone());
             self.arrived.remove(&item.key);

@@ -68,6 +68,9 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 

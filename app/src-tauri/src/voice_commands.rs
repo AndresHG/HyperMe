@@ -1121,6 +1121,9 @@ async fn undo_done(
                     similar: Vec::new(),
                     note: None,
                     draft: None,
+                    sheet_frame: false,
+                    working: None,
+                    keys_until: None,
                 },
             )
         }
@@ -1705,6 +1708,9 @@ fn notice(title: &str, line: &str) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1748,6 +1754,9 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         similar: Vec::new(),
         note: Some(said.words.clone()),
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     };
     (Step::Unclear { command, said }, view)
 }
@@ -1765,6 +1774,9 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1781,6 +1793,9 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1814,6 +1829,9 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -1848,6 +1866,9 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         similar: Vec::new(),
         note: None,
         draft: None,
+        sheet_frame: false,
+        working: None,
+        keys_until: None,
     }
 }
 
@@ -2023,7 +2044,7 @@ mod tests {
         // ↵ tries again, ⌘↵ pastes, Esc drops: nothing on its own.
         use hyperme_platform::card_keys::CardKey;
         assert_eq!(
-            crate::pill::Card::Command(card).keys(),
+            crate::pill::Card::Command(card).keys(0),
             [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
         );
 
@@ -2031,7 +2052,7 @@ mod tests {
         // coordinator, 5 December 2026: a plain Undo that still fired on ↵ would repeat the slip).
         assert_eq!(
             crate::pill::Card::Command(done_card("Added", vec!["Check the mark".to_owned()]))
-                .keys(),
+                .keys(0),
             [CardKey::CmdZ, CardKey::Escape]
         );
 

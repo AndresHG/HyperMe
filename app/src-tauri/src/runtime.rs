@@ -1616,7 +1616,8 @@ fn hold_card_keys(app: &AppHandle) {
         if crate::gate391::on() {
             return Vec::new();
         }
-        card.keys()
+        // Spec 577 R-10, R-12a: a draft panel state's key window is read now.
+        card.keys(unix_ms())
     };
     let handle = app.clone();
     // Each event carries its card's serial: one from a card that was replaced is ignored.
@@ -1639,6 +1640,11 @@ fn hold_card_keys(app: &AppHandle) {
     }
 }
 
+/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a).
+fn unix_ms() -> u64 {
+    (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64
+}
+
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
     use hyperme_platform::card_keys::CardEvent;
@@ -1658,7 +1664,10 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
         }
         match &event {
             CardEvent::Key(key) => (
-                shared.card.card().and_then(|card| card.answer(*key)),
+                shared
+                    .card
+                    .card()
+                    .and_then(|card| card.answer(*key, unix_ms())),
                 shared.command.current(),
             ),
             CardEvent::Released | CardEvent::Lost => {
@@ -2331,16 +2340,27 @@ pub fn card_draft_apply(
         _ => return Err(gone()),
     };
     // Built first, kept only when it worked (review of PR 470).
-    let (edited, mut view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
+    let (edited, view) = crate::mail_draft::apply_edit(&card, &to, &subject, &text, |c| {
         crate::mail_draft::rebuilt(&app, c)
     })?;
-    match lock(&app).command.step_for_mut(serial) {
-        Some(crate::voice_commands::Step::Mail {
-            step: crate::mail_draft::Step::Card(card),
-            ..
-        }) => **card = edited,
-        _ => return Err(gone()),
-    }
+    let mut view = {
+        let mut shared = lock(&app);
+        match shared.command.step_for_mut(serial) {
+            Some(crate::voice_commands::Step::Mail {
+                step: crate::mail_draft::Step::Card(card),
+                ..
+            }) => **card = edited,
+            _ => return Err(gone()),
+        }
+        // Spec 577 R-12: typed, restored and the key window carry over, and ⌘↵ counts as
+        // typed, so the rebuilt preview never takes its keys back.
+        match shared.card.card() {
+            Some(pill::Card::Command(old)) if old.serial == serial => {
+                pill::draft_rebuilt(old, view, true)
+            }
+            _ => view,
+        }
+    };
     view.serial = serial;
     end_edit(&app, view);
     Ok(())
@@ -2596,7 +2616,7 @@ fn after_kept_panel(app: &AppHandle) -> bool {
 /// A draft's card is about to leave the panel for another card (issue 561, Q-3): while its Edit
 /// form is open, it is parked with what was typed, and its step with it, instead of being
 /// dropped. Called under the lock, before the card is replaced; returns the step to drop, if
-/// any (one not parked, or an older parked draft).
+/// any (one not parked, or one the parked draft keeps out).
 fn park_draft(
     shared: &mut Shared,
     step: crate::voice_commands::Step,
@@ -2608,17 +2628,15 @@ fn park_draft(
     }
 }
 
-/// Parks a draft's step and card; an older parked draft is returned to be dropped.
+/// Parks a draft's step and card, unless a draft is parked already: that one is never dropped
+/// (spec 577 R-5a), and this one's step is returned to be dropped.
 fn park(
     shared: &mut Shared,
     step: crate::voice_commands::Step,
     view: pill::CommandView,
 ) -> Option<crate::voice_commands::Step> {
     shared.draft_buffer = None;
-    shared
-        .parked_draft
-        .replace((step, view))
-        .map(|(older, _)| older)
+    pill::park_into(&mut shared.parked_draft, (step, view)).map(|(step, _)| step)
 }
 
 /// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and
@@ -3169,12 +3187,18 @@ pub fn pill_clicked(app: AppHandle) {
 /// and checked again under the lock that changes it (issue 410).
 pub fn bubble_clicked(app: &AppHandle) {
     use crate::sheet_panel::{Click, Close, on_click};
-    let (kind, busy) = {
+    let (kind, busy, draft) = {
         let shared = lock(app);
-        (shared.view.as_ref().map(|v| v.kind), shared.busy)
+        (
+            shared.view.as_ref().map(|v| v.kind),
+            shared.busy,
+            shared.card.card().is_some_and(pill::Card::sheet_frame),
+        )
     };
-    match on_click(kind, busy) {
-        Click::OpenSheet => {
+    match on_click(kind, busy, draft) {
+        // Spec 577 R-16: parking the Draft first is wired in slice 2; until then the sheet opens
+        // over it as over any card.
+        Click::OpenSheet | Click::ParkAndOpenSheet => {
             open_sheet(app, false);
         }
         Click::CloseSheet => close_sheet(app, Close::Bubble),

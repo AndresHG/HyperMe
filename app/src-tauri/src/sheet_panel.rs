@@ -24,18 +24,24 @@ pub const POINTER_POLL: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Click {
     OpenSheet,
+    /// A Draft shows (spec 577 R-16): it is parked, the sheet opens, and the Draft comes back
+    /// when the sheet closes.
+    ParkAndOpenSheet,
     CloseSheet,
     /// A dictation records or works: hover, click and drag do nothing then (AC-11).
     Nothing,
 }
 
 /// A click on the bubble with `view` on the pill's panel: the sheet closes when it is open,
-/// opens otherwise (from rest, its label or a card), and nothing happens during a dictation.
-pub fn on_click(view: Option<&str>, busy: bool) -> Click {
+/// opens otherwise (from rest, its label or a card; over a draft panel state, `draft`, the Draft
+/// is parked first), and nothing happens during a dictation.
+pub fn on_click(view: Option<&str>, busy: bool, draft: bool) -> Click {
     if view == Some(KIND) {
         Click::CloseSheet
     } else if busy {
         Click::Nothing
+    } else if draft {
+        Click::ParkAndOpenSheet
     } else {
         Click::OpenSheet
     }
@@ -389,18 +395,26 @@ mod tests {
 
     use super::*;
 
+    /// Spec 577 AC-15 (R-16): a click on Hyper while a Draft shows parks it and opens the sheet;
+    /// during a dictation it still does nothing.
+    #[test]
+    fn a_click_over_a_draft_parks_it_and_opens_the_sheet() {
+        assert_eq!(on_click(Some("card"), false, true), Click::ParkAndOpenSheet);
+        assert_eq!(on_click(Some("card"), true, true), Click::Nothing);
+    }
+
     /// AC-11, R-4, R-43: a click on the bubble opens the sheet from rest, its hover label or a
     /// card, closes it when it is open, and does nothing while a dictation records or works.
     #[test]
     fn a_click_opens_the_sheet_closes_it_or_does_nothing_while_busy() {
         for view in [None, Some("idle"), Some("hint"), Some("card")] {
-            assert_eq!(on_click(view, false), Click::OpenSheet, "{view:?}");
+            assert_eq!(on_click(view, false, false), Click::OpenSheet, "{view:?}");
         }
-        assert_eq!(on_click(Some("sheet"), false), Click::CloseSheet);
+        assert_eq!(on_click(Some("sheet"), false, false), Click::CloseSheet);
         // Closing stays possible whatever else happens.
-        assert_eq!(on_click(Some("sheet"), true), Click::CloseSheet);
+        assert_eq!(on_click(Some("sheet"), true, false), Click::CloseSheet);
         for view in [Some("recording"), Some("working"), Some("locked"), None] {
-            assert_eq!(on_click(view, true), Click::Nothing, "{view:?}");
+            assert_eq!(on_click(view, true, false), Click::Nothing, "{view:?}");
         }
     }
 

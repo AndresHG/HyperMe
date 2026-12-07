@@ -113,8 +113,10 @@ Function names belong to section 7; the requirements say what the user sees.
 - **R-8d.** At every moment at most one field of the panel shall hold the keyboard.
 - **R-8e.** While a Draft is parked, Hyper shall show its waiting mark until the Draft comes back
   or ends (Q-5).
-- **R-8f.** While a Draft shows, cards that rise on their own (the morning card, alerts) shall
-  wait, and rise when the Draft ends or is parked by the user's own action.
+- **R-8f.** While a Draft shows or is parked, cards that rise on their own (the morning card,
+  alerts) shall wait, and a held card shall rise when the Draft ends, or when the panel is free
+  with no Draft shown or parked (amended after the critic of slice 1, 7 December 2026, section
+  14).
 
 ### Keys and focus
 
@@ -210,9 +212,9 @@ the mock. *(live)*: the owner's check on the installed app.
   Nobody after the restore until a click; never two at once. (R-8b, R-8c, R-8d, R-9a)
 - **AC-9** *(pure)* The waiting-mark rule reports the parked Draft's key while it is parked, and not
   once it is restored or ended. (R-8e)
-- **AC-10** *(pure)* `holds_rising` is true while a Draft view shows and false otherwise; a held
-  morning card rises when the Draft ends (saved, dropped, drafts off) and when the user's own action
-  parks it, not only when the sheet ends. (R-8f)
+- **AC-10** *(pure)* `holds_rising` is true while a Draft view shows or a Draft is parked, and false
+  otherwise; a held morning card rises when the Draft ends (saved, dropped, drafts off), or when the
+  panel is free with no Draft shown or parked, never over the card that parked it. (R-8f)
 - **AC-11** *(pure)* `Card::keys` for a Draft view: preview, not typed, under 60 s, To set: ↵, ⌘K,
   Esc; To empty: no ↵; form open: none; typed (also typed then cancelled, also restored with
   `typed`): none; typed then applied with ⌘↵: none; restored, Edit, then ⌘↵ with no change: none;
@@ -297,9 +299,11 @@ lose a Draft.
   parked, declares the card's keys again at 60 s, so the tap is released then and not at the next
   key press (R-12, R-21).
 - `sheet_panel::on_click` gains `Click::ParkAndOpenSheet` for a Draft view.
-- `holds_rising(view)` is true for the sheet and for a Draft's `sheet_frame` card. `rise_held`
-  runs today only from `hide_as` when the sheet ended; it also runs when a Draft ends (saved after
-  its linger, dropped, drafts off, the switch off) and when the user's own action parks it.
+- `holds_rising(view, card, parked)` is true for the sheet, for a Draft's `sheet_frame` card, and
+  while the parking slot is full. `rise_held` runs today only from `hide_as` when the sheet ended;
+  it also runs when a Draft ends (saved after its linger, dropped, drafts off, the switch off) and
+  when the panel is free with no Draft shown or parked, never when a park leaves a "Hyper, …" card
+  on the panel.
 - The restore after a dictation has a trigger: today a dictation that ends with a card on the panel
   gets `Change::Keep` from `dictation_panel`, which does nothing, and `after_kept_panel` runs only
   from `hide_as` and `settle_when`'s bead path. So when the dictation reaches `Status::Idle` and the
@@ -493,8 +497,8 @@ It is three months later and this failed. Why?
 
 | # | Slice | Proves | Reviews |
 | --- | --- | --- | --- |
-| 1 | Pure rules: `card_frame`, `sheet_frame` on the views, `draft_request`, `parked_draft` for preview Drafts, `on_click`'s park, `holds_rising`, keys with `typed` and the 60 s window, the linger rule, the waiting-mark key, one holder through park and restore | AC-1, AC-3 to AC-11, AC-14 to AC-16 | Two (keys and dictation) |
-| 2 | Wiring in `runtime.rs` and `mail_draft::card_view`: show, park on every path, restore at the sheet frame, the switch-off rule, save by click, Drop by its serial (key answers carry theirs since PR 578) | AC-6a, AC-12, AC-13, AC-17 | Two (keys and dictation) |
+| 1 | Pure rules: `card_frame`, `sheet_frame` on the views, `draft_request`, `parked_draft` for preview Drafts, `on_click`'s park, `holds_rising`, keys with `typed` and the 60 s window, the linger rule, the waiting-mark key, one holder through park and restore | AC-1, AC-4, AC-6 (pure), AC-9, AC-10 (`holds_rising`), AC-11, AC-14 (linger), AC-15 (`on_click` and the drag frame); AC-7's `parked_draft` half. AC-3 and AC-5 stay proved by existing tests: `sheet_panel::each_close_cause_closes_the_sheet_once` (a `card` view ends the sheet) for AC-3; `sheet_panel::the_target_is_the_field_holding_the_keyboard_at_the_first_status`, `sheet_panel::words_go_to_the_latched_target_and_never_into_the_panel` and `pill::a_dictation_leaves_the_sheet_or_a_card_on_the_panel` for AC-5 | Two (keys and dictation) |
+| 2 | Wiring in `runtime.rs` and `mail_draft::card_view`: show, park on every path, restore at the sheet frame, the switch-off rule, save by click, Drop by its serial (key answers carry theirs since PR 578) | AC-6a, AC-7 (every path), AC-8, AC-10 (the rise), AC-12, AC-13, AC-14 (close once, switch off, R-15c), AC-15 (the sheet's close restores), AC-16, AC-17 | Two (keys and dictation) |
 | 3 | Page: `DraftPanel.svelte` from `Card.svelte`'s draft markup, the style coordinator's look, page tests moved | AC-2 | One |
 | 4 | Live check on the owner's Mac, through the screen queue | AC-18 | — |
 
@@ -660,6 +664,21 @@ A5 and B-new closed; N1 to N3 handled. Three non-blocking gaps, worded in:
 | W1 | The restore gate "the writing state is still the card on screen" strands a Draft when a dictation's message ("nothing heard") replaced the writing state: after its linger `hide_as` calls `after_kept_panel` with an empty panel, and the gate parks the Draft again every time | Section 7: the gate is "the panel is empty, or the parked Draft's own writing state is on it" |
 | W2 | `writing` cleared only "when its card is armed" stays set for good after an R-7c or R-7d result is parked | Section 7: cleared whenever the result is delivered (armed, parked, failed, or discarded by the cancel mark) |
 | W3 | The cancel mark must belong to its request, or a new request resets it and a closed write reappears beside the new Draft; a close after R-7c parked the result must drop that parked Draft | R-15c's second sentence; section 7: a mark per request, and a close drops a parked result |
+
+### Critic of slice 1 (clean context, PR 633, 7 December 2026)
+
+Two independent reviews of slice 1: one MERGE, one FIX FIRST. Each finding and its answer:
+
+| # | Finding | Answer |
+| --- | --- | --- |
+| S1 | A parked Draft's mark was in Today's group, so the look at Today when the sheet opens after a click park cleared it (R-8e) | A group no look clears (`Group::Parked`); `parked_mark` uses it |
+| S2 | A quiet key was dropped by any read, so a read already in flight used it up and the moment played | A quiet key goes only once a read holds it |
+| S3 | `runtime::park` still replaced a parked Draft, a live path now that previews park (R-5a) | `park` goes through `pill::park_into` |
+| S4 | ⌘↵ rebuilt the view without its flags, a live path | `card_draft_apply` wraps it in `pill::draft_rebuilt(old, new, true)` |
+| S5 | `Card::answer` did not check the window, so only a timer stood between ↵ and a save | `answer` takes the time and answers only keys `keys` holds then |
+| S6 | `rise_held` on a park by a "Hyper, …" card would show the morning card over the card he just asked for | R-8f and AC-10 amended: held cards also wait while a Draft is parked, and rise when the Draft ends or the panel is free with no Draft shown or parked; `holds_rising` takes `parked` |
+| S7 | `on_ready`'s caller could tell the writing state from the saving state only by its title | `CommandView.working` names the step; `is_writing` reads it |
+| S8 | Slice 1 claimed AC halves it does not prove | Section 11 lists only what each slice proves; AC-8 and AC-16 move to slice 2's runtime tests |
 
 The architect pass is closed. The owner answered section 12 on 6 December 2026 ("All as
 proposed"). He approved the spec on the same day, in his words: "Spec 577 approved". The
