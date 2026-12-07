@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hyperme_quality::replay::{Pasted, Replayed};
+use hyperme_quality::replay::{NOTHING_HEARD, Pasted, Replayed};
 use hyperme_quality::report::{gold_draft, markdown, summarise, table, texts};
 use hyperme_quality::set::Lang;
 
@@ -143,4 +143,25 @@ fn rows_score_the_speech_transcript_too() {
     assert!(table(&rows).contains("| Speech edits per 100 |"));
     let no_gold = summarise(&results, &BTreeMap::new(), &[]);
     assert_eq!(no_gold[0].speech_gold, None);
+}
+
+/// Spec 267, AC-13 (owner, 7 December 2026): where the right result is no text, an engine that
+/// heard nothing passed, zero-edit; where the gold text is not empty, nothing heard still fails.
+#[test]
+fn nothing_heard_passes_against_an_empty_gold_text_only() {
+    let heard_nothing = |sample: &str| Replayed {
+        sample: sample.to_owned(),
+        lang: Lang::of_sample(sample),
+        raw: None,
+        outcome: Err(NOTHING_HEARD.to_owned()),
+    };
+    let results = vec![heard_nothing("en-h1"), heard_nothing("es-h2")];
+    let gold = BTreeMap::from([
+        ("en-h1".to_owned(), String::new()),
+        ("es-h2".to_owned(), "Hola.".to_owned()),
+    ]);
+    let rows = summarise(&results, &gold, &[]);
+    let (es, en) = (&rows[0], &rows[1]);
+    assert_eq!((en.label, en.failed, en.gold), ("en", 0, Some((1, 1, 0.0))));
+    assert_eq!((es.label, es.failed, es.gold), ("es", 1, None));
 }

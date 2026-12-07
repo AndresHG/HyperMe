@@ -21,6 +21,9 @@ serde_ignored = "0.1.14"
 # Edit distance for a probable typo among the config's unknown keys (#327). Already in the tree
 # through clap; MIT.
 strsim = "0.11.1"
+# join_all for a calendar range Google refused as withheld, asked again day by day at once
+# (issue #615). Already a workspace dependency through the MCP client; MIT OR Apache-2.0.
+futures-util.workspace = true
 # The state machine is one async task: channels, timers and select!; it never starts a runtime.
 # rt: only for spawn_blocking, the selection probe off the recording path (spec 151, R-1).
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

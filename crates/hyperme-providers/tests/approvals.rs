@@ -612,6 +612,45 @@ async fn only_a_named_not_found_reaches_the_sync_as_not_found() {
     }
 }
 
+/// Issue #615, AC-1: an error result whose text says the request is restricted by data
+/// protection (Google's words for a withheld calendar event, as recorded live on 6 December
+/// 2026) reaches the sync as `Withheld`; another error text stays an ordinary failure.
+#[tokio::test]
+async fn a_data_protection_refusal_reaches_the_sync_as_withheld() {
+    let saying = |text: &str| {
+        json!({
+            "resultType": "complete",
+            "isError": true,
+            "content": [{"type": "text", "text": text}],
+        })
+    };
+    let cases = [
+        (
+            saying(
+                "Cannot complete request because one or more events are restricted by DLP or \
+                 grounding policies.",
+            ),
+            true,
+        ),
+        (saying("Internal error."), false),
+    ];
+    for (result, withheld) in cases {
+        let (mcp, server) = world(Kind::Stateless).await;
+        mcp.script(vec![result.clone()]);
+        let caller = McpCaller::new(vec![server], allow(&[READ_TOOL]));
+        let error = caller.call(SERVER, READ_TOOL, json!({})).await.unwrap_err();
+        assert_eq!(
+            error == SyncError::Withheld,
+            withheld,
+            "{result}: {error:?}"
+        );
+        assert!(
+            !error.to_string().contains("DLP"),
+            "never the server's words"
+        );
+    }
+}
+
 /// Spec 381's thread read: the Google preset's mail pull, which reads a thread with get_thread.
 fn mail_pull() -> hyperme_core::registry::Pull {
     let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
