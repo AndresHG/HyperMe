@@ -1173,7 +1173,7 @@ mod app {
     pub fn switch_changed(app: &AppHandle) {
         let on = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
         if !on {
-            crate::runtime::drop_command_if(app, closes_on_switch_off);
+            crate::runtime::close_on_switch_off(app, closes_on_switch_off);
         }
     }
 }

@@ -2008,11 +2008,10 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes the command card's step off the screen when `which` holds for it, ending it as
-/// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card). A parked Draft it
-/// holds for is dropped too, and a "Writing a draft…" state closes with its write's result
-/// (spec 577 R-15b).
-pub fn drop_command_if(app: &AppHandle, which: impl Fn(&crate::voice_commands::Step) -> bool) {
+/// The 0.3 switch turned off (spec 381 R-2, spec 577 R-15b): the command card's step goes when
+/// `which` holds for it (a Draft's or an event's), a parked Draft it holds for is dropped, and a
+/// "Writing a draft…" state closes with its write's result, since the switch ends every Draft.
+pub fn close_on_switch_off(app: &AppHandle, which: impl Fn(&crate::voice_commands::Step) -> bool) {
     let (dropped, parked, writing) = {
         let mut shared = lock(app);
         let parked = shared

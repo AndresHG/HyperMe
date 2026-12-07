@@ -808,13 +808,13 @@ mod tests {
         assert!(dismiss.contains("writing_shown(shared)"));
         assert!(dismiss.contains("draft_writes.cancel()"));
         assert!(dismiss.contains("parked_draft.take()"));
-        let off = body(runtime, "pub fn drop_command_if(");
+        let off = body(runtime, "pub fn close_on_switch_off(");
         assert!(off.contains(".parked_draft\n            .take_if("));
         assert!(off.contains("draft_writes.cancel()"));
         let mail = include_str!("mail_draft.rs");
         assert!(
             body(mail, "pub fn switch_changed(")
-                .contains("drop_command_if(app, closes_on_switch_off)")
+                .contains("close_on_switch_off(app, closes_on_switch_off)")
         );
     }
 
