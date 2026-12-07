@@ -748,12 +748,12 @@ mod tests {
     #[test]
     fn ac7_577_every_replacement_path_parks_the_draft_first() {
         let runtime = include_str!("runtime.rs");
-        let park = body(runtime, "fn take_or_park(");
+        let park = body(runtime, "fn take_step(");
         // A Draft on its way back counts too, and the panel's close parks it (R-8a).
-        assert!(park.contains("shared.restoring.take()"));
-        assert!(body(runtime, "fn hide_as(").contains("shared.restoring.take()"));
+        assert!(park.contains(".restoring\n        .take()"));
+        assert!(body(runtime, "fn hide_as(").contains("take_step(app, &mut shared, None)"));
         let parked = body(runtime, "fn draft_parked(");
-        assert!(parked.contains("shared.restoring.is_some()"));
+        assert!(parked.contains(".restoring"));
         for path in [
             "pub fn draft_asked(",
             "fn rise_held_when_free(",
@@ -764,15 +764,13 @@ mod tests {
                 "{path}"
             );
         }
-        let read = park
-            .find("pill::replaced_draft(")
-            .expect("the park is read");
+        let read = park.find("pill::parked_draft(").expect("the park is read");
         assert!(read < park.find("command.take()").expect("the step is taken"));
         let card = body(runtime, "fn show_card_as(");
-        assert!(card.contains("take_or_park(app, &mut shared, called)"));
+        assert!(card.contains("take_step(app, &mut shared, Some(called))"));
         let sheet = body(runtime, "fn show_when(");
         let parks = sheet
-            .find("take_or_park(app, &mut shared, true)")
+            .find("take_step(app, &mut shared, shown_parks)")
             .expect("the sheet parks");
         assert!(parks < sheet.find("card_replaced(&mut shared)").unwrap());
         let command = body(runtime, "fn arm_command_card(");
@@ -786,6 +784,37 @@ mod tests {
         );
         // The page's Edit form typing marks the Draft typed (R-12).
         assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
+    }
+
+    /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
+    /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
+    /// named site: the switch off (`take_if`, a deliberate drop), the done card's timer
+    /// (serial-checked) and a second Draft asked for (the open one shown again). A new raw take
+    /// elsewhere fails here.
+    #[test]
+    fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        let runtime = include_str!("runtime.rs");
+        let allowed = [
+            ("fn take_step(", 1),
+            ("fn arm_command_card(", 1),
+            ("pub fn draft_asked(", 1),
+        ];
+        let total = squash(runtime).matches("command.take()").count();
+        let mut named = 0;
+        for (head, count) in allowed {
+            let found = squash(body(runtime, head))
+                .matches("command.take()")
+                .count();
+            assert_eq!(found, count, "{head}");
+            named += found;
+        }
+        assert_eq!(
+            total, named,
+            "a raw `command.take()` outside the named sites"
+        );
+        assert_eq!(squash(runtime).matches("command.take_if(").count(), 1);
+        assert!(squash(body(runtime, "pub fn close_on_switch_off(")).contains("command.take_if("));
     }
 
     /// Spec 577 AC-6a (R-7c, R-7d, R-7e), its wiring: a Draft's write result is checked once

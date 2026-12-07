@@ -1213,12 +1213,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
         // Spec 577 R-8, R-16: the sheet opening (a click on Hyper, the shortcut) parks a Draft,
-        // read before its card is cleared; a pill state takes the step with the card.
-        let dropped = if view.kind == crate::sheet_panel::KIND {
-            take_or_park(app, &mut shared, true)
-        } else {
-            shared.command.take()
-        };
+        // read before its card is cleared; a pill state takes the step with the card. A Draft
+        // on its way back is parked again either way (R-8a).
+        let shown_parks = (view.kind == crate::sheet_panel::KIND).then_some(true);
+        let dropped = take_step(app, &mut shared, shown_parks);
         let unfinished = card_replaced(&mut shared);
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
@@ -1534,7 +1532,7 @@ fn show_card_as(
             None
         } else {
             let called = pill::parks_quietly(&card);
-            take_or_park(app, &mut shared, called)
+            take_step(app, &mut shared, Some(called))
         };
         shared.card.show(card.clone(), update);
         let keyboard_back = had_key && !panel_may_become_key();
@@ -2023,6 +2021,8 @@ pub fn close_on_switch_off(app: &AppHandle, which: impl Fn(&crate::voice_command
         if writing {
             shared.draft_writes.cancel();
         }
+        // A deliberate drop: the switch ends the Draft, one on its way back included.
+        shared.restoring = None;
         (shared.command.take_if(&which), parked, writing)
     };
     if let Some(step) = parked {
@@ -2065,6 +2065,7 @@ pub fn draft_asked(
     match shared.draft_writes.request(shown.is_some(), parked) {
         Ok(id) => Ok(id),
         Err(crate::mail_draft::OpenDraft::Shown) => {
+            // Deliberate: the Draft on the panel is taken to be shown again, with the line.
             let step = shared
                 .command
                 .take()
@@ -2363,6 +2364,7 @@ fn arm_command_card(
                         break None;
                     }
                     if !shared.busy {
+                        // Serial-checked above: the done card's own step, its ⌘Z time over.
                         break shared.command.take();
                     }
                     true
@@ -2775,15 +2777,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
         // Spec 577 R-8a: a Draft on its way back is parked again, never dropped with the panel.
-        let dropped = match shared.restoring.take() {
-            Some((serial, view)) if shared.command.current() == Some(serial) => {
-                match shared.command.take() {
-                    Some(step) => park(app, &mut shared, step, view, false),
-                    None => None,
-                }
-            }
-            _ => shared.command.take(),
-        };
+        let dropped = take_step(app, &mut shared, None);
         let (closed, unfinished) = if replaced {
             (None, card_replaced(&mut shared))
         } else {
@@ -2955,24 +2949,32 @@ fn after_kept_panel(app: &AppHandle) -> bool {
     true
 }
 
-/// A command card is about to leave the panel for another card or the sheet (issue 561, Q-3;
-/// spec 577 R-8): a Draft, in its preview or its Edit form, is parked with what was typed, and
-/// its step with it; `quietly` when he called what takes its place (R-8e). Read before the step
-/// is taken and the card is replaced, under the lock; returns the step to drop, if any (one not
-/// a Draft, or one the parked Draft keeps out).
-fn take_or_park(
+/// Takes the command step for whatever replaces its card, under the lock (issue 561, Q-3; spec
+/// 577 R-8, R-8a). Every path that replaces or empties the panel takes the step here, so none
+/// drops a Draft by mistake: a Draft on its way back (`restoring`) is always parked again, and
+/// the Draft on screen, in its preview or its Edit form with what was typed, is parked when
+/// `shown_parks` is `Some(quietly)` (the sheet, another card; `quietly` when he called it,
+/// R-8e). `restoring` is consumed either way. Returns the step to drop, if any.
+fn take_step(
     app: &AppHandle,
     shared: &mut Shared,
-    quietly: bool,
+    shown_parks: Option<bool>,
 ) -> Option<crate::voice_commands::Step> {
-    // The Draft on screen, or one on its way back (`restoring`, spec 577 R-8a).
-    let restoring = shared.restoring.take();
-    let parked = pill::replaced_draft(
-        shared.card.card(),
-        shared.command.current(),
-        shared.draft_buffer.as_ref(),
-        restoring,
-    );
+    let current = shared.command.current();
+    let restoring = shared
+        .restoring
+        .take()
+        .filter(|(serial, _)| Some(*serial) == current)
+        .map(|(_, view)| view);
+    let (parked, quietly) = match shown_parks {
+        Some(quietly) => (
+            pill::parked_draft(shared.card.card(), current, shared.draft_buffer.as_ref())
+                .or(restoring),
+            quietly,
+        ),
+        None => (restoring, false),
+    };
+    // The one place a step is taken to replace its card.
     let step = shared.command.take()?;
     match parked {
         Some(view) => park(app, shared, step, view, quietly),
@@ -3008,7 +3010,11 @@ fn parked_changed(app: &AppHandle, shared: &Shared, quietly: bool) {
 /// Whether a Draft is parked, or on its way back from the slot (`restoring`): either way it is
 /// open (spec 577 R-5) and cards that rise on their own wait (R-8f).
 fn draft_parked(shared: &Shared) -> bool {
-    shared.parked_draft.is_some() || shared.restoring.is_some()
+    shared.parked_draft.is_some()
+        || shared
+            .restoring
+            .as_ref()
+            .is_some_and(|(serial, _)| shared.command.current() == Some(*serial))
 }
 
 /// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
