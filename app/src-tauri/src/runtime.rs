@@ -1546,15 +1546,9 @@ fn show_card_as(
     }
     sync_panel(app);
     shadow(app, pill::wants_shadow("card"));
-    // Spec 151 (review of PR 324): an edit's card holds text that exists nowhere else on
-    // screen, so it stays until Copy or Close instead of shrinking back after a minute.
-    if matches!(&card, pill::Card::Alert(alert) if alert.copy.is_some()) {
-        return CardFate::Shown;
-    }
-    // Spec 381: nor does a draft's Edit form while the user types in it.
-    #[cfg(target_os = "macos")]
-    if matches!(&card, pill::Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing))
-    {
+    // An edit's card (spec 151), a draft's Edit form (spec 381) and a Draft in the sheet's frame
+    // (spec 577 R-8) stay until the user answers them.
+    if !card.lingers() {
         return CardFate::Shown;
     }
     let app = app.clone();

@@ -1725,7 +1725,6 @@ impl Card {
     /// The other draft panel states (read first, saved, failed, drafts off, nothing saved) keep
     /// the linger.
     #[cfg(target_os = "macos")]
-    #[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
     pub fn lingers(&self) -> bool {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
