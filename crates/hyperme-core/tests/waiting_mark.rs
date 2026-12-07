@@ -198,3 +198,19 @@ fn breathe_ends_when_what_arrived_is_seen() {
         "a new arrival breathes again"
     );
 }
+
+/// Spec 577 AC-9 (R-8e, Q-5): a Draft the owner set aside himself lights the mark without the
+/// moment; one that finished while he was elsewhere (R-7c, R-7d) breathes as any arrival.
+#[test]
+fn a_quiet_arrival_lights_the_mark_without_breathing() {
+    let mut mark = Mark::default();
+    mark.update(&[]);
+    let parked = [item("draft:t9", WaitingKind::Other, Group::Today)];
+    mark.arrive_quietly("draft:t9");
+    let quiet = mark.update(&parked);
+    assert_eq!(quiet.waiting, Some(WaitingKind::Other));
+    assert_eq!(quiet.ring, Some((true, false)));
+    // Restored, then parked again as it finished elsewhere: the quiet mark was for one read.
+    mark.update(&[]);
+    assert_eq!(mark.update(&parked).ring, Some((true, true)));
+}

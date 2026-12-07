@@ -103,6 +103,8 @@ pub struct Mark {
     /// Keys that arrived after the first read and are not seen yet: while any is, the ring
     /// breathes (R-12). Forgotten when seen or gone.
     arrived: BTreeSet<String>,
+    /// Keys the next read takes in without breathing ([`Mark::arrive_quietly`]).
+    quiet: BTreeSet<String>,
     sent_kind: WaitingKind,
     sent_ring: (bool, bool),
 }
@@ -121,6 +123,7 @@ impl Mark {
             seen: BTreeSet::new(),
             started: false,
             arrived: BTreeSet::new(),
+            quiet: BTreeSet::new(),
             sent_kind: WaitingKind::None,
             sent_ring: (false, false),
         }
@@ -132,17 +135,30 @@ impl Mark {
         if self.started {
             let new: Vec<String> = items
                 .iter()
-                .filter(|i| !before.contains(i.key.as_str()) && !self.seen.contains(&i.key))
+                .filter(|i| {
+                    !before.contains(i.key.as_str())
+                        && !self.seen.contains(&i.key)
+                        && !self.quiet.contains(&i.key)
+                })
                 .map(|i| i.key.clone())
                 .collect();
             self.arrived.extend(new);
         }
         self.started = true;
+        self.quiet.clear();
         self.items = items.to_vec();
         let now: BTreeSet<&str> = self.items.iter().map(|i| i.key.as_str()).collect();
         self.seen.retain(|k| now.contains(k.as_str()));
         self.arrived.retain(|k| now.contains(k.as_str()));
         self.sends()
+    }
+
+    /// The next [`Mark::update`] takes `key` in as waiting and unseen, but not as an arrival, so
+    /// the ring does not breathe and the moment does not play for it: a Draft the owner set aside
+    /// himself (spec 577 R-8e, Q-5; the style coordinator's answer 5). Call it under the same
+    /// lock as that update; it applies to that update only.
+    pub fn arrive_quietly(&mut self, key: &str) {
+        self.quiet.insert(key.to_owned());
     }
 
     /// The owner looked at `group` (R-13): everything in it now is seen.
