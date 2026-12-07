@@ -29,6 +29,12 @@
   let editForm = $state<HTMLElement>();
   // Whether the form holds the keyboard (R-11): a field of it has the cursor in the key panel.
   let formFocused = $state(false);
+  // Whether the page has the focus: a field with the cursor in a page without it holds no keys.
+  let pageFocused = $state(document.hasFocus());
+  // The serial whose Draft this panel has shown without its form: Edit was clicked on it.
+  let previewFor = -1;
+  // R-8c: the restored form waits for a click before the panel puts the cursor in it.
+  let waitClick = false;
   // Issue 561: a dictation started while the form had the keyboard puts its words at the cursor
   // of the field that has it (replacing a selection), or at the end of Text when none does. While
   // its words are on their way, Esc cancels the dictation (in Rust) and leaves the form alone, and
@@ -67,6 +73,7 @@
   $effect(() => {
     const d = draft;
     if (!d?.editing) {
+      if (d) previewFor = card.serial;
       editFor = -1;
       formFocused = false;
       return;
@@ -78,13 +85,16 @@
     editSubject = d.form?.subject ?? d.subject;
     editText = d.form?.text ?? d.text;
     editError = '';
-    queueMicrotask(() => (d.to ? textInput : toInput)?.focus());
+    // R-8c: a parked Draft that comes back with its form open does not take the keyboard; the
+    // form takes it again only after a click. Edit clicked on this panel does (R-9).
+    waitClick = d.restored && previewFor !== card.serial;
+    if (!waitClick) queueMicrotask(() => (d.to ? textInput : toInput)?.focus());
   });
   // The form shows before Rust has made the panel key, so its first focus may not take; once
   // the panel is key the cursor goes back into the form, unless a field of it already has it
   // (live check of PR 470).
   function panelKey() {
-    if (editFor === -1 || !editForm || editForm.contains(document.activeElement)) return;
+    if (editFor === -1 || waitClick || !editForm || editForm.contains(document.activeElement)) return;
     (editTo ? textInput : toInput)?.focus();
   }
   async function applyEdit(serial: number) {
@@ -123,15 +133,18 @@
 
   // Answer 2: the keys' hint sits in the note line, never in a button, and fades by opacity only
   // when the keys go, so nothing moves. Answer 3: the form's hint shows while it holds the
-  // keyboard.
+  // keyboard. Without Accessibility the keys cannot be held, and the line says so (as Card.svelte).
+  const unavailable = $derived(!editing && keys === 'unavailable');
   const hint = $derived(
     editing
       ? '⌘↵ Apply · esc Cancel'
-      : draft
+      : unavailable
+        ? 'Keys need Accessibility · click'
+        : draft
         ? [draft.ready && '↵ Save', '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
         : [card.main && `↵ ${card.main}`, 'esc Close'].filter(Boolean).join(' · '),
   );
-  const hintShown = $derived(editing ? formFocused : keys === 'held');
+  const hintShown = $derived(editing ? formFocused && pageFocused : keys === 'held' || unavailable);
   // Once the hint has shown for this card, its line keeps its height after it fades.
   let hintSeen = $state(false);
   let seenFor = -1;
@@ -150,8 +163,12 @@
 <!-- Review of PR 568: the form lets go of the keyboard when another app takes it, so a dictation
      goes there; a click back into the form asks for it again. -->
 <svelte:window
-  onfocus={panelKey}
+  onfocus={() => {
+    pageFocused = true;
+    panelKey();
+  }}
   onblur={() => {
+    pageFocused = false;
     formFocused = false;
     if (editFor !== -1) commands.cardDraftBlur(editFor);
   }}
@@ -173,9 +190,15 @@
       bind:this={editForm}
       onkeydown={(e) => editKey(e, serial)}
       oninput={typed}
-      onfocusin={() => (formFocused = true)}
+      onfocusin={() => {
+        formFocused = true;
+        pageFocused = document.hasFocus();
+      }}
       onfocusout={(e) => (formFocused = Boolean(editForm?.contains(e.relatedTarget as Node | null)))}
-      onpointerdown={() => !document.hasFocus() && commands.cardDraftEdit(serial)}
+      onpointerdown={() => {
+        waitClick = false;
+        if (!document.hasFocus()) commands.cardDraftEdit(serial);
+      }}
     >
       <label class="edit-row"><span class="label">To</span><input class="field" bind:this={toInput} bind:value={editTo} aria-label="To" placeholder="name@example.com" /></label>
       <label class="edit-row"><span class="label">Subject</span><input class="field" bind:this={subjectInput} bind:value={editSubject} aria-label="Subject" /></label>

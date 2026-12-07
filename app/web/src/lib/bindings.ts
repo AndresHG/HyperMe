@@ -1731,6 +1731,12 @@ export type DraftCard_Deserialize = {
 	 *  sends until the form is applied.
 	 */
 	form?: DraftForm | null,
+	/**
+	 *  The Draft was parked and came back, or was parked as it finished (spec 577 R-7e, R-8c):
+	 *  it holds no keys for the rest of that Draft, and the page does not put the cursor in an
+	 *  Edit form it comes back in.
+	 */
+	restored: boolean,
 };
 
 /**
@@ -1771,6 +1777,12 @@ export type DraftCard_Serialize = {
 	 *  sends until the form is applied.
 	 */
 	form: DraftForm | null,
+	/**
+	 *  The Draft was parked and came back, or was parked as it finished (spec 577 R-7e, R-8c):
+	 *  it holds no keys for the rest of that Draft, and the page does not put the cursor in an
+	 *  Edit form it comes back in.
+	 */
+	restored: boolean,
 };
 
 /**  What a draft's Edit form holds (issue 561). */

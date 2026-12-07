@@ -4736,9 +4736,9 @@ const draftPanel = (over = {}, draft = {}) => ({
   main: 'Save draft', second: null, attention: null, similar: [], note: null, sheet_frame: true, working: null, tone: 'plain',
   draft: {
     account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
-    text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.', text_rows: 3,
+    text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.',
     blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-    more: false, all: false, editing: false, form: null,
+    more: false, editing: false, form: null, restored: false,
     ...draft,
   },
   ...over,
@@ -4819,6 +4819,25 @@ test('pill-draft-panel', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+// Spec 577 AC-2 (R-10, R-12a; the style coordinator's condition, as the old card did): when the
+// keys cannot be held (no Accessibility), the note line says so at the hint's place, with or
+// without an R-5 note, on the preview and on a state alike.
+test('pill-draft-panel-keys-unavailable', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const hint = panel.locator('footer .hint');
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ note: 'A draft is already open' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(hint).toHaveText('Keys need Accessibility · click');
+  await expect(hint).toHaveCSS('opacity', '1');
+  await expect(panel.getByRole('status')).toHaveText('A draft is already open');
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({ serial: 7, title: 'Took too long', lines: ['The draft was not written in time'], main: 'Retry', tone: 'failed', draft: null }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
+  await expect(hint).toHaveText('Keys need Accessibility · click');
+  await expect(hint).toHaveCSS('opacity', '1');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // Spec 381 R-17, R-18 as amended (owner, 4 December 2026), spec 577 R-11, R-12 and answer 3: Edit
 // opens a To, Subject and Text form; typing reports the form (the "typed" path), opening it does
 // not; ⌘↵ sends the three fields with the Draft's serial; Esc leaves.
@@ -4852,6 +4871,30 @@ test('pill-draft-panel-edit', async ({ page }) => {
   expect(await invoked(page, 'card_draft_apply')).toEqual([{ serial: 4, to: 'Sam <sam@example.test>', subject: 'Re: Invoice 1042', text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.' }]);
   await page.getByLabel('Subject').press('Escape');
   expect(await invoked(page, 'card_draft_edit_cancel')).toEqual([{ serial: 4 }]);
+});
+
+// Spec 577 R-8c (AC-11), R-11: a parked Draft that comes back with its Edit form open does not
+// take the keyboard, and the form's hint shows only while a field of it really has the cursor
+// in a page that has the focus; a click puts the cursor back in the form.
+test('pill-draft-panel-restored-edit', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const form = { to: 'sam@example.test', subject: 'Re: Invoice 1042', text: 'Hi Sam,\nThursday works.' };
+  await page.evaluate((c) => window.__mockEmit('card', c), draftPanel({}, { editing: true, restored: true, form }));
+  const panel = page.locator('#draft-panel');
+  const hint = panel.locator('footer .hint');
+  await expect(page.getByLabel('Text')).toHaveValue('Hi Sam,\nThursday works.');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+  await expect(hint).toHaveCSS('opacity', '0');
+  // A click gives the form the keyboard again (R-8c, R-9): the hint shows.
+  await page.getByLabel('Subject').click();
+  await expect(page.getByLabel('Subject')).toBeFocused();
+  await expect(hint).toHaveText('⌘↵ Apply · esc Cancel');
+  await expect(hint).toHaveCSS('opacity', '1');
+  // A field with the cursor in a page without the focus holds no keys: no hint.
+  await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  await page.getByLabel('Text').focus();
+  await expect(hint).toHaveCSS('opacity', '0');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with
