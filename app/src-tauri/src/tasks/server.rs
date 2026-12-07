@@ -320,6 +320,9 @@ pub struct ServerPull {
     pub failures: Vec<String>,
     /// Events or threads kept.
     pub items: usize,
+    /// The local days Google refused as withheld, when a calendar pull answered (issue #615);
+    /// none when no calendar pull ran or it failed.
+    pub withheld: Option<Vec<time::Date>>,
 }
 
 /// Runs every pull of `server` for `account` through `caller`, keeping what they bring (G-5).
@@ -338,13 +341,17 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
         end: PullEnd::Done { held_back: 0 },
         failures: Vec::new(),
         items: 0,
+        withheld: None,
     };
     for pull in connector.pulls.iter().filter(|p| p.server == server.id) {
         let result = match pull.into.as_str() {
             "events" => {
                 sync::pull_events(caller, &**store, &**store, account, pull, now, &MacClock)
                     .await
-                    .map(|report| (report.events, 0))
+                    .map(|report| {
+                        pulled.withheld = Some(report.withheld);
+                        (report.events, 0)
+                    })
             }
             "mail" => sync::pull_mail(caller, &**store, &**store, account, pull, now, &MacClock)
                 .await
@@ -364,8 +371,11 @@ pub async fn pull_server<C: hyperme_core::sync::ToolCaller>(
             pulled
                 .failures
                 .push(format!("{account} needs a new sign-in"));
-        } else if let Err(e @ (sync::SyncError::Failed(_) | sync::SyncError::ScopeMissing(_))) =
-            &result
+        } else if let Err(
+            e @ (sync::SyncError::Failed(_)
+            | sync::SyncError::ScopeMissing(_)
+            | sync::SyncError::Withheld),
+        ) = &result
         {
             pulled.failures.push(format!("{account}: {e}"));
         }
@@ -459,6 +469,7 @@ pub async fn review(
     // "Needs your OK" over the card or overwrite the outcome (specs/166, R-14).
     let _checking = Checking::start(account, &server.id);
     let pulled = pull_server(&caller, &store, connector, server, account, now).await;
+    crate::calendar::note_withheld(account, pulled.withheld.as_deref());
     // A Review never raises the alert: the user is already looking.
     after_review(&*store, account, &server.id, pulled.end, local_day(now))?;
     // Its "Needs your OK" may have ended or begun: the mark follows (spec 391, slice 5).
@@ -593,6 +604,7 @@ impl Syncer for McpSyncer {
             };
             let caller = McpCaller::new(vec![remote], allowlist.to_vec());
             let pulled = pull_server(&caller, &self.store, connector, server, &account, now).await;
+            crate::calendar::note_withheld(&account, pulled.withheld.as_deref());
             failures.extend(pulled.failures);
             match after_pull(&*self.store, &account, &server.id, pulled.end, today) {
                 Ok(true) => crate::runtime::rise_on_its_own(

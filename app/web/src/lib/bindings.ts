@@ -2556,6 +2556,11 @@ export type RangeView_Deserialize = {
 	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
+	/**
+	 *  Days of the range Google withheld an event on, as "Wed 2 Dec", in order (issue #615):
+	 *  they show what HyperMe already had.
+	 */
+	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
 };
@@ -2583,6 +2588,11 @@ export type RangeView_Serialize = {
 	scope_missing: string[],
 	/**  Offline outside the cache (R-18). */
 	offline: boolean,
+	/**
+	 *  Days of the range Google withheld an event on, as "Wed 2 Dec", in order (issue #615):
+	 *  they show what HyperMe already had.
+	 */
+	withheld: string[],
 	/**  "Updated 9:41", "Updating…" or "Calendar may be out of date". */
 	freshness: string,
 };
