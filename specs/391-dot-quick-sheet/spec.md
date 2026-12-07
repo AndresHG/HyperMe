@@ -350,6 +350,10 @@ proposal yet). 0.3 adds mail drafts.
 
 ### Resizing the sheet *(QS-2)*
 
+> Moved to 0.2.1 (owner, 7 December 2026, by button): "No, do it in 0.2.1: 0.2 is ready with the
+> fixed-size panel; resizing comes with the feedback round." Until then the sheet opens at its
+> default size. The rules below stand for that slice (3b).
+
 - R-38. The sheet shall have a grip in the corner farthest from the bubble, opposite the corner
   beside it that R-10 places (at the bottom centre, see below) (amended 4 December 2026 with the owner's rule; the corners are
   unchanged: top-left for a bubble at the bottom centre and at the bottom-right corner, top-right
