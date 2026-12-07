@@ -746,6 +746,42 @@ async fn ac19_an_unlisted_level_fails_before_sending() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
+/// Spec 560, slice 2: the layer marks a call whose arguments are not JSON for stage 3 (AC-22),
+/// and Chat still runs such a call with no arguments, as it did before.
+#[tokio::test]
+async fn a_call_whose_arguments_are_not_json_reaches_chat_with_none() {
+    let broken = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0,
+        "id": "c1", "type": "function",
+        "function": {"name": "day_context", "arguments": "{\"range\":"}}]},
+        "finish_reason": "tool_calls"}]});
+    let (base, _) = serve(models(), sse(&[broken])).await;
+    let model = hyperme_providers::llm::AnswersModel::new(
+        hyperme_providers::llm::AnyModel::Chat(
+            hyperme_providers::llm::OpenAiChat::new("groq", &base, "openai/gpt-oss-20b", KEY)
+                .unwrap(),
+        ),
+        config::ReasoningWire::Omit,
+    );
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    model
+        .stream(
+            &[Message::User("What is on today?".to_owned())],
+            &[],
+            events,
+        )
+        .await
+        .unwrap();
+    let call = received.recv().await.unwrap();
+    assert_eq!(
+        call,
+        hyperme_core::chat::AnswerEvent::ToolCall {
+            id: "c1".to_owned(),
+            name: "day_context".to_owned(),
+            arguments: json!({}),
+        }
+    );
+}
+
 /// AC-20 (R-7): a chat task on cleanup's provider and endpoint over chat completions shares
 /// cleanup's host, so it finds the connection the key-down warm-up opened; a native protocol gets
 /// its own.

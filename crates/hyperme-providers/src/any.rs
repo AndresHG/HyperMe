@@ -17,7 +17,7 @@ use hyperme_core::traits::{
 };
 
 use crate::cleanup::ChatCleanup;
-use crate::commands::{ChatModel, FieldsModel, MessagesModel, ResponsesModel};
+use crate::commands::StageModel;
 use crate::llm::{self, AnswersModel, AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use crate::openai_rt::{OpenAiRealtime, OpenAiSession};
 use crate::speechmatics::{Speechmatics, SpeechmaticsSession};
@@ -268,12 +268,13 @@ fn cleanup_for(
 /// on whichever protocol it speaks (issue #547), sharing cleanup's host too when it is the same
 /// provider and endpoint over chat completions; and the cleanup fallback for stage 3 (R-21),
 /// skipped when it cannot be built so it never blocks a command. `cleanup` is the live cleanup
-/// provider, the one warmed on key-down.
+/// provider, the one warmed on key-down. All three are the provider layer's clients (spec 560,
+/// slice 2).
 #[derive(Debug)]
 pub struct CommandModels {
-    pub classifier: ChatModel,
-    pub fields: FieldsModel,
-    pub fallback: Option<FieldsModel>,
+    pub classifier: StageModel,
+    pub fields: StageModel,
+    pub fallback: Option<StageModel>,
 }
 
 pub fn command_models(
@@ -286,28 +287,23 @@ pub fn command_models(
     let host = cleanup.host();
     let fields =
         if protocol(config, &task.provider)? == Protocol::OpenaiChat && on_host(&task, host) {
-            FieldsModel::Chat(ChatModel::on(
-                host.clone(),
-                &task.model,
-                &chat_effort(config, &task),
-            ))
+            StageModel::new(
+                AnyModel::Chat(OpenAiChat::on(host.clone(), &task.model)),
+                task_wire(config, &task, Protocol::OpenaiChat),
+            )
         } else {
             fields_model(config, &task, keys)?
         };
-    let fallback = config.cleanup_fallback().and_then(|f| {
-        chat_model(
-            config,
-            &f.provider,
-            &f.endpoint,
-            &f.model,
-            &f.reasoning_effort,
-            keys,
-        )
-        .ok()
-        .map(FieldsModel::Chat)
-    });
+    let fallback = config
+        .cleanup_fallback()
+        .and_then(|f| fallback_model(config, &f, keys).ok());
+    // The classifier sends cleanup's own `reasoning_effort` to its model on its warm host (C-8).
+    let classifier = StageModel::new(
+        AnyModel::Chat(OpenAiChat::on(host.clone(), cleanup.model())),
+        cleanup_wire(cleanup.reasoning_effort()),
+    );
     Ok(CommandModels {
-        classifier: ChatModel::classifier_for(cleanup),
+        classifier,
         fields,
         fallback,
     })
@@ -343,21 +339,35 @@ pub fn task_model(
         Protocol::OpenaiChat if on_host(task, host) => {
             AnyModel::Chat(OpenAiChat::on(host.clone(), model))
         }
-        Protocol::OpenaiChat => {
+        Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
             let key = key_for(config, provider, keys)?;
-            AnyModel::Chat(OpenAiChat::new(provider, endpoint, model, &key)?)
-        }
-        Protocol::OpenaiResponses => {
-            let key = key_for(config, provider, keys)?;
-            AnyModel::Responses(OpenAiResponses::new(provider, endpoint, model, &key)?)
-        }
-        Protocol::AnthropicMessages => {
-            let key = key_for(config, provider, keys)?;
-            AnyModel::Messages(AnthropicMessages::new(provider, endpoint, model, &key)?)
+            own_model(protocol, provider, endpoint, model, &key, "tasks")?
         }
         other => return Err(wrong_role(provider, other, "tasks")),
     };
     Ok(AnswersModel::new(built, wire))
+}
+
+/// A model of the layer on its own host (spec 560, R-3, R-7): the client of the protocol its
+/// provider speaks. `role` names what it is for when the protocol cannot do it.
+fn own_model(
+    protocol: Protocol,
+    provider: &str,
+    endpoint: &str,
+    model: &str,
+    key: &str,
+    role: &str,
+) -> Result<AnyModel, Error> {
+    match protocol {
+        Protocol::OpenaiChat => OpenAiChat::new(provider, endpoint, model, key).map(AnyModel::Chat),
+        Protocol::OpenaiResponses => {
+            OpenAiResponses::new(provider, endpoint, model, key).map(AnyModel::Responses)
+        }
+        Protocol::AnthropicMessages => {
+            AnthropicMessages::new(provider, endpoint, model, key).map(AnyModel::Messages)
+        }
+        other => Err(wrong_role(provider, other, role)),
+    }
 }
 
 /// Settings' Test for the Commands row (specs/27-voice-commands, R-25; spec 560, R-54): one
@@ -403,77 +413,57 @@ fn task_wire(config: &Config, task: &ResolvedTask, protocol: Protocol) -> Reason
     )
 }
 
-/// The `reasoning_effort` the commands task sends over chat completions until spec 560's slice
-/// 2: the OpenAI word of its wire, or `off` for none.
-fn chat_effort(config: &Config, task: &ResolvedTask) -> String {
-    let protocol = config
-        .provider(&task.provider)
-        .map_or(Protocol::OpenaiChat, |p| p.protocol);
-    match task_wire(config, task, protocol) {
-        ReasoningWire::Effort(word) => word,
-        _ => "off".to_owned(),
+/// What cleanup's own `reasoning_effort` (its words, frozen until spec 560's slice 3: R-24)
+/// sends over chat completions: the word as written, or no field for `off`.
+fn cleanup_wire(effort: &str) -> ReasoningWire {
+    match effort {
+        "off" => ReasoningWire::Omit,
+        word => ReasoningWire::Effort(word.to_owned()),
     }
 }
 
-/// Stage 3's model on the protocol the task's provider speaks (issue #547), its wire in the
-/// words each existing client takes (slice 1b's layer takes the wire itself).
+/// Stage 3's model on the protocol the task's provider speaks (issue #547; spec 560, R-3), on
+/// its own host.
 fn fields_model(
     config: &Config,
     task: &ResolvedTask,
     keys: &dyn SecretStore,
-) -> Result<FieldsModel, Error> {
+) -> Result<StageModel, Error> {
     let (provider, endpoint, model) = (&task.provider, &task.endpoint, &task.model);
     let key = key_for(config, provider, keys)?;
     let protocol = protocol(config, provider)?;
-    let wire = task_wire(config, task, protocol);
-    match protocol {
-        Protocol::OpenaiChat => {
-            ChatModel::new(provider, endpoint, model, &chat_effort(config, task), &key)
-                .map(FieldsModel::Chat)
-        }
-        Protocol::OpenaiResponses => {
-            // The client leaves `reasoning` out for `off`.
-            let effort = match &wire {
-                ReasoningWire::Effort(word) => word.as_str(),
-                _ => "off",
-            };
-            ResponsesModel::new(provider, endpoint, model, effort, &key).map(FieldsModel::Responses)
-        }
-        Protocol::AnthropicMessages => {
-            let effort = match &wire {
-                ReasoningWire::Disabled | ReasoningWire::Omit | ReasoningWire::Effort(_) => "off",
-                ReasoningWire::BetweenTools => "between-tools",
-                ReasoningWire::Adaptive(level) => level.as_str(),
-            };
-            let built = MessagesModel::new(provider, endpoint, model, effort, &key)?;
-            Ok(FieldsModel::Messages(if wire == ReasoningWire::Omit {
-                built.leave_thinking_to_provider()
-            } else {
-                built
-            }))
-        }
-        other => Err(wrong_role(provider, other, "commands")),
-    }
+    let built = own_model(protocol, provider, endpoint, model, &key, "commands")?;
+    Ok(StageModel::new(built, task_wire(config, task, protocol)))
 }
 
-/// A model over chat completions, as cleanup's fallback asks for commands until spec 560's
-/// slice 2: on OpenAI's and Anthropic's hosts too, which serve it at the same base URL (R-35).
-/// `reasoning_effort` is sent as written; `off` leaves it out.
-fn chat_model(
+/// Stage 3's fallback: cleanup's fallback provider and model (spec 27, R-21) on the protocol its
+/// provider speaks (spec 560, R-24a), so Claude is asked through Messages and OpenAI through
+/// Responses. Its reasoning is the word cleanup's fallback sends: as written over chat
+/// completions; elsewhere the way that protocol sends it (R-11, R-11a), so Luna's `none` stays
+/// `reasoning.effort: none`, and `off`, the word of a model that lists none (Claude), is that
+/// model's own way of not thinking.
+fn fallback_model(
     config: &Config,
-    provider: &str,
-    endpoint: &str,
-    model: &str,
-    reasoning_effort: &str,
+    fallback: &config::Cleanup,
     keys: &dyn SecretStore,
-) -> Result<ChatModel, Error> {
+) -> Result<StageModel, Error> {
+    let (provider, model) = (&fallback.provider, &fallback.model);
     let key = key_for(config, provider, keys)?;
-    match protocol(config, provider)? {
-        Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
-            ChatModel::new(provider, endpoint, model, reasoning_effort, &key)
-        }
-        other => Err(wrong_role(provider, other, "tasks")),
-    }
+    let protocol = protocol(config, provider)?;
+    let built = own_model(
+        protocol,
+        provider,
+        &fallback.endpoint,
+        model,
+        &key,
+        "commands",
+    )?;
+    let effort = fallback.reasoning_effort.as_str();
+    let wire = match protocol {
+        Protocol::OpenaiChat => cleanup_wire(effort),
+        _ => config::reasoning_wire(protocol, config.listed_model(provider, model), Some(effort)),
+    };
+    Ok(StageModel::new(built, wire))
 }
 
 /// Both providers the config names. Fails without building either if one cannot be built, so

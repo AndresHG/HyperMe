@@ -1,19 +1,22 @@
 //! Stage 3 of a voice command (specs/27-voice-commands) over OpenAI's Responses API and
 //! Anthropic's Messages API, so the Commands model can reason (issue #547, AC-1 to AC-7).
 //! Against a local server; no test calls a paid API or needs a key.
+//!
+//! Since spec 560's slice 2 the models are the provider layer's clients (AC-22): the effort
+//! words became the layer's [`ReasoningWire`], the Messages requests carry the layer's
+//! `anthropic-version` (R-16), and the input goes as the layer's one user message.
 
 use std::time::Duration;
 
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::ToolRegistry;
-use hyperme_core::config::{Config, Task, TaskModel};
+use hyperme_core::config::{Config, ReasoningWire, Task, TaskModel};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::ErrorKind;
 use hyperme_providers::any;
-use hyperme_providers::commands::{
-    ChatModel, FieldsModel, MessagesModel, ResponsesModel, TokenUsage,
-};
+use hyperme_providers::commands::{StageModel, TokenUsage};
+use hyperme_providers::llm::{AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use serde_json::{Value, json};
 
 mod chat_server;
@@ -100,19 +103,33 @@ async fn understand<'a, F: CommandModel + Sync>(w: &'a World, fields: &'a F) -> 
     .await
 }
 
-fn responses(endpoint: &str, effort: &str) -> ResponsesModel {
-    ResponsesModel::new("openai-responses", endpoint, "gpt-6-luna", effort, KEY).unwrap()
+/// OpenAI's word, as `reasoning.effort` or `reasoning_effort`.
+fn effort(word: &str) -> ReasoningWire {
+    ReasoningWire::Effort(word.to_owned())
 }
 
-fn messages(endpoint: &str, effort: &str) -> MessagesModel {
-    MessagesModel::new(
-        "anthropic-messages",
-        endpoint,
-        "claude-haiku-5-5",
-        effort,
-        KEY,
+/// Anthropic's adaptive thinking at `level`.
+fn adaptive(level: &str) -> ReasoningWire {
+    ReasoningWire::Adaptive(level.to_owned())
+}
+
+fn responses(endpoint: &str, reasoning: ReasoningWire) -> StageModel {
+    StageModel::new(
+        AnyModel::Responses(
+            OpenAiResponses::new("openai-responses", endpoint, "gpt-6-luna", KEY).unwrap(),
+        ),
+        reasoning,
     )
-    .unwrap()
+}
+
+fn messages(endpoint: &str, reasoning: ReasoningWire) -> StageModel {
+    StageModel::new(
+        AnyModel::Messages(
+            AnthropicMessages::new("anthropic-messages", endpoint, "claude-haiku-5-5", KEY)
+                .unwrap(),
+        ),
+        reasoning,
+    )
 }
 
 /// AC-1: the Responses request carries the instructions, the input, the function tools,
@@ -124,7 +141,7 @@ async fn responses_sends_tools_with_reasoning_and_reads_the_call() {
         responses_call("add_tasks", r#"{"tasks":[{"title":"Call the dentist"}]}"#),
     )
     .await;
-    let fields = responses(&base, "low");
+    let fields = responses(&base, effort("low"));
     let w = world();
     let understood = understand(&w, &fields).await;
     let Understood::Call { call, .. } = understood else {
@@ -148,7 +165,13 @@ async fn responses_sends_tools_with_reasoning_and_reads_the_call() {
     assert_eq!(sent["parallel_tool_calls"], false);
     assert_eq!(sent["store"], false);
     assert!(sent["instructions"].as_str().unwrap().contains("tool"));
-    assert!(sent["input"].as_str().unwrap().contains("call the dentist"));
+    assert_eq!(sent["input"][0]["role"], "user");
+    assert!(
+        sent["input"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("call the dentist")
+    );
     let tools = sent["tools"].as_array().unwrap();
     assert!(tools.iter().all(|t| t["type"] == "function"));
     let add = tools.iter().find(|t| t["name"] == "add_tasks").unwrap();
@@ -183,8 +206,8 @@ async fn responses_effort_off_sends_no_reasoning() {
     let answer = responses_call("add_tasks", r#"{"tasks":[{"title":"x"}]}"#);
     let (base, requests) = serve(models(), answer).await;
     let w = world();
-    understand(&w, &responses(&base, "off")).await;
-    understand(&w, &responses(&base, "none")).await;
+    understand(&w, &responses(&base, ReasoningWire::Omit)).await;
+    understand(&w, &responses(&base, effort("none"))).await;
     let requests = requests.lock().unwrap();
     assert!(body(&requests[0]).get("reasoning").is_none());
     assert_eq!(body(&requests[1])["reasoning"], json!({"effort": "none"}));
@@ -195,7 +218,7 @@ async fn responses_effort_off_sends_no_reasoning() {
 async fn responses_bad_arguments_are_invalid_and_asked_again() {
     let (base, requests) = serve(models(), responses_call("add_tasks", "{not json")).await;
     let w = world();
-    let model = responses(&base, "low");
+    let model = responses(&base, effort("low"));
     let understood = understand(&w, &model).await;
     assert!(
         matches!(understood, Understood::Refused(_)),
@@ -217,7 +240,7 @@ async fn messages_off_forces_the_tool_without_thinking() {
     )
     .await;
     let w = world();
-    let model = messages(&base, "off");
+    let model = messages(&base, ReasoningWire::Disabled);
     let understood = understand(&w, &model).await;
     let Understood::Call { call, .. } = understood else {
         panic!("{understood:?}");
@@ -232,7 +255,7 @@ async fn messages_off_forces_the_tool_without_thinking() {
     );
     let head = head(&requests[0]);
     assert!(head.contains(&format!("x-api-key: {KEY}")), "{head}");
-    assert!(head.contains("anthropic-version: 2023-06-01"), "{head}");
+    assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
     assert!(!head.contains("authorization:"), "{head}");
     let sent = body(&requests[0]);
     assert_eq!(sent["model"], "claude-haiku-5-5");
@@ -240,7 +263,7 @@ async fn messages_off_forces_the_tool_without_thinking() {
     assert!(sent["max_tokens"].as_u64().unwrap() >= 1024);
     assert_eq!(sent["messages"][0]["role"], "user");
     assert!(
-        sent["messages"][0]["content"]
+        sent["messages"][0]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("call the dentist")
@@ -272,8 +295,8 @@ async fn messages_effort_thinks_and_lets_the_model_choose() {
     )
     .await;
     let w = world();
-    understand(&w, &messages(&base, "low")).await;
-    understand(&w, &messages(&base, "between-tools")).await;
+    understand(&w, &messages(&base, adaptive("low"))).await;
+    understand(&w, &messages(&base, ReasoningWire::BetweenTools)).await;
     let requests = requests.lock().unwrap();
     let low = body(&requests[0]);
     assert_eq!(low["thinking"], json!({"type": "adaptive"}));
@@ -297,7 +320,7 @@ async fn messages_without_a_tool_use_is_invalid() {
         "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
     }));
     let (base, requests) = serve(models(), words).await;
-    let model = messages(&base, "low");
+    let model = messages(&base, adaptive("low"));
     assert!(matches!(
         model.call_tool("s", "u", &[]).await.unwrap(),
         ModelAnswer::Invalid
@@ -321,7 +344,7 @@ async fn every_fields_model_counts_tokens() {
         responses_call("add_tasks", r#"{"tasks":[{"title":"x"}]}"#),
     )
     .await;
-    let r = responses(&base, "low");
+    let r = responses(&base, effort("low"));
     understand(&w, &r).await;
     understand(&w, &r).await;
     assert_eq!(
@@ -337,7 +360,7 @@ async fn every_fields_model_counts_tokens() {
         messages_call("add_tasks", json!({"tasks": [{"title": "x"}]})),
     )
     .await;
-    let m = messages(&base, "low");
+    let m = messages(&base, adaptive("low"));
     understand(&w, &m).await;
     assert_eq!(
         m.usage(),
@@ -354,7 +377,10 @@ async fn every_fields_model_counts_tokens() {
         "usage": {"prompt_tokens": 500, "completion_tokens": 30, "total_tokens": 530},
     }));
     let (base, _) = serve(models(), chat_answer).await;
-    let c = FieldsModel::Chat(ChatModel::new("openai", &base, "gpt-6-luna", "none", KEY).unwrap());
+    let c = StageModel::new(
+        AnyModel::Chat(OpenAiChat::new("openai", &base, "gpt-6-luna", KEY).unwrap()),
+        effort("none"),
+    );
     understand(&w, &c).await;
     assert_eq!(
         c.usage(),
@@ -375,7 +401,7 @@ async fn failures_name_the_status_and_never_the_key() {
         r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#,
     );
     let (base, _) = serve(models(), limited).await;
-    let error = messages(&base, "off")
+    let error = messages(&base, ReasoningWire::Disabled)
         .call_tool("s", "u", &[])
         .await
         .unwrap_err();
@@ -385,7 +411,7 @@ async fn failures_name_the_status_and_never_the_key() {
         answer("429 Too Many Requests", "application/json", "{}"),
     )
     .await;
-    let error = responses(&base, "low")
+    let error = responses(&base, effort("low"))
         .call_tool("s", "u", &[])
         .await
         .unwrap_err();
@@ -396,11 +422,11 @@ async fn failures_name_the_status_and_never_the_key() {
         let rejected = answer(status, "application/json", &echo);
         let (base, _) = serve(models(), rejected).await;
         for error in [
-            messages(&base, "off")
+            messages(&base, ReasoningWire::Disabled)
                 .call_tool("s", "u", &[])
                 .await
                 .unwrap_err(),
-            responses(&base, "off")
+            responses(&base, ReasoningWire::Omit)
                 .call_tool("s", "u", &[])
                 .await
                 .unwrap_err(),
@@ -416,14 +442,14 @@ async fn failures_name_the_status_and_never_the_key() {
         answer("500 Internal Server Error", "text/plain", &long),
     )
     .await;
-    let error = messages(&base, "off")
+    let error = messages(&base, ReasoningWire::Disabled)
         .call_tool("s", "u", &[])
         .await
         .unwrap_err();
     assert!(error.message.contains("500"));
     assert!(error.message.len() < 400, "{}", error.message.len());
-    assert!(!format!("{:?}", messages(&base, "off")).contains(KEY));
-    assert!(!format!("{:?}", responses(&base, "off")).contains(KEY));
+    assert!(!format!("{:?}", messages(&base, ReasoningWire::Disabled)).contains(KEY));
+    assert!(!format!("{:?}", responses(&base, ReasoningWire::Omit)).contains(KEY));
 }
 
 /// A config whose commands task is `provider`'s `model` at `level`, at `endpoint` (spec 560:
@@ -552,7 +578,7 @@ fn command_models_builds_the_protocol_named() {
     let keys = keys(&config);
     let providers = any::resolve(&config, &keys).unwrap();
     let models = any::command_models(&config, &keys, &providers.cleanup).unwrap();
-    assert!(matches!(models.fields, FieldsModel::Messages(_)));
+    assert!(matches!(models.fields.inner(), AnyModel::Messages(_)));
     assert_eq!(models.fields.model(), "claude-haiku-5-5");
 }
 
@@ -593,47 +619,122 @@ fn levels_are_the_ones_the_model_takes() {
     assert!(with_level("anthropic", "claude-sonnet-5-5", "off").is_ok());
 }
 
-/// R-21 as amended (#547): beside a Commands model on the Messages API, the cleanup fallback is
-/// a chat model, and a failing Messages answer reaches it.
+/// Spec 560, AC-23 (R-24a), amending R-21 as #547 built it: the commands fallback speaks the
+/// protocol of the cleanup fallback's provider, so a failing Commands model reaches Claude
+/// through Messages (thinking off, as cleanup's fallback runs it) and OpenAI through Responses
+/// (Luna's `none`), never through chat completions.
 #[tokio::test]
-async fn a_failing_messages_model_falls_back_to_chat() {
-    let (claude, _) = serve(
+async fn ac23_the_commands_fallback_speaks_its_providers_protocol() {
+    let cases = [
+        (
+            "anthropic",
+            "claude-haiku-5-5",
+            messages_call(
+                "add_tasks",
+                json!({"tasks": [{"title": "Call the dentist"}]}),
+            ),
+        ),
+        (
+            "openai",
+            "gpt-6-luna",
+            responses_call("add_tasks", r#"{"tasks":[{"title":"Call the dentist"}]}"#),
+        ),
+    ];
+    for (provider, model, spare_answer) in cases {
+        let (claude, _) = serve(
+            models(),
+            answer("500 Internal Server Error", "application/json", "{}"),
+        )
+        .await;
+        let (spare, spare_requests) = serve(models(), spare_answer).await;
+        let mut config = config_with("anthropic", "claude-haiku-5-5", "off", &claude);
+        config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        });
+        config.providers.get_mut(provider).unwrap().endpoint = spare;
+        let keys = keys(&config);
+        let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
+        let models = any::command_models(&config, &keys, &cleanup).unwrap();
+        assert!(matches!(models.fields.inner(), AnyModel::Messages(_)));
+
+        let w = world();
+        let understood = Stages {
+            registry: &w.registry,
+            table: &w.table,
+            classifier: &models.classifier,
+            fields: &models.fields,
+            fallback: models.fallback.as_ref(),
+            deadline: Duration::from_secs(4),
+        }
+        .understand("remind me to call the dentist", &context())
+        .await;
+        let Understood::Call { by_fallback, .. } = understood else {
+            panic!("{provider}: {understood:?}");
+        };
+        assert!(by_fallback, "{provider}");
+        let requests = spare_requests.lock().unwrap();
+        let sent = body(&requests[0]);
+        if provider == "anthropic" {
+            assert!(
+                requests[0].starts_with("POST /v1/messages"),
+                "{}",
+                requests[0]
+            );
+            assert!(head(&requests[0]).contains("anthropic-version: 2026-10-21"));
+            assert_eq!(sent["thinking"], json!({"type": "disabled"}));
+            assert_eq!(sent["tool_choice"]["type"], "any");
+        } else {
+            assert!(
+                requests[0].starts_with("POST /v1/responses"),
+                "{}",
+                requests[0]
+            );
+            assert_eq!(sent["reasoning"], json!({"effort": "none"}));
+            assert_eq!(sent["store"], false);
+        }
+    }
+}
+
+/// Spec 560, AC-23 (R-51, R-54): the Commands row set to the default's provider, model and
+/// level removes `[models.commands]`, and the row's Test then asks the model the commands task
+/// resolves to, the default's, not the override that was there.
+#[tokio::test]
+async fn ac23_test_asks_the_resolved_model_once_the_row_picks_the_default() {
+    let (base, requests) = serve(
         models(),
-        answer("500 Internal Server Error", "application/json", "{}"),
+        messages_call("just_dictation", json!({"text": "test"})),
     )
     .await;
-    let chat_answer = ok(
-        json!({"choices": [{"index": 0, "message": {"role": "assistant",
-        "tool_calls": [{"id": "c1", "type": "function", "function": {
-            "name": "add_tasks", "arguments": "{\"tasks\":[{\"title\":\"Call the dentist\"}]}"}}]}}]}),
+    let shipped = "provider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"\nreasoning = \"low\"\n";
+    assert!(hyperme_core::config::DEFAULT_CONFIG.contains(shipped));
+    let text = hyperme_core::config::DEFAULT_CONFIG.replacen(
+        shipped,
+        &format!(
+            "provider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\nreasoning = \"low\"\n\
+             endpoint = \"{base}\"\n"
+        ),
+        1,
+    ) + &format!(
+        "\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-sonnet-5-5\"\n\
+         reasoning = \"off\"\nendpoint = \"{base}\"\n"
     );
-    let (spare, spare_requests) = serve(models(), chat_answer).await;
-    let mut config = config_with("anthropic", "claude-haiku-5-5", "off", &claude);
-    config.cleanup.fallback = Some(hyperme_core::config::FallbackChoice {
-        provider: "openai".to_owned(),
-        model: "gpt-6-luna".to_owned(),
-    });
-    config.providers.get_mut("openai").unwrap().endpoint = spare;
-    let keys = keys(&config);
-    let cleanup = any::cleanup_with_fallback(&config, &keys).unwrap();
-    let models = any::command_models(&config, &keys, &cleanup).unwrap();
-    assert!(matches!(models.fields, FieldsModel::Messages(_)));
-    assert!(matches!(models.fallback, Some(FieldsModel::Chat(_))));
-
-    let w = world();
-    let understood = Stages {
-        registry: &w.registry,
-        table: &w.table,
-        classifier: &models.classifier,
-        fields: &models.fields,
-        fallback: models.fallback.as_ref(),
-        deadline: Duration::from_secs(4),
-    }
-    .understand("remind me to call the dentist", &context())
-    .await;
-    let Understood::Call { by_fallback, .. } = understood else {
-        panic!("{understood:?}");
-    };
-    assert!(by_fallback);
-    assert!(spare_requests.lock().unwrap()[0].starts_with("POST /v1/chat/completions"));
+    let out = hyperme_core::config::choose_provider(
+        &text,
+        hyperme_core::config::Role::Commands,
+        "anthropic",
+        "claude-haiku-5-5",
+    )
+    .unwrap();
+    let out = hyperme_core::config::set_task_reasoning(&out, Task::Commands, "low").unwrap();
+    assert!(!out.contains("\n[models.commands]"), "{out}");
+    let config = Config::parse(&out, std::path::Path::new("config.toml")).unwrap();
+    assert!(!config.models.contains_key("commands"));
+    any::check_commands(&config, &keys(&config))
+        .unwrap()
+        .await
+        .unwrap();
+    let sent = body(&requests.lock().unwrap()[0]);
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    assert_eq!(sent["output_config"], json!({"effort": "low"}));
 }
