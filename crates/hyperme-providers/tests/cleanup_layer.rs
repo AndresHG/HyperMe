@@ -1,0 +1,299 @@
+//! Spec 560, slice 3: cleanup and voice edits on the provider layer (AC-31, AC-32), built by
+//! `any` from a config, against local servers. No key is real and no paid API is called.
+
+mod chat_server;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use chat_server::*;
+use hyperme_core::chat::Message;
+use hyperme_core::commands::stages::CommandModel;
+use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
+use hyperme_core::traits::{CleanupProvider, TextEditor};
+use hyperme_providers::any::{self, cleanup_with_fallback, task_model};
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+
+const KEY: &str = "not-a-real-key-for-tests";
+
+/// The three protocols, each with a catalogue provider, a model, a cleanup effort its menu
+/// offers, and the path its requests go to.
+const PROTOCOLS: [(&str, &str, &str, &str); 3] = [
+    ("groq", "openai/gpt-oss-20b", "low", "/v1/chat/completions"),
+    ("openai", "gpt-6-luna", "low", "/v1/responses"),
+    ("anthropic", "claude-haiku-5-5", "off", "/v1/messages"),
+];
+
+/// The default config with `[cleanup]` on `provider`, `model` and `effort` at `base`, plus
+/// `extra`.
+fn config(provider: &str, model: &str, effort: &str, base: &str, extra: &str) -> Config {
+    let text = DEFAULT_CONFIG
+        .replacen(
+            "provider = \"groq\"",
+            &format!("provider = \"{provider}\"\nendpoint = \"{base}\""),
+            1,
+        )
+        .replacen(
+            "model = \"openai/gpt-oss-20b\"",
+            &format!("model = \"{model}\""),
+            1,
+        )
+        .replacen(
+            "reasoning_effort = \"low\"",
+            &format!("reasoning_effort = \"{effort}\""),
+            1,
+        );
+    Config::parse(&format!("{text}\n{extra}"), Path::new("config.toml")).unwrap()
+}
+
+/// `[models.<task>]` on `provider` and `model` at `base`.
+fn task_on(task: &str, provider: &str, model: &str, base: &str) -> String {
+    format!(
+        "[models.{task}]\nprovider = \"{provider}\"\nmodel = \"{model}\"\nendpoint = \"{base}\"\n"
+    )
+}
+
+fn keys() -> MemorySecretStore {
+    let store = MemorySecretStore::default();
+    for p in ["groq", "openai", "anthropic"] {
+        store.set(p, KEY).unwrap();
+    }
+    store
+}
+
+fn events(events: &[Value]) -> String {
+    events.iter().map(|e| format!("data: {e}\n\n")).collect()
+}
+
+/// "Done." streamed the way the API at `path` streams it.
+fn streamed_body(path: &str) -> String {
+    match path {
+        "/v1/responses" => events(&[
+            json!({"type": "response.output_text.delta", "delta": "Done."}),
+            json!({"type": "response.completed", "response": {"status": "completed",
+                "usage": {"input_tokens": 9, "output_tokens": 2}}}),
+        ]),
+        "/v1/messages" => events(&[
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Done."}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 2}}),
+            json!({"type": "message_stop"}),
+        ]),
+        _ => {
+            events(&[json!({"choices": [{"index": 0, "delta": {"content": "Done."}}]})])
+                + "data: [DONE]\n\n"
+        }
+    }
+}
+
+/// The classifier's whole answer, "dictation", the way the API at `path` answers.
+fn whole_answer(path: &str) -> Answer {
+    let body = match path {
+        "/v1/responses" => json!({"status": "completed", "output": [{"type": "message",
+            "content": [{"type": "output_text", "text": "dictation"}]}],
+            "usage": {"input_tokens": 9, "output_tokens": 1}}),
+        "/v1/messages" => json!({"content": [{"type": "text", "text": "dictation"}],
+            "stop_reason": "end_turn", "usage": {"input_tokens": 9, "output_tokens": 1}}),
+        _ => json!({"choices": [{"message": {"content": "dictation"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 9, "completion_tokens": 1}}),
+    };
+    answer("200 OK", "application/json", &body.to_string())
+}
+
+fn body(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+/// AC-31 (R-5, R-35 removed): on every protocol the cleanup, the voice edit, Settings' Test and
+/// the classifier go to the provider's own API, never to `/chat/completions` on `openai` or
+/// `anthropic`; the classifier sends cleanup's own reasoning there.
+#[tokio::test]
+async fn ac31_cleanup_edit_test_and_classifier_use_the_providers_own_api() {
+    for (provider, model, effort, path) in PROTOCOLS {
+        let stream = answer("200 OK", "text/event-stream", &streamed_body(path));
+        let (base, seen) = serve_in_turn(
+            models(),
+            vec![stream.clone(), stream.clone(), stream, whole_answer(path)],
+        )
+        .await;
+        let config = config(provider, model, effort, &base, "");
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        cleanup.warm().await.unwrap();
+        let mut text = String::new();
+        cleanup
+            .clean("eh hello", None, &mut |p| text.push_str(p))
+            .await
+            .unwrap();
+        cleanup
+            .edit("shorter", "A long text.", None, &mut |p| text.push_str(p))
+            .await
+            .unwrap();
+        cleanup.main().check().await.unwrap();
+        assert_eq!(text, "Done.Done.", "{provider}");
+        let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+        let class = models.classifier.classify("Rules.", "hello").await.unwrap();
+        assert_eq!(class, "dictation", "{provider}");
+
+        let seen = seen.lock().unwrap();
+        let posts: Vec<&String> = seen.iter().filter(|r| r.starts_with("POST")).collect();
+        assert_eq!(posts.len(), 4, "{provider}: {seen:?}");
+        for request in &posts {
+            assert!(
+                request.starts_with(&format!("POST {path} ")),
+                "{provider}: {request}"
+            );
+        }
+        let classifier = body(posts[3]);
+        assert_eq!(classifier["model"], model);
+        match provider {
+            "anthropic" => assert_eq!(classifier["thinking"], json!({"type": "disabled"})),
+            "openai" => assert_eq!(classifier["reasoning"], json!({"effort": "low"})),
+            _ => assert_eq!(classifier["reasoning_effort"], "low"),
+        }
+    }
+}
+
+/// AC-32 (R-7): on every protocol, the commands and chat tasks on cleanup's provider and
+/// endpoint share cleanup's one HTTP client, so the classifier and both tasks find the
+/// connection the key-down warm-up opened; on another endpoint a task gets its own.
+#[test]
+fn ac32_tasks_on_cleanups_provider_share_its_client_on_every_protocol() {
+    for (provider, model, effort, _) in PROTOCOLS {
+        let base = "http://127.0.0.1:9/v1";
+        let extra = format!(
+            "{}{}",
+            task_on("commands", provider, model, base),
+            task_on("chat", provider, model, base)
+        );
+        let config = config(provider, model, effort, base, &extra);
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        let host = cleanup.main().host();
+        let models = any::command_models(&config, &keys(), &cleanup).unwrap();
+        assert!(models.classifier.host().shares_connections_with(host));
+        assert!(
+            models.fields.host().shares_connections_with(host),
+            "{provider}"
+        );
+        let chat = task_model(&config, &config.task(Task::Chat), &keys(), &cleanup).unwrap();
+        assert!(chat.host().shares_connections_with(host), "{provider}");
+
+        let elsewhere = task_on("chat", provider, model, "http://127.0.0.1:10/v1");
+        let config = self::config(provider, model, effort, base, &elsewhere);
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        let chat = task_model(&config, &config.task(Task::Chat), &keys(), &cleanup).unwrap();
+        assert!(
+            !chat.host().shares_connections_with(cleanup.main().host()),
+            "{provider}"
+        );
+    }
+}
+
+/// A server that keeps each connection open for the next request: `GET /v1/models` gets the
+/// model list and anything else `stream`, each with its length and no `connection: close`. It
+/// records each request with the number of the connection it came on.
+async fn keep_alive(stream: String) -> (String, Arc<Mutex<Vec<(usize, String)>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        let mut connection = 0;
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            connection += 1;
+            let (stream, log, at) = (stream.clone(), log.clone(), connection);
+            tokio::spawn(async move {
+                loop {
+                    let request = read_request(&mut socket).await;
+                    if request.is_empty() {
+                        return;
+                    }
+                    let (kind, body) = if request.starts_with("GET /v1/models") {
+                        ("application/json", r#"{"data":[]}"#.to_owned())
+                    } else {
+                        ("text/event-stream", stream.clone())
+                    };
+                    log.lock().unwrap().push((at, request));
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if socket.write_all(reply.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (base, seen)
+}
+
+/// AC-32 (R-7; spec 27, R-34): on every protocol the cleanup request goes out on the connection
+/// the key-down warm-up opened, with no second handshake, and a chat task on the same provider
+/// and endpoint takes it after cleanup.
+#[tokio::test]
+async fn ac32_cleanup_and_a_task_keep_the_warm_up_connection() {
+    for (provider, model, effort, path) in PROTOCOLS {
+        let (base, seen) = keep_alive(streamed_body(path)).await;
+        let config = config(
+            provider,
+            model,
+            effort,
+            &base,
+            &task_on("chat", provider, model, &base),
+        );
+        let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+        cleanup.warm().await.unwrap();
+        cleanup.clean("eh hello", None, &mut |_| {}).await.unwrap();
+        let chat = task_model(&config, &config.task(Task::Chat), &keys(), &cleanup).unwrap();
+        let answer = hyperme_core::mail::ask(&chat, &[Message::User("Hi?".to_owned())])
+            .await
+            .unwrap();
+        assert_eq!(answer, "Done.", "{provider}");
+
+        let seen = seen.lock().unwrap();
+        let order: Vec<(usize, &str)> = seen
+            .iter()
+            .map(|(at, r)| (*at, r.split(' ').nth(1).unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            order,
+            [(1, "/v1/models"), (1, path), (1, path)],
+            "{provider}: one connection for the warm-up, cleanup and the task"
+        );
+    }
+}
+
+/// AC-32 (R-7): no host follows a redirect, Bearer hosts included: a cleanup answered with a
+/// redirect fails, and the place it points to sees nothing, so no second request costs the
+/// dictation time and no key travels on.
+#[tokio::test]
+async fn ac32_cleanup_follows_no_redirect() {
+    let (elsewhere, elsewhere_seen) = serve(models(), streamed(&["Moved."])).await;
+    let redirect = Answer {
+        delay: std::time::Duration::ZERO,
+        response: format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nlocation: {elsewhere}/chat/completions\r\n\
+             content-length: 0\r\nconnection: close\r\n\r\n"
+        ),
+    };
+    let (base, _) = serve(models(), redirect).await;
+    let config = config("groq", "openai/gpt-oss-20b", "low", &base, "");
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let error = cleanup
+        .clean("eh hello", None, &mut |_| {})
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("307"), "{}", error.message);
+    assert!(elsewhere_seen.lock().unwrap().is_empty());
+}

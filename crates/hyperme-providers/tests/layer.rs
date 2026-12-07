@@ -69,6 +69,8 @@ fn request() -> Request<'static> {
         reasoning: ReasoningWire::Omit,
         max_output_tokens: None,
         stream: true,
+        usage: true,
+        role: "tasks",
     }
 }
 

@@ -1,8 +1,11 @@
-//! Spec 560, AC-5 (R-24, R-35): for every catalogue provider that can clean, the cleanup and
-//! voice-edit requests stay byte for byte what they were before the provider layer, including
-//! on `openai` and `anthropic` through `/chat/completions`. The expected requests live in
-//! `tests/golden/cleanup/`, captured from the code before spec 560; run with
-//! `HYPERME_BLESS=1` only when a change to these requests is intended and reviewed.
+//! Spec 560, AC-5 and AC-30 (R-24): for every catalogue provider that can clean, the cleanup
+//! and voice-edit requests stay byte for byte what they were before the provider layer on the
+//! providers that speak chat completions. AC-31 (slice 3): on `openai` and `anthropic` they go to
+//! their own APIs, Responses and Messages, never to `/chat/completions`, with the same prompts
+//! and what the effort meant there. The expected requests live in `tests/golden/cleanup/`,
+//! captured from the code before spec 560 (the `openai` and `anthropic` files re-captured in
+//! slice 3); run with `HYPERME_BLESS=1` only when a change to these requests is intended and
+//! reviewed.
 //!
 //! Against a local fake server only: no key is real and no paid API is called.
 
@@ -15,19 +18,55 @@ use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::{CleanupProvider, TextEditor};
 use hyperme_providers::any;
+use serde_json::json;
 
 const KEY: &str = "not-a-real-key-for-tests";
 
-/// Each catalogue provider that can clean, with one of its models and an effort its cleanup
-/// menu offers today.
-const PROVIDERS: &[(&str, &str, &str)] = &[
-    ("groq", "openai/gpt-oss-20b", "low"),
-    ("openai", "gpt-6-luna", "low"),
-    ("anthropic", "claude-haiku-5-5", "off"),
-    ("openrouter", "openai/gpt-6-luna", "none"),
-    ("gemini", "gemini-3.5-flash-lite", "off"),
-    ("local", "llama3.2", "off"),
+/// Each catalogue provider that can clean, with one of its models, an effort its cleanup menu
+/// offers today, and the path its requests go to.
+const PROVIDERS: &[(&str, &str, &str, &str)] = &[
+    ("groq", "openai/gpt-oss-20b", "low", "/v1/chat/completions"),
+    ("openai", "gpt-6-luna", "low", "/v1/responses"),
+    ("anthropic", "claude-haiku-5-5", "off", "/v1/messages"),
+    (
+        "openrouter",
+        "openai/gpt-6-luna",
+        "none",
+        "/v1/chat/completions",
+    ),
+    (
+        "gemini",
+        "gemini-3.5-flash-lite",
+        "off",
+        "/v1/chat/completions",
+    ),
+    ("local", "llama3.2", "off", "/v1/chat/completions"),
 ];
+
+/// "Done." streamed the way the API at `path` streams it.
+fn done(path: &str) -> Answer {
+    let events = match path {
+        "/v1/responses" => vec![
+            json!({"type": "response.output_text.delta", "delta": "Done."}),
+            json!({"type": "response.completed", "response": {"status": "completed",
+                "usage": {"input_tokens": 9, "output_tokens": 2}}}),
+        ],
+        "/v1/messages" => vec![
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Done."}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 2}}),
+            json!({"type": "message_stop"}),
+        ],
+        _ => return streamed(&["Done."]),
+    };
+    let body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
+    answer("200 OK", "text/event-stream", &body)
+}
 
 /// The default config with `[cleanup]` on `provider`, `model` and `effort`, at `base`.
 fn config(provider: &str, model: &str, effort: &str, base: &str) -> Config {
@@ -68,11 +107,12 @@ fn golden(provider: &str) -> PathBuf {
         .join(format!("{provider}.txt"))
 }
 
-/// AC-5: the cleanup and the voice edit on each provider send exactly the golden requests.
+/// AC-5, AC-30, AC-31: the cleanup and the voice edit on each provider send exactly the golden
+/// requests, to the provider's own API, and the streamed text comes back.
 #[tokio::test]
 async fn ac5_cleanup_and_edit_requests_are_unchanged_for_every_provider() {
-    for &(provider, model, effort) in PROVIDERS {
-        let (base, seen) = serve(models(), streamed(&["Done."])).await;
+    for &(provider, model, effort, path) in PROVIDERS {
+        let (base, seen) = serve(models(), done(path)).await;
         let config = config(provider, model, effort, &base);
         let keys = MemorySecretStore::default();
         if config.provider(provider).unwrap().key_required {
@@ -81,8 +121,11 @@ async fn ac5_cleanup_and_edit_requests_are_unchanged_for_every_provider() {
         let cleanup = any::cleanup(&config, &keys)
             .unwrap()
             .with_dictionary("\n\nThe speaker's terms: HyperMe, Speechmatics.");
+        let mut text = String::new();
         cleanup
-            .clean("eh hello team see you tomorrow", Some("Slack"), &mut |_| {})
+            .clean("eh hello team see you tomorrow", Some("Slack"), &mut |p| {
+                text.push_str(p)
+            })
             .await
             .unwrap();
         cleanup
@@ -90,12 +133,19 @@ async fn ac5_cleanup_and_edit_requests_are_unchanged_for_every_provider() {
                 "make it shorter",
                 "A long sentence here.",
                 Some("Mail"),
-                &mut |_| {},
+                &mut |p| text.push_str(p),
             )
             .await
             .unwrap();
+        assert_eq!(text, "Done.Done.", "{provider}");
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2, "{provider}: {seen:?}");
+        for request in seen.iter() {
+            assert!(
+                request.starts_with(&format!("POST {path} ")),
+                "{provider}: {request}"
+            );
+        }
         let got = format!(
             "# cleanup\n{}\n# edit\n{}",
             canonical(&seen[0]),

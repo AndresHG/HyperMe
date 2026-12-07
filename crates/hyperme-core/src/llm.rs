@@ -94,6 +94,12 @@ pub struct Request<'a> {
     pub max_output_tokens: Option<u32>,
     /// Streamed as server-sent events; else one answer, read whole.
     pub stream: bool,
+    /// Ask a streamed answer for its token counts where the API needs asking (chat completions'
+    /// `stream_options`). Cleanup asks none, so its request stays what it was before the layer
+    /// (spec 560, AC-30); every task asks.
+    pub usage: bool,
+    /// What the request is for, as a network error names it: "cleanup" or "tasks".
+    pub role: &'static str,
 }
 
 /// Why an answer ended.

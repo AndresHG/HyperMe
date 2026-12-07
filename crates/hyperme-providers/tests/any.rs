@@ -9,7 +9,8 @@ use chat_server::*;
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::{CleanupProvider, ErrorKind};
-use hyperme_providers::any::{AnyCleanup, AnySpeech, key_ready, resolve};
+use hyperme_providers::any::{AnySpeech, key_ready, resolve};
+use hyperme_providers::llm::AnyModel;
 
 const KEY: &str = "not-a-real-key-for-tests";
 
@@ -38,7 +39,10 @@ fn resolves_the_recommended_pair_by_protocol() {
         **providers.speech.main(),
         AnySpeech::Speechmatics(_)
     ));
-    assert!(matches!(providers.cleanup.main(), AnyCleanup::Chat(_)));
+    assert!(matches!(
+        providers.cleanup.main().inner(),
+        AnyModel::Chat(_)
+    ));
 }
 
 /// R-12: a provider with no key is not built, and nothing is half-built.
@@ -71,7 +75,10 @@ async fn a_hand_added_provider_cleans_through_resolve() {
 fn a_keyless_provider_needs_no_key() {
     let config = with_server("http://127.0.0.1:9/v1", false);
     let providers = resolve(&config, &keys(&["speechmatics"])).unwrap();
-    assert!(matches!(providers.cleanup.main(), AnyCleanup::Chat(_)));
+    assert!(matches!(
+        providers.cleanup.main().inner(),
+        AnyModel::Chat(_)
+    ));
 }
 
 /// AC-5: a provider is ready only with a key, unless it needs none, so Settings keeps the old

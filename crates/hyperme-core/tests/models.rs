@@ -4,7 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire, Role, Task, migrate_models};
+use hyperme_core::config::{
+    Config, DEFAULT_CONFIG, ModelEntry, Protocol, ReasoningWire, Role, Task, cleanup_wire,
+    migrate_models,
+};
 
 /// The default file as it was before spec 560: models under `[commands]` and `[answers]`.
 const BEFORE: &str = include_str!("fixtures/config-before-560.toml");
@@ -663,4 +666,66 @@ fn ac1_answers_on_a_cleanup_only_provider_still_load_and_move() {
     );
     let error = parse(&commands_on_local).unwrap_err();
     assert!(error.contains("models.commands.provider"), "{error}");
+}
+
+/// Spec 560, AC-30 (R-24, R-35): cleanup's `reasoning_effort` keeps the meaning it had over chat
+/// completions on every protocol. `off` sends no field and another word goes as written on chat
+/// completions and Responses (Luna's `none` too); on Messages every word sends the model's way of
+/// not thinking, as Claude through the compatibility layer never thought, and a model that
+/// cannot stop thinking gets no field.
+#[test]
+fn ac30_cleanup_words_keep_their_meaning_on_each_protocol() {
+    let config = Config::default();
+    let listed = |provider: &str, model: &str| config.listed_model(provider, model);
+    let effort = |word: &str| ReasoningWire::Effort(word.to_owned());
+    let oss = listed("groq", "openai/gpt-oss-20b");
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiChat, oss, "low"),
+        effort("low")
+    );
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiChat, oss, "off"),
+        ReasoningWire::Omit
+    );
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiChat, None, "none"),
+        effort("none")
+    );
+    let luna = listed("openai", "gpt-6-luna");
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiResponses, luna, "low"),
+        effort("low")
+    );
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiResponses, luna, "none"),
+        effort("none")
+    );
+    assert_eq!(
+        cleanup_wire(Protocol::OpenaiResponses, luna, "off"),
+        ReasoningWire::Omit
+    );
+    let haiku = listed("anthropic", "claude-haiku-5-5");
+    let sonnet = listed("anthropic", "claude-sonnet-5-5");
+    for word in ["off", "low"] {
+        assert_eq!(
+            cleanup_wire(Protocol::AnthropicMessages, haiku, word),
+            ReasoningWire::Disabled
+        );
+        assert_eq!(
+            cleanup_wire(Protocol::AnthropicMessages, sonnet, word),
+            ReasoningWire::BetweenTools
+        );
+        assert_eq!(
+            cleanup_wire(Protocol::AnthropicMessages, None, word),
+            ReasoningWire::Disabled
+        );
+    }
+    let always_thinks = ModelEntry {
+        reasoning: vec!["low".to_owned(), "high".to_owned()],
+        ..ModelEntry::named("claude-opus-5-5")
+    };
+    assert_eq!(
+        cleanup_wire(Protocol::AnthropicMessages, Some(&always_thinks), "off"),
+        ReasoningWire::Omit
+    );
 }
