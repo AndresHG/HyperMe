@@ -749,7 +749,24 @@ mod tests {
     fn ac7_577_every_replacement_path_parks_the_draft_first() {
         let runtime = include_str!("runtime.rs");
         let park = body(runtime, "fn take_or_park(");
-        let read = park.find("pill::parked_draft(").expect("the park is read");
+        // A Draft on its way back counts too, and the panel's close parks it (R-8a).
+        assert!(park.contains("shared.restoring.take()"));
+        assert!(body(runtime, "fn hide_as(").contains("shared.restoring.take()"));
+        let parked = body(runtime, "fn draft_parked(");
+        assert!(parked.contains("shared.restoring.is_some()"));
+        for path in [
+            "pub fn draft_asked(",
+            "fn rise_held_when_free(",
+            "fn show_card_as(",
+        ] {
+            assert!(
+                body(runtime, path).contains("draft_parked(&shared)"),
+                "{path}"
+            );
+        }
+        let read = park
+            .find("pill::replaced_draft(")
+            .expect("the park is read");
         assert!(read < park.find("command.take()").expect("the step is taken"));
         let card = body(runtime, "fn show_card_as(");
         assert!(card.contains("take_or_park(app, &mut shared, called)"));

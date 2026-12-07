@@ -1420,10 +1420,7 @@ fn rise_held(app: &AppHandle) {
 fn rise_held_when_free(app: &AppHandle) {
     let free = {
         let shared = lock(app);
-        pill::held_may_rise(
-            shared.view.as_ref().map(|v| v.kind),
-            shared.parked_draft.is_some(),
-        )
+        pill::held_may_rise(shared.view.as_ref().map(|v| v.kind), draft_parked(&shared))
     };
     if free {
         rise_held(app);
@@ -1464,7 +1461,7 @@ fn show_card_as(
         let holds = pill::holds_rising(
             shared.view.as_ref().map(|v| v.kind),
             shared.card.card(),
-            shared.parked_draft.is_some(),
+            draft_parked(&shared),
         );
         if let Some(own) = own.as_ref().filter(|_| holds) {
             shared.held.push((card, own.clone()));
@@ -2064,7 +2061,7 @@ pub fn draft_asked(
             }
             _ => None,
         });
-    let parked = shared.parked_draft.is_some();
+    let parked = draft_parked(&shared);
     match shared.draft_writes.request(shown.is_some(), parked) {
         Ok(id) => Ok(id),
         Err(crate::mail_draft::OpenDraft::Shown) => {
@@ -2075,7 +2072,16 @@ pub fn draft_asked(
             Err(shown.map(|view| Box::new((step, view))))
         }
         Err(crate::mail_draft::OpenDraft::Parked) => {
-            let back = shared.parked_draft.take().map(Box::new);
+            // A Draft on its way back (`restoring`) is taken from its arm: its own show is then
+            // refused, as the card on the panel is this one.
+            let back = match shared.parked_draft.take() {
+                Some(parked) => Some(parked),
+                None => shared
+                    .restoring
+                    .take()
+                    .and_then(|(serial, view)| Some((shared.command.take_for(serial)?, view))),
+            }
+            .map(Box::new);
             shared.draft_writes.unparked();
             parked_changed(app, &shared, false);
             Err(back)
@@ -2768,7 +2774,16 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         let had_key = panel_may_become_key();
         let sheet_ended = set_view(&mut shared, None);
         shared.question_card = false;
-        let dropped = shared.command.take();
+        // Spec 577 R-8a: a Draft on its way back is parked again, never dropped with the panel.
+        let dropped = match shared.restoring.take() {
+            Some((serial, view)) if shared.command.current() == Some(serial) => {
+                match shared.command.take() {
+                    Some(step) => park(app, &mut shared, step, view, false),
+                    None => None,
+                }
+            }
+            _ => shared.command.take(),
+        };
         let (closed, unfinished) = if replaced {
             (None, card_replaced(&mut shared))
         } else {
@@ -2827,7 +2842,7 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
             !replaced,
             shared.busy,
             shared.card_message.is_some(),
-            shared.parked_draft.is_some(),
+            draft_parked(&shared),
             shared.fallback_notice.is_some(),
             !shared.held.is_empty(),
         )
@@ -2950,10 +2965,13 @@ fn take_or_park(
     shared: &mut Shared,
     quietly: bool,
 ) -> Option<crate::voice_commands::Step> {
-    let parked = pill::parked_draft(
+    // The Draft on screen, or one on its way back (`restoring`, spec 577 R-8a).
+    let restoring = shared.restoring.take();
+    let parked = pill::replaced_draft(
         shared.card.card(),
         shared.command.current(),
         shared.draft_buffer.as_ref(),
+        restoring,
     );
     let step = shared.command.take()?;
     match parked {
@@ -2985,6 +3003,12 @@ fn park(
 fn parked_changed(app: &AppHandle, shared: &Shared, quietly: bool) {
     let parked = shared.parked_draft.as_ref().map(|(step, _)| step);
     crate::waiting_mark::parked(app, crate::mail_draft::parked_mark(parked), quietly);
+}
+
+/// Whether a Draft is parked, or on its way back from the slot (`restoring`): either way it is
+/// open (spec 577 R-5) and cards that rise on their own wait (R-8f).
+fn draft_parked(shared: &Shared) -> bool {
+    shared.parked_draft.is_some() || shared.restoring.is_some()
 }
 
 /// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
