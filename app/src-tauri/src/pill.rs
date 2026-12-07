@@ -1152,6 +1152,14 @@ pub fn parked_draft(
     Some(view)
 }
 
+/// Whether `card`, taking a Draft's place, parks it quietly (spec 577 R-8e): he called it (an
+/// edit's text, a question's answer, the morning card); an alert he did not call plays the
+/// moment. Cards that rise on their own wait while a Draft shows, so they never park one.
+#[cfg(target_os = "macos")]
+pub fn parks_quietly(card: &Card) -> bool {
+    !matches!(card, Card::Alert(alert) if alert.copy.is_none())
+}
+
 /// The Draft whose step a new command card replaces (issue 561, Q-3; spec 577 R-8a): the Draft on
 /// screen ([`parked_draft`]), or one armed to come back but not shown yet (`restoring`, its
 /// serial and view), so a card armed in that gap parks it again instead of dropping it.
@@ -3828,6 +3836,26 @@ mod draft_card_tests {
         assert_eq!(replaced_draft(Some(&ticket()), Some(4), None, None), None);
         let on_screen = replaced_draft(Some(&Card::Command(back)), Some(4), None, None);
         assert!(on_screen.is_some_and(|view| view.draft.unwrap().restored));
+    }
+
+    /// Spec 577 AC-9 (R-8e): a card he called parks a Draft quietly (an edit's text, a question's
+    /// answer); an alert he did not call plays the moment.
+    #[test]
+    fn ac9_577_only_a_card_he_called_parks_quietly() {
+        assert!(parks_quietly(&edited_card("Thursday works.")));
+        assert!(parks_quietly(&answer_card(
+            1,
+            "When is it?",
+            AnswerState::Thinking
+        )));
+        let alert = Card::Alert(AlertView {
+            title: "Speech keeps failing".into(),
+            detail: "Using the other provider".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert!(!parks_quietly(&alert));
     }
 
     /// Spec 577 AC-4 (R-5a): parking into a full slot keeps the Draft already parked and hands

@@ -752,10 +752,10 @@ mod tests {
         let read = park.find("pill::parked_draft(").expect("the park is read");
         assert!(read < park.find("command.take()").expect("the step is taken"));
         let card = body(runtime, "fn show_card_as(");
-        assert!(card.contains("take_or_park(app, &mut shared)"));
+        assert!(card.contains("take_or_park(app, &mut shared, called)"));
         let sheet = body(runtime, "fn show_when(");
         let parks = sheet
-            .find("take_or_park(app, &mut shared)")
+            .find("take_or_park(app, &mut shared, true)")
             .expect("the sheet parks");
         assert!(parks < sheet.find("card_replaced(&mut shared)").unwrap());
         let command = body(runtime, "fn arm_command_card(");

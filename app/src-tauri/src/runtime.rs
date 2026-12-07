@@ -1215,7 +1215,7 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // Spec 577 R-8, R-16: the sheet opening (a click on Hyper, the shortcut) parks a Draft,
         // read before its card is cleared; a pill state takes the step with the card.
         let dropped = if view.kind == crate::sheet_panel::KIND {
-            take_or_park(app, &mut shared)
+            take_or_park(app, &mut shared, true)
         } else {
             shared.command.take()
         };
@@ -1536,7 +1536,8 @@ fn show_card_as(
         let dropped = if matches!(card, pill::Card::Command(_)) {
             None
         } else {
-            take_or_park(app, &mut shared)
+            let called = pill::parks_quietly(&card);
+            take_or_park(app, &mut shared, called)
         };
         shared.card.show(card.clone(), update);
         let keyboard_back = had_key && !panel_may_become_key();
@@ -2932,10 +2933,14 @@ fn after_kept_panel(app: &AppHandle) -> bool {
 
 /// A command card is about to leave the panel for another card or the sheet (issue 561, Q-3;
 /// spec 577 R-8): a Draft, in its preview or its Edit form, is parked with what was typed, and
-/// its step with it, by the user's own action. Read before the step is taken and the card is
-/// replaced, under the lock; returns the step to drop, if any (one not a Draft, or one the
-/// parked Draft keeps out).
-fn take_or_park(app: &AppHandle, shared: &mut Shared) -> Option<crate::voice_commands::Step> {
+/// its step with it; `quietly` when he called what takes its place (R-8e). Read before the step
+/// is taken and the card is replaced, under the lock; returns the step to drop, if any (one not
+/// a Draft, or one the parked Draft keeps out).
+fn take_or_park(
+    app: &AppHandle,
+    shared: &mut Shared,
+    quietly: bool,
+) -> Option<crate::voice_commands::Step> {
     let parked = pill::parked_draft(
         shared.card.card(),
         shared.command.current(),
@@ -2943,7 +2948,7 @@ fn take_or_park(app: &AppHandle, shared: &mut Shared) -> Option<crate::voice_com
     );
     let step = shared.command.take()?;
     match parked {
-        Some(view) => park(app, shared, step, view, true),
+        Some(view) => park(app, shared, step, view, quietly),
         None => Some(step),
     }
 }
