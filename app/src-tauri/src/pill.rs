@@ -1720,10 +1720,18 @@ impl Card {
     }
 
     /// What a key the card holds does (card keys, docs/UX.md rule 2): ↵ is the main action
-    /// (Copy on the edited-text card, spec 151 R-19a), Esc closes.
+    /// (Copy on the edited-text card, spec 151 R-19a), Esc closes. A key the card does not hold
+    /// at `now_ms` ([`Card::keys`]) does nothing (spec 577 R-12, R-12a).
     #[cfg(target_os = "macos")]
-    pub fn answer(&self, key: hyperme_platform::card_keys::CardKey) -> Option<CardAnswer> {
+    pub fn answer(
+        &self,
+        key: hyperme_platform::card_keys::CardKey,
+        now_ms: u64,
+    ) -> Option<CardAnswer> {
         use hyperme_platform::card_keys::CardKey;
+        if !self.keys(now_ms).contains(&key) {
+            return None;
+        }
         match (self, key) {
             (Card::Morning(_), CardKey::Return) => Some(CardAnswer::OpenToday),
             (Card::Answer(_), CardKey::Return) => Some(CardAnswer::CopyAnswer),
@@ -2523,10 +2531,13 @@ mod level_tests {
         use hyperme_platform::card_keys::CardKey;
         let edited = super::edited_card("Shorter text.");
         assert_eq!(edited.keys(0), [CardKey::Return, CardKey::Escape]);
-        assert_eq!(edited.answer(CardKey::Return), Some(CardAnswer::Copy));
-        assert_eq!(edited.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+        assert_eq!(edited.answer(CardKey::Return, 0), Some(CardAnswer::Copy));
+        assert_eq!(edited.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
         let morning = super::Card::Morning(morning_view(&card()));
-        assert_eq!(morning.answer(CardKey::Return), Some(CardAnswer::OpenToday));
+        assert_eq!(
+            morning.answer(CardKey::Return, 0),
+            Some(CardAnswer::OpenToday)
+        );
     }
 
     /// AC-9, R-18: before the syncs, the card says "Updating…" for meetings and mail, and
@@ -2831,7 +2842,10 @@ mod level_tests {
         use super::{AnswerState, CardAnswer, answer_card};
         use hyperme_platform::card_keys::CardKey;
         let one_line = answer_card(42, "Capital of Peru?", AnswerState::Done("Lima.".into()));
-        assert_eq!(one_line.answer(CardKey::CmdO), Some(CardAnswer::OpenChat));
+        assert_eq!(
+            one_line.answer(CardKey::CmdO, 0),
+            Some(CardAnswer::OpenChat)
+        );
         assert_eq!(
             one_line.keys(0),
             [
@@ -2961,13 +2975,13 @@ mod level_tests {
         };
         let done = card(CommandStep::Done, &[], None);
         assert_eq!(done.keys(0), [CardKey::CmdZ, CardKey::Escape]);
-        assert_eq!(done.answer(CardKey::CmdZ), Some(CardAnswer::CommandMain));
-        assert_eq!(done.answer(CardKey::Return), None);
-        assert_eq!(done.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+        assert_eq!(done.answer(CardKey::CmdZ, 0), Some(CardAnswer::CommandMain));
+        assert_eq!(done.answer(CardKey::Return, 0), None);
+        assert_eq!(done.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
 
         let undone = card(CommandStep::Undone, &[], None);
         assert_eq!(
-            undone.answer(CardKey::Return),
+            undone.answer(CardKey::Return, 0),
             Some(CardAnswer::CommandMain)
         );
 
@@ -2977,12 +2991,12 @@ mod level_tests {
             [CardKey::Return, CardKey::CmdReturn, CardKey::Escape]
         );
         assert_eq!(
-            guess.answer(CardKey::CmdReturn),
+            guess.answer(CardKey::CmdReturn, 0),
             Some(CardAnswer::CommandSecond)
         );
         let ticket = card(CommandStep::Confirm, &[], None);
         assert_eq!(ticket.keys(0), [CardKey::Return, CardKey::Escape]);
-        assert_eq!(ticket.answer(CardKey::CmdReturn), None);
+        assert_eq!(ticket.answer(CardKey::CmdReturn, 0), None);
 
         let choose = card(
             CommandStep::Choose,
@@ -2993,8 +3007,11 @@ mod level_tests {
             choose.keys(0),
             [CardKey::Digit(1), CardKey::Digit(2), CardKey::Escape]
         );
-        assert_eq!(choose.answer(CardKey::Digit(2)), Some(CardAnswer::Pick(2)));
-        assert_eq!(choose.answer(CardKey::Digit(3)), None);
+        assert_eq!(
+            choose.answer(CardKey::Digit(2), 0),
+            Some(CardAnswer::Pick(2))
+        );
+        assert_eq!(choose.answer(CardKey::Digit(3), 0), None);
 
         let notice = card(CommandStep::Notice, &[], None);
         assert_eq!(notice.keys(0), [CardKey::Escape]);
@@ -3010,7 +3027,7 @@ mod level_tests {
             [CardKey::Digit(1), CardKey::CmdReturn, CardKey::Escape]
         );
         assert_eq!(
-            unkept.answer(CardKey::CmdReturn),
+            unkept.answer(CardKey::CmdReturn, 0),
             Some(CardAnswer::CommandSecond)
         );
         let unkept = card(CommandStep::Notice, &[], Some("Paste as text"));
@@ -3459,12 +3476,18 @@ mod draft_card_tests {
             ready.keys(0),
             [CardKey::Return, CardKey::CmdK, CardKey::Escape]
         );
-        assert_eq!(ready.answer(CardKey::Return), Some(CardAnswer::CommandMain));
-        assert_eq!(ready.answer(CardKey::CmdK), Some(CardAnswer::CommandMore));
+        assert_eq!(
+            ready.answer(CardKey::Return, 0),
+            Some(CardAnswer::CommandMain)
+        );
+        assert_eq!(
+            ready.answer(CardKey::CmdK, 0),
+            Some(CardAnswer::CommandMore)
+        );
         let empty = card(false, "Hi,");
         assert_eq!(empty.keys(0), [CardKey::CmdK, CardKey::Escape]);
-        assert_eq!(empty.answer(CardKey::Return), None);
-        assert_eq!(empty.answer(CardKey::Escape), Some(CardAnswer::Dismiss));
+        assert_eq!(empty.answer(CardKey::Return, 0), None);
+        assert_eq!(empty.answer(CardKey::Escape, 0), Some(CardAnswer::Dismiss));
     }
 
     /// R-18: the panel fits the draft's rows: 3 fields, the text (at most four lines, twelve
@@ -3507,8 +3530,8 @@ mod draft_card_tests {
         draft_edit(&mut view);
         let editing = Card::Command(view);
         assert!(editing.keys(0).is_empty());
-        assert_eq!(editing.answer(CardKey::Return), None);
-        assert_eq!(editing.answer(CardKey::Escape), None);
+        assert_eq!(editing.answer(CardKey::Return, 0), None);
+        assert_eq!(editing.answer(CardKey::Escape, 0), None);
     }
 
     fn view(kind: &'static str) -> View {
@@ -3785,6 +3808,31 @@ mod draft_card_tests {
         let mut ticket = view_of(ticket());
         start_key_window(&mut ticket, now);
         assert_eq!(ticket.keys_until, None);
+    }
+
+    /// Spec 577 AC-11 (R-8c, R-12, R-12a): a key answers only while the card holds it: after the
+    /// window, or on a typed or restored Draft, ↵ and Esc do nothing, so no timer is what stops
+    /// a save.
+    #[test]
+    fn ac11_577_a_key_the_draft_no_longer_holds_answers_nothing() {
+        let now = 1_000_000;
+        let mut fresh = view_of(card(true, "Hi"));
+        start_key_window(&mut fresh, now);
+        let answer = |view: &CommandView, key, at| Card::Command(view.clone()).answer(key, at);
+        assert_eq!(
+            answer(&fresh, CardKey::Return, now),
+            Some(CardAnswer::CommandMain)
+        );
+        assert_eq!(answer(&fresh, CardKey::Return, now + KEY_WINDOW_MS), None);
+        assert_eq!(answer(&fresh, CardKey::Escape, now + KEY_WINDOW_MS), None);
+        let mut typed = fresh.clone();
+        typed.draft.as_mut().unwrap().typed = true;
+        assert_eq!(answer(&typed, CardKey::Return, now), None);
+        let restored = parked_draft(Some(&Card::Command(fresh)), Some(4), None).expect("parked");
+        assert_eq!(answer(&restored, CardKey::Escape, now), None);
+        let mut saved = crate::mail_draft::saved_view("google:personal", Some("https://mail.test"));
+        start_key_window(&mut saved, now);
+        assert_eq!(answer(&saved, CardKey::Escape, now + KEY_WINDOW_MS), None);
     }
 
     /// Spec 577 AC-14 (R-14): a Draft's preview, its Edit form and its writing and saving states

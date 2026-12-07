@@ -1617,8 +1617,7 @@ fn hold_card_keys(app: &AppHandle) {
             return Vec::new();
         }
         // Spec 577 R-10, R-12a: a draft panel state's key window is read now.
-        let now_ms = (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64;
-        card.keys(now_ms)
+        card.keys(unix_ms())
     };
     let handle = app.clone();
     // Each event carries its card's serial: one from a card that was replaced is ignored.
@@ -1641,6 +1640,11 @@ fn hold_card_keys(app: &AppHandle) {
     }
 }
 
+/// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a).
+fn unix_ms() -> u64 {
+    (time::UtcDateTime::now().unix_timestamp_nanos() / 1_000_000) as u64
+}
+
 /// A key the card took, or the keys let go or lost.
 fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_keys::CardEvent) {
     use hyperme_platform::card_keys::CardEvent;
@@ -1660,7 +1664,10 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
         }
         match &event {
             CardEvent::Key(key) => (
-                shared.card.card().and_then(|card| card.answer(*key)),
+                shared
+                    .card
+                    .card()
+                    .and_then(|card| card.answer(*key, unix_ms())),
                 shared.command.current(),
             ),
             CardEvent::Released | CardEvent::Lost => {
