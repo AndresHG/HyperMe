@@ -92,6 +92,10 @@ leaves the Mac.
   >   the right result for this audio is no text. New models are scored on it." (AC-11, AC-13)
   > - Asked "Should HyperMe ask before saving an empty one?", he answered: "Yes, ask first: a
   >   short question such as 'Save as no text?' before an empty correction is saved." (AC-12)
+  > - Asked whether, after a "no text" correction, the row should keep showing what was dictated
+  >   or show "No text", he answered: "Keep it as is: the row shows what was dictated; Copy,
+  >   Paste and Correct still work." So for an empty correction the row's text is not replaced
+  >   (an exception to GT-3); the empty correction is what is kept and scored.
 - R-6. The first time the user saves a sample, History shall explain in a small modal, once, before
   anything is written: what a sample keeps (audio and texts), that it stays on this Mac until they
   delete it, even after the history deletes the dictation, and that only their own providers hear
