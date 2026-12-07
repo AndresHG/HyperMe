@@ -370,8 +370,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint')).toContainText('⌥Space');
-  await expect(sheet.locator('.hint')).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -608,6 +607,50 @@ test('history-correct-once', async ({ page }) => {
   await editor.press('Meta+Enter');
   await editor.press('Meta+Enter');
   await expect(page.locator('#details')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
+});
+
+// Spec 267, AC-12 (owner, 7 December 2026): saving an empty box asks "Save as no text?" first.
+// Cancel saves nothing and keeps the editor; Save as no text saves the empty correction.
+test('history-correct-no-text', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page, '  \n ');
+  const ask = page.locator('#no-text');
+  const saved = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'home_correct').map((c) => c.args.text));
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await expect(ask.locator('h2')).toHaveText('Save as no text?');
+  expect(await layoutProblems(page, '.sheet.alert')).toEqual([]);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('  \n ');
+  expect(await saved()).toEqual([]);
+  // Esc is Cancel too.
+  await editor.press('Meta+Enter');
+  await expect(ask).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator('#details')).toBeVisible();
+  expect(await saved()).toEqual([]);
+  await editor.press('Meta+Enter');
+  await ask.getByRole('button', { name: 'Save as no text' }).click();
+  await expect(page.locator('#details')).toHaveCount(0);
+  expect(await saved()).toEqual(['  \n ']);
+  await expect(page.locator('.row[data-id="3"] .say')).toHaveText('Saved as ground truth: nothing should have been typed');
+});
+
+// Spec 267, AC-12: a save with text never asks.
+test('history-correct-text-never-asks', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = { home_correct: ({ text }) => ({ outcome: 'saved', text: text.trim(), changed: true }) };
+  });
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect(page.locator('#details')).toHaveCount(0);
+  await expect(page.locator('#no-text')).toHaveCount(0);
   expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_correct').length)).toBe(1);
 });
 
@@ -3321,13 +3364,13 @@ test('calendar-fetch-on-stop', async ({ page }) => {
   await expect(page.locator('#calendar-range')).toHaveText('Friday 27 November 2026');
 });
 
-// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, connect and sign-in lines, with the
+// AC-7, AC-8 (R-16, R-18, R-20, R-21): the failed, offline, withheld, connect and sign-in lines, with the
 // day's tasks still shown.
 test('calendar-states', async ({ page }) => {
   await page.addInitScript((sections) => {
     window.__mockOverrides = {
       home_sections: sections,
-      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true }),
+      calendar_range: (args) => ({ ...window.__fixtureCalendar(args), no_account: true, sign_in: ['work'], failed: ['personal'], scope_missing: ['family'], offline: true, withheld: ['Wed 2 Dec', 'Fri 4 Dec'] }),
     };
   }, withCalendar);
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
@@ -3337,6 +3380,8 @@ test('calendar-states', async ({ page }) => {
   // AC-25: a read the account's grant does not allow has its own line, opening that account's row.
   await expect(page.locator('#calendar-scope')).toContainText("Google doesn't allow Hyper to read this account's calendar (family)");
   await expect(page.locator('#calendar-offline')).toHaveText('Offline: events not shown');
+  // Issue #615, AC-5: the days Google withheld an event on, by name.
+  await expect(page.locator('#calendar-withheld')).toHaveText('Google withheld an event on Wed 2 Dec, Fri 4 Dec (data protection)');
   await expect(page.locator('.strip .task')).toHaveCount(2);
   await page.locator('#calendar-failed button').click();
   expect((await calendarCalls(page)).some((a) => a.fetch)).toBe(true);

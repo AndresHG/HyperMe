@@ -20,6 +20,9 @@ fn a_sample_folder_loads_as_a_set() {
             Some("envía el informe de sun trix"),
         ),
         (9, "en", "Call Ana at five.", None),
+        // Only background voices were heard: nothing should have been typed (owner,
+        // 30 November 2026).
+        (12, "en", "", Some("they moved the meeting")),
     ] {
         let facts = SampleFacts {
             history_id: id,
@@ -32,16 +35,20 @@ fn a_sample_folder_loads_as_a_set() {
 
     let set = load(&dir, &[], None).unwrap();
     let names: Vec<&str> = set.samples.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["en-h9", "es-h4"]);
+    assert_eq!(names, ["en-h12", "en-h9", "es-h4"]);
     assert!(set.samples.iter().all(|s| s.pcm == pcm));
     assert_eq!(set.gold["es-h4"], "Envía el informe de Zentrix.");
     assert_eq!(set.gold["en-h9"], "Call Ana at five.");
+    assert_eq!(
+        set.gold["en-h12"], "",
+        "an empty correction is a gold text of nothing"
+    );
     assert!(!set.text_only);
 
     let raw = read_raw(&dir.join("raw.json")).unwrap();
     assert_eq!(
         raw.len(),
-        1,
+        2,
         "a sample with no transcript is left out of raw.json"
     );
     assert_eq!(raw["es-h4"], "envía el informe de sun trix");

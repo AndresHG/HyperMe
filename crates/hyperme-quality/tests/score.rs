@@ -50,6 +50,23 @@ fn gold_comparison_gives_zero_edit_and_a_rate() {
     assert!((off.edits_per_100 - 100.0 / 12.0).abs() < 1e-9);
 }
 
+/// Spec 267, AC-6 (R-15, owner 30 November 2026): a gold text of nothing (a dictation of
+/// background voices only) scores any output as all wrong, 100 edits per 100 characters, with no
+/// division by zero; an empty output is zero-edit.
+#[test]
+fn an_empty_gold_text_counts_every_output_character_as_an_edit() {
+    let typed = against_gold("They said the meeting moved.", "");
+    assert!(!typed.zero_edit);
+    assert!((typed.edits_per_100 - 100.0).abs() < 1e-9);
+    assert_eq!(
+        against_gold("  ", ""),
+        AgainstGold {
+            zero_edit: true,
+            edits_per_100: 0.0
+        }
+    );
+}
+
 /// AC-2: names come from flowbench's dictionary format, the written form before any `:`.
 #[test]
 fn names_come_from_the_dictionary_format() {

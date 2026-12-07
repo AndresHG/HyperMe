@@ -35,14 +35,13 @@ fn named(provider: &str, model: &str) -> Option<String> {
 
 /// What the user can act on is shown as itself (#370); any other failure (the store, the disk)
 /// shows a plain message and goes to the log.
-pub const EMPTY: &str = "Type the text as it should have been";
 pub const NO_AUDIO: &str = "This dictation has no audio to keep";
 pub const GONE: &str = "This dictation is gone";
 pub const FAILED: &str = "Could not save it as ground truth. Your text is still here.";
 
 /// The message the page shows for a failed Correct, and whether the detail goes to the log.
 pub fn shown(why: String) -> (String, bool) {
-    if [EMPTY, NO_AUDIO, GONE].contains(&why.as_str()) {
+    if [NO_AUDIO, GONE].contains(&why.as_str()) {
         (why, false)
     } else {
         (FAILED.to_owned(), true)
@@ -61,10 +60,9 @@ pub fn correct(
     corrected: &str,
     agreed: bool,
 ) -> Result<CorrectOutcome, String> {
+    // An empty correction is kept too: only background voices were heard, and nothing should
+    // have been typed (owner, 30 November 2026).
     let corrected = corrected.trim();
-    if corrected.is_empty() {
-        return Err(EMPTY.to_owned());
-    }
     if item.state != "done" || !item.has_audio {
         return Err(NO_AUDIO.to_owned());
     }
@@ -94,7 +92,10 @@ pub fn correct(
     samples
         .save(&facts, &wav()?, corrected)
         .map_err(|e| e.message)?;
-    let changed = !same_text(item.text.as_deref().unwrap_or_default(), corrected);
+    // Nothing should have been typed: the row keeps what was typed, so it still shows what the
+    // speech provider heard.
+    let changed =
+        !corrected.is_empty() && !same_text(item.text.as_deref().unwrap_or_default(), corrected);
     Ok(CorrectOutcome::Saved {
         text: corrected.to_owned(),
         changed,
@@ -392,9 +393,37 @@ mod tests {
         assert_eq!(samples.saved[&5].0.speech, None, "no trace, no names");
     }
 
-    /// AC-2 (R-3): no audio, a failed row or an empty text saves nothing.
+    /// AC-2, AC-11 (R-3, R-5): an empty correction saves a sample whose gold text is nothing: the
+    /// dictation heard only background voices. The row keeps its text (owner, 30 November 2026).
     #[test]
-    fn nothing_is_saved_without_audio_or_text() {
+    fn an_empty_correction_saves_nothing_as_the_gold_text() {
+        let mut samples = FakeSamples {
+            agreed: true,
+            ..FakeSamples::default()
+        };
+        let outcome = correct(
+            &mut samples,
+            &item(true),
+            texts(),
+            None,
+            wav,
+            "  \n ",
+            false,
+        );
+        assert_eq!(
+            outcome,
+            Ok(CorrectOutcome::Saved {
+                text: String::new(),
+                changed: false
+            })
+        );
+        assert_eq!(samples.saved[&5].2, "");
+        assert_eq!(samples.saved[&5].1, b"RIFF wav");
+    }
+
+    /// AC-2 (R-3): no audio or a failed row saves nothing, whatever the text.
+    #[test]
+    fn nothing_is_saved_without_audio() {
         let mut samples = FakeSamples {
             agreed: true,
             ..FakeSamples::default()
@@ -414,7 +443,8 @@ mod tests {
         let mut failed = item(true);
         failed.state = "failed".to_owned();
         assert!(correct(&mut samples, &failed, texts(), None, wav, "Fixed.", false).is_err());
-        assert!(correct(&mut samples, &item(true), texts(), None, wav, "   ", false).is_err());
+        assert!(correct(&mut samples, &failed, texts(), None, wav, "", false).is_err());
+        assert!(correct(&mut samples, &item(false), texts(), None, wav, "", false).is_err());
         assert!(samples.saved.is_empty());
     }
 
@@ -462,7 +492,7 @@ mod tests {
     // plainly and its detail goes to the log.
     #[test]
     fn a_failed_correct_says_what_the_user_can_act_on() {
-        for why in [super::EMPTY, super::NO_AUDIO, super::GONE] {
+        for why in [super::NO_AUDIO, super::GONE] {
             assert_eq!(super::shown(why.to_owned()), (why.to_owned(), false));
         }
         let (message, log) = super::shown("gold.json: Io error at line 3 column 1".to_owned());

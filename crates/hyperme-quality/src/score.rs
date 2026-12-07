@@ -80,16 +80,23 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AgainstGold {
     pub zero_edit: bool,
-    /// Character edits per 100 characters of the gold text.
+    /// Character edits per 100 characters of the gold text (of the output when the gold is
+    /// empty).
     pub edits_per_100: f64,
 }
 
 pub fn against_gold(output: &str, gold: &str) -> AgainstGold {
     let (output, gold) = (normalise(output), normalise(gold));
     let distance = edit_distance(&output, &gold);
+    // A gold text of nothing (only background voices were heard, spec 267): every character
+    // typed is an edit, so the rate is over the output and any output is 100.
+    let base = match gold.chars().count() {
+        0 => output.chars().count(),
+        n => n,
+    };
     AgainstGold {
         zero_edit: distance == 0,
-        edits_per_100: 100.0 * distance as f64 / gold.chars().count().max(1) as f64,
+        edits_per_100: 100.0 * distance as f64 / base.max(1) as f64,
     }
 }
 

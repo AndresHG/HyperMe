@@ -78,6 +78,24 @@ leaves the Mac.
 - R-5. When the user saves a text that differs from the row's text (apart from spacing), the app
   shall write a sample and show the corrected text in the row with a sample mark. Saving the same
   text keeps it and still writes a sample (a dictation that was right is a useful sample too).
+
+  > Amended 1 December 2026: an empty correction is saved too, as a sample whose corrected text
+  > is nothing, for a dictation that heard only background voices (other people talking further
+  > away). The row keeps its text and History says "Saved as ground truth: nothing should have
+  > been typed". The harness scores any output against it as all wrong, 100 edits per 100
+  > characters. A row with no audio or a failed row is still refused (R-3).
+  >
+  > Owner's answers, 7 December 2026 (by button):
+  >
+  > - Asked "Should you be able to save an empty correction, meaning 'nothing should have been
+  >   written here'?", he answered: "Yes, allow it: an empty correction is saved and counts as:
+  >   the right result for this audio is no text. New models are scored on it." (AC-11, AC-13)
+  > - Asked "Should HyperMe ask before saving an empty one?", he answered: "Yes, ask first: a
+  >   short question such as 'Save as no text?' before an empty correction is saved." (AC-12)
+  > - Asked whether, after a "no text" correction, the row should keep showing what was dictated
+  >   or show "No text", he answered: "Keep it as is: the row shows what was dictated; Copy,
+  >   Paste and Correct still work." So for an empty correction the row's text is not replaced
+  >   (an exception to GT-3); the empty correction is what is kept and scored.
 - R-6. The first time the user saves a sample, History shall explain in a small modal, once, before
   anything is written: what a sample keeps (audio and texts), that it stays on this Mac until they
   delete it, even after the history deletes the dictation, and that only their own providers hear
@@ -128,7 +146,8 @@ leaves the Mac.
   (R-1, R-2)
 - AC-2 *(fake)*: Correct on a done row with audio writes `<lang>-h<id>.wav` (byte-identical to the
   history's audio) and the texts of R-10 to the sample folder; the row shows the corrected text.
-  A second Correct replaces the text and leaves one sample. Correct with no audio is not offered.
+  A second Correct replaces the text and leaves one sample. An empty correction saves a sample
+  with an empty corrected text and leaves the row's text. Correct with no audio is not offered.
   (R-3 to R-5, R-7, R-9, R-10)
 - AC-3 *(fake)*: Before the first sample, nothing is written until Keep ground truth; Not now writes
   nothing and asks again next time. (R-6)
@@ -136,8 +155,10 @@ leaves the Mac.
 - AC-5 *(fake)*: The history's retention, size limit and Delete remove history items and leave
   their samples; Remove from ground truth and Delete all remove them. (R-11, R-12)
 - AC-6 *(fake)*: A folder written by the sample store loads with `hyperme_quality::set::load`,
-  with the corrections as gold texts and the speech transcripts as a `--reuse-raw` file; a
-  replay through fakes scores it, with the speech-transcript column of R-15. (R-9, R-14, R-15)
+  with the corrections as gold texts (an empty one as an empty gold text) and the speech
+  transcripts as a `--reuse-raw` file; a replay through fakes scores it, with the
+  speech-transcript column of R-15. An empty gold text scores any output as 100 edits per 100
+  characters. (R-9, R-14, R-15)
 - AC-7 *(fake)*: Privacy: the trace store's database, the warnings file and a Report a problem
   bundle built after saving samples contain none of a sample's texts. (R-13)
 - AC-8 *(fake)*: An interrupted write (the temporary file left behind) leaves the folder's JSON
@@ -149,6 +170,16 @@ leaves the Mac.
   appears once; the audio bar plays and seeks by mouse and keys while the editor keeps its text,
   caret and selection; closing with an edited text asks first. (R-4, R-6; amended 30 November
   2026, #370)
+- AC-11 *(fake)*: Saving a correction that is empty or only spaces and line breaks, on a done row
+  with audio, writes a sample whose corrected text is empty ("no text"); a row with no audio or
+  a failed row is still refused. (R-3, R-5; owner, 7 December 2026)
+- AC-12 *(fake)*: Page tests: Save as ground truth (or ⌘↵) with an empty box first asks "Save as
+  no text?" with **Save as no text** and **Cancel**. Cancel saves nothing and keeps the editor
+  with its box; Save as no text saves the empty correction. A save with text never asks. (R-5;
+  owner, 7 December 2026)
+- AC-13 *(fake)*: In a replay, a sample whose gold text is empty and where the engine heard
+  nothing counts as passed, zero-edit, with 0 edits per 100 characters; where the gold text is
+  not empty, nothing heard still counts as failed. (R-14, R-15; owner, 7 December 2026)
 
 ## Non-goals
 

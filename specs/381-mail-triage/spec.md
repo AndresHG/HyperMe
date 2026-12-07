@@ -489,6 +489,7 @@ gave them):
 | MT-9 | Yes, one thread, in a Chat thread where he can follow up and ask for a draft (R-21 to R-24) |
 | MT-10 | Gmail adds his signature (R-17) |
 | MT-11 | A draft only when he asks; the thread goes to his answers provider for it. "Knowledge base" comes after 1.0; 0.3 uses the thread, his words in Chat and his email style, with a slot for memory later (R-15a, R-29) |
+| MT-12 | 7 December 2026, by button: when a thread with a Reply task leaves the inbox, "Archived = done, deleted = dropped": archived in Gmail means he dealt with it (the task is done), in the trash or gone means he dropped it (the task is dropped). The other option was "Both close as done". Already so since issue #608 (`sync.rs`, `read_missing`) |
 
 Proposed here:
 

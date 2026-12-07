@@ -784,6 +784,72 @@ fn a_server_pull_reports_its_check_line() {
     );
 }
 
+/// A calendar that refuses as withheld any range longer than a day and the day of 28 November,
+/// or fails every read when `broken`.
+struct WithheldCalendar {
+    broken: bool,
+}
+
+impl hyperme_core::sync::ToolCaller for WithheldCalendar {
+    async fn call(
+        &self,
+        _: &str,
+        _: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, hyperme_core::sync::SyncError> {
+        use hyperme_core::sync::SyncError;
+        use time::format_description::well_known::Rfc3339;
+        if self.broken {
+            return Err(SyncError::Failed(
+                "list_events answered with an error".into(),
+            ));
+        }
+        let at =
+            |key: &str| time::OffsetDateTime::parse(args[key].as_str().unwrap(), &Rfc3339).unwrap();
+        let (from, to) = (at("startTime"), at("endTime"));
+        if to - from > time::Duration::DAY || from.date().day() == 28 {
+            return Err(SyncError::Withheld);
+        }
+        Ok(serde_json::json!({ "events": [] }))
+    }
+}
+
+/// Issue #615 (review of PR 616): a calendar pull's refused days come back in `ServerPull`
+/// for Home → Calendar's line, and the pull is done; a failed pull brings none, so the last
+/// days stay as they were.
+#[test]
+fn a_calendar_pull_returns_its_withheld_days() {
+    use hyperme_core::health::PullEnd;
+    let (registry, _) = google_with(&["personal"]);
+    let google = registry.get("google").unwrap();
+    let calendar = google.server("calendar").unwrap();
+    let store = store("withheld-pull");
+    let now = local(27, 9, 0);
+
+    let pulled = block_on(pull_server(
+        &WithheldCalendar { broken: false },
+        &store,
+        google,
+        calendar,
+        "google:personal",
+        now,
+    ));
+    assert_eq!(pulled.end, PullEnd::Done { held_back: 0 });
+    let nov = |d: u8| time::Date::from_calendar_date(2026, time::Month::November, d).unwrap();
+    assert_eq!(pulled.withheld, Some(vec![nov(28)]));
+
+    let pulled = block_on(pull_server(
+        &WithheldCalendar { broken: true },
+        &store,
+        google,
+        calendar,
+        "google:personal",
+        now,
+    ));
+    assert_eq!(pulled.withheld, None);
+    assert_eq!(pulled.end, PullEnd::Failed);
+}
+
 /// A server that answers every read with an insufficient-scope refusal.
 struct ScopeRefused;
 
