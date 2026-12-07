@@ -350,6 +350,109 @@ The look is the style coordinator's. This spec does not decide any of these:
 9. The line of R-5 ("a draft is already open").
 10. Light and dark, and the tokens test, for the new component.
 
+
+### The style coordinator's answers (7 December 2026)
+
+These are defaults taken by the style coordinator on 7 December 2026, not the owner's picks. Slice 3
+is built on them, and the owner judges them in the live check (AC-18). One rule holds under all ten:
+the draft panel is drawn as the quick sheet, not as a wider pill card (the owner: "open the same as
+the panel that is opened when I click on the avatar"). `DraftPanel.svelte` takes `QuickSheet.svelte`'s
+frame and tokens (the `scheme-dark` scope: `--color-content-bg`, `--color-label`, `--color-separator`,
+`--color-control-*`), not `Card.svelte`'s `--color-pill-*` ones. The frame styles are shared with the
+sheet (one class or a small shared component), never copied, so slice 3b's changes reach both.
+
+1. **Chrome.** The sheet's frame as it is: `--radius-sheet`, `--color-content-bg`, the inset 1 px
+   `--color-separator` line and the same `rise`. A header where the sheet has its date row
+   (padding `--space-3 --space-4 0`) holds the card's title in `--text-title3` semibold, on one line
+   with an ellipsis. Under it is the account, in `--text-subheadline` and `--color-label-secondary`.
+   A 1 px `--color-separator` line runs below the header. There is no close button: Drop in the
+   bottom bar is the one way to end a draft, and a ✕ would not say whether it drops or sets aside.
+2. **Order, top to bottom.**
+   - The header, then To and Subject as two 20 pt lines with today's 56 px label column. The label
+     is `--text-subheadline` secondary, the value `--color-label`, and "empty" `--color-orange-text`.
+   - Then the text, then the marks block (answer 8), then the note line (answer 9), then the bottom
+     bar.
+   - The text edge is 16 pt (`--space-4`) everywhere, as D-17 2A.
+   - The text takes all the height left (`flex: 1; min-height: 0`) and scrolls in place, with a
+     20 px line height. Blanks look as today: `--color-accent-soft` behind, `--color-accent-text`.
+   - Nothing is clipped, so the panel does not use the row clamp (`text_rows`) and does not draw
+     "Show all". R-2 asks for the states and their words, not for Show all. More keeps Open in Gmail.
+
+   **Bottom bar.**
+   - Border-top 1 px `--color-separator`, padding `--space-2 --space-4`, buttons at
+     `--control-height` with `--radius-control`.
+   - Save comes first: accent fill with `--color-on-accent`, or no accent and a tertiary label
+     when disabled, as PR 591. Then Edit and More, with border `--color-control-border`,
+     background `--color-control-bg` and label `--color-label`. Drop sits alone at the right edge
+     (`margin-left: auto`), in the same plain style.
+   - Every button has a fill and a border at all times, so they read as buttons with or without keys.
+
+   **Key hints.**
+   - They are never inside the buttons. A hint that leaves a button after 60 s would resize it and
+     move its neighbours just as he goes to click.
+   - While keys are held, one hint sits at the right of the note line, in `--text-subheadline` and
+     `--color-label-secondary`: "↵ Save · ⌘K More · esc Drop". "↵ Save" is left out while To is
+     empty.
+   - When the keys are released the hint fades out (opacity only) and nothing moves.
+3. **Edit form.**
+   - The same header.
+   - To and Subject each have a 56 px label and an input at `--control-height-large` (28 pt), with
+     the ask box's field look: 1 px `--color-control-border` and `--color-fill`. On focus the border
+     turns `--color-accent` and the focus ring shows. Rows are 8 pt apart.
+   - The textarea takes all the remaining height and scrolls inside itself, with a 20 px line height,
+     the same field look and no resize handle. The form never scrolls as a whole.
+   - One 20 pt error line under the textarea, in `--color-red-text`, is always reserved, so the form
+     never jumps.
+   - Bottom bar: Apply (accent) and Cancel. "⌘↵ Apply · esc Cancel" sits at the right of the note
+     line for as long as the form holds the keyboard (R-11).
+4. **States.**
+   - Every state keeps the same frame, header and bottom bar, so only the middle changes.
+   - The state's words sit at the top of the middle area on the 16 pt edge, never centred, so the
+     preview arriving does not shift the eye.
+   - Writing and Saving: `--color-label-secondary`, still text, no spinner (nothing animates at
+     rest), and the bar buttons disabled in the PR 591 style. While saving, the preview stays on
+     screen under the words if the view still has it.
+   - Saved, and nothing saved: `--color-label`.
+   - Failed: `--color-red-text`, up to two lines, with Retry as the accent button.
+   - Drafts off: `--color-label-secondary`, with its button as a plain one.
+   - Read first: its question in `--color-label`, with its yes as the accent button.
+5. **Waiting mark for a parked Draft** (Q-5: the mark). It is the existing amber mark with the plain
+   dot (`HyperWaiting.other`): no new icon and no Swift change. A mail icon would be a new drawing,
+   left for his later look round.
+   - The mark stays still when he parked the draft himself.
+   - It plays the one-time moment only when a Draft finished while he was elsewhere (R-7c, R-7d),
+     which is the existing "moment per arrival" rule. This touches the 0.2 side's wiring and is
+     agreed with the 0.2 coordinator in slice 3.
+6. **Dictation pill beside the open panel.** Exactly as with the quick sheet since PR 568. The panel
+   keeps its frame, 8 pt from Hyper's resting place, and does not move or resize when Hyper becomes
+   the pill.
+7. **Changes between surfaces.** The frame cuts, then the content rises. The panel takes its new
+   size first, then the new content plays the sheet's one `rise` (with Reduce motion, the 120 ms
+   fade). There is no size morph between the morning card and the draft panel, nor to a parked
+   command card and back. The same rule applies every time the panel shows.
+8. **The marks of spec 381 R-19.** They sit in a block pinned between the text and the note line,
+   not inside the scrolling text: he must see what is not his before saving, and scrolling must not
+   hide it.
+   - A 1 px `--color-separator` line runs above the block.
+   - Each mark takes one 20 pt line with an ellipsis, in `--text-subheadline`: the marked piece in
+     `--color-orange-text` and its words in `--color-label-secondary`.
+   - Warnings follow in the same block, in `--color-orange-text`.
+   - At most four lines (80 pt) show, then the block scrolls by itself. With no marks there is no
+     block.
+9. **The R-5 line** ("a draft is already open"). It goes in the note line above the bottom bar,
+   where the sheet has its note line (D-17 3A/4A). It is left-aligned, one line, in
+   `--text-subheadline` and `--color-label-secondary`. The line takes no height when it is empty and
+   no hint shows. It shares the line with the key hints (note left, hints right) and has
+   `role="status"`, so VoiceOver reads it.
+10. **Light and dark, and the tokens test.** The panel is dark in both appearances, as the sheet
+    (spec 391 R-15): `color-scheme: dark` and the `scheme-dark` scope.
+    - `DraftPanel.svelte` joins the tokens test, with only tokens for colour, spacing, radius and
+      type. The 20 px text line is a named leading token.
+    - There is one screenshot test each, at 420 × 520, for the preview, the Edit form and one state.
+
+The style coordinator glances at the slice 3 pull request before it merges. None of this needs a
+test copy.
+
 ## 9. Effect on spec 507 (deep runs)
 
 Spec 507 lands the deep-run result in "the Draft card" (R-32) and puts its ask card in the pill
