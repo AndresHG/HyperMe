@@ -71,6 +71,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         sheet_frame: false,
         working: None,
         keys_until: None,
+        write: None,
     }
 }
 

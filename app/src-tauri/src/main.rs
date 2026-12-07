@@ -735,4 +735,146 @@ mod tests {
             }
         }
     }
+
+    /// The body of `head`'s function in `source`, for the spec 577 wiring checks below.
+    fn body<'a>(source: &'a str, head: &str) -> &'a str {
+        let body = &source[source.find(head).expect(head)..];
+        &body[..body.find("\n}\n").expect("end of fn")]
+    }
+
+    /// Spec 577 AC-7 (R-8, R-16): every path that replaces a Draft's card (another card, the
+    /// sheet opening by click or shortcut, a command card) reads the Draft to park before its
+    /// step is taken or replaced, and before the card is cleared.
+    #[test]
+    fn ac7_577_every_replacement_path_parks_the_draft_first() {
+        let runtime = include_str!("runtime.rs");
+        let park = body(runtime, "fn take_step(");
+        // A Draft on its way back counts too, and the panel's close parks it (R-8a).
+        assert!(park.contains(".restoring\n        .take()"));
+        assert!(body(runtime, "fn hide_as(").contains("take_step(app, &mut shared, None)"));
+        let parked = body(runtime, "fn draft_parked(");
+        assert!(parked.contains(".restoring"));
+        for path in [
+            "pub fn draft_asked(",
+            "fn rise_held_when_free(",
+            "fn show_card_as(",
+        ] {
+            assert!(
+                body(runtime, path).contains("draft_parked(&shared)"),
+                "{path}"
+            );
+        }
+        let read = park.find("pill::parked_draft(").expect("the park is read");
+        assert!(read < park.find("command.take()").expect("the step is taken"));
+        let card = body(runtime, "fn show_card_as(");
+        assert!(card.contains("take_step(app, &mut shared, Some(called))"));
+        let sheet = body(runtime, "fn show_when(");
+        let parks = sheet
+            .find("take_step(app, &mut shared, shown_parks)")
+            .expect("the sheet parks");
+        assert!(parks < sheet.find("card_replaced(&mut shared)").unwrap());
+        let command = body(runtime, "fn arm_command_card(");
+        let read = command
+            .find("pill::replaced_draft(")
+            .expect("the park is read");
+        assert!(
+            read < command
+                .find("command.arm(step)")
+                .expect("the step is armed")
+        );
+        // The page's Edit form typing marks the Draft typed (R-12).
+        assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
+    }
+
+    /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
+    /// `take_step`, which parks a Draft on its way back or on screen. Any other raw take is a
+    /// named site: the switch off (`take_if`, a deliberate drop), the done card's timer
+    /// (serial-checked) and a second Draft asked for (the open one shown again). A new raw take
+    /// elsewhere fails here.
+    #[test]
+    fn ac7_577_the_command_step_is_taken_only_where_it_cannot_drop_a_draft() {
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        let runtime = include_str!("runtime.rs");
+        let allowed = [
+            ("fn take_step(", 1),
+            ("fn arm_command_card(", 1),
+            ("pub fn draft_asked(", 1),
+        ];
+        let total = squash(runtime).matches("command.take()").count();
+        let mut named = 0;
+        for (head, count) in allowed {
+            let found = squash(body(runtime, head))
+                .matches("command.take()")
+                .count();
+            assert_eq!(found, count, "{head}");
+            named += found;
+        }
+        assert_eq!(
+            total, named,
+            "a raw `command.take()` outside the named sites"
+        );
+        assert_eq!(squash(runtime).matches("command.take_if(").count(), 1);
+        assert!(squash(body(runtime, "pub fn close_on_switch_off(")).contains("command.take_if("));
+    }
+
+    /// Spec 577 AC-6a (R-7c, R-7d, R-7e), its wiring: a Draft's write result is checked once
+    /// and goes through `on_ready` (parked during a dictation or over another card) before the
+    /// dictation's own check, and a dictation that ends with the parked Draft's writing state
+    /// on the panel runs the restore.
+    #[test]
+    fn ac6a_577_a_finished_draft_parks_and_comes_back_after_the_dictation() {
+        let runtime = include_str!("runtime.rs");
+        let arm = body(runtime, "fn arm_command_card(");
+        let delivered = arm.find("draft_writes.delivered(").expect("delivered once");
+        let ready = arm.find("pill::on_ready(").expect("on_ready");
+        assert!(delivered < ready && ready < arm.find("if shared.busy").unwrap());
+        assert!(arm.contains("park(app, &mut shared, step, parked, false)"));
+        let keep = &runtime[runtime
+            .find("Change::Keep if status == Status::Idle =>")
+            .expect("the Keep branch at Idle")..];
+        assert!(keep[..keep.find('}').unwrap()].contains("after_kept_panel(&app)"));
+        let restore = body(runtime, "fn after_kept_panel(");
+        assert!(restore.contains("pill::kept_pick("));
+        // Spec 577 R-8a: the Draft armed to come back is `restoring` from its arm, under the lock
+        // that took it, until its show; nothing between them drops it.
+        let armed = restore.find("shared.command.arm(step)").expect("armed");
+        let kept = restore
+            .find("shared.restoring = Some(")
+            .expect("kept as restoring");
+        assert!(armed < kept && !restore[armed..kept].contains("lock("));
+        // Its show needs the restore still to be this one, so a consumed one shows nothing.
+        let squash = |text: &str| text.split_whitespace().collect::<String>();
+        assert!(squash(restore).contains(".is_some_and(|(restoring,_)|*restoring==serial)"));
+    }
+
+    /// Spec 577 AC-14 (R-15b, R-15c): closing "Writing a draft…" cancels its write and drops a
+    /// result already parked behind it; the 0.3 switch turned off drops a parked Draft and
+    /// closes a writing state too.
+    #[test]
+    fn ac14_577_closing_a_writing_state_or_the_switch_ends_the_draft() {
+        let runtime = include_str!("runtime.rs");
+        let dismiss = body(runtime, "pub(crate) fn dismiss_card(");
+        assert!(dismiss.contains("writing_shown(shared)"));
+        assert!(dismiss.contains("draft_writes.cancel()"));
+        assert!(dismiss.contains("parked_draft.take()"));
+        let off = body(runtime, "pub fn close_on_switch_off(");
+        assert!(off.contains(".parked_draft\n            .take_if("));
+        assert!(off.contains("draft_writes.cancel()"));
+        let mail = include_str!("mail_draft.rs");
+        assert!(
+            body(mail, "pub fn switch_changed(")
+                .contains("close_on_switch_off(app, closes_on_switch_off)")
+        );
+    }
+
+    /// Spec 577 AC-13 (R-13a, R-15a): the draft panel's Drop acts only on the Draft whose
+    /// command serial the page sends, and settles only while that card is on the panel.
+    #[test]
+    fn ac13_577_drop_acts_only_on_its_own_draft() {
+        let runtime = include_str!("runtime.rs");
+        let drop = body(runtime, "pub fn card_draft_drop(");
+        assert!(drop.contains("command.take_for(serial)"));
+        assert!(drop.contains("view.serial == serial"));
+        assert!(!drop.contains("settle(&app)"));
+    }
 }

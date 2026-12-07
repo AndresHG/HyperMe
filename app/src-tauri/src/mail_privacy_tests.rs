@@ -374,6 +374,43 @@ async fn scenario(history: &Mutex<SqliteHistory>, gmail: &GmailWrite) {
     assert_eq!(end, End::Confirmed);
     log(end, &said);
 
+    // Spec 577 AC-17 (R-20): the same Draft in the draft panel, its Edit form typed in, parked
+    // and restored. Each view and the waiting mark's item is printed through the app's log
+    // pipeline as any log line would print it, and the files are checked below with the rest.
+    let card = crate::mail_draft::DraftCard {
+        target: target.clone(),
+        connector: "google".to_owned(),
+        fields: ready.fields.clone(),
+        body: ready.body.clone(),
+        original: ready.body.clone(),
+        thread: Vec::new(),
+    };
+    let mut shown =
+        crate::mail_draft::card_view(&card, gmail.registry.get("google").unwrap(), &gmail.account);
+    assert!(shown.sheet_frame, "in the draft panel");
+    crate::pill::draft_edit(&mut shown);
+    let typed = crate::pill::DraftBuffer {
+        serial: shown.serial,
+        to: "alex@example.test".to_owned(),
+        subject: format!("Re: {SUBJECT}"),
+        text: format!("{DRAFT}, typed"),
+    };
+    let parked = crate::pill::parked_draft(
+        Some(&crate::pill::Card::Command(shown.clone())),
+        Some(shown.serial),
+        Some(&typed),
+    )
+    .expect("parked");
+    let step = crate::voice_commands::Step::Mail {
+        step: crate::mail_draft::Step::Card(Box::new(card)),
+        said: None,
+    };
+    let mark = crate::mail_draft::parked_mark(Some(&step));
+    let mut slot = None;
+    assert!(crate::pill::park_into(&mut slot, (step, parked)).is_none());
+    let (_, restored) = slot.take().expect("restored");
+    tracing::warn!("draft panel: shown {shown:?}, parked mark {mark:?}, restored {restored:?}");
+
     // The same, with Gmail refusing the write in words that quote the draft.
     gmail.mcp.script(vec![json!({
         "resultType": "complete", "isError": true,

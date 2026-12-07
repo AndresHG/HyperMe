@@ -165,6 +165,12 @@ impl Mark {
         self.quiet.insert(key.to_owned());
     }
 
+    /// `key` no longer arrives quietly: the parked Draft came back or ended before a read took
+    /// it in, so a later park of it is an arrival like any other.
+    pub fn forget_quiet(&mut self, key: &str) {
+        self.quiet.remove(key);
+    }
+
     /// The owner looked at `group` (R-13): everything in it now is seen.
     pub fn look(&mut self, group: Group) -> Sends {
         if group == Group::Parked {

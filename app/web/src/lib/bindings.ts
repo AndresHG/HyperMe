@@ -251,6 +251,11 @@ export const commands = {
 	 */
 	cardDraftTyped: (serial: number, to: string, subject: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_typed", { serial, to, subject, text }, options),
 	/**
+	 *  Drop on a Draft (spec 577 R-15a, R-13a): only the Draft whose command serial the page sends,
+	 *  while its card is on the panel; one that another card replaced since keeps its own step.
+	 */
+	cardDraftDrop: (serial: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("card_draft_drop", { serial }, options),
+	/**
 	 *  The draft's Edit form lost the keyboard to another app (the page's window blur; review of
 	 *  PR 568): it lets go, so a dictation goes to that app. A click back into the form asks for
 	 *  it again (`card_draft_edit`).

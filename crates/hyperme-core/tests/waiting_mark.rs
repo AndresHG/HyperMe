@@ -242,3 +242,15 @@ fn a_quiet_key_outlives_a_read_that_did_not_hold_it() {
     let parked = [item("draft:t9", WaitingKind::Other, Group::Parked)];
     assert_eq!(mark.update(&parked).ring, Some((true, false)));
 }
+
+/// Spec 577 AC-9: a Draft parked by his own action and back before any read took the key in
+/// leaves no quiet key behind; a later park while he was elsewhere plays the moment.
+#[test]
+fn a_quiet_key_the_park_no_longer_needs_is_forgotten() {
+    let mut mark = Mark::default();
+    mark.update(&[]);
+    mark.arrive_quietly("draft:t9");
+    mark.forget_quiet("draft:t9");
+    let parked = [item("draft:t9", WaitingKind::Other, Group::Parked)];
+    assert_eq!(mark.update(&parked).ring, Some((true, true)));
+}

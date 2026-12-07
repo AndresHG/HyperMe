@@ -190,6 +190,18 @@ pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
     )
 }
 
+/// Whether `step` is a Draft's open state other than its preview: "Read this thread?" or Retry
+/// (spec 577 R-5): a second Draft asked for brings it back.
+pub fn is_open_state(step: &crate::voice_commands::Step) -> bool {
+    matches!(
+        step,
+        crate::voice_commands::Step::Mail {
+            step: Step::ReadFirst(_) | Step::Failed(_),
+            ..
+        }
+    )
+}
+
 /// The line when a Draft is asked for while one is open (spec 577 R-5, Q-7).
 pub const ALREADY_OPEN: &str = "A draft is already open";
 
@@ -218,7 +230,6 @@ pub enum OpenDraft {
 /// A Draft asked for (spec 577 R-5, R-5a): `writing` is set under the same lock as this check
 /// when a request comes in, and cleared when its result is delivered, so two quick presses never
 /// both start one and a second Draft never takes the parking slot from the first.
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
     let open = if shown {
         OpenDraft::Shown
@@ -235,10 +246,71 @@ pub fn draft_request(writing: bool, shown: bool, parked: bool) -> DraftRequest {
     }
 }
 
+/// The Draft writes in flight, one at a time (spec 577 R-5, R-15c; N1, W2, W3). Each write has
+/// its own id: a request takes one under the same lock as its check, a delivered result gives it
+/// back, and closing the "Writing a draft…" state cancels that id only, so a closed write's
+/// result never shows beside a newer Draft.
+#[derive(Debug, Default)]
+pub struct DraftWrites {
+    last: u64,
+    writing: Option<u64>,
+    /// The write's result was parked behind its own writing state (R-7c): closing that state
+    /// drops the parked Draft too (W3).
+    behind: bool,
+}
+
+impl DraftWrites {
+    /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
+    pub fn request(&mut self, shown: bool, parked: bool) -> Result<u64, OpenDraft> {
+        match draft_request(self.writing.is_some(), shown, parked) {
+            DraftRequest::Start => self.begin().ok_or(OpenDraft::Writing),
+            DraftRequest::BringBack { open, .. } => Err(open),
+        }
+    }
+
+    /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or
+    /// `None` while another write is in flight, which it never takes over (R-5).
+    pub fn begin(&mut self) -> Option<u64> {
+        if self.writing.is_some() {
+            return None;
+        }
+        self.last += 1;
+        self.writing = Some(self.last);
+        self.behind = false;
+        Some(self.last)
+    }
+
+    /// The write `id` has its result: whether it is still wanted. Either way it is no longer in
+    /// flight (W2).
+    pub fn delivered(&mut self, id: u64) -> bool {
+        let wanted = self.writing == Some(id);
+        if wanted {
+            self.writing = None;
+        }
+        wanted
+    }
+
+    /// A delivered result was parked behind its own writing state (R-7c).
+    pub fn parked_behind(&mut self) {
+        self.behind = true;
+    }
+
+    /// The parked Draft came back or ended: nothing waits behind a writing state any more.
+    pub fn unparked(&mut self) {
+        self.behind = false;
+    }
+
+    /// The "Writing a draft…" state was closed (R-15c): the write in flight is no longer
+    /// wanted. Returns whether a result already parked behind it must be dropped too (W3).
+    pub fn cancel(&mut self) -> bool {
+        self.writing = None;
+        std::mem::take(&mut self.behind)
+    }
+}
+
 /// What a parked Draft lights on Hyper's waiting mark (spec 577 R-8e, Q-5): the kind of a card
 /// left without an answer, under the key `draft:<thread id>`, in the group no look clears, while
 /// it is parked; nothing once the slot is empty (restored or ended).
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn parked_mark(
     parked: Option<&crate::voice_commands::Step>,
 ) -> Option<hyperme_core::waiting_mark::Unseen> {
@@ -326,6 +398,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         sheet_frame: true,
         working: None,
         keys_until: None,
+        write: None,
     }
 }
 
@@ -501,12 +574,37 @@ mod app {
         let said = said(&target);
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let next = first(&app, target, said).await;
+            let next = requested(&app, target, said).await;
             crate::runtime::show_command_card(&app, next.0, next.1);
         });
     }
 
-    pub(crate) async fn first(
+    /// A Draft asked for from any of its entry points (spec 577 R-5): with no Draft open, the
+    /// checks and the write, whose result carries its write's id; otherwise the open Draft (or its
+    /// "Writing a draft…" state) comes back with the line, and this request ends as dropped.
+    pub(crate) async fn requested(
+        app: &AppHandle,
+        target: Target,
+        said: Said,
+    ) -> (crate::voice_commands::Step, CommandView) {
+        let id = match crate::runtime::draft_asked(app) {
+            Ok(id) => id,
+            Err(open) => {
+                crate::voice_commands::ended(app, End::Dropped, &said, None);
+                let (step, mut view) = open.map_or_else(
+                    || (crate::voice_commands::Step::Notice(None), writing()),
+                    |open| *open,
+                );
+                view.note = Some(ALREADY_OPEN.to_owned());
+                return (step, view);
+            }
+        };
+        let (step, mut view) = first(app, target, said).await;
+        view.write = std::num::NonZeroU64::new(id);
+        (step, view)
+    }
+
+    async fn first(
         app: &AppHandle,
         target: Target,
         said: Said,
@@ -791,7 +889,19 @@ mod app {
     ) -> Option<(crate::voice_commands::Step, CommandView)> {
         let (step, said) = pressed(step, said, crate::tasks::tasks_open_meeting)?;
         match step {
-            Step::ReadFirst(target) | Step::Failed(target) => Some(write(app, target, said).await),
+            Step::ReadFirst(target) | Step::Failed(target) => {
+                // Spec 577 R-15c: the write's result carries its id, checked when it is armed.
+                // R-5: with another write in flight, its writing state comes back instead.
+                let Some(id) = crate::runtime::draft_write_begins(app) else {
+                    crate::voice_commands::ended(app, End::Dropped, &said, None);
+                    let mut view = writing();
+                    view.note = Some(ALREADY_OPEN.to_owned());
+                    return Some((crate::voice_commands::Step::Notice(None), view));
+                };
+                let (step, mut view) = write(app, target, said).await;
+                view.write = std::num::NonZeroU64::new(id);
+                Some((step, view))
+            }
             Step::DraftsOff => {
                 crate::voice_commands::ended(app, End::Failed, &said, None);
                 crate::settings::open(app, "connectors");
@@ -800,7 +910,7 @@ mod app {
             // Opened by `pressed`.
             Step::Saved(_) => None,
             Step::Card(card) => Some(save(app, *card, said).await),
-            Step::Start(target) => Some(first(app, target, said).await),
+            Step::Start(target) => Some(requested(app, target, said).await),
             Step::Pick(choices) => {
                 // ↵ on a choice card picks nothing: the same card again.
                 let view = crate::mail_summary::choose_view(&choices);
@@ -1063,13 +1173,13 @@ mod app {
     pub fn switch_changed(app: &AppHandle) {
         let on = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
         if !on {
-            crate::runtime::drop_command_if(app, closes_on_switch_off);
+            crate::runtime::close_on_switch_off(app, closes_on_switch_off);
         }
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use app::{Place, first, place, thread_caller};
+pub(crate) use app::{Place, place, requested, thread_caller};
 #[cfg(target_os = "macos")]
 pub use app::{main, open_thread, rebuilt, start, switch_changed};
 // The save's core, driven by the marker-word test (spec 381 AC-17) against a fake server.
@@ -1400,5 +1510,70 @@ mod tests {
         assert_eq!(mark.kind, WaitingKind::Other);
         assert_eq!(mark.group, Group::Parked);
         assert_eq!(parked_mark(None), None);
+    }
+
+    /// Spec 577 AC-4 (R-5, N1): a second request while the first is being written brings that
+    /// one back, however quick; once its result is delivered, a new request starts.
+    #[test]
+    fn ac4_577_a_write_in_flight_counts_as_the_open_draft() {
+        let mut writes = DraftWrites::default();
+        let first = writes.request(false, false).expect("starts");
+        assert_eq!(writes.request(false, false), Err(OpenDraft::Writing));
+        assert!(writes.delivered(first));
+        assert!(writes.request(false, false).is_ok());
+    }
+
+    /// Spec 577 AC-4 (R-5): ↵ on "Read this thread?" or Retry never takes over a write in
+    /// flight: it is refused, and the write in flight keeps its result.
+    #[test]
+    fn ac4_577_a_second_write_never_takes_over_the_one_in_flight() {
+        let mut writes = DraftWrites::default();
+        let first = writes.request(false, false).expect("starts");
+        assert_eq!(writes.begin(), None);
+        assert!(writes.delivered(first));
+        assert!(writes.begin().is_some());
+    }
+
+    /// Spec 577 AC-4 (R-5): "Read this thread?" and Retry count as an open Draft; its end
+    /// states do not.
+    #[test]
+    fn ac4_577_read_first_and_retry_count_as_open() {
+        let target = Target {
+            account: "google:personal".into(),
+            thread: "t-7".into(),
+            chat: None,
+        };
+        let mail = |step| crate::voice_commands::Step::Mail { step, said: None };
+        assert!(is_open_state(&mail(Step::ReadFirst(target.clone()))));
+        assert!(is_open_state(&mail(Step::Failed(target))));
+        assert!(!is_open_state(&mail(Step::DraftsOff)));
+        assert!(!is_open_state(&mail(Step::Saved(None))));
+    }
+
+    /// Spec 577 AC-14 (R-15c, W3): closing the writing state discards that write's result, and
+    /// only that write's: a newer request's result is still wanted; a result already parked
+    /// behind the closed state is dropped too.
+    #[test]
+    fn ac14_577_closing_the_writing_state_discards_its_result() {
+        let mut writes = DraftWrites::default();
+        let closed = writes.request(false, false).expect("starts");
+        assert!(!writes.cancel(), "nothing parked behind it");
+        let newer = writes.request(false, false).expect("a new one starts");
+        assert!(
+            !writes.delivered(closed),
+            "the closed write's result is dropped"
+        );
+        assert!(writes.delivered(newer), "the newer one shows");
+        // Parked behind its writing state during a dictation, then the state is closed.
+        let parked = writes.begin().expect("none in flight");
+        assert!(writes.delivered(parked));
+        writes.parked_behind();
+        assert!(writes.cancel(), "the parked result goes too");
+        // Restored before any close: a later close drops nothing.
+        let again = writes.begin().expect("none in flight");
+        assert!(writes.delivered(again));
+        writes.parked_behind();
+        writes.unparked();
+        assert!(!writes.cancel());
     }
 }

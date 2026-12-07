@@ -892,7 +892,11 @@ pub struct CommandView {
     /// Unix ms after which a `sheet_frame` view holds no keys (spec 577 R-10, R-12a): set when it
     /// first holds them ([`start_key_window`]), carried over by a rebuild and a restore.
     #[serde(skip)]
-    pub keys_until: Option<u64>,
+    pub keys_until: Option<std::num::NonZeroU64>,
+    /// The Draft write whose result this view is (spec 577 R-5, R-15c): checked once when it is
+    /// armed, so a closed write's result never shows.
+    #[serde(skip)]
+    pub write: Option<std::num::NonZeroU64>,
 }
 
 /// A reply draft as its card shows it (spec 381 R-12, R-17 to R-19): the exact arguments ↵
@@ -953,7 +957,6 @@ pub enum Working {
 /// Whether `view` is a Draft's "Writing a draft…" state, told by its view and not its words, so
 /// the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn is_writing(view: &CommandView) -> bool {
     view.working == Some(Working::Writing)
 }
@@ -1149,6 +1152,31 @@ pub fn parked_draft(
     Some(view)
 }
 
+/// Whether `card`, taking a Draft's place, parks it quietly (spec 577 R-8e): he called it (an
+/// edit's text, a question's answer, the morning card); an alert he did not call plays the
+/// moment. Cards that rise on their own wait while a Draft shows, so they never park one.
+#[cfg(target_os = "macos")]
+pub fn parks_quietly(card: &Card) -> bool {
+    !matches!(card, Card::Alert(alert) if alert.copy.is_none())
+}
+
+/// The Draft whose step a new command card replaces (issue 561, Q-3; spec 577 R-8a): the Draft on
+/// screen ([`parked_draft`]), or one armed to come back but not shown yet (`restoring`, its
+/// serial and view), so a card armed in that gap parks it again instead of dropping it.
+#[cfg(target_os = "macos")]
+pub fn replaced_draft(
+    card: Option<&Card>,
+    current: Option<u64>,
+    buffer: Option<&DraftBuffer>,
+    restoring: Option<(u64, CommandView)>,
+) -> Option<CommandView> {
+    parked_draft(card, current, buffer).or_else(|| {
+        restoring
+            .filter(|(serial, _)| Some(*serial) == current)
+            .map(|(_, view)| view)
+    })
+}
+
 /// Parks `item` in `slot` unless a Draft is parked there already (spec 577 R-5a): a parked
 /// Draft is never dropped to park another. Returns `item` back when the slot was full, for the
 /// caller to drop.
@@ -1164,17 +1192,24 @@ pub fn park_into<T>(slot: &mut Option<T>, item: T) -> Option<T> {
 /// How long a draft panel state holds its keys from when it first holds them (spec 577 R-10,
 /// R-12a, D-3).
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Used by the runtime from spec 577 slice 2.
 pub const KEY_WINDOW_MS: u64 = 60_000;
 
 /// A draft panel view first holds its keys at `now_ms`: its 60 s window starts, once (spec 577
 /// R-10, R-12a). Any other view, or one whose window has started, is left as it is.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn start_key_window(view: &mut CommandView, now_ms: u64) {
     if view.sheet_frame && view.keys_until.is_none() {
-        view.keys_until = Some(now_ms + KEY_WINDOW_MS);
+        view.keys_until = std::num::NonZeroU64::new(now_ms + KEY_WINDOW_MS);
     }
+}
+
+/// What is left of a key window that ends at `keys_until`, at `now_ms` on the wall clock that
+/// [`Card::keys`] reads (spec 577 R-12a, R-21): `None` before it started or once it is over, and
+/// never more than [`KEY_WINDOW_MS`], so a clock set back cannot stretch it.
+#[cfg(target_os = "macos")]
+pub fn window_left(keys_until: Option<std::num::NonZeroU64>, now_ms: u64) -> Option<u64> {
+    let until = keys_until?.get();
+    (until > now_ms).then(|| (until - now_ms).min(KEY_WINDOW_MS))
 }
 
 /// A Draft's view rebuilt (⌘↵ on the Edit form, through `mail_draft::rebuilt`) in the place of
@@ -1195,7 +1230,6 @@ pub fn draft_rebuilt(old: &CommandView, mut new: CommandView, applied: bool) -> 
 /// own "Writing a draft…" state, `own_writing_shown`). A parked one is marked restored, so it
 /// holds no keys when it shows: it appeared while the owner was doing something else.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Used by the runtime from spec 577 slice 2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ready {
     Show(CommandView),
@@ -1205,7 +1239,6 @@ pub enum Ready {
 /// See [`Ready`]: a finished Draft's view, with whether a dictation runs (`busy`), the panel's
 /// view kind and whether the Draft's own writing state is on it.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn on_ready(
     mut view: CommandView,
     busy: bool,
@@ -1224,7 +1257,6 @@ pub fn on_ready(
 
 /// What rises when the panel is free again (issue 561; spec 577 R-7c).
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Used by the runtime from spec 577 slice 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {
     /// A dictation's message a card kept.
@@ -1241,7 +1273,6 @@ pub enum Kept {
 /// message, then the parked Draft, then a fallback notice ([`notice_waits`]). An empty panel
 /// counts, so a Draft whose writing state a dictation's message replaced still rises (W1).
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn kept_pick(
     busy: bool,
     kind: Option<&str>,
@@ -1265,11 +1296,56 @@ pub fn kept_pick(
     }
 }
 
+/// What the panel does once `hide_as` has emptied it (issue 561; spec 577 R-8a, R-8f, R-16,
+/// R-18).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freed {
+    /// A card held while the sheet was open or a Draft showed rises.
+    Held,
+    /// What a card kept rises ([`kept_pick`]): a dictation's message, the parked Draft, a notice.
+    Kept,
+}
+
+/// See [`Freed`]: with the sheet just ended and a card held, that card first, unless a Draft is
+/// parked; then, only when the panel was closed (`closed`, not a dictation's pill in its place),
+/// what a card kept, and failing that the held card. `None`: the panel rests.
+#[cfg(target_os = "macos")]
+pub fn panel_freed(
+    sheet_ended: bool,
+    closed: bool,
+    busy: bool,
+    message: bool,
+    parked: bool,
+    notice: bool,
+    held: bool,
+) -> Option<Freed> {
+    let rises = held && held_may_rise(None, parked);
+    if sheet_ended && rises {
+        return Some(Freed::Held);
+    }
+    if !closed {
+        return None;
+    }
+    if kept_pick(busy, None, false, message, parked, notice).is_some() {
+        Some(Freed::Kept)
+    } else {
+        rises.then_some(Freed::Held)
+    }
+}
+
+/// Whether cards held while the sheet was open or a Draft showed may rise now (spec 577 R-8f):
+/// only on an empty panel or the bead at rest, with no Draft parked, so a held card never covers
+/// the card that parked a Draft.
+#[cfg(target_os = "macos")]
+pub fn held_may_rise(kind: Option<&str>, parked: bool) -> bool {
+    !parked && kind.is_none_or(|kind| kind == "idle")
+}
+
 /// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
 /// as amended): while the quick sheet is open, while a draft panel state shows, and while a
 /// Draft is parked (`parked`), so one never covers the card that parked it.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
     parked
         || match kind {
@@ -1282,27 +1358,32 @@ pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bo
 /// The panel's frame for `card` with the native bubble at `place` (`None`: no bubble, so the
 /// sheet goes where the bubble would rest and a card at the bottom centre) on the screen area
 /// `area` (spec 577 R-1, R-4, R-17, R-19): a draft panel state at the quick sheet's frame, any
-/// other card at its size beside the bubble, as `runtime::card_origin` places it.
+/// other card at its size, as [`frame_beside`] places it.
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
 pub fn card_frame(
     card: &Card,
     place: Option<hyperme_core::geometry::Place>,
     area: hyperme_core::geometry::Rect,
 ) -> hyperme_core::geometry::Rect {
-    use hyperme_core::geometry::{Place, Rect};
     if card.sheet_frame() {
-        return crate::sheet_panel::frame(
-            place.unwrap_or_else(|| Place::bottom_centre(area)),
-            area,
-        );
+        crate::sheet_panel::frame_for(place, area)
+    } else {
+        frame_beside(place, area, card.size())
     }
-    let (width, height) = card.size();
+}
+
+/// Where a panel of `size` goes: beside the native bubble at `place` so it never covers it
+/// (spec 391, slice 1), or at the bottom centre of `area` with no bubble on screen, like the pill.
+#[cfg(target_os = "macos")]
+pub fn frame_beside(
+    place: Option<hyperme_core::geometry::Place>,
+    area: hyperme_core::geometry::Rect,
+    size: (f64, f64),
+) -> hyperme_core::geometry::Rect {
     let (x, y) = match place {
-        Some(place) => crate::native_bubble::beside(
-            crate::native_bubble::Spot { place, area },
-            (width, height),
-        ),
+        Some(place) => {
+            crate::native_bubble::beside(crate::native_bubble::Spot { place, area }, size)
+        }
         None => crate::geometry::bottom_centre(
             crate::geometry::Rect {
                 x: area.x,
@@ -1310,14 +1391,14 @@ pub fn card_frame(
                 width: area.width,
                 height: area.height,
             },
-            (width, height),
+            size,
         ),
     };
-    Rect {
+    hyperme_core::geometry::Rect {
         x,
         y,
-        width,
-        height,
+        width: size.0,
+        height: size.1,
     }
 }
 
@@ -1676,7 +1757,9 @@ impl Card {
             {
                 vec![]
             }
-            Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until) => vec![],
+            Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until.get()) => {
+                vec![]
+            }
             Card::Command(view) => {
                 let mut keys = match view.step {
                     CommandStep::Done => vec![CardKey::CmdZ],
@@ -1720,7 +1803,6 @@ impl Card {
     /// The other draft panel states (read first, saved, failed, drafts off, nothing saved) keep
     /// the linger.
     #[cfg(target_os = "macos")]
-    #[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
     pub fn lingers(&self) -> bool {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
@@ -2981,6 +3063,7 @@ mod level_tests {
                 sheet_frame: false,
                 working: None,
                 keys_until: None,
+                write: None,
             })
         };
         let done = card(CommandStep::Done, &[], None);
@@ -3434,6 +3517,7 @@ mod draft_card_tests {
             sheet_frame: true,
             working: None,
             keys_until: None,
+            write: None,
         })
     }
 
@@ -3685,6 +3769,18 @@ mod draft_card_tests {
         );
     }
 
+    /// Spec 577 AC-10 (R-8f): a held card rises only on an empty panel or the bead, with no Draft parked:
+    /// never over the card that parked a Draft, nor over the sheet or any card on the panel.
+    #[test]
+    fn ac10_577_held_cards_rise_only_on_a_free_panel() {
+        assert!(held_may_rise(None, false));
+        assert!(held_may_rise(Some("idle"), false));
+        assert!(!held_may_rise(None, true));
+        assert!(!held_may_rise(Some("card"), true));
+        assert!(!held_may_rise(Some("card"), false));
+        assert!(!held_may_rise(Some(crate::sheet_panel::KIND), false));
+    }
+
     /// Spec 577 AC-15 (R-4, R-17): after Hyper is dragged, the Draft's frame is the sheet's
     /// frame at the new place.
     #[test]
@@ -3721,6 +3817,120 @@ mod draft_card_tests {
         assert!(draft.typed && draft.restored);
         // Only a Draft is parked.
         assert_eq!(parked_draft(Some(&ticket()), Some(4), None), None);
+    }
+
+    /// Spec 577 AC-11 (R-12a, R-21): what is left of a key window, read on the wall clock that
+    /// `Card::keys` reads, so a Mac that slept never keeps the keys past it: none before it
+    /// started or once it is over, and never more than the window when the clock went back.
+    #[test]
+    fn ac11_577_the_key_window_left_follows_the_wall_clock() {
+        let until = std::num::NonZeroU64::new(100_000);
+        assert_eq!(window_left(None, 50_000), None);
+        assert_eq!(window_left(until, 100_000), None);
+        assert_eq!(window_left(until, 160_000), None);
+        assert_eq!(window_left(until, 99_000), Some(1_000));
+        assert_eq!(window_left(until, 1_000), Some(KEY_WINDOW_MS));
+    }
+
+    /// Spec 577 AC-17 (R-20): a Draft parked with what was typed keeps the words in memory only:
+    /// its `Debug`, which any log or trace line would print, holds none of them.
+    #[test]
+    fn ac17_577_a_parked_draft_prints_none_of_its_words() {
+        let mut editing = view_of(card(true, "Hi Alex, marrowlight works."));
+        draft_edit(&mut editing);
+        let typed = DraftBuffer {
+            serial: 4,
+            to: "quillfeather@example.test".into(),
+            subject: "Re: saffronwick".into(),
+            text: "marrowlight, Thursday".into(),
+        };
+        let parked =
+            parked_draft(Some(&Card::Command(editing)), Some(4), Some(&typed)).expect("parked");
+        assert_eq!(
+            parked.draft.as_ref().unwrap().form.as_ref().unwrap().text,
+            typed.text
+        );
+        let printed = format!("{parked:?}");
+        for marker in ["marrowlight", "quillfeather", "saffronwick"] {
+            assert!(!printed.contains(marker), "{printed}");
+        }
+    }
+
+    /// Spec 577 AC-7 (R-8a, R-5a): a Draft armed to come back but not yet on screen, whose step
+    /// a new command card replaces in that gap, is parked again from its restore, never dropped;
+    /// a restore of another serial, or none, parks nothing, and a Draft on screen parks as ever.
+    #[test]
+    fn ac7_577_a_draft_replaced_while_it_comes_back_is_parked_again() {
+        let back = view_of(card(true, "Hi Alex,"));
+        let restoring = Some((4, back.clone()));
+        assert_eq!(
+            replaced_draft(Some(&ticket()), Some(4), None, restoring.clone()),
+            Some(back.clone())
+        );
+        assert_eq!(
+            replaced_draft(Some(&ticket()), Some(5), None, restoring),
+            None
+        );
+        assert_eq!(replaced_draft(Some(&ticket()), Some(4), None, None), None);
+        let on_screen = replaced_draft(Some(&Card::Command(back)), Some(4), None, None);
+        assert!(on_screen.is_some_and(|view| view.draft.unwrap().restored));
+    }
+
+    /// Spec 577 AC-9 (R-8e): a card he called parks a Draft quietly (an edit's text, a question's
+    /// answer); an alert he did not call plays the moment.
+    #[test]
+    fn ac9_577_only_a_card_he_called_parks_quietly() {
+        assert!(parks_quietly(&edited_card("Thursday works.")));
+        assert!(parks_quietly(&answer_card(
+            1,
+            "When is it?",
+            AnswerState::Thinking
+        )));
+        let alert = Card::Alert(AlertView {
+            title: "Speech keeps failing".into(),
+            detail: "Using the other provider".into(),
+            action: "Fix".into(),
+            link: None,
+            copy: None,
+        });
+        assert!(!parks_quietly(&alert));
+    }
+
+    /// Spec 577 AC-8, AC-15, AC-16 (R-8b, R-8c, R-8d, R-9a, R-16, R-18, R-8f): a Draft whose form
+    /// holds the keyboard is parked when the sheet opens, the ask box takes the cursor, the sheet
+    /// closes, the Draft comes back, then ends. The holder is EditForm, Nobody, AskBox, Nobody,
+    /// and Nobody after the restore until a click; what the emptied panel does next is the
+    /// Draft, never the held card, and once the Draft has ended the held card, then rest.
+    #[test]
+    fn ac8_577_close_the_sheet_restore_the_draft_then_rise() {
+        use KeyHolder::*;
+        let mut holder = EditForm;
+        // The sheet takes the panel: the Draft is parked, the form's leave ends.
+        holder = holder.after_view_change();
+        assert_eq!(holder, Nobody);
+        holder = AskBox;
+        // The sheet closes: the view changes and the sheet's end releases the box.
+        holder = holder.after_view_change().released(AskBox);
+        assert_eq!(holder, Nobody);
+        let closed = |sheet_ended, parked, held| {
+            panel_freed(sheet_ended, true, false, false, parked, false, held)
+        };
+        assert_eq!(
+            closed(true, true, true),
+            Some(Freed::Kept),
+            "the Draft, not the held card"
+        );
+        // The Draft shows again: a view change, and nothing gives the form the keyboard.
+        holder = holder.after_view_change();
+        assert_eq!(holder, Nobody);
+        // It ends (saved, dropped): the held card rises; with none held, rest.
+        assert_eq!(closed(false, false, true), Some(Freed::Held));
+        assert_eq!(closed(false, false, false), None);
+        // A dictation's pill in its place (not a close) restores nothing.
+        assert_eq!(
+            panel_freed(false, false, false, false, true, false, true),
+            None
+        );
     }
 
     /// Spec 577 AC-4 (R-5a): parking into a full slot keeps the Draft already parked and hands
