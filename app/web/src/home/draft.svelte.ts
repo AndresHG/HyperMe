@@ -14,7 +14,8 @@ export const draft = $state<{
   closing: boolean;
   /** A quit or restart of HyperMe waits for History's question (#375). */
   quitting: End | null;
-  /** A save is on its way: a second ⌘↵, even from History opened again, waits. */
+  /** A save is on its way: a second ⌘↵, even from History opened again, waits, and so does a
+   * quit, which the save ends when it lands (#375). */
   saving: boolean;
 }>({ id: null, closing: false, quitting: null, saving: false });
 

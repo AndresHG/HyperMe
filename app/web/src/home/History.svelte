@@ -381,6 +381,9 @@
 
   function saveAndQuit() {
     asking = null;
+    // A save (⌘↵) already on its way, even from History before it closed: the quit keeps waiting,
+    // and ends when that save lands (draft.svelte.ts) or asks again if it fails (AC-3, AC-10).
+    if (draft.saving) return;
     draft.quitting = null;
     // A save (⌘↵) that finished meanwhile left nothing to save: HyperMe ends now.
     if (!changed() || draft.id === null) return void commands.homeQuit();
@@ -398,7 +401,10 @@
     }
     // A second quit or restart while the question is open: the words follow what Rust will do.
     restarting = draft.quitting === 'restart';
-    if ((detailsItem === undefined && !readFailed) || asking === 'quit') return;
+    // A save on its way asks nothing: it ends the quit when it lands, and only a failed save asks
+    // (AC-3, AC-10). The question never reopens over a Save already pressed.
+    if (draft.saving || asking === 'quit') return;
+    if (detailsItem === undefined && !(readFailed && draft.id === opening)) return;
     agreeFor = null;
     noTextFor = null;
     closeSettings();

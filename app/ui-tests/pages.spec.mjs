@@ -689,6 +689,76 @@ test('history-correct-quit-save-lands', async ({ page }) => {
   expect(await quits()).toBe(1);
 });
 
+// #375, AC-3 and AC-10: a quit that comes while a ⌘↵ save is on its way (here from another
+// section, so the save outlives the History page that started it) asks nothing: the save ends
+// the quit once when it lands, and leaves no quit behind for the next save. A save that fails
+// instead cancels nothing silently: the question asks.
+test('history-correct-quit-save-pending', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) =>
+        new Promise((resolve, reject) => {
+          window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true });
+          window.__saveFails = () => reject('Could not save it as ground truth. Your text is still here.');
+        }),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const ask = page.locator('#quit');
+  let editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(page.locator('#details')).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(ask).toHaveCount(0);
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+  // The next save, asked by nobody to quit, does not quit.
+  await page.keyboard.press('Meta+e');
+  editor = page.locator('#details textarea');
+  await editor.fill('Send the weekly update to the whole team.');
+  await editor.press('Meta+Enter');
+  await page.evaluate(() => window.__saveLands());
+  await expect(page.locator('#details')).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+  // A save that fails while a quit waits: the question asks, and nothing quits.
+  await page.keyboard.press('Meta+e');
+  await editor.fill('Send the weekly update to the team.');
+  await editor.press('Meta+Enter');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await page.evaluate(() => window.__saveFails());
+  await expect(ask).toBeVisible();
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-3 and AC-10: Save pressed in the question, then Quit again while that save is on its
+// way: the question does not come back, and HyperMe ends exactly once when the save lands.
+test('history-correct-quit-save-twice', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) => new Promise((resolve) => (window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true }))),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const ask = page.locator('#quit');
+  await startCorrect(page);
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await ask.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await page.waitForTimeout(200);
+  await expect(ask).toHaveCount(0);
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+});
+
 // #375, AC-2: the kept dictation cannot be read while a quit waits (and is not in the list
 // shown): a failed read is not a deleted dictation, so the correction is kept and the question
 // still asks; nothing quits unasked.
