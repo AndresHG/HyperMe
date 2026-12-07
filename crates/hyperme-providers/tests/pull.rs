@@ -57,6 +57,15 @@ impl TaskStore for NoTasks {
     async fn reopen(&self, _: TaskId) -> Result<(), TaskError> {
         unreachable!()
     }
+    async fn reopen_arrived(
+        &self,
+        _: TaskId,
+        _: i64,
+        _: i64,
+        _: time::Date,
+    ) -> Result<bool, TaskError> {
+        unreachable!()
+    }
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         unreachable!()
     }

@@ -848,6 +848,23 @@ impl SqliteTaskStore {
         Ok(())
     }
 
+    fn reopen_arrived_now(
+        &self,
+        id: TaskId,
+        changed_at: i64,
+        at_ms: i64,
+        day: Date,
+    ) -> Result<bool, TaskError> {
+        let changed = sql(self.db().execute(
+            "UPDATE task SET status = 'open', finished_at = NULL, created_at = ?3,
+                             arrived_day = ?4
+             WHERE id = ?1 AND status != 'open'
+               AND (finished_at IS NULL OR finished_at < ?2)",
+            params![id, changed_at, at_ms, date_text(day)],
+        ))?;
+        Ok(changed > 0)
+    }
+
     fn task_now(&self, id: TaskId) -> Result<Option<Task>, TaskError> {
         read_task(&self.db(), id)
     }
@@ -1042,6 +1059,16 @@ impl TaskStore for SqliteTaskStore {
 
     async fn reopen(&self, id: TaskId) -> Result<(), TaskError> {
         self.reopen_now(id)
+    }
+
+    async fn reopen_arrived(
+        &self,
+        id: TaskId,
+        changed_at: i64,
+        at_ms: i64,
+        day: Date,
+    ) -> Result<bool, TaskError> {
+        self.reopen_arrived_now(id, changed_at, at_ms, day)
     }
 
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
