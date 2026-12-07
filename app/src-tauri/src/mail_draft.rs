@@ -190,6 +190,18 @@ pub fn closes_on_switch_off(step: &crate::voice_commands::Step) -> bool {
     )
 }
 
+/// Whether `step` is a Draft's open state other than its preview: "Read this thread?" or Retry
+/// (spec 577 R-5): a second Draft asked for brings it back.
+pub fn is_open_state(step: &crate::voice_commands::Step) -> bool {
+    matches!(
+        step,
+        crate::voice_commands::Step::Mail {
+            step: Step::ReadFirst(_) | Step::Failed(_),
+            ..
+        }
+    )
+}
+
 /// The line when a Draft is asked for while one is open (spec 577 R-5, Q-7).
 pub const ALREADY_OPEN: &str = "A draft is already open";
 
@@ -251,17 +263,21 @@ impl DraftWrites {
     /// A Draft asked for: its write's id, or where the open Draft is ([`draft_request`]).
     pub fn request(&mut self, shown: bool, parked: bool) -> Result<u64, OpenDraft> {
         match draft_request(self.writing.is_some(), shown, parked) {
-            DraftRequest::Start => Ok(self.begin()),
+            DraftRequest::Start => self.begin().ok_or(OpenDraft::Writing),
             DraftRequest::BringBack { open, .. } => Err(open),
         }
     }
 
-    /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id.
-    pub fn begin(&mut self) -> u64 {
+    /// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or
+    /// `None` while another write is in flight, which it never takes over (R-5).
+    pub fn begin(&mut self) -> Option<u64> {
+        if self.writing.is_some() {
+            return None;
+        }
         self.last += 1;
         self.writing = Some(self.last);
         self.behind = false;
-        self.last
+        Some(self.last)
     }
 
     /// The write `id` has its result: whether it is still wanted. Either way it is no longer in
@@ -875,7 +891,13 @@ mod app {
         match step {
             Step::ReadFirst(target) | Step::Failed(target) => {
                 // Spec 577 R-15c: the write's result carries its id, checked when it is armed.
-                let id = crate::runtime::draft_write_begins(app);
+                // R-5: with another write in flight, its writing state comes back instead.
+                let Some(id) = crate::runtime::draft_write_begins(app) else {
+                    crate::voice_commands::ended(app, End::Dropped, &said, None);
+                    let mut view = writing();
+                    view.note = Some(ALREADY_OPEN.to_owned());
+                    return Some((crate::voice_commands::Step::Notice(None), view));
+                };
                 let (step, mut view) = write(app, target, said).await;
                 view.write = std::num::NonZeroU64::new(id);
                 Some((step, view))
@@ -1501,6 +1523,33 @@ mod tests {
         assert!(writes.request(false, false).is_ok());
     }
 
+    /// Spec 577 AC-4 (R-5): ↵ on "Read this thread?" or Retry never takes over a write in
+    /// flight: it is refused, and the write in flight keeps its result.
+    #[test]
+    fn ac4_577_a_second_write_never_takes_over_the_one_in_flight() {
+        let mut writes = DraftWrites::default();
+        let first = writes.request(false, false).expect("starts");
+        assert_eq!(writes.begin(), None);
+        assert!(writes.delivered(first));
+        assert!(writes.begin().is_some());
+    }
+
+    /// Spec 577 AC-4 (R-5): "Read this thread?" and Retry count as an open Draft; its end
+    /// states do not.
+    #[test]
+    fn ac4_577_read_first_and_retry_count_as_open() {
+        let target = Target {
+            account: "google:personal".into(),
+            thread: "t-7".into(),
+            chat: None,
+        };
+        let mail = |step| crate::voice_commands::Step::Mail { step, said: None };
+        assert!(is_open_state(&mail(Step::ReadFirst(target.clone()))));
+        assert!(is_open_state(&mail(Step::Failed(target))));
+        assert!(!is_open_state(&mail(Step::DraftsOff)));
+        assert!(!is_open_state(&mail(Step::Saved(None))));
+    }
+
     /// Spec 577 AC-14 (R-15c, W3): closing the writing state discards that write's result, and
     /// only that write's: a newer request's result is still wanted; a result already parked
     /// behind the closed state is dropped too.
@@ -1516,12 +1565,12 @@ mod tests {
         );
         assert!(writes.delivered(newer), "the newer one shows");
         // Parked behind its writing state during a dictation, then the state is closed.
-        let parked = writes.begin();
+        let parked = writes.begin().expect("none in flight");
         assert!(writes.delivered(parked));
         writes.parked_behind();
         assert!(writes.cancel(), "the parked result goes too");
         // Restored before any close: a later close drops nothing.
-        let again = writes.begin();
+        let again = writes.begin().expect("none in flight");
         assert!(writes.delivered(again));
         writes.parked_behind();
         writes.unparked();

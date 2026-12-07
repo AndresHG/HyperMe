@@ -2043,17 +2043,32 @@ pub fn draft_asked(
     app: &AppHandle,
 ) -> Result<u64, Option<Box<(crate::voice_commands::Step, pill::CommandView)>>> {
     let mut shared = lock(app);
-    // The Draft on the panel, refilled from its Edit form as a park would (R-8a).
-    let shown = pill::parked_draft(
-        shared.card.card(),
-        shared.command.current(),
-        shared.draft_buffer.as_ref(),
-    );
+    // The Draft on the panel, refilled from its Edit form as a park would (R-8a); or one of its
+    // other open states: "Read this thread?", Retry, "Saving…".
+    let current = shared.command.current();
+    let shown = pill::parked_draft(shared.card.card(), current, shared.draft_buffer.as_ref())
+        .or_else(|| match shared.card.card() {
+            Some(pill::Card::Command(view))
+                if view.working == Some(pill::Working::Saving)
+                    || (Some(view.serial) == current
+                        && shared
+                            .command
+                            .step()
+                            .is_some_and(crate::mail_draft::is_open_state)) =>
+            {
+                Some(view.clone())
+            }
+            _ => None,
+        });
     let parked = shared.parked_draft.is_some();
     match shared.draft_writes.request(shown.is_some(), parked) {
         Ok(id) => Ok(id),
         Err(crate::mail_draft::OpenDraft::Shown) => {
-            Err(shared.command.take().zip(shown).map(Box::new))
+            let step = shared
+                .command
+                .take()
+                .unwrap_or(crate::voice_commands::Step::Notice(None));
+            Err(shown.map(|view| Box::new((step, view))))
         }
         Err(crate::mail_draft::OpenDraft::Parked) => {
             let back = shared.parked_draft.take().map(Box::new);
@@ -2065,9 +2080,9 @@ pub fn draft_asked(
     }
 }
 
-/// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id (spec 577
-/// R-15c).
-pub fn draft_write_begins(app: &AppHandle) -> u64 {
+/// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id, or `None`
+/// while another write is in flight (spec 577 R-5, R-15c).
+pub fn draft_write_begins(app: &AppHandle) -> Option<u64> {
     lock(app).draft_writes.begin()
 }
 
