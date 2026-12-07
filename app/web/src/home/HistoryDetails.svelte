@@ -193,6 +193,7 @@
       ></textarea>
       <!-- A save that failed says so here: the row is under the sheet. -->
       {#if row.say?.bad}<p class="hint bad" id="correct-error">{row.say.text}</p>{/if}
+      <p class="hint">Leave it empty if nothing should have been typed.</p>
       <p class="hint">
         <kbd>⌥Space</kbd> Play or pause · <kbd>⌥⌘←</kbd><kbd>⌥⌘→</kbd> {STEP} s back or forward · <kbd>⌘↵</kbd> Save · <kbd>Esc</kbd> Cancel
       </p>

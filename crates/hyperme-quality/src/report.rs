@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use hyperme_platform::timing::{median, percentile};
 use serde_json::{Map, Value};
 
-use crate::replay::{Pasted, Replayed};
+use crate::replay::{NOTHING_HEARD, Pasted, Replayed};
 use crate::score::{self, NameScore};
 use crate::set::Lang;
 
@@ -67,6 +67,15 @@ fn row(
         .iter()
         .filter_map(|r| r.outcome.as_ref().ok().map(|p| (*r, p)))
         .collect();
+    // Spec 267, AC-13: where the right result is no text, hearing nothing is that empty result.
+    // It passes and scores, with no timings to add.
+    let heard_nothing = group
+        .iter()
+        .filter(|r| {
+            r.outcome.as_ref().err().map(String::as_str) == Some(NOTHING_HEARD)
+                && gold.get(&r.sample).is_some_and(String::is_empty)
+        })
+        .count();
     let raw = |r: &Replayed| r.raw.clone().unwrap_or_default();
     let mut name_score = NameScore::default();
     let compared: Vec<score::AgainstGold> = ok
@@ -76,6 +85,7 @@ fn row(
             name_score += score::names(&p.text, g, names);
             Some(score::against_gold(&p.text, g))
         })
+        .chain((0..heard_nothing).map(|_| score::against_gold("", "")))
         .collect();
     let speech: Vec<f64> = group
         .iter()
@@ -88,7 +98,7 @@ fn row(
     Row {
         label,
         n: group.len(),
-        failed: group.len() - ok.len(),
+        failed: group.len() - ok.len() - heard_nothing,
         fallbacks: ok.iter().filter(|(_, p)| p.fallback).count(),
         unchanged: ok
             .iter()

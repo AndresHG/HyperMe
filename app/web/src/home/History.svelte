@@ -34,6 +34,12 @@
   $effect(() => {
     if (agreeFor !== null) keepButton?.focus();
   });
+  // Spec 267, AC-12 (owner, 7 December 2026): an empty correction asks "Save as no text?" first.
+  let noTextFor = $state<number | null>(null);
+  let noTextButton = $state<HTMLButtonElement>();
+  $effect(() => {
+    if (noTextFor !== null) noTextButton?.focus();
+  });
   // #370, AC-4: closing the details with an edited correction asks first.
   let keepEditingButton = $state<HTMLButtonElement>();
   let detailsView = $state<HistoryDetails>();
@@ -257,11 +263,17 @@
 
   // Correct (spec 267, R-4 to R-7): the whole text as it should have been, kept with the audio as
   // ground truth for benchmarks. The first save explains what is kept, once, in a modal (R-6).
-  async function sendCorrect(id: number, agreed: boolean) {
+  // An empty box asks first (AC-12); `noText` is its yes. An agreed send already passed it.
+  async function sendCorrect(id: number, agreed: boolean, noText = false) {
     const state = stateOf(id);
     const mode = state.mode;
     agreeFor = null;
+    noTextFor = null;
     if (mode?.kind !== 'correct' || draft.saving) return;
+    if (!agreed && !noText && mode.text.trim() === '') {
+      noTextFor = id;
+      return;
+    }
     draft.saving = true;
     try {
       const outcome = await commands.homeCorrect(id, mode.text, agreed);
@@ -275,7 +287,15 @@
       stopAudio();
       const item = await commands.homeItem(id);
       if (item) replace(item);
-      say(id, outcome.changed ? 'Saved as ground truth. Press ↵ to paste it again' : 'Saved as ground truth');
+      // An empty correction: only background voices were heard (owner, 30 November 2026).
+      say(
+        id,
+        outcome.text === ''
+          ? 'Saved as ground truth: nothing should have been typed'
+          : outcome.changed
+            ? 'Saved as ground truth. Press ↵ to paste it again'
+            : 'Saved as ground truth',
+      );
       await select(id);
       list?.row(id)?.focus();
     } catch (error) {
@@ -295,7 +315,7 @@
   let asking = $state<Exit | null>(null);
 
   function leave(exit: Exit) {
-    if (asking !== null || agreeFor !== null) return;
+    if (asking !== null || agreeFor !== null || noTextFor !== null) return;
     if (exit !== 'window' && details === null) return;
     if (changed()) {
       asking = exit;
@@ -340,6 +360,7 @@
   $effect(() => {
     if (!draft.closing || details === null || asking !== null) return;
     agreeFor = null;
+    noTextFor = null;
     closeSettings();
     asking = 'window';
   });
@@ -514,7 +535,7 @@
     <HistoryDetails
       bind:this={detailsView}
       item={detailsItem}
-      quiet={agreeFor !== null || asking !== null}
+      quiet={agreeFor !== null || asking !== null || noTextFor !== null}
       onrun={(action) => details !== null && run(details, action)}
       onclose={() => leave('sheet')}
       oncancel={() => leave('edit')}
@@ -534,6 +555,17 @@
     <div class="buttons">
       <Button onclick={() => ((agreeFor = null), keepEditing())}>Not now</Button>
       <Button variant="primary" bind:ref={keepButton} onclick={() => agreeFor !== null && sendCorrect(agreeFor, true)}>Keep ground truth</Button>
+    </div>
+  </div>
+</Sheet>
+
+<Sheet bind:open={() => noTextFor !== null, (open) => !open && ((noTextFor = null), keepEditing())} label="Save as no text" size="alert">
+  <div class="agree" id="no-text">
+    <h2>Save as no text?</h2>
+    <p>The box is empty: this dictation is kept as ground truth with no text, meaning nothing should have been typed.</p>
+    <div class="buttons">
+      <Button onclick={() => ((noTextFor = null), keepEditing())}>Cancel</Button>
+      <Button variant="primary" bind:ref={noTextButton} onclick={() => noTextFor !== null && sendCorrect(noTextFor, false, true)}>Save as no text</Button>
     </div>
   </div>
 </Sheet>
