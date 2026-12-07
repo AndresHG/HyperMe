@@ -1,13 +1,13 @@
 <script lang="ts">
   // The Home page (R-7 to R-9): the greeting with the date and two numbers, a line while
-  // dictionary suggestions wait, other features' blocks, then the day. The day (Today, #92) and
-  // its "Hyper, …" hint are 0.2: they show only with the preview on (`lib/preview.ts`).
+  // dictionary suggestions wait, other features' blocks, then the day (Today, #92) with its
+  // "Hyper, …" hint.
   import { onDestroy, onMount, tick } from 'svelte';
   import { commands, on, tell, type Block } from '../lib/ipc';
-  import { LOCALE, dayFormat, duration, greeting } from './format';
+  import { LOCALE, dayFormat, duration, greeting } from '../lib/format';
   import Today from './Today.svelte';
 
-  let { block, preview }: { block: string | null; preview: boolean } = $props();
+  let { block }: { block: string | null } = $props();
 
   const hello = greeting();
   const date = dayFormat.format(new Date());
@@ -56,7 +56,7 @@
   const stop = on('home://changed', () => loadStats());
   onMount(() => {
     // The day on screen clears what was new there (R-21, R-22).
-    if (preview) tell.blockViewed('today');
+    tell.blockViewed('today');
     load();
   });
   onDestroy(() => {
@@ -71,7 +71,7 @@
       <h1 id="greeting">{hello}</h1>
       <p class="lead" id="stats">{stats}</p>
     </div>
-    {#if preview}<p class="lead">Say "Hyper, add a task…"</p>{/if}
+    <p class="lead">Say "Hyper, add a task…"</p>
   </header>
   {#if suggested}
     <p class="suggested-line" id="suggested-line">
@@ -85,7 +85,7 @@
       {/each}
     </div>
   {/if}
-  {#if preview}<Today bind:this={today} />{/if}
+  <Today bind:this={today} />
 </section>
 
 <style>

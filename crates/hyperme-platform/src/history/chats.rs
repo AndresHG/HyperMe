@@ -80,7 +80,22 @@ pub struct Thread {
     pub updated_ms: i64,
     pub question: String,
     pub turns: usize,
+    /// The sender and subject of the mail thread it is tied to (spec 381 R-22).
+    pub title: Option<String>,
+    /// Tied to a mail thread (spec 381): Chat shows it as plain text (R-27).
+    pub mail: bool,
 }
+
+/// The mail thread a Chat thread is tied to, because it started from its summary (spec 381,
+/// R-22): the account (`google:personal`) and the thread's id. Never any mail text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailRef {
+    pub account: String,
+    pub thread: String,
+}
+
+/// How long a mail thread in Chat is kept at most: the mail cache's 14 days (spec 381, R-31).
+pub const MAIL_KEPT_MS: i64 = 14 * DAY_MS;
 
 /// One question and its answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,14 +133,39 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
         );
         CREATE INDEX IF NOT EXISTS chat_turns_thread ON chat_turns (thread_id, id);",
     )
-    .map_err(|e| error(format!("creating the chat tables: {e}")))
+    .map_err(|e| error(format!("creating the chat tables: {e}")))?;
+    // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Additive,
+    // so tables made before them get them; old rows stay `NULL`.
+    for (column, kind) in [
+        ("title", "TEXT"),
+        ("mail_account", "TEXT"),
+        ("mail_thread", "TEXT"),
+        ("expires_ms", "INTEGER"),
+    ] {
+        let has: bool = db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('chat_threads') WHERE name = ?1",
+                [column],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| error(format!("creating the chat tables: {e}")))?
+            > 0;
+        if !has {
+            db.execute_batch(&format!(
+                "ALTER TABLE chat_threads ADD COLUMN {column} {kind}"
+            ))
+            .map_err(|e| error(format!("creating the chat tables: {e}")))?;
+        }
+    }
+    Ok(())
 }
 
 const TURN_COLUMNS: &str = "id, asked_ms, question, answer, state, message, model, audio_bytes";
 
 const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
         (SELECT question FROM chat_turns WHERE thread_id = t.id ORDER BY id LIMIT 1),
-        (SELECT COUNT(*) FROM chat_turns WHERE thread_id = t.id)
+        (SELECT COUNT(*) FROM chat_turns WHERE thread_id = t.id),
+        t.title, t.mail_thread IS NOT NULL
      FROM chat_threads t";
 
 impl SqliteHistory {
@@ -305,6 +345,56 @@ impl SqliteHistory {
         self.delete_thread(thread)
     }
 
+    /// Ties `thread` to the mail thread `mail` it summarises, titled with the sender and
+    /// subject (spec 381, R-22). It goes [`MAIL_KEPT_MS`] after it started, or sooner under
+    /// Chat's own days (R-31).
+    pub fn tie_mail(&mut self, thread: ThreadId, mail: &MailRef, title: &str) -> Result<(), Error> {
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET title = ?2, mail_account = ?3, mail_thread = ?4,
+             expires_ms = started_ms + ?5 WHERE id = ?1",
+            params![thread, title, mail.account, mail.thread, MAIL_KEPT_MS],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("no thread {thread}")));
+        }
+        Ok(())
+    }
+
+    /// The mail thread `thread` is tied to, if any (spec 381, R-23a).
+    pub fn mail_ref(&self, thread: ThreadId) -> Result<Option<MailRef>, Error> {
+        let found = self.db.query_row(
+            "SELECT mail_account, mail_thread FROM chat_threads WHERE id = ?1",
+            params![thread],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        );
+        match found {
+            Ok((Some(account), Some(thread))) => Ok(Some(MailRef { account, thread })),
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(error(format!("index: {e}"))),
+        }
+    }
+
+    /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31).
+    pub fn delete_mail_threads(&mut self, account: &str) -> Result<(), Error> {
+        let threads: Vec<ThreadId> = {
+            let mut query = Self::sql(
+                self.db
+                    .prepare("SELECT id FROM chat_threads WHERE mail_account = ?1"),
+            )?;
+            let rows = Self::sql(query.query_map(params![account], |r| r.get(0)))?;
+            Self::sql(rows.collect())?
+        };
+        for thread in threads {
+            self.delete_thread(thread)?;
+        }
+        Ok(())
+    }
+
     /// A spoken question's audio, while it is kept, for Retry.
     pub fn question_audio(&self, turn: TurnId) -> Result<Vec<i16>, Error> {
         let bytes = std::fs::read(self.turn_audio_path(turn))
@@ -405,6 +495,8 @@ impl SqliteHistory {
                     updated_ms: r.get(2)?,
                     question: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     turns: r.get::<_, i64>(4)? as usize,
+                    title: r.get(5)?,
+                    mail: r.get(6)?,
                 })
             })())?;
             if keep(&thread)? {
@@ -507,6 +599,13 @@ impl SqliteHistory {
             for thread in self.ids("SELECT id FROM chat_threads WHERE updated_ms < ?1", cutoff)? {
                 self.delete_thread(thread)?;
             }
+        }
+        // Spec 381 R-31: a mail thread goes at its own expiry, whatever Chat's days.
+        for thread in self.ids(
+            "SELECT id FROM chat_threads WHERE expires_ms IS NOT NULL AND expires_ms <= ?1",
+            now,
+        )? {
+            self.delete_thread(thread)?;
         }
         if !self.settings.enabled {
             let expired = self.ids(

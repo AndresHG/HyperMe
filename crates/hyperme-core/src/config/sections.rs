@@ -17,6 +17,10 @@ pub struct Dictation {
     /// Optional and unset by default; Settings offers it in slice 5.
     #[serde(default, deserialize_with = "command_hotkey")]
     pub command_hotkey: Option<Hotkey>,
+    /// Spec 391, R-6 (QS-4): pressed, it opens the quick sheet with the cursor in the ask box,
+    /// or closes it. Unset means [`SHEET_HOTKEY`]; `"off"` is none.
+    #[serde(default, deserialize_with = "sheet_hotkey")]
+    pub sheet_hotkey: Option<SheetHotkey>,
     /// R-5: a shorter hold pastes nothing.
     pub min_hold_ms: u64,
     /// R-7.
@@ -209,9 +213,15 @@ pub struct Timing {
 /// Read it through [`crate::preview`], never directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Preview {
-    /// Voice commands and the to-do list (0.2).
+    /// The 0.2 switch, removed on 4 December 2026: 0.2 is the default. Still read, so a file
+    /// that has the line loads without an unknown-key note (and is not refused as a near miss
+    /// of `v0_3`), and so a 0.1 file with `v0_2 = false` keeps 0.3 off even if it says
+    /// `v0_3 = true` ([`crate::preview::v0_3`]; security review of PR 505).
+    #[serde(default, rename = "v0_2")]
+    pub(crate) retired_v0_2: Option<bool>,
+    /// Email (0.3).
     #[serde(default)]
-    pub v0_2: bool,
+    pub v0_3: bool,
 }
 
 /// Voice edits of the selection (specs/151-voice-edits, design.md, "Config"). The name that
@@ -255,17 +265,19 @@ pub struct Tasks {
     pub morning_latest: String,
 }
 
-/// `[answers]`: the answers model of Chat (specs/271-chat, R-14, R-24; PRD 7.2, Q-11).
+/// `[answers]`: Chat's deadline (specs/271-chat, R-24). Its model is the chat task's
+/// ([`Config::task`], spec 560).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Answers {
-    /// A provider in the catalogue with an OpenAI-compatible chat endpoint.
-    pub provider: String,
-    pub model: String,
-    /// Base URL, from the catalogue unless the file sets one.
+    /// An older file's answers model, read only to move it to `[models]` (spec 560, R-32).
     #[serde(default)]
-    pub endpoint: String,
-    /// Sent as `reasoning_effort`; `off` leaves the field out.
-    pub reasoning_effort: String,
+    pub(super) provider: Option<String>,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) endpoint: Option<String>,
+    #[serde(default)]
+    pub(super) reasoning_effort: Option<String>,
     /// From key release to the first word (R-24). 1000 to 30000.
     pub deadline_ms: u64,
 }
@@ -274,23 +286,92 @@ pub(super) fn default_answers() -> Answers {
     defaults().answers.clone()
 }
 
+/// A job that asks a language model something (spec 560, "Words used here"). Speech and
+/// cleanup are not tasks. A new task is one more variant here, and one more line in each
+/// `match` below: the config check, the resolver and Settings read this list (R-22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Task {
+    /// Stage 3 of a voice command: the tool call that fills its fields.
+    Commands,
+    /// Chat, the quick sheet's ask box and spoken questions.
+    Chat,
+    /// Mail drafts and summaries of mail (Q-4).
+    Email,
+}
+
+impl Task {
+    pub const ALL: [Task; 3] = [Task::Commands, Task::Chat, Task::Email];
+
+    /// Its override's name under `[models]`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Task::Commands => "commands",
+            Task::Chat => "chat",
+            Task::Email => "email",
+        }
+    }
+
+    /// The words Settings shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Task::Commands => "Voice commands",
+            Task::Chat => "Chat and questions",
+            Task::Email => "Email",
+        }
+    }
+
+    /// Its override's section, as `models.chat`.
+    pub fn section(self) -> String {
+        format!("{MODELS}.{}", self.key())
+    }
+}
+
+/// The `[models]` section, and the key of its default under it (spec 560, R-20).
+pub const MODELS: &str = "models";
+pub const DEFAULT_MODEL: &str = "default";
+
+/// `[models.default]` or a task's override (R-20, R-21). Every key is optional in the file, so
+/// the config check can name what is missing (R-21a).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TaskModel {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Another endpoint for this provider; the catalogue's when unset.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// A shared word ([`REASONING_LEVELS`]); unset sends no reasoning field (R-11c).
+    #[serde(default)]
+    pub reasoning: Option<String>,
+}
+
+/// The provider, model, endpoint and reasoning level a task uses (R-20 to R-21c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTask {
+    pub provider: String,
+    pub model: String,
+    /// The base URL: the section's own, else the provider's catalogue endpoint.
+    pub endpoint: String,
+    /// A shared word, or `None` for no reasoning field at all (R-11c).
+    pub reasoning: Option<String>,
+    /// The section it comes from, as `models.default`, for messages.
+    pub section: String,
+}
+
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Commands {
-    /// The Commands model (R-25, C-3): a provider in the catalogue that can do commands (an
-    /// OpenAI-compatible chat endpoint with tool calls), and one of its models. Stage 3. Each
-    /// key is optional: a file that names only some of them (a `[commands]` section Settings
-    /// added to an older file) takes the default file's for the rest.
-    #[serde(default = "default_commands_provider")]
-    pub provider: String,
-    #[serde(default = "default_commands_model")]
-    pub model: String,
-    /// Base URL, from the catalogue unless the file sets one.
+    /// An older file's Commands model, read only to move it to `[models]` (spec 560, R-32).
+    /// Stage 3's model is the commands task's ([`Config::task`]).
     #[serde(default)]
-    pub endpoint: String,
-    /// Sent as `reasoning_effort`; `off` leaves the field out.
-    #[serde(default = "default_commands_effort")]
-    pub reasoning_effort: String,
+    pub(super) provider: Option<String>,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) endpoint: Option<String>,
+    #[serde(default)]
+    pub(super) reasoning_effort: Option<String>,
     /// From key release to the card (R-20). 500 to 20000.
     #[serde(default = "default_commands_deadline")]
     pub deadline_ms: u64,
@@ -308,18 +389,6 @@ pub struct Commands {
 
 fn default_day() -> DayConfig {
     defaults().commands.day.clone()
-}
-
-fn default_commands_provider() -> String {
-    defaults().commands.provider.clone()
-}
-
-fn default_commands_model() -> String {
-    defaults().commands.model.clone()
-}
-
-fn default_commands_effort() -> String {
-    defaults().commands.reasoning_effort.clone()
 }
 
 fn default_commands_deadline() -> u64 {
@@ -492,6 +561,68 @@ fn command_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Hotke
         .map(|value| Hotkey::parse(&value, "dictation.command_hotkey"))
         .transpose()
         .map_err(serde::de::Error::custom)
+}
+
+/// The quick-sheet shortcut the user set (spec 391, R-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SheetHotkey {
+    /// `"off"`: no shortcut.
+    Off,
+    Key(Hotkey),
+}
+
+/// The word that turns the quick-sheet shortcut off.
+pub const SHEET_HOTKEY_OFF: &str = "off";
+
+/// `dictation.sheet_hotkey`: `"off"`, or a hotkey whose errors name its own key.
+fn sheet_hotkey<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SheetHotkey>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|value| {
+            if value.trim().eq_ignore_ascii_case(SHEET_HOTKEY_OFF) {
+                Ok(SheetHotkey::Off)
+            } else {
+                Hotkey::parse(&value, "dictation.sheet_hotkey").map(SheetHotkey::Key)
+            }
+        })
+        .transpose()
+        .map_err(serde::de::Error::custom)
+}
+
+/// The quick-sheet shortcut when none is set: ⌥Space (spec 391, QS-4 as changed by the owner on
+/// 4 December 2026: ⌃⌥Space is macOS's "Select next source in Input menu").
+pub const SHEET_HOTKEY: &str = "option+space";
+
+impl Dictation {
+    /// The quick-sheet shortcut in use: the one set, else [`SHEET_HOTKEY`]; `None` when it is
+    /// turned off (spec 391, R-6).
+    pub fn sheet_shortcut(&self) -> Option<Hotkey> {
+        match &self.sheet_hotkey {
+            Some(SheetHotkey::Off) => None,
+            Some(SheetHotkey::Key(key)) => Some(key.clone()),
+            None => Some(
+                Hotkey::parse(SHEET_HOTKEY, "dictation.sheet_hotkey").expect("the default parses"),
+            ),
+        }
+    }
+
+    /// Why the quick-sheet shortcut in use cannot be listened to, if it cannot: it shares a key
+    /// with the dictation key or the command key, so both would start (spec 391, AC-17). A set
+    /// shortcut never clashes (the config check refuses it); the default can, with Right
+    /// Option as the dictation key, and is then left unheard until another is chosen.
+    pub fn sheet_shortcut_clash(&self) -> Option<&'static str> {
+        let shortcut = self.sheet_shortcut()?;
+        if validate::hotkeys_overlap(&shortcut, &self.hotkey) {
+            Some("dictation key")
+        } else if self
+            .command_hotkey
+            .as_ref()
+            .is_some_and(|command| validate::hotkeys_overlap(&shortcut, command))
+        {
+            Some("command key")
+        } else {
+            None
+        }
+    }
 }
 
 impl Hotkey {

@@ -22,10 +22,10 @@ In conversation, "version 3" means 0.3.
 
 | Version | Phase | Features | Gate (from ROADMAP.md) | Target |
 | --- | --- | --- | --- | --- |
-| **0.1** | 1 and 2 | Dictation as good as Wispr Flow: hold or hands-free, cleanup levels, personal dictionary with Wispr Flow import, provider settings with any key or a local server, Home and History, local traces and **Report a problem**, in-app updates; tone per app (#219), microphone handling (#221); samples: correct a dictation in History and keep it, with its audio, as ground truth for the quality harness (#267, owner, 28 November 2026); History in day cards with the whole text, Play, Copy and Correct on hover and details in a sheet (V0.1 polish, owner, 28 November 2026; Send feedback is Later, #295). First public release | Edits per 100 characters at or below Wispr Flow's 11.6, internal names right, a week of daily use | mid-December 2026, under review after #219 and #221 are sized |
+| **0.1** | 1 and 2 | Dictation as good as Wispr Flow: hold or hands-free, cleanup levels, personal dictionary with Wispr Flow import, provider settings with any key or a local server, Home and History, local traces and **Report a problem**, in-app updates; tone per app (#219), microphone handling (#221); samples: correct a dictation in History and keep it, with its audio, as ground truth for the quality harness (#267, owner, 28 November 2026); History in day cards with the whole text, Play, Copy and Correct on hover and details in a sheet (V0.1 polish, owner, 28 November 2026; Send feedback is Later, #295). First public release | Edits per 100 characters at or below Wispr Flow's 11.6, internal names right, a week of daily use | **Done: 0.1.0 released 3 December 2026.** The owner closed the version on his daily use; the open live checks, five small bugs and PR 378 moved to 0.2 (owner, 3 December 2026) |
 | **0.2** | 3 and 4 (tasks) | Voice commands and the to-do list: one key for dictation, questions and commands; "Hyper, remind me to …"; the task list with dependencies, the morning card and nudges, with calendar events; voice edits of selected text; answers in a card; GitHub tickets; Home sidebar: Commands, the commands run and what the agent did (#231); Insights, usage stats modeled on Wispr Flow's plus commands run and tasks done (#235, needs a spec first) | Commands and the to-do list every day for two weeks | late January 2027 |
-| **0.3** | 4 (email) | Email: Google mail triage, draft-only replies, approvals from connector servers; research on cleaning text while the user speaks (#220); Home sidebar: Calendar with list and board views (#232) | A week of daily mail drafts | late February 2027 |
-| **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page | Tickets from a real meeting accepted with few edits | April 2027 |
+| **0.3** | 4 (email) | Email: Google mail triage, draft-only replies, approvals from connector servers; research on cleaning text while the user speaks (#220); Home sidebar: Calendar with list and board views (#232); Linear as a tracker with sign-in (decided 29 November 2026); people-data hooks for the later people work (#353) | A week of daily mail drafts | late February 2027 |
+| **0.4** | 5 | Meetings: on-device live transcript, "Transcribe?" on a call, notes to proposed tickets, the Meetings page; deep runs: a reply draft, call summary or Chat question handed to the user's own Claude Code or Codex, read-only, result back behind Enter (decided 2 December 2026) | Tickets from a real meeting accepted with few edits | April 2027 |
 | **1.0** | | The four above, stable | A month with no breaking change | after 0.4 |
 | Later | | Memory ("Hyper, remember …"), self-learning facts, the graph view and contexts; a Claude Code or Codex hand-off, local speech models and self-hosted providers on your own network (#261), Linux and Windows, Microsoft 365 | | |
 
@@ -40,11 +40,11 @@ gantt
   dateFormat YYYY-MM-DD
   axisFormat %b %Y
   section 0.1 Dictation
-  Wispr-level quality, dictionary, providers :a1, 2026-11-20, 2026-12-08
-  Traces, Report a problem, first public build :a2, 2026-11-27, 2026-12-15
-  Tone per app, mic handling :a3, 2026-12-01, 2026-12-15
-  Samples, corrections as ground truth :a4, 2026-11-28, 2026-12-12
-  0.1.0 release :milestone, 2026-12-15, 0d
+  Wispr-level quality, dictionary, providers :done, a1, 2026-11-20, 2026-12-03
+  Traces, Report a problem, first public build :done, a2, 2026-11-27, 2026-12-03
+  Tone per app, mic handling :done, a3, 2026-11-27, 2026-11-28
+  Samples, corrections as ground truth :done, a4, 2026-11-28, 2026-11-29
+  0.1.0 released :milestone, done, 2026-12-03, 0d
   section 0.2 Commands and to-do list
   One key routes, commands, GitHub tickets :b1, 2026-12-15, 2027-01-20
   To-do list, morning card, nudges, calendar :b2, 2026-11-26, 2027-01-27
@@ -88,12 +88,12 @@ recommendation.
 | --- | --- | --- |
 | A second speech provider as fallback: latency and accuracy on the owner's samples | 0.1 | ROADMAP phase 2 |
 | Tone per app: how others pick it, and what it costs in latency | 0.1 | ROADMAP phase 2 |
-| Cleaning text while the user speaks (#220; current speed is good, so not needed for 0.1) | 0.3 | ROADMAP phase 2 |
+| Cleaning text while the user speaks (#220; current speed is good, so not needed for 0.1; [findings](research/2026-12-01-streaming-cleanup.md): not yet) | 0.3 | ROADMAP phase 2 |
 | Quick notes: memory folder, task list or both | 0.2 (task side), Later (memory) | PRD Q-15 |
 | How Hyper notices facts to remember | Later | PRD Q-16 |
 | "Continue with ChatGPT" in onboarding: latency of answers | 0.2 | PRD Q-17 |
 | HyperMe as an MCP server: what to expose, and how it is added to Claude desktop | 0.2 or 0.3 | ROADMAP phase 3 |
-| Drafting through the user's own Claude or ChatGPT: a smoother hand-off than "Review in Claude, then press Send" ([first look](research/2026-11-28-email-drafts-through-claude.md)); the owner finds the extra Send step weak | 0.3 | Owner, 28 November 2026 |
+| Deep runs: heavy tasks (reply drafts first, then call summaries and Chat) handed to the user's own Claude Code or Codex, everything in its setup read-only, with its questions shown in HyperMe and the result back in the task's card behind Enter ([research](research/2026-12-02-deep-drafts.md); follows the [Claude hand-off first look](research/2026-11-28-email-drafts-through-claude.md), whose extra Send step the owner found weak) | Decided 2 December 2026 (DD-1 to DD-7): 0.4, after a one-day trial at the end of 0.3 (a preview switch of its own proposed); the agent uses everything in its own setup, read-only | Owner, 28 November and 2 December 2026 |
 | Microsoft 365 mail and calendar through MCP | Later | PRD Q-7 |
 | Linux and Windows: overlay, hotkey, paste and keychain | Later | ROADMAP Later |
 | Self-hosted providers: your own speech and model server on your network (#261) | Later, with local speech models | Owner, 28 November 2026 |

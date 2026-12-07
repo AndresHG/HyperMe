@@ -6,8 +6,31 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
+The first release: dictation as good as Wispr Flow, on your own keys. On the owner's 50 samples
+the default pipeline needs 9.1 edits per 100 characters against Wispr Flow's 11.6
+([results](docs/results/2026-11-27-cleanup-levels.md)). Voice commands, the to-do list, Chat,
+Insights and mail are already in the code but stay off: they ship with 0.2 and 0.3.
+
 ### Added
 
+- History in day cards with the whole text, Play, Copy and Correct on hover, and the details in a
+  sheet with the audio bar and stage bars per dictation (#226, #298).
+- Correct for ground truth: fix a whole dictation in History and keep it, with its audio, as a
+  sample the quality harness scores new models against. Samples stay on the Mac (#267, #372).
+- Settings → Diagnostics: latency per stage and provider and recent errors, from the local trace
+  store; **Report a problem** builds a bundle you preview before attaching it to an issue; crash
+  files are kept on the Mac (spec 200). Nothing leaves the Mac.
+- Tone per app, and list and paragraph formatting: the cleanup style follows the app you type
+  into (#219).
+- The personal dictionary learns from your fixes in the pasted field, and the Dictionary page
+  shows one row per word with its misspellings beside it (spec 93).
+- Fallbacks for speech and cleanup, with a notice after three in a row; OpenAI streaming speech as
+  a provider; Privacy lists every provider set, fallbacks included (spec 96).
+- A new look: Home in Wispr Flow's layout with a Today section, History and Dictionary as their
+  own sidebar items, Settings as a sheet inside Home, native window chrome and the macOS design
+  system, light and dark.
 - Microphone handling (#221). Settings → General lists the microphones; move one up to prefer
   it. Each dictation uses the first preferred microphone that is connected, else the system
   default, and a remembered microphone that is not connected waits in the list. If the
@@ -17,6 +40,11 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Changed
 
+- Speechmatics sessions are always closed properly; when the plan is busy HyperMe says so plainly
+  and falls back at once (#367).
+- ⌘Q on a HyperMe window closes the window and keeps HyperMe running (#299).
+- Config, database, keychain and file work moved off the main thread; `config.toml` is read once
+  and reloaded on change, and unknown keys are kept with a warning (#286, #287, #333).
 - The first dictation after launch no longer starts Core Audio on key-down, about 89 ms on the
   owner's Mac: HyperMe starts it on a short-lived thread at launch (#250).
 

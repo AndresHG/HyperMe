@@ -34,11 +34,13 @@ macro_rules! or_default {
 
 mod edit;
 pub mod known;
+mod models;
 mod providers;
 mod sections;
 mod validate;
 
 pub use edit::*;
+pub use models::{Migration, migrate_models};
 pub use providers::*;
 pub use sections::*;
 pub(crate) use validate::looks_like_secret;
@@ -67,9 +69,14 @@ pub struct Config {
     /// Voice edits (specs/151-voice-edits). Optional: an older file takes the defaults.
     #[serde(default = "default_edit")]
     pub edit: Edit,
-    /// Chat's answers model (specs/271-chat). Optional: an older file takes the defaults.
+    /// Chat's deadline (specs/271-chat). Optional: an older file takes the defaults.
     #[serde(default = "default_answers")]
     pub answers: Answers,
+    /// `[models]`: the default model of every task and each task's override, by key
+    /// (`default`, then [`Task::key`]; spec 560, R-20, R-21). An older file without it gets one
+    /// derived from `[commands]` and `[answers]`, as the migration writes it (R-33c).
+    #[serde(default)]
+    pub models: BTreeMap<String, TaskModel>,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,
@@ -80,6 +87,10 @@ pub struct Config {
     /// Keys and sections this build does not know, kept in the file and ignored (#327).
     #[serde(skip)]
     unknown: Vec<UnknownKey>,
+    /// `models` was derived from an older file's `[commands]` and `[answers]` (spec 560, R-33c),
+    /// so the config check names those keys.
+    #[serde(skip)]
+    legacy_models: bool,
 }
 
 /// A key or section in `config.toml` that this build does not know (#327): written by a newer
@@ -351,6 +362,29 @@ impl Config {
                 key,
             })
             .collect();
+        // Spec 560: `[models]`, or one derived from an older file's keys (R-33c); with both,
+        // `[models]` wins and the old keys are unknown (R-33b).
+        let legacy = config.legacy_keys();
+        if table.contains_key(MODELS) {
+            for key in legacy {
+                config.unknown.push(UnknownKey {
+                    line: unknown_line(text, &key),
+                    key,
+                });
+            }
+        } else if !legacy.is_empty() {
+            config.models = models::derive(&config);
+            config.legacy_models = true;
+        }
+        for name in config.models.keys() {
+            if name != DEFAULT_MODEL && !Task::ALL.iter().any(|t| t.key() == name) {
+                let key = format!("{MODELS}.{name}");
+                config.unknown.push(UnknownKey {
+                    line: unknown_line(text, &key),
+                    key,
+                });
+            }
+        }
         // P2-2: `prompt = "v4"` with no level is the old default line, not a choice.
         let cleanup = table.get("cleanup").and_then(toml::Value::as_table);
         if cleanup.is_some_and(|c| !c.contains_key("level"))
@@ -440,13 +474,14 @@ impl Config {
                     .map(|c| (c.provider, c.model, c.endpoint)),
             ),
         ];
-        // Spec 27 (R-30): with the 0.2 preview on, commands send to their own model too; a failing
-        // one falls back to the cleanup fallback, listed above.
-        let commands = crate::preview::v0_2(self).then_some((
+        // Spec 27 (R-30): commands send to their own model too; a failing one falls back to the
+        // cleanup fallback, listed above.
+        let task = self.task(Task::Commands);
+        let commands = Some((
             Role::Commands,
-            &self.commands.provider,
-            &self.commands.model,
-            &self.commands.endpoint,
+            &task.provider,
+            &task.model,
+            &task.endpoint,
             None,
         ));
         for (role, provider, model, endpoint, fallback) in roles.into_iter().chain(commands) {
@@ -502,7 +537,13 @@ impl Config {
         match role {
             Role::Speech => (&d.speech.provider, &d.speech.model),
             Role::Cleanup => (&d.cleanup.provider, &d.cleanup.model),
-            Role::Commands => (&d.commands.provider, &d.commands.model),
+            Role::Commands => {
+                let m = &d.models[DEFAULT_MODEL];
+                (
+                    m.provider.as_deref().unwrap_or_default(),
+                    m.model.as_deref().unwrap_or_default(),
+                )
+            }
         }
     }
 
@@ -529,7 +570,7 @@ impl Config {
         model
     }
 
-    fn catalogue_model(&self, provider: &str, model: &str) -> ModelEntry {
+    pub(super) fn catalogue_model(&self, provider: &str, model: &str) -> ModelEntry {
         self.provider(provider)
             .and_then(|entry| entry.models.iter().find(|m| m.id == model))
             .cloned()
@@ -558,18 +599,6 @@ impl Config {
             }
             if c.key_url.is_none() {
                 c.key_url.clone_from(&entry.key_url);
-            }
-        }
-        if let Some(entry) = self.providers.get(&self.commands.provider) {
-            let m = &mut self.commands;
-            if m.endpoint.is_empty() {
-                m.endpoint.clone_from(&entry.endpoint);
-            }
-        }
-        if let Some(entry) = self.providers.get(&self.answers.provider) {
-            let a = &mut self.answers;
-            if a.endpoint.is_empty() {
-                a.endpoint.clone_from(&entry.endpoint);
             }
         }
     }

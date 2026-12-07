@@ -116,6 +116,10 @@ fn run(
                 };
                 let result = matcher.lock().map(|mut m| m.on(raw));
                 if let Ok(Some(event)) = result {
+                    // Key-down timing (#441): a real press reaches the app here.
+                    if matches!(event, Event::KeyDown) {
+                        crate::perf_marks::mark("tap");
+                    }
                     send(event);
                 }
                 CallbackResult::Keep

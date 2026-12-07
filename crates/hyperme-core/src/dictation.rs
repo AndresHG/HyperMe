@@ -183,9 +183,8 @@ pub enum Status {
     Acted,
 }
 
-/// Voice edits of the selection (spec 151). Given to the engine only while the 0.2 preview
-/// switch is on (R-33); without it, the engine never reads the selection or routes a
-/// transcript, and every dictation takes the 0.1 path.
+/// Voice edits of the selection (spec 151). Without them (an engine in a test), the engine
+/// never reads the selection or routes a transcript, and every dictation takes the 0.1 path.
 pub struct Edits {
     pub selection: Arc<dyn Selection>,
     pub config: config::Edit,
@@ -200,12 +199,12 @@ impl std::fmt::Debug for Edits {
 }
 
 impl Edits {
-    /// Edits for `config`, or `None` while the 0.2 preview switch is off (R-33).
-    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Option<Edits> {
-        crate::preview::v0_2(config).then(|| Edits {
+    /// Edits for `config` (R-33).
+    pub fn from_config(config: &Config, selection: Arc<dyn Selection>) -> Edits {
+        Edits {
             selection,
             config: config.edit.clone(),
-        })
+        }
     }
 }
 
@@ -300,11 +299,11 @@ pub struct Engine<M, S, C, I, F, H, N> {
     dictionary_line: Option<String>,
     /// Where each pasted dictation is told (spec 93, D6).
     pasted: Option<mpsc::UnboundedSender<Pasted>>,
-    /// Voice edits, while the 0.2 preview is on (spec 151, R-33).
+    /// Voice edits (spec 151).
     edits: Option<Edits>,
-    /// Questions, while the 0.2 preview is on (spec 27, R-13 "Read"; spec 271).
+    /// Questions (spec 27, R-13 "Read"; spec 271).
     questions: Option<Questions>,
-    /// Commands, while the 0.2 preview is on (spec 27, slice 6).
+    /// Commands (spec 27, slice 6).
     commands: Option<Commands>,
     /// The last edit that failed, for Retry (spec 151, R-27).
     failed_edit: Option<FailedEdit>,
@@ -431,22 +430,19 @@ where
         }
     }
 
-    /// Turns voice edits on (spec 151). Build them with [`Edits::from_config`], which gives
-    /// none while the 0.2 preview switch is off (R-33).
+    /// Turns voice edits on (spec 151). Build them with [`Edits::from_config`].
     pub fn edits(&mut self, edits: Option<Edits>) {
         self.edits = edits;
     }
 
     /// Hands questions to `questions` (spec 27, spec 271). Build them with
-    /// [`Questions::from_config`], which gives none while the 0.2 preview switch is off. They
-    /// are routed only where voice edits route, so they need edits on too.
+    /// [`Questions::from_config`]. They are routed only where voice edits route, so they need edits on too.
     pub fn questions(&mut self, questions: Option<Questions>) {
         self.questions = questions;
     }
 
     /// Hands commands to `commands` (spec 27, slice 6). Build them with
-    /// [`Commands::from_config`], which gives none while the 0.2 preview switch is off. They are
-    /// routed only where voice edits route, so they need edits on too.
+    /// [`Commands::from_config`]. They are routed only where voice edits route, so they need edits on too.
     pub fn commands(&mut self, commands: Option<Commands>) {
         self.commands = commands;
     }
@@ -555,11 +551,16 @@ where
             });
             return Flow::Ended;
         }
-        // R-32.
+        // The microphone is capturing now, so Recording goes out before the start sound (R-32):
+        // `NSSound` holds this thread for 13 ms at the median and up to 77 ms (#441).
+        emit(Status::Recording);
         if settings.sounds {
             sounds.play(Sound::Start);
         }
-        emit(Status::Recording);
+        // The send above woke the app's status task onto this worker's next slot, which other
+        // workers cannot take: let it run before the blocking reads below (the frontmost app,
+        // the history row), or the pill shows Recording only after them (review of #459).
+        tokio::task::yield_now().await;
         // Spec 151, R-1: the selection is read on its own thread while recording, so key-down
         // to recording is untouched; only an edit waits for it.
         let probe = edits
@@ -787,8 +788,12 @@ where
             let is_question = |text: &str| questions.as_ref().is_some_and(|q| q.is_question(text));
             let reads_as_edit = |text: &str| edit::reads_as_edit(text, &edits.config.verbs);
             let early = match (&routed, commands.as_ref()) {
+                // Spec 381 R-21, R-23: with nothing selected, words a 0.3 row names reach the
+                // router even when they open with an edit's verb ("summarize …").
                 (Route::Command { text }, Some(c))
-                    if !is_question(text) && !reads_as_edit(text) =>
+                    if !is_question(text)
+                        && (!reads_as_edit(text)
+                            || c.wins_over_edit(text, matches!(probe, Probe::Empty))) =>
                 {
                     Some((c, text.clone(), None))
                 }
@@ -831,7 +836,6 @@ where
                 .await
                 {
                     Handed::Ended(flow) => return flow,
-                    Handed::Paste => {}
                     Handed::Question => handed_question = Some(text),
                 }
             }
@@ -932,7 +936,7 @@ where
                 }
                 // Spec 27, slice 6: anything else with nothing to edit (the app could not say
                 // what was selected, and the copy found nothing) is a command for the handler,
-                // unless the handler already had it; what it hands back is pasted below.
+                // unless the handler already had it. The handler never hands words back to paste (R-23).
                 Some((command, None)) => {
                     if let (Some(c), false) = (commands.as_ref(), handed) {
                         let job = Command {
@@ -958,7 +962,6 @@ where
                         .await
                         {
                             Handed::Ended(flow) => return flow,
-                            Handed::Paste => {}
                             Handed::Question => {
                                 if let Some(q) = questions.as_ref() {
                                     return ask_question(
@@ -1018,16 +1021,30 @@ where
             return Flow::Ended;
         }
         trace.inserted();
-        trace.end(Outcome::Pasted);
-        tell(pasted.as_ref(), &text, app, samples);
+        // Issue 561: words the inserter only copied (their field went, or a paste would have
+        // landed in HyperMe's own panel) end as copied, so the user is told and no paste is
+        // watched.
+        let copied = inserter.only_copied();
+        trace.end(if copied {
+            Outcome::Copied
+        } else {
+            Outcome::Pasted
+        });
+        if !copied {
+            tell(pasted.as_ref(), &text, app, samples);
+        }
         if let Some(id) = id {
             let _ = trace.history_write(|| {
                 history.done(id, &text.text, &text.heard, text.language.as_deref())
             });
         }
-        emit(Status::Done {
-            raw: text.raw,
-            via: text.via,
+        emit(if copied {
+            Status::Copied { raw: text.raw }
+        } else {
+            Status::Done {
+                raw: text.raw,
+                via: text.via,
+            }
         });
         Flow::Ended
     }
@@ -1039,10 +1056,9 @@ where
             return Flow::Ended;
         };
         let Some(edits) = self.edits.as_ref() else {
-            // Not reached while the app runs: edits are set once at launch, from the switch.
+            // Not reached while the app runs: edits are set once at launch.
             let _ = self.status.send(Status::Failed {
-                message: "Voice edits are off: the 0.2 preview switch takes effect after a restart"
-                    .to_owned(),
+                message: "Voice edits are off".to_owned(),
                 retry: false,
             });
             return Flow::Ended;
@@ -1187,6 +1203,8 @@ where
             return Flow::Ended;
         }
         trace.inserted();
+        // Issue 561: a paste the inserter only copied counts as copied (review of PR 568).
+        let same_app = same_app && !inserter.only_copied();
         trace.end(if same_app {
             Outcome::Pasted
         } else {
@@ -1581,8 +1599,6 @@ fn probe_selection(selection: Arc<dyn Selection>) -> tokio::task::JoinHandle<(Pr
 enum Handed {
     /// The dictation is over: the handler took it, it failed, or it was cancelled.
     Ended(Flow),
-    /// Not a command: paste the words as a dictation (R-23).
-    Paste,
     /// A question: ask the question handler.
     Question,
 }
@@ -1632,7 +1648,6 @@ async fn hand_over<I: Inserter, H: History>(
             emit(Status::Acted);
             return Handed::Ended(Flow::Ended);
         }
-        Waited::Done(Ok(Ran::Paste)) => return Handed::Paste,
         Waited::Done(Ok(Ran::Question)) => return Handed::Question,
         Waited::Done(Ok(Ran::Failed(message))) => Some(message),
         Waited::Done(Err(_)) => Some("Took too long".to_owned()),
@@ -1957,6 +1972,13 @@ async fn edit_steps<C: CleanupProvider + TextEditor, I: Inserter>(
     // card with Copy, as when focus moved.
     if inserter.paste(&text).await.is_err() {
         trace.fail("paste");
+        emit(Status::Edited { text: text.clone() });
+        return (Flow::Ended, EditEnd::Shown(text));
+    }
+    // Issue 561 (review of PR 568): an edit the inserter only copied replaced nothing: it goes
+    // to the card with Copy, as when focus moved.
+    if inserter.only_copied() {
+        trace.end(Outcome::Copied);
         emit(Status::Edited { text: text.clone() });
         return (Flow::Ended, EditEnd::Shown(text));
     }

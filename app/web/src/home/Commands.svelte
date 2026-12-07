@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { commands, on, type CommandRow, type HomeInfo, type TraceView } from '../lib/ipc';
   import { Button, Segmented, Sheet } from '../lib/ui';
-  import { dayLabel, timeFormat } from './format';
+  import { groupByDay, timeFormat } from '../lib/format';
   import Icon from './Icon.svelte';
 
   let { info }: { info: HomeInfo | null } = $props();
@@ -39,15 +39,7 @@
   let raw = $state(false);
   let loads = 0;
 
-  const days = $derived.by(() => {
-    const groups: { label: string; items: CommandRow[] }[] = [];
-    for (const r of rows) {
-      const label = dayLabel(r.started_ms);
-      if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
-      groups.at(-1)!.items.push(r);
-    }
-    return groups;
-  });
+  const days = $derived(groupByDay(rows, (r) => r.started_ms));
 
   async function load(append = false) {
     const mine = ++loads;
@@ -186,7 +178,7 @@
             {:else if ['failed', 'took_too_long', 'dropped'].includes(r.outcome) && r.said}
               <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); retry(r); }}>Retry</Button>
             {:else if r.link && /^https?:\/\/[^\s/]/.test(r.link)}
-              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '').catch((why: unknown) => (error = String(why))); }}>Open</Button>
+              <Button size="small" onclick={(e: MouseEvent) => { e.stopPropagation(); commands.chatOpenLink(r.link ?? '', null).catch((why: unknown) => (error = String(why))); }}>Open</Button>
             {/if}
           </span>
         </div>
@@ -200,7 +192,7 @@
 
 <Sheet open={details !== null} label="Command" size="medium" onclose={() => (details = null)}>
   {#if details}
-    <div class="sheet" id="command-details">
+    <div class="details" id="command-details">
       <h2>You said</h2>
       <p>{details.said ?? 'Not kept: history is off.'}</p>
       <h2>Hyper understood</h2>
@@ -246,8 +238,8 @@
   .did { color: var(--color-label-secondary); font-size: var(--text-subheadline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .act { display: flex; align-items: center; gap: var(--space-1); flex: none; }
   .ask { color: var(--color-label-secondary); font-size: var(--text-subheadline); }
-  .sheet h2:first-child { margin-top: 0; }
-  .sheet p { margin: 0 0 var(--space-1); }
+  .details h2:first-child { margin-top: 0; }
+  .details p { margin: 0 0 var(--space-1); }
   .field { color: var(--color-label-secondary); }
   ol { margin: 0; padding-left: var(--space-5); }
   .link { border: 0; background: none; color: var(--color-accent-text); font: inherit; padding: 0; margin-top: var(--space-2); cursor: pointer; }

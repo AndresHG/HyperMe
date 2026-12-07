@@ -1,0 +1,892 @@
+//! Summaries in Chat (specs/381-mail-triage, slice 5): "Hyper, summarize the mail from Alex"
+//! finds the thread on this Mac, reads it, and shows a short summary from the answers model on
+//! the answer card and in a new Chat thread tied to that mail thread (R-21, R-22). In that
+//! thread every way to ask re-reads the mail and offers no tools (R-23, R-23a); "draft a
+//! response" goes through the router to slice 4's card (R-23, R-23b).
+//!
+//! The steps ride in slice 4's card slot (`mail_draft::Step`), so the card, its keys and its one
+//! command log row are the ones every command uses. The thread read lives only in the turn that
+//! needed it (R-14). The last draft shown in a Chat thread is kept here, in memory, and gone on
+//! restart (R-24).
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use hyperme_platform::history::MailRef;
+
+use crate::mail_draft::{ChatDraft, Step, Target};
+use crate::pill::{CommandStep, CommandView};
+
+/// The Chat thread's line after ↵ saved a draft, never the draft's text (R-24).
+pub const SAVED: &str = "Draft saved in Gmail";
+/// The Chat thread's line after Esc on a draft (R-24).
+pub const DROPPED: &str = "Draft dropped";
+
+/// One thread on the choice card (R-21): what the pick runs, and how the card names it (the
+/// sender and the subject, from the mail cache). Its `Debug` names neither (R-30).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub target: Target,
+    pub title: String,
+}
+
+impl std::fmt::Debug for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Choice").finish_non_exhaustive()
+    }
+}
+
+/// A summary to run (R-22): its thread, the Chat thread's title, and whether the user set the
+/// read to Ask, so "Read this thread?" comes first (R-14b).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub target: Target,
+    pub title: String,
+    pub asks: bool,
+}
+
+impl std::fmt::Debug for Plan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Plan")
+            .field("asks", &self.asks)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A Chat thread tied to a mail thread, while the 0.3 preview is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InMail {
+    pub thread: i64,
+    pub mail: MailRef,
+}
+
+/// What a mail turn in Chat is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// A new summary: its thread is tied to `mail` with `title`. `approved`: the user said yes
+    /// on "Read this thread?" (R-14b), which then holds for the thread's follow-ups.
+    Summary {
+        mail: MailRef,
+        title: String,
+        approved: bool,
+    },
+    /// Any later turn of a mail thread: typed, spoken, Regenerate or Switch model (R-23a).
+    FollowUp(MailRef),
+}
+
+// --- What is kept in memory ------------------------------------------------------------------
+
+/// The last draft shown in a mail thread in Chat (R-24), and whether a draft of that thread is
+/// already in Gmail (R-20b). Its `Debug` holds no text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LastDraft {
+    pub text: String,
+    pub saved: bool,
+}
+
+impl std::fmt::Debug for LastDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LastDraft")
+            .field("saved", &self.saved)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What this run of the app remembers per Chat thread, each entry with the mail thread it is
+/// about: SQLite may give a deleted thread's id to a new one, so an entry is used only for the
+/// same mail thread, and a new tie clears the id (second review of PR 521). Never written to
+/// disk (R-24).
+#[derive(Default)]
+struct Memory {
+    drafts: BTreeMap<i64, (MailRef, LastDraft)>,
+    /// Threads whose read the user said yes to on "Read this thread?" (R-14b).
+    approved: BTreeMap<i64, MailRef>,
+}
+
+static MEMORY: Mutex<Memory> = Mutex::new(Memory {
+    drafts: BTreeMap::new(),
+    approved: BTreeMap::new(),
+});
+
+fn memory() -> MutexGuard<'static, Memory> {
+    MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The last draft shown in `thread` about `mail`, if any.
+pub fn last_draft(thread: i64, mail: &MailRef) -> Option<LastDraft> {
+    memory()
+        .drafts
+        .get(&thread)
+        .filter(|(about, _)| about == mail)
+        .map(|(_, draft)| draft.clone())
+}
+
+/// A draft of `thread` about `mail` is on its card now (R-24). Whether one was saved before
+/// stays.
+pub fn shown(thread: i64, mail: &MailRef, text: &str) {
+    let saved = last_draft(thread, mail).is_some_and(|d| d.saved);
+    memory().drafts.insert(
+        thread,
+        (
+            mail.clone(),
+            LastDraft {
+                text: text.to_owned(),
+                saved,
+            },
+        ),
+    );
+}
+
+fn mark_saved(thread: i64, mail: &MailRef) {
+    if let Some((about, draft)) = memory().drafts.get_mut(&thread)
+        && about == mail
+    {
+        draft.saved = true;
+    }
+}
+
+fn approve(thread: i64, mail: &MailRef) {
+    memory().approved.insert(thread, mail.clone());
+}
+
+fn approved(thread: i64, mail: &MailRef) -> bool {
+    memory().approved.get(&thread) == Some(mail)
+}
+
+/// Clears what memory holds for `thread`: it was just tied to a mail thread, so anything kept
+/// under its id belonged to another (second review of PR 521).
+pub fn clear(thread: i64) {
+    let mut memory = memory();
+    memory.drafts.remove(&thread);
+    memory.approved.remove(&thread);
+}
+
+/// Forgets every thread for which `alive` says no: a thread deleted, expired or closed with
+/// Keep chats off leaves nothing about its mail behind (R-24a).
+pub fn forget(alive: impl Fn(i64) -> bool) {
+    let mut memory = memory();
+    memory.drafts.retain(|thread, _| alive(*thread));
+    memory.approved.retain(|thread, _| alive(*thread));
+}
+
+// --- Cards -----------------------------------------------------------------------------------
+
+/// The choice card when several threads fit (R-21, spec 27 R-24): each by sender and subject,
+/// keyed 1 to 3; nothing is read until one is picked.
+pub fn choose_view(choices: &[Choice]) -> CommandView {
+    CommandView {
+        serial: 0,
+        step: CommandStep::Choose,
+        title: "Which mail?".to_owned(),
+        lines: vec![],
+        options: choices.iter().map(|c| c.title.clone()).collect(),
+        main: None,
+        second: None,
+        attention: None,
+        similar: Vec::new(),
+        note: None,
+        draft: None,
+    }
+}
+
+/// The card when nothing matches (R-21).
+pub fn no_match_view(words: &str) -> CommandView {
+    crate::mail_draft::failed_view(
+        "No mail found",
+        &hyperme_core::mail::summary::no_match_line(words),
+        false,
+    )
+}
+
+/// The words that name the thread: stage 3's `thread` field, or everything said.
+pub fn thread_words<'a>(arguments: &'a serde_json::Value, said: &'a str) -> &'a str {
+    arguments["thread"]
+        .as_str()
+        .filter(|w| !w.trim().is_empty())
+        .unwrap_or(said)
+}
+
+/// A choice for a cached thread.
+pub fn choice(thread: &hyperme_core::sync::MailMeta) -> Choice {
+    Choice {
+        target: Target {
+            account: thread.account.clone(),
+            thread: thread.id.clone(),
+            chat: None,
+        },
+        title: hyperme_core::mail::summary::title(thread),
+    }
+}
+
+/// A draft asked in the mail thread `in_mail` with the follow-up `words` (R-15, R-19, R-20b):
+/// `earlier` are the thread's turns so far, read when the draft is routed, before the answer
+/// card can close and, with Keep chats off, take the thread (second review of PR 521). Their
+/// questions are all the user's own words.
+pub fn chat_target(
+    in_mail: &InMail,
+    words: &str,
+    earlier: Vec<hyperme_core::chat::Earlier>,
+) -> Target {
+    let mut said: Vec<String> = earlier.iter().map(|e| e.question.clone()).collect();
+    said.push(words.to_owned());
+    Target {
+        account: in_mail.mail.account.clone(),
+        thread: in_mail.mail.thread.clone(),
+        chat: Some(ChatDraft {
+            thread: in_mail.thread,
+            words: words.to_owned(),
+            said,
+            second: last_draft(in_mail.thread, &in_mail.mail).is_some_and(|d| d.saved),
+            earlier,
+        }),
+    }
+}
+
+/// Whether a turn may be regenerated (R-23a): a draft's line ("Draft saved in Gmail", "Draft
+/// dropped") may not, since a draft ends on its card; its follow-up redoes it.
+pub fn regenerable(answer: Option<&str>) -> Result<(), String> {
+    if matches!(answer, Some(SAVED | DROPPED)) {
+        Err("A draft is redone from a follow-up: say what to change".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+/// The mail thread a draft's target answers.
+pub fn mail_of(target: &Target) -> MailRef {
+    MailRef {
+        account: target.account.clone(),
+        thread: target.thread.clone(),
+    }
+}
+
+/// The mail thread of `thread` only while the 0.3 preview is on: off, Chat behaves as 0.2.
+pub fn tied(v0_3: bool, thread: i64, mail: Option<MailRef>) -> Option<InMail> {
+    v0_3.then_some(())?;
+    mail.map(|mail| InMail { thread, mail })
+}
+
+/// The tools the router offers with the 0.3 preview: `summarize_mail`, and `draft_reply` only
+/// in a mail thread (R-1, R-23).
+pub fn with_tools(
+    registry: hyperme_core::commands::tools::ToolRegistry,
+    config: &hyperme_core::config::Config,
+    in_mail: Option<&InMail>,
+) -> hyperme_core::commands::tools::ToolRegistry {
+    let v0_3 = hyperme_core::preview::v0_3(config);
+    let registry = registry.with_mail(v0_3);
+    if v0_3 && in_mail.is_some() {
+        registry.with_draft_reply()
+    } else {
+        registry
+    }
+}
+
+// --- The app side ----------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+mod app {
+    use super::*;
+    use hyperme_core::actions::Gate;
+    use hyperme_core::approval::OpenCards;
+    use hyperme_core::mail::draft;
+    use hyperme_core::mail::summary::{self, Found, Kind};
+    use hyperme_core::sync::{MailStore, ThreadMessage};
+    use tauri::AppHandle;
+
+    use crate::voice_commands::{End, Said};
+
+    type Next = (crate::voice_commands::Step, CommandView);
+
+    fn mail(step: Step, said: Said) -> crate::voice_commands::Step {
+        crate::voice_commands::Step::Mail {
+            step,
+            said: Some(said),
+        }
+    }
+
+    /// The mail thread of Chat thread `thread`, while the 0.3 preview is on.
+    pub fn in_mail(app: &AppHandle, thread: i64) -> Option<InMail> {
+        let v0_3 = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
+        let mail = crate::runtime::with_history(app, |h| h.mail_ref(thread))
+            .ok()
+            .flatten();
+        tied(v0_3, thread, mail)
+    }
+
+    /// The mail thread of the answer card on screen, for a spoken follow-up (R-23a).
+    pub fn open_in_mail(app: &AppHandle) -> Option<InMail> {
+        let thread = crate::runtime::shown_answer_thread(app)?;
+        in_mail(app, thread)
+    }
+
+    /// Forgets what memory holds about threads that are gone (R-24a).
+    pub fn prune(app: &AppHandle) {
+        forget(|thread| {
+            crate::runtime::with_history(app, |h| h.mail_ref(thread))
+                .ok()
+                .flatten()
+                .is_some()
+        });
+    }
+
+    fn now() -> time::UtcDateTime {
+        use hyperme_core::scheduler::Clock;
+        hyperme_platform::presence::MacClock.now()
+    }
+
+    fn today() -> time::Date {
+        use hyperme_core::schedule::Zone;
+        use hyperme_core::scheduler::Clock;
+        use hyperme_platform::presence::MacClock;
+        let now = MacClock.now();
+        now.to_offset(MacClock.offset_at(now)).date()
+    }
+
+    /// The cached threads of every account that can read a thread now.
+    fn readable(app: &AppHandle) -> Vec<hyperme_core::sync::MailMeta> {
+        let all = crate::tasks::shared_store(app)
+            .and_then(|store| store.all(None).ok())
+            .unwrap_or_default();
+        let mut can: BTreeMap<String, bool> = BTreeMap::new();
+        all.into_iter()
+            .filter(|t| {
+                *can.entry(t.account.clone()).or_insert_with(|| {
+                    crate::mail_draft::place(app, &t.account).is_ok_and(|place| {
+                        hyperme_core::mail::thread_reader(
+                            &place.registry,
+                            &place.config,
+                            &place.entry.connector,
+                        )
+                        .is_some()
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// "Hyper, summarize the mail from …" (R-21): the thread found on this Mac from the words,
+    /// then the summary; several give the choice card; none, the line. Nothing is read here.
+    pub async fn route(
+        app: &AppHandle,
+        arguments: &serde_json::Value,
+        said: &Said,
+    ) -> (crate::voice_commands::Step, Option<CommandView>) {
+        let words = thread_words(arguments, &said.text).to_owned();
+        let app2 = app.clone();
+        let cached = tokio::task::spawn_blocking(move || readable(&app2))
+            .await
+            .unwrap_or_default();
+        match summary::find(&words, &cached, now()) {
+            Found::None => (
+                crate::voice_commands::Step::Notice(None),
+                Some(no_match_view(&words)),
+            ),
+            Found::One(thread) => planned(app, choice(thread), said.clone()),
+            Found::Several(threads) => {
+                let choices: Vec<Choice> = threads.into_iter().map(choice).collect();
+                let view = choose_view(&choices);
+                (mail(Step::Pick(choices), said.clone()), Some(view))
+            }
+        }
+    }
+
+    /// The summary of `choice`, once the user's switch for the read says how (R-14b): Off ends
+    /// on its line, Ask shows "Read this thread?", Read runs it once the dictation has ended.
+    fn planned(
+        app: &AppHandle,
+        choice: Choice,
+        mut said: Said,
+    ) -> (crate::voice_commands::Step, Option<CommandView>) {
+        said.account = Some(choice.target.account.clone());
+        let account = choice.target.account.clone();
+        let label = account
+            .split_once(':')
+            .map_or(account.as_str(), |(_, l)| l)
+            .to_owned();
+        let gate = crate::mail_draft::place(app, &account).and_then(|place| {
+            let connector = place.connector()?;
+            let pull = hyperme_core::mail::thread_reader(
+                &place.registry,
+                &place.config,
+                &place.entry.connector,
+            )
+            .ok_or("This account cannot read a thread")?;
+            let tool = pull.body_tool.clone().unwrap_or_default();
+            draft::read_check(connector, &tool).map_err(|r| r.words(&label))
+        });
+        let plan = |asks| Plan {
+            target: choice.target.clone(),
+            title: choice.title.clone(),
+            asks,
+        };
+        match gate {
+            Err(why) => (
+                crate::voice_commands::Step::Notice(None),
+                Some(crate::mail_draft::failed_view("No summary", &why, false)),
+            ),
+            Ok(Gate::Confirm) => (
+                mail(Step::Summary(Box::new(plan(true))), said),
+                Some(crate::mail_draft::read_first_view(&account)),
+            ),
+            Ok(_) => (mail(Step::Summary(Box::new(plan(false))), said), None),
+        }
+    }
+
+    /// A pick, 1 to 3, on the choice card (R-21). Out of range: the same card again.
+    pub async fn pick(app: &AppHandle, step: Step, said: Option<Said>, n: u8) -> Option<Next> {
+        let said = said?;
+        let Step::Pick(choices) = step else {
+            crate::voice_commands::dropped(
+                app,
+                crate::voice_commands::Step::Mail {
+                    step,
+                    said: Some(said),
+                },
+            );
+            return None;
+        };
+        let Some(choice) = usize::from(n)
+            .checked_sub(1)
+            .and_then(|i| choices.get(i))
+            .cloned()
+        else {
+            let view = choose_view(&choices);
+            return Some((mail(Step::Pick(choices), said), view));
+        };
+        match planned(app, choice, said.clone()) {
+            (crate::voice_commands::Step::Mail { step, said }, None) => {
+                start(app, step, said).await
+            }
+            (step @ crate::voice_commands::Step::Notice(_), Some(view)) => {
+                crate::voice_commands::ended(app, End::Failed, &said, None);
+                Some((step, view))
+            }
+            (step, Some(view)) => Some((step, view)),
+            (step, None) => {
+                crate::voice_commands::dropped(app, step);
+                None
+            }
+        }
+    }
+
+    /// A step the runtime runs once the dictation has ended: a Chat draft or a summary.
+    pub async fn start(app: &AppHandle, step: Step, said: Option<Said>) -> Option<Next> {
+        let said = said?;
+        match step {
+            Step::Start(target) => Some(crate::mail_draft::first(app, target, said).await),
+            Step::Summary(plan) => summarize(app, *plan, said).await,
+            other => {
+                crate::voice_commands::dropped(
+                    app,
+                    crate::voice_commands::Step::Mail {
+                        step: other,
+                        said: Some(said),
+                    },
+                );
+                None
+            }
+        }
+    }
+
+    /// The summary on the answer card and in a new Chat thread tied to the mail thread (R-22),
+    /// as a question's answer streams (spec 271, R-1 to R-4). The command ends with its row:
+    /// the words said, the label, the account and the outcome (R-32).
+    pub async fn summarize(app: &AppHandle, plan: Plan, mut said: Said) -> Option<Next> {
+        said.account = Some(plan.target.account.clone());
+        let asked = Asked::Summary {
+            mail: MailRef {
+                account: plan.target.account.clone(),
+                thread: plan.target.thread.clone(),
+            },
+            title: plan.title.clone(),
+            approved: plan.asks,
+        };
+        match crate::chats::summary_into_card(app, &said.text, said.dictation, asked).await {
+            Ok(crate::chats::Spoken::Answered) => {
+                said.steps.push("Summary shown".to_owned());
+                crate::voice_commands::ended(app, End::Done, &said, None);
+                None
+            }
+            Ok(crate::chats::Spoken::Failed(why)) => {
+                said.steps.push(format!("No summary: {why}"));
+                crate::voice_commands::ended(app, End::Failed, &said, None);
+                None
+            }
+            Ok(crate::chats::Spoken::Cancelled) => {
+                crate::voice_commands::ended(app, End::Dropped, &said, None);
+                None
+            }
+            Err(why) => {
+                crate::voice_commands::ended(app, End::Failed, &said, None);
+                Some((
+                    crate::voice_commands::Step::Notice(None),
+                    crate::mail_draft::failed_view("No summary", &why, false),
+                ))
+            }
+        }
+    }
+
+    /// "Draft a response" in a mail thread (R-23): the draft path of slice 4 with the follow-up
+    /// as the user's words, once the dictation has ended.
+    pub fn draft_step(
+        app: &AppHandle,
+        in_mail: &InMail,
+        said: &Said,
+    ) -> (crate::voice_commands::Step, Option<CommandView>) {
+        // Read now, while the thread is sure to exist (Keep chats off, R-24a).
+        let earlier = crate::runtime::with_history(app, |h| h.turns(in_mail.thread))
+            .map(|turns| crate::chats::earlier_of(turns, None))
+            .unwrap_or_default();
+        let target = chat_target(in_mail, &said.text, earlier);
+        let mut said = said.clone();
+        said.account = Some(target.account.clone());
+        (mail(Step::Start(target), said), None)
+    }
+
+    /// Keeps `line` as a turn of the Chat thread the draft was asked in (R-24): the follow-up's
+    /// words and the line, never the draft. A thread gone (Keep chats off) keeps nothing.
+    pub fn note(app: &AppHandle, chat: &ChatDraft, line: &str) {
+        let kept = crate::runtime::with_history_mut(app, |h| {
+            h.ask_answered(Some(chat.thread), &chat.words, None, line)
+        });
+        if kept.is_ok() {
+            crate::home::refresh(app, &format!("chat/{}", chat.thread));
+        }
+        prune(app);
+    }
+
+    /// ↵ saved the draft (R-20b, R-24).
+    pub fn saved(app: &AppHandle, target: &Target) {
+        let Some(chat) = &target.chat else {
+            return;
+        };
+        mark_saved(chat.thread, &mail_of(target));
+        note(app, chat, SAVED);
+    }
+
+    /// The runtime let go of a step: Esc on a Chat draft's card keeps "Draft dropped" (R-24).
+    pub fn dropped(app: &AppHandle, step: &crate::voice_commands::Step) {
+        if let crate::voice_commands::Step::Mail {
+            step: Step::Card(card),
+            said: Some(_),
+        } = step
+            && let Some(chat) = &card.target.chat
+        {
+            note(app, chat, DROPPED);
+        }
+    }
+
+    /// Answers a mail turn in Chat (R-22, R-23, R-23a): the turn kept first, the thread read
+    /// again through Gmail's approval cards within the draft's deadline (R-14a), then the
+    /// answers model with the read wrapped and no tools, its own deadline counted from the end
+    /// of the read (R-37). Nothing of the read is kept (R-14).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn answer(
+        app: &AppHandle,
+        thread: Option<i64>,
+        except: Option<i64>,
+        question: &str,
+        from: Option<hyperme_core::traits::DictationId>,
+        model: Option<&str>,
+        asked: Asked,
+        on_thread: impl FnOnce(i64),
+        on_text: impl FnMut(&str),
+    ) -> Result<(i64, hyperme_core::chat::AnswerOutcome), String> {
+        let v0_3 = crate::runtime::config(app).is_ok_and(|c| hyperme_core::preview::v0_3(&c));
+        if !v0_3 {
+            // R-1, R-2: with the switch off nothing reads mail for a model.
+            return Err("This chat is about a mail: it needs the 0.3 preview".to_owned());
+        }
+        let (mail, kind, tie, approve_new) = match asked {
+            Asked::Summary {
+                mail,
+                title,
+                approved,
+            } => (mail.clone(), Kind::Summary, Some((mail, title)), approved),
+            Asked::FollowUp(mail) => {
+                // Regenerating the summary itself is a summary again.
+                let first = thread.is_none_or(|id| {
+                    crate::runtime::with_history(app, |h| h.turns(id))
+                        .map(|turns| turns.iter().all(|t| Some(t.id) == except))
+                        .unwrap_or(true)
+                });
+                let kind = if first { Kind::Summary } else { Kind::FollowUp };
+                (mail, kind, None, false)
+            }
+        };
+        let place = crate::mail_draft::place(app, &mail.account)?;
+        let ok_to_read = approve_new || thread.is_some_and(|t| approved(t, &mail));
+        let approved_mail = mail.clone();
+        let reader = app.clone();
+        let read = Box::pin(async move { read(&reader, &place, &mail, ok_to_read).await });
+        let turn = crate::chats::MailTurn {
+            kind,
+            tie,
+            read,
+            today: today(),
+        };
+        crate::chats::run_turn(
+            app,
+            || crate::chats::setup(app, hyperme_core::config::Task::Email, model),
+            thread,
+            except,
+            question,
+            from,
+            &hyperme_core::chat::NoTools,
+            Some(turn),
+            |t| {
+                if approve_new {
+                    approve(t, &approved_mail);
+                }
+                on_thread(t);
+            },
+            on_text,
+        )
+        .await
+    }
+
+    /// Reads the mail thread for one turn (R-14, R-14a, R-14b). Its error holds the kind only,
+    /// never the server's or the mail's words (R-30).
+    async fn read(
+        app: &AppHandle,
+        place: &crate::mail_draft::Place,
+        mail: &MailRef,
+        ok_to_read: bool,
+    ) -> Result<Vec<ThreadMessage>, String> {
+        let label = place.entry.label.clone();
+        let connector = place.connector()?;
+        let pull = hyperme_core::mail::thread_reader(
+            &place.registry,
+            &place.config,
+            &place.entry.connector,
+        )
+        .ok_or("This account cannot read a thread")?;
+        let tool = pull.body_tool.clone().unwrap_or_default();
+        match draft::read_check(connector, &tool) {
+            Err(refusal) => return Err(refusal.words(&label)),
+            Ok(Gate::Confirm) if !ok_to_read => {
+                return Err(format!(
+                    "Reading mail asks first for {label}: ask for the summary again"
+                ));
+            }
+            Ok(_) => {}
+        }
+        let cards = OpenCards::default();
+        let (caller, pull) = crate::mail_draft::thread_caller(app, place, &mail.account, &cards)?;
+        let read = hyperme_core::approval::within(
+            crate::mail_draft::DEADLINE,
+            &cards,
+            hyperme_core::sync::read_thread(&caller, pull, &mail.thread),
+        )
+        .await
+        .ok_or_else(|| "Took too long to read the thread".to_owned())?;
+        read.map_err(|error| read_failure(error, &label))
+    }
+
+    /// A follow-up typed in a mail thread in Chat (R-23, R-23b): the router gets its words
+    /// alone; a draft ends on the card, a question is answered from the mail read again, and
+    /// any other command runs as if said alone.
+    pub async fn ask_typed(app: &AppHandle, in_mail: InMail, text: &str) -> Result<i64, String> {
+        match crate::voice_commands::typed_in(app, text, Some(&in_mail)).await {
+            crate::voice_commands::Typed::Card(step, card) => {
+                crate::runtime::command_from_box(app, *step, card);
+                Ok(in_mail.thread)
+            }
+            crate::voice_commands::Typed::Chat => {
+                crate::chats::ask_in_thread(app, in_mail.thread, text).await
+            }
+            crate::voice_commands::Typed::Failed(why) => Err(why),
+        }
+    }
+}
+
+/// A failed thread read for a summary or follow-up: logged by its kind alone, and the card's
+/// words, with nothing of the server's error (spec 381 R-30).
+#[cfg(target_os = "macos")]
+pub fn read_failure(error: hyperme_core::sync::SyncError, label: &str) -> String {
+    use hyperme_core::sync::SyncError;
+    let (kind, words) = match error {
+        SyncError::NeedsUser(state) => (
+            "not_approved",
+            format!("Nothing was read: {}", state.words().to_lowercase()),
+        ),
+        SyncError::SignInAgain => ("sign_in_again", format!("Sign in again to {label}")),
+        SyncError::Failed(_) | SyncError::ScopeMissing(_) | SyncError::NotFound => {
+            ("read", "Couldn't read the thread".to_owned())
+        }
+    };
+    tracing::warn!("mail summary: {kind}");
+    words
+}
+
+#[cfg(target_os = "macos")]
+pub use app::{
+    answer, ask_typed, draft_step, dropped, in_mail, note, open_in_mail, pick, prune, route, saved,
+    start, summarize,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alex() -> MailRef {
+        MailRef {
+            account: "google:personal".to_owned(),
+            thread: "t-1042".to_owned(),
+        }
+    }
+
+    fn sam() -> MailRef {
+        MailRef {
+            account: "google:work".to_owned(),
+            thread: "t-7".to_owned(),
+        }
+    }
+
+    /// AC-15 (R-24, R-20b): the last draft shown is kept in memory per thread; a save stays
+    /// known for the next card's second-draft line; a thread gone is forgotten.
+    #[test]
+    fn ac15_the_last_draft_is_kept_in_memory_per_thread() {
+        shown(9_001, &alex(), "Hi Alex, Friday works.");
+        let kept = last_draft(9_001, &alex()).unwrap();
+        assert_eq!(kept.text, "Hi Alex, Friday works.");
+        assert!(!kept.saved);
+        let in_mail = InMail {
+            thread: 9_001,
+            mail: alex(),
+        };
+        let earlier = vec![hyperme_core::chat::Earlier {
+            question: "summarize the mail from Alex".to_owned(),
+            answer: "Alex asks for a date.".to_owned(),
+        }];
+        let first = chat_target(&in_mail, "draft a response", earlier.clone());
+        let chat = first.chat.as_ref().unwrap();
+        assert!(!chat.second);
+        // Second review of PR 521: the earlier turns travel with the draft from routing, so a
+        // thread closed meanwhile (Keep chats off) still gives them to the request.
+        assert_eq!(chat.earlier, earlier);
+        assert_eq!(
+            chat.said,
+            ["summarize the mail from Alex", "draft a response"]
+        );
+        mark_saved(9_001, &alex());
+        shown(9_001, &alex(), "Hi Alex, Friday.");
+        let again = last_draft(9_001, &alex()).unwrap();
+        assert_eq!(again.text, "Hi Alex, Friday.");
+        assert!(again.saved, "a save stays known");
+        let second = chat_target(&in_mail, "make it shorter", vec![]);
+        let chat = second.chat.unwrap();
+        assert!(chat.second, "R-20b");
+        assert_eq!(chat.words, "make it shorter");
+        assert!(
+            !format!("{chat:?}").contains("shorter"),
+            "no words in Debug"
+        );
+        forget(|thread| thread != 9_001);
+        assert!(last_draft(9_001, &alex()).is_none());
+    }
+
+    /// Second review of PR 521: SQLite may reuse a deleted thread's id; what memory kept under
+    /// it is never used for another mail thread, and a new tie clears it.
+    #[test]
+    fn a_reused_thread_id_never_sees_another_threads_memory() {
+        shown(9_002, &alex(), "Hi Alex.");
+        mark_saved(9_002, &alex());
+        approve(9_002, &alex());
+        assert!(last_draft(9_002, &sam()).is_none());
+        assert!(!approved(9_002, &sam()));
+        let in_sam = InMail {
+            thread: 9_002,
+            mail: sam(),
+        };
+        assert!(!chat_target(&in_sam, "draft", vec![]).chat.unwrap().second);
+        clear(9_002);
+        assert!(last_draft(9_002, &alex()).is_none());
+        assert!(!approved(9_002, &alex()));
+    }
+
+    /// R-23a: a draft's line is not regenerated; an answer is.
+    #[test]
+    fn r23a_a_drafts_line_is_not_regenerated() {
+        assert!(regenerable(Some(SAVED)).is_err());
+        assert!(regenerable(Some(DROPPED)).is_err());
+        assert!(regenerable(Some("Friday the 12th.")).is_ok());
+        assert!(regenerable(None).is_ok());
+    }
+
+    /// AC-1, R-1: with the 0.3 switch off a mail thread is no mail thread for Chat, which then
+    /// behaves as on master; on, it is.
+    #[test]
+    fn ac1_a_mail_thread_counts_only_with_the_switch() {
+        assert_eq!(tied(false, 4, Some(alex())), None);
+        assert_eq!(tied(true, 4, None), None);
+        assert_eq!(
+            tied(true, 4, Some(alex())),
+            Some(InMail {
+                thread: 4,
+                mail: alex()
+            })
+        );
+    }
+
+    /// AC-1, AC-15 (R-1, R-23): the router's tools: none of this spec's with the switch off;
+    /// `summarize_mail` with it on; `draft_reply` only in a mail thread.
+    #[test]
+    fn ac1_the_router_tools_follow_the_switch_and_the_thread() {
+        use hyperme_core::commands::tools::ToolRegistry;
+        use hyperme_core::mail::summary::{DRAFT_REPLY, SUMMARIZE_MAIL};
+        let mut config = hyperme_core::config::Config::default();
+        let in_mail = InMail {
+            thread: 4,
+            mail: alex(),
+        };
+        let off = with_tools(ToolRegistry::built_in(), &config, Some(&in_mail));
+        assert!(off.get(SUMMARIZE_MAIL).is_none() && off.get(DRAFT_REPLY).is_none());
+        config.preview.v0_3 = true;
+        let on = with_tools(ToolRegistry::built_in(), &config, None);
+        assert!(on.get(SUMMARIZE_MAIL).is_some() && on.get(DRAFT_REPLY).is_none());
+        let in_thread = with_tools(ToolRegistry::built_in(), &config, Some(&in_mail));
+        assert!(in_thread.get(DRAFT_REPLY).is_some());
+    }
+
+    /// AC-14 (R-21): the choice card names each thread by sender and subject, keyed 1 to 3,
+    /// and the no-match card says the R-21 line; stage 3's words name the thread when given.
+    #[test]
+    fn ac14_choice_and_no_match_cards() {
+        let choices = vec![
+            Choice {
+                target: Target {
+                    account: "google:personal".to_owned(),
+                    thread: "a".to_owned(),
+                    chat: None,
+                },
+                title: "Alex Rivera · Invoice 1042".to_owned(),
+            },
+            Choice {
+                target: Target {
+                    account: "google:personal".to_owned(),
+                    thread: "b".to_owned(),
+                    chat: None,
+                },
+                title: "Alex Rivera · Lunch".to_owned(),
+            },
+        ];
+        let view = choose_view(&choices);
+        assert_eq!(view.step, CommandStep::Choose);
+        assert_eq!(
+            view.options,
+            ["Alex Rivera · Invoice 1042", "Alex Rivera · Lunch"]
+        );
+        assert!(!format!("{:?}", choices[0]).contains("Invoice"));
+        let none = no_match_view("Nobody");
+        assert_eq!(
+            none.lines,
+            ["No mail from \u{2018}Nobody\u{2019} in the last two weeks"]
+        );
+        let args = serde_json::json!({"thread": "Alex"});
+        assert_eq!(thread_words(&args, "summarize the mail from Alex"), "Alex");
+        let empty = serde_json::json!({"thread": " "});
+        assert_eq!(thread_words(&empty, "the words"), "the words");
+    }
+}

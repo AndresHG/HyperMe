@@ -40,6 +40,12 @@ pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
 }
 
+/// The last key-down went to HyperMe's own panel (the quick sheet's ask box, spec 391), not to
+/// the app in front: it is no reason for keys to start released (review of PR 461).
+pub fn forget_typing() {
+    LAST_KEY_DOWN_MS.store(0, Ordering::Relaxed);
+}
+
 /// The user pressed a key within [`TYPING_GRACE`]: a card that appears now starts released.
 pub fn typing_now() -> bool {
     typing_at(LAST_KEY_DOWN_MS.load(Ordering::Relaxed), now_ms())
@@ -68,6 +74,20 @@ pub enum CardKey {
     CmdZ,
     /// 1 to 9: pick a choice.
     Digit(u8),
+    /// ↑ and ↓: the quick sheet's rows (spec 391, R-25).
+    Up,
+    Down,
+    /// ⌘↑: open the quick sheet's place in HyperMe.
+    CmdUp,
+    /// ⌘1 to ⌘9: the quick sheet's tabs (it declares ⌘1 to ⌘4).
+    CmdDigit(u8),
+}
+
+impl CardKey {
+    /// ↑ and ↓ move on with each auto-repeat while held; every other key acts once per press.
+    fn repeats(self) -> bool {
+        matches!(self, CardKey::Up | CardKey::Down)
+    }
 }
 
 /// macOS virtual key codes (HIToolbox `Events.h`), the codes the taps report on every layout
@@ -80,6 +100,8 @@ mod code {
     pub const O: u16 = 31;
     pub const R: u16 = 15;
     pub const Z: u16 = 6;
+    pub const UP: u16 = 126;
+    pub const DOWN: u16 = 125;
     /// 1 to 9 on the main row, in order.
     pub const DIGITS: [u16; 9] = [18, 19, 20, 21, 23, 22, 26, 28, 25];
 }
@@ -133,11 +155,17 @@ fn card_key(code: u16, modifiers: Modifiers) -> Option<CardKey> {
         (code::O, true) => CardKey::CmdO,
         (code::R, true) => CardKey::CmdR,
         (code::Z, true) => CardKey::CmdZ,
-        (code, false) => {
-            let n = code::DIGITS.iter().position(|&d| d == code)?;
-            CardKey::Digit(n as u8 + 1)
+        (code::UP, false) => CardKey::Up,
+        (code::DOWN, false) => CardKey::Down,
+        (code::UP, true) => CardKey::CmdUp,
+        (code, command) => {
+            let n = code::DIGITS.iter().position(|&d| d == code)? as u8 + 1;
+            if command {
+                CardKey::CmdDigit(n)
+            } else {
+                CardKey::Digit(n)
+            }
         }
-        _ => return None,
     };
     Some(key)
 }
@@ -207,6 +235,10 @@ impl KeyGate {
             } => {
                 let declared = card_key(code, modifiers).filter(|k| self.keys.contains(k));
                 match (declared, repeat) {
+                    // The repeat of an arrow the sheet took moves on (spec 391, R-25).
+                    (Some(key), true) if self.down.contains(&code) && key.repeats() => {
+                        Verdict::Take(key)
+                    }
                     // The repeat of a key the card took.
                     (Some(_), true) if self.down.contains(&code) => Verdict::Swallow,
                     // A declared key held since before the card: not the user's answer.
@@ -392,10 +424,12 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     }
 
     /// A card on screen in place of any other: the other's tap goes with it. An update of the
-    /// same card keeps its tap (`keep_keys`).
+    /// same card keeps its tap (`keep_keys`). Another card makes every earlier serial stale at
+    /// once, before it holds keys of its own (#545).
     pub fn show(&mut self, card: C, keep_keys: bool) {
         if !keep_keys {
             self.keys.card_gone();
+            self.keys.serial += 1;
         }
         self.card = Some(card);
     }
@@ -411,14 +445,51 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
         &mut self.keys
     }
 
+    /// Holds the keys of the card on screen now, read under this same borrow (#581): a copy of a
+    /// card taken before this call may have been replaced, and its keys would answer the card
+    /// that replaced it. `keys_of` gives a card's keys; `typing` and `secure` are asked only when
+    /// there are keys to hold; `sink` is made for the serial the held card's events carry.
+    /// `None` when the card on screen holds no keys, or there is none: any tap goes.
+    pub fn hold_keys(
+        &mut self,
+        keys_of: impl FnOnce(&C) -> Vec<CardKey>,
+        typing: impl FnOnce() -> bool,
+        secure: impl FnOnce() -> bool,
+        sink: impl FnOnce(u64) -> Sink,
+    ) -> Option<KeysState> {
+        let keys = self.card.as_ref().map(keys_of).unwrap_or_default();
+        if keys.is_empty() {
+            self.keys.card_gone();
+            return None;
+        }
+        let sink = sink(self.keys.next_serial());
+        Some(self.keys.card_shown(&keys, typing(), secure(), sink))
+    }
+
     /// An event with `serial` is from the card on screen; with no card, none is.
     pub fn is_current(&self, serial: u64) -> bool {
         self.card.is_some() && self.keys.is_current(serial)
+    }
+
+    /// An answer may act on the card on screen: a key's (`Some`, its card's serial) only while
+    /// that card is still the one on screen (#545); a click from the page (`None`) always.
+    pub fn answers(&self, serial: Option<u64>) -> bool {
+        serial.is_none_or(|serial| self.is_current(serial))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// Spec 391, AC-10 (review of PR 461): a key typed into HyperMe's own ask box, then
+    /// forgotten, leaves the next card's keys held.
+    #[test]
+    fn a_forgotten_key_is_not_typing() {
+        super::note_key_down();
+        assert!(super::typing_now());
+        super::forget_typing();
+        assert!(!super::typing_now());
+    }
+
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -593,6 +664,63 @@ mod tests {
         assert!(keys.is_current(second));
     }
 
+    /// #545: a key read from one card never answers the card that replaced it, even before the
+    /// new card holds its own keys; an update of the same card keeps the key's serial.
+    #[test]
+    fn a_key_never_answers_the_card_that_replaced_its_own() {
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(FakeTap::default());
+        slot.show("alert", false);
+        let alert = slot.keys().next_serial();
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        slot.show("alert, updated", true);
+        assert!(slot.answers(Some(alert)), "an update is the same card");
+        slot.show("command", false);
+        assert!(!slot.answers(Some(alert)), "the key's card was replaced");
+        slot.keys().card_shown(&ANSWER, false, false, sink());
+        assert!(!slot.answers(Some(alert)));
+        assert!(slot.answers(None), "a click answers the card on screen");
+    }
+
+    /// #581, AC-1: the tap holds the keys of the card on screen when it is made, under the
+    /// serial its events carry: a card that replaced the caller's own before the tap was made
+    /// is the one whose keys are held. With no card on screen, no tap is made.
+    #[test]
+    fn the_keys_held_are_the_card_on_screens() {
+        let tap = FakeTap::default();
+        let (live, held) = (tap.live.clone(), tap.keys.clone());
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(tap);
+        let keys_of = |card: &&str| match *card {
+            "alert" => vec![CardKey::Escape],
+            _ => vec![CardKey::Return, CardKey::CmdReturn],
+        };
+        // The alert's caller goes to hold its keys; a command card rises first.
+        slot.show("alert", false);
+        slot.show("command", false);
+        let mut serial = 0;
+        let state = slot.hold_keys(
+            keys_of,
+            || false,
+            || false,
+            |s| {
+                serial = s;
+                sink()
+            },
+        );
+        assert_eq!(state, Some(KeysState::Held));
+        assert_eq!(
+            *held.lock().unwrap(),
+            vec![vec![CardKey::Return, CardKey::CmdReturn]],
+            "the command card's keys, not the alert's"
+        );
+        assert!(slot.is_current(serial), "under the command card's serial");
+        slot.clear();
+        assert_eq!(
+            slot.hold_keys(keys_of, || false, || false, |_| sink()),
+            None
+        );
+        assert_eq!(live.load(Ordering::SeqCst), 0, "no card, no tap");
+    }
+
     /// A card that appears while the user is typing starts released; a card with no keys too.
     #[test]
     fn a_card_shown_mid_typing_starts_released() {
@@ -618,12 +746,68 @@ mod tests {
         assert_eq!(gate.on(down(20, NONE)), Verdict::Release);
     }
 
+    /// Spec 391, AC-10 (R-25): the sheet's keys are ↑, ↓, ⌘↑ and ⌘1 to ⌘4 with ↵, ⌘↵, ⌘Z and
+    /// Esc. Space and letters are never taken: they release the keys. Holding ↑ or ↓ moves on
+    /// with each repeat; a held ↵ still acts once.
+    #[test]
+    fn sheet_keys_are_arrows_and_command_digits() {
+        let sheet = [
+            CardKey::Up,
+            CardKey::Down,
+            CardKey::CmdUp,
+            CardKey::CmdDigit(1),
+            CardKey::CmdDigit(2),
+            CardKey::CmdDigit(3),
+            CardKey::CmdDigit(4),
+            CardKey::Return,
+            CardKey::CmdZ,
+            CardKey::Escape,
+        ];
+        let mut gate = KeyGate::new(&sheet, false);
+        assert_eq!(
+            gate.on(down(code::DOWN, NONE)),
+            Verdict::Take(CardKey::Down)
+        );
+        assert_eq!(gate.on(repeat(code::DOWN)), Verdict::Take(CardKey::Down));
+        assert_eq!(gate.on(KeyIn::Up { code: code::DOWN }), Verdict::Swallow);
+        assert_eq!(gate.on(down(code::UP, NONE)), Verdict::Take(CardKey::Up));
+        assert_eq!(gate.on(down(code::UP, CMD)), Verdict::Take(CardKey::CmdUp));
+        assert_eq!(gate.on(down(18, CMD)), Verdict::Take(CardKey::CmdDigit(1)));
+        assert_eq!(gate.on(down(21, CMD)), Verdict::Take(CardKey::CmdDigit(4)));
+        // ⌘5 is not a tab: typing.
+        let mut five = KeyGate::new(&sheet, false);
+        assert_eq!(five.on(down(23, CMD)), Verdict::Release);
+        // A held ↵ acts once, its repeats are swallowed.
+        assert_eq!(
+            gate.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
+        assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Swallow);
+        // A plain digit is not a sheet key; Space and a letter release the keys.
+        let mut digit = KeyGate::new(&sheet, false);
+        assert_eq!(digit.on(down(18, NONE)), Verdict::Release);
+        let mut space = KeyGate::new(&sheet, false);
+        assert_eq!(space.on(down(49, NONE)), Verdict::Release);
+        assert_eq!(space.on(down(code::DOWN, NONE)), Verdict::Pass);
+        let mut letter = KeyGate::new(&sheet, false);
+        assert_eq!(letter.on(down(0, NONE)), Verdict::Release);
+        // ↑ with Shift selects text in the app in front: typing.
+        let shift = Modifiers {
+            command: false,
+            other: true,
+        };
+        let mut shifted = KeyGate::new(&sheet, false);
+        assert_eq!(shifted.on(down(code::UP, shift)), Verdict::Release);
+    }
+
     /// A fake tap: counts the taps in place, fails when told to.
     #[derive(Clone, Default)]
     struct FakeTap {
         live: Arc<AtomicUsize>,
         fail: bool,
         gates: Arc<Mutex<Vec<bool>>>,
+        /// The keys each tap was made for.
+        keys: Arc<Mutex<Vec<Vec<CardKey>>>>,
     }
 
     struct FakeHeld(Arc<AtomicUsize>);
@@ -637,6 +821,7 @@ mod tests {
     impl CardKeyTap for FakeTap {
         fn hold(&self, gate: KeyGate, _: Sink) -> Result<Box<dyn Held>, String> {
             self.gates.lock().unwrap().push(gate.released());
+            self.keys.lock().unwrap().push(gate.keys.clone());
             if self.fail {
                 return Err("no Accessibility".to_owned());
             }

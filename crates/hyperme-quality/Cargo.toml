@@ -17,6 +17,7 @@ hyperme-platform = { path = "../hyperme-platform" }
 hyperme-providers = { path = "../hyperme-providers" }
 rusqlite.workspace = true
 serde_json.workspace = true
+time = { workspace = true, features = ["parsing", "macros"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]

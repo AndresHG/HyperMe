@@ -10,8 +10,17 @@
     type = 'checkbox',
     min,
     max,
-  }: { section: string; key: string; field: keyof ConfigView; type?: 'checkbox' | 'number' | 'text'; min?: number; max?: number } =
-    $props();
+    disabled = false,
+  }: {
+    section: string;
+    key: string;
+    field: keyof ConfigView;
+    type?: 'checkbox' | 'number' | 'text';
+    min?: number;
+    max?: number;
+    // Greyed out, and a switch shows off, while another setting it needs is off.
+    disabled?: boolean;
+  } = $props();
   const s = useSettings();
   const value = $derived(s.view?.config?.[field]);
 
@@ -22,7 +31,7 @@
 </script>
 
 {#if type === 'checkbox'}
-  <input type="checkbox" checked={!!value} {onchange} />
+  <input type="checkbox" checked={!!value && !disabled} {disabled} {onchange} />
 {:else}
-  <input {type} {min} {max} value={value ?? ''} {onchange} />
+  <input {type} {min} {max} value={value ?? ''} {disabled} {onchange} />
 {/if}

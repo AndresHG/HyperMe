@@ -30,7 +30,12 @@ pub fn uptime_ns() -> u64 {
 
 /// Appends `mark` with the current time to `path`.
 pub fn append(path: &std::path::Path, mark: &str) -> std::io::Result<()> {
-    let line = format!("{mark}\t{}\n", uptime_ns());
+    append_at(path, mark, uptime_ns())
+}
+
+/// Appends `mark` with time `ns` (on `uptime_ns`'s clock) to `path`.
+pub fn append_at(path: &std::path::Path, mark: &str, ns: u64) -> std::io::Result<()> {
+    let line = format!("{mark}\t{ns}\n");
     OpenOptions::new()
         .create(true)
         .append(true)
@@ -38,12 +43,24 @@ pub fn append(path: &std::path::Path, mark: &str) -> std::io::Result<()> {
         .write_all(line.as_bytes())
 }
 
+fn log_path() -> Option<&'static PathBuf> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| std::env::var_os("HYPERME_PERF_LOG").map(PathBuf::from))
+        .as_ref()
+}
+
 /// Appends `mark` to the file named by `HYPERME_PERF_LOG`, if it is set; otherwise nothing.
 pub fn mark(mark: &str) {
-    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    if let Some(path) = PATH.get_or_init(|| std::env::var_os("HYPERME_PERF_LOG").map(PathBuf::from))
-    {
+    if let Some(path) = log_path() {
         let _ = append(path, mark);
+    }
+}
+
+/// As `mark`, with a time taken earlier (`uptime_ns`), for a moment that could not write the
+/// file itself: the audio callback never does file work.
+pub fn mark_at(mark: &str, ns: u64) {
+    if let Some(path) = log_path() {
+        let _ = append_at(path, mark, ns);
     }
 }
 

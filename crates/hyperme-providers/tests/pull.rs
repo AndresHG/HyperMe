@@ -148,7 +148,7 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
     let pull = Pull {
         server: "calendar".to_owned(),
         tool: READ_TOOL.to_owned(),
-        args: [("timeMin".to_owned(), "{today_start}".to_owned())].into(),
+        args: [("timeMin".to_owned(), "{today_start}".into())].into(),
         keep: Vec::new(),
         list: "items".to_owned(),
         fields: [
@@ -169,12 +169,23 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         body_tool: None,
         body_arg: None,
         body_path: None,
+        thread: None,
+        inbox_label: None,
+        gone_labels: Vec::new(),
+        skip_labels: Vec::new(),
         close_tool: None,
         check_tool: None,
         check_args: Default::default(),
+        check_id: None,
+        close_id: None,
+        done: None,
+        over: None,
+        cursor: None,
+        me: None,
         close_args: Default::default(),
         page_arg: None,
         page_size: Default::default(),
+        untrusted: false,
         into: "events".to_owned(),
     };
     let events = MemoryEvents::default();
@@ -221,4 +232,86 @@ async fn the_calendar_pull_runs_through_the_mcp_client() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("not JSON"), "{error}");
+}
+
+/// specs/232-calendar, AC-6 (fetch half; R-13, R-14): a range outside the cache is fetched
+/// through the MCP client with one `list_events` call for that range's local midnights, using
+/// the Google preset's own pull; the events come back mapped (`fetch_range` takes no store).
+#[tokio::test]
+async fn a_calendar_range_is_fetched_through_the_mcp_client_and_not_cached() {
+    let oauth = FakeOAuth::start().await;
+    let accept = {
+        let oauth = oauth.clone();
+        Arc::new(move |token: &str| oauth.issued_access_tokens().iter().any(|t| t == token))
+    };
+    let mcp = FakeMcp::start(accept).await;
+    mcp.set_answer(
+        &json!({ "events": [{
+            "id": "w1", "summary": "Invented planning", "status": "confirmed",
+            "start": { "dateTime": "2026-12-15T10:00:00+01:00" },
+            "end": { "dateTime": "2026-12-15T11:00:00+01:00" },
+            "htmlLink": "https://calendar.example/w1",
+        }]})
+        .to_string(),
+    );
+    let client = Arc::new(OAuthClient::new(OAuthConfig {
+        auth_url: oauth.auth_url(),
+        token_url: oauth.token_url(),
+        revoke_url: None,
+        client_id: "fake-client-id".to_owned(),
+        client_secret: None,
+        extra_auth_params: Vec::new(),
+    }));
+    let store = Arc::new(MemorySecretStore::default());
+    let first = client
+        .sign_in(
+            &AllowingBrowser,
+            &*store,
+            "google:work",
+            &["cal"],
+            DEFAULT_LISTEN_TIMEOUT,
+        )
+        .await
+        .unwrap();
+    let auth = Arc::new(AccountAuth::new(client, store, "google:work").with_token(first));
+    let remote = RemoteServer::new(
+        "calendar",
+        mcp.url(),
+        auth,
+        Arc::new(MemoryRequestLog::default()),
+        Arc::new(|| now().date()),
+    );
+    let caller = McpCaller::new(vec![remote], vec![READ_TOOL.to_owned()]);
+    let registry = hyperme_core::connector_settings::registry(
+        None,
+        &hyperme_core::config::Connectors::default(),
+    )
+    .unwrap();
+    let pull = registry
+        .get("google")
+        .unwrap()
+        .pulls
+        .iter()
+        .find(|p| p.into == "events")
+        .unwrap()
+        .clone();
+    assert_eq!(pull.tool, READ_TOOL);
+
+    let day = |d: u8| Date::from_calendar_date(2026, Month::December, d).unwrap();
+    let events = sync::fetch_range(
+        &caller,
+        "google:work",
+        &pull,
+        day(14),
+        day(21),
+        now(),
+        &Plus1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].title, "Invented planning");
+    assert_eq!(mcp.calls(), [READ_TOOL]);
+    assert_eq!(mcp.arguments()[0]["startTime"], "2026-12-14T00:00:00+01:00");
+    assert_eq!(mcp.arguments()[0]["endTime"], "2026-12-21T00:00:00+01:00");
 }

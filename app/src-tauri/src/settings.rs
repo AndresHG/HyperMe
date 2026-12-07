@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role};
+use hyperme_core::config::{self, Config, ConfigError, Hotkey, Retention, Role, Task};
 use hyperme_core::secrets::SecretStore;
 use hyperme_core::traits::SpeechProvider;
 use hyperme_platform::keychain::KeychainStore;
@@ -106,6 +106,8 @@ pub struct View {
     destinations: Vec<config::Destination>,
     setup: SetupView,
     version: &'static str,
+    /// The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11).
+    bubble: bool,
 }
 
 /// One row of the providers table: a role, what it uses, and what it could use.
@@ -157,6 +159,12 @@ struct ConfigView {
     hotkey: String,
     /// The optional command key, as the config writes it; `None` when unset (spec 27, R-26).
     command_hotkey: Option<String>,
+    /// The quick-sheet shortcut the user set, `"off"` for none; `None` for the default ⌥Space
+    /// (spec 391, R-6).
+    sheet_hotkey: Option<String>,
+    /// What the shortcut in use shares a key with ("dictation key", "command key"), so it is
+    /// not listened to (AC-17); `None` when it is free.
+    sheet_hotkey_clash: Option<String>,
     min_hold_ms: u64,
     max_length_s: u64,
     short_dictation_words: u32,
@@ -179,8 +187,8 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
-    /// The 0.2 preview switch (`hyperme_core::preview`).
-    preview_v0_2: bool,
+    /// The 0.3 preview switch as it counts (`hyperme_core::preview::v0_3`).
+    preview_v0_3: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -216,6 +224,13 @@ fn config_view(config: &Config) -> ConfigView {
     ConfigView {
         hotkey: hotkey_text(&config.dictation.hotkey),
         command_hotkey: config.dictation.command_hotkey.as_ref().map(hotkey_text),
+        sheet_hotkey: config.dictation.sheet_hotkey.as_ref().map(|set| match set {
+            hyperme_core::config::SheetHotkey::Off => {
+                hyperme_core::config::SHEET_HOTKEY_OFF.to_owned()
+            }
+            hyperme_core::config::SheetHotkey::Key(key) => hotkey_text(key),
+        }),
+        sheet_hotkey_clash: config.dictation.sheet_shortcut_clash().map(str::to_owned),
         min_hold_ms: config.dictation.min_hold_ms,
         max_length_s: config.dictation.max_length_s,
         short_dictation_words: config.dictation.short_dictation_words,
@@ -244,21 +259,20 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
-        preview_v0_2: hyperme_core::preview::v0_2(config),
+        preview_v0_3: hyperme_core::preview::v0_3(config),
     }
 }
 
 fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
-    // Spec 27, R-25: the Commands row, a 0.2 surface, only with the preview on.
-    let commands =
-        hyperme_core::preview::v0_2(config).then_some((Role::Commands, "Voice commands"));
+    // Spec 27, R-25: the Commands row.
     [
         (Role::Speech, "Dictation speech"),
         (Role::Cleanup, "Dictation cleanup"),
+        (Role::Commands, "Voice commands"),
     ]
     .into_iter()
-    .chain(commands)
     .map(|(role, label)| {
+        let commands = config.task(Task::Commands);
         let (provider, model, reasoning_effort) = match role {
             Role::Speech => (&config.speech.provider, &config.speech.model, None),
             Role::Cleanup => (
@@ -266,10 +280,11 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                 &config.cleanup.model,
                 Some(config.cleanup.reasoning_effort.clone()),
             ),
+            // Spec 560, R-51: the commands task's model and level.
             Role::Commands => (
-                &config.commands.provider,
-                &config.commands.model,
-                Some(config.commands.reasoning_effort.clone()),
+                &commands.provider,
+                &commands.model,
+                commands.reasoning.clone(),
             ),
         };
         let recommended = Config::recommended(role).0;
@@ -311,7 +326,12 @@ fn roles_view(config: &Config, keys: &dyn SecretStore) -> Vec<RoleView> {
                         .filter(|m| role != Role::Commands || m.tools)
                         .map(|m| ModelView {
                             id: m.id.clone(),
-                            reasoning_effort: m.reasoning_effort.clone(),
+                            // The whole menu: cleanup's efforts over chat completions, or the
+                            // levels a task may ask of the model (spec 560, R-10, D-9).
+                            reasoning_effort: match role {
+                                Role::Commands => m.reasoning.clone(),
+                                _ => m.cleanup_efforts(),
+                            },
                         })
                         .collect(),
                 })
@@ -330,7 +350,7 @@ fn load(app: &AppHandle) -> Result<Arc<Config>, String> {
 pub fn settings_view(app: AppHandle) -> View {
     let path = config_path(&app);
     let loaded = load(&app);
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let config = loaded.as_deref().ok();
     // A provider that shares another's key (D-2) reads that one.
     let has_key = |provider: Option<&str>| {
@@ -358,7 +378,26 @@ pub fn settings_view(app: AppHandle) -> View {
             host_app: permissions::host_app(),
         },
         version: env!("CARGO_PKG_VERSION"),
+        bubble: bubble_shown(),
     }
+}
+
+/// Spec 391, R-11: the native bubble exists, as for the menu's "Reset position".
+fn bubble_shown() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::native_bubble::mac::active();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Spec 391, R-11 (#454): General's "Reset position", the same reset as the menu item's.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn bubble_reset_position(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::native_bubble::mac::reset_position(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// A JSON value from the page as a TOML value: `true`, `2000` or a quoted string.
@@ -388,6 +427,32 @@ fn toml_string(s: &str) -> String {
     out
 }
 
+/// The config text a Test builds its candidate from: moved to `[models]` first when the start-up
+/// move could not be written, as a saved edit is (spec 560, R-33c), so Test and the saved
+/// choice agree.
+fn moved_text(text: &str) -> String {
+    match config::migrate_models(text) {
+        Ok(Some(migration)) => migration.text,
+        _ => text.to_owned(),
+    }
+}
+
+/// The Commands row's level (spec 560, R-51): a shared word, or empty for "Provider default",
+/// which writes no `reasoning` in `[models.commands]` (R-11c).
+fn commands_level(text: &str, level: &str) -> Result<String, ConfigError> {
+    if !level.is_empty() {
+        return config::set_task_reasoning(text, Task::Commands, level);
+    }
+    let current = Config::parse(text, std::path::Path::new("config.toml"))?.task(Task::Commands);
+    config::choose_task_model(
+        text,
+        Task::Commands,
+        &current.provider,
+        &current.model,
+        None,
+    )
+}
+
 /// Saves one setting. A provider or model change reaches the next dictation at once (specs/96-
 /// provider-settings, R-8); other changes take effect after a restart, which the page offers.
 #[tauri::command(async)]
@@ -398,9 +463,28 @@ pub fn settings_set(
     key: String,
     value: Value,
 ) -> Result<(), String> {
-    // The command key is optional: an empty value turns it off (spec 27, R-26).
-    if section == "dictation" && key == "command_hotkey" && value.as_str() == Some("") {
+    // The command key is optional: an empty value turns it off (spec 27, R-26). An empty
+    // quick-sheet shortcut goes back to ⌥Space (spec 391, R-6).
+    if section == "dictation"
+        && (key == "command_hotkey" || key == "sheet_hotkey")
+        && value.as_str() == Some("")
+    {
         return rewrite_config(&app, |text| config::clear_value(text, &section, &key));
+    }
+    // The 0.3 row: a retired `v0_2 = false` would keep 0.3 off whatever the row says, so it goes
+    // with the choice (security review of PR 505).
+    if section == "preview" && key == "v0_3" {
+        let on = value
+            .as_bool()
+            .ok_or("preview.v0_3 must be true or false")?;
+        return rewrite_config(&app, |text| hyperme_core::preview::set_v0_3(text, on));
+    }
+    // Spec 560, R-51: the Commands row's level is the commands task's, in `[models.commands]`.
+    if section == "commands" && key == "reasoning_effort" {
+        let level = value.as_str().ok_or("the level must be a word")?.to_owned();
+        rewrite_config(&app, |text| commands_level(text, &level))?;
+        use_new_providers(&app);
+        return Ok(());
     }
     let value = toml_value(&value)?;
     rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
@@ -411,6 +495,10 @@ pub fn settings_set(
     if section == "dictation" && key == "mute_while_dictating" {
         // Reaches the next dictation without a restart (#221).
         crate::runtime::set_mute(&app, value == "true");
+    }
+    if section == "preview" {
+        // Spec 381 R-2: with the 0.3 switch off, an open Draft card closes, creating nothing.
+        crate::mail_draft::switch_changed(&app);
     }
     if section == "history" {
         // Turning traces off, or a new retention, applies now (spec 182, R-9a).
@@ -534,7 +622,7 @@ pub fn provider_choose(
 ) -> Result<&'static str, String> {
     let role = role_named(&role)?;
     let config = load(&app)?;
-    if !any::key_ready(&config, &provider, &KeychainStore::new()) {
+    if !any::key_ready(&config, &provider, &provider_keychain()) {
         return Ok("needs_key");
     }
     rewrite_config(&app, |text| {
@@ -562,10 +650,10 @@ pub async fn fallback_set(
     let (text, _) = crate::runtime::config_file(&app)
         .load_with_text()
         .map_err(|e| e.to_string())?;
-    let candidate =
-        config::set_fallback(&text, role, Some((&provider, &model))).map_err(|e| e.to_string())?;
+    let candidate = config::set_fallback(&moved_text(&text), role, Some((&provider, &model)))
+        .map_err(|e| e.to_string())?;
     let config = Config::parse(&candidate, &path).map_err(|e| e.to_string())?;
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let start = Instant::now();
     match role {
         Role::Cleanup => any::cleanup_fallback(&config, &keys)
@@ -703,7 +791,7 @@ pub async fn models_list(app: AppHandle, provider: String) -> Result<ModelMenuVi
     }
     let config = load(&app)?;
     let menu =
-        hyperme_providers::models::model_menu(&config, &provider, &KeychainStore::new()).await;
+        hyperme_providers::models::model_menu(&config, &provider, &provider_keychain()).await;
     let view = ModelMenuView {
         models: menu.models,
         notice: menu.notice,
@@ -821,7 +909,7 @@ fn provider_for(app: &AppHandle, role: &str) -> Result<(Config, String), String>
     let provider = match role {
         "speech" => config.speech.provider.clone(),
         "cleanup" => config.cleanup.provider.clone(),
-        "commands" => config.commands.provider.clone(),
+        "commands" => config.task(Task::Commands).provider,
         other => return Err(format!("{other} is not a provider role")),
     };
     Ok((config, provider))
@@ -846,7 +934,7 @@ pub fn key_set(
     // One key per provider (D-2): OpenAI speech saves the OpenAI key.
     save_key(
         &app,
-        &KeychainStore::new(),
+        &provider_keychain(),
         config.key_account(&provider),
         &key,
     )?;
@@ -860,6 +948,20 @@ pub fn key_set(
         tracing::warn!("providers unchanged: {why}");
     }
     Ok(())
+}
+
+/// The provider keychain (service "HyperMe") for a copy that is, or is not, a test copy. A test
+/// copy shares the installed app's keys so it can dictate, but only reads them: the Keychain
+/// keeps every key in one item, rewritten whole on each change, so a test copy that saved or
+/// moved a key could replace the owner's (issue 522).
+pub fn provider_keychain_for(test_copy: bool) -> KeychainStore {
+    let store = KeychainStore::default();
+    if test_copy { store.read_only() } else { store }
+}
+
+/// This process's provider keychain: read-only in a test copy.
+pub fn provider_keychain() -> KeychainStore {
+    provider_keychain_for(crate::install::running_test_copy())
 }
 
 /// Stores the key, then tells a waiting walkthrough to test it (U-12).
@@ -892,11 +994,12 @@ pub async fn key_test(
             .load_with_text()
             .map_err(|e| e.to_string())?;
         let model = model.unwrap_or_default();
-        let candidate = config::choose_provider(&text, role_named(&role)?, &provider, &model)
-            .map_err(|e| e.to_string())?;
+        let candidate =
+            config::choose_provider(&moved_text(&text), role_named(&role)?, &provider, &model)
+                .map_err(|e| e.to_string())?;
         config = Config::parse(&candidate, &config_path(&app)).map_err(|e| e.to_string())?;
     }
-    let keys = KeychainStore::new();
+    let keys = provider_keychain();
     let start = Instant::now();
     if role == "speech" {
         let session = any::speech(&config, &keys)
@@ -949,7 +1052,7 @@ pub fn commands_tools(app: AppHandle) -> Result<Vec<CommandToolView>, String> {
         .iter()
         .filter(|account| account.enabled)
         .filter_map(|account| connectors.get(&account.connector))
-        .find(|connector| connector.actions.iter().any(|a| a.ticket))
+        .find(|connector| hyperme_core::commands::ticket::tracker_action(connector).is_some())
         .map(|connector| connector.name.clone());
     Ok(registry
         .tools()
@@ -1034,6 +1137,52 @@ pub fn app_restart(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// Spec 560 (R-51, R-11c): the Commands row sets a level in `[models.commands]`, and
+    /// "Provider default" (empty) leaves no level there, so none is sent.
+    #[test]
+    fn a_test_candidate_comes_from_the_moved_text() {
+        use hyperme_core::config::{Config, Role, Task, choose_provider};
+        // Spec 560, AC-2 (R-33c): an older file whose move was not written, with its own
+        // answers model; Test of a new Commands model keeps that model for Chat.
+        let old =
+            include_str!("../../../crates/hyperme-core/tests/fixtures/config-before-560.toml")
+                .replacen(
+                    "[answers]\nprovider = \"groq\"\nmodel = \"openai/gpt-oss-20b\"",
+                    "[answers]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"",
+                    1,
+                );
+        assert!(old.contains("gpt-6-luna"));
+        let candidate = choose_provider(
+            &super::moved_text(&old),
+            Role::Commands,
+            "anthropic",
+            "claude-haiku-5-5",
+        )
+        .unwrap();
+        let config = Config::parse(&candidate, std::path::Path::new("config.toml")).unwrap();
+        assert_eq!(config.task(Task::Chat).model, "gpt-6-luna");
+        assert_eq!(config.task(Task::Commands).provider, "anthropic");
+    }
+
+    #[test]
+    fn the_commands_level_is_set_and_cleared() {
+        use hyperme_core::config::{Config, DEFAULT_CONFIG, Task};
+        let parse = |t: &str| Config::parse(t, std::path::Path::new("config.toml")).unwrap();
+        let on_haiku = format!(
+            "{DEFAULT_CONFIG}\n[models.commands]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n"
+        );
+        let high = super::commands_level(&on_haiku, "high").unwrap();
+        assert_eq!(
+            parse(&high).task(Task::Commands).reasoning.as_deref(),
+            Some("high")
+        );
+        let cleared = super::commands_level(&high, "").unwrap();
+        let task = parse(&cleared).task(Task::Commands);
+        assert_eq!(
+            (task.model.as_str(), task.reasoning),
+            ("claude-haiku-5-5", None)
+        );
+    }
 
     /// #221, AC-2, AC-3: the user's order comes first, a remembered microphone that is not
     /// connected stays in it, and the other connected ones follow; no order is the default.
@@ -1109,6 +1258,68 @@ mod tests {
         super::save_key(app.handle(), &store, "groq", "test-key").unwrap();
         assert_eq!(store.get("groq").unwrap().as_deref(), Some("test-key"));
         assert_eq!(heard.load(Ordering::SeqCst), 1);
+    }
+
+    /// Issue 522 (a): a test copy reads the installed app's provider keys but its Settings
+    /// refuse to save one, in plain words, and nothing tells the walkthrough a key changed.
+    /// Checked on a read-only store, which refuses before it touches the Keychain.
+    #[test]
+    fn a_test_copy_refuses_to_save_a_provider_key() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::Listener;
+
+        let store = super::provider_keychain_for(true);
+        assert!(store.is_read_only());
+        let app = tauri::test::mock_app();
+        crate::bindings::events().mount_events(app.handle());
+        let heard = Arc::new(AtomicUsize::new(0));
+        let counter = heard.clone();
+        app.listen_any("providers-changed", move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let error = super::save_key(app.handle(), &store, "groq", "fake-key-test").unwrap_err();
+        assert!(error.contains("test copy"), "{error}");
+        assert!(error.contains("installed HyperMe"), "{error}");
+        assert!(!error.contains("fake-key"), "{error}");
+        assert_eq!(heard.load(Ordering::SeqCst), 0);
+    }
+
+    /// Issue 522 (a), the other direction: the installed app's provider keychain saves keys.
+    /// Every provider keychain in the app goes through `provider_keychain`, so no reader or
+    /// writer can skip the test-copy rule.
+    #[test]
+    fn only_the_installed_app_writes_provider_keys() {
+        assert!(!super::provider_keychain_for(false).is_read_only());
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Built here, so this test's own text never matches.
+                let call = ["KeychainStore::", "new()"].concat();
+                let named = ["with_service(\"", "HyperMe\")"].concat();
+                let default = ["KeychainStore::", "default()"].concat();
+                // The one writable provider store, inside `provider_keychain_for`.
+                let allowed = usize::from(path.ends_with("settings.rs"));
+                assert_eq!(
+                    text.matches(&call).count()
+                        + text.matches(&named).count()
+                        + text.matches(&default).count(),
+                    allowed,
+                    "{} opens the provider keychain without provider_keychain",
+                    path.display()
+                );
+            }
+        }
     }
 
     use super::*;

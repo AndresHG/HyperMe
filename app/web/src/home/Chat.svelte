@@ -1,25 +1,36 @@
 <script lang="ts">
-  // Chat (spec 271, R-8 to R-13, R-18, R-20; docs/ux/chat.svg): spoken and typed questions as
-  // short threads. The list on the left, newest first by day, with search; the open thread on
-  // the right, its answers as plain text with links (never HTML), and a field for a follow-up,
-  // which also takes a dictation (hold fn while it has focus: the words go in the field).
-  import { onMount } from 'svelte';
+  // Chat (spec 271, R-8 to R-13, R-18, R-20; layout as amended 5 December 2026, L-1 to L-6;
+  // docs/ux/chat-page-redesign.html): spoken and typed questions as short threads. The open
+  // thread takes the page in one readable column, its answers as plain text with links (never
+  // HTML), with the field for a follow-up pinned under it, which also takes a dictation (hold fn
+  // while it has focus: the words go in the field). The list of chats is not a second column
+  // beside Home's sidebar: it opens from the Chats button, newest first by day, with search.
+  import { onMount, tick } from 'svelte';
   import { commands, on, type ChatInfo, type ChatThread, type ChatTurn } from '../lib/ipc';
   import { Button, Menu, type MenuItem } from '../lib/ui';
-  import { dayLabel, timeFormat } from './format';
+  import { groupByDay, timeFormat } from '../lib/format';
+  import Turn from '../lib/pieces/ChatTurn.svelte';
   import Icon from './Icon.svelte';
   import { openSettings } from './settings.svelte';
 
+  // The thread to open first (spec 391, R-29): an answer card's own, else the newest.
+  // `dictationKey`: the user's dictation key, named as on the bubble's label (issue 516).
+  let { thread = null, dictationKey }: { thread?: number | null; dictationKey: string } = $props();
   const MAX_TURNS = 20;
+  // A draft's line in a mail thread (spec 381 R-24): not an answer, so not regenerated (R-23a).
+  const DRAFT_LINES = ['Draft saved in Gmail', 'Draft dropped'];
   let info = $state<ChatInfo | null>(null);
   let threads = $state<ChatThread[]>([]);
+  // The newest chats with no search, for New question: a search in the list never filters them.
+  let recent = $state<ChatThread[]>([]);
   let query = $state('');
   let open = $state<number | null>(null);
   let turns = $state<ChatTurn[]>([]);
   let draft = $state('');
   // The answer streaming from this page, and the thread it belongs to (null until a new
-  // question's thread is known): shown only in that thread (review of PR 348).
-  let asking = $state<{ thread: number | null; question: string; text: string } | null>(null);
+  // question's thread is known): shown only in that thread (review of PR 348). `from` is where it
+  // was asked, so a new question keeps its place while its thread becomes known (review of PR 511).
+  let asking = $state<{ from: number | null; thread: number | null; question: string; text: string } | null>(null);
   let announce = $state('');
   let loads = 0;
   let error = $state('');
@@ -28,24 +39,46 @@
   let menuOpen = $state(false);
   let menuAt = $state({ x: 0, y: 0 });
   let field = $state<HTMLTextAreaElement>();
+  let scroller = $state<HTMLElement>();
+  // The list of chats (L-2): a popover under the Chats button, with the row the arrows are on.
+  let listOpen = $state(false);
+  let listAt = $state(0);
+  let listButton = $state<HTMLButtonElement>();
+  let listBox = $state<HTMLElement>();
+  let searchField = $state<HTMLInputElement>();
+  // The thread actions (L-1): Delete sits in a small menu, never as a bare button.
+  let moreOpen = $state(false);
+  let moreAt = $state({ x: 0, y: 0 });
+  const moreItems: MenuItem[] = [{ id: 'delete', label: 'Delete chat…', danger: true }];
+  // New question with nothing asked yet: the page offers the recent chats (L-4).
+  const RECENT = 5;
 
-  const days = $derived.by(() => {
-    const groups: { label: string; items: ChatThread[] }[] = [];
-    for (const t of threads) {
-      const label = dayLabel(t.updated_ms);
-      if (groups.at(-1)?.label !== label) groups.push({ label, items: [] });
-      groups.at(-1)!.items.push(t);
-    }
-    return groups;
-  });
+  const days = $derived(groupByDay(threads, (t) => t.updated_ms));
+  // The recent chats by day, like the Chats list: the name and the time (owner, 6 December 2026).
+  const recentDays = $derived(groupByDay(recent.slice(0, RECENT), (t) => t.updated_ms));
   const full = $derived(turns.length >= MAX_TURNS);
+  const landing = $derived(open === null && !(asking && asking.from === null));
+  // A mail thread (spec 381 R-22, R-27): its title names the sender and subject, and its turns
+  // show as plain text with no live link.
+  // Taken from the open thread's own turns, never the list, which a search may leave it out of.
+  const mail = $derived(turns.some((t) => t.mail));
 
-  async function load() {
+  // The newest load, so ↵ in the list can wait for a search already sent (review of PR 511).
+  let loading: Promise<void> = Promise.resolve();
+  function load() {
+    loading = run();
+    return loading;
+  }
+  async function run() {
     // A slower earlier search never overwrites a newer one.
     const mine = ++loads;
+    const words = query.trim();
     try {
-      const found = query.trim() ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
-      if (mine === loads) threads = found;
+      const found = words ? await commands.chatSearch(query, null, 200) : await commands.chatThreads(null, 200);
+      if (mine === loads) {
+        threads = found;
+        if (!words) recent = found;
+      }
       error = '';
     } catch (e) {
       if (mine === loads) error = String(e);
@@ -59,14 +92,110 @@
     confirmDelete = false;
     turns = id === null ? [] : await commands.chatTurns(id).catch(() => []);
     field?.focus();
+    await toEnd();
+  }
+
+  /** The newest turn in view, as in every chat (L-3). */
+  async function toEnd() {
+    await tick();
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  /** Whether the view is at (or near) its end, so a streaming answer may follow it. */
+  function nearEnd() {
+    return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+  }
+
+  /** The field grows with what is typed, up to six lines, then scrolls (L-5). */
+  function grow() {
+    if (!field) return;
+    const style = getComputedStyle(field);
+    const line = parseFloat(style.lineHeight);
+    const box = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, 6 * line + box)}px`;
+  }
+
+  async function openList() {
+    listOpen = true;
+    listAt = Math.max(0, threads.findIndex((t) => t.id === open));
+    await tick();
+    searchField?.focus();
+  }
+
+  function closeList(refocus = true) {
+    if (!listOpen) return;
+    listOpen = false;
+    // The page shows every chat again once the list closes.
+    if (query) {
+      query = '';
+      load();
+    }
+    if (refocus) listButton?.focus();
+  }
+
+  function pick(id: number) {
+    closeList(false);
+    show(id);
+  }
+
+  async function listKeys(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeList();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = threads.length;
+      if (n) listAt = (listAt + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      listBox?.querySelector<HTMLElement>(`#chat-option-${listAt}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      // A search still waiting to run, or sent and not answered, finishes first, so ↵ opens a
+      // row of what was typed.
+      if (searchTimer !== undefined) {
+        clearTimeout(searchTimer);
+        searchTimer = undefined;
+        await load();
+      } else {
+        await loading;
+      }
+      const t = threads[listAt];
+      if (t) pick(t.id);
+    }
+  }
+
+  function outside(e: MouseEvent) {
+    const target = e.target as Node;
+    if (listOpen && !listBox?.contains(target) && !listButton?.contains(target)) closeList(false);
+  }
+
+  // Focus leaving the list (Tab, a click elsewhere) closes it, so Esc never meets a list left open.
+  function focusLeft(e: FocusEvent) {
+    const to = e.relatedTarget as Node | null;
+    if (to && (listBox?.contains(to) || listButton?.contains(to))) return;
+    closeList(false);
+  }
+
+  // A click inside the list keeps the focus in its search field (rows and day labels take none).
+  function keepFocus(e: MouseEvent) {
+    if (e.target !== searchField) e.preventDefault();
+  }
+
+  function showMore(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    moreAt = { x: rect.left, y: rect.bottom + 4 };
+    moreOpen = true;
   }
 
   async function send() {
     const question = draft.trim();
     if (!question || asking || full) return;
     draft = '';
+    await tick();
+    grow();
     const from = open;
-    asking = { thread: from, question, text: '' };
+    asking = { from, thread: from, question, text: '' };
     announce = '';
     try {
       const id = await commands.chatAsk(from, question);
@@ -77,6 +206,8 @@
     } catch (e) {
       error = String(e);
       draft = question;
+      await tick();
+      grow();
     } finally {
       asking = null;
     }
@@ -86,7 +217,7 @@
     if (open === null || asking) return;
     const last = turns.at(-1);
     const from = open;
-    asking = { thread: from, question: last?.question ?? '', text: '' };
+    asking = { from, thread: from, question: last?.question ?? '', text: '' };
     announce = '';
     try {
       const id = await commands.chatRegenerate(from, model);
@@ -105,8 +236,11 @@
     if (!info) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menuAt = { x: rect.left, y: rect.bottom + 4 };
-    const menu = await commands.modelsList(info.provider).catch(() => null);
-    models = (menu?.models ?? []).map((m) => ({ id: m, label: m === info?.model ? `${m} (default)` : m }));
+    // A mail thread asks the email model, Chat the chat model (spec 560, R-26).
+    const provider = mail ? info.email_provider : info.provider;
+    const current = mail ? info.email_model : info.model;
+    const menu = await commands.modelsList(provider).catch(() => null);
+    models = (menu?.models ?? []).map((m) => ({ id: m, label: m === current ? `${m} (default)` : m }));
     menuOpen = models.length > 0;
   }
 
@@ -120,17 +254,8 @@
     await show(threads[0]?.id ?? null);
   }
 
-  /** Plain text with its links: never HTML (R-18). */
-  function pieces(text: string): { text: string; href?: string }[] {
-    const out: { text: string; href?: string }[] = [];
-    let at = 0;
-    for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
-      if (m.index > at) out.push({ text: text.slice(at, m.index) });
-      out.push({ text: m[0], href: m[0] });
-      at = m.index + m[0].length;
-    }
-    if (at < text.length) out.push({ text: text.slice(at) });
-    return out;
+  function openLink(href: string) {
+    commands.chatOpenLink(href, open).catch((why) => (error = String(why)));
   }
 
   function fieldKeys(e: KeyboardEvent) {
@@ -143,19 +268,42 @@
   function pageKeys(e: KeyboardEvent) {
     if (e.metaKey && e.key.toLowerCase() === 'n') {
       e.preventDefault();
+      closeList(false);
       show(null);
     }
   }
 
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   function searched() {
+    listAt = 0;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(load, 120);
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      load();
+    }, 120);
   }
+
+  // A streaming answer stays in view while it grows, unless the user scrolled up to read.
+  let following = true;
+  $effect.pre(() => {
+    if (asking?.text !== undefined) following = nearEnd();
+  });
+  $effect(() => {
+    if (asking?.text !== undefined && following) toEnd();
+  });
 
   onMount(() => {
     commands.chatInfo().then((i) => (info = i)).catch(() => {});
-    load().then(() => show(threads[0]?.id ?? null));
+    // An answer card's thread (spec 391, R-29); one no longer listed (deleted, or past the
+    // newest 200) opens the newest, as before.
+    load().then(() => show(threads.some((t) => t.id === thread) ? thread : (threads[0]?.id ?? null)));
+    // An answer opened here from its card while it streamed has finished: read it again.
+    const offDone = on('home://refresh', (target) => {
+      if (open !== null && target === `chat/${open}` && !asking) {
+        load();
+        commands.chatTurns(open).then((t) => (turns = t)).catch(() => {});
+      }
+    });
     const off = on('chat://progress', ([thread, text]) => {
       if (!asking) return;
       if (asking.thread === null) asking = { ...asking, thread };
@@ -164,6 +312,7 @@
     });
     return () => {
       off.then((u) => u());
+      offDone.then((u) => u());
       clearTimeout(searchTimer);
       // Leaving the page stops its answer and lets go of its thread (review of PR 348).
       if (asking) commands.chatCancel().catch(() => {});
@@ -172,7 +321,13 @@
   });
 </script>
 
-<svelte:window onkeydown={pageKeys} />
+<svelte:window onkeydown={pageKeys} onmousedown={outside} />
+
+<!-- A chat's row, in the Chats list and in New question's recent chats: its name and time. -->
+{#snippet row(t: ChatThread)}
+  <span class="q">{t.title ?? t.question}</span>
+  <span class="time">{timeFormat.format(t.updated_ms)}</span>
+{/snippet}
 
 <section id="chat" aria-labelledby="chat-title">
   <header>
@@ -180,11 +335,82 @@
       <h1 id="chat-title">Chat</h1>
       <p class="lead">Your questions to Hyper and their answers.</p>
     </div>
-    <label class="search" id="chat-search">
-      <Icon name="search" size={14} stroke={1.5} />
-      <input bind:value={query} oninput={searched} type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" />
-    </label>
-    <Button onclick={() => show(null)}>New question</Button>
+    <div class="tools">
+      {#if open !== null}
+        {#if confirmDelete}
+          <span class="confirm" role="group" aria-label="Delete this chat?">
+            <Button onclick={remove}>Delete chat</Button>
+            <Button variant="borderless" onclick={() => (confirmDelete = false)}>Keep</Button>
+          </span>
+        {:else}
+          <Button variant="borderless" onclick={showMore} aria-label="More actions for this chat" aria-haspopup="menu">
+            <Icon name="more" size={16} />
+          </Button>
+        {/if}
+      {/if}
+      <span class="anchor">
+        <Button
+          bind:ref={listButton}
+          id="chat-list-button"
+          onclick={() => (listOpen ? closeList() : openList())}
+          aria-haspopup="listbox"
+          aria-expanded={listOpen}
+          aria-controls={listOpen ? 'chat-options' : undefined}
+        >Chats <Icon name="chevron" size={12} stroke={1.6} /></Button>
+        {#if listOpen}
+          <!-- The list of chats (L-2): a combobox (the search field) over a listbox of rows. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="popover" bind:this={listBox} onkeydown={listKeys} onfocusout={focusLeft} onmousedown={keepFocus}>
+            <label class="search" id="chat-search">
+              <Icon name="search" size={14} stroke={1.5} />
+              <input
+                bind:this={searchField}
+                bind:value={query}
+                oninput={searched}
+                type="search"
+                placeholder="Search chats"
+                aria-label="Search chats"
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="chat-options"
+                aria-autocomplete="list"
+                aria-activedescendant={threads.length ? `chat-option-${listAt}` : undefined}
+              />
+            </label>
+            <div class="threads" id="chat-options" role="listbox" aria-label="Chats" tabindex="-1">
+              {#each days as day (day.label)}
+                <div role="group" aria-labelledby="chat-day-{day.label}">
+                  <h2 id="chat-day-{day.label}">{day.label}</h2>
+                  {#each day.items as t (t.id)}
+                    {@const at = threads.indexOf(t)}
+                    <!-- svelte-ignore a11y_click_events_have_key_events -->
+                    <div
+                      class="thread"
+                      class:on={t.id === open}
+                      class:at={at === listAt}
+                      id="chat-option-{at}"
+                      role="option"
+                      aria-selected={at === listAt}
+                      tabindex="-1"
+                      onclick={() => pick(t.id)}
+                    >
+                      {@render row(t)}
+                    </div>
+                  {/each}
+                </div>
+              {:else}
+                <p class="empty">{query.trim() ? 'No chat holds those words.' : 'No chats yet.'}</p>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </span>
+      <!-- One violet action per page: the send button (style coordinator, PR 511). -->
+      <Button onclick={() => show(null)} disabled={landing} aria-label="New question (⌘N)">
+        <Icon name="compose" size={14} stroke={1.4} /> New question
+      </Button>
+    </div>
   </header>
   {#if info && !info.keep_chats}
     <p class="note" id="chat-not-kept" role="status">
@@ -192,103 +418,117 @@
     </p>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <div class="panes">
-    <nav class="threads" aria-label="Chats">
-      {#each days as day (day.label)}
-        <h2>{day.label}</h2>
-        {#each day.items as t (t.id)}
-          <button class="thread" class:on={t.id === open} onclick={() => show(t.id)}>
-            <span class="q">{t.question}</span>
-            <span class="time">{timeFormat.format(t.updated_ms)}</span>
-          </button>
-        {/each}
-      {:else}
-        <p class="empty">{query.trim() ? 'No chat holds those words.' : 'Ask Hyper a question, or type one here.'}</p>
-      {/each}
-    </nav>
-    <div class="thread-view">
+  <div class="scroller" bind:this={scroller}>
+    <div class="column">
+      {#if landing}
+        <div class="landing">
+          <p class="prompt">Ask Hyper a question</p>
+          <p class="lead">Type it below, or say "Hyper, …" anywhere and find it here.</p>
+          {#if recent.length}
+            <div class="recent">
+              {#each recentDays as day (day.label)}
+                <h2>{day.label}</h2>
+                {#each day.items as t (t.id)}
+                  <button class="thread" onclick={() => show(t.id)}>
+                    {@render row(t)}
+                  </button>
+                {/each}
+              {/each}
+            </div>
+            {#if recent.length > RECENT}
+              <button class="link all" onclick={openList}>All chats…</button>
+            {/if}
+          {/if}
+        </div>
+      {/if}
       <div class="turns">
         {#each turns as t, i (t.id)}
-          <div class="turn">
-            <p class="question">{t.question}</p>
-            {#if t.state === 'failed'}
-              <p class="answer failed">{t.message ?? 'The answer failed'}</p>
-            {:else}
-              <p class="answer">{#each pieces(t.answer ?? '') as p, k (k)}{#if p.href}<a href={p.href} onclick={(e) => { e.preventDefault(); commands.chatOpenLink(p.href ?? '').catch((why) => (error = String(why))); }}>{p.text}</a>{:else}{p.text}{/if}{/each}</p>
-            {/if}
-            <div class="actions">
+          <Turn question={t.question} answer={t.answer ?? null} failed={t.state === 'failed' ? (t.message ?? 'The answer failed') : null} plain={mail} onlink={openLink}>
+            {#snippet actions()}
               {#if t.answer}<Button size="small" variant="borderless" onclick={() => navigator.clipboard.writeText(t.answer ?? '')}>Copy</Button>{/if}
-              {#if i === turns.length - 1}
+              {#if i === turns.length - 1 && !(mail && DRAFT_LINES.includes(t.answer ?? ''))}
                 <Button size="small" variant="borderless" onclick={() => regenerate(null)}>Regenerate</Button>
                 <Button size="small" variant="borderless" onclick={switchModel}>Switch model…</Button>
               {/if}
-            </div>
-          </div>
+            {/snippet}
+          </Turn>
         {/each}
-        {#if asking && (asking.thread === open || (asking.thread === null && open === null))}
-          <div class="turn pending" aria-busy={!asking.text || undefined}>
-            <p class="question">{asking.question}</p>
-            <p class="answer" class:thinking={!asking.text}>{asking.text || 'Thinking…'}</p>
-          </div>
-        {/if}
-      </div>
-      <p class="sr" aria-live="polite">{announce}</p>
-      <div class="ask">
-        {#if full}
-          <p class="note">Start a new question to keep going</p>
-        {:else}
-          <textarea
-            bind:this={field}
-            bind:value={draft}
-            onkeydown={fieldKeys}
-            rows="2"
-            placeholder={open === null ? 'Ask a question' : 'Ask a follow-up'}
-            aria-label={open === null ? 'Ask a question' : 'Ask a follow-up'}
-          ></textarea>
-        {/if}
-        {#if open !== null}
-          <span class="delete">
-            {#if confirmDelete}
-              <Button size="small" onclick={remove}>Delete chat</Button>
-              <Button size="small" variant="borderless" onclick={() => (confirmDelete = false)}>Keep</Button>
-            {:else}
-              <Button size="small" variant="borderless" onclick={() => (confirmDelete = true)}>Delete…</Button>
-            {/if}
-          </span>
+        {#if asking && (asking.thread === open || (asking.from === null && open === null))}
+          <Turn pending question={asking.question} answer={asking.text} plain={mail} onlink={openLink} />
         {/if}
       </div>
     </div>
   </div>
+  <p class="sr" aria-live="polite">{announce}</p>
+  <div class="ask">
+    {#if full}
+      <p class="note" role="status">Start a new question to keep going</p>
+    {:else}
+      <div class="composer">
+        <textarea
+          bind:this={field}
+          bind:value={draft}
+          onkeydown={fieldKeys}
+          oninput={grow}
+          rows="1"
+          placeholder={open === null ? 'Ask a question' : 'Ask a follow-up'}
+          aria-label={open === null ? 'Ask a question' : 'Ask a follow-up'}
+        ></textarea>
+        <Button variant="primary" onclick={send} disabled={!draft.trim() || !!asking} aria-label="Send">
+          <Icon name="send" size={14} stroke={1.8} />
+        </Button>
+      </div>
+      <p class="hint">↵ to send · ⇧↵ for a new line · hold {dictationKey} to dictate</p>
+    {/if}
+  </div>
+  <Menu items={moreItems} bind:open={moreOpen} x={moreAt.x} y={moreAt.y} label="Chat actions" onpick={() => (confirmDelete = true)} />
   <Menu items={models} bind:open={menuOpen} x={menuAt.x} y={menuAt.y} label="Switch model" onpick={(id) => regenerate(id)} />
 </section>
 
 <style>
-  #chat { display: flex; flex-direction: column; height: 100%; }
-  header { display: flex; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-4); }
-  header > div { flex: 1; }
-  .search { display: flex; align-items: center; gap: var(--space-2); width: 220px; flex: none; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-content-bg); color: var(--color-label-secondary); }
-  .search:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent); }
+  /* One column for the conversation, centred and of a readable width (L-3); the page itself
+     spans Home's whole content area, unlike the other sections' 860-point limit. */
+  #chat { display: flex; flex-direction: column; height: 100%; max-width: none; }
+  .tools { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+  .anchor { position: relative; }
+  .confirm { display: flex; gap: var(--space-1); }
+  .confirm > :global(.button:first-child) { color: var(--color-red-text); }
+  .popover {
+    position: absolute; top: calc(100% + var(--space-1)); right: 0; z-index: 20;
+    width: 320px; max-height: min(420px, calc(100vh - 140px)); display: flex; flex-direction: column;
+    background: var(--color-card-bg); border-radius: var(--radius-card); box-shadow: var(--shadow-popover);
+    padding: var(--space-2); transform-origin: top right;
+    animation: pop var(--duration) var(--easing);
+  }
+  @keyframes pop { from { opacity: 0; transform: scale(0.97); } }
+  .search { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height); padding: 0 var(--field-padding-x); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-control-bg); color: var(--color-label-secondary); flex: none; }
+  .search:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
   .search input { border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; flex: 1; min-width: 0; }
+  .threads { overflow-y: auto; margin-top: var(--space-1); outline: none; }
+  h2 { font-size: var(--text-subheadline); margin: var(--space-3) 0 var(--space-1); padding: 0 var(--space-2); }
+  .thread { display: flex; align-items: center; gap: var(--space-2); width: 100%; box-sizing: border-box; height: var(--row-height); text-align: left; border: 0; background: none; padding: 0 var(--space-2); border-radius: var(--radius-control); color: var(--color-label); font: inherit; font-size: var(--text-body); cursor: default; }
+  .thread:hover, .thread.at { background: var(--color-hover); }
+  .thread.on { background: var(--color-accent-selected); }
+  .thread:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus-ring); outline-offset: 0; }
+  .thread .q { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thread .time { flex: none; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
+  .popover .empty { padding: var(--space-3) var(--space-2); margin: 0; }
   .note { color: var(--color-label-secondary); margin: 0 0 var(--space-3); }
   .link { border: 0; background: none; color: var(--color-accent-text); font: inherit; padding: 0; cursor: pointer; }
-  .panes { display: flex; gap: var(--space-4); flex: 1; min-height: 0; }
-  .threads { width: 240px; flex: none; overflow-y: auto; }
-  h2 { font-size: var(--text-subheadline); color: var(--color-label-secondary); margin: var(--space-3) 0 var(--space-1); font-weight: 600; }
-  .thread { display: flex; gap: var(--space-2); width: 100%; text-align: left; border: 0; background: none; padding: var(--space-2); border-radius: var(--radius-control); color: var(--color-label); font: inherit; cursor: default; }
-  .thread:hover { background: var(--color-fill); }
-  .thread.on { background: var(--color-accent-selected); }
-  .thread .q { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .thread .time { color: var(--color-label-tertiary); font-size: var(--text-subheadline); }
-  .thread-view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .turns { flex: 1; overflow-y: auto; }
-  .turn { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-separator); }
-  .question { font-weight: 600; margin: 0 0 var(--space-1); }
-  .answer { margin: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
-  .answer.failed, .answer.thinking { color: var(--color-label-secondary); }
-  .actions { display: flex; gap: var(--space-1); margin-top: var(--space-1); }
-  .ask { display: flex; align-items: flex-end; gap: var(--space-2); padding-top: var(--space-3); }
-  textarea { flex: 1; resize: none; font: inherit; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-separator); border-radius: var(--radius-control); background: var(--color-content-bg); color: var(--color-label); }
-  textarea:focus { outline: none; border-color: var(--color-accent); }
-  .delete { display: flex; gap: var(--space-1); flex: none; }
+  .scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .column, .ask { width: 100%; max-width: 720px; margin-inline: auto; }
+  .landing { padding: var(--space-8) 0 var(--space-4); }
+  .prompt { font: var(--weight-semibold) var(--text-title2) var(--font-system); margin: 0 0 var(--space-1); }
+  .recent { display: flex; flex-direction: column; margin-top: var(--space-6); border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); padding: var(--space-1); }
+  .all { margin-top: var(--space-2); }
+  .ask { flex: none; padding-top: var(--space-3); }
+  .ask .note { margin: 0; padding: var(--space-3); text-align: center; border: var(--border-width) solid var(--color-separator); border-radius: var(--radius-card); background: var(--color-card-bg); }
+  .composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-control-border); border-radius: var(--radius-card); background: var(--color-card-bg); }
+  .composer:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--color-focus-ring); }
+  textarea { flex: 1; resize: none; transition: height var(--duration) var(--easing); user-select: text; -webkit-user-select: text; border: 0; outline: none; background: transparent; color: var(--color-label); font: inherit; line-height: var(--leading-body); padding: var(--space-1); margin: 0; }
+  textarea:focus-visible { outline: none; }
+  .hint { margin: var(--space-1) 0 0; text-align: center; color: var(--color-label-secondary); font-size: var(--text-subheadline); }
+  .turns { user-select: text; -webkit-user-select: text; }
+  @media (max-width: 830px) { header .lead { display: none; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 </style>

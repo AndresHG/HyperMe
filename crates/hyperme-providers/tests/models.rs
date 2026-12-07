@@ -103,3 +103,27 @@ fn the_menu_future_is_send() {
     let keys = MemorySecretStore::default();
     send(model_menu(&config, "groq", &keys));
 }
+
+/// Spec 560, AC-20b (R-53): the model menu of `openai`, an `openai-responses` entry, lists the
+/// fake server's `GET /models` after the catalogue's models; without a key, the catalogue's
+/// alone.
+#[tokio::test]
+async fn ac20b_an_openai_responses_entry_lists_the_keys_models() {
+    let (base, _) = serve(listing(&["gpt-6-luna", "gpt-7-preview"]), listing(&[])).await;
+    let text = format!(
+        "{DEFAULT_CONFIG}\n[providers.openai]\nname = \"OpenAI\"\nprotocol = \"openai-responses\"\n\
+         endpoint = \"{base}\"\nroles = [\"cleanup\", \"tasks\"]\nlist_models = true\n\
+         [[providers.openai.models]]\nid = \"gpt-6-luna\"\ntools = true\n\
+         [[providers.openai.models]]\nid = \"gpt-6.1-terra\"\ntools = true\n"
+    );
+    let config = Config::parse(&text, Path::new("config.toml")).unwrap();
+    let store = MemorySecretStore::default();
+    store.set("openai", KEY).unwrap();
+    let menu = model_menu(&config, "openai", &store).await;
+    assert_eq!(
+        menu.models,
+        ["gpt-6-luna", "gpt-6.1-terra", "gpt-7-preview"]
+    );
+    let without = model_menu(&config, "openai", &MemorySecretStore::default()).await;
+    assert_eq!(without.models, ["gpt-6-luna", "gpt-6.1-terra"]);
+}

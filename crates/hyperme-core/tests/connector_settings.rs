@@ -169,8 +169,22 @@ fn tool_switches_override_defaults_and_save() {
         "globs are not tools"
     );
 
-    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Off).unwrap();
-    cs::set_tool(&mut connectors, "google", "list_events", ToolAccess::Ask).unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "list_events",
+        ToolAccess::Off,
+        false,
+    )
+    .unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "list_events",
+        ToolAccess::Ask,
+        false,
+    )
+    .unwrap();
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     let reloaded = Config::parse(&text, Path::new("config.toml")).unwrap();
     assert_eq!(reloaded.connectors, connectors);
@@ -184,7 +198,39 @@ fn tool_switches_override_defaults_and_save() {
     );
     assert!(google.job_allowlist(&["list_events".to_owned()]).is_err());
 
-    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off).is_err());
+    assert!(cs::set_tool(&mut connectors, "nope", "x", ToolAccess::Off, false).is_err());
+}
+
+/// Issue #380, review of PR 570: Settings offers no read for a custom server's tool that sends
+/// or posts, and refuses to save read for it, so it always shows its preview; other tools keep
+/// read.
+#[test]
+fn settings_never_offers_read_for_a_tool_that_sends() {
+    let mut connectors = config(
+        "[[connectors.custom]]\nid = \"chat\"\nname = \"Team chat\"\nurl = \"https://chat.example.com/mcp\"\nauth = \"none\"\ntools = { ask = [\"send_report\", \"search\"] }\n",
+    )
+    .connectors;
+    let registry = cs::registry(None, &connectors).unwrap();
+    let rows = cs::tool_rows(registry.get("chat").unwrap());
+    let row = |name: &str| rows.iter().find(|r| r.name == name).unwrap();
+    assert!(!row("send_report").read_allowed);
+    assert!(row("search").read_allowed);
+
+    let refused = cs::set_tool(
+        &mut connectors,
+        "chat",
+        "send_report",
+        ToolAccess::Read,
+        false,
+    );
+    assert!(refused.unwrap_err().contains("cannot be set to read"));
+    assert!(
+        connectors
+            .tools
+            .get("chat")
+            .is_none_or(|l| l.read.is_empty())
+    );
+    cs::set_tool(&mut connectors, "chat", "search", ToolAccess::Read, false).unwrap();
 }
 
 /// R-3: an account turns off without disconnecting, and back on.
@@ -201,6 +247,10 @@ fn an_account_turns_off_and_on() {
             features: Vec::new(),
             default_repo: None,
             repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
         }
     );
     cs::set_enabled(&mut connectors, "google:personal", true).unwrap();
@@ -214,7 +264,7 @@ fn an_account_turns_off_and_on() {
 fn add_connector_offers_presets_and_saves_custom_servers() {
     let mut connectors = config("").connectors;
     let registry = cs::registry(None, &connectors).unwrap();
-    let choices = cs::add_choices(&registry, &connectors, false);
+    let choices = cs::add_choices(&registry, &connectors);
     assert_eq!(choices[0].id, "google");
     assert!(
         choices[0].ready,
@@ -264,7 +314,14 @@ fn writing_connectors_keeps_the_rest_of_the_file() {
     let mut connectors = config(ACCOUNTS).connectors;
     let text = cs::write_connectors(DEFAULT_CONFIG, &connectors).unwrap();
     assert!(text.starts_with(DEFAULT_CONFIG.trim_end()));
-    cs::set_tool(&mut connectors, "google", "get_thread", ToolAccess::Off).unwrap();
+    cs::set_tool(
+        &mut connectors,
+        "google",
+        "get_thread",
+        ToolAccess::Off,
+        false,
+    )
+    .unwrap();
     let again = cs::write_connectors(&text, &connectors).unwrap();
     assert_eq!(again.matches("[[connectors.accounts]]").count(), 3);
     assert!(again.starts_with(DEFAULT_CONFIG.trim_end()));

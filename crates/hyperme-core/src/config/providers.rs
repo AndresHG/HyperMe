@@ -19,13 +19,20 @@ pub enum Protocol {
     OpenaiChat,
     /// OpenAI's Realtime API in a transcription session (slice 8).
     OpenaiRealtime,
+    /// OpenAI's Responses API: the only OpenAI API that calls tools with reasoning on (issue
+    /// #547; spec 560, R-5).
+    OpenaiResponses,
+    /// Anthropic's Messages API, which carries Claude's thinking (issue #547; spec 560, R-5).
+    AnthropicMessages,
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 3] = [
+    pub const ALL: [Protocol; 5] = [
         Protocol::SpeechmaticsRt,
         Protocol::OpenaiChat,
         Protocol::OpenaiRealtime,
+        Protocol::OpenaiResponses,
+        Protocol::AnthropicMessages,
     ];
 
     /// The name written in the catalogue.
@@ -34,14 +41,19 @@ impl Protocol {
             Protocol::SpeechmaticsRt => "speechmatics-rt",
             Protocol::OpenaiChat => "openai-chat",
             Protocol::OpenaiRealtime => "openai-realtime",
+            Protocol::OpenaiResponses => "openai-responses",
+            Protocol::AnthropicMessages => "anthropic-messages",
         }
     }
 
-    /// The roles a client of this protocol can fill.
+    /// The roles a client of this protocol can fill. The Responses and Messages APIs clean
+    /// through the same host's `/chat/completions` until spec 560's slice 3 (R-18, R-35).
     pub fn roles(self) -> &'static [Role] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
-            Protocol::OpenaiChat => &[Role::Cleanup, Role::Commands],
+            Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+                &[Role::Cleanup, Role::Commands]
+            }
         }
     }
 
@@ -49,21 +61,24 @@ impl Protocol {
     pub(super) fn schemes(self) -> &'static [&'static str] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &["wss", "ws"],
-            Protocol::OpenaiChat => &["https", "http"],
+            Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::AnthropicMessages => {
+                &["https", "http"]
+            }
         }
     }
 }
 
-/// One job a model does (spec.md, "Requirements"). Answers and meeting cleanup join later.
+/// One job a model does (spec.md, "Requirements"). Meeting cleanup joins later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Role {
     Speech,
     Cleanup,
-    /// Voice commands' fields (specs/27-voice-commands, R-25, C-3): a chat model that calls
-    /// tools. A provider lists it when its chat endpoint takes tools; its models that can are
-    /// marked `tools`.
+    /// Every task (spec 560, R-18): voice commands' fields, Chat and questions, and email, each
+    /// a [`Task`]. The catalogue writes it `tasks`; `commands`, its older name, reads the same
+    /// ([`ProviderEntry::roles`]). Its models that call tools are marked `tools`
+    /// (specs/27-voice-commands, R-25).
     Commands,
 }
 
@@ -76,6 +91,22 @@ impl Role {
             Role::Commands => "commands",
         }
     }
+}
+
+/// A catalogue entry's `roles`: `speech`, `cleanup` and `tasks`, with `commands` read as `tasks`
+/// (spec 560, R-18).
+fn roles<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Role>, D::Error> {
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|name| match name.as_str() {
+            "speech" => Ok(Role::Speech),
+            "cleanup" => Ok(Role::Cleanup),
+            "tasks" | "commands" => Ok(Role::Commands),
+            other => Err(serde::de::Error::custom(format!(
+                "{other:?} is not a role: write \"speech\", \"cleanup\" or \"tasks\""
+            ))),
+        })
+        .collect()
 }
 
 pub(super) fn yes() -> bool {
@@ -114,6 +145,7 @@ pub struct ProviderEntry {
     #[serde(default)]
     pub key_note: Option<String>,
     /// The roles it is offered for; each must be one its protocol can fill.
+    #[serde(deserialize_with = "roles")]
     pub roles: Vec<Role>,
     /// False for a server that needs no key, such as one on this Mac (R-14).
     #[serde(default = "yes")]
@@ -160,9 +192,18 @@ pub struct ModelEntry {
     /// The day the prices were checked against the provider's page, "YYYY-MM-DD".
     #[serde(default)]
     pub prices_checked: Option<String>,
-    /// The `reasoning_effort` values the model takes; empty means the field is never sent.
+    /// The `reasoning_effort` values cleanup sends this model over chat completions; empty
+    /// means the field is never sent. Cleanup's alone until spec 560's slice 3 (D-9).
     #[serde(default)]
     pub reasoning_effort: Vec<String>,
+    /// The reasoning levels a task may ask of this model, in the shared words
+    /// ([`REASONING_LEVELS`]), fastest first; empty takes none (spec 560, R-10).
+    #[serde(default)]
+    pub reasoning: Vec<String>,
+    /// The wire value for `off` when it is not the protocol's usual one: `none` on OpenAI's
+    /// models, `between_tools` on Claude Sonnet 5.5 (R-11 to R-11b).
+    #[serde(default)]
+    pub reasoning_off: Option<String>,
     #[serde(default)]
     pub measured: Option<Measured>,
     /// The model calls tools through its chat endpoint, so the Commands row offers it
@@ -179,7 +220,73 @@ impl ModelEntry {
             ..ModelEntry::default()
         }
     }
+
+    /// Cleanup's effort menu and check: `off` (the field left out) and the model's
+    /// `reasoning_effort` values, as sent over chat completions on every protocol until spec
+    /// 560's slice 3 (D-9).
+    pub fn cleanup_efforts(&self) -> Vec<String> {
+        let mut efforts = vec!["off".to_owned()];
+        for effort in &self.reasoning_effort {
+            if !efforts.contains(effort) {
+                efforts.push(effort.clone());
+            }
+        }
+        efforts
+    }
 }
+
+/// What a request carries for reasoning, whatever the field is called, so the clients and the
+/// migration agree on one mapping (spec 560, R-11 to R-11c, R-32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReasoningWire {
+    /// No reasoning field: the provider's default.
+    Omit,
+    /// OpenAI's word, as `reasoning_effort` (chat completions) or `reasoning.effort` (Responses).
+    Effort(String),
+    /// Anthropic's `thinking: {type: "disabled"}`.
+    Disabled,
+    /// Anthropic's `thinking: {type: "between_tools"}`.
+    BetweenTools,
+    /// Anthropic's `thinking: {type: "adaptive"}` with `output_config.effort`.
+    Adaptive(String),
+}
+
+/// What a task at `level` (a shared word, or none) sends on `protocol` to this model (R-11 to
+/// R-11c): a level as the API's own word; `off` as the model's `reasoning_off`, else the
+/// protocol's usual way (no field on OpenAI's APIs, `disabled` on Anthropic's); no level, no
+/// field.
+pub fn reasoning_wire(
+    protocol: Protocol,
+    model: Option<&ModelEntry>,
+    level: Option<&str>,
+) -> ReasoningWire {
+    let off = model.and_then(|m| m.reasoning_off.as_deref());
+    let Some(level) = level else {
+        return ReasoningWire::Omit;
+    };
+    match (protocol, level) {
+        (Protocol::AnthropicMessages, "off") if off == Some("between_tools") => {
+            ReasoningWire::BetweenTools
+        }
+        (Protocol::AnthropicMessages, "off") => ReasoningWire::Disabled,
+        (Protocol::AnthropicMessages, level) => ReasoningWire::Adaptive(level.to_owned()),
+        (Protocol::OpenaiResponses, "off") => match off {
+            Some("none") => ReasoningWire::Effort("none".to_owned()),
+            _ => ReasoningWire::Omit,
+        },
+        (Protocol::OpenaiChat, "off") => {
+            off.map_or(ReasoningWire::Omit, |v| ReasoningWire::Effort(v.to_owned()))
+        }
+        (Protocol::OpenaiChat | Protocol::OpenaiResponses, level) => {
+            ReasoningWire::Effort(level.to_owned())
+        }
+        (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime, _) => ReasoningWire::Omit,
+    }
+}
+
+/// The reasoning levels every provider's tasks are set in, fastest first (spec 560, R-10, D-4).
+/// `off` stands for each provider's way of not thinking.
+pub const REASONING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// A latency this project measured, with the result it comes from (R-18, R-19).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

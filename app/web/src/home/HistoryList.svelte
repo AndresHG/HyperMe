@@ -5,7 +5,7 @@
   // hundred bytes each); only elements come and go.
   import { SvelteMap } from 'svelte/reactivity';
   import type { Item } from '../lib/ipc';
-  import { dayLabel } from './format';
+  import { dayLabel } from '../lib/format';
   import HistoryRow from './HistoryRow.svelte';
 
   const DAY_H = 40;

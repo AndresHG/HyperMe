@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::Config;
-use hyperme_core::registry::{Auth, Registry, ToolAccess, Transport};
+use hyperme_core::registry::{Auth, Registry, ToolAccess, Transport, send_like};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -289,6 +289,138 @@ fn custom_servers_come_from_the_config() {
     };
     assert_eq!(endpoints.auth_url, "https://tracker.example.com/authorize");
     assert_eq!(tracker.servers[0].scopes, ["read"]);
+}
+
+/// A custom server with no lists of its own, or with `lists` (a TOML inline table).
+fn custom_chat(lists: &str) -> hyperme_core::registry::Connector {
+    let tools = if lists.is_empty() {
+        String::new()
+    } else {
+        format!("tools = {lists}\n")
+    };
+    let config = config_with(&format!(
+        "[[connectors.custom]]\nid = \"chat\"\nname = \"Team chat\"\nurl = \"https://chat.example.com/mcp\"\nauth = \"none\"\n{tools}"
+    ))
+    .unwrap();
+    Registry::load(None, &config.connectors.custom)
+        .unwrap()
+        .get("chat")
+        .unwrap()
+        .clone()
+}
+
+/// Asserts each of `tools` starts off on a custom server with no lists, as its default too, so
+/// the Settings row shows Off.
+fn starts_off(tools: &[&str]) {
+    let chat = custom_chat("");
+    for tool in tools {
+        assert!(send_like(tool), "{tool}");
+        assert_eq!(chat.access(tool), ToolAccess::Off, "{tool}");
+        assert_eq!(chat.default_access(tool), ToolAccess::Off, "{tool}");
+    }
+}
+
+/// Issue #380 (owner, 6 December 2026): on a custom server, a tool named with a sending word
+/// starts off until the user switches it on, whether the word stands alone or among others.
+#[test]
+fn sending_words_start_off_anywhere_in_the_name() {
+    starts_off(&[
+        "send",
+        "send_message",
+        "message_send",
+        "slack_post_message",
+        "chat_reply",
+        "reply",
+        "forward",
+        "x_publish",
+        "share_file",
+        "invite_user",
+        "respond_to_event",
+    ]);
+}
+
+/// Issue #380, review of PR 570: camelCase and hyphenated names are split into words too.
+#[test]
+fn camel_case_and_hyphenated_names_are_read_by_word() {
+    starts_off(&["sendEmail", "postMessage", "chat-reply", "share-file"]);
+}
+
+/// Issue #380, review of PR 570: a tool that makes a thing that is sent starts off.
+#[test]
+fn making_a_message_or_comment_starts_off() {
+    starts_off(&[
+        "create_message",
+        "add_comment",
+        "add_reaction",
+        "compose_mail",
+    ]);
+}
+
+/// Issue #380: tools that only read, and tools with no sending word, still ask before; a word
+/// that merely contains a sending word does not count.
+#[test]
+fn other_unlisted_tools_still_ask() {
+    let chat = custom_chat("");
+    for tool in [
+        "search",
+        "create_page",
+        "get_post",
+        "list_messages",
+        "list_replies",
+        "get_message",
+        "repost_count",
+        "sender_info",
+    ] {
+        assert!(!send_like(tool), "{tool}");
+        assert_eq!(chat.access(tool), ToolAccess::Ask, "{tool}");
+    }
+}
+
+/// Issue #380: a tool the server's own lists name keeps that list's access: the user wrote it.
+#[test]
+fn a_hand_listed_tool_keeps_its_list() {
+    let chat = custom_chat(r#"{ ask = ["send_report"] }"#);
+    assert_eq!(chat.access("send_report"), ToolAccess::Ask);
+}
+
+/// Issue #380: the user's switch in Settings turns one on.
+#[test]
+fn the_users_switch_turns_one_on() {
+    let mut chat = custom_chat("");
+    chat.user_tools.ask = vec!["send_message".to_owned()];
+    assert_eq!(chat.access("send_message"), ToolAccess::Ask);
+}
+
+/// Issue #380, review of PR 570 (CLAUDE.md: anything that sends or posts shows a preview and
+/// waits for Enter): such a tool is never read, not from a hand-written `read = ["*"]` nor from
+/// the user's switch, and Settings does not offer read for it.
+#[test]
+fn a_tool_that_sends_always_shows_its_preview() {
+    let mut chat = custom_chat(r#"{ read = ["*"] }"#);
+    assert_eq!(chat.access("send_message"), ToolAccess::Ask);
+    assert_eq!(chat.access("search"), ToolAccess::Read);
+    chat.user_tools.read = vec!["post_message".to_owned()];
+    assert_eq!(chat.access("post_message"), ToolAccess::Ask);
+    assert!(!chat.read_allowed("post_message") && chat.read_allowed("search"));
+}
+
+/// Issue #380: the presets are unchanged: their own lists decide, and an unlisted tool that
+/// sends keeps the preset's default (Google's sending tools stay forbidden by the preset).
+#[test]
+fn the_presets_are_unchanged() {
+    let registry = Registry::load(None, &[]).unwrap();
+    for connector in registry.connectors() {
+        assert!(!connector.guard_send_like, "{}", connector.id);
+        assert_eq!(
+            connector.access("broadcast_update"),
+            connector.unlisted,
+            "{}",
+            connector.id
+        );
+    }
+    let google = registry.get("google").unwrap();
+    assert_eq!(google.access("send_message"), ToolAccess::Off);
+    assert_eq!(google.access("list_events"), ToolAccess::Read);
 }
 
 /// R-4: a custom server needs a URL or a command (not both), OAuth needs its endpoints, ids

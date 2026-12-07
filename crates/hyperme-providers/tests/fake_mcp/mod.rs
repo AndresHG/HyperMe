@@ -28,6 +28,8 @@ use tokio::net::TcpListener;
 /// The tools the fake offers: one that reads, one that writes.
 pub const READ_TOOL: &str = "list_events";
 pub const WRITE_TOOL: &str = "create_draft";
+/// Gmail's thread read (spec 381 R-14): scripted like the read tool, so it can ask for approval.
+pub const THREAD_TOOL: &str = "get_thread";
 
 /// Decides which bearer tokens the server accepts.
 pub type Accept = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -49,6 +51,29 @@ struct Seen {
     script: std::collections::VecDeque<serde_json::Value>,
     /// The next this many requests get HTTP 503, as a server having a bad moment.
     fail_next: usize,
+    /// Fixed answers by tool name, as text, for tools other than the two canned ones (spec 382:
+    /// Linear's `save_issue`).
+    named: std::collections::HashMap<String, String>,
+    /// Calls of this tool get HTTP 403 for a missing scope, as Google's Calendar server answers
+    /// `create_event` without the write scope (spec 232, B1): with the RFC 6750 header, or with
+    /// only a body naming it.
+    scope_refused: Option<(String, ScopeRefusal)>,
+    /// Every request waits this long before it is answered, as a far server's round trip
+    /// (#476: the timing breakdown of a cold and a warm search).
+    delay: std::time::Duration,
+    /// Requests that name a session get HTTP 404, as a server that dropped its sessions.
+    forget_sessions: bool,
+}
+
+/// How the fake says a token lacks a scope.
+#[derive(Clone, Copy)]
+pub enum ScopeRefusal {
+    /// `WWW-Authenticate: Bearer error="insufficient_scope"`.
+    Header,
+    /// A 403 whose challenge names no error: `WWW-Authenticate: Bearer realm="x"`.
+    BareHeader,
+    /// No header; a Google-style JSON error body.
+    Body,
 }
 
 #[derive(Clone)]
@@ -88,7 +113,7 @@ impl ServerHandler for Tools {
         seen.arguments.push(serde_json::Value::Object(
             request.arguments.clone().unwrap_or_default(),
         ));
-        if name == READ_TOOL
+        if (name == READ_TOOL || name == THREAD_TOOL || name == WRITE_TOOL)
             && let Some(scripted) = seen.script.pop_front()
         {
             let response = if scripted["resultType"] == "input_required" {
@@ -103,8 +128,16 @@ impl ServerHandler for Tools {
                 .answer
                 .clone()
                 .unwrap_or_else(|| "3 synthetic events".to_owned()),
-            WRITE_TOOL => "synthetic draft".to_owned(),
-            _ => "unknown tool".to_owned(),
+            WRITE_TOOL => seen
+                .named
+                .get(WRITE_TOOL)
+                .cloned()
+                .unwrap_or_else(|| "synthetic draft".to_owned()),
+            other => seen
+                .named
+                .get(other)
+                .cloned()
+                .unwrap_or_else(|| "unknown tool".to_owned()),
         };
         std::future::ready(Ok(CallToolResponse::Complete(CallToolResult::success(
             vec![ContentBlock::text(text)],
@@ -206,19 +239,50 @@ impl FakeMcp {
         self.seen.lock().unwrap().answer = Some(text.to_owned());
     }
 
+    /// Makes the tool `name` answer with this text, such as a recorded JSON answer.
+    pub fn answer_tool(&self, name: &str, text: &str) {
+        self.seen
+            .lock()
+            .unwrap()
+            .named
+            .insert(name.to_owned(), text.to_owned());
+    }
+
     /// The arguments of each tool call, in order.
     pub fn arguments(&self) -> Vec<serde_json::Value> {
         self.seen.lock().unwrap().arguments.clone()
     }
 
-    /// Queues scripted answers to the read tool (result objects, see `Seen::script`).
+    /// Queues scripted answers to the read tool, the thread read or the draft write (result
+    /// objects, see `Seen::script`).
     pub fn script(&self, answers: Vec<serde_json::Value>) {
         self.seen.lock().unwrap().script.extend(answers);
+    }
+
+    /// Refuses calls of `tool` with HTTP 403 for a missing scope.
+    pub fn refuse_scope(&self, tool: &str, how: ScopeRefusal) {
+        self.seen.lock().unwrap().scope_refused = Some((tool.to_owned(), how));
     }
 
     /// Answers the next `n` requests with HTTP 503.
     pub fn fail_next(&self, n: usize) {
         self.seen.lock().unwrap().fail_next = n;
+    }
+
+    /// Makes every request wait `delay` before it is answered.
+    pub fn set_delay(&self, delay: std::time::Duration) {
+        self.seen.lock().unwrap().delay = delay;
+    }
+
+    /// From now on, a request that names a session gets HTTP 404 (the session is gone), until
+    /// a new session is opened; then sessions are kept again.
+    pub fn forget_sessions(&self) {
+        self.seen.lock().unwrap().forget_sessions = true;
+    }
+
+    /// How many HTTP requests reached the server, any method.
+    pub fn requests(&self) -> usize {
+        self.seen.lock().unwrap().auth.len()
     }
 
     /// Every JSON-RPC message received, in order.
@@ -248,6 +312,24 @@ async fn answer(
     accept: &Accept,
     mode: Mode,
 ) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let delay = seen.lock().unwrap().delay;
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    let named_session = request.headers().contains_key("mcp-session-id");
+    {
+        let mut seen = seen.lock().unwrap();
+        if seen.forget_sessions {
+            if named_session {
+                seen.auth.push(String::new());
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Full::new(Bytes::new()).boxed())
+                    .unwrap();
+            }
+            seen.forget_sessions = false;
+        }
+    }
     let header = request
         .headers()
         .get("authorization")
@@ -290,6 +372,31 @@ async fn answer(
     let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
     if !message.is_null() {
         seen.lock().unwrap().messages.push(message.clone());
+    }
+    let refusal = seen.lock().unwrap().scope_refused.clone();
+    if let Some((tool, how)) = refusal
+        && message["method"] == "tools/call"
+        && message["params"]["name"] == tool.as_str()
+    {
+        let builder = Response::builder().status(StatusCode::FORBIDDEN);
+        let (builder, body) = match how {
+            ScopeRefusal::Header => (
+                builder.header(
+                    "www-authenticate",
+                    "Bearer error=\"insufficient_scope\", scope=\"https://example.test/write\"",
+                ),
+                String::new(),
+            ),
+            ScopeRefusal::BareHeader => (
+                builder.header("www-authenticate", "Bearer realm=\"x\""),
+                String::new(),
+            ),
+            ScopeRefusal::Body => (
+                builder.header("content-type", "application/json"),
+                serde_json::json!({"error": {"code": 403, "message": "Request had insufficient authentication scopes.", "status": "PERMISSION_DENIED"}}).to_string(),
+            ),
+        };
+        return builder.body(Full::new(Bytes::from(body)).boxed()).unwrap();
     }
     let refused = match mode {
         Mode::Both => None,

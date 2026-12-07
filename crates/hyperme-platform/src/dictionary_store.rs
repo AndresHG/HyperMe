@@ -86,6 +86,9 @@ pub struct Suggestion {
     pub seen: u32,
     /// The app it was last fixed in.
     pub last_app: Option<String>,
+    /// When it was first seen, Unix ms: the quick sheet's Waiting tab lists newest first
+    /// (spec 391, R-19).
+    pub first_seen_ms: i64,
 }
 
 fn sql<T>(r: rusqlite::Result<T>) -> Result<T, String> {
@@ -279,7 +282,8 @@ impl DictionaryStore {
     /// The suggestions waiting for the user (R-18, R-22), oldest first.
     pub fn suggestions(&self) -> Result<Vec<Suggestion>, String> {
         let mut q = sql(self.db.prepare(
-            "SELECT entry_written, heard, seen, last_app FROM suggestion ORDER BY first_seen_ms",
+            "SELECT entry_written, heard, seen, last_app, first_seen_ms FROM suggestion
+             ORDER BY first_seen_ms",
         ))?;
         sql(sql(q.query_map([], |r| {
             Ok(Suggestion {
@@ -287,6 +291,7 @@ impl DictionaryStore {
                 heard: r.get(1)?,
                 seen: r.get(2)?,
                 last_app: r.get(3)?,
+                first_seen_ms: r.get(4)?,
             })
         }))?
         .collect())
@@ -590,6 +595,21 @@ mod tests {
         assert_eq!(full.dictionary().unwrap().terms().len(), 1);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let _ = std::fs::remove_dir_all(other.parent().unwrap());
+    }
+
+    /// Spec 391, AC-6 (R-19): a suggestion keeps when it was first seen, so the quick sheet's
+    /// Waiting tab lists it newest first; a second sighting does not move it.
+    #[test]
+    fn a_suggestion_keeps_when_it_was_first_seen() {
+        let path = temp("first-seen");
+        let mut store = DictionaryStore::open(&path).unwrap();
+        let before = now_ms();
+        store.note_suggestion("Zentrix", "sun trix", None).unwrap();
+        let first = store.suggestions().unwrap()[0].first_seen_ms;
+        assert!((before..=now_ms()).contains(&first), "{first}");
+        store.note_suggestion("Zentrix", "sun trix", None).unwrap();
+        assert_eq!(store.suggestions().unwrap()[0].first_seen_ms, first);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// AC-14 (R-18, R-19): a sighting counts up; a dismissal takes the suggestion off and

@@ -25,10 +25,12 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `docs/RELEASES.md`: version numbering, what each version (0.1 to 0.4) brings and when, and
   triage of new asks into versions (adopted 27 November 2026)
 - `docs/plans/2026-11-26-phases-1-2.md`: phases 1 and 2 cut into chunks for parallel threads
-- `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch, waves of
-  sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
+- `docs/plans/2026-11-29-v0-2.md`: how 0.2 is delivered: the 0.2 preview switch (removed on
+  4 December 2026: 0.2 is the default), waves of sessions, and the engineering rules every 0.2 session follows (owner, 29 November 2026)
+- `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
+  spec, the proposed 0.3 preview switch, the waves and the rules that never bend
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
-- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (not yet approved)
+- `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
 - `specs/92-daily-tasks/`: draft phase 4 spec for the task list with dependencies, the morning card
   and the scheduler (core slices 1 to 6 approved to start, 26 November 2026)
@@ -50,10 +52,30 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `specs/27-voice-commands/`: 0.2 spec for voice commands: the router, three stages (keywords, a
   classifier, a small model for the fields), local actions with undo, outside actions behind a
   preview, and the commands that ship in 0.2 (approved 28 November 2026)
+- `specs/381-mail-triage/`: draft 0.3 spec for mail: threads waiting for you newest first with
+  Reply (opens Gmail) and Draft (a draft-only reply after a preview), summaries of one thread in
+  Chat, behind the 0.3 preview switch (approved by the owner, 2 December 2026)
 - `specs/271-chat/` and `specs/235-insights/`: 0.2 specs for the Chat and Insights pages of Home, with
   slices in their `tasks.md`; `docs/ux/commands-page.md` is the design note and AC-n of the Commands
   page (#231, M); all three approved by the owner, 29 November 2026. Style is a page in Settings,
   not a Home section (owner, same day)
+- `specs/232-calendar/`: 0.3 spec for the Calendar section of Home (week and day views, as Google Calendar) and
+  calendar events by voice behind the preview card; approved by the owner, 2 December 2026
+- `specs/382-linear/`: 0.3 spec for Linear as a tracker: "Sign in with Linear" (OAuth discovery
+  and client registration), the preset, and the ticket command and mirrors made tracker-generic
+  with GitHub unchanged (approved by the owner, 2 December 2026)
+- `specs/391-dot-quick-sheet/`: 0.2 spec for reaching HyperMe from the bubble (the dot):
+  hover, click, right-click, a shortcut, dragging, the ring, a tabbed quick sheet (Today, Waiting,
+  Chat, Dictations) with an ask box, and the answer card's way into Chat (approved by the owner,
+  2 December 2026: a draggable bubble, a resizable sheet). On the Mac the bubble is a native Swift
+  piece and everything else stays in Rust and the web page (owner, same day, D-8): the logo
+  pill, which stays on screen while the pill and cards open beside it (QS-11, QS-12)
+- `specs/507-deep-runs-trial/`: spec for the deep-runs trial (deep reply drafts in the
+  user's own Claude Code, read-only, behind a switch of its own; the agent's asks on a card);
+  approved by the owner, 6 December 2026; built after 0.3's own work and #561, no date
+- `specs/560-provider-layer/`: draft spec for one provider layer: every provider on its own API
+  (Anthropic Messages, OpenAI Responses, Groq's compatible API), reasoning levels per model, one
+  entry per provider, and a default model for tasks with per-task overrides (approved 6 December 2026)
 - `docs/CLEANUP.md`: the rules that delete old build output, and the daily job that applies them
 - `docs/RELEASING.md`: how a release is built, signed, notarised and published, and how updates work
 - `docs/FIELD.md`: existing projects and what to borrow from each
@@ -74,6 +96,8 @@ itself; a later version may hand a task to Claude Code ([docs/PRD.md](docs/PRD.m
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
 
 ## Current phase
+
+**0.1.0 released on 3 December 2026** (dictation, phases 1 and 2); the owner closed 0.1 on his daily use, and its open live checks moved to 0.2. Work now goes into 0.2 and 0.3 (`docs/RELEASES.md`).
 
 **Phase 1: dictation core.** The owner approved it on 26 November 2026 (`docs/PRD.md` Q-2); its
 code is merged and its gate (a week without Wispr Flow, idle budgets) is under way. On the same
@@ -117,12 +141,20 @@ passes, update this section and record the evidence in `docs/results/`.
   loses a dictation (owner, 26 November 2026; this replaces "no audio kept on disk").
   The text the user selects may go to their own cleanup provider when they ask Hyper to edit it
   (owner, 27 November 2026, spec 151). Calendar and mail content from a connected account may go to the user's own language-model
-  provider, only when a briefing, summary, triage or question needs it (owner, 26 November 2026).
+  provider, only when a briefing, summary, triage, question or a reply draft the user asks for needs it (owner, 26 November 2026; reply drafts added by the owner, 2 December 2026, spec 381).
 - Memory ("Hyper, remember …", proposed facts approved by the user, kept in a folder of Markdown
   files on the user's Mac), self-learning facts, the graph and contexts come after 1.0. The near
   versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4) (owner, 27 November 2026; replaces "memory starts in phase 3"). See `docs/RELEASES.md` and
   `docs/PRD.md` section 7.5.
+- Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
+  question) may be handed, when the user starts it, to the user's own Claude Code or Codex on their
+  own login, in a project they chose. The material of that one task and the user's words may go to
+  the agent; the agent may use every folder and tool of its own setup to look things up, read-only,
+  and search and fetch the web (each search and page shown as it happens): no shell, secret files
+  refused, and every write it asks for is refused and shown as refused. The result comes back to
+  the task's own card and leaves the app only after Enter. No background, scheduled or batch runs.
+  See `docs/research/2026-12-02-deep-drafts.md`.
 - This project's own tickets live in GitHub Projects.
 - After dictation comes smart routing and actions; the first tracker connector is GitHub,
   not Linear (owner, 25 November 2026). See `docs/ROADMAP.md`.
@@ -152,7 +184,8 @@ passes, update this section and record the evidence in `docs/results/`.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with ChatGPT"
   is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
   by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude Code or Codex task by
-  voice uses their own command line on the user's login, never an embedded interface; it stays in Later, after the first-wave commands. See
+  voice uses their own command line on the user's login, never an embedded interface; deep runs
+  bring a read-only result back in 0.4 (below), and coding hand-offs stay in Later. See
   `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
 - HyperMe stays standalone (owner, 27 November 2026): it is the one that learns and grows
   (facts, notes, memory, contexts), and other tools may read that memory through its MCP server.
@@ -179,6 +212,43 @@ earlier ones here: Google first for mail and calendar, actions wait for Enter, d
 email before meetings, first users are people in tech companies (developers first), and the
 research checks are dropped.
 
+## The build path
+
+Every new piece of code follows these steps, in this order (owner, 6 December 2026). The size of
+the change (S, M or L, `CONTRIBUTING.md`) sets how heavy each step is; a step is never skipped
+without saying so in the pull request.
+
+1. **Understand it.** Say what the feature or fix is and why, in the issue.
+2. **Ask the owner about behaviour.** Any choice about what the user sees or what HyperMe does is
+   his; ask in plain words before building. Run a longer interview only when the behaviour is
+   still unclear after that, never as a ritual.
+3. **Look before building.** Search this repository for code that does the job or comes close,
+   and generalise it so both places share it. Then look for a well-kept, widely used library.
+   This can happen before or after the spec, but before code. Say what was found in the issue
+   (S, M) or in the spec's "Prior art and reuse" section (L).
+4. **Write it down.** S: the expected behaviour and a repro. M: `AC-n` in the issue. L: a spec,
+   approved before production code.
+5. **Review the design (L, and any M that adds a module or changes an interface).** An architect
+   pass and a critic pass on the spec and design, each in a clean context, before the spec is
+   approved. Their findings are answered in the spec.
+6. **Test first, and only tests that earn their place.** Each test proves one behaviour or one
+   logic change and cites its `AC-n`. No test written to raise a count, to restate the code, or to
+   cover the same behaviour twice.
+7. **Review the result in a clean context.** After the code is written and the tests pass, a
+   reviewer that did not write it checks that the change does what was agreed, misses nothing
+   and overlaps nothing that exists. The review is told what the costly failure would be and
+   answers MERGE or FIX FIRST with file and line. Anything that takes keyboard or mouse input
+   from other apps, or touches the live dictation path, gets two independent reviews. Merge only
+   after the fixes are pushed and every check is green.
+
+| Step | S | M | L |
+| --- | --- | --- | --- |
+| Owner's answer on behaviour | if any behaviour changes | yes | yes |
+| Reuse and library check | one line in the issue | in the issue | in the spec |
+| Written down as | repro and expected behaviour | `AC-n` in the issue | spec, approved |
+| Architect and critic on the design | no | when it adds a module or changes an interface | yes |
+| Clean-context review after the code | one | one | one, or two for input and dictation code |
+
 ## Spec first, test first
 
 - Size every change S, M or L before coding (`CONTRIBUTING.md`). L gets
@@ -203,7 +273,14 @@ research checks are dropped.
 - API keys come from environment variables or the keychain. Never print, log or commit them.
 - Measure before optimising. Write numbers to `docs/results/` with date, machine and
   network.
-- Keep dependencies few. Say why each new crate is needed in the commit message.
+- Reuse before building (owner, 3 December 2026). Before writing new code, look in this
+  repository first: if a module already does the job, use it, and if one comes close, generalise
+  it so both places share it. Never duplicate code. Then look for a state-of-the-art library:
+  well known, maintained and widely used, not a small one-person project. Write our own only
+  when there is a strong reason, such as the existing option missing the budgets above, and say
+  why in the pull request. Keep code modular and follow the language's best practice.
+- Keep dependencies few: no weak or needless crates, but never a reason to rewrite what a strong
+  library already does. Say why each new crate is needed in the commit message.
 - When borrowing code, record the source repository, commit and licence in `NOTICE.md`.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and tests pass before every commit.
 - Changed files end in a pull request into `master` with its `## Lessons` filled in: never

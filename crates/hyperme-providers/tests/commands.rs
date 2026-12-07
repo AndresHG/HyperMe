@@ -48,6 +48,7 @@ fn body(request: &str) -> Value {
 fn context() -> Context {
     Context {
         now: time::macros::datetime!(2026-11-26 09:00),
+        rules: hyperme_core::tasks::DayRules::default(),
         time_zone: "Europe/Madrid".to_owned(),
         app: Some("Notes".to_owned()),
         dictionary: String::new(),
@@ -293,8 +294,9 @@ async fn a_slow_server_takes_too_long() {
 #[test]
 fn the_default_models_share_the_cleanup_host() {
     let config = Config::default();
-    assert_eq!(config.commands.provider, "groq");
-    assert_eq!(config.commands.model, "openai/gpt-oss-20b");
+    let task = config.task(hyperme_core::config::Task::Commands);
+    assert_eq!(task.provider, "groq");
+    assert_eq!(task.model, "openai/gpt-oss-20b");
     assert_eq!(config.commands.deadline_ms, 4000);
     let keys = MemorySecretStore::default();
     keys.set("groq", KEY).unwrap();
@@ -318,9 +320,15 @@ fn the_default_models_share_the_cleanup_host() {
 async fn another_provider_gets_its_own_host_and_warms_it() {
     let (base, requests) = serve(models(), text("unused")).await;
     let mut config = Config::default();
-    config.commands.provider = "openai".to_owned();
-    config.commands.endpoint = base;
-    config.commands.model = "gpt-6-luna".to_owned();
+    config.models.insert(
+        "commands".to_owned(),
+        hyperme_core::config::TaskModel {
+            provider: Some("groq".to_owned()),
+            model: Some("openai/gpt-oss-120b".to_owned()),
+            endpoint: Some(base),
+            reasoning: None,
+        },
+    );
     let keys = MemorySecretStore::default();
     keys.set("groq", KEY).unwrap();
     keys.set("openai", KEY).unwrap();

@@ -61,6 +61,43 @@ impl Config {
                 )?;
             }
         }
+        // Spec 391, AC-17: a quick-sheet shortcut the user set must share no key with the
+        // dictation key or the command key, and must not be a macOS shortcut.
+        if let Some(super::SheetHotkey::Key(sheet)) = &d.sheet_hotkey {
+            let pressed_alone = !matches!(
+                sheet,
+                super::Hotkey::Chord { modifiers, .. }
+                    if modifiers.iter().any(|m| matches!(
+                        m,
+                        super::Modifier::Cmd | super::Modifier::Ctrl | super::Modifier::Option
+                    ))
+            );
+            if pressed_alone {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    "must be a chord with cmd, ctrl or option, such as \"ctrl+option+space\": \
+                     the shortcut is pressed, so a held key or shift alone would fire while typing"
+                        .to_owned(),
+                )?;
+            }
+            if let Some(what) = d.sheet_shortcut_clash() {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    format!(
+                        "overlaps the {what}, so both would start: choose a chord that shares \
+                         no key with it"
+                    ),
+                )?;
+            }
+            if is_system_shortcut(sheet) || switches_input_source(sheet) {
+                invalid(
+                    "dictation.sheet_hotkey",
+                    "is a macOS or app shortcut (such as ⌘Space, ⌘Tab, ⌘C, or ⌃⌥Space for the \
+                     next input source): choose another"
+                        .to_owned(),
+                )?;
+            }
+        }
         range("dictation.min_hold_ms", d.min_hold_ms, 50, 2000)?;
         range("dictation.max_length_s", d.max_length_s, 5, 600)?;
         range("dictation.double_tap_ms", d.double_tap_ms, 100, 1000)?;
@@ -199,26 +236,8 @@ impl Config {
         if let Err(message) = self.commands.day.check() {
             invalid("commands.day", message)?;
         }
+        self.validate_models(path)?;
         let m = &self.commands;
-        let fields = self.role_provider(Role::Commands, "commands.provider", &m.provider, path)?;
-        named("commands.model", &m.model)?;
-        // R-25: a model the catalogue lists as not calling tools cannot run commands. A model it
-        // does not list is the user's to test (Settings says so).
-        if let Some(model) = fields.models.iter().find(|x| x.id == m.model)
-            && !model.tools
-        {
-            invalid(
-                "commands.model",
-                format!(
-                    "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
-                    m.model
-                ),
-            )?;
-        }
-        if !m.endpoint.is_empty() {
-            scheme("commands.endpoint", &m.endpoint, fields.protocol.schemes())?;
-        }
-        named("commands.reasoning_effort", &m.reasoning_effort)?;
         range("commands.deadline_ms", m.deadline_ms, 500, 20_000)?;
         // R-27: only a built-in tool can be switched off here, and never `just_dictation`, which
         // keeps every command one step from plain text (R-8a, R-23).
@@ -234,12 +253,6 @@ impl Config {
             }
         }
         let a = &self.answers;
-        let fields = self.role_provider(Role::Cleanup, "answers.provider", &a.provider, path)?;
-        named("answers.model", &a.model)?;
-        if !a.endpoint.is_empty() {
-            scheme("answers.endpoint", &a.endpoint, fields.protocol.schemes())?;
-        }
-        named("answers.reasoning_effort", &a.reasoning_effort)?;
         range("answers.deadline_ms", a.deadline_ms, 1000, 30_000)?;
         let mut commands = HashSet::new();
         for row in &self.commands.keywords {
@@ -305,6 +318,157 @@ impl Config {
 }
 
 impl Config {
+    /// `[models]` (spec 560): each section names a provider and model together (R-21a), and
+    /// each task's model is one that can do tasks (R-19), calls tools for commands (spec 27,
+    /// R-25), and takes the level asked (R-12, R-13).
+    fn validate_models(&self, path: &Path) -> Result<(), ConfigError> {
+        let invalid = |key: String, message: String| {
+            Err(ConfigError::Invalid {
+                path: path.to_owned(),
+                key: self.key_in_file(key),
+                message,
+            })
+        };
+        for (name, section) in &self.models {
+            let at = format!("{MODELS}.{name}");
+            match (&section.provider, &section.model) {
+                (Some(_), None) | (None, Some(_)) => invalid(
+                    at.clone(),
+                    "names a provider without a model or a model without a provider: name both, \
+                     or neither to use the default model"
+                        .to_owned(),
+                )?,
+                (None, None) if name == DEFAULT_MODEL => invalid(
+                    at.clone(),
+                    "needs a provider and a model: the model every task uses".to_owned(),
+                )?,
+                (None, None) if section.endpoint.is_some() => invalid(
+                    format!("{at}.endpoint"),
+                    "is set without a provider: name the provider and model it is for".to_owned(),
+                )?,
+                _ => {}
+            }
+            if let Some(reasoning) = &section.reasoning
+                && !REASONING_LEVELS.contains(&reasoning.as_str())
+            {
+                invalid(
+                    format!("{at}.reasoning"),
+                    format!(
+                        "is {reasoning:?}: write one of {}",
+                        REASONING_LEVELS.join(", ")
+                    ),
+                )?;
+            }
+        }
+        for task in Task::ALL {
+            let t = self.task(task);
+            let key = |field: &str| format!("{}.{field}", t.section);
+            // Commands call tools, so they need a provider that does tasks. Chat and email ask
+            // in words, as `[answers]` did on any cleanup provider (the server on this Mac, one
+            // added in Settings), so either role will do.
+            let fits = |entry: &ProviderEntry| {
+                entry.roles.contains(&Role::Commands)
+                    || (task != Task::Commands && entry.roles.contains(&Role::Cleanup))
+            };
+            let entry = match self.providers.get(&t.provider) {
+                Some(entry) if fits(entry) => entry,
+                found => {
+                    let fitting = self
+                        .providers
+                        .iter()
+                        .filter(|(_, e)| fits(e))
+                        .map(|(id, _)| id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let why = if found.is_some() {
+                        "which cannot do tasks"
+                    } else {
+                        "which is not in the catalogue"
+                    };
+                    return invalid(
+                        key("provider"),
+                        format!(
+                            "is {:?}, {why}: providers for tasks are {fitting}",
+                            t.provider
+                        ),
+                    );
+                }
+            };
+            if t.model.trim().is_empty() {
+                invalid(key("model"), "is empty".to_owned())?;
+            }
+            let schemes = entry.protocol.schemes();
+            if !schemes
+                .iter()
+                .any(|s| t.endpoint.starts_with(&format!("{s}://")))
+            {
+                invalid(
+                    key("endpoint"),
+                    format!(
+                        "is {:?}: it must start with {}://",
+                        t.endpoint,
+                        schemes.join(":// or ")
+                    ),
+                )?;
+            }
+            let listed = entry.models.iter().find(|m| m.id == t.model);
+            // R-25: a model the catalogue lists as not calling tools cannot run commands. A model
+            // it does not list is the user's to test (Settings says so).
+            if task == Task::Commands
+                && let Some(model) = listed
+                && !model.tools
+            {
+                invalid(
+                    key("model"),
+                    format!(
+                        "is {:?}, which does not call tools: pick one that does in Settings → AI models → Voice commands",
+                        t.model
+                    ),
+                )?;
+            }
+            // R-13: a catalogue model takes only the levels it lists; one it does not list takes
+            // any shared word (R-12).
+            if let (Some(reasoning), Some(model)) = (&t.reasoning, listed)
+                && !model.reasoning.contains(reasoning)
+            {
+                let takes = if model.reasoning.is_empty() {
+                    "takes no reasoning level: leave reasoning out".to_owned()
+                } else {
+                    format!("takes {}", model.reasoning.join(", "))
+                };
+                invalid(
+                    key("reasoning"),
+                    format!(
+                        "is {reasoning:?}, which {} does not take: it {takes}",
+                        t.model
+                    ),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A `[models]` key as the user's file writes it: an older file's `[commands] provider`
+    /// when `models` was derived from it (spec 560, R-33c).
+    fn key_in_file(&self, key: String) -> String {
+        if !self.legacy_models {
+            return key;
+        }
+        let Some(rest) = key.strip_prefix(&format!("{MODELS}.")) else {
+            return key;
+        };
+        let (section, field) = rest.split_once('.').unwrap_or((rest, ""));
+        let section = match section {
+            DEFAULT_MODEL => "answers",
+            other => other,
+        };
+        let field = match field {
+            "reasoning" => "reasoning_effort",
+            other => other,
+        };
+        format!("[{section}] {field}")
+    }
+
     /// The catalogue entry a role names, which must exist and fill that role (R-3, R-7).
     fn role_provider(
         &self,
@@ -534,6 +698,17 @@ pub fn hotkeys_overlap(a: &super::Hotkey, b: &super::Hotkey) -> bool {
             },
         ) => ka == kb && (ma.iter().all(|m| mb.contains(m)) || mb.iter().all(|m| ma.contains(m))),
     }
+}
+
+/// ⌃Space and ⌃⌥Space: macOS's previous and next input source, with two or more keyboard layouts
+/// (owner, 4 December 2026, spec 391 QS-4). Refused for the quick-sheet shortcut, which is new;
+/// a command key set to one before is left as it is, so its config still loads.
+pub fn switches_input_source(hotkey: &super::Hotkey) -> bool {
+    use super::{Hotkey, Modifier};
+    matches!(hotkey, Hotkey::Chord { modifiers, key }
+        if key == "space"
+            && modifiers.contains(&Modifier::Ctrl)
+            && modifiers.iter().all(|m| matches!(m, Modifier::Ctrl | Modifier::Option)))
 }
 
 /// Shortcuts macOS or every app already use, which a command key must not take (review of

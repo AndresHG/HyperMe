@@ -27,24 +27,23 @@ pub struct Section {
 /// Commands join later.
 /// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
 /// with their own changes.
-pub fn sections(dictionary_present: bool, preview: bool) -> Vec<Section> {
+pub fn sections(dictionary_present: bool, preview_v0_3: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
-    let mut list = vec![("home", "Home", "home.html")];
-    // Spec 271, R-7 (CH-4): Chat second, with the 0.2 preview.
-    if preview {
-        list.push(("chat", "Chat", "home.html"));
-    }
-    list.push(("history", "History", "home.html"));
-    // #231: Commands after History, with the 0.2 preview (spec 271, CH-4).
-    if preview {
-        list.push(("commands", "Commands", "home.html"));
-    }
+    // Spec 271, R-7 (CH-4): Chat second; #231: Commands after History.
+    let mut list = vec![
+        ("home", "Home", "home.html"),
+        ("chat", "Chat", "home.html"),
+        ("history", "History", "home.html"),
+        ("commands", "Commands", "home.html"),
+    ];
     if dictionary_present {
         list.push(("dictionary", "Dictionary", "home-dictionary.html"));
     }
-    // Spec 235, R-7: Insights after the Dictionary, with the 0.2 preview only.
-    if preview {
-        list.push(("insights", "Insights", "home.html"));
+    // Spec 235, R-7: Insights after the Dictionary.
+    list.push(("insights", "Insights", "home.html"));
+    // Spec 232, R-1: Calendar seventh, with the 0.3 preview only (R-36).
+    if preview_v0_3 {
+        list.push(("calendar", "Calendar", "home.html"));
     }
     list.into_iter()
         .zip(KEYS)
@@ -91,6 +90,29 @@ pub fn hash(resolved: (&str, Option<&str>)) -> String {
     match resolved {
         (section, Some(block)) => format!("{section}/{block}"),
         (section, None) => section.to_owned(),
+    }
+}
+
+/// The URL hash for an answer's thread (spec 391, R-29, AC-13): Chat at that thread by its id,
+/// `chat/42`. A thread not known yet opens Chat as before.
+pub fn thread_hash(thread: i64, sections: &[Section]) -> String {
+    let chat = hash(resolve("chat", sections, &[]));
+    if thread > 0 && chat == "chat" {
+        format!("chat/{thread}")
+    } else {
+        chat
+    }
+}
+
+/// The script that moves an open Home window to `resolved`. A thread (`chat/42`) opens afresh
+/// through the page's `openAt` even when the address already names it, so ⌘O on a later card
+/// of that thread shows it again after the user went to another (review of PR 398).
+pub fn move_script(resolved: &str) -> String {
+    let target = serde_json::json!(resolved);
+    if resolved.starts_with("chat/") {
+        format!("window.openAt ? window.openAt({target}) : (location.hash = {target})")
+    } else {
+        format!("location.hash = {target}")
     }
 }
 
@@ -378,8 +400,8 @@ mod window {
 
     use super::{
         Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, paste_again, resolve,
-        sections,
+        audio_ms, blocks, byte_range, edit_actions, edited, fix_word, hash, move_script,
+        paste_again, resolve, sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -392,8 +414,9 @@ mod window {
     /// Home's state while the app runs.
     #[derive(Default)]
     pub struct HomeState {
-        /// The violet dot on Home in the sidebar (R-22).
-        attention: bool,
+        /// Today holds something the owner has not seen (spec 92, R-21): Today's part of the mark
+        /// on Hyper. Home's sidebar dot shows the whole mark (spec 391, AC-12).
+        today_new: bool,
         /// The app in front before Home took focus, for Paste again (R-15).
         front_app: Option<FrontApp>,
         /// The personal dictionary, when the app holds one (R-21): the dictionary file (#93,
@@ -424,9 +447,13 @@ mod window {
         state(app).dictionary.is_some()
     }
 
-    /// The 0.2 preview switch: Chat and Insights show only with it (spec 271, spec 235, R-7).
-    fn preview_on(app: &AppHandle) -> bool {
-        hyperme_core::preview::v0_2_or_off(crate::runtime::config(app).ok().as_deref())
+    /// The 0.3 preview switch: Calendar shows only with it (spec 232, R-1, R-36).
+    fn preview_v0_3_on(app: &AppHandle) -> bool {
+        hyperme_core::preview::v0_3_or_off(crate::runtime::config(app).ok().as_deref())
+    }
+
+    fn sections_now(app: &AppHandle) -> Vec<Section> {
+        sections(has_dictionary(app), preview_v0_3_on(app))
     }
 
     /// The window's size and position, kept between openings (R-4).
@@ -474,17 +501,24 @@ mod window {
 
     /// Opens Home at `target` (R-1, R-6), or brings it to the front there.
     pub fn open(app: &AppHandle, target: &str) {
-        let resolved = hash(resolve(
-            target,
-            &sections(has_dictionary(app), preview_on(app)),
-            &blocks(),
-        ));
+        let resolved = hash(resolve(target, &sections_now(app), &blocks()));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at Chat on `thread`, by its id (spec 391, R-29, AC-13).
+    pub fn open_thread(app: &AppHandle, thread: i64) {
+        let resolved = thread_hash(thread, &sections_now(app));
+        open_at(app, resolved);
+    }
+
+    /// Opens Home at a resolved hash, or brings it to the front there.
+    fn open_at(app: &AppHandle, resolved: String) {
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {
                 record_front_app(app);
             }
-            let _ = window.eval(format!("location.hash = {}", serde_json::json!(resolved)));
+            let _ = window.eval(move_script(&resolved));
             let _ = window.show();
             let _ = window.set_focus();
             return;
@@ -544,6 +578,8 @@ mod window {
     fn closed(app: &AppHandle) {
         // The Settings sheet is part of Home's page and goes with it (V0.1 redesign).
         crate::settings::sheet_gone();
+        // Spec 232, R-14: the Calendar's fetched range goes with the window.
+        crate::calendar::home_closed(app);
         crate::lifecycle::update_dock_icon(app, HOME);
         free_closed_window(app);
     }
@@ -576,9 +612,23 @@ mod window {
         }
     }
 
-    /// Shows or hides the violet dot on Home in the sidebar (R-22). For other modules.
-    pub fn set_attention(app: &AppHandle, on: bool) {
-        state(app).attention = on;
+    /// Records whether Today holds something new (spec 92, R-21). It is Today's part of the mark
+    /// on Hyper (spec 391, R-12), which then decides Home's dot. For other modules.
+    pub fn set_today_new(app: &AppHandle, on: bool) {
+        state(app).today_new = on;
+        crate::waiting_mark::refresh(app);
+    }
+
+    /// Whether Today holds something the owner has not seen: the mark reads it as Today's part,
+    /// and the quick sheet opens on it (spec 391, R-12, R-14). For other modules.
+    pub fn today_new(app: &AppHandle) -> bool {
+        state(app).today_new
+    }
+
+    /// Shows or hides the violet dot on Home in the sidebar (R-22). Only the mark on Hyper calls
+    /// this, so the dot follows the whole mark: Today's new items and unseen waiting items (spec
+    /// 391, R-13, AC-12).
+    pub fn show_dot(app: &AppHandle, on: bool) {
         let _ = events::HomeAttention(on).emit_to(app, HOME);
     }
 
@@ -591,7 +641,7 @@ mod window {
     #[tauri::command]
     #[specta::specta]
     pub fn home_sections(app: AppHandle) -> Vec<Section> {
-        sections(has_dictionary(&app), preview_on(&app))
+        sections_now(&app)
     }
 
     /// The Home page's blocks (R-9).
@@ -601,15 +651,11 @@ mod window {
         blocks()
     }
 
-    /// Sets the attention dot when `on` is given; returns it either way, so the page can ask on
-    /// load.
+    /// The sidebar dot (the whole mark, spec 391 AC-12), so the page can ask on load.
     #[tauri::command]
     #[specta::specta]
-    pub fn home_attention(app: AppHandle, on: Option<bool>) -> bool {
-        if let Some(on) = on {
-            set_attention(&app, on);
-        }
-        state(&app).attention
+    pub fn home_attention() -> bool {
+        crate::waiting_mark::on()
     }
 
     #[tauri::command]
@@ -743,7 +789,7 @@ mod window {
     }
 
     /// What the page needs to know once (R-19, R-21).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
     #[serde(rename = "HomeInfo")]
     pub struct Info {
         /// History is on; while it is off, History lists only failed items with audio.
@@ -752,24 +798,28 @@ mod window {
         /// How many settings in config.toml this version does not know and ignores (#327),
         /// for the note at the top of Home; the Setup check lists them.
         pub unknown_settings: u32,
+        /// The user's dictation key as the bubble's label names it ("Fn", "Right Option",
+        /// "⌃⌥Space"), for the sidebar's and Chat's hints (issue 516).
+        pub dictation_key: String,
     }
 
-    /// The 0.2 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
-    /// `hyperme_core::preview::v0_2`; a config that does not load counts as off.
+    /// The 0.3 preview switch for the pages (`app/web/src/lib/preview.ts`): the same value as
+    /// `hyperme_core::preview::v0_3`; a config that does not load counts as off.
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn preview_v0_2(app: AppHandle) -> bool {
-        hyperme_core::preview::v0_2_or_off(crate::runtime::config(&app).ok().as_deref())
+    pub fn preview_v0_3(app: AppHandle) -> bool {
+        hyperme_core::preview::v0_3_or_off(crate::runtime::config(&app).ok().as_deref())
     }
 
     #[tauri::command(async)]
     #[specta::specta]
     pub fn home_info(app: AppHandle) -> Info {
+        let config = crate::runtime::config(&app).ok();
         Info {
             history: crate::runtime::history_enabled(&app),
             dictionary: has_dictionary(&app),
-            unknown_settings: crate::runtime::config(&app)
-                .map_or(0, |c| c.unknown_keys().len() as u32),
+            unknown_settings: config.as_ref().map_or(0, |c| c.unknown_keys().len() as u32),
+            dictation_key: crate::bubble::dictation_key(config.as_deref()),
         }
     }
 
@@ -1113,25 +1163,16 @@ mod window {
 mod tests {
     use super::*;
 
-    /// AC-4 (R-5, R-21): Home, History and, once a dictionary exists, Dictionary, in order, with
-    /// their keys; every view is a sidebar item (V0.1 redesign, owner, 27 November 2026).
+    /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
+    /// and Insights, in order, with their keys; every view is a sidebar item (spec 271, R-7,
+    /// CH-4; spec 235, R-7). The keys follow the order of the sections shown.
     #[test]
     fn sections_list_only_what_exists() {
         let ids = |list: Vec<Section>| -> Vec<(&str, &str)> {
             list.iter().map(|s| (s.id, s.shortcut)).collect()
         };
         assert_eq!(
-            ids(sections(false, false)),
-            [("home", "⌘1"), ("history", "⌘2")]
-        );
-        assert_eq!(
             ids(sections(true, false)),
-            [("home", "⌘1"), ("history", "⌘2"), ("dictionary", "⌘3")]
-        );
-        // Spec 271, R-7 (CH-4) and spec 235, R-7: with the 0.2 preview, Chat is second and
-        // Insights last; the keys follow the order of the sections shown.
-        assert_eq!(
-            ids(sections(true, true)),
             [
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
@@ -1141,7 +1182,22 @@ mod tests {
                 ("insights", "⌘6")
             ]
         );
-        assert_eq!(ids(sections(false, true))[4], ("insights", "⌘5"));
+        assert_eq!(ids(sections(false, false))[4], ("insights", "⌘5"));
+        // Spec 232, AC-1 (R-1, R-36): with the 0.3 preview, Calendar is seventh with ⌘7; with
+        // it off there is no Calendar and no ⌘7.
+        assert_eq!(
+            ids(sections(true, true)),
+            [
+                ("home", "⌘1"),
+                ("chat", "⌘2"),
+                ("history", "⌘3"),
+                ("commands", "⌘4"),
+                ("dictionary", "⌘5"),
+                ("insights", "⌘6"),
+                ("calendar", "⌘7")
+            ]
+        );
+        assert!(sections(true, false).iter().all(|s| s.id != "calendar"));
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }
@@ -1164,6 +1220,37 @@ mod tests {
         assert_eq!(resolve("", &s, &brief), ("home", None));
         assert_eq!(hash(("home", Some("brief"))), "home/brief");
         assert_eq!(hash(("history", None)), "history");
+        // Spec 232, R-36: with the 0.3 preview off, "calendar" opens the Home page.
+        let no_calendar = sections(true, false);
+        assert_eq!(resolve("calendar", &no_calendar, &blocks()), ("home", None));
+        let with_calendar = sections(true, true);
+        assert_eq!(
+            resolve("calendar", &with_calendar, &blocks()),
+            ("calendar", None)
+        );
+    }
+
+    /// Spec 391, AC-13 (R-29): ⌘O on an answer card opens Chat at that answer's thread, by its
+    /// id, not the newest thread; a thread not known yet opens Chat as before.
+    #[test]
+    fn an_answer_opens_chat_at_its_own_thread() {
+        let on = sections(false, false);
+        assert_eq!(thread_hash(42, &on), "chat/42");
+        assert_eq!(thread_hash(0, &on), "chat");
+        assert_eq!(thread_hash(-3, &on), "chat");
+    }
+
+    /// Spec 391, AC-13 (R-29), review of PR 398: an open Home moves to an answer's thread
+    /// afresh, even when its address already names it; other targets move as before. The
+    /// page's half (`openAt`, the thread shown) is in app/ui-tests, `home-chat-thread`.
+    #[test]
+    fn an_open_home_reopens_a_thread() {
+        assert_eq!(
+            move_script("chat/42"),
+            r#"window.openAt ? window.openAt("chat/42") : (location.hash = "chat/42")"#
+        );
+        assert_eq!(move_script("chat"), r#"location.hash = "chat""#);
+        assert_eq!(move_script("home/brief"), r#"location.hash = "home/brief""#);
     }
 
     /// The Home page's sources (app/web/src/home, spec 257), by name.

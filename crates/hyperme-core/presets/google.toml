@@ -18,11 +18,16 @@ token_url = "https://oauth2.googleapis.com/token"
 revoke_url = "https://oauth2.googleapis.com/revoke"
 extra_auth_params = { access_type = "offline", prompt = "consent" }
 # Email is draft-only (CLAUDE.md, R-23): a tool that sends never runs, whatever is switched on.
-forbidden_tools = ["send_*", "*_send", "*_send_*", "reply", "forward"]
-# R-14: never asked for, whatever is switched on.
+# No path changes, answers or deletes a calendar event (spec 232 R-34), also in 0.2; `delete_*`
+# covers Gmail's delete tools too, which were already off.
+forbidden_tools = ["send_*", "*_send", "*_send_*", "reply", "forward",
+                   "update_event", "respond_to_event", "delete_*"]
+# R-14: never asked for, whatever is switched on. The full calendar scope neither (spec 232
+# R-32): adding events asks only calendar.events.
 forbidden_scopes = ["https://www.googleapis.com/auth/gmail.send",
                     "https://www.googleapis.com/auth/gmail.modify",
-                    "https://mail.google.com/"]
+                    "https://mail.google.com/",
+                    "https://www.googleapis.com/auth/calendar"]
 
 # G-1: the user's own Google Cloud client. The gcloud commands make the project and turn on the
 # APIs; the OAuth client itself is made on the console page. Personal mode (the client page)
@@ -44,6 +49,19 @@ url = "https://calendarmcp.googleapis.com/mcp/v1self"
 daily_units = 5000
 scopes = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly",
           "https://www.googleapis.com/auth/calendar.events.readonly"]
+# Spec 232 R-32, R-33: adding events. calendar.events is the narrowest scope the server's
+# create_event accepts (calendar.events.owned is refused; docs/results/2026-12-04-calendar-
+# create-event.md). No switch of its own: while the 0.3 preview is on it is asked with the
+# calendar and saved explicitly; off by default, so an account with no saved switches has not
+# got it. With the 0.3 preview off the registry leaves it out and the consent is the 0.2 one.
+optional_scopes = { events_write = ["https://www.googleapis.com/auth/calendar.events"] }
+off_by_default = ["events_write"]
+
+[servers.implied.events_write]
+preview = "v0_3"
+label = "Calendar: read your events and add the ones you confirm"
+note = "HyperMe can read your calendar and add events to it. It adds an event only after you see it on a card and press Enter. It never changes, answers or deletes your events, and never invites anyone."
+missing = "Sign in again to let Hyper add events"
 
 [[servers]]
 id = "gmail"
@@ -63,22 +81,31 @@ optional_labels = { drafts = "Mail: write drafts for you to send" }
 read = ["list_events", "get_event", "list_calendars", "search_events", "suggest_time",
         "search_threads", "get_thread", "get_message", "list_labels", "list_drafts", "get_draft",
         "list_filters"]
-ask = ["create_draft", "update_draft", "respond_to_event", "create_event", "update_event",
-       "untrash_*", "unmark_*_spam"]
+ask = ["create_draft", "update_draft", "create_event", "untrash_*", "unmark_*_spam"]
 off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "create_label",
        "update_label", "update_message_labels", "create_filter", "delete_*"]
 
 # G-5: declarative pulls, run without a model, by the sync jobs of #92 (slices 7 and 8).
 # list_events takes startTime and endTime and answers {events: [Event], nextPageToken, ...};
-# an Event has id, summary, start/end (dateTime or date), conferenceUrl, htmlLink and status.
-# {today_start} is this morning at 00:00 local time; {today_plus_7} the end of the 7th day after.
+# an Event has id, summary, start/end (dateTime or date), conferenceUrl, htmlLink and status,
+# organizer {email, displayName, self} and attendees [{email, displayName, resource, ...}]
+# (Google's list_events reference, read 1 December 2026). Organiser and attendees are kept with
+# address and name apart for the people index after 1.0 (#353); they never go to a model.
+# {yesterday_start} is yesterday at 00:00 local time, since the cache keeps yesterday (spec 97
+# R-16, R-19) and the sync must refresh it too; {today_plus_7} is the end of the 7th day after
+# today. Pages (issue #554): pageSize is 100 by default and 250 at most, and nextPageToken is
+# left out on the last page (Google's list_events reference, read 6 December 2026); every page
+# is read, up to 10, or nothing changes.
 [[pull]]
 server = "calendar"
 tool = "list_events"
-args = { startTime = "{today_start}", endTime = "{today_plus_7}" }
-keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email"]
+args = { startTime = "{yesterday_start}", endTime = "{today_plus_7}" }
+cursor = { arg = "pageToken", next = "nextPageToken" }
+page_size = { pageSize = 250 }
+keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email",
+        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource" }
 into = "events"
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are
@@ -86,11 +113,13 @@ into = "events"
 # are fetched only on demand, never stored (R-18). search_threads answers {threads: [Thread],
 # ...}; a Thread has id and messages, a Message subject, sender, snippet, internalDate and
 # labelIds. Threads that need the user's approval are held back (omittedContent,
-# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166).
+# DATA_PROTECTION_POLICY) until the user approves the pull once (specs/166). The view is
+# THREAD_VIEW_MINIMAL: THREAD_VIEW_METADATA_ONLY sends no subject and no snippet, so every task
+# read "Reply: (no subject)" (live probe of the key names, 6 December 2026).
 [[pull]]
 server = "gmail"
 tool = "search_threads"
-args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_METADATA_ONLY" }
+args = { query = "in:inbox newer_than:7d -category:promotions -category:social -category:updates -category:forums", view = "THREAD_VIEW_MINIMAL" }
 keep = ["id", "messages[].subject", "messages[].sender", "messages[].snippet", "messages[].internalDate", "messages[].labelIds"]
 list = "threads"
 fields = { id = "id", subject = "messages.0.subject", sender = "messages.-1.sender", snippet = "messages.-1.snippet", date = "messages.-1.internalDate|messages.-1.date", labels = "messages.-1.labelIds", last_labels = "messages.-1.labelIds" }
@@ -100,8 +129,25 @@ link = "https://mail.google.com/mail/#all/{id}"
 body_tool = "get_thread"
 body_arg = "threadId"
 body_path = "messages.-1.plaintextBody"
+# Issue #608: an open Reply task whose thread this search did not return (older pages, or gone)
+# is read with get_thread and the thread read below, about once every 8.5 hours, a few per pull.
+# Drafts are left out. Any message in the inbox: it takes the real subject and stays open; every
+# message in the trash, or not found: it is dropped; otherwise (archived) it is done. Anything
+# unclear or failed leaves it for a later pull.
+inbox_label = "INBOX"
+gone_labels = ["TRASH"]
+skip_labels = ["DRAFT"]
 mirror = true
 into = "mail"
+
+# Spec 381 R-14: a draft or a summary reads the thread's last three messages with the same
+# get_thread, as plain text, and only these fields of each (get_thread's message has no
+# Reply-To; docs/results/2026-12-03-mail-draft-summary.md). labelIds marks the messages the
+# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept.
+[pull.thread]
+args = { messageFormat = "PLAIN_TEXT" }
+list = "messages"
+fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds" }
 
 # R-23: what the preview card shows before a draft is saved; drafts need their switch (G-2).
 [[actions]]
@@ -110,3 +156,16 @@ title = "New draft"
 enter = "Save draft"
 needs = "gmail.drafts"
 fields = [["to", "To"], ["cc", "Cc"], ["subject", "Subject"], ["body", "Text"]]
+
+# Spec 232 R-24, R-27, R-34: an event is added only by the built-in event plan (slice B3), after
+# its card and Enter; Google's own create_event, with its attendees field, never reaches the
+# router (plan_only). Needs the write feature saved and its scope granted (R-33).
+[[actions]]
+tool = "create_event"
+title = "New event"
+enter = "Add to calendar"
+needs = "calendar.events_write"
+plan_only = true
+server = "calendar"
+default_label = "Default for events"
+fields = [["summary", "What"], ["startTime", "When"], ["location", "Where"]]

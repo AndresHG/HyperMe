@@ -9,7 +9,7 @@ mod fake_oauth;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use fake_mcp::{FakeMcp, READ_TOOL, WRITE_TOOL};
+use fake_mcp::{FakeMcp, READ_TOOL, THREAD_TOOL, WRITE_TOOL};
 use fake_oauth::FakeOAuth;
 use hyperme_core::approval::{Approval, ApprovalAsk, ApprovalFuture, Approver, Unattended};
 use hyperme_core::connectors::MemoryRequestLog;
@@ -582,4 +582,119 @@ async fn refusals_and_blocks_reach_the_sync_as_states() {
         let error = caller.call(SERVER, READ_TOOL, json!({})).await.unwrap_err();
         assert_eq!(error, SyncError::NeedsUser(state));
     }
+}
+
+/// Issue #608, AC-3 and AC-4 (transport part): an error result whose Google `_meta` says 404 or
+/// NOT_FOUND reaches the sync as `NotFound`; one without it stays an ordinary failure, so a
+/// mail pull never closes a task on it.
+#[tokio::test]
+async fn only_a_named_not_found_reaches_the_sync_as_not_found() {
+    let not_found = |error: Value| {
+        let mut result = refused(None);
+        result["_meta"] = json!({ "google.com/error": error });
+        result
+    };
+    let cases = [
+        (not_found(json!({"code": 404})), true),
+        (not_found(json!({"status": "NOT_FOUND"})), true),
+        (
+            not_found(json!({"code": 429, "status": "RESOURCE_EXHAUSTED"})),
+            false,
+        ),
+        (refused(None), false),
+    ];
+    for (result, gone) in cases {
+        let (mcp, server) = world(Kind::Stateless).await;
+        mcp.script(vec![result.clone()]);
+        let caller = McpCaller::new(vec![server], allow(&[READ_TOOL]));
+        let error = caller.call(SERVER, READ_TOOL, json!({})).await.unwrap_err();
+        assert_eq!(error == SyncError::NotFound, gone, "{result}: {error:?}");
+    }
+}
+
+/// Spec 381's thread read: the Google preset's mail pull, which reads a thread with get_thread.
+fn mail_pull() -> hyperme_core::registry::Pull {
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    registry
+        .get("google")
+        .unwrap()
+        .pulls
+        .iter()
+        .find(|p| p.into == "mail" && p.thread.is_some())
+        .unwrap()
+        .clone()
+}
+
+/// A synthetic thread as get_thread answers it, once approved.
+fn thread_done() -> Value {
+    let thread = json!({"id": "t9", "messages": [
+        {"id": "m-1", "sender": "Alex Rivera <alex@example.test>", "toRecipients": ["me@example.test"],
+         "subject": "Invoice 1042", "date": "2026-12-01T08:14:00Z", "plaintextBody": "Could you confirm the date?"},
+    ]});
+    json!({"resultType": "complete", "content": [{"type": "text", "text": thread.to_string()}]})
+}
+
+/// An approver that keeps its card open until the test answers for the user.
+struct Held {
+    asked: tokio::sync::mpsc::UnboundedSender<ApprovalAsk>,
+    answer: Mutex<Option<tokio::sync::oneshot::Receiver<Approval>>>,
+}
+
+impl Approver for Held {
+    fn answer(&self, ask: ApprovalAsk) -> ApprovalFuture<'_> {
+        self.asked.send(ask).unwrap();
+        let answer = self.answer.lock().unwrap().take().unwrap();
+        Box::pin(async move { answer.await.unwrap_or(Approval::NoAnswer) })
+    }
+}
+
+/// Spec 381 AC-12 (R-14a, reader half): when get_thread asks for approval, the thread reader
+/// waits on the caller's interactive approver with the card open, and reads the thread once the
+/// user allows it. The reader sets no deadline of its own, so an open card never times it out.
+#[tokio::test]
+async fn spec381_ac12_a_thread_read_waits_for_the_approval_card() {
+    let (mcp, server) = world(Kind::Stateless).await;
+    mcp.script(vec![asking(), thread_done()]);
+    let (asked, mut cards) = tokio::sync::mpsc::unbounded_channel();
+    let (user, answer) = tokio::sync::oneshot::channel();
+    let approver = Arc::new(Held {
+        asked,
+        answer: Mutex::new(Some(answer)),
+    });
+    let caller = McpCaller::new(vec![server], allow(&[THREAD_TOOL])).with_approver(approver);
+    let read =
+        tokio::spawn(
+            async move { hyperme_core::sync::read_thread(&caller, &mail_pull(), "t9").await },
+        );
+    let card = cards.recv().await.unwrap();
+    assert_eq!(
+        (card.server.as_str(), card.tool.as_str()),
+        (SERVER, THREAD_TOOL)
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!read.is_finished(), "the read waits while the card is open");
+    user.send(choice("ALLOW_ONCE")).unwrap();
+    let messages = read.await.unwrap().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].body, "Could you confirm the date?");
+    let calls = mcp.tool_calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0]["arguments"]["messageFormat"], "PLAIN_TEXT");
+}
+
+/// Spec 381 AC-12 (R-14a): Esc on the card answers nothing, so nothing is read: the reader
+/// returns the server's wait for the user and no thread, and no second call carries an answer.
+#[tokio::test]
+async fn spec381_ac12_esc_on_the_card_reads_nothing() {
+    let (mcp, server) = world(Kind::Stateless).await;
+    mcp.script(vec![asking(), thread_done()]);
+    let approver = Arc::new(Scripted::new(&[Approval::NoAnswer]));
+    let caller =
+        McpCaller::new(vec![server], allow(&[THREAD_TOOL])).with_approver(approver.clone());
+    let error = hyperme_core::sync::read_thread(&caller, &mail_pull(), "t9")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SyncError::NeedsUser(_)), "{error:?}");
+    assert_eq!(approver.asked().len(), 1);
+    assert_eq!(mcp.tool_calls().len(), 1);
 }

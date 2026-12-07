@@ -27,7 +27,9 @@ use hyperme_core::scheduler::{Clock, Presence, PresenceEvent};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
@@ -269,15 +271,57 @@ fn observe(
     send: impl Fn(&mpsc::UnboundedSender<PresenceEvent>) + 'static,
 ) {
     let tx = tx.clone();
-    let block = RcBlock::new(move |_note: NonNull<NSNotification>| send(&tx));
+    on_main(observers, center, name, move || send(&tx));
+}
+
+/// Runs `f` on the main thread each time `name` is posted on `center`, until `observers` is
+/// dropped.
+fn on_main(
+    observers: &mut Observers,
+    center: &Retained<NSNotificationCenter>,
+    name: &NSNotificationName,
+    f: impl Fn() + 'static,
+) {
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| f());
     let queue = NSOperationQueue::mainQueue();
-    // SAFETY: no object filter; the main queue runs blocks on the main thread; the block only
-    // sends on a channel, which is thread-safe.
+    // SAFETY: no object filter; the main queue runs blocks on the main thread, the only thread
+    // `f` runs on.
     #[allow(unsafe_code)]
     let token = unsafe {
         center.addObserverForName_object_queue_usingBlock(Some(name), None, Some(&queue), &block)
     };
     observers.tokens.push((center.clone(), token));
+}
+
+/// Runs `on_change` on the main thread each time a screen may have appeared: the screen
+/// arrangement changed, or the displays or the Mac woke (#602: launched with every display
+/// asleep, the app sees no screen until then). Nothing polls; dropping the result stops it.
+pub fn watch_screens(on_change: impl Fn() + 'static) -> Observers {
+    let mut observers = Observers {
+        tokens: Vec::new(),
+        power: None,
+    };
+    let on_change = Rc::new(on_change);
+    let local = NSNotificationCenter::defaultCenter();
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: AppKit's own constant strings.
+    #[allow(unsafe_code)]
+    let (screens, screens_woke, woke) = unsafe {
+        (
+            NSApplicationDidChangeScreenParametersNotification,
+            NSWorkspaceScreensDidWakeNotification,
+            NSWorkspaceDidWakeNotification,
+        )
+    };
+    for (center, name) in [
+        (&local, screens),
+        (&workspace, screens_woke),
+        (&workspace, woke),
+    ] {
+        let on_change = on_change.clone();
+        on_main(&mut observers, center, name, move || on_change());
+    }
+    observers
 }
 
 impl Presence for MacPresence {

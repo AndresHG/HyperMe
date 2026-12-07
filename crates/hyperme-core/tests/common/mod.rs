@@ -281,9 +281,15 @@ pub struct FakeInserter {
     pub copies: Option<String>,
     /// Every paste fails, as when the paste shortcut cannot be sent.
     pub paste_fails: bool,
+    /// Every paste only copies, as when the field it was meant for is gone (issue 561).
+    pub only_copies: bool,
 }
 
 impl Inserter for FakeInserter {
+    fn only_copied(&mut self) -> bool {
+        self.only_copies
+    }
+
     async fn copy_selection(&mut self, wait: Duration) -> Option<String> {
         self.log.push("copy selection");
         if self.copies.is_none() {
@@ -511,10 +517,15 @@ impl TimingLog for FakeTiming {
 
 pub struct FakeSounds {
     pub log: Log,
+    /// How long the start sound holds the caller's thread, as `NSSound` may (#441).
+    pub start_blocks: Duration,
 }
 
 impl Sounds for FakeSounds {
     fn play(&self, sound: Sound) {
+        if sound == Sound::Start && !self.start_blocks.is_zero() {
+            std::thread::sleep(self.start_blocks);
+        }
         self.log.push(format!("sound {sound:?}"));
     }
 }
@@ -526,6 +537,8 @@ pub struct FakeFocus {
     pub secure_now: Arc<AtomicBool>,
     /// The frontmost app; changeable while the engine runs.
     pub app: Arc<Mutex<String>>,
+    /// How long reading the frontmost app holds the caller's thread, as a busy Mac may.
+    pub app_blocks: Duration,
 }
 
 impl FakeFocus {
@@ -534,12 +547,16 @@ impl FakeFocus {
             secure: false,
             secure_now: Arc::default(),
             app: Arc::new(Mutex::new("TextEdit".to_owned())),
+            app_blocks: Duration::ZERO,
         }
     }
 }
 
 impl FocusInfo for FakeFocus {
     fn frontmost_app(&self) -> Option<String> {
+        if !self.app_blocks.is_zero() {
+            std::thread::sleep(self.app_blocks);
+        }
         Some(self.app.lock().unwrap().clone())
     }
 
@@ -606,14 +623,18 @@ pub struct FakeEdits {
     pub selection: FakeSelection,
     /// What Cmd+C copies, for the copy fallback.
     pub copies: Option<String>,
-    /// The 0.2 preview switch (R-33).
-    pub preview: bool,
     /// Every paste fails.
     pub paste_fails: bool,
+    /// Every paste only copies (issue 561).
+    pub only_copies: bool,
     /// A question handler (spec 27, spec 271), answering every question with this.
     pub questions: Option<FakeQuestions>,
     /// A command handler (spec 27, slice 6), answering every command with this.
     pub commands: Option<FakeCommands>,
+    /// The 0.3 preview switch (spec 381 slice 5).
+    pub v0_3: bool,
+    /// A mail thread's answer card is on screen (spec 381 R-23).
+    pub in_mail: bool,
 }
 
 impl FakeEdits {
@@ -621,11 +642,34 @@ impl FakeEdits {
         FakeEdits {
             selection,
             copies: None,
-            preview: true,
             paste_fails: false,
+            only_copies: false,
             questions: None,
             commands: None,
+            v0_3: false,
+            in_mail: false,
         }
+    }
+}
+
+/// A [`FakeCommands`] that says whether a mail thread's answer card is open (spec 381 R-23).
+struct MailAware {
+    inner: FakeCommands,
+    in_mail: bool,
+}
+
+impl hyperme_core::commands::handler::CommandHandler for MailAware {
+    fn run(
+        &self,
+        command: hyperme_core::commands::handler::Command,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = hyperme_core::commands::handler::Ran> + Send + '_>,
+    > {
+        self.inner.run(command)
+    }
+
+    fn in_mail_thread(&self) -> bool {
+        self.in_mail
     }
 }
 
@@ -729,6 +773,28 @@ impl Harness {
         Self::start_full(log, speech, cleanup, settings, focus, FakeHistory::new(log))
     }
 
+    /// An engine whose start sound holds its thread for `blocks` (#441).
+    pub fn start_slow_sound(
+        log: &Log,
+        speech: FakeSpeech,
+        cleanup: FakeCleanup,
+        settings: Settings,
+        blocks: Duration,
+    ) -> Self {
+        Self::start_edits(
+            log,
+            speech,
+            cleanup,
+            settings,
+            FakeFocus::textedit(),
+            FakeHistory::new(log),
+            (FakeTiming::default(), false),
+            true,
+            None,
+            blocks,
+        )
+    }
+
     pub fn start_timed(
         log: &Log,
         speech: FakeSpeech,
@@ -800,7 +866,16 @@ impl Harness {
         traced: bool,
     ) -> Self {
         Self::start_edits(
-            log, speech, cleanup, settings, focus, history, timing, traced, None,
+            log,
+            speech,
+            cleanup,
+            settings,
+            focus,
+            history,
+            timing,
+            traced,
+            None,
+            Duration::ZERO,
         )
     }
 
@@ -822,6 +897,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -843,6 +919,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -864,6 +941,7 @@ impl Harness {
             (FakeTiming::default(), false),
             true,
             Some(edits),
+            Duration::ZERO,
         )
     }
 
@@ -878,6 +956,7 @@ impl Harness {
         (timing, timing_on): (FakeTiming, bool),
         traced: bool,
         edits: Option<FakeEdits>,
+        start_blocks: Duration,
     ) -> Self {
         let (events, events_rx) = mpsc::channel(256);
         let (status_tx, status) = mpsc::unbounded_channel();
@@ -889,29 +968,40 @@ impl Harness {
                 log: log.clone(),
                 copies: edits.as_ref().and_then(|e| e.copies.clone()),
                 paste_fails: edits.as_ref().is_some_and(|e| e.paste_fails),
+                only_copies: edits.as_ref().is_some_and(|e| e.only_copies),
             },
             focus,
             history,
-            sounds: FakeSounds { log: log.clone() },
+            sounds: FakeSounds {
+                log: log.clone(),
+                start_blocks,
+            },
         };
         let mut engine = Engine::new(parts, settings, status_tx);
         if let Some(edits) = edits {
             let mut config = hyperme_core::config::Config::default();
-            config.preview.v0_2 = edits.preview;
-            engine.edits(hyperme_core::dictation::Edits::from_config(
+            config.preview.v0_3 = edits.v0_3;
+            engine.edits(Some(hyperme_core::dictation::Edits::from_config(
                 &config,
                 Arc::new(edits.selection),
-            ));
+            )));
             if let Some(commands) = edits.commands {
-                engine.commands(hyperme_core::commands::handler::Commands::from_config(
-                    &config,
-                    Arc::new(commands),
+                engine.commands(Some(
+                    hyperme_core::commands::handler::Commands::from_config(
+                        &config,
+                        Arc::new(MailAware {
+                            inner: commands,
+                            in_mail: edits.in_mail,
+                        }),
+                    ),
                 ));
             }
             if let Some(questions) = edits.questions {
-                engine.questions(hyperme_core::commands::questions::Questions::from_config(
-                    &config,
-                    Arc::new(questions),
+                engine.questions(Some(
+                    hyperme_core::commands::questions::Questions::from_config(
+                        &config,
+                        Arc::new(questions),
+                    ),
                 ));
             }
         }
