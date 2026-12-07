@@ -69,7 +69,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }

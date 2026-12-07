@@ -1122,7 +1122,7 @@ async fn undo_done(
                     note: None,
                     draft: None,
                     sheet_frame: false,
-                    working: false,
+                    working: None,
                     keys_until: None,
                 },
             )
@@ -1709,7 +1709,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }
@@ -1755,7 +1755,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         note: Some(said.words.clone()),
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     };
     (Step::Unclear { command, said }, view)
@@ -1775,7 +1775,7 @@ fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }
@@ -1794,7 +1794,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }
@@ -1830,7 +1830,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }
@@ -1867,7 +1867,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }

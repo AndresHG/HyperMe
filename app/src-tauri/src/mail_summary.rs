@@ -187,7 +187,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: false,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }

@@ -888,7 +888,7 @@ pub struct CommandView {
     /// A step runs ("Writing a draft…", "Saving…"): with `sheet_frame`, the panel does not close
     /// on a timer (spec 577 R-14).
     #[serde(skip)]
-    pub working: bool,
+    pub working: Option<Working>,
     /// Unix ms after which a `sheet_frame` view holds no keys (spec 577 R-10, R-12a): set when it
     /// first holds them ([`start_key_window`]), carried over by a rebuild and a restore.
     #[serde(skip)]
@@ -938,6 +938,24 @@ pub struct DraftView {
     /// it holds no keys for the rest of that Draft.
     #[serde(skip)]
     pub restored: bool,
+}
+
+/// Which step a Draft's working state shows (spec 577 R-14, R-7c).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Working {
+    /// "Writing a draft…": the thread is read and the reply written.
+    Writing,
+    /// "Saving…": the one write runs.
+    Saving,
+}
+
+/// Whether `view` is a Draft's "Writing a draft…" state, told by its view and not its words, so
+/// the caller of [`on_ready`] knows the Draft's own writing state from its saving state.
+#[cfg(target_os = "macos")]
+#[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
+pub fn is_writing(view: &CommandView) -> bool {
+    view.working == Some(Working::Writing)
 }
 
 /// What a draft's Edit form holds (issue 561).
@@ -1247,16 +1265,18 @@ pub fn kept_pick(
     }
 }
 
-/// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f):
-/// while the quick sheet is open and while a draft panel state shows.
+/// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
+/// as amended): while the quick sheet is open, while a draft panel state shows, and while a
+/// Draft is parked (`parked`), so one never covers the card that parked it.
 #[cfg(target_os = "macos")]
 #[cfg_attr(not(test), allow(dead_code))] // Called by the runtime from spec 577 slice 2.
-pub fn holds_rising(kind: Option<&str>, card: Option<&Card>) -> bool {
-    match kind {
-        Some("sheet") => true,
-        Some("card") => card.is_some_and(Card::sheet_frame),
-        _ => false,
-    }
+pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
+    parked
+        || match kind {
+            Some("sheet") => true,
+            Some("card") => card.is_some_and(Card::sheet_frame),
+            _ => false,
+        }
 }
 
 /// The panel's frame for `card` with the native bubble at `place` (`None`: no bubble, so the
@@ -1705,7 +1725,9 @@ impl Card {
         match self {
             Card::Alert(alert) => alert.copy.is_none(),
             Card::Command(view) if view.draft.as_ref().is_some_and(|d| d.editing) => false,
-            Card::Command(view) => !(view.sheet_frame && (view.draft.is_some() || view.working)),
+            Card::Command(view) => {
+                !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
+            }
             _ => true,
         }
     }
@@ -2969,7 +2991,7 @@ mod level_tests {
                 note: None,
                 draft: None,
                 sheet_frame: false,
-                working: false,
+                working: None,
                 keys_until: None,
             })
         };
@@ -3422,7 +3444,7 @@ mod draft_card_tests {
                 restored: false,
             })),
             sheet_frame: true,
-            working: false,
+            working: None,
             keys_until: None,
         })
     }
@@ -3929,19 +3951,32 @@ mod draft_card_tests {
         assert_eq!(kept_pick(false, None, false, false, false, false), None);
     }
 
-    /// Spec 577 AC-10 (R-8f): cards that rise on their own wait while the sheet or a draft panel
-    /// state shows, and not over another card or nothing.
+    /// Spec 577 AC-10 (R-8f as amended): cards that rise on their own wait while the sheet or a
+    /// draft panel state shows, and while a Draft is parked, so a "Hyper, …" card that parked it
+    /// is never covered; they rise once the panel is free with no Draft shown or parked.
     #[test]
-    fn ac10_577_cards_that_rise_wait_while_a_draft_shows() {
+    fn ac10_577_cards_that_rise_wait_while_a_draft_shows_or_is_parked() {
         let draft = card(true, "Hi");
         let writing = Card::Command(crate::mail_draft::writing());
-        assert!(holds_rising(Some("sheet"), None));
-        assert!(holds_rising(Some("card"), Some(&draft)));
-        assert!(holds_rising(Some("card"), Some(&writing)));
-        assert!(!holds_rising(Some("card"), Some(&ticket())));
-        assert!(!holds_rising(None, None));
-        // The Draft ended: the panel shows a pill state or nothing, and they rise.
-        assert!(!holds_rising(Some("idle"), Some(&draft)));
+        assert!(holds_rising(Some("sheet"), None, false));
+        assert!(holds_rising(Some("card"), Some(&draft), false));
+        assert!(holds_rising(Some("card"), Some(&writing), false));
+        assert!(holds_rising(Some("card"), Some(&ticket()), true));
+        assert!(holds_rising(None, None, true));
+        assert!(!holds_rising(Some("card"), Some(&ticket()), false));
+        assert!(!holds_rising(None, None, false));
+    }
+
+    /// Spec 577 AC-6 (R-7c): the writing state is told from the saving state by the view, never
+    /// by its words.
+    #[test]
+    fn ac6_577_the_writing_state_is_known_by_its_view() {
+        assert!(is_writing(&crate::mail_draft::writing()));
+        assert!(!is_writing(&crate::mail_draft::saving()));
+        assert!(!is_writing(&view_of(card(true, "Hi"))));
+        let mut renamed = crate::mail_draft::saving();
+        renamed.title = crate::mail_draft::writing().title;
+        assert!(!is_writing(&renamed));
     }
 
     /// Spec 577 AC-8 (R-8b, R-8c, R-8d, R-9a): park a Draft whose form holds the keyboard, open

@@ -324,7 +324,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         note: None,
         draft: None,
         sheet_frame: true,
-        working: false,
+        working: None,
         keys_until: None,
     }
 }
@@ -332,7 +332,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
 /// The card while the thread is read and the reply written.
 pub fn writing() -> CommandView {
     CommandView {
-        working: true,
+        working: Some(crate::pill::Working::Writing),
         ..notice("Writing a draft…", vec![], None)
     }
 }
@@ -340,7 +340,7 @@ pub fn writing() -> CommandView {
 /// The card while the one write runs (R-20).
 pub fn saving() -> CommandView {
     CommandView {
-        working: true,
+        working: Some(crate::pill::Working::Saving),
         ..notice("Saving…", vec![], None)
     }
 }
@@ -1341,6 +1341,7 @@ mod tests {
     /// summary that borrows a Draft builder stays a card.
     #[test]
     fn ac1_577_every_draft_state_takes_the_sheet_frame() {
+        use crate::pill::Working;
         let registry = cs::registry(None, &Connectors::default()).unwrap();
         let preview = card_view(
             &card(&["alex@example.test"], false, "Hi"),
@@ -1348,14 +1349,14 @@ mod tests {
             &account(),
         );
         let states = [
-            (writing(), true),
-            (saving(), true),
-            (preview, false),
-            (saved_view("google:personal", None), false),
-            (failed_view("No draft", "offline", true), false),
-            (drafts_off_view("google:personal"), false),
-            (read_first_view("google:personal"), false),
-            (notice("Nothing was saved", vec![], None), false),
+            (writing(), Some(Working::Writing)),
+            (saving(), Some(Working::Saving)),
+            (preview, None),
+            (saved_view("google:personal", None), None),
+            (failed_view("No draft", "offline", true), None),
+            (drafts_off_view("google:personal"), None),
+            (read_first_view("google:personal"), None),
+            (notice("Nothing was saved", vec![], None), None),
         ];
         for (view, working) in states {
             assert!(view.sheet_frame, "{}", view.title);
