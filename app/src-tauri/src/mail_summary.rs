@@ -189,6 +189,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         sheet_frame: false,
         working: None,
         keys_until: None,
+        write: None,
     }
 }
 
@@ -490,7 +491,7 @@ mod app {
     pub async fn start(app: &AppHandle, step: Step, said: Option<Said>) -> Option<Next> {
         let said = said?;
         match step {
-            Step::Start(target) => Some(crate::mail_draft::first(app, target, said).await),
+            Step::Start(target) => Some(crate::mail_draft::requested(app, target, said).await),
             Step::Summary(plan) => summarize(app, *plan, said).await,
             other => {
                 crate::voice_commands::dropped(

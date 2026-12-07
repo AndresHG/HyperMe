@@ -132,6 +132,12 @@ struct Shared {
     /// A draft whose Edit form was open when a command's card took its place (issue 561, Q-3):
     /// its step and card, back in its Edit form once the panel is free.
     parked_draft: Option<(crate::voice_commands::Step, pill::CommandView)>,
+    /// The Draft write in flight, one at a time, and the cancel of a closed one (spec 577 R-5,
+    /// R-15c).
+    draft_writes: crate::mail_draft::DraftWrites,
+    /// The one-shot timer that declares a draft panel state's keys again when its 60 s key window
+    /// ends (spec 577 R-12a, R-21): dropped when another card or view takes the panel.
+    key_window: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 type State = Mutex<Shared>;
@@ -306,6 +312,8 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         sheet_keys_after: false,
         draft_buffer: None,
         parked_draft: None,
+        draft_writes: Default::default(),
+        key_window: None,
     }));
     settle(app);
     // Home shows the history even before the keys are in, or when one cannot be read.
@@ -1059,6 +1067,11 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         match change {
             Change::Show(view) => show(&app, view),
             Change::Hide => settle(&app),
+            // Spec 577 R-7c, A5: a Draft that finished during the dictation, parked behind its
+            // own "Writing a draft…" state, takes that state's place once the dictation is over.
+            Change::Keep if status == Status::Idle => {
+                after_kept_panel(&app);
+            }
             Change::Keep => {}
             // Spec 391, R-48: Hyper draws the dictation; the panel empties as when the recording
             // pill took its place, and is left alone when it already holds nothing.
@@ -1195,8 +1208,14 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         // A pill state (or the bead) in the card's place: its tap goes with it. An answer's
         // thread waits for the dictation: a question continues it (spec 271, R-5).
         shared.question_card = false;
+        // Spec 577 R-8, R-16: the sheet opening (a click on Hyper, the shortcut) parks a Draft,
+        // read before its card is cleared; a pill state takes the step with the card.
+        let dropped = if view.kind == crate::sheet_panel::KIND {
+            take_or_park(app, &mut shared)
+        } else {
+            shared.command.take()
+        };
         let unfinished = card_replaced(&mut shared);
-        let dropped = shared.command.take();
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
         // does not rise later (review of PR 535).
@@ -1391,6 +1410,22 @@ fn rise_held(app: &AppHandle) {
     }
 }
 
+/// Held cards rise ([`rise_held`]) only on a free panel: empty or at rest, with no Draft parked
+/// (spec 577 R-8f), so one never covers the card that parked a Draft and none is lost while it
+/// waits.
+fn rise_held_when_free(app: &AppHandle) {
+    let free = {
+        let shared = lock(app);
+        pill::held_may_rise(
+            shared.view.as_ref().map(|v| v.kind),
+            shared.parked_draft.is_some(),
+        )
+    };
+    if free {
+        rise_held(app);
+    }
+}
+
 /// A card of the question in progress (spec 271, R-1, R-6): its answer or the day card. It shows
 /// during the dictation that asked, and the engine's closing pill does not replace it.
 pub fn show_question_card(app: &AppHandle, card: pill::Card, update: bool) {
@@ -1421,8 +1456,13 @@ fn show_card_as(
         if !may(&shared) {
             return CardFate::Refused;
         }
-        let sheet_open = crate::sheet_panel::closes(shared.view.as_ref().map(|v| v.kind));
-        if let Some(own) = own.as_ref().filter(|_| sheet_open) {
+        // Spec 577 R-8f: held also while a Draft shows or is parked.
+        let holds = pill::holds_rising(
+            shared.view.as_ref().map(|v| v.kind),
+            shared.card.card(),
+            shared.parked_draft.is_some(),
+        );
+        if let Some(own) = own.as_ref().filter(|_| holds) {
             shared.held.push((card, own.clone()));
             return CardFate::Held;
         }
@@ -1487,15 +1527,12 @@ fn show_card_as(
             pill::answer_replaced(shared.card.card(), &card)
         };
         // Another kind of card in a command card's place: the command's step goes with its card
-        // (review of PR 355), so its timer can never hide the new one. A draft being edited is
-        // parked instead (issue 561, Q-3), read before the card is replaced.
+        // (review of PR 355), so its timer can never hide the new one. A Draft is parked instead
+        // (issue 561, Q-3; spec 577 R-8), read before the card is replaced.
         let dropped = if matches!(card, pill::Card::Command(_)) {
             None
         } else {
-            match shared.command.take() {
-                Some(step) => park_draft(&mut shared, step),
-                None => None,
-            }
+            take_or_park(app, &mut shared)
         };
         shared.card.show(card.clone(), update);
         let keyboard_back = had_key && !panel_may_become_key();
@@ -1609,13 +1646,55 @@ fn hold_card_keys(app: &AppHandle) {
             tauri::async_runtime::spawn(async move { card_key_event(&app, serial, event) });
         })
     };
-    let state = lock(app).card.hold_keys(
-        keys_of,
-        // An input method composing counts as typing: click to confirm.
-        || card_keys::typing_now() || !input_is_ascii(),
-        secure_input_on,
-        sink,
-    );
+    let state = {
+        let mut shared = lock(app);
+        // Spec 577 R-10, R-12a: a draft panel state's 60 s starts when it first holds keys.
+        let now = unix_ms();
+        let started = match shared.card.card() {
+            Some(pill::Card::Command(view))
+                if view.keys_until.is_none()
+                    && !keys_of(&pill::Card::Command(view.clone())).is_empty() =>
+            {
+                let mut view = view.clone();
+                pill::start_key_window(&mut view, now);
+                view.keys_until.is_some().then_some(view)
+            }
+            _ => None,
+        };
+        if let Some(view) = started {
+            shared.card.show(pill::Card::Command(view), true);
+        }
+        let state = shared.card.hold_keys(
+            keys_of,
+            // An input method composing counts as typing: click to confirm.
+            || card_keys::typing_now() || !input_is_ascii(),
+            secure_input_on,
+            sink,
+        );
+        if let Some(timer) = shared.key_window.take() {
+            timer.abort();
+        }
+        let window_ends = match shared.card.card() {
+            Some(pill::Card::Command(view)) if state.is_some() => view
+                .keys_until
+                .map(std::num::NonZeroU64::get)
+                .filter(|until| *until > now),
+            _ => None,
+        };
+        // Spec 577 R-12a, R-21: at the window's end the card's keys are declared again, so the
+        // tap goes then and not at the next key press. One timer, dropped with its card.
+        if let Some(until) = window_ends {
+            let handle = app.clone();
+            shared.key_window = Some(tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(until - now)).await;
+                hold_card_keys(&handle);
+                if !lock(&handle).card.keys().holding() {
+                    let _ = events::CardKeys("click".to_owned()).emit_to(&handle, PILL);
+                }
+            }));
+        }
+        state
+    };
     if let Some(state) = state {
         let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
     }
@@ -1898,13 +1977,71 @@ pub fn card_mail_draft(app: AppHandle, thread: String) -> Result<(), String> {
 }
 
 /// Takes the command card's step off the screen when `which` holds for it, ending it as
-/// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card).
-pub fn drop_command_if(app: &AppHandle, which: impl FnOnce(&crate::voice_commands::Step) -> bool) {
-    let dropped = lock(app).command.take_if(which);
+/// dropped (spec 381 R-2: the 0.3 switch turned off closes a Draft's card). A parked Draft it
+/// holds for is dropped too, and a "Writing a draft…" state closes with its write's result
+/// (spec 577 R-15b).
+pub fn drop_command_if(app: &AppHandle, which: impl Fn(&crate::voice_commands::Step) -> bool) {
+    let (dropped, parked, writing) = {
+        let mut shared = lock(app);
+        let parked = shared
+            .parked_draft
+            .take_if(|(step, _)| which(step))
+            .map(|(step, _)| step);
+        if parked.is_some() {
+            shared.draft_writes.unparked();
+            parked_changed(app, &shared, false);
+        }
+        let writing = writing_shown(&shared);
+        if writing {
+            shared.draft_writes.cancel();
+        }
+        (shared.command.take_if(&which), parked, writing)
+    };
+    if let Some(step) = parked {
+        crate::voice_commands::dropped(app, step);
+    }
+    let closes = dropped.is_some() || writing;
     if let Some(step) = dropped {
         crate::voice_commands::dropped(app, step);
+    }
+    if closes {
         settle(app);
     }
+}
+
+/// A Draft asked for (spec 577 R-5): with none written, shown or parked, its write's id, set
+/// under the lock that checked; otherwise the open Draft taken back to show again (`None`: its
+/// "Writing a draft…" state, which the caller builds).
+pub fn draft_asked(
+    app: &AppHandle,
+) -> Result<u64, Option<Box<(crate::voice_commands::Step, pill::CommandView)>>> {
+    let mut shared = lock(app);
+    // The Draft on the panel, refilled from its Edit form as a park would (R-8a).
+    let shown = pill::parked_draft(
+        shared.card.card(),
+        shared.command.current(),
+        shared.draft_buffer.as_ref(),
+    );
+    let parked = shared.parked_draft.is_some();
+    match shared.draft_writes.request(shown.is_some(), parked) {
+        Ok(id) => Ok(id),
+        Err(crate::mail_draft::OpenDraft::Shown) => {
+            Err(shared.command.take().zip(shown).map(Box::new))
+        }
+        Err(crate::mail_draft::OpenDraft::Parked) => {
+            let back = shared.parked_draft.take().map(Box::new);
+            shared.draft_writes.unparked();
+            parked_changed(app, &shared, false);
+            Err(back)
+        }
+        Err(crate::mail_draft::OpenDraft::Writing) => Err(None),
+    }
+}
+
+/// A write of the Draft already open starts (↵ on "Read this thread?", Retry): its id (spec 577
+/// R-15c).
+pub fn draft_write_begins(app: &AppHandle) -> u64 {
+    lock(app).draft_writes.begin()
 }
 
 /// The main button of an alert: Fix opens Settings where the fix is (R-36), Join a meeting's
@@ -1967,16 +2104,45 @@ pub(crate) fn dismiss_card(app: &AppHandle, serial: Option<u64>) -> bool {
     }
     // Esc on a command's card drops it: nothing more is written (R-19). Never a command whose
     // card came after the key's (#545).
-    let dropped = {
+    let (dropped, parked) = {
         let mut shared = lock(app);
         let shared = &mut *shared;
-        pill::command_dismissed(&shared.card, &mut shared.command, serial)
+        // Spec 577 R-15c: closing "Writing a draft…" ends that Draft: its write's result is
+        // dropped when it comes, and one already parked behind the state goes now (W3).
+        let parked =
+            if shared.card.answers(serial) && writing_shown(shared) && shared.draft_writes.cancel()
+            {
+                let parked = shared.parked_draft.take().map(|(step, _)| step);
+                parked_changed(app, shared, false);
+                parked
+            } else {
+                None
+            };
+        (
+            pill::command_dismissed(&shared.card, &mut shared.command, serial),
+            parked,
+        )
     };
-    if let Some(step) = dropped {
+    for step in [dropped, parked].into_iter().flatten() {
         crate::voice_commands::dropped(app, step);
     }
     settle_for(app, serial);
     true
+}
+
+/// Drop on a Draft (spec 577 R-15a, R-13a): only the Draft whose command serial the page sends,
+/// while its card is on the panel; one that another card replaced since keeps its own step.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn card_draft_drop(app: AppHandle, serial: u64) {
+    let Some(step) = lock(&app).command.take_for(serial) else {
+        return;
+    };
+    crate::voice_commands::dropped(&app, step);
+    settle_when(
+        &app,
+        |shared| matches!(shared.card.card(), Some(pill::Card::Command(view)) if view.serial == serial),
+    );
 }
 
 /// "Open in Chat" (spec 391, R-29; review of PR 398): the answer card leaves the screen, but its
@@ -2056,6 +2222,34 @@ fn arm_command_card(
     let event = crate::event_card::checking(&step);
     let replaced = {
         let mut shared = lock(app);
+        // Spec 577: a Draft write's result, delivered once (W2). One whose "Writing a draft…"
+        // state was closed is dropped (R-15c). A Draft is parked while a dictation runs, never
+        // turned into a notice (R-7c), and a finished one also while another card or the sheet
+        // holds the panel (R-7d); a parked one holds no keys when it shows (R-7e).
+        let result = view.write.take();
+        if let Some(id) = result
+            && !shared.draft_writes.delivered(id.get())
+        {
+            drop(shared);
+            crate::voice_commands::dropped(app, step);
+            return;
+        }
+        let own_writing = writing_shown(&shared);
+        let kind = result.and(shared.view.as_ref().map(|v| v.kind));
+        view = match pill::on_ready(view, shared.busy, kind, own_writing) {
+            pill::Ready::Show(view) => view,
+            pill::Ready::Park(parked) => {
+                if result.is_some() && own_writing {
+                    shared.draft_writes.parked_behind();
+                }
+                let refused = park(app, &mut shared, step, parked, false);
+                drop(shared);
+                if let Some(step) = refused {
+                    crate::voice_commands::dropped(app, step);
+                }
+                return;
+            }
+        };
         if shared.busy {
             // A dictation got in the way (review of PR 355): the step ends now, and its card shows
             // afterwards only as information.
@@ -2081,7 +2275,7 @@ fn arm_command_card(
         let (serial, replaced) = shared.command.arm(step);
         view.serial = serial;
         match (replaced, parked) {
-            (Some(step), Some(draft)) => park(&mut shared, step, draft),
+            (Some(step), Some(draft)) => park(app, &mut shared, step, draft, true),
             (replaced, _) => replaced,
         }
     };
@@ -2313,6 +2507,18 @@ pub fn card_draft_typed(app: AppHandle, serial: u64, to: String, subject: String
         subject,
         text,
     });
+    // Spec 577 R-12: typed in once, the Draft holds no keys for the rest of it.
+    if let Some(pill::Card::Command(view)) = shared.card.card()
+        && view.serial == serial
+        && let Some(draft) = view.draft.as_deref()
+        && !draft.typed
+    {
+        let mut view = view.clone();
+        if let Some(draft) = view.draft.as_mut() {
+            draft.typed = true;
+        }
+        shared.card.show(pill::Card::Command(view), true);
+    }
 }
 
 /// Leaves the Edit form: the card shows again (a view change, so the pill gives focus back),
@@ -2484,6 +2690,7 @@ fn settle_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) {
         Change::Show(view) => {
             if show_when(app, view, may).is_some() {
                 after_kept_panel(app);
+                rise_held_when_free(app);
             }
         }
         _ => {
@@ -2562,12 +2769,14 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
     sync_panel(app);
     // Last, so nothing above hides the card it shows (review of PR 535).
     if sheet_ended {
-        rise_held(app);
+        rise_held_when_free(app);
     }
     // Issue 561: what waited for the sheet or a card a dictation left on screen (its message, a
-    // parked draft, a fallback notice) rises once the panel is empty for good.
+    // parked draft, a fallback notice) rises once the panel is empty for good; then a card held
+    // while a Draft showed or was parked (spec 577 R-8f), once none is.
     if !replaced {
         after_kept_panel(app);
+        rise_held_when_free(app);
     }
     true
 }
@@ -2586,22 +2795,41 @@ fn after_kept_panel(app: &AppHandle) -> bool {
     let rises = {
         let mut shared = lock(app);
         let kind = shared.view.as_ref().map(|v| v.kind);
-        if pill::notice_waits(shared.busy, kind) {
+        // Spec 577 R-7c, A5: the parked Draft's own writing state gives way to it.
+        let parked = shared.parked_draft.is_some();
+        let pick = pill::kept_pick(
+            shared.busy,
+            kind,
+            parked && writing_shown(&shared),
+            shared.card_message.is_some(),
+            parked,
+            shared.fallback_notice.is_some(),
+        );
+        let Some(pick) = pick else {
             return false;
-        }
+        };
         shared.draft_buffer = None;
-        if let Some(message) = shared.card_message.take() {
-            Rises::Message(message)
-        } else if let Some((step, mut view)) = shared.parked_draft.take() {
-            // Armed under the same lock that saw no dictation, so a key-down in between cannot
-            // drop the parked step (second review of PR 568).
-            let (serial, replaced) = shared.command.arm(step);
-            view.serial = serial;
-            Rises::Draft(Box::new((view, replaced)))
-        } else if let Some(card) = shared.fallback_notice.take() {
-            Rises::Notice(card)
-        } else {
-            return false;
+        match pick {
+            pill::Kept::Message => match shared.card_message.take() {
+                Some(message) => Rises::Message(message),
+                None => return false,
+            },
+            pill::Kept::Draft => {
+                let Some((step, mut view)) = shared.parked_draft.take() else {
+                    return false;
+                };
+                shared.draft_writes.unparked();
+                parked_changed(app, &shared, false);
+                // Armed under the same lock that saw no dictation, so a key-down in between
+                // cannot drop the parked step (second review of PR 568).
+                let (serial, replaced) = shared.command.arm(step);
+                view.serial = serial;
+                Rises::Draft(Box::new((view, replaced)))
+            }
+            pill::Kept::Notice => match shared.fallback_notice.take() {
+                Some(card) => Rises::Notice(card),
+                None => return false,
+            },
         }
     };
     match rises {
@@ -2613,15 +2841,21 @@ fn after_kept_panel(app: &AppHandle) -> bool {
             }
             let serial = view.serial;
             let card = pill::Card::Command(view.clone());
-            // Refused after all (a key-down came in between): parked again, edits kept (second
-            // review of PR 568).
+            // Only on an empty panel or over its own writing state (spec 577 R-7c, A5, W1).
+            // Refused after all (a key-down or another card came in between): parked again,
+            // edits kept (second review of PR 568).
+            let free = |shared: &Shared| match shared.card.card() {
+                None => shared.view.as_ref().map(|v| v.kind) != Some(crate::sheet_panel::KIND),
+                Some(_) => writing_shown(shared),
+            };
             if matches!(
-                show_card_as(app, card, false, false, None, |_| true),
+                show_card_as(app, card, false, false, None, free),
                 CardFate::Refused
             ) {
                 let mut shared = lock(app);
                 if let Some(step) = shared.command.take_for(serial) {
                     shared.parked_draft.get_or_insert((step, view));
+                    parked_changed(app, &shared, false);
                 }
             }
         }
@@ -2630,30 +2864,53 @@ fn after_kept_panel(app: &AppHandle) -> bool {
     true
 }
 
-/// A draft's card is about to leave the panel for another card (issue 561, Q-3): while its Edit
-/// form is open, it is parked with what was typed, and its step with it, instead of being
-/// dropped. Called under the lock, before the card is replaced; returns the step to drop, if
-/// any (one not parked, or one the parked draft keeps out).
-fn park_draft(
-    shared: &mut Shared,
-    step: crate::voice_commands::Step,
-) -> Option<crate::voice_commands::Step> {
-    let current = shared.command.current();
-    match pill::parked_draft(shared.card.card(), current, shared.draft_buffer.as_ref()) {
-        Some(view) => park(shared, step, view),
+/// A command card is about to leave the panel for another card or the sheet (issue 561, Q-3;
+/// spec 577 R-8): a Draft, in its preview or its Edit form, is parked with what was typed, and
+/// its step with it, by the user's own action. Read before the step is taken and the card is
+/// replaced, under the lock; returns the step to drop, if any (one not a Draft, or one the
+/// parked Draft keeps out).
+fn take_or_park(app: &AppHandle, shared: &mut Shared) -> Option<crate::voice_commands::Step> {
+    let parked = pill::parked_draft(
+        shared.card.card(),
+        shared.command.current(),
+        shared.draft_buffer.as_ref(),
+    );
+    let step = shared.command.take()?;
+    match parked {
+        Some(view) => park(app, shared, step, view, true),
         None => Some(step),
     }
 }
 
 /// Parks a draft's step and card, unless a draft is parked already: that one is never dropped
-/// (spec 577 R-5a), and this one's step is returned to be dropped.
+/// (spec 577 R-5a), and this one's step is returned to be dropped. `quietly`: parked by the
+/// user's own action, so Hyper's mark lights without the moment (R-8e); a Draft that finished
+/// while he was elsewhere (R-7c, R-7d) plays it.
 fn park(
+    app: &AppHandle,
     shared: &mut Shared,
     step: crate::voice_commands::Step,
     view: pill::CommandView,
+    quietly: bool,
 ) -> Option<crate::voice_commands::Step> {
     shared.draft_buffer = None;
-    pill::park_into(&mut shared.parked_draft, (step, view)).map(|(step, _)| step)
+    let refused = pill::park_into(&mut shared.parked_draft, (step, view)).map(|(step, _)| step);
+    parked_changed(app, shared, quietly);
+    refused
+}
+
+/// Hyper's waiting mark follows the parking slot (spec 577 R-8e, AC-9): the parked Draft's key
+/// while it is parked, nothing once it comes back or ends. Under the lock that changed the slot,
+/// so two changes reach the mark in their order.
+fn parked_changed(app: &AppHandle, shared: &Shared, quietly: bool) {
+    let parked = shared.parked_draft.as_ref().map(|(step, _)| step);
+    crate::waiting_mark::parked(app, crate::mail_draft::parked_mark(parked), quietly);
+}
+
+/// Whether the card on the panel is a Draft's "Writing a draft…" state (spec 577 R-7c, R-15c).
+/// One Draft is written at a time (R-5), so it is the writing state of the write in flight.
+fn writing_shown(shared: &Shared) -> bool {
+    matches!(shared.card.card(), Some(pill::Card::Command(view)) if pill::is_writing(view))
 }
 
 /// Whether a pill view or a card is on the panel: changed with `Shared::view` (`set_view`) and
@@ -2677,6 +2934,13 @@ fn set_view(shared: &mut Shared, view: Option<View>) -> bool {
     // keyboard; only `card_draft_edit` gives it again, once its form is on screen. The ask box
     // keeps the cursor until the sheet ends (below). The caller hands key status back.
     update_key_holder(|holder| holder.after_view_change());
+    // Spec 577 R-21: the key window's timer goes with its card; a new card arms its own
+    // (`hold_card_keys`).
+    if view.as_ref().is_none_or(|v| v.kind != "card")
+        && let Some(timer) = shared.key_window.take()
+    {
+        timer.abort();
+    }
     PANEL_SHOWING.store(view.is_some(), Ordering::SeqCst);
     // Spec 391, R-3: whatever opens beside the native bubble (a pill, a card, the sheet) takes
     // its hover label away (review of PR 456).
@@ -3213,8 +3477,8 @@ pub fn bubble_clicked(app: &AppHandle) {
         )
     };
     match on_click(kind, busy, draft) {
-        // Spec 577 R-16: parking the Draft first is wired in slice 2; until then the sheet opens
-        // over it as over any card.
+        // Spec 577 R-16: the sheet's show parks the Draft first (`show_when`), as the shortcut's
+        // does; closing the sheet brings it back (`hide_as`).
         Click::OpenSheet | Click::ParkAndOpenSheet => {
             open_sheet(app, false);
         }

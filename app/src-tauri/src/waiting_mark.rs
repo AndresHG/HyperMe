@@ -18,6 +18,9 @@ static MARK: Mutex<Mark> = Mutex::new(Mark::new());
 /// Cards that rose on their own (R-30) and were held while the sheet was open (R-53) or left
 /// without an answer (R-31): each waits as its kind until Today is looked at or it is answered.
 static MISSED: Mutex<Vec<Unseen>> = Mutex::new(Vec::new());
+/// The parked Draft's item while a Draft is parked (spec 577 R-8e): set by the runtime when its
+/// parking slot changes.
+static PARKED: Mutex<Option<Unseen>> = Mutex::new(None);
 /// One read at a time, so an older read never lands after a newer one.
 static READ: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -95,13 +98,14 @@ fn read_then(app: &AppHandle, looked: Option<Group>) {
             }
             Err(_) => Vec::new(),
         };
-        let items = unseen_items(
+        let mut items = unseen_items(
             &crate::tasks::needs_ok_now(&app),
             &stale,
             &crate::dictionary::suggestion_waits(&app),
             crate::home::today_new(&app),
             &lock(&MISSED),
         );
+        items.extend(lock(&PARKED).clone());
         // Queued for the main thread while the mark is still locked, so sends reach the bubble
         // in the order the mark decided them (review of PR 535).
         let mut mark = lock(&MARK);
@@ -165,6 +169,38 @@ pub fn missed(app: &AppHandle, key: &str, kind: WaitingKind) {
     refresh(app);
 }
 
+/// The runtime's parking slot changed (spec 577 R-8e, AC-9): `now` is the parked Draft's item, or
+/// `None` once it came back or ended. `quietly`: parked by the owner's own action, so the mark
+/// lights without the moment; a Draft that finished while he was elsewhere plays it (R-7c,
+/// R-7d). Takes only this module's locks, so the runtime may call it under its own.
+pub fn parked(app: &AppHandle, now: Option<Unseen>, quietly: bool) {
+    let changed = park_item(&mut lock(&PARKED), &mut lock(&MARK), now, quietly);
+    if changed {
+        refresh(app);
+    }
+}
+
+/// [`parked`]'s change: the slot's new item, a quiet arrival for a park by the owner, and the old
+/// key's quiet arrival forgotten once its Draft left the slot. Returns whether anything changed.
+fn park_item(
+    slot: &mut Option<Unseen>,
+    mark: &mut Mark,
+    now: Option<Unseen>,
+    quietly: bool,
+) -> bool {
+    if *slot == now {
+        return false;
+    }
+    if let Some(old) = slot.as_ref() {
+        mark.forget_quiet(&old.key);
+    }
+    if let Some(item) = now.as_ref().filter(|_| quietly) {
+        mark.arrive_quietly(&item.key);
+    }
+    *slot = now;
+    true
+}
+
 /// Whether a held card's mark still waits: a look at Today ends it (R-53: it then no longer
 /// applies).
 pub fn is_missed(key: &str) -> bool {
@@ -187,6 +223,41 @@ pub fn answered(app: &AppHandle, key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 577 AC-9 (R-8e, R-7c, R-7d): a Draft he parked himself lights the mark without the
+    /// moment, one that finished while he was elsewhere plays it, and a quiet park whose Draft
+    /// came back before any read leaves nothing quiet for the next park.
+    #[test]
+    fn ac9_577_the_parking_slot_drives_the_mark() {
+        let draft = |thread: &str| Unseen {
+            key: format!("draft:{thread}"),
+            kind: WaitingKind::Other,
+            group: Group::Parked,
+        };
+        let read = |mark: &mut Mark, slot: &Option<Unseen>| {
+            mark.update(&slot.iter().cloned().collect::<Vec<_>>()).ring
+        };
+        let (mut slot, mut mark) = (None, Mark::default());
+        mark.update(&[]);
+        // Parked by his own "Hyper, …" command: quiet.
+        assert!(park_item(&mut slot, &mut mark, Some(draft("t1")), true));
+        assert_eq!(read(&mut mark, &slot), Some((true, false)));
+        // The same slot again changes nothing; restored, the mark goes off.
+        assert!(!park_item(&mut slot, &mut mark, Some(draft("t1")), true));
+        assert!(park_item(&mut slot, &mut mark, None, false));
+        read(&mut mark, &slot);
+        assert!(!mark.on());
+        // Finished during a dictation (R-7c): it plays.
+        park_item(&mut slot, &mut mark, Some(draft("t2")), false);
+        assert_eq!(read(&mut mark, &slot), Some((true, true)));
+        // Parked quietly, back before a read took it in, then parked as it finished elsewhere.
+        park_item(&mut slot, &mut mark, None, false);
+        read(&mut mark, &slot);
+        park_item(&mut slot, &mut mark, Some(draft("t3")), true);
+        park_item(&mut slot, &mut mark, None, false);
+        park_item(&mut slot, &mut mark, Some(draft("t3")), false);
+        assert_eq!(read(&mut mark, &slot), Some((true, true)));
+    }
 
     /// R-17, D-16: each source becomes one unseen item of its kind and group, keyed so the same
     /// thing keeps its key across reads.
