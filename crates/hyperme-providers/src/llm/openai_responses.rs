@@ -12,8 +12,10 @@
 //!   `max_output_tokens`, `stream`.
 //! - `store: false` on every request (R-61), so OpenAI keeps nothing; reasoning then comes back
 //!   only as `encrypted_content` on `reasoning` items. `include: ["reasoning.encrypted_content"]`
-//!   is sent as R-14 asks; the reasoning guide says it is now a legacy value the API still
-//!   accepts and no longer requires. The guide: "pass back the reasoning items returned with the
+//!   is sent as R-14 asks, except on stage 3's required call, which is never a tool loop and
+//!   sends `parallel_tool_calls: false` instead (spec 27, R-10; issue #547). The reasoning guide
+//!   says `include` is now a legacy value the API still accepts and no longer requires. The
+//!   guide: "pass back the reasoning items returned with the
 //!   function calls along with the tool outputs", so a reasoning item goes back in `input` as it
 //!   came, before its function calls.
 //! - The conversation-state guide (checked 6 December 2026): "For stateless reasoning-model
@@ -123,8 +125,11 @@ impl OpenAiResponses {
             "model": self.model,
             "input": input,
             "store": false,
-            "include": ["reasoning.encrypted_content"],
         });
+        // A required call is never a tool loop, so it has no thinking to pass back (R-14).
+        if request.tool_choice != ToolChoice::Required {
+            body["include"] = json!(["reasoning.encrypted_content"]);
+        }
         if !request.system.is_empty() {
             body["instructions"] = json!(request.system);
         }
@@ -151,7 +156,10 @@ impl OpenAiResponses {
                 .collect();
             match request.tool_choice {
                 ToolChoice::Auto => {}
-                ToolChoice::Required => body["tool_choice"] = json!("required"),
+                ToolChoice::Required => {
+                    body["tool_choice"] = json!("required");
+                    body["parallel_tool_calls"] = json!(false);
+                }
                 ToolChoice::None => body["tool_choice"] = json!("none"),
             }
         }

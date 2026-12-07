@@ -1,17 +1,19 @@
 //! Slice 4 of specs/27-voice-commands: stages 2 and 3 over the OpenAI-compatible client,
 //! against a local chat server. Tests cite the slice's criteria on issue #279 (AC-4d to AC-4f,
-//! AC-9). No test calls a paid API or needs a key.
+//! AC-9). Since spec 560's slice 2 the models are the provider layer's chat completions client,
+//! and every test here passes unchanged over it (AC-22). No test calls a paid API or needs a key.
 
 use std::time::Duration;
 
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::{Refusal, ToolRegistry};
-use hyperme_core::config::Config;
+use hyperme_core::config::{Config, ReasoningWire};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use hyperme_core::traits::ErrorKind;
 use hyperme_providers::any;
-use hyperme_providers::commands::ChatModel;
+use hyperme_providers::commands::StageModel;
+use hyperme_providers::llm::{AnyModel, OpenAiChat};
 use serde_json::{Value, json};
 
 mod chat_server;
@@ -19,8 +21,17 @@ use chat_server::*;
 
 const KEY: &str = "not-a-real-key-for-tests";
 
-fn model(endpoint: &str) -> ChatModel {
-    ChatModel::new("groq", endpoint, "openai/gpt-oss-20b", "low", KEY).unwrap()
+/// A chat completions model sending `reasoning_effort` `effort`, or no such field.
+fn chat(provider: &str, endpoint: &str, model: &str, effort: Option<&str>) -> StageModel {
+    let reasoning = effort.map_or(ReasoningWire::Omit, |e| ReasoningWire::Effort(e.to_owned()));
+    StageModel::new(
+        AnyModel::Chat(OpenAiChat::new(provider, endpoint, model, KEY).unwrap()),
+        reasoning,
+    )
+}
+
+fn model(endpoint: &str) -> StageModel {
+    chat("groq", endpoint, "openai/gpt-oss-20b", Some("low"))
 }
 
 /// A chat answer with one tool call whose arguments are `arguments`, a JSON string.
@@ -70,9 +81,9 @@ fn world() -> World {
 
 fn stages<'a>(
     w: &'a World,
-    classifier: &'a ChatModel,
-    fields: &'a ChatModel,
-) -> Stages<'a, ChatModel, ChatModel> {
+    classifier: &'a StageModel,
+    fields: &'a StageModel,
+) -> Stages<'a, StageModel, StageModel> {
     Stages {
         registry: &w.registry,
         table: &w.table,
@@ -246,7 +257,7 @@ async fn the_fallback_answers_a_500() {
     )
     .await;
     let fields = model(&main);
-    let fallback = ChatModel::new("openai", &other, "gpt-6-luna", "off", KEY).unwrap();
+    let fallback = chat("openai", &other, "gpt-6-luna", None);
     let w = world();
     let stages = Stages {
         fallback: Some(&fallback),

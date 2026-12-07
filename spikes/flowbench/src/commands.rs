@@ -5,7 +5,7 @@
 //! table of the default config (stage 1), the classifier on the cleanup model when no row
 //! decides (stage 2), and one tool-calling request over the row's tools (stage 3), with the
 //! app's prompts, tool schemas, schema check, one retry of an invalid answer, and date check.
-//! The models are the app's [`ChatModel`], so the requests are the ones that ship. Each case
+//! The models are the app's [`StageModel`], so the requests are the ones that ship. Each case
 //! names the tool it expects, and for tasks how many and which day; the report counts right
 //! tools, right days, wrong tools, commands pasted as dictation (the worst miss), invalid calls
 //! and failures, beside p50 and p90 times.
@@ -33,12 +33,11 @@ use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::route::{Route, route};
 use hyperme_core::commands::stages::{CommandModel, Context, ModelAnswer, Stages, Understood};
 use hyperme_core::commands::tools::{Tool, ToolRegistry};
-use hyperme_core::config::{Config, DEFAULT_CONFIG};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, ReasoningWire};
 use hyperme_core::tasks::DayRules;
 use hyperme_core::traits::{Error, ErrorKind};
-use hyperme_providers::commands::{
-    ChatModel, FieldsModel, MessagesModel, ResponsesModel, TokenUsage,
-};
+use hyperme_providers::commands::{StageModel, TokenUsage};
+use hyperme_providers::llm::{AnthropicMessages, AnyModel, OpenAiChat, OpenAiResponses};
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time};
 use tokio::time::Instant;
@@ -148,10 +147,10 @@ openai-responses or anthropic-messages"
 /// The app's chat model for `provider:model[:effort]`, with its key from the provider's
 /// variable, and a label for the report. The model name comes from the command line only. Stage
 /// 2 is always a chat model: it runs on the cleanup provider (C-8).
-pub fn chat_model(spec: &str) -> Result<(String, ChatModel)> {
+pub fn chat_model(spec: &str) -> Result<(String, StageModel)> {
     let candidate = candidate(spec)?;
-    match candidate.model {
-        FieldsModel::Chat(model) => Ok((candidate.label, model)),
+    match candidate.model.inner() {
+        AnyModel::Chat(_) => Ok((candidate.label, candidate.model)),
         _ => bail!("{spec}: stage 2 runs on a chat provider, as the app's cleanup does"),
     }
 }
@@ -161,7 +160,7 @@ pub fn chat_model(spec: &str) -> Result<(String, ChatModel)> {
 pub struct Candidate {
     pub label: String,
     pub provider: String,
-    pub model: FieldsModel,
+    pub model: StageModel,
 }
 
 /// The stage 3 models of `specs`, and a line for each one left out because its provider's key
@@ -203,15 +202,29 @@ pub fn candidate(spec: &str) -> Result<Candidate> {
         }
     }
     let label = format!("{provider} {model}, effort {effort}");
-    let built =
-        match provider {
-            "openai-responses" => ResponsesModel::new(provider, base_url, model, effort, &key)
-                .map(FieldsModel::Responses),
-            "anthropic-messages" => MessagesModel::new(provider, base_url, model, effort, &key)
-                .map(FieldsModel::Messages),
-            _ => ChatModel::new(provider, base_url, model, effort, &key).map(FieldsModel::Chat),
+    // The bench's effort words, sent as they were before the app's provider layer: OpenAI's
+    // word, or no field for `off`; on Messages `off` turns thinking off, `between-tools` is
+    // Sonnet 5.5's way, and another word is adaptive thinking at that effort.
+    let openai = |effort: &str| match effort {
+        "off" => ReasoningWire::Omit,
+        word => ReasoningWire::Effort(word.to_owned()),
+    };
+    let built = match provider {
+        "openai-responses" => OpenAiResponses::new(provider, base_url, model, &key)
+            .map(|m| StageModel::new(AnyModel::Responses(m), openai(effort))),
+        "anthropic-messages" => {
+            let thinking = match effort {
+                "off" => ReasoningWire::Disabled,
+                "between-tools" => ReasoningWire::BetweenTools,
+                level => ReasoningWire::Adaptive(level.to_owned()),
+            };
+            AnthropicMessages::new(provider, base_url, model, &key)
+                .map(|m| StageModel::new(AnyModel::Messages(m), thinking))
         }
-        .map_err(|e| anyhow!("{spec}: {}", e.message))?;
+        _ => OpenAiChat::new(provider, base_url, model, &key)
+            .map(|m| StageModel::new(AnyModel::Chat(m), openai(effort))),
+    }
+    .map_err(|e| anyhow!("{spec}: {}", e.message))?;
     Ok(Candidate {
         label,
         provider: provider.to_owned(),
@@ -694,7 +707,7 @@ struct Outcome {
 pub struct Options<'a> {
     pub world: &'a World,
     pub fixtures: &'a [Fixture],
-    pub classifier: &'a (String, ChatModel),
+    pub classifier: &'a (String, StageModel),
     pub fields: &'a [Candidate],
     /// Rows left out for want of a key, named in the report.
     pub skipped: &'a [String],
@@ -714,8 +727,8 @@ pub struct Options<'a> {
 /// answer for this case once a model has had it.
 async fn one(
     world: &World,
-    classifier: &ChatModel,
-    fields: &FieldsModel,
+    classifier: &StageModel,
+    fields: &StageModel,
     context: &Context,
     fixture: &Fixture,
     routing: &Routing,
@@ -1194,7 +1207,10 @@ mod tests {
         answers: Vec<String>,
     ) -> (Scored, Vec<String>) {
         let (base, handle) = testserver::serve(answers).await;
-        let model = ChatModel::new("openai", &base, "gpt-6-luna", "none", "test-key").unwrap();
+        let model = StageModel::new(
+            AnyModel::Chat(OpenAiChat::new("openai", &base, "gpt-6-luna", "test-key").unwrap()),
+            ReasoningWire::Effort("none".to_owned()),
+        );
         let fixture = Fixture {
             id: "t".to_owned(),
             lang: "en".to_owned(),
@@ -1204,8 +1220,9 @@ mod tests {
             text: text.to_owned(),
             selection: None,
         };
-        let fields = FieldsModel::Chat(
-            ChatModel::new("openai", &base, "gpt-6-luna", "none", "test-key").unwrap(),
+        let fields = StageModel::new(
+            AnyModel::Chat(OpenAiChat::new("openai", &base, "gpt-6-luna", "test-key").unwrap()),
+            ReasoningWire::Effort("none".to_owned()),
         );
         let routing: Routing = Mutex::new(HashMap::new());
         let outcome = one(&world(), &model, &fields, &context(), &fixture, &routing).await;
@@ -1386,8 +1403,11 @@ mod tests {
         }
     }
 
-    fn chat(base: &str) -> ChatModel {
-        ChatModel::new("openai", base, "gpt-6-luna", "none", "test-key").unwrap()
+    fn chat(base: &str) -> StageModel {
+        StageModel::new(
+            AnyModel::Chat(OpenAiChat::new("openai", base, "gpt-6-luna", "test-key").unwrap()),
+            ReasoningWire::Effort("none".to_owned()),
+        )
     }
 
     // Issue #547: a rate limit in stage 3 is a failed case that says so, with no tokens.
@@ -1403,7 +1423,7 @@ mod tests {
         let outcome = one(
             &world(),
             &chat(&base),
-            &FieldsModel::Chat(chat(&base)),
+            &chat(&base),
             &context(),
             &fixture("Hyper, add a task to check the mark today"),
             &routing,
@@ -1429,7 +1449,7 @@ mod tests {
         )])
         .await;
         let routing: Routing = Mutex::new(HashMap::new());
-        let fields = FieldsModel::Chat(chat(&base));
+        let fields = chat(&base);
         let outcome = one(
             &world(),
             &chat(&base),
@@ -1486,7 +1506,7 @@ mod tests {
         let first = one(
             &world(),
             &classifier,
-            &FieldsModel::Chat(chat(&base)),
+            &chat(&base),
             &context(),
             &case,
             &routing,
@@ -1495,7 +1515,7 @@ mod tests {
         let second = one(
             &world(),
             &classifier,
-            &FieldsModel::Chat(chat(&base)),
+            &chat(&base),
             &context(),
             &case,
             &routing,
@@ -1526,7 +1546,7 @@ mod tests {
             let outcome = one(
                 &world(),
                 &classifier,
-                &FieldsModel::Chat(chat(&base)),
+                &chat(&base),
                 &context(),
                 &case,
                 &routing,

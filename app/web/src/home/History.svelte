@@ -42,16 +42,23 @@
   });
   // #370, AC-4: closing the details with an edited correction asks first.
   let keepEditingButton = $state<HTMLButtonElement>();
+  // #375, AC-2: Save is the quit question's default button.
+  let saveQuitButton = $state<HTMLButtonElement>();
   let detailsView = $state<HistoryDetails>();
   $effect(() => {
-    if (asking !== null) keepEditingButton?.focus();
+    if (asking === 'quit') saveQuitButton?.focus();
+    else if (asking !== null) keepEditingButton?.focus();
   });
   // A correction kept while History was away opens again on its dictation (#370).
   let kept = $state<Item | null>(null);
+  // #375: the kept dictation could not be read. Not a deletion: the correction stays, and a
+  // waiting quit still asks, without the details behind it.
+  let readFailed = $state(false);
   const opening = draft.id;
   if (opening !== null) {
     details = opening;
-    // A dictation deleted meanwhile takes its correction with it: nothing is left open.
+    // A dictation deleted meanwhile takes its correction with it: nothing is left open (a waiting
+    // quit then ends at once, draft.svelte.ts).
     const gone = () => {
       if (itemOf(opening)) return;
       if (stateOf(opening).mode?.kind === 'correct') stateOf(opening).mode = null;
@@ -62,7 +69,7 @@
     commands
       .homeItem(opening)
       .then((item) => (item ? (kept = item) : gone()))
-      .catch(gone);
+      .catch(() => (readFailed = true));
   }
   let before: [number, number] | null = null;
   let done = false;
@@ -281,6 +288,13 @@
         agreeFor = id;
         return;
       }
+      // #375, AC-3: saved from the quit question, HyperMe now quits.
+      // A quit that came again during this save ends here too, once.
+      if (quitAfterSave) {
+        draft.quitting = null;
+        void commands.homeQuit();
+      }
+      quitAfterSave = false;
       state.mode = null;
       draft.id = null;
       details = null;
@@ -299,6 +313,7 @@
       await select(id);
       list?.row(id)?.focus();
     } catch (error) {
+      quitAfterSave = false;
       // home_correct says what the user can act on, or a plain message with the detail in the
       // log (spec 267, GT-5: the page never says "sample").
       say(id, String(error), true);
@@ -311,8 +326,14 @@
   // out of it comes here: Cancel and Esc in the editor end the edit and keep the sheet; Done, Esc
   // and a click outside close the sheet; closing the window closes it. Unchanged, it just goes;
   // changed, it asks first, and Discard then does what was asked.
-  type Exit = 'edit' | 'sheet' | 'window';
+  // #375: quitting HyperMe asks too, with Save beside Discard.
+  type Exit = 'edit' | 'sheet' | 'window' | 'quit';
   let asking = $state<Exit | null>(null);
+  // Save in the quit question: the save, with its own questions, ends in the quit; a cancel or a
+  // failure on the way keeps HyperMe running (AC-3).
+  let quitAfterSave = false;
+  // The question's words: a restart (Settings' Restart, an installed update) or a quit (AC-7).
+  let restarting = $state(false);
 
   function leave(exit: Exit) {
     if (asking !== null || agreeFor !== null || noTextFor !== null) return;
@@ -328,6 +349,7 @@
     if (draft.id !== null && stateOf(draft.id).mode?.kind === 'correct') stateOf(draft.id).mode = null;
     draft.id = null;
     if (exit === 'window') return closeWindow();
+    if (exit === 'quit') return void commands.homeQuit();
     if (exit === 'edit') {
       await tick();
       detailsView?.focusAfterEdit();
@@ -342,17 +364,52 @@
   async function keepEditing() {
     asking = null;
     draft.closing = false;
+    draft.quitting = null;
+    quitAfterSave = false;
     await tick();
     detailsView?.focusEditor();
   }
 
   function discard() {
     // A close of the window that came while this question was open is honoured too.
-    const exit = draft.closing ? 'window' : asking;
+    const exit = asking === 'quit' ? 'quit' : draft.closing ? 'window' : asking;
     asking = null;
     draft.closing = false;
+    draft.quitting = null;
     if (exit) finish(exit);
   }
+
+  function saveAndQuit() {
+    asking = null;
+    // A save (⌘↵) already on its way, even from History before it closed: the quit keeps waiting,
+    // and ends when that save lands (draft.svelte.ts) or asks again if it fails (AC-3, AC-10).
+    if (draft.saving) return;
+    draft.quitting = null;
+    // A save (⌘↵) that finished meanwhile left nothing to save: HyperMe ends now.
+    if (!changed() || draft.id === null) return void commands.homeQuit();
+    quitAfterSave = true;
+    sendCorrect(draft.id, false);
+  }
+
+  // Quit with a changed correction (draft.svelte.ts, #375, AC-2): its question replaces any other.
+  // From another section it waits for the details to show, so it opens on top of them.
+  $effect(() => {
+    // A quit that ended with nothing to save (draft.svelte.ts) takes its question with it.
+    if (!draft.quitting) {
+      if (asking === 'quit') asking = null;
+      return;
+    }
+    // A second quit or restart while the question is open: the words follow what Rust will do.
+    restarting = draft.quitting === 'restart';
+    // A save on its way asks nothing: it ends the quit when it lands, and only a failed save asks
+    // (AC-3, AC-10). The question never reopens over a Save already pressed.
+    if (draft.saving || asking === 'quit') return;
+    if (detailsItem === undefined && !(readFailed && draft.id === opening)) return;
+    agreeFor = null;
+    noTextFor = null;
+    closeSettings();
+    asking = 'quit';
+  });
 
   // The window asked to close with a changed correction (draft.svelte.ts): ask here, on top. The
   // one-time agreement steps aside (nothing written, as Not now) and Settings closes, so the
@@ -570,15 +627,27 @@
   </div>
 </Sheet>
 
-<Sheet bind:open={() => asking !== null, (open) => !open && keepEditing()} label="Discard correction" size="alert">
-  <div class="agree" id="discard">
-    <h2>Discard your correction?</h2>
-    <p>The text you changed is not saved as ground truth.</p>
-    <div class="buttons">
-      <Button onclick={discard}>Discard</Button>
-      <Button variant="primary" bind:ref={keepEditingButton} onclick={keepEditing}>Keep editing</Button>
+<Sheet bind:open={() => asking !== null, (open) => !open && keepEditing()} label={asking === 'quit' ? (restarting ? 'Save before restarting' : 'Save before quitting') : 'Discard correction'} size="alert">
+  {#if asking === 'quit'}
+    <div class="agree" id="quit">
+      <h2>Save your correction before {restarting ? 'restarting' : 'quitting'}?</h2>
+      <p>The text you changed is not saved as ground truth yet.</p>
+      <div class="buttons">
+        <Button onclick={keepEditing}>Cancel</Button>
+        <Button onclick={discard}>Discard</Button>
+        <Button variant="primary" bind:ref={saveQuitButton} onclick={saveAndQuit}>Save</Button>
+      </div>
     </div>
-  </div>
+  {:else}
+    <div class="agree" id="discard">
+      <h2>Discard your correction?</h2>
+      <p>The text you changed is not saved as ground truth.</p>
+      <div class="buttons">
+        <Button onclick={discard}>Discard</Button>
+        <Button variant="primary" bind:ref={keepEditingButton} onclick={keepEditing}>Keep editing</Button>
+      </div>
+    </div>
+  {/if}
 </Sheet>
 
 <Menu

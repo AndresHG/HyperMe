@@ -34,7 +34,7 @@ use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
 use super::{arguments, cut_off, read_events, reported, send, test_request, unsendable, whole};
-use crate::chat::{ANTHROPIC_LAYER_VERSION, ChatHost};
+use crate::chat::ChatHost;
 
 /// The output cap when a request sets none (the API requires one): room for thinking and a short
 /// answer.
@@ -75,7 +75,7 @@ impl AnthropicMessages {
     /// A model on its own host (R-7). `key` comes from the keychain.
     pub fn new(provider: &str, endpoint: &str, model: &str, key: &str) -> Result<Self, Error> {
         Ok(AnthropicMessages {
-            host: ChatHost::anthropic_at(provider, endpoint, key, ANTHROPIC_LAYER_VERSION)?,
+            host: ChatHost::anthropic(provider, endpoint, key)?,
             model: model.to_owned(),
         })
     }
@@ -157,12 +157,17 @@ impl AnthropicMessages {
                 })
                 .collect();
             // A forced tool skips or refuses thinking, so only a request that does not think
-            // forces one (spec 27, R-10; R-15).
+            // forces one; one that thinks lets the model choose, and stage 3 asks again once
+            // when it calls none (spec 27, R-10; R-15). Either way, one call at most.
             match request.tool_choice {
                 ToolChoice::Required if request.reasoning == ReasoningWire::Disabled => {
-                    body["tool_choice"] = json!({"type": "any"});
+                    body["tool_choice"] = json!({"type": "any", "disable_parallel_tool_use": true});
                 }
-                ToolChoice::Required | ToolChoice::Auto => {}
+                ToolChoice::Required => {
+                    body["tool_choice"] =
+                        json!({"type": "auto", "disable_parallel_tool_use": true});
+                }
+                ToolChoice::Auto => {}
                 // The tools stay defined beside earlier calls; the model may call none.
                 ToolChoice::None => body["tool_choice"] = json!({"type": "none"}),
             }

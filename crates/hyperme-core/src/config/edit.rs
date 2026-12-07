@@ -316,7 +316,48 @@ pub fn choose_task_model(
         out.push('\n');
     }
     Config::parse(&out, path)?;
+    drop_if_default(out, task)
+}
+
+/// `text` without `[models.<task>]` when that task's own model is the default's whole: its
+/// provider, model, level and endpoint (spec 560, R-51). The task then uses the default, as it
+/// did with the section, and the file says so.
+fn drop_if_default(text: String, task: Task) -> Result<String, ConfigError> {
+    let path = Path::new("config.toml");
+    if !Config::parse(&text, path)?.uses_default_model(task) {
+        return Ok(text);
+    }
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let Some((start, end)) = section_body(&lines, &task.section()) else {
+        return Ok(text);
+    };
+    // The header, and the settings under it, set or commented out; other comments stay, as they
+    // may speak of what follows.
+    let kept: Vec<String> = lines
+        .drain(start - 1..end)
+        .skip(1)
+        .filter(|line| {
+            let line = line.trim();
+            let line = line.strip_prefix('#').map_or(line, str::trim_start);
+            !line.is_empty() && !line.split_once('=').is_some_and(|(key, _)| bare_key(key))
+        })
+        .collect();
+    lines.splice(start - 1..start - 1, kept);
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    let out = joined(&lines, &text);
+    Config::parse(&out, path)?;
     Ok(out)
+}
+
+/// Whether `key` is a TOML bare key, as a setting's line starts with one.
+fn bare_key(key: &str) -> bool {
+    let key = key.trim();
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// Sets the reasoning level of the model `task` uses, as Settings' effort menu does: in its own
@@ -340,12 +381,13 @@ pub fn set_task_reasoning(text: &str, task: Task, reasoning: &str) -> Result<Str
     if section_body(&lines, &task.section()).is_none()
         && catalogue != Some(current.endpoint.as_str())
     {
-        return set_value(
+        let out = set_value(
             &out,
             &task.section(),
             "endpoint",
             &quoted(&current.endpoint),
-        );
+        )?;
+        return drop_if_default(out, task);
     }
     Ok(out)
 }
