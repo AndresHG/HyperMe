@@ -749,7 +749,8 @@ mod tests {
     fn ac7_577_every_replacement_path_parks_the_draft_first() {
         let runtime = include_str!("runtime.rs");
         let park = body(runtime, "fn take_or_park(");
-        assert!(park.find("pill::parked_draft(") < park.find("command.take()"));
+        let read = park.find("pill::parked_draft(").expect("the park is read");
+        assert!(read < park.find("command.take()").expect("the step is taken"));
         let card = body(runtime, "fn show_card_as(");
         assert!(card.contains("take_or_park(app, &mut shared)"));
         let sheet = body(runtime, "fn show_when(");
@@ -758,7 +759,14 @@ mod tests {
             .expect("the sheet parks");
         assert!(parks < sheet.find("card_replaced(&mut shared)").unwrap());
         let command = body(runtime, "fn arm_command_card(");
-        assert!(command.find("pill::parked_draft(") < command.find("command.arm(step)"));
+        let read = command
+            .find("pill::parked_draft(")
+            .expect("the park is read");
+        assert!(
+            read < command
+                .find("command.arm(step)")
+                .expect("the step is armed")
+        );
         // The page's Edit form typing marks the Draft typed (R-12).
         assert!(body(runtime, "pub fn card_draft_typed(").contains("draft.typed = true"));
     }
