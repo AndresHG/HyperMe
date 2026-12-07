@@ -630,8 +630,11 @@ test('history-correct-quit-discard', async ({ page }) => {
 // installed update ask the same question in its own words; Discard then restarts.
 test('history-correct-restart', async ({ page }) => {
   await startCorrect(page);
-  await page.evaluate(() => window.__mockEmit('home://quit', 'restart'));
   const ask = page.locator('#quit');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(ask.locator('h2')).toHaveText('Save your correction before quitting?');
+  // A restart that comes while the question is open: its words follow what Discard will do.
+  await page.evaluate(() => window.__mockEmit('home://quit', 'restart'));
   await expect(ask.locator('h2')).toHaveText('Save your correction before restarting?');
   await ask.getByRole('button', { name: 'Discard' }).click();
   await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
@@ -662,6 +665,43 @@ test('history-correct-quit-gone', async ({ page }) => {
   });
   await expect.poll(() => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(1);
   await expect(page.locator('#quit')).toHaveCount(0);
+});
+
+// #375, AC-10: a ⌘↵ save still on its way when a quit comes from another section: History comes
+// back, the save then finishes, and HyperMe ends once, with no question left showing.
+test('history-correct-quit-save-lands', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockOverrides = {
+      home_correct: ({ text }) => new Promise((resolve) => (window.__saveLands = () => resolve({ outcome: 'saved', text, changed: true }))),
+    };
+  });
+  const quits = () => page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length);
+  const editor = await startCorrect(page);
+  await editor.press('Meta+Enter');
+  await expect.poll(() => page.evaluate(() => typeof window.__saveLands)).toBe('function');
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => window.__mockEmit('home://quit', 'quit'));
+  await expect(page.locator('#details')).toBeVisible();
+  await page.evaluate(() => window.__saveLands());
+  await expect.poll(quits).toBe(1);
+  await expect(page.locator('#quit')).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(await quits()).toBe(1);
+});
+
+// #375, AC-2: the kept dictation cannot be read while a quit waits (and is not in the list
+// shown): a failed read is not a deleted dictation, so the correction is kept and the question
+// still asks; nothing quits unasked.
+test('history-correct-quit-read-fails', async ({ page }) => {
+  await startCorrect(page);
+  await page.keyboard.press('Meta+1');
+  await page.evaluate(() => {
+    const page = window.__fixtureHomePage.filter((i) => i.id !== 3);
+    window.__mockOverrides = { home_page: page, home_item: () => { throw 'The history could not be read.'; } };
+    window.__mockEmit('home://quit', 'quit');
+  });
+  await expect(page.locator('#quit')).toBeVisible();
+  expect(await page.evaluate(() => window.__mockCalls.filter((c) => c === 'home_quit').length)).toBe(0);
 });
 
 // #370: a kept correction whose dictation was deleted meanwhile leaves nothing open: History's

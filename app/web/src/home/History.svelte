@@ -51,26 +51,25 @@
   });
   // A correction kept while History was away opens again on its dictation (#370).
   let kept = $state<Item | null>(null);
+  // #375: the kept dictation could not be read. Not a deletion: the correction stays, and a
+  // waiting quit still asks, without the details behind it.
+  let readFailed = $state(false);
   const opening = draft.id;
   if (opening !== null) {
     details = opening;
-    // A dictation deleted meanwhile takes its correction with it: nothing is left open.
+    // A dictation deleted meanwhile takes its correction with it: nothing is left open (a waiting
+    // quit then ends at once, draft.svelte.ts).
     const gone = () => {
       if (itemOf(opening)) return;
       if (stateOf(opening).mode?.kind === 'correct') stateOf(opening).mode = null;
       if (draft.id === opening) draft.id = null;
       if (details === opening) details = null;
       draft.closing = false;
-      // #375, AC-10: a quit that brought History back finds nothing to save: it goes ahead.
-      if (draft.quitting) {
-        draft.quitting = null;
-        void commands.homeQuit();
-      }
     };
     commands
       .homeItem(opening)
       .then((item) => (item ? (kept = item) : gone()))
-      .catch(gone);
+      .catch(() => (readFailed = true));
   }
   let before: [number, number] | null = null;
   let done = false;
@@ -290,7 +289,11 @@
         return;
       }
       // #375, AC-3: saved from the quit question, HyperMe now quits.
-      if (quitAfterSave) void commands.homeQuit();
+      // A quit that came again during this save ends here too, once.
+      if (quitAfterSave) {
+        draft.quitting = null;
+        void commands.homeQuit();
+      }
       quitAfterSave = false;
       state.mode = null;
       draft.id = null;
@@ -388,11 +391,17 @@
   // Quit with a changed correction (draft.svelte.ts, #375, AC-2): its question replaces any other.
   // From another section it waits for the details to show, so it opens on top of them.
   $effect(() => {
-    if (!draft.quitting || detailsItem === undefined || asking === 'quit') return;
+    // A quit that ended with nothing to save (draft.svelte.ts) takes its question with it.
+    if (!draft.quitting) {
+      if (asking === 'quit') asking = null;
+      return;
+    }
+    // A second quit or restart while the question is open: the words follow what Rust will do.
+    restarting = draft.quitting === 'restart';
+    if ((detailsItem === undefined && !readFailed) || asking === 'quit') return;
     agreeFor = null;
     noTextFor = null;
     closeSettings();
-    restarting = draft.quitting === 'restart';
     asking = 'quit';
   });
 

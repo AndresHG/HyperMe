@@ -49,6 +49,13 @@ $effect.root(() => {
   const dirty = $derived(changed());
   // #375, AC-1: Rust decides a quit without asking the page.
   $effect(() => void commands.homeDraftChanged(dirty));
+  // #375, AC-10: a quit waiting for History's question with nothing changed any more (a save
+  // landed, the dictation was deleted) ends at once, so no question shows up later by itself.
+  $effect(() => {
+    if (!draft.quitting || dirty) return;
+    draft.quitting = null;
+    void commands.homeQuit();
+  });
   $effect(() => {
     if (!dirty) return;
     const off = getCurrentWindow().onCloseRequested((e) => {
