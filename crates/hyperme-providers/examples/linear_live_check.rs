@@ -191,6 +191,15 @@ impl hyperme_core::tasks::TaskStore for CountingTasks {
     async fn reopen(&self, _: i64) -> Result<(), hyperme_core::tasks::TaskError> {
         Ok(())
     }
+    async fn reopen_arrived(
+        &self,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: time::Date,
+    ) -> Result<bool, hyperme_core::tasks::TaskError> {
+        Ok(false)
+    }
     async fn open(&self) -> Result<Vec<hyperme_core::tasks::Task>, hyperme_core::tasks::TaskError> {
         Ok(Vec::new())
     }

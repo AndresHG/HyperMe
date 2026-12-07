@@ -895,10 +895,22 @@ pub async fn pull_mail<C: ToolCaller, T: TaskStore>(
             if !thread.to_answer && !was_waiting {
                 continue;
             }
-            tasks
+            let id = tasks
                 .upsert_mirror(reply(thread), (!thread.to_answer).then_some(at_ms))
                 .await
                 .map_err(|e| e.to_string())?;
+            // Waiting again with a message newer than the task's close (he replied, archived
+            // it or closed it here, and someone wrote since): it comes back as new (#621).
+            // Only a real date counts: one HyperMe could not read stands at `now`, and one in
+            // the future is not trusted; and his own draft is not someone writing again.
+            let draft = thread.labels.iter().any(|l| pull.skip_labels.contains(l));
+            if thread.to_answer && thread.received_at < now && !draft {
+                let last = (thread.received_at - UtcDateTime::UNIX_EPOCH).whole_milliseconds();
+                tasks
+                    .reopen_arrived(id, last as i64, at_ms, local_day(now, zone))
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
 
         // Issue #608: open tasks whose thread the search did not return keep whatever title
@@ -1588,15 +1600,15 @@ pub async fn pull_issues<C: ToolCaller, T: TaskStore>(
         };
         let task_id = tasks.upsert_mirror(task, None).await.map_err(store)?;
         // Open at GitHub and the account's again: a task finished before the issue last
-        // changed opens again; one the user finished in HyperMe after that stays finished.
-        if let Some(mirror) = tasks.task(task_id).await.map_err(store)?
-            && mirror.status != crate::tasks::Status::Open
+        // changed opens again, as new (issue #621); one the user finished in HyperMe after
+        // that stays finished.
+        if let Some(changed) = field("updated").as_deref().and_then(rfc3339_ms)
+            && tasks
+                .reopen_arrived(task_id, changed, at_ms, local_day(now, zone))
+                .await
+                .map_err(store)?
         {
-            let changed = field("updated").as_deref().and_then(rfc3339_ms);
-            if changed.is_some_and(|changed| mirror.finished_at.is_none_or(|f| f < changed)) {
-                tasks.reopen(task_id).await.map_err(store)?;
-                report.reopened += 1;
-            }
+            report.reopened += 1;
         }
         seen.push(id);
         kept.push(item);

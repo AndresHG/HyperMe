@@ -501,10 +501,20 @@ async fn an_issue_that_comes_back_reopens_its_task() {
         .unwrap();
     store.finish(mine, Finish::Done, ms(now())).await.unwrap();
 
-    let report = sync_now(&fake, &store).await;
+    let later = now() + time::Duration::hours(1);
+    let report = sync::pull_issues(&fake, &store, "github:work", &pull(), later, &Utc)
+        .await
+        .unwrap();
     assert_eq!(report.reopened, 1);
     assert_eq!(status_of(&store, "Back again").await, Status::Open);
     assert_eq!(status_of(&store, "Done by me").await, Status::Done);
+    // Issue #621, AC-3: it comes back as new in Today, arrived at this sync.
+    let back = mirrors(&store)
+        .await
+        .into_iter()
+        .find(|t| t.id == back)
+        .unwrap();
+    assert_eq!(back.created_at, ms(later));
 }
 
 /// Another account's mirrors are never closed by this account's sync.

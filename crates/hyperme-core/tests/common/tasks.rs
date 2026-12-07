@@ -103,6 +103,26 @@ impl TaskStore for MemoryTaskStore {
         })
     }
 
+    async fn reopen_arrived(
+        &self,
+        id: TaskId,
+        changed_at: i64,
+        at_ms: i64,
+        day: time::Date,
+    ) -> Result<bool, TaskError> {
+        self.with(|tasks| {
+            let task = find(tasks, id)?;
+            if task.status == Status::Open || task.finished_at.is_some_and(|f| f >= changed_at) {
+                return Ok(false);
+            }
+            task.status = Status::Open;
+            task.finished_at = None;
+            task.created_at = at_ms;
+            task.arrived_day = day;
+            Ok(true)
+        })
+    }
+
     async fn open(&self) -> Result<Vec<Task>, TaskError> {
         Ok(self.with(|tasks| {
             tasks
