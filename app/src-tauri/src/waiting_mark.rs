@@ -225,8 +225,9 @@ mod tests {
     use super::*;
 
     /// Spec 577 AC-9 (R-8e, R-7c, R-7d): a Draft he parked himself lights the mark without the
-    /// moment, one that finished while he was elsewhere plays it, and a quiet park whose Draft
-    /// came back before any read leaves nothing quiet for the next park.
+    /// moment, one that finished while he was elsewhere plays it, and the mark goes off once the
+    /// slot is empty. (That an emptied slot forgets its quiet key is the core's
+    /// `a_quiet_key_the_park_no_longer_needs_is_forgotten`.)
     #[test]
     fn ac9_577_the_parking_slot_drives_the_mark() {
         let draft = |thread: &str| Unseen {
@@ -249,13 +250,6 @@ mod tests {
         assert!(!mark.on());
         // Finished during a dictation (R-7c): it plays.
         park_item(&mut slot, &mut mark, Some(draft("t2")), false);
-        assert_eq!(read(&mut mark, &slot), Some((true, true)));
-        // Parked quietly, back before a read took it in, then parked as it finished elsewhere.
-        park_item(&mut slot, &mut mark, None, false);
-        read(&mut mark, &slot);
-        park_item(&mut slot, &mut mark, Some(draft("t3")), true);
-        park_item(&mut slot, &mut mark, None, false);
-        park_item(&mut slot, &mut mark, Some(draft("t3")), false);
         assert_eq!(read(&mut mark, &slot), Some((true, true)));
     }
 

@@ -3731,8 +3731,7 @@ mod draft_card_tests {
         );
     }
 
-    /// Spec 577 AC-15 (R-4, R-17): after Hyper is dragged, the Draft's frame is the sheet's
-    /// AC-10 (R-8f): a held card rises only on an empty panel or the bead, with no Draft parked:
+    /// Spec 577 AC-10 (R-8f): a held card rises only on an empty panel or the bead, with no Draft parked:
     /// never over the card that parked a Draft, nor over the sheet or any card on the panel.
     #[test]
     fn ac10_577_held_cards_rise_only_on_a_free_panel() {
@@ -3744,6 +3743,7 @@ mod draft_card_tests {
         assert!(!held_may_rise(Some(crate::sheet_panel::KIND), false));
     }
 
+    /// Spec 577 AC-15 (R-4, R-17): after Hyper is dragged, the Draft's frame is the sheet's
     /// frame at the new place.
     #[test]
     fn ac15_577_the_draft_follows_hyper_to_its_new_place() {
