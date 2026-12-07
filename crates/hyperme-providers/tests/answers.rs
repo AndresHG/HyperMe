@@ -610,6 +610,98 @@ async fn ac17_tasks_use_the_native_api_and_mail_never_falls_back() {
     assert_eq!(error.message, "No anthropic key yet");
 }
 
+/// Answers Gmail's thread read with one message from Alex.
+struct Thread;
+
+impl hyperme_core::sync::ToolCaller for Thread {
+    async fn call(
+        &self,
+        _: &str,
+        _: &str,
+        _: Value,
+    ) -> Result<Value, hyperme_core::sync::SyncError> {
+        Ok(json!({"messages": [
+            {"id": "m-1", "sender": "Alex Rivera <alex@example.test>",
+             "toRecipients": ["me@example.test"], "subject": "Invoice 1042",
+             "plaintextBody": "Could you confirm the payment date?", "labelIds": ["INBOX"]},
+        ]}))
+    }
+}
+
+/// AC-10, AC-13, AC-17 (R-23; spec 381 R-15): a reply draft whose `[models.email]` is Claude
+/// Haiku 5.5 at `low` runs the real `draft::prepare` through `task_model`, as the app's Draft
+/// button does: one Messages request with adaptive thinking at effort `low` and no tools, and
+/// the draft is the streamed text alone, the thinking block left out.
+#[tokio::test]
+async fn ac17_a_mail_draft_on_haiku_low_goes_through_messages() {
+    use hyperme_core::mail::draft::{self, AboutUser, Inputs};
+    let (base, seen) = serve(
+        models(),
+        sse(&[
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 120, "output_tokens": 1}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": THINKING}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig-1"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hi Alex,\n\n"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "We will pay on [date]."}}),
+            json!({"type": "content_block_stop", "index": 1}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 40}}),
+            json!({"type": "message_stop"}),
+        ]),
+    )
+    .await;
+    let config = config(&on(
+        "email",
+        "anthropic",
+        "claude-haiku-5-5",
+        &base,
+        Some("low"),
+    ));
+    let cleanup = cleanup_with_fallback(&config, &keys()).unwrap();
+    let model = task_model(&config, &config.task(Task::Email), &keys(), &cleanup).unwrap();
+    let registry = hyperme_core::connector_settings::registry(None, &Default::default()).unwrap();
+    let pull = registry
+        .get("google")
+        .unwrap()
+        .pulls
+        .iter()
+        .find(|p| p.into == "mail" && p.thread.is_some())
+        .unwrap();
+    let inputs = Inputs {
+        thread: "t9",
+        fallback_subject: "Invoice 1042",
+        cached: &[],
+        today: time::macros::date!(2026 - 12 - 07),
+        about: AboutUser {
+            email_style: draft::EMAIL_STYLE,
+        },
+        words: None,
+        earlier: &[],
+        last_draft: None,
+    };
+
+    let ready = draft::prepare(&Thread, &model, pull, inputs).await.unwrap();
+
+    assert_eq!(ready.body, "Hi Alex,\n\nWe will pay on [date].");
+    assert!(!ready.body.contains(THINKING));
+    let posted = posts(&seen);
+    assert_eq!(posted.len(), 1);
+    assert!(posted[0].starts_with("POST /v1/messages"), "{}", posted[0]);
+    let sent = body(&posted[0]);
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    assert_eq!(sent["thinking"]["type"], "adaptive");
+    assert_eq!(sent["output_config"]["effort"], "low");
+    assert!(sent.get("tools").is_none(), "{sent}");
+    assert!(
+        sent["system"]
+            .to_string()
+            .contains("Write only the body of the reply"),
+        "{sent}"
+    );
+}
+
 /// AC-18 (R-26): Switch model to a model that does not take the current level sends that
 /// model's first listed level.
 #[tokio::test]
