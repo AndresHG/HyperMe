@@ -46,8 +46,8 @@ impl Protocol {
         }
     }
 
-    /// The roles a client of this protocol can fill. The Responses and Messages APIs clean
-    /// through the same host's `/chat/completions` until spec 560's slice 3 (R-18, R-35).
+    /// The roles a client of this protocol can fill. Each cleans over its own API (spec 560,
+    /// R-18, slice 3).
     pub fn roles(self) -> &'static [Role] {
         match self {
             Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime => &[Role::Speech],
@@ -192,8 +192,9 @@ pub struct ModelEntry {
     /// The day the prices were checked against the provider's page, "YYYY-MM-DD".
     #[serde(default)]
     pub prices_checked: Option<String>,
-    /// The `reasoning_effort` values cleanup sends this model over chat completions; empty
-    /// means the field is never sent. Cleanup's alone until spec 560's slice 3 (D-9).
+    /// Cleanup's `reasoning_effort` words for this model, as chat completions takes them;
+    /// empty means the field is never sent. Each protocol sends them with the meaning they had
+    /// there ([`cleanup_wire`]; spec 560, D-9, slice 3).
     #[serde(default)]
     pub reasoning_effort: Vec<String>,
     /// The reasoning levels a task may ask of this model, in the shared words
@@ -228,8 +229,8 @@ impl ModelEntry {
     }
 
     /// Cleanup's effort menu and check: `off` (the field left out) and the model's
-    /// `reasoning_effort` values, as sent over chat completions on every protocol until spec
-    /// 560's slice 3 (D-9).
+    /// `reasoning_effort` values, in chat completions' words on every protocol (spec 560, D-9;
+    /// [`cleanup_wire`]).
     pub fn cleanup_efforts(&self) -> Vec<String> {
         let mut efforts = vec!["off".to_owned()];
         for effort in &self.reasoning_effort {
@@ -287,6 +288,23 @@ pub fn reasoning_wire(
             ReasoningWire::Effort(level.to_owned())
         }
         (Protocol::SpeechmaticsRt | Protocol::OpenaiRealtime, _) => ReasoningWire::Omit,
+    }
+}
+
+/// What cleanup's `reasoning_effort` sends on its provider's protocol (spec 560, slice 3). The
+/// word keeps the meaning it had over chat completions (R-24, R-35): `off` leaves the field out,
+/// and any other word is sent as OpenAI's effort, on chat completions and Responses alike.
+/// Claude through Anthropic's compatibility layer ignored the word and never thought, so on
+/// Messages every word sends the model's way of not thinking, or no field for a model that
+/// cannot stop. Where the migration's rules (R-32) give the word a level, it is this wire.
+pub fn cleanup_wire(protocol: Protocol, model: Option<&ModelEntry>, effort: &str) -> ReasoningWire {
+    match (protocol, effort) {
+        (Protocol::AnthropicMessages, _) if model.is_some_and(|m| !m.takes("off")) => {
+            ReasoningWire::Omit
+        }
+        (Protocol::AnthropicMessages, _) => reasoning_wire(protocol, model, Some("off")),
+        (_, "off") => ReasoningWire::Omit,
+        (_, word) => ReasoningWire::Effort(word.to_owned()),
     }
 }
 

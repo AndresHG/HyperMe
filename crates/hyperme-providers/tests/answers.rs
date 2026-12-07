@@ -14,7 +14,7 @@ use hyperme_core::commands::day::DayRows;
 use hyperme_core::commands::stages::Context;
 use hyperme_core::config::{self, Config, DEFAULT_CONFIG, ResolvedTask, Role, Task};
 use hyperme_core::secrets::{MemorySecretStore, SecretStore};
-use hyperme_providers::any::{self, cleanup_with_fallback, task_model};
+use hyperme_providers::any::{cleanup_with_fallback, task_model};
 use serde_json::{Value, json};
 
 const KEY: &str = "not-a-real-key-for-tests";
@@ -790,13 +790,13 @@ fn ac20_a_chat_task_on_cleanups_host_shares_it() {
     let config = Config::default();
     let keys = keys();
     let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
-    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    let chat = cleanup.main();
     let answers = task_model(&config, &config.task(Task::Chat), &keys, &cleanup).unwrap();
     assert!(answers.host().shares_connections_with(chat.host()));
 
     let config = self::config("[models.chat]\nprovider = \"openai\"\nmodel = \"gpt-6-luna\"\n");
     let cleanup = cleanup_with_fallback(&config, &keys).unwrap();
-    let any::AnyCleanup::Chat(chat) = cleanup.main();
+    let chat = cleanup.main();
     let answers = task_model(&config, &config.task(Task::Chat), &keys, &cleanup).unwrap();
     assert!(!answers.host().shares_connections_with(chat.host()));
 }

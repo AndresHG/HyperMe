@@ -74,10 +74,17 @@ enum Block {
 impl AnthropicMessages {
     /// A model on its own host (R-7). `key` comes from the keychain.
     pub fn new(provider: &str, endpoint: &str, model: &str, key: &str) -> Result<Self, Error> {
-        Ok(AnthropicMessages {
-            host: ChatHost::anthropic(provider, endpoint, key)?,
+        let host = ChatHost::anthropic(provider, endpoint, key)?;
+        Ok(Self::on(host, model))
+    }
+
+    /// A model on an existing Messages host, sharing its connections: cleanup's, when the task
+    /// is on the same provider and endpoint (R-7, AC-32).
+    pub fn on(host: ChatHost, model: &str) -> Self {
+        AnthropicMessages {
+            host,
             model: model.to_owned(),
-        })
+        }
     }
 
     pub fn host(&self) -> &ChatHost {
@@ -225,9 +232,9 @@ impl LanguageModel for AnthropicMessages {
         on_event: &mut (dyn FnMut(Event) + Send),
     ) -> Result<(), Error> {
         let body = self.body(request)?;
-        let response = send(&self.host, "messages", &body, &self.model).await?;
+        let response = send(&self.host, request.role, "messages", &body, &self.model).await?;
         if !request.stream {
-            let answer = whole(&self.host, response).await?;
+            let answer = whole(&self.host, request.role, response).await?;
             for block in answer["content"].as_array().into_iter().flatten() {
                 Self::block(block, on_event);
             }
@@ -244,7 +251,8 @@ impl LanguageModel for AnthropicMessages {
         let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
         let (mut input, mut output) = (0, 0);
         let mut finished = None;
-        read_events(&self.host, &self.model, true, response, |event| {
+        let (host, role, model) = (&self.host, request.role, self.model.as_str());
+        read_events(host, role, model, true, response, |event| {
             let index = event["index"].as_u64().unwrap_or(0);
             match event["type"].as_str().unwrap_or_default() {
                 "message_start" => {

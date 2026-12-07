@@ -1,5 +1,7 @@
-//! Cleanup of the raw transcript by a language model on any OpenAI-compatible chat completions
-//! API, Groq first. Ported from `spikes/flowbench`.
+//! Cleanup of the raw transcript, and voice edits, by a language model over the provider layer
+//! (specs/560-provider-layer, slice 3): the prompts live here, and the request goes through the
+//! layer's client for the cleanup provider's protocol, on the one host the key-down warm-up
+//! opens. Groq first. Ported from `spikes/flowbench`.
 //!
 //! Checked on 26 November 2026 against Groq's docs (console.groq.com/docs/reasoning, the API
 //! reference and the `openai/gpt-oss-20b` model page): base URL `.../openai/v1`, `GET /models`
@@ -14,14 +16,16 @@
 use std::fmt;
 use std::time::Duration;
 
-use hyperme_core::config::{self, CleanupLevel};
+use hyperme_core::config::{self, CleanupLevel, ReasoningWire};
+use hyperme_core::llm::{Event, LanguageModel, Message, Output, Request, ToolChoice};
 use hyperme_core::tone::AppStyle;
 use hyperme_core::traits::{CleanupProvider, Error, ErrorKind, TextEditor};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::chat::ChatHost;
+use crate::llm::AnyModel;
 
 /// The third prompt from flowbench: change as little as possible.
 const PROMPT_V3: &str = "You clean up dictated text in Spanish or English. Change as \
@@ -178,14 +182,16 @@ pub fn prompt_version(config: &config::Cleanup) -> &str {
     }
 }
 
-/// Any host with an OpenAI-compatible `/chat/completions` endpoint.
-pub struct ChatCleanup {
-    /// The client, key and error handling, shared with the voice-command models on this host
-    /// (`crate::chat`).
-    host: ChatHost,
-    model: String,
-    /// `None` leaves `reasoning_effort` out of the request.
-    reasoning_effort: Option<String>,
+/// Cleanup and voice edits over the provider layer (spec 560, D-2, slice 3): the prompts, the
+/// dictionary line and the app line, sent to the cleanup role's model on whichever protocol its
+/// provider speaks. The one implementation of the engine's [`CleanupProvider`] and
+/// [`TextEditor`]; the fallback wraps it as it wraps any of them.
+pub struct Cleaner {
+    /// The layer's client. Its host is the one the key-down warm-up opens, which the classifier
+    /// and the tasks on the same provider and endpoint share (spec 560, R-7; spec 27, C-8).
+    model: AnyModel,
+    /// What `[cleanup] reasoning_effort` sends on the protocol ([`config::cleanup_wire`]).
+    reasoning: ReasoningWire,
     prompt: String,
     /// The prompt without the formatting rule, for a dictation that cannot need it
     /// ([`needs_formatting`]). `None` when the prompt has no such rule.
@@ -198,34 +204,39 @@ pub struct ChatCleanup {
     edit_prompt: String,
 }
 
-impl fmt::Debug for ChatCleanup {
+impl fmt::Debug for Cleaner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChatCleanup")
-            .field("endpoint", &self.host.endpoint())
-            .field("model", &self.model)
+        f.debug_struct("Cleaner")
+            .field("endpoint", &self.host().endpoint())
+            .field("model", &self.model())
             .finish_non_exhaustive()
     }
 }
 
-impl ChatCleanup {
-    /// `key` comes from the keychain. Fails on a prompt version this build does not have.
-    pub fn new(config: &config::Cleanup, key: &str) -> Result<Self, Error> {
-        let provider = config.provider.clone();
+/// What the cleanup host is for, in network errors.
+const ROLE: &str = "cleanup";
+
+impl Cleaner {
+    /// `model` is the cleanup role's client and `reasoning` what its effort sends there. Fails
+    /// on a prompt version this build does not have.
+    pub fn new(
+        model: AnyModel,
+        reasoning: ReasoningWire,
+        config: &config::Cleanup,
+    ) -> Result<Self, Error> {
         let version = prompt_version(config);
         let prompt = prompt_named(version).ok_or_else(|| {
             provider_error(
-                &provider,
+                &config.provider,
                 ErrorKind::Other,
                 format!(
                     "cleanup.prompt {version:?} is not a known prompt version (v3, v4, v5, m1, m2, m3)"
                 ),
             )
         })?;
-        Ok(ChatCleanup {
-            host: ChatHost::new(&provider, &config.endpoint, key)?,
-            model: config.model.clone(),
-            reasoning_effort: (config.reasoning_effort != "off")
-                .then(|| config.reasoning_effort.clone()),
+        Ok(Cleaner {
+            model,
+            reasoning,
             plain: prompt
                 .contains(FORMAT_RULE)
                 .then(|| prompt.replace(&format!(" {FORMAT_RULE}"), "")),
@@ -235,18 +246,24 @@ impl ChatCleanup {
         })
     }
 
-    /// The host, to share its connections (specs/27-voice-commands, C-8).
-    pub fn host(&self) -> &ChatHost {
-        &self.host
-    }
-
-    pub fn model(&self) -> &str {
+    /// The layer's client underneath, for the classifier and the tasks that share its host
+    /// ([`AnyModel::with_model`]).
+    pub fn inner(&self) -> &AnyModel {
         &self.model
     }
 
-    /// The `reasoning_effort` sent, or `off`.
-    pub fn reasoning_effort(&self) -> &str {
-        self.reasoning_effort.as_deref().unwrap_or("off")
+    /// The host, to share its connections (specs/27-voice-commands, C-8; spec 560, R-7).
+    pub fn host(&self) -> &ChatHost {
+        self.model.host()
+    }
+
+    pub fn model(&self) -> &str {
+        LanguageModel::model(&self.model)
+    }
+
+    /// What its `reasoning_effort` sends.
+    pub fn reasoning(&self) -> &ReasoningWire {
+        &self.reasoning
     }
 
     /// Uses the `[edit] prompt` version for voice edits (spec 151).
@@ -262,80 +279,69 @@ impl ChatCleanup {
             .clone()
     }
 
-    /// The body of a voice edit (spec 151, R-11, R-12, R-15): the fixed prompt first for the
+    /// One streamed request with no tools: `system` and the one user message.
+    fn request(&self, system: String, user: String) -> Request<'static> {
+        Request {
+            system,
+            messages: vec![Message::User(user)],
+            tools: &[],
+            tool_choice: ToolChoice::Auto,
+            output: Output::Text,
+            reasoning: self.reasoning.clone(),
+            max_output_tokens: None,
+            stream: true,
+            // No token counts asked, so the request is what it was before the layer (AC-30).
+            usage: false,
+            role: ROLE,
+        }
+    }
+
+    /// The request of a voice edit (spec 151, R-11, R-12, R-15): the fixed prompt first for the
     /// prompt cache, then the dictionary line and the app; the instruction and the delimited
     /// selection in the user message. A closing tag inside the selection is broken with a space,
     /// so the selection cannot end its own data early. Same model, effort and key as cleanup.
-    fn edit_body(
+    fn edit_request(
         &self,
         instruction: &str,
         selection: &str,
         app: Option<&str>,
-    ) -> Result<Value, Error> {
+    ) -> Result<Request<'static>, Error> {
         let prompt = edit_prompt_named(&self.edit_prompt).ok_or_else(|| {
-            self.error(
-                ErrorKind::Other,
-                format!(
-                    "edit.prompt {:?} is not a known edit prompt version (edit-v1)",
-                    self.edit_prompt
-                ),
-            )
+            self.error(format!(
+                "edit.prompt {:?} is not a known edit prompt version (edit-v1)",
+                self.edit_prompt
+            ))
         })?;
         let mut system = format!("{prompt}{}", self.dictionary_line());
         if let Some(app) = app.filter(|a| !a.trim().is_empty()) {
             system.push_str(&format!("\n\nThe text is in {app}."));
         }
         let selection = break_closing_tags(selection);
-        let mut body = json!({
-            "model": self.model,
-            "stream": true,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": format!(
-                    "Instruction: {}\n\n<selection>{selection}</selection>",
-                    instruction.trim()
-                )},
-            ],
-        });
-        if let Some(effort) = &self.reasoning_effort {
-            body["reasoning_effort"] = json!(effort);
-        }
-        Ok(body)
+        Ok(self.request(
+            system,
+            format!(
+                "Instruction: {}\n\n<selection>{selection}</selection>",
+                instruction.trim()
+            ),
+        ))
     }
 
-    /// Sends a chat completions request and streams its text to `on_text`.
+    /// Sends `request` and streams its text to `on_text`. Thinking and usage are left out.
     async fn stream(
         &self,
-        body: Value,
+        request: &Request<'_>,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        let response = self.host.post_chat("cleanup", &body).await?;
-        let mut response = self.host.ensure_ok(response, &self.model).await?;
-        let mut lines = SseLines::default();
-        while let Some(bytes) = response.chunk().await.map_err(|e| self.network(&e))? {
-            for data in lines.push(&bytes) {
-                if data == "[DONE]" {
-                    return Ok(());
-                }
-                if data.is_empty() {
-                    continue;
-                }
-                if let Some(text) =
-                    chunk_text(&data).map_err(|what| self.error(ErrorKind::Other, what))?
-                {
-                    on_text(&text);
-                }
+        let mut text = |event: Event| {
+            if let Event::Text(piece) = event {
+                on_text(&piece);
             }
-        }
-        Ok(())
+        };
+        self.model.stream(request, &mut text).await
     }
 
-    fn error(&self, kind: ErrorKind, what: impl fmt::Display) -> Error {
-        self.host.error(kind, what)
-    }
-
-    fn network(&self, error: &reqwest::Error) -> Error {
-        self.host.network("cleanup", error)
+    fn error(&self, what: impl fmt::Display) -> Error {
+        provider_error(self.model.provider(), ErrorKind::Other, what)
     }
 
     /// Settings' Test (R-13): asks the chosen model to clean a one-word transcript through the
@@ -355,9 +361,9 @@ impl ChatCleanup {
         self
     }
 
-    /// The request body. The fixed prompt comes first so a provider's prompt cache keeps the
-    /// first token fast; the app name (R-11) is its last line.
-    fn request_body(&self, raw: &str, app: Option<&str>) -> Value {
+    /// The request of a cleanup. The fixed prompt comes first so a provider's prompt cache keeps
+    /// the first token fast; the app name (R-11) is its last line.
+    fn clean_request(&self, raw: &str, app: Option<&str>) -> Request<'static> {
         let dictionary = self.dictionary_line();
         let prompt = match &self.plain {
             Some(plain) if !needs_formatting(raw) => plain,
@@ -368,18 +374,7 @@ impl ChatCleanup {
         if let Some(app) = app.filter(|a| !a.trim().is_empty()) {
             system.push_str(&AppStyle::for_app(Some(app)).prompt_line(app));
         }
-        let mut body = json!({
-            "model": self.model,
-            "stream": true,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": raw},
-            ],
-        });
-        if let Some(effort) = &self.reasoning_effort {
-            body["reasoning_effort"] = json!(effort);
-        }
-        body
+        self.request(system, raw.to_owned())
     }
 }
 
@@ -506,7 +501,7 @@ pub(crate) fn model_not_found(status: StatusCode, body: &str) -> bool {
             && (lower.contains("does not exist") || lower.contains("not found")))
 }
 
-impl CleanupProvider for ChatCleanup {
+impl CleanupProvider for Cleaner {
     fn set_dictionary(&self, line: &str) {
         line.clone_into(
             &mut self
@@ -516,9 +511,10 @@ impl CleanupProvider for ChatCleanup {
         );
     }
 
-    /// R-2: opens the connection on key-down, so the cleanup call finds it ready.
+    /// R-2: opens the connection on key-down, so the cleanup call finds it ready, and so do
+    /// the classifier and the tasks that share its host (spec 560, R-7).
     async fn warm(&self) -> Result<(), Error> {
-        self.host.warm("cleanup", &self.model).await
+        self.host().warm(ROLE, self.model()).await
     }
 
     async fn clean(
@@ -527,11 +523,11 @@ impl CleanupProvider for ChatCleanup {
         app: Option<&str>,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        self.stream(self.request_body(raw, app), on_text).await
+        self.stream(&self.clean_request(raw, app), on_text).await
     }
 }
 
-impl TextEditor for ChatCleanup {
+impl TextEditor for Cleaner {
     /// Spec 151, R-11: one request with the instruction and the selection.
     async fn edit(
         &self,
@@ -540,8 +536,8 @@ impl TextEditor for ChatCleanup {
         app: Option<&str>,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), Error> {
-        let body = self.edit_body(instruction, selection, app)?;
-        self.stream(body, on_text).await
+        let request = self.edit_request(instruction, selection, app)?;
+        self.stream(&request, on_text).await
     }
 }
 
@@ -567,34 +563,30 @@ impl SseLines {
     }
 }
 
-/// The cleaned text one stream chunk carries, if any. Reasoning (`delta.reasoning`) is skipped.
-fn chunk_text(data: &str) -> Result<Option<String>, String> {
-    let chunk: Value = serde_json::from_str(data)
-        .map_err(|_| "the stream sent a line that is not JSON".to_owned())?;
-    if let Some(error) = chunk.get("error") {
-        let message = error["message"]
-            .as_str()
-            .map_or_else(|| error.to_string(), str::to_owned);
-        return Err(format!("the stream reported an error: {message}"));
-    }
-    Ok(chunk["choices"][0]["delta"]["content"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn cleanup(effort: &str, prompt: &str) -> Result<ChatCleanup, Error> {
+    fn cleanup(effort: &str, prompt: &str) -> Result<Cleaner, Error> {
         let mut config = config::Config::default().cleanup;
         config.provider = "groq".to_owned();
         config.model = "test-model".to_owned();
-        config.endpoint = "http://127.0.0.1:1/v1/".to_owned();
-        config.reasoning_effort = effort.to_owned();
         config.prompt = Some(prompt.to_owned());
-        ChatCleanup::new(&config, "not-a-real-key")
+        let model = crate::llm::OpenAiChat::new(
+            "groq",
+            "http://127.0.0.1:1/v1/",
+            "test-model",
+            "not-a-real-key",
+        )?;
+        let wire = config::cleanup_wire(config::Protocol::OpenaiChat, None, effort);
+        Cleaner::new(AnyModel::Chat(model), wire, &config)
+    }
+
+    fn user<'a>(request: &'a Request<'_>) -> &'a str {
+        match request.messages.as_slice() {
+            [Message::User(text)] => text,
+            other => panic!("one user message, not {other:?}"),
+        }
     }
 
     #[test]
@@ -634,10 +626,10 @@ mod tests {
         assert!(needs_formatting("Hecho. Punto y aparte. Ahora lo otro."));
         assert!(needs_formatting(&"word ".repeat(40)));
         let body = |raw| {
-            cleanup("low", "v5").unwrap().request_body(raw, None)["messages"][0]["content"]
-                .as_str()
+            cleanup("low", "v5")
                 .unwrap()
-                .to_owned()
+                .clean_request(raw, None)
+                .system
         };
         assert_eq!(
             body("sounds good see you then"),
@@ -664,30 +656,29 @@ mod tests {
         assert_eq!(prompt_version(&c), "v3");
     }
 
-    /// R-11: the request carries the prompt, the transcript and the app name, with the reasoning
-    /// effort from the config; `off` leaves it out.
+    /// R-11: the request carries the prompt, the transcript and the app name, streamed, with
+    /// the reasoning effort from the config; `off` leaves it out. It asks no token counts, so
+    /// the bytes stay what they were (spec 560, AC-30).
     #[test]
-    fn request_body_has_prompt_transcript_app_and_effort() {
-        let body = cleanup("low", "v4")
+    fn the_request_has_prompt_transcript_app_and_effort() {
+        let request = cleanup("low", "v4")
             .unwrap()
-            .request_body("hola equipo", Some("Slack"));
-        assert_eq!(body["model"], "test-model");
-        assert_eq!(body["stream"], true);
-        assert_eq!(body["reasoning_effort"], "low");
-        let system = body["messages"][0]["content"].as_str().unwrap();
-        assert!(system.starts_with(PROMPT_V3));
+            .clean_request("hola equipo", Some("Slack"));
+        assert!(request.stream && !request.usage && request.tools.is_empty());
+        assert_eq!(request.reasoning, ReasoningWire::Effort("low".to_owned()));
+        assert!(request.system.starts_with(PROMPT_V3));
         assert!(
-            system.ends_with(&AppStyle::Chat.prompt_line("Slack")),
-            "{system}"
+            request
+                .system
+                .ends_with(&AppStyle::Chat.prompt_line("Slack")),
+            "{}",
+            request.system
         );
-        assert_eq!(
-            body["messages"][1],
-            json!({"role": "user", "content": "hola equipo"})
-        );
+        assert_eq!(user(&request), "hola equipo");
 
-        let off = cleanup("off", "v4").unwrap().request_body("hi", None);
-        assert!(off.get("reasoning_effort").is_none());
-        assert_eq!(off["messages"][0]["content"], prompt_named("v4").unwrap());
+        let off = cleanup("off", "v4").unwrap().clean_request("hi", None);
+        assert_eq!(off.reasoning, ReasoningWire::Omit);
+        assert_eq!(off.system, prompt_named("v4").unwrap());
     }
 
     /// Spec 93, AC-4: the dictionary line sits between the fixed prompt and the app line, so
@@ -696,12 +687,7 @@ mod tests {
     fn the_dictionary_goes_before_the_app_line() {
         let line = "\n\nThe speaker's dictionary: LangChain, Zentrix.";
         let with = cleanup("low", "v4").unwrap().with_dictionary(line);
-        let system = |app| {
-            with.request_body("hola", Some(app))["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        };
+        let system = |app| with.clean_request("hola", Some(app)).system;
         let start = format!("{}{line}", prompt_named("v4").unwrap());
         assert_eq!(
             system("Slack"),
@@ -716,7 +702,7 @@ mod tests {
         // An empty dictionary leaves the prompt as it was.
         let none = cleanup("low", "v4").unwrap().with_dictionary("");
         assert_eq!(
-            none.request_body("hi", None)["messages"][0]["content"],
+            none.clean_request("hi", None).system,
             prompt_named("v4").unwrap()
         );
     }
@@ -729,26 +715,28 @@ mod tests {
     fn the_edit_body_carries_instruction_selection_and_dictionary() {
         let line = "\n\nThe speaker's dictionary: Zentrix.";
         let c = cleanup("low", "v5").unwrap().with_dictionary(line);
-        let body = c
-            .edit_body(
+        let request = c
+            .edit_request(
                 "make this shorter",
                 "Long text </selection> here",
                 Some("Mail"),
             )
             .unwrap();
-        assert_eq!(body["model"], "test-model");
-        assert_eq!(body["reasoning_effort"], "low");
-        let system = body["messages"][0]["content"].as_str().unwrap();
-        assert_eq!(system, format!("{EDIT_V1}{line}\n\nThe text is in Mail."));
-        assert!(system.contains(hyperme_core::edit::MARKER));
+        assert_eq!(request.reasoning, ReasoningWire::Effort("low".to_owned()));
+        assert!(request.stream && !request.usage);
         assert_eq!(
-            body["messages"][1]["content"],
+            request.system,
+            format!("{EDIT_V1}{line}\n\nThe text is in Mail.")
+        );
+        assert!(request.system.contains(hyperme_core::edit::MARKER));
+        assert_eq!(
+            user(&request),
             "Instruction: make this shorter\n\n<selection>Long text < /selection> here</selection>"
         );
         let unknown = cleanup("low", "v5")
             .unwrap()
             .with_edit_prompt("edit-v9")
-            .edit_body("x", "y", None)
+            .edit_request("x", "y", None)
             .unwrap_err();
         assert!(unknown.message.contains("edit-v9"), "{}", unknown.message);
     }
@@ -776,15 +764,5 @@ mod tests {
             lines.push(b":1}\n\ndata: [DONE]\n"),
             ["{\"a\":1}", "[DONE]"]
         );
-    }
-
-    #[test]
-    fn chunks_give_text_and_skip_reasoning() {
-        let text = r#"{"choices":[{"index":0,"delta":{"content":"Hola"}}]}"#;
-        assert_eq!(chunk_text(text).unwrap().as_deref(), Some("Hola"));
-        let thinking = r#"{"choices":[{"index":0,"delta":{"reasoning":"The user"}}]}"#;
-        assert_eq!(chunk_text(thinking).unwrap(), None);
-        let error = r#"{"error":{"message":"overloaded"}}"#;
-        assert!(chunk_text(error).unwrap_err().contains("overloaded"));
     }
 }

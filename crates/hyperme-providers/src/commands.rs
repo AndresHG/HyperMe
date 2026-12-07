@@ -63,7 +63,7 @@ struct Answer {
 /// A model for stage 2 or stage 3, with what it sends for reasoning (spec 560, R-11 to R-11c).
 #[derive(Debug)]
 pub struct StageModel {
-    /// Over chat completions on cleanup's provider and endpoint it holds cleanup's host, so the
+    /// On cleanup's provider and endpoint it holds cleanup's host, whatever the protocol, so the
     /// connection the key-down warm-up opened serves the command (C-8, R-34; spec 560, R-7).
     model: AnyModel,
     reasoning: ReasoningWire,
@@ -125,6 +125,8 @@ impl StageModel {
             reasoning: self.reasoning.clone(),
             max_output_tokens: None,
             stream: false,
+            usage: true,
+            role: crate::llm::ROLE,
         };
         let mut answer = Answer::default();
         let mut read = |event: Event| match event {

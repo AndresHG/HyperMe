@@ -28,18 +28,20 @@ pub use openai_responses::OpenAiResponses;
 use crate::chat::ChatHost;
 use crate::cleanup::SseLines;
 
-/// What the host is for, in network errors.
-const ROLE: &str = "tasks";
+/// What a task's host is for, in network errors.
+pub(crate) const ROLE: &str = "tasks";
 
 /// Posts `body` to `path` and passes a successful answer through. A rejected key's body is never
 /// read: it can echo part of the key (R-8). Another failure's body is read for its message.
+/// `role` names what the request is for in a network error.
 async fn send(
     host: &ChatHost,
+    role: &str,
     path: &str,
     body: &Value,
     model: &str,
 ) -> Result<reqwest::Response, Error> {
-    checked(host, host.post(ROLE, path, body).await?, model).await
+    checked(host, host.post(role, path, body).await?, model).await
 }
 
 /// Passes a successful answer through, as [`send`] does.
@@ -60,8 +62,8 @@ async fn checked(
 }
 
 /// A whole answer's JSON.
-async fn whole(host: &ChatHost, response: reqwest::Response) -> Result<Value, Error> {
-    let text = response.text().await.map_err(|e| host.network(ROLE, &e))?;
+async fn whole(host: &ChatHost, role: &str, response: reqwest::Response) -> Result<Value, Error> {
+    let text = response.text().await.map_err(|e| host.network(role, &e))?;
     serde_json::from_str(&text)
         .map_err(|_| host.error(ErrorKind::Other, "the answer was not the JSON expected"))
 }
@@ -73,13 +75,14 @@ async fn whole(host: &ChatHost, response: reqwest::Response) -> Result<Value, Er
 /// off: an error naming the provider and `model` (R-1d).
 async fn read_events(
     host: &ChatHost,
+    role: &str,
     model: &str,
     last_event: bool,
     mut response: reqwest::Response,
     mut each: impl FnMut(Value) -> Result<bool, Error>,
 ) -> Result<(), Error> {
     let mut lines = SseLines::default();
-    while let Some(bytes) = response.chunk().await.map_err(|e| host.network(ROLE, &e))? {
+    while let Some(bytes) = response.chunk().await.map_err(|e| host.network(role, &e))? {
         for data in lines.push(&bytes) {
             if data == "[DONE]" {
                 return Ok(());
@@ -191,6 +194,8 @@ fn test_request() -> Request<'static> {
         reasoning: ReasoningWire::Omit,
         max_output_tokens: None,
         stream: false,
+        usage: true,
+        role: ROLE,
     }
 }
 
@@ -204,13 +209,24 @@ pub enum AnyModel {
 }
 
 impl AnyModel {
-    /// Its host: shared with cleanup when it is the same provider and endpoint over chat
-    /// completions (R-7, AC-20).
+    /// Its host: shared with cleanup when it is the same provider and endpoint (R-7, AC-32).
     pub fn host(&self) -> &ChatHost {
         match self {
             AnyModel::Chat(m) => m.host(),
             AnyModel::Responses(m) => m.host(),
             AnyModel::Messages(m) => m.host(),
+        }
+    }
+
+    /// `model` on the same protocol and host, sharing its connections and its key: a task or the
+    /// classifier on cleanup's provider and endpoint finds the connection the key-down warm-up
+    /// opened (R-7; spec 27, C-8, R-34).
+    pub fn with_model(&self, model: &str) -> AnyModel {
+        let host = self.host().clone();
+        match self {
+            AnyModel::Chat(_) => AnyModel::Chat(OpenAiChat::on(host, model)),
+            AnyModel::Responses(_) => AnyModel::Responses(OpenAiResponses::on(host, model)),
+            AnyModel::Messages(_) => AnyModel::Messages(AnthropicMessages::on(host, model)),
         }
     }
 }
@@ -351,6 +367,8 @@ impl AnswersModel {
             reasoning: self.reasoning.clone(),
             max_output_tokens: None,
             stream: true,
+            usage: true,
+            role: ROLE,
         };
         let mut forward = |event: Event| {
             let event = match event {
